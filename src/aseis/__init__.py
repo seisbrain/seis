@@ -18,7 +18,9 @@ The original programs are not shipped; :mod:`aseis.reference` runs them,
 when built locally, as oracles for testing the rewrites.
 """
 
-__version__ = "0.0.0"
+from importlib.metadata import version as _version
+
+__version__ = _version("aseis")
 
 from aseis.core.programs import (
     ProgramError,

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "aseis"
-version = "0.0.0"
+version = "0.1.0"
 description = "Agentic Seismic Environment Including Skills"
 readme = "README.md"
 requires-python = ">=3.14"

@@ -11,6 +11,7 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 | HypoDD | `crates/aseis-hypodd` | `aseis.hypodd` | not vendored; black-box binary only (see Licensing) |
 | Pickers (FilterPicker, ObsPy triggers) | `crates/aseis-pick` | `aseis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
 | PyOcto 0.2.2 | `crates/aseis-pyocto` | `aseis.pyocto` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
+| Waveform processing (ObsPy `Trace`/`Stream` methods) | `crates/aseis-waveform` | `aseis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
 
 ## Layout
 

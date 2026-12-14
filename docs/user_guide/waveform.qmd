@@ -1,0 +1,122 @@
+---
+title: "Waveforms"
+---
+
+`aseis.Trace` and `aseis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with their common processing methods in Rust. A stream's traces are processed in parallel.
+
+::: {.callout-important}
+## Methods return new objects
+
+ObsPy's processing methods change the trace in place. aseis's return a new `Trace` or `Stream` and leave the input, its stats and its processing history unchanged. Pass `inplace=True` to change the input instead; float64 data is then processed in its own memory, without a copy.
+
+```python
+st = st.filter("bandpass", freqmin=1, freqmax=10)   # aseis
+st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
+```
+:::
+
+**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge` · [Differences](#differences-from-obspy)
+
+## Example
+
+```{python}
+import aseis
+
+st = aseis.read()  # obspy.read, as an aseis Stream (the example data)
+out = (
+    st.detrend("linear")
+    .taper(0.05)
+    .filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=True)
+)
+print(type(out).__name__, type(out[0]).__name__)
+print(out[0].stats.processing[-1])
+print("input unchanged:", st[0].stats.get("processing") is None)
+```
+
+`aseis.Trace` and `aseis.Stream` are subclasses, so ObsPy functions, plotting, writing and the methods aseis does not override work as before. Convert either way without copying data:
+
+```{python}
+import obspy
+from aseis.waveform import from_obspy, to_obspy
+
+plain = obspy.read()
+st = from_obspy(plain)          # shares the data arrays
+back = to_obspy(st)             # plain ObsPy objects, same arrays
+print(st[0].data is plain[0].data, back[0].data is plain[0].data)
+```
+
+## Methods
+
+Each takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`. The result's `stats.processing` entry is ObsPy's.
+
+| Method | In Rust | Runs ObsPy's code |
+|---|---|---|
+| `detrend` | `simple`, `linear`/`constant`/`demean` with `bp`, `polynomial` | `spline`; masked arrays |
+| `taper` | `hann`, `hamming`, `blackman`, `blackmanharris`, `nuttall`, `flattop`, `barthann`, `bartlett`, `bohman`, `boxcar`, `parzen`, `triang`, `kaiser`, `gaussian`, `general_gaussian`, `cosine`; `sym`, `side`, `max_length` | `chebwin`, `dpss`, others |
+| `filter` | Butterworth `bandpass`, `bandstop`, `lowpass`, `highpass`, `corners`, `zerophase` | Chebyshev, FIR, other `ftype` |
+| `differentiate`, `integrate` | `gradient`, `cumtrapz` | `spline`; masked arrays |
+| `normalize` | `norm`, `Stream.normalize(global_max)` | masked arrays with infinite samples |
+| `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
+| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
+
+float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects.
+
+## Speed
+
+Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 16 CPUs; best of 5, wall clock, seconds). Four columns compare like with like:
+
+- **ObsPy in place**: ObsPy's method on a fresh copy of the stream, the copy not timed. This is how ObsPy works.
+- **ObsPy copy+op**: `st.copy().method(...)`, the copy timed too. This gives what aseis's default gives: a new stream, the input unchanged.
+- **aseis default** (`inplace=False`): compare with ObsPy copy+op.
+- **aseis in place** (`inplace=True`, on a fresh copy not timed): compare with ObsPy in place.
+
+The aseis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`).
+
+| shape | method | ObsPy in place | ObsPy copy+op | aseis default, 1 thread | aseis default, all threads | aseis in place, 1 thread | aseis in place, all threads |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1 x 1e6 | detrend linear | 0.0430 | 0.0447 | 0.0021 | 0.0021 | 0.0018 | 0.0018 |
+| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
+| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0012 | 0.0012 | 0.0009 | 0.0009 |
+| 1 x 1e6 | filter bandpass zerophase | 0.0131 | 0.0138 | 0.0108 | 0.0108 | 0.0105 | 0.0105 |
+| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
+| 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
+| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
+| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
+| 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
+| 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
+| 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
+| 500 x 1e5 | taper 5% hann | 0.2285 | 0.3914 | 0.1979 | 0.0482 | 0.0442 | 0.0070 |
+| 500 x 1e5 | filter bandpass zerophase | 1.1209 | 1.3045 | 0.6714 | 0.0933 | 0.5405 | 0.0654 |
+| 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
+| 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
+| 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
+| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
+| 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
+
+How the work is scheduled:
+
+- Traces run in parallel.
+- A default call writes each output in one pass from the input into a new, uninitialised array: `normalize` divides into it and `taper` copies the middle and multiplies the ends (both for unmasked, contiguous float64 data; other inputs are converted to float64 first), and trim/slice copy runs and write the fill.
+- Within a pool, the element-wise work (`normalize`, `taper` and its cosine windows, and the conversion of a copy to float64) also splits a long trace (from 2 x 65,536 samples) across threads; each sample is computed as it is without splitting, so results do not depend on the thread count.
+- Calls with fewer than 65,536 samples in all and calls on a one-thread pool run on the calling thread, and so do single-trace calls other than `normalize` and `Stream.normalize(global_max=True)`: in the benchmark, sending one trace to the pool for `taper` or `detrend` cost more than splitting it saved. Handing these to the pool would only move the data to another core.
+- Stats are copied by a deep copy that shares strings and numbers, about four times faster than `copy.deepcopy`. On 500 short traces, copying stats was more than half the Python overhead.
+
+Where aseis is not faster:
+
+- `normalize` of one trace in place, on one thread, ties with ObsPy (0.9 to 1.0 ms against 0.9 ms across runs). Both are bound by the division of every sample (wider SIMD does not help: measured 0.47 ms with SSE2, AVX2 or AVX-512 for 10^6 samples), and finding the peak takes one pass.
+- `trim` with padding of one trace in place ties with ObsPy (0.5 to 0.6 ms each across runs): both make one copy.
+- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s); with all threads it is faster. ObsPy pads one trace at a time, so each old array is freed before the next one is allocated and the allocator reuses the memory. aseis builds every padded trace in one call before any input is released, so the 400 MB of output is fresh memory, and touching it costs about 100,000 page faults (about 1 µs each; counted with `getrusage`). A trim without padding, in place, makes no copy at all: the data are views, as in ObsPy.
+
+## Differences from ObsPy
+
+- Methods return new objects (above). Empty traces come back as empty traces where ObsPy returns `None`.
+- `detrend("simple")` of a single sample gives 0, not NaN.
+- `integrate` of integer data accumulates in float64; ObsPy's int32 sums wrap around.
+- `filter` raises `ValueError` for non-finite frequencies, a zero sampling rate or more than 1000 corners, and returns an empty trace unchanged.
+- `Stream.merge` rejects an invalid `method` or `interpolation_samples` before merging, and puts merged traces first in a fixed order (ObsPy's order depends on reused object ids).
+- A stream method checks all traces before changing any.
+- `detrend("polynomial")` is numerically more accurate than `np.polyfit`; filters agree with ObsPy to about 1e-13.
+
+`legacy_obspy=True` runs ObsPy's own code and reproduces it exactly. The full list, with tests and tolerances, is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-waveform/PORTING.md).
+
+## References

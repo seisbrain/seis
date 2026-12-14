@@ -16,6 +16,11 @@ conversions, station tables, velocity models, times, warnings and parameter
 defaults. :mod:`aseis.testing` makes synthetic datasets with known truth.
 The original programs are not shipped; :mod:`aseis.reference` runs them,
 when built locally, as oracles for testing the rewrites.
+
+:mod:`aseis.waveform` runs ObsPy's trace processing in Rust; its
+:class:`~aseis.waveform.Trace`, :class:`~aseis.waveform.Stream` and
+:func:`~aseis.waveform.read` are also ``aseis.Trace``, ``aseis.Stream`` and
+``aseis.read`` (imported on first use).
 """
 
 from importlib.metadata import version as _version
@@ -30,11 +35,27 @@ from aseis.core.programs import (
 )
 from aseis.core.velocity import VelocityModel
 
+_WAVEFORM = ("Stream", "Trace", "read")
+
+
+def __getattr__(name: str):
+    # aseis.Trace, aseis.Stream and aseis.read, without importing ObsPy's
+    # waveform machinery when aseis is imported.
+    if name in _WAVEFORM:
+        from aseis import waveform
+
+        return getattr(waveform, name)
+    raise AttributeError(f"module 'aseis' has no attribute {name!r}")
+
+
 __all__ = [
     "ProgramError",
     "ProgramNotFoundError",
+    "Stream",
+    "Trace",
     "VelocityModel",
     "__version__",
     "available_programs",
     "program_path",
+    "read",
 ]

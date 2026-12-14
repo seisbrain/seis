@@ -10,6 +10,7 @@ members = [
   "crates/aseis-pick",
   "crates/aseis-pyocto",
   "crates/aseis-py",
+  "crates/aseis-waveform",
 ]
 exclude = ["fuzz"]
 

@@ -210,6 +210,7 @@ dependencies = [
  "aseis-nonlinloc",
  "aseis-pick",
  "aseis-pyocto",
+ "aseis-waveform",
  "ndarray",
  "numpy",
  "pyo3",
@@ -224,6 +225,16 @@ dependencies = [
  "aseis-core",
  "aseis-nonlinloc",
  "ndarray",
+ "proptest",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "aseis-waveform"
+version = "0.1.0"
+dependencies = [
+ "approx",
  "proptest",
  "rayon",
  "thiserror",

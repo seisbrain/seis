@@ -20,6 +20,7 @@ bibliography:
   - bib/hypodd.bib
   - bib/pick.bib
   - bib/pyocto.bib
+  - bib/waveform.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -62,6 +63,7 @@ user_guide:
       - installation.qmd
   - section: Programs
     contents:
+      - waveform.qmd
       - pick.qmd
       - pyocto.qmd
       - hypoinverse.qmd
@@ -79,6 +81,14 @@ reference:
   desc: The public functions and classes of each program, and the shared helpers they use.
   package: aseis
   sections:
+    - title: Waveforms
+      desc: ObsPy's Trace and Stream with their processing methods in Rust.
+      contents:
+        - waveform.Trace
+        - waveform.Stream
+        - waveform.read
+        - waveform.from_obspy
+        - waveform.to_obspy
     - title: Phase picking
       desc: Characteristic functions, triggers and pickers on ObsPy streams.
       contents:

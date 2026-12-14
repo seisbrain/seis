@@ -1,0 +1,47 @@
+[package]
+name = "aseis-waveform-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aseis-waveform = { path = "../../crates/aseis-waveform" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "filter_design"
+path = "fuzz_targets/filter_design.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kernels"
+path = "fuzz_targets/kernels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trim"
+path = "fuzz_targets/trim.rs"
+test = false
+doc = false
+bench = false

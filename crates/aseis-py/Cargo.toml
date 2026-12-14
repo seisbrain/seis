@@ -20,6 +20,7 @@ aseis-hypoinverse = { path = "../aseis-hypoinverse" }
 aseis-nonlinloc = { path = "../aseis-nonlinloc" }
 aseis-pick = { path = "../aseis-pick" }
 aseis-pyocto = { path = "../aseis-pyocto" }
+aseis-waveform = { path = "../aseis-waveform" }
 arrow-array = { version = "60.1", features = ["ffi"] }
 arrow-buffer = "60.1"
 arrow-data = { version = "60.1", features = ["ffi"] }

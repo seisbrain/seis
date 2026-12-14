@@ -1,0 +1,55 @@
+[package]
+name = "aseis-hypodd-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-hypodd = { path = "../../crates/aseis-hypodd" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "parsers"
+path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ph2dt"
+path = "fuzz_targets/ph2dt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relocate"
+path = "fuzz_targets/relocate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rays"
+path = "fuzz_targets/rays.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "solvers"
+path = "fuzz_targets/solvers.rs"
+test = false
+doc = false
+bench = false

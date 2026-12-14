@@ -1,0 +1,97 @@
+[package]
+name = "aseis-nonlinloc-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-nonlinloc = { path = "../../crates/aseis-nonlinloc" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "control"
+path = "fuzz_targets/control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "obs"
+path = "fuzz_targets/obs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hyp"
+path = "fuzz_targets/hyp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "grid_header"
+path = "fuzz_targets/grid_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scatter"
+path = "fuzz_targets/scatter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "angles"
+path = "fuzz_targets/angles.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eikonal"
+path = "fuzz_targets/eikonal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "interpolate"
+path = "fuzz_targets/interpolate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "locate"
+path = "fuzz_targets/locate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "projection"
+path = "fuzz_targets/projection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plfd"
+path = "fuzz_targets/plfd.rs"
+test = false
+doc = false
+bench = false

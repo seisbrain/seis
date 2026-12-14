@@ -1,0 +1,83 @@
+[package]
+name = "aseis-growclust-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-growclust = { path = "../../crates/aseis-growclust" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "inputs"
+path = "fuzz_targets/inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control"
+path = "fuzz_targets/control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outputs"
+path = "fuzz_targets/outputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relocate"
+path = "fuzz_targets/relocate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tables"
+path = "fuzz_targets/tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "projection"
+path = "fuzz_targets/projection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "grid"
+path = "fuzz_targets/grid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nll_header"
+path = "fuzz_targets/nll_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relocate_3d"
+path = "fuzz_targets/relocate_3d.rs"
+test = false
+doc = false
+bench = false

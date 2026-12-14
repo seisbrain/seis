@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/aseis-core",
+  "crates/aseis-growclust",
+  "crates/aseis-hash",
+  "crates/aseis-hypodd",
+  "crates/aseis-hypoinverse",
+  "crates/aseis-nonlinloc",
+  "crates/aseis-py",
+]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+rust-version = "1.89"
+
+[workspace.dependencies]
+ndarray = "0.17"
+rayon = "1.12"
+thiserror = "2"
+proptest = "1.12"
+approx = "0.5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

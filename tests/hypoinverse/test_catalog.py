@@ -1,0 +1,499 @@
+"""
+The catalog API on the shared event tables: input and output kinds,
+``inplace``, checks before the catalog is read, and the deliberate changes
+of the migration onto the shared core (PORTING.md, "Migration onto the
+shared core").
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import pickle
+import warnings
+
+import numpy as np
+import pytest
+from obspy import Catalog, UTCDateTime
+from obspy.core.event import (
+    Event,
+    Pick,
+    QuantityError,
+    ResourceIdentifier,
+    WaveformStreamID,
+)
+
+from aseis.core import tables as T
+from aseis.core import warnings as aw
+from aseis.core.select import preferred_origins
+from aseis.hypoinverse import (
+    DEFAULTS,
+    DuplicatePickWarning,
+    HypoinverseWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    _catalog,
+    layered_model,
+    locate,
+    weight_codes,
+)
+from aseis.hypoinverse._catalog import pick_uncertainty
+from aseis.reference import hypoinverse as reference
+from aseis.reference.hypoinverse.formats import PhaseLine
+from aseis.testing import make_synthetic_dataset
+
+
+@pytest.fixture(scope="module")
+def dataset():
+    ds = make_synthetic_dataset(n_events=3, seed=5, pick_noise=0.03)
+    for e, ev in enumerate(ds.catalog):
+        for k, pick in enumerate(ev.picks):
+            pick.resource_id = ResourceIdentifier(f"smi:local/pick/{e}/{k}")
+    return ds
+
+
+def located(result) -> np.ndarray:
+    """(latitude, longitude, depth m, time ns) of each event's new origin."""
+    t = T.to_tables(result)
+    o = preferred_origins(t)
+    o = o[o["method_id"].str.endswith("hypoinverse").to_numpy()]
+    time = o["time"].to_numpy().view(np.int64).astype(np.float64)
+    return np.column_stack(
+        [o[c].to_numpy(np.float64) for c in ("latitude", "longitude", "depth")] + [time]
+    )
+
+
+def run(catalog, dataset, **kwargs):
+    return locate(catalog, dataset.inventory, dataset.model, **kwargs)
+
+
+def test_output_kinds_agree(dataset):
+    cat = dataset.catalog
+    out = run(cat, dataset)
+    assert isinstance(out, Catalog) and out is not cat
+    want = located(out)
+    assert want.shape == (3, 4)
+    tables = T.to_tables(cat)
+    result = run(tables, dataset)
+    assert isinstance(result, T.EventTables)
+    np.testing.assert_array_equal(located(result), want)
+    # obsplus pydantic catalogs hold times to the microsecond, so their
+    # picks move by up to 0.5 us and the locations by far less than that.
+    result = run(T.from_tables(tables, "pydantic"), dataset)
+    assert T.object_kind(result) == "pydantic"
+    diff = np.abs(located(result) - want).max(axis=0)
+    assert (diff < [1e-7, 1e-7, 0.01, 2e3]).all(), diff  # deg, deg, m, ns
+    as_tables = run(cat, dataset, output="tables")
+    assert isinstance(as_tables, T.EventTables)
+    np.testing.assert_array_equal(located(as_tables), want)
+    assert len(as_tables.arrivals) == sum(
+        len(ev.preferred_origin().arrivals) for ev in out
+    )
+    one = run(cat[0], dataset)
+    assert isinstance(one, Event)
+    np.testing.assert_array_equal(located(one), want[:1])
+
+
+def test_tables_with_events_interleaved(dataset):
+    # Each event's picks go to the engine as phase cards in the order the
+    # event lists its channels (as Hypoinverse reads a phase file; within
+    # an event the order matters, see tests/hypoinverse/test_hypoinverse_reference.py).
+    # Tables may interleave the picks of several events: any interleaving
+    # that keeps each event's own order gives the same results, bit for bit.
+    tables = T.to_tables(dataset.catalog)
+    want = located(run(tables, dataset))
+    event = tables.picks["event_id"].to_numpy(dtype=object)
+    for seed in range(5):
+        labels = event[np.random.default_rng(seed).permutation(len(event))]
+        order = np.empty(len(event), dtype=np.int64)
+        for e in np.unique(event):
+            order[labels == e] = np.flatnonzero(event == e)
+        assert (order != np.arange(len(event))).any()
+        shuffled = tables.copy()
+        shuffled.picks = tables.picks.iloc[order].reset_index(drop=True)
+        np.testing.assert_array_equal(located(run(shuffled, dataset)), want)
+
+
+#: S times after the P's minute at both ends of the card's F5.2 seconds
+#: field and one centisecond beyond, with whether the S is on its P's card.
+CARD_ENDS = {999.99: True, 1000.0: False, -99.99: True, -100.0: False}
+
+
+def test_card_field_endpoints(dataset):
+    # The card rule compares centiseconds: epoch differences put 999.99 s
+    # just beyond the field (999.9900000095 s). The reference writer holds
+    # what the rule puts on a card and refuses one centisecond more, also
+    # below the minute.
+    base = UTCDateTime(2020, 1, 1)
+    cat = Catalog()
+    for e, s in enumerate(CARD_ENDS):
+        ev = Event(resource_id=ResourceIdentifier(f"smi:local/ends/{e}"))
+        for phase, t in (("P", base + 10), ("S", base + s)):
+            ev.picks.append(
+                Pick(
+                    time=t,
+                    phase_hint=phase,
+                    waveform_id=WaveformStreamID("XX", "S000", "", "HHZ"),
+                )
+            )
+        cat.append(ev)
+    inputs = _catalog.collect(
+        cat,
+        dataset.inventory,
+        weight_thresholds=DEFAULTS["weight_thresholds"],
+        use_catalog_trial=False,
+    )
+    t = inputs.picks["seconds"].to_numpy()
+    assert t[1] - 60 * math.floor(t[0] / 60) > 999.99
+    starts = inputs.card_starts()
+    assert starts[::2].all()
+    assert (~starts[1::2]).tolist() == list(CARD_ENDS.values())
+    for s, on_card in CARD_ENDS.items():
+        line = PhaseLine("S000", "XX", "HHZ", "", p_time=base + 10, s_time=base + s)
+        if on_card:
+            assert line.format()[41:46] == f"{round(s * 100):5d}"
+        else:
+            with pytest.raises(ValueError, match="does not fit"):
+                line.format()
+
+
+def test_picks_are_read_as_phase_cards(dataset):
+    # One card per channel, in the order the channels first appear, with
+    # its P before its S; an S beyond the card's seconds (999.99 s after
+    # its P's minute) is a card of its own, as in the engine.
+    cat = Catalog([dataset.catalog[0].copy()])
+    picks = cat[0].picks
+    for p in picks:
+        p.waveform_id.channel_code = "HHZ"
+    picks.reverse()  # each station's S listed before its P
+    late = next(p for p in picks if p.phase_hint == "S")
+    late.time += 1000
+    inputs = _catalog.collect(
+        cat,
+        dataset.inventory,
+        weight_thresholds=DEFAULTS["weight_thresholds"],
+        use_catalog_trial=False,
+    )
+    listed = [(p.waveform_id.station_code, p.phase_hint) for p in picks]
+    first: dict[str, int] = {}
+    for k, (station, _) in enumerate(listed):
+        first.setdefault(station, k)
+    want = sorted(listed, key=lambda x: (first[x[0]], x[1]))
+    pk = inputs.picks
+    assert list(zip(pk["station"], pk["phase"], strict=True)) == want
+    assert want[0][1] == "P" and want[1][1] == "S"  # listed S, P
+    on_p_card = (pk["phase"] == "S") & (pk["station"] != late.waveform_id.station_code)
+    np.testing.assert_array_equal(inputs.card_starts(), ~on_p_card.to_numpy())
+
+
+def test_arrivals_keep_the_catalog_order(dataset):
+    cat = dataset.catalog.copy()
+    for ev in cat:
+        ev.picks.reverse()
+    for ev in run(cat, dataset):
+        arrivals = [str(a.pick_id) for a in ev.preferred_origin().arrivals]
+        listed = [str(p.resource_id) for p in ev.picks]
+        assert arrivals == [i for i in listed if i in set(arrivals)]
+        assert len(arrivals) > 2
+
+
+def test_inplace(dataset):
+    cat = dataset.catalog.copy()
+    before = pickle.dumps(cat)
+    out = run(cat, dataset)
+    assert pickle.dumps(cat) == before
+    # Unchanged objects are shared, new origins are not in the input.
+    assert out[0].picks[0] is cat[0].picks[0]
+    assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
+    same = run(cat, dataset, inplace=True)
+    assert same is cat and len(cat[0].origins) == 2
+    np.testing.assert_array_equal(located(same), located(out))
+    tables = T.to_tables(dataset.catalog)
+    assert run(tables, dataset, inplace=True) is tables
+    assert len(tables.origins) == 6
+
+
+class Unreadable(Catalog):
+    """A catalog that fails when its events are read, by any path."""
+
+    @property
+    def events(self):
+        raise AssertionError("the catalog was read")
+
+    @events.setter
+    def events(self, value):
+        pass
+
+    def __iter__(self):
+        raise AssertionError("the catalog was read")
+
+
+def test_checks_come_before_the_catalog_is_read(dataset):
+    def call(**kwargs):
+        return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs)
+
+    with pytest.raises(AssertionError, match="was read"):
+        call()  # the sentinel works
+    with pytest.raises(ValueError, match="inplace=True"):
+        call(output="tables", inplace=True)
+    with pytest.raises(ValueError, match="output must be one of"):
+        call(output="csv")
+    with pytest.raises(ValueError, match="trial"):
+        call(trial_depth=-1.0)
+    with pytest.raises(ValueError, match="weight_thresholds"):
+        call(weight_thresholds=[[0.1]])
+    with pytest.raises(ValueError, match="own S velocities"):
+        call(vp_vs=1.7)
+    with pytest.raises(TypeError, match="velocity_model must be"):
+        locate(Unreadable(), dataset.inventory, "model")
+    with pytest.raises(ValueError, match="inplace=True"):
+        reference.locate(
+            Unreadable(),
+            dataset.inventory,
+            dataset.model,
+            output="tables",
+            inplace=True,
+        )
+
+
+def test_defaults_are_read_only():
+    assert isinstance(DEFAULTS, dict)
+    with pytest.raises(TypeError):
+        DEFAULTS["trial_depth"] = 3.0  # type: ignore[index]
+    copied = DEFAULTS.copy()
+    copied["trial_depth"] = 3.0
+    assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
+        k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
+    }
+    assert DEFAULTS["trial_depth"] == 5.0
+    assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
+    assert DEFAULTS["vp_vs"] == 1.73 and DEFAULTS["s_offset"] == 0.0
+
+
+def test_warning_kinds():
+    for ours, shared in (
+        (LocationFailedWarning, aw.LocationFailedWarning),
+        (MissingStationWarning, aw.MissingStationWarning),
+        (DuplicatePickWarning, aw.DuplicatePickWarning),
+        (PickSkippedWarning, aw.PickSkippedWarning),
+    ):
+        assert issubclass(ours, HypoinverseWarning) and issubclass(ours, shared)
+    assert issubclass(HypoinverseWarning, aw.AseisWarning)
+    # As in the core: a duplicate pick is a skipped pick; neither is an
+    # event's warning.
+    assert issubclass(DuplicatePickWarning, PickSkippedWarning)
+    assert not issubclass(PickSkippedWarning, aw.EventSkippedWarning)
+
+
+def test_shared_filters_catch_hypoinverse_warnings(dataset):
+    cat = dataset.catalog[:1].copy()
+    cat[0].picks[0].waveform_id.station_code = "NOPE"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", aw.MissingStationWarning)
+        with pytest.raises(MissingStationWarning, match=r"XX\.NOPE\.\.HHZ"):
+            run(cat, dataset)
+
+
+def test_preferred_origin_of_another_event_is_not_used(dataset):
+    # Before the migration ObsPy resolved the id to event 1's origin, an
+    # hour away, so the picks were skipped and the event was not located.
+    cat = dataset.catalog.copy()
+    cat[0].preferred_origin_id = cat[1].origins[0].resource_id
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HypoinverseWarning)
+        out = run(cat, dataset)
+    np.testing.assert_array_equal(located(out), located(run(dataset.catalog, dataset)))
+
+
+def test_picks_without_ids_are_linked(dataset):
+    cat = dataset.catalog[:1].copy()
+    for pick in cat[0].picks[:2]:
+        pick.resource_id = None
+    out = run(cat, dataset)[0]
+    origin = out.preferred_origin()
+    picks = {str(p.resource_id): p for p in out.picks}
+    assert None not in [p.resource_id for p in out.picks]
+    assert all(str(a.pick_id) in picks for a in origin.arrivals)
+    used = {
+        picks[str(a.pick_id)].waveform_id.station_code
+        for a in origin.arrivals
+        if a.time_weight is None or a.time_weight > 0
+    }
+    assert origin.quality.used_station_count == len(used) == 16
+
+
+def test_events_without_ids_get_one(dataset):
+    cat = dataset.catalog[:2].copy()
+    cat[0].resource_id = None
+    cat[1].picks = []
+    cat[1].resource_id = None
+    ids = T.to_tables(cat).events["event_id"].tolist()
+    assert all(i.startswith("smi:local/aseis/event/") for i in ids)
+    with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
+        out = run(cat, dataset)
+    assert len(rec) == 1
+    # The located event carries its table id; the other is returned as it
+    # was (an event of its own, sharing its objects with the input).
+    assert str(out[0].resource_id) == ids[0]
+    assert out[1] == cat[1] and out[1].resource_id is None
+    assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
+    assert out[1].origins[0] is cat[1].origins[0]
+    assert out[0].preferred_origin().method_id is not None
+
+
+def test_repeated_pick_id_uses_the_first(dataset):
+    # A pick appended twice is used once (the core keeps the first of a
+    # repeated resource id, with a DuplicateWarning); the event is located
+    # as without the copy. Before the migration the copy was left out as a
+    # duplicate pick of its channel, with a DuplicatePickWarning.
+    cat = dataset.catalog.copy()
+    base = run(cat, dataset)
+    cat[1].picks.append(copy.deepcopy(cat[1].picks[0]))
+    with pytest.warns(aw.DuplicateWarning, match="smi:local/pick/1/0") as rec:
+        out = run(cat, dataset)
+    assert [r.category for r in rec] == [aw.DuplicateWarning]
+    assert [len(e.origins) for e in out] == [2] * len(cat)
+    got, want = out[1].preferred_origin(), base[1].preferred_origin()
+    assert (got.time, got.latitude, got.longitude, got.depth) == (
+        want.time,
+        want.latitude,
+        want.longitude,
+        want.depth,
+    )
+    assert len(got.arrivals) == len(want.arrivals)
+
+
+def test_repeated_events_are_located_alike(dataset):
+    ev = dataset.catalog[0]
+    cat = Catalog([ev, copy.deepcopy(ev)])
+    out = run(cat, dataset)
+    assert [str(e.resource_id) for e in out] == [str(ev.resource_id)] * 2
+    first, second = (e.preferred_origin() for e in out)
+    assert first is not second and first.resource_id != second.resource_id
+    assert (first.latitude, first.depth, first.time) == (
+        second.latitude,
+        second.depth,
+        second.time,
+    )
+    # Warnings name the copy by its table id.
+    cat[1].picks = []
+    with pytest.warns(LocationFailedWarning, match=f"{ev.resource_id}#2 "):
+        run(cat, dataset)
+
+
+def test_nan_and_infinite_uncertainties(dataset):
+    np.testing.assert_array_equal(
+        weight_codes(
+            [np.nan, np.inf, -1.0, 0.05, 0.06, 0.4, 0.41], DEFAULTS["weight_thresholds"]
+        ),
+        [0, 4, 0, 0, 1, 3, 4],
+    )
+    # The first threshold an uncertainty is at or below wins, sorted or not.
+    np.testing.assert_array_equal(weight_codes([0.1, 0.3], (0.2, 0.15)), [0, 4])
+    cat = dataset.catalog[:1].copy()
+    base = run(cat, dataset)[0].preferred_origin()
+    picks = cat[0].picks
+    picks[0].time_errors = QuantityError(uncertainty=math.nan)  # full weight
+    picks[2].time_errors = QuantityError(uncertainty=math.inf)  # code 4, unused
+    picks[4].time_errors = QuantityError(lower_uncertainty=math.inf)  # mean: inf
+    picks[6].time_errors = QuantityError(lower_uncertainty=0.0, upper_uncertainty=0.04)
+    # An upper uncertainty alone is not used: full weight.
+    picks[8].time_errors = QuantityError(upper_uncertainty=math.inf)
+    # A lower one alone: half of it (a missing upper counts as 0), code 3.
+    picks[10].time_errors = QuantityError(lower_uncertainty=0.6)
+    picks[12].time_errors = QuantityError(lower_uncertainty=0.9, upper_uncertainty=0.0)
+    picks[14].time_errors = QuantityError(
+        lower_uncertainty=math.inf, upper_uncertainty=1
+    )
+    origin = run(cat, dataset)[0].preferred_origin()
+    weight = {str(a.pick_id): a.time_weight for a in origin.arrivals}
+    before = {str(a.pick_id): a.time_weight for a in base.arrivals}
+    ids = [str(p.resource_id) for p in picks]
+    for k in (2, 4, 12, 14):  # codes 4: unused
+        assert weight[ids[k]] == 0.0 < before[ids[k]], k
+    for k in (0, 6, 8, 10):  # codes 0, 0, 0, 3
+        assert weight[ids[k]] > 0, k
+    assert weight[ids[10]] < before[ids[10]]
+    # The rule on the raw columns, case by case (the cases of the
+    # before/after comparison, PORTING.md): uncertainty where given, else
+    # the mean of lower and upper (a missing upper counting as 0) where the
+    # lower is given, else none.
+    nan, inf = math.nan, math.inf
+    cases = [  # (uncertainty, lower, upper) -> code
+        ((nan, nan, nan), 0),
+        ((inf, nan, nan), 4),
+        ((-1.0, nan, nan), 0),
+        ((0.3, 0.01, 0.01), 3),
+        ((nan, nan, 0.9), 0),
+        ((nan, nan, inf), 0),
+        ((nan, inf, nan), 4),
+        ((nan, 0.1, nan), 0),
+        ((nan, 0.3, nan), 2),
+        ((nan, 0.3, 0.3), 3),
+        ((nan, 0.3, 0.15), 3),
+        ((nan, inf, -inf), 0),
+        ((nan, 1e308, 1e308), 4),
+    ]
+    unc, lower, upper = np.array([c for c, _ in cases]).T
+    np.testing.assert_array_equal(
+        weight_codes(
+            pick_uncertainty(unc, lower, upper), DEFAULTS["weight_thresholds"]
+        ),
+        [code for _, code in cases],
+    )
+
+
+def test_reference_takes_the_ports_defaults():
+    import inspect
+
+    params = inspect.signature(reference.locate).parameters
+    for name in (
+        "trial_depth",
+        "fix_depth",
+        "use_catalog_trial",
+        "min_stations",
+        "reading_error",
+        "weight_thresholds",
+    ):
+        assert name in DEFAULTS and params[name].default is None
+    assert params["output"].default is None and params["inplace"].default is False
+
+
+def test_crust_model_catalog(dataset):
+    # A CrustModel without S velocities locates P picks with vp_vs.
+    p = layered_model(dataset.model, "P")
+    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs=1.75)
+    assert out[0].preferred_origin().method_id is not None
+
+
+def test_nan_station_latitude_is_missing_and_inf_is_an_error(dataset):
+    from test_hypoinverse_api import station_table
+
+    cat = dataset.catalog[:1]
+    stations = station_table(dataset, lambda k: 0.0)
+    first = cat[0].picks[0].waveform_id
+    row = (stations["station"] == first.station_code) & (
+        stations["channel"] == first.channel_code
+    )
+    assert row.sum() == 1
+    # NaN means missing: the channel's picks are left out with a warning.
+    missing = stations.copy()
+    missing.loc[row, "latitude"] = np.nan
+    with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
+        out = locate(cat, missing, dataset.model)
+    arrivals = out[0].preferred_origin().arrivals
+    assert str(cat[0].picks[0].resource_id) not in {str(a.pick_id) for a in arrivals}
+    # Infinite coordinates and a NaN longitude or elevation of a station
+    # with a latitude stay errors.
+    for column, value in (
+        ("latitude", np.inf),
+        ("longitude", -np.inf),
+        ("longitude", np.nan),
+        ("elevation", np.nan),
+    ):
+        bad = stations.copy()
+        bad.loc[row, column] = value
+        with pytest.raises(ValueError, match="station 0 has"):
+            locate(cat, bad, dataset.model)

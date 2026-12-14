@@ -1,0 +1,131 @@
+"""Locate and run the compiled programs bundled with aseis."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Sequence
+from importlib.resources import files
+from pathlib import Path
+
+#: Environment variable with extra directories (os.pathsep separated) that
+#: are searched for programs before the package's own ``bin`` directory.
+BIN_DIR_ENV = "ASEIS_BIN_DIR"
+
+#: Programs aseis knows about, mapped to the upstream package providing them.
+PROGRAMS = {
+    "hash_aseis": "HASH",
+    "hyp2000": "Hypoinverse",
+    "NLLoc": "NonLinLoc",
+    "Vel2Grid": "NonLinLoc",
+    "Vel2Grid3D": "NonLinLoc",
+    "Grid2Time": "NonLinLoc",
+    "Time2Angles": "NonLinLoc",
+    "Time2EQ": "NonLinLoc",
+    "LocSum": "NonLinLoc",
+    "NLDiffLoc": "NonLinLoc",
+    "Loc2ddct": "NonLinLoc",
+    "Loc2ssst": "NonLinLoc",
+    "growclust": "GrowClust",
+    "hypoDD": "HypoDD",
+    "ph2dt": "HypoDD",
+}
+
+_HYPODD_HINT = (
+    " HypoDD is not bundled because its license does not allow "
+    "redistribution; build aseis from source with ASEIS_HYPODD=ON to "
+    "include it (see the README)."
+)
+
+
+class ProgramNotFoundError(FileNotFoundError):
+    """Raised when a compiled program cannot be found."""
+
+
+class ProgramError(RuntimeError):
+    """Raised when a compiled program fails."""
+
+    def __init__(self, program: str, returncode: int, stdout: str, stderr: str):
+        self.program = program
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        tail = "\n".join((stdout + "\n" + stderr).strip().splitlines()[-20:])
+        super().__init__(
+            f"{program} failed with exit code {returncode}. Last output:\n{tail}"
+        )
+
+
+def _executable_name(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def package_bin_dir() -> Path:
+    """
+    Return the package's bin directory. importlib.resources also finds it
+    for editable installs, where the programs live in site-packages.
+    """
+    return Path(str(files("aseis").joinpath("bin")))
+
+
+def bin_dirs() -> list[Path]:
+    """Return the directories searched for programs, in order."""
+    extra = os.environ.get(BIN_DIR_ENV, "")
+    dirs = [Path(p) for p in extra.split(os.pathsep) if p]
+    dirs.append(package_bin_dir())
+    return dirs
+
+
+def program_path(name: str) -> Path:
+    """Return the path of a bundled program, raising if it is missing."""
+    exe = _executable_name(name)
+    for directory in bin_dirs():
+        candidate = directory / exe
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    msg = f"Program {name!r} was not found in {[str(d) for d in bin_dirs()]}."
+    if PROGRAMS.get(name) == "HypoDD":
+        msg += _HYPODD_HINT
+    raise ProgramNotFoundError(msg)
+
+
+def available_programs() -> dict[str, Path]:
+    """Return the known programs that are installed, with their paths."""
+    found = {}
+    for name in PROGRAMS:
+        try:
+            found[name] = program_path(name)
+        except ProgramNotFoundError:
+            continue
+    return found
+
+
+def run_program(
+    name: str,
+    args: Sequence[str | os.PathLike] = (),
+    *,
+    cwd: str | os.PathLike,
+    stdin: str | None = None,
+    timeout: float | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess:
+    """
+    Run a bundled program in ``cwd`` and return the completed process.
+
+    Output is captured as text. With ``check`` a non-zero exit code raises
+    ProgramError; several of the legacy programs exit with zero on error, so
+    the wrappers also validate the files the programs write.
+    """
+    path = program_path(name)
+    proc = subprocess.run(
+        [str(path), *map(str, args)],
+        cwd=cwd,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+    )
+    if check and proc.returncode != 0:
+        raise ProgramError(name, proc.returncode, proc.stdout, proc.stderr)
+    return proc

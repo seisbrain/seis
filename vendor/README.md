@@ -1,0 +1,39 @@
+# Vendored original programs
+
+These are the original programs that aseis rewrites in Rust. They are kept only as reference implementations (oracles) for differential tests. They are not built into aseis wheels. Build them with `scripts/build_reference.sh`.
+
+| Directory | Program | Upstream | Version | License |
+|---|---|---|---|---|
+| `hash/` | HASH | Hardebeck & Shearer, USGS; copy from https://github.com/victoragaba/SURG-Mars (`project/data/HASH_v1.2`), identical in its Fortran to https://github.com/cangyeone/focal-mechanisms (`hash/`) | v1.2 | US Government work, public domain |
+| `hypoinverse/` | Hypoinverse | Klein, USGS; copy from https://github.com/niosh-mining/pypoinverse (`hyp1.41`) | 1.41 | US Government work, public domain |
+| `nonlinloc/` | NonLinLoc | https://github.com/ut-beg-texnet/NonLinLoc (formerly alomax/NonLinLoc) | commit 3eb0c1e5be11e3cc4229f1130d4d11c4699b31da | GPL-3 |
+| `growclust/` | GrowClust | https://github.com/dttrugman/GrowClust | commit 53226cf7662ab5bab5db87138d1ae63227d4ba63 | GPL-3 |
+| (not vendored) | HypoDD | https://github.com/fwaldhauser/HypoDD, downloaded at build time by `cmake/hypodd` | commit fb40407fb768cbdc23a11e27bc841f5d4a98abb7 | none; the author asks that modified code not be redistributed |
+
+Removed from the upstream copies: object files, executables, archives (`.tgz`, `.zip`) and files marked `OLD`.
+
+## Modifications
+
+### HASH
+
+- `param.inc`: `npick0` raised from 500 to 1000.
+- `rot.inc`: grid spacing allowed down to 2 degrees (`dang0=2.0, ncoor=472410`).
+- `vel.inc`: takeoff-angle tables extended from 0–39 km depth (3 km step) and 0–200 km distance to 0–100 km depth and 0–300 km distance (2 km steps).
+- `aseis_driver.f` (new): a driver with a simple exchange-file protocol, documented in its header, used by `aseis.reference.hash`.
+
+### Hypoinverse
+
+- `source/allsubs.f`: converted CRLF line endings to LF, and removed a stray carriage return inside a comment that broke compilation with CMake/Ninja.
+
+### GrowClust
+
+- `SRC/grow_params.f90`: the algorithm parameters are module variables with the original defaults instead of `parameter` constants, and can be overridden by a `growclust_params` namelist read by the new subroutine `READ_ASEIS_PARAMS`.
+- `SRC/growclust.f90`: reads the namelist file given as an optional second command-line argument.
+
+### NonLinLoc
+
+None.
+
+### HypoDD
+
+`cmake/hypodd` only resizes array-dimension parameters (`hypoDD.inc`, `ph2dt.inc`) in the build directory. Nothing is redistributed.

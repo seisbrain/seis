@@ -1,0 +1,82 @@
+"""
+Small geographic helpers shared by the Python layers: longitude wrapping,
+spherical distances, and WGS84 geodesic distances and azimuths
+(:func:`gps2dist_azimuth`, a vectorized ``obspy.geodetics.gps2dist_azimuth``).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+#: Radius (km) of the sphere of :func:`distance_km` and :func:`ecef_km`.
+EARTH_RADIUS_KM = 6371.0
+
+
+def wrap_longitude(lon):
+    """
+    Longitudes wrapped into [-180, 180) degrees (a float for a scalar, an
+    array otherwise); values already in range are returned unchanged (bit
+    for bit), NaN stays NaN.
+    """
+    lon = np.asarray(lon, dtype=np.float64)
+    inside = (lon >= -180.0) & (lon < 180.0)
+    wrapped = np.mod(lon + 180.0, 360.0)
+    # A value a rounding error below -180 (mod 360) gives exactly 360.
+    wrapped = np.where(wrapped >= 360.0, 0.0, wrapped) - 180.0
+    out = np.where(inside | np.isnan(lon), lon, wrapped)
+    return float(out) if out.ndim == 0 else out
+
+
+def distance_km(lat1, lon1, lat2, lon2) -> np.ndarray:
+    """
+    Great-circle distances (km) on the 6371 km sphere between points in
+    degrees (arrays broadcast; haversine formula).
+    """
+    p1, p2 = np.radians(lat1), np.radians(lat2)
+    dp, dl = p2 - p1, np.radians(np.asarray(lon2) - np.asarray(lon1))
+    a = np.sin(dp / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dl / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+
+
+def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
+    """
+    Distance (m), azimuth and back azimuth (degrees) between points 1 and 2
+    (latitude and longitude in degrees, arrays that broadcast) on the WGS84
+    ellipsoid: ``obspy.geodetics.gps2dist_azimuth`` for every pair (with
+    GeographicLib; Karney's algorithm, in Rust, on aseis's thread pool), so
+    nearly antipodal pairs are solved too. The azimuth is clockwise from
+    north from point 1 to point 2, in [0, 360); the back azimuth is the
+    azimuth at point 2 plus 180, in [0, 360]. NaN where a coordinate is NaN
+    or infinite or a latitude lies outside [-90, 90]. Returns three float64
+    arrays of the broadcast shape (0-d for scalars).
+    """
+    from aseis._aseis import common
+
+    arrays = np.broadcast_arrays(
+        *(np.asarray(x, dtype=np.float64) for x in (lat1, lon1, lat2, lon2))
+    )
+    shape = arrays[0].shape
+    if len(shape) != 1:  # (1-D inputs, broadcast ones too, are read in place)
+        arrays = [a.reshape(-1) for a in arrays]
+    return tuple(out.reshape(shape) for out in common.wgs84_inverse(*arrays))
+
+
+def ecef_km(lat, lon, depth_km) -> np.ndarray:
+    """
+    Cartesian coordinates (km, shape ``(n, 3)``) of points at a latitude,
+    longitude (degrees) and depth (km below the 6371 km sphere).
+    """
+    p, lam = np.radians(lat), np.radians(lon)
+    r = EARTH_RADIUS_KM - np.asarray(depth_km, dtype=np.float64)
+    return np.column_stack(
+        [r * np.cos(p) * np.cos(lam), r * np.cos(p) * np.sin(lam), r * np.sin(p)]
+    )
+
+
+__all__ = [
+    "EARTH_RADIUS_KM",
+    "distance_km",
+    "ecef_km",
+    "gps2dist_azimuth",
+    "wrap_longitude",
+]

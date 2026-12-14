@@ -1,0 +1,448 @@
+"""
+NonLinLoc file formats: parsing, writing back, and hypothesis fuzzing of
+every parser (valid text with at most one aspect perturbed: never a crash,
+only ``ValueError``; on a seeded sample the success path is reached often).
+
+The files in ``data/`` were written by the original programs (Vel2Grid,
+Grid2Time and NLLoc v7.1.07) for ``aseis.testing.make_synthetic_dataset``
+and cut to a few lines.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pytest
+from aseis._aseis import nonlinloc as _nll
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from nll_helpers import PROJECTION, SAMPLE_SEED, Draws, pick_arrays, small_grids
+
+from aseis import nonlinloc as nll
+
+DATA = Path(__file__).parent / "data"
+HYP = (DATA / "event.hyp").read_text()
+OBS = (DATA / "picks.obs").read_text()
+CONTROL = (DATA / "control.in").read_text()
+HEADER = (
+    "1 277 83  0.000000 0.000000 -1.000000  0.500000 0.500000 0.500000 TIME2D FLOAT\n"
+    "XX_S003_-- 34.501056 -0.212019 0.000000\n"
+    "TRANSFORM  AZIMUTHAL_EQUIDIST RefEllipsoid WGS-84  LatOrig 40.002608  "
+    "LongOrig -119.991819  RotCW 0.000000\n"
+)
+JUNK = [
+    "nan",
+    "inf",
+    "-1e309",
+    "1e400",
+    "x",
+    "",
+    "-",
+    "999999999999999999999",
+    "\x00",
+    "é",
+    "-0",
+]
+
+
+def test_hyp():
+    (h,) = nll.parse_hyp(text=HYP)
+    v = h["values"]
+    assert h["status"] == "LOCATED" and h["status_comment"] == "Location completed."
+    assert h["file_root"] == "./loc/aseis.20240501.120056_1.grid0"
+    assert v["HYPOCENTER.x"] == 4.83381 and v["QUALITY.Nphs"] == 32
+    assert v["STATISTICS.ZZ"] == 0.121243 and v["VPVSRATIO.VpVsRatio"] == 1.75
+    assert h["text"]["PUBLIC_ID"] == "1"
+    assert h["origin_time"] == pytest.approx(1714564853.574124, abs=1e-6)
+    ph = h["phases"]
+    assert ph["station"][:2] == ["XX_S012_--", "XX_S012_--"] and ph["phase"][:2] == [
+        "P",
+        "S",
+    ]
+    assert ph["first_motion"][0] == "U"
+    np.testing.assert_allclose(ph["residual"][:2], [0.0002, -0.0093])
+    np.testing.assert_allclose(ph["takeoff_angle"][:2], [155.6, 155.6])
+    assert ph["ray_quality"].dtype == np.int64 and ph["ray_quality"][0] == 9
+    assert ph["time"][0] == pytest.approx(1714564856.2287, abs=1e-6)
+    # multi-event text
+    two = nll.parse_hyp(text=HYP + HYP)
+    assert len(two) == 2
+    for bad in (
+        HYP.replace("END_NLLOC", ""),
+        HYP + HYP.split("\n", 1)[0],
+        "NLLOC x\nNLLOC y\nEND_NLLOC\n",
+    ):
+        with pytest.raises(ValueError):
+            nll.parse_hyp(text=bad)
+    assert nll.parse_hyp(text="") == []
+
+
+def test_obs():
+    obs = nll.parse_obs(text=OBS)
+    assert obs["public_id"] == ["1"] and list(obs["offsets"]) == [0, 8]
+    assert obs["station"][0] == "XX_S000_--" and obs["phase"][:2] == ["P", "S"]
+    assert (
+        obs["instrument"][0] == "?"
+        and obs["component"][1] == "HHE"
+        and obs["onset"][0] == "i"
+    )
+    assert obs["error_type"][0] == "GAU"
+    np.testing.assert_allclose(obs["error"], 0.02)
+    assert obs["time"][0] == pytest.approx(1714564861.0764, abs=1e-6)
+    assert obs["time"].dtype == np.float64 and obs["offsets"].dtype == np.int64
+    assert np.isnan(obs["amplitude"]).all() or (obs["amplitude"] == -1).all()
+    # quality classes map to errors; negative GAU errors take the class 0
+    # error for P phases (as LOCPHASEID decides) and class 1 otherwise
+    text = (
+        "STA ? ? ? Pg ? 20240101 0000 1.0 GAU -1 -1 -1 -1\n"
+        "STA ? ? ? Px ? 20240101 0000 1.0 QUAL 2 -1 -1 -1\n"
+    )
+    alt = nll.parse_obs(
+        text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pg", "Pn"])]
+    )
+    assert alt["phase"] == ["Pg", "Px"] and list(alt["error"]) == [0.1, 0.7]
+    alt = nll.parse_obs(text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pn"])])
+    assert list(alt["error"]) == [0.5, 0.7]
+    two = nll.parse_obs(text=OBS + "\n" + OBS)
+    assert list(two["offsets"]) == [0, 8, 16] and two["public_id"] == ["1", "1"]
+    # lines that are not phase lines are skipped, as by the original
+    assert (
+        nll.parse_obs(text="STA ? ? ? P ? 2024 0000 x GAU 0.1 -1 -1 -1\n")["station"]
+        == []
+    )
+    # classes beyond the table take its last error, as in the original
+    assert (
+        nll.parse_obs(
+            text="STA ? ? ? P ? 20240101 0000 1.0 QUAL 7 -1 -1 -1\n",
+            qual2err=[0.1, 0.3],
+        )["error"][0]
+        == 0.3
+    )
+    with pytest.raises(ValueError, match="LOCQUAL2ERR"):
+        nll.parse_obs(
+            text="STA ? ? ? P ? 20240101 0000 1.0 QUAL 7 -1 -1 -1\n", qual2err=[]
+        )
+
+
+def test_control():
+    statements = nll.parse_control(text=CONTROL)
+    d = dict(statements)
+    assert d["CONTROL"] == {"message_flag": 1, "random_seed": 54321}
+    assert d["LOCGRID"]["save"] == "SAVE"
+    assert nll.parse_control(text=nll.format_control(statements)) == statements
+    assert set(nll.CONTROL_FIELDS) >= {
+        "LAYER",
+        "LOCSEARCH",
+        "GTSRCE",
+        "TRANS",
+        "LOCMETH",
+    }
+    inputs = nll.control_inputs(text=CONTROL)
+    assert inputs["layers"].shape == (4, 7) and inputs["station"] == [
+        "XX_S000_--",
+        "XX_S001_--",
+        "XX_S002_--",
+    ]
+    assert inputs["locate"]["seed"] == 54321 and inputs["locate"]["octree"][:3] == (
+        10,
+        10,
+        5,
+    )
+    # comments and unknown statements
+    parsed = nll.parse_control(text="# c\nFOO bar baz\n\nLOCGAU 0.1 0.0\n")
+    assert parsed[0] == ("FOO", {"text": "bar baz"})
+    with pytest.raises(ValueError):
+        nll.parse_control(text="LOCGAU x 0.0\n")
+    with pytest.raises(ValueError):
+        nll.format_control([("LOCGAU", {"nonsense": 1})])
+    # without a search: no locate arguments
+    assert nll.control_inputs(text="LAYER 0 5 0 3 0 2.7 0\n")["locate"] is None
+    with pytest.raises(ValueError):
+        nll.control_inputs(
+            text=CONTROL.replace(
+                "LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1",
+                "LOCSEARCH OCT 10 10 5 0.01 20000 1000 1 1",
+            )
+        )
+
+
+def test_control_inputs_pass_to_locate_arrays():
+    """The documented round trip: ``control_inputs(...)["locate"]`` goes
+    straight into ``locate_arrays`` (``LOCGRID`` as ``search_grid``,
+    ``TRANS`` as the projection)."""
+    trans = PROJECTION.trans
+    text = (
+        "CONTROL 1 54321\n"
+        f"TRANS {trans}\n"
+        "LOCSEARCH OCT 6 6 3 0.05 2000 200 0 1\n"
+        "LOCGRID 21 21 13 -10.0 -10.0 -1.0 1.0 1.0 1.0 PROB_DENSITY SAVE\n"
+        "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 -1 -1.0 1\n"
+        "LOCGAU 0.1 0.0\n"
+        "LOCPHASEID P P Pg\n"
+    )
+    inputs = nll.control_inputs(text=text)
+    kw = inputs["locate"]
+    assert kw["search_grid"] == ([21, 21, 13], [-10.0, -10.0, -1.0], [1.0] * 3)
+    assert not {"search_shape", "search_origin", "search_spacing"} & set(kw)
+    grids = small_grids()
+    truth = (2.0, -1.5, 6.0)
+    res = nll.locate_arrays(**pick_arrays(grids, [truth], [500.0]), grids=grids, **kw)
+    assert list(res["status"]) == [0] and len(res["dropped_pick"]) == 0
+    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=0.2)
+    lat, lon = PROJECTION.to_latlon(*res["hypocenter"][0, :2])
+    assert res["latitude"][0] == pytest.approx(lat[0], abs=1e-9)
+    assert res["longitude"][0] == pytest.approx(lon[0], abs=1e-9)
+
+
+def test_scatter(tmp_path):
+    rng = np.random.default_rng(0)
+    samples = rng.normal(size=(50, 4)).astype(np.float32).astype(np.float64)
+    nll.write_scatter(tmp_path / "a.scat", samples)
+    p, back = nll.read_scatter(tmp_path / "a.scat")
+    np.testing.assert_array_equal(back, samples)
+    assert p == pytest.approx(samples[:, 3].max())
+    nll.write_scatter(tmp_path / "b.scat", np.zeros((0, 4)))
+    assert nll.read_scatter(tmp_path / "b.scat")[1].shape == (0, 4)
+    with pytest.raises(ValueError):
+        nll.write_scatter(tmp_path / "c.scat", np.zeros((3, 3)), 1.0)
+    (tmp_path / "d.scat").write_bytes(b"\x05\0\0\0" + b"\0" * 12)
+    with pytest.raises(ValueError):
+        nll.read_scatter(tmp_path / "d.scat")
+
+
+def test_paths_and_text_are_explicit(tmp_path):
+    """A str or Path is a file path; text needs text=."""
+    (tmp_path / "x.hyp").write_text(HYP)
+    for source in (tmp_path / "x.hyp", str(tmp_path / "x.hyp")):
+        assert (
+            nll.parse_hyp(source)[0]["values"] == nll.parse_hyp(text=HYP)[0]["values"]
+        )
+    (tmp_path / "h.hdr").write_text(HEADER)
+    assert nll.parse_grid_header(tmp_path / "h.hdr") == nll.parse_grid_header(
+        text=HEADER
+    )
+    funcs = (
+        nll.parse_hyp,
+        nll.parse_obs,
+        nll.parse_control,
+        nll.control_inputs,
+        nll.parse_grid_header,
+    )
+    for f in funcs:
+        # text passed as a path is a missing file, never parsed
+        with pytest.raises(FileNotFoundError):
+            f(str(tmp_path / "missing"))
+        with pytest.raises(FileNotFoundError):
+            f("LOCGAU 0.1 0.0")
+        with pytest.raises(TypeError, match="not both or neither"):
+            f()
+        with pytest.raises(TypeError, match="not both or neither"):
+            f(tmp_path / "x.hyp", text="")
+        with pytest.raises(TypeError, match="text must be a str"):
+            f(text=b"")
+        with pytest.raises(TypeError, match="path must be a str or Path"):
+            f(3)
+
+
+# ------------------------------------------------------------- fuzzing
+
+
+@st.composite
+def perturbed(draw, text: str):
+    return build_perturbed(Draws(draw=draw), text)
+
+
+def build_perturbed(d: Draws, text: str):
+    """``text`` unchanged, or with one token replaced, one line dropped,
+    duplicated or cut, or the text cut."""
+    lines = text.splitlines()
+    kind = d.choice([None, None, "token", "drop", "duplicate", "cut_line", "cut"])
+    if kind is None:
+        return kind, text
+    i = d.integer(0, len(lines) - 1)
+    if kind == "token":
+        tokens = lines[i].split()
+        if tokens:
+            j = d.integer(0, len(tokens) - 1)
+            source = d.choice(["junk", "text", "integer", "float"])
+            if source == "junk":
+                tokens[j] = d.choice(JUNK)
+            elif source == "text":
+                tokens[j] = d.text(6)
+            elif source == "integer":
+                tokens[j] = str(d.integer(-5, 300))
+            else:
+                tokens[j] = repr(d.real(-200, 200))
+        lines[i] = " ".join(tokens)
+    elif kind == "drop":
+        del lines[i]
+    elif kind == "duplicate":
+        lines.insert(i, lines[i])
+    elif kind == "cut_line":
+        lines[i] = lines[i][: d.integer(0, len(lines[i]))]
+    else:
+        return kind, text[: d.integer(0, len(text))]
+    return kind, "\n".join(lines) + "\n"
+
+
+def attempt(outcomes: Counter, name, fn, text):
+    try:
+        out = fn(text)
+    except ValueError:
+        outcomes[name + " error"] += 1
+        return None
+    outcomes[name + " ok"] += 1
+    return out
+
+
+#: The robustness properties (ValueError or success, never a crash) are
+#: hypothesis fuzz tests; the success-path statistics use a seeded sample.
+FUZZ = settings(
+    max_examples=300,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+
+
+def check_hyp(case, outcomes: Counter) -> None:
+    kind, text = case
+    out = attempt(outcomes, "hyp", lambda t: nll.parse_hyp(text=t), text)
+    if kind is None:
+        assert out is not None and len(out) == 1
+    if out:
+        for event in out:
+            n = len(event["phases"]["station"])
+            assert all(len(v) == n for v in event["phases"].values())
+
+
+def check_obs(case, with_options: bool, outcomes: Counter) -> None:
+    kind, text = case
+    kw = (
+        dict(qual2err=[0.1, 0.5, 1.0], phase_ids=[("P", ["P", "Pg"])])
+        if with_options
+        else {}
+    )
+    out = attempt(outcomes, "obs", lambda t: nll.parse_obs(text=t, **kw), text)
+    if kind is None:
+        assert out is not None
+    if out:
+        n = len(out["station"])
+        assert out["offsets"][-1] == n and np.all(np.diff(out["offsets"]) >= 0)
+        assert len(out["offsets"]) == len(out["public_id"]) + 1
+
+
+def check_control(case, outcomes: Counter) -> None:
+    kind, text = case
+    out = attempt(outcomes, "control", lambda t: nll.parse_control(text=t), text)
+    if kind is None:
+        assert out is not None
+    if out is not None:
+        # what parses formats back to the same statements
+        assert nll.parse_control(text=nll.format_control(out)) == out
+        attempt(outcomes, "control inputs", lambda t: nll.control_inputs(text=t), text)
+
+
+def check_header(case, outcomes: Counter) -> None:
+    kind, text = case
+    out = attempt(outcomes, "header", lambda t: nll.parse_grid_header(text=t), text)
+    if kind is None:
+        assert out is not None
+    if out is not None:
+        # numbers are written with 6 decimals (as by the original): the
+        # text is a fixed point after one round
+        again = fmt_header(out)
+        back = nll.parse_grid_header(text=again)
+        assert fmt_header(back) == again
+        assert back["shape"] == out["shape"] and back["source"] is not None
+        np.testing.assert_allclose(back["origin"], out["origin"], atol=5e-7)
+
+
+def check_scatter(junk: bytes, n: int, perturb, outcomes: Counter) -> None:
+    samples = np.arange(4 * max(n, 0), dtype=np.float64).reshape(-1, 4)
+    data = bytearray(_nll.format_scatter(1.0, samples))
+    if perturb == "count":
+        data[0:4] = int(n * 7 - 3).to_bytes(4, "little", signed=True)
+    elif perturb == "nan" and n > 0:
+        data[16:20] = np.float32(np.nan).tobytes()
+    data += junk if perturb else b""
+    out = attempt(outcomes, "scatter", _nll.parse_scatter, bytes(data))
+    if perturb is None:
+        assert out is not None and out[1].shape == (max(n, 0), 4)
+
+
+SCATTER_PERTURBATIONS = [None, "nan", "count"]
+
+
+@FUZZ
+@given(perturbed(HYP))
+def test_fuzz_hyp(case):
+    check_hyp(case, Counter())
+
+
+@FUZZ
+@given(perturbed(OBS), st.booleans())
+def test_fuzz_obs(case, with_options):
+    check_obs(case, with_options, Counter())
+
+
+@FUZZ
+@given(perturbed(CONTROL))
+def test_fuzz_control(case):
+    check_control(case, Counter())
+
+
+@FUZZ
+@given(perturbed(HEADER))
+def test_fuzz_grid_header(case):
+    check_header(case, Counter())
+
+
+def fmt_header(h):
+    return nll.format_grid_header(
+        h["shape"],
+        h["origin"],
+        h["spacing"],
+        h["grid_type"],
+        float_type=h["float_type"],
+        source=h["source"],
+        projection=h["projection"],
+    )
+
+
+@FUZZ
+@given(
+    st.binary(max_size=80), st.integers(-3, 6), st.sampled_from(SCATTER_PERTURBATIONS)
+)
+def test_fuzz_scatter(junk, n, perturb):
+    check_scatter(junk, n, perturb, Counter())
+
+
+def test_fuzzing_reached_the_success_path():
+    """
+    Over a fixed sample of 300 perturbed inputs per parser (from a seeded
+    numpy generator, so the same in every run, install and test selection)
+    every parser succeeds on a meaningful fraction and refuses some
+    (``pytest -s`` prints the counts). Measured, of 300: hyp 247 parsed,
+    obs 300 (bad phase lines are skipped, as by the original; only an
+    integer in a date or hour field is refused, rare in the sample), control
+    292 (control_inputs 249 of those), header 165, scatter 203.
+    """
+    outcomes: Counter = Counter()
+    d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
+    for _ in range(300):
+        check_hyp(build_perturbed(d, HYP), outcomes)
+        check_obs(build_perturbed(d, OBS), d.boolean(), outcomes)
+        check_control(build_perturbed(d, CONTROL), outcomes)
+        check_header(build_perturbed(d, HEADER), outcomes)
+        check_scatter(
+            d.binary(80), d.integer(-3, 6), d.choice(SCATTER_PERTURBATIONS), outcomes
+        )
+    print(dict(outcomes))
+    for name in ("hyp", "obs", "control", "header", "scatter"):
+        ok, bad = outcomes[name + " ok"], outcomes[name + " error"]
+        assert ok + bad == 300, name
+        # the 3-line grid header breaks under most single perturbations
+        assert ok >= (0.2 if name == "header" else 0.5) * 300, name
+        assert bad > 0 or name == "obs", name

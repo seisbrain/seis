@@ -1,0 +1,48 @@
+[package]
+name = "aseis-hash-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-hash = { path = "../../crates/aseis-hash" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "focal_mechanisms"
+path = "fuzz_targets/focal_mechanisms.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "search"
+path = "fuzz_targets/search.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table"
+path = "fuzz_targets/table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mech_prob"
+path = "fuzz_targets/mech_prob.rs"
+test = false
+doc = false
+bench = false

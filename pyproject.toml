@@ -1,25 +1,71 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
 
 [project]
 name = "aseis"
 version = "0.0.0"
 description = "Agentic Seismic Environment Including Skills"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 authors = [
   { name = "Derrick" },
 ]
 classifiers = [
-  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+  "numpy>=1.26",
+  "obsplus>=0.3.5",
+  "obspy>=1.5",
+  "pandas>=3.0",
+  "pyarrow>=19",
+]
+
+[project.optional-dependencies]
+test = [
+  "hypothesis>=6",
+  "pytest>=8",
+  "pytest-cov",
+]
+dev = [
+  "aseis[test]",
+  "ruff",
 ]
 
 [project.urls]
-Homepage = "https://pypi.org/project/aseis/"
+Homepage = "https://seisbrain.github.io/aseis/"
+Documentation = "https://seisbrain.github.io/aseis/"
+Repository = "https://github.com/seisbrain/aseis"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/seis"]
+[tool.maturin]
+manifest-path = "crates/aseis-py/Cargo.toml"
+python-source = "src"
+module-name = "aseis._aseis"
+features = ["extension-module"]
+include = [{ path = "LICENSE", format = "sdist" }]
+exclude = [
+  "vendor/**/*",
+  "build/**/*",
+  ".scratch/**/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+extend-exclude = ["vendor", "target", "fuzz"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]

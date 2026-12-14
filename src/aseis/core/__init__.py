@@ -1,0 +1,47 @@
+"""
+Shared helpers of the program interfaces.
+
+- :mod:`aseis.core.tables`: event tables (:class:`EventTables`), conversions
+  from and to ObsPy and obsplus pydantic catalogs, and result attachment.
+- :mod:`aseis.core.schema`: the table columns and their kinds.
+- :mod:`aseis.core.select`: preferred origins, P/S picks, polarity codes,
+  relative times, picks joined to stations.
+- :mod:`aseis.core.times`: ``datetime64[ns]`` conversions.
+- :mod:`aseis.core.warnings`, :mod:`aseis.core.params`: shared warning
+  kinds and parameter defaults.
+- :mod:`aseis.core.geo`: longitude wrapping, spherical distances and WGS84
+  geodesic distances and azimuths.
+- :mod:`aseis.core.stations`, :mod:`aseis.core.velocity`,
+  :mod:`aseis.core.relative`: station tables, velocity models and
+  differential times.
+- :mod:`aseis.core.events`: ObsPy pick tables and result objects for the
+  reference wrappers, made on the tables path.
+"""
+
+from aseis.core.events import pick_table
+from aseis.core.programs import (
+    ProgramError,
+    ProgramNotFoundError,
+    available_programs,
+    program_path,
+    run_program,
+)
+from aseis.core.stations import channel_table, station_table
+from aseis.core.tables import EventTables, from_tables, output_results, to_tables
+from aseis.core.velocity import VelocityModel
+
+__all__ = [
+    "EventTables",
+    "ProgramError",
+    "ProgramNotFoundError",
+    "VelocityModel",
+    "available_programs",
+    "channel_table",
+    "from_tables",
+    "output_results",
+    "pick_table",
+    "program_path",
+    "run_program",
+    "station_table",
+    "to_tables",
+]

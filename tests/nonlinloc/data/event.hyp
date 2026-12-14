@@ -1,0 +1,25 @@
+NLLOC "./loc/aseis.20240501.120056_1.grid0" "LOCATED" "Location completed."
+PUBLIC_ID 1
+SIGNATURE "aseis   obs:./aseis.obs   NLLoc:v7.1.07(25Jun2026)   run:13Dec2026 13h24m02"
+COMMENT "aseis NonLinLoc run"
+GRID  128 134 42  -61.9032 -66.4698 -1  1 1 1 PROB_DENSITY
+SEARCH OCTREE nInitial 500 nEvaluated 20004 smallestNodeSide 0.024805/0.025977/0.016016 oct_tree_integral 2.051451e-01 scatter_volume 2.027179e-01
+HYPOCENTER  x 4.83381 y -4.55466 z 13.7584  OT 53.5741  ix -1 iy -1 iz -1 MAXIMUM_LIKELIHOOD
+GEOGRAPHIC  OT 2024 05 01  12 00 53.574124  Lat 39.961679 Long -119.935166 Depth 13.758398
+QUALITY  Pmax 8.96637e+107 MFmin 48.6791 MFmax 50.7443 RMS 0.0164187 Nphs 32 Gap 37.4113 Dist 5.94999 Mamp -9.90 0 Mdur -9.90 0
+VPVSRATIO  VpVsRatio 1.75  Npair 16  Diff 4.163
+STATISTICS  ExpectX 4.835910 Y -4.569063 Z 13.738439  CovXX 0.0400115 XY 0.00749283 XZ 0.00284843 YY 0.0392601 YZ 0.00384044 ZZ 0.121243 EllAz1  136.603 Dip1  0.535879 Len1  0.336756 Az2  226.637 Dip2  3.62049 Len2  0.406627 Len3  6.550331e-01
+STAT_GEOG  ExpectLat 39.961550 Long -119.935142 Depth 13.738439
+TRANSFORM  AZIMUTHAL_EQUIDIST RefEllipsoid WGS-84  LatOrig 40.002608  LongOrig -119.991819  RotCW 0.000000
+QML_OriginQuality  assocPhCt 32  usedPhCt 32  assocStaCt -1  usedStaCt 16  depthPhCt -1  stdErr 0.0164187  azGap 37.4113  secAzGap 72.7541  gtLevel -  minDist 5.94999 maxDist 45.3832 medDist 32.5777
+QML_OriginUncertainty  horUnc -1  minHorUnc 0.271859  maxHorUnc 0.329268  azMaxHorUnc 46.4353
+QML_ConfidenceEllipsoid  semiMajorAxisLength 0.655033  semiMinorAxisLength 0.336756  semiIntermediateAxisLength 0.406627  majorAxisPlunge 86.34  majorAxisAzimuth 38.1956  majorAxisRotation 351.507
+FOCALMECH  Hyp  39.961679 -119.935166 13.758398 Mech  0 0 0 mf  0 nObs -1
+PHASE ID Ins Cmp On Pha  FM Date     HrMn   Sec     Err  ErrMag    Coda      Amp       Per       PriorWt  >   TTpred    Res       Weight    StaLoc(X  Y         Z)        SDist    SAzim  RAz  RDip RQual    Tcorr       TTerr
+XX_S012_--   ?    HHZ  i P      U 20240501 1200   56.2287 GAU  2.00e-02 -1.00e+00 -1.00e+00 -1.00e+00    1.0000 >    2.6543    0.0002    1.3826    2.7587    1.0217    0.0000    5.9500 339.59 339.6 155.6  9     0.0000    0.0531
+XX_S012_--   ?    HHE  i S      ? 20240501 1200   58.2099 GAU  2.00e-02 -1.00e+00 -1.00e+00 -1.00e+00    1.0000 >    4.6451   -0.0093    1.2117    2.7587    1.0217    0.0000    5.9500 339.59 339.6 155.6  9     0.0000    0.0929
+XX_S013_--   ?    HHZ  i P      U 20240501 1200   56.2772 GAU  2.00e-02 -1.00e+00 -1.00e+00 -1.00e+00    1.0000 >    2.7013    0.0018    1.3784    7.0674  -10.7677    0.0000    6.6023 160.23 160.2 153.4  9     0.0000    0.0540
+XX_S013_--   ?    HHE  i S      ? 20240501 1200   58.2947 GAU  2.00e-02 -1.00e+00 -1.00e+00 -1.00e+00    1.0000 >    4.7273   -0.0067    1.2048    7.0674  -10.7677    0.0000    6.6023 160.23 160.2 153.4  9     0.0000    0.0945
+END_PHASE
+END_NLLOC
+

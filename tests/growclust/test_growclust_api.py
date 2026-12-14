@@ -1,0 +1,868 @@
+"""The ObsPy-level ``aseis.growclust`` API against synthetic truth."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from growclust_helpers import COMMENT, cluster_arrays, small_tables
+from obspy import Catalog, UTCDateTime
+from obspy.core.event import Comment, Event, FocalMechanism, Origin
+
+from aseis.core import warnings as aw
+from aseis.core.stations import channel_table
+from aseis.growclust import (
+    GrowClustWarning,
+    MissingStationWarning,
+    TravelTimeWarning,
+    UnknownEventWarning,
+    UnusableEventWarning,
+    catalog_differential_times,
+    relocate,
+    relocate_arrays,
+    table_grid,
+    travel_time_tables,
+)
+from aseis.testing import make_synthetic_dataset
+
+KM = 111.19492664455873
+#: The synthetic catalog is off by about 2 km, more than GrowClust's default
+#: 2 km limits on cluster shifts allow, so they are relaxed.
+SHIFTS = {"hshiftmax": 10.0, "vshiftmax": 10.0}
+
+
+@pytest.fixture(scope="module")
+def dataset():
+    return make_synthetic_dataset(
+        n_events=12, event_radius_km=2.0, depth_range_km=(8.0, 10.0), seed=5
+    )
+
+
+@pytest.fixture(scope="module")
+def dts(dataset):
+    return catalog_differential_times(dataset.catalog)
+
+
+def offsets(lat, lon, dep):
+    """East, north and down offsets (km) from the mean location."""
+    lat, lon, dep = (np.asarray(v, dtype=float) for v in (lat, lon, dep))
+    coslat = np.cos(np.radians(lat.mean()))
+    xyz = np.column_stack(
+        [(lon - lon.mean()) * KM * coslat, (lat - lat.mean()) * KM, dep - dep.mean()]
+    )
+    return xyz
+
+
+def origins(cat):
+    o = [e.preferred_origin() for e in cat]
+    return (
+        [x.latitude for x in o],
+        [x.longitude for x in o],
+        [x.depth / 1000.0 for x in o],
+    )
+
+
+def test_recovers_true_relative_locations(dataset, dts):
+    cat = relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS)
+    truth = dataset.truth
+    true = offsets(truth.latitude, truth.longitude, truth.depth_km)
+    before = np.linalg.norm(offsets(*origins(dataset.catalog)) - true, axis=1)
+    after = np.linalg.norm(offsets(*origins(cat)) - true, axis=1)
+    # The starting catalog is 2 km off. GrowClust's grid search (L1 norm,
+    # 15 shrinking steps) stops within a few hundred metres with exact data.
+    assert np.median(before) > 1.0
+    assert np.median(after) < 0.15, after
+    assert after.max() < 0.35, after
+    # Origin times: offsets from the true times are a common shift.
+    true_times = np.array([t.timestamp for t in truth.time])
+    times = np.array([e.preferred_origin().time.timestamp for e in cat])
+    start = np.array([e.preferred_origin().time.timestamp for e in dataset.catalog])
+    assert np.ptp(start - true_times) > 0.5
+    assert np.ptp(times - true_times) < 0.03
+
+
+def test_result_catalog(dataset, dts):
+    original = [str(e.preferred_origin_id) for e in dataset.catalog]
+    cat, res = relocate(
+        dataset.catalog,
+        dataset.inventory,
+        dts,
+        dataset.model,
+        **SHIFTS,
+        return_results=True,
+    )
+    assert [str(e.preferred_origin_id) for e in dataset.catalog] == original
+    assert cat is not dataset.catalog
+    ev = res["events"]
+    np.testing.assert_array_equal(res["catalog_index"], np.arange(12))
+    for k, event in enumerate(cat):
+        assert len(event.origins) == 2
+        o = event.preferred_origin()
+        assert o.method_id.id.endswith("growclust")
+        m = COMMENT.fullmatch(o.comments[0].text)
+        assert m, o.comments[0].text
+        assert int(m[1]) == ev["cluster"][k] == 1
+        assert int(m[2]) == ev["cluster_size"][k] == 12
+        assert int(m[4]) == ev["n_dt_p"][k] > 0
+        assert o.origin_uncertainty is None
+        assert o.depth == pytest.approx(ev["depth"][k] * 1000.0)
+    assert res["summary"]["n_relocated"] == 12
+    assert res["datum_km"] == 0.0
+    assert res["bootstrap"] is None
+
+
+def test_bootstrap_uncertainties(dataset, dts):
+    noisy = dts.copy()
+    noisy["dt"] += np.random.default_rng(1).normal(0, 0.01, len(noisy))
+    cat, res = relocate(
+        dataset.catalog,
+        dataset.inventory,
+        noisy,
+        dataset.model,
+        n_bootstrap=8,
+        seed=3,
+        samp_type=2,
+        **SHIFTS,
+        return_results=True,
+    )
+    assert res["bootstrap"]["latitude"].shape == (8, 12)
+    for k, event in enumerate(cat):
+        o = event.preferred_origin()
+        h = o.origin_uncertainty.horizontal_uncertainty
+        assert h == pytest.approx(res["events"]["mad_h"][k] * 1000.0)
+        assert 0 < h < 1000.0
+        # Depth errors in m from the vertical MAD in km (independent of any
+        # oracle: a unit slip would be a factor of 1000).
+        z = o.depth_errors.uncertainty
+        assert z == pytest.approx(res["events"]["mad_z"][k] * 1000.0, rel=1e-12)
+        assert 0 < z < 1000.0
+        assert 0 < o.time_errors.uncertainty < 0.1
+
+
+def test_unrelocated_and_unusable_events(dataset, dts):
+    cat = dataset.catalog.copy()
+    # A far event without differential times and an event without origin.
+    far = cat[0].copy()
+    far.resource_id = "smi:local/far"
+    far.origins = [
+        Origin(time=far.origins[0].time, latitude=41.0, longitude=-121.0, depth=5000.0)
+    ]
+    far.preferred_origin_id = far.origins[0].resource_id
+    cat.append(far)
+    cat.append(Event(resource_id="smi:local/empty"))
+    extra = pd.DataFrame(
+        [
+            (
+                "smi:local/far",
+                "smi:local/nowhere",
+                "XX",
+                "S000",
+                "P",
+                0.1,
+                0.9,
+                np.nan,
+                "ct",
+            ),
+            (
+                str(cat[0].resource_id),
+                str(cat[1].resource_id),
+                "ZZ",
+                "NONE",
+                "P",
+                0.0,
+                0.9,
+                np.nan,
+                "ct",
+            ),
+        ],
+        columns=dts.columns,
+    )
+    with pytest.warns(GrowClustWarning) as record:
+        out, res = relocate(
+            cat,
+            dataset.inventory,
+            pd.concat([dts, extra]),
+            dataset.model,
+            **SHIFTS,
+            return_results=True,
+        )
+    # One aggregated warning per kind, naming the stations or events; an
+    # event that is not clustered is routine and not warned about.
+    kinds = {type(w.message): str(w.message) for w in record}
+    assert len(record) == len(kinds) == 3, [str(w.message) for w in record]
+    assert kinds[MissingStationWarning].startswith("1 station(s) without coordinates")
+    assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
+    assert kinds[UnknownEventWarning].startswith("1 event(s) not in the catalog")
+    assert kinds[UnknownEventWarning].endswith(": smi:local/nowhere")
+    assert kinds[UnusableEventWarning].startswith("1 event(s) without a usable")
+    assert kinds[UnusableEventWarning].endswith(": smi:local/empty")
+    # Each also is the shared aseis kind where one exists.
+    assert issubclass(UnusableEventWarning, aw.EventSkippedWarning)
+    assert issubclass(MissingStationWarning, aw.MissingStationWarning)
+    assert issubclass(GrowClustWarning, aw.AseisWarning)
+    assert not issubclass(UnknownEventWarning, aw.EventSkippedWarning)
+    assert len(out[12].origins) == 1
+    assert out[12].preferred_origin().latitude == 41.0
+    assert len(out[13].origins) == 0
+    np.testing.assert_array_equal(res["catalog_index"], np.arange(13))
+    assert res["events"]["cluster_size"][12] == 1
+
+
+def test_parameters(dataset, dts):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        base = relocate(dataset.catalog, dataset.inventory, dts, dataset.model)
+        p_only = relocate(
+            dataset.catalog,
+            dataset.inventory,
+            dts,
+            dataset.model,
+            p_only=True,
+            min_cc=0.5,
+            max_station_distance_km=100.0,
+            max_rms=0.3,
+            min_pair_cc=0.1,
+            min_cc_keep=0.1,
+            min_good=4,
+            min_ray_parameter=0.0,
+            distmax=10.0,
+            distmax2=5.0,
+            nclustshiftmin=20,
+            hshiftmax=3.0,
+            vshiftmax=3.0,
+            rmedmax=0.1,
+            boxwid=3.0,
+            nit=15,
+            norm=1,
+            tdifmax=5.0,
+            seed=1,
+            samp_type=1,
+        )
+    assert " 0 S differential" in p_only[0].preferred_origin().comments[0].text
+    assert " 0 S differential" not in base[0].preferred_origin().comments[0].text
+    # One keyword surface: the binding's and the original's names, and the
+    # former params= dict, are TypeErrors that name the replacement.
+    for bad, match in [
+        ({"rmsmax": 1.0}, "rmsmax= is replaced by max_rms"),
+        ({"params": {"distmax": 1.0}}, "params= is replaced by flat keywords"),
+        ({"irelonorm": 2}, "irelonorm= is replaced by norm"),
+        ({"iseed": 2}, "iseed= is replaced by seed"),
+        ({"shallowmode": "flat"}, "shallowmode= is replaced by shallow"),
+        ({"nboot": 2}, "nboot= is replaced by n_bootstrap"),
+    ]:
+        with pytest.raises(TypeError, match=match):
+            relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **bad)
+    with pytest.raises(TypeError, match="unknown GrowClust keyword"):
+        relocate(dataset.catalog, dataset.inventory, dts, dataset.model, bogus=1)
+    with pytest.raises(ValueError, match="apply only to GrowClust3D"):
+        relocate(dataset.catalog, dataset.inventory, dts, dataset.model, maxlink=3)
+    with pytest.raises(ValueError, match="nboot"):
+        relocate(dataset.catalog, dataset.inventory, dts, dataset.model, n_bootstrap=-1)
+    with pytest.raises(ValueError, match="either a velocity_model or grids"):
+        relocate(dataset.catalog, dataset.inventory, dts)
+    with pytest.raises(ValueError, match="either a velocity_model or grids"):
+        relocate(dataset.catalog, dataset.inventory, dts, dataset.model, grids={})
+    with pytest.raises(ValueError, match="missing columns"):
+        relocate(
+            dataset.catalog, dataset.inventory, dts.drop(columns="dt"), dataset.model
+        )
+
+
+def test_too_strict_cut_leaves_events_quietly(dataset, dts):
+    noisy = dts.copy()
+    noisy["dt"] += np.random.default_rng(2).normal(0, 0.05, len(noisy))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cat = relocate(
+            dataset.catalog, dataset.inventory, noisy, dataset.model, max_rms=0.001
+        )
+    assert all(len(e.origins) == 1 for e in cat)
+
+
+def test_station_elevation_sets_the_datum(dataset, dts):
+    inv = dataset.inventory.copy()
+    for sta in inv[0]:
+        sta.elevation = 1000.0
+        for cha in sta:
+            cha.elevation = 1000.0
+    flat, res0 = relocate(
+        dataset.catalog,
+        dataset.inventory,
+        dts,
+        dataset.model,
+        **SHIFTS,
+        return_results=True,
+    )
+    high, res1 = relocate(
+        dataset.catalog, inv, dts, dataset.model, **SHIFTS, return_results=True
+    )
+    assert (res0["datum_km"], res1["datum_km"]) == (0.0, 1.0)
+    # Depths are below sea level in both; the stations (the datum) move up
+    # by 1 km, with the top layer extended up to them.
+    d0 = np.array(origins(flat)[2])
+    d1 = np.array(origins(high)[2])
+    assert np.all(np.abs(d1 - d0) < 1.5)
+    assert not np.allclose(d0, d1)
+
+
+def test_lower_level_functions():
+    arrays, truth = cluster_arrays(n_events=10, noise=0.0)
+    out = relocate_arrays(**arrays, tables=small_tables())
+    ev = out["events"]
+    assert (ev["cluster_size"] == 10).all()
+    err = offsets(ev["latitude"], ev["longitude"], ev["depth"]) - offsets(
+        truth["latitude"], truth["longitude"], truth["depth"]
+    )
+    # Exact data: horizontal errors of metres, depth (traded off against
+    # origin time by the grid search) within a few hundred metres.
+    assert np.abs(err[:, :2]).max() < 0.02
+    assert np.median(np.abs(err[:, 2])) < 0.1
+    assert np.abs(err[:, 2]).max() < 0.35
+    grid = table_grid(10.0, 50.0)
+    assert grid == dict(
+        tt_dep0=0.0, tt_dep1=25.0, tt_ddep=0.5, tt_del0=0.0, tt_del1=70.0, tt_ddel=1.0
+    )
+    big = table_grid(200.0, 1000.0)
+    assert big["tt_ddep"] == 1.6 and big["tt_ddel"] == 2.1
+    # The former weight= names its replacement, also next to rxcor.
+    rxcor = arrays.pop("rxcor")
+    for kw in ({"weight": rxcor}, {"weight": rxcor, "rxcor": rxcor}, {}):
+        with pytest.raises(TypeError, match="weight= is replaced by rxcor="):
+            relocate_arrays(**arrays, tables=small_tables(), **kw)
+    from aseis.testing import DEFAULT_MODEL
+
+    t = travel_time_tables(DEFAULT_MODEL, 10.0, 50.0, tt_ddel=5.0)
+    assert t.p.shape == (15, 51)
+    assert t.fine_model[0][0] == 0.0
+
+
+def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
+    """With a velocity model, ``vpvs_factor`` scales the S ray-parameter
+    cut (``min_ray_parameter`` x factor) and None means the model's mean
+    Vp/Vs, not ``DEFAULTS["vpvs_factor"]`` (as DEFAULTS and the docstring
+    say)."""
+    import aseis.growclust.core as core
+    from aseis.core.velocity import VelocityModel
+    from aseis.growclust import DEFAULTS
+
+    model = VelocityModel.from_vp_vs_ratio(
+        depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=2.0
+    )
+
+    def tables(**kw):
+        return travel_time_tables(model, 10.0, 100.0, tt_ddel=5.0, **kw)
+
+    none = tables(min_ray_parameter=0.16)
+    mean = tables(min_ray_parameter=0.16, vpvs_factor=2.0)
+    default = tables(min_ray_parameter=0.16, vpvs_factor=DEFAULTS["vpvs_factor"])
+    s_cut = tables(min_ray_parameter=0.32, vpvs_factor=1.0)  # S cut 0.32 too
+    for a, b in ((none, mean), (none, s_cut)):
+        np.testing.assert_array_equal(a.s, b.s)
+    np.testing.assert_array_equal(none.p, default.p)  # the P cut is the same
+    assert not np.array_equal(none.s, default.s)  # but not the S cut
+    assert not np.array_equal(none.p, s_cut.p)
+    # relocate builds the same tables: None is the model's mean.
+    built = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(core, "travel_time_tables", _recording(core, built))
+        for kw in ({}, {"vpvs_factor": 2.0}, {"vpvs_factor": 1.732}):
+            relocate(
+                dataset.catalog,
+                dataset.inventory,
+                dts,
+                model,
+                output="tables",
+                min_ray_parameter=0.16,
+                **kw,
+            )
+    np.testing.assert_array_equal(built[0].s, built[1].s)
+    assert not np.array_equal(built[0].s, built[2].s)
+
+
+def test_model_nodes_are_below_the_datum():
+    """Model depths are km below sea level; the tables' nodes are km below
+    the datum (km above sea level), the top layer extended up to it or
+    the model cut off at it (before: the first depth was discarded, so
+    the model's top always sat at the datum)."""
+    from aseis.core.velocity import VelocityModel
+    from aseis.growclust.core import model_nodes
+
+    model = VelocityModel(depth=[0.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
+    depth, vp, vs = model_nodes(model, 5.0, datum_km=1.0)
+    # Top layer from the datum (1 km up) to 4 km below sea level.
+    assert depth.tolist()[:3] == [0.0, 5.0, 5.0]
+    assert vp.tolist()[:3] == [5.0, 5.0, 6.0] and vs.tolist()[:3] == [3.0, 3.0, 3.5]
+    # A model starting above the datum is cut off there.
+    high = VelocityModel(depth=[-2.0, -0.5, 4.0], vp=[3.0, 5.0, 6.0], vs=[2, 3, 3.5])
+    depth, vp, _ = model_nodes(high, 5.0, datum_km=1.0)
+    assert depth.tolist()[:3] == [0.0, 0.5, 0.5] and vp.tolist()[:3] == [3.0, 3.0, 5.0]
+    depth, vp, _ = model_nodes(high, 5.0, datum_km=0.0)
+    assert depth.tolist()[:2] == [0.0, 4.0] and vp.tolist()[:2] == [5.0, 5.0]
+    # A model whose top is at the datum is unchanged (only shifted).
+    low = VelocityModel(depth=[-1.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
+    np.testing.assert_array_equal(
+        model_nodes(low, 5.0, datum_km=1.0)[0], model_nodes(model, 5.0, 1.0)[0]
+    )
+    # The tables follow: 4.5 km below the datum is 0.5 km into the
+    # 6 km/s layer with the datum at sea level, still in the top layer
+    # with the datum 1 km up.
+    sea = travel_time_tables(model, 5.0, 20.0, tt_ddel=5.0)
+    up = travel_time_tables(model, 5.0, 20.0, tt_ddel=5.0, datum_km=1.0)
+    k = sea.depth.tolist().index(4.5)
+    assert sea.p[0, k] == pytest.approx(4.0 / 5.0 + 0.5 / 6.0, rel=1e-6)
+    assert up.p[0, k] == pytest.approx(4.5 / 5.0, rel=1e-6)
+
+
+def test_events_above_the_model_warn(dataset, dts):
+    cat = dataset.catalog.copy()
+    cat[0].preferred_origin().depth = -300.0
+    with pytest.warns(
+        TravelTimeWarning, match="GrowClust: minimum event depth -0.3 km"
+    ):
+        relocate(cat, dataset.inventory, dts, dataset.model, **SHIFTS)
+
+
+def test_empty_catalog(dataset, dts):
+
+    assert len(relocate(Catalog(), dataset.inventory, dts.iloc[:0], dataset.model)) == 0
+    with pytest.warns(UnknownEventWarning, match="not in the catalog"):
+        assert len(relocate(Catalog(), dataset.inventory, dts, dataset.model)) == 0
+
+
+# --- Tables, outputs and catalog cost (conventions 18-20) -------------------
+
+
+def test_relocate_tables_matches_the_catalog_api(dataset, dts):
+    from aseis.core.stations import station_table
+    from aseis.growclust import RESULT_COLUMNS, events_table, relocate_tables
+
+    events = events_table(dataset.catalog)
+    assert list(events.columns) == [
+        "event_id",
+        "time",
+        "latitude",
+        "longitude",
+        "depth",
+    ]
+    table, res = relocate_tables(
+        events,
+        station_table(dataset.inventory),
+        dts,
+        dataset.model,
+        return_results=True,
+        **SHIFTS,
+    )
+    assert tuple(table.columns) == RESULT_COLUMNS
+    assert table["time"].dtype == "datetime64[ns]"
+    assert table["relocated"].all() and (table["cluster_size"] == 12).all()
+    assert set(res["timings"]) == {"collect", "tables", "rust"}
+    cat = relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS)
+    assert type(cat) is Catalog
+    for k, event in enumerate(cat):
+        o = event.preferred_origin()
+        assert o.latitude == table["latitude"][k]
+        assert o.depth == pytest.approx(table["depth"][k])
+        assert o.time.ns == table["time"][k].value
+        assert o.quality.standard_error == table["standard_error"][k]
+    # A plain events table goes to relocate_tables, not relocate.
+    with pytest.raises(TypeError, match=r"use aseis\.growclust\.relocate_tables"):
+        relocate(events, dataset.inventory, dts, dataset.model, **SHIFTS)
+    # An Inventory, a station table and a channel table give one result.
+    for stations in (dataset.inventory, channel_table(dataset.inventory)):
+        same = relocate_tables(events, stations, dts, dataset.model, **SHIFTS)
+        pd.testing.assert_frame_equal(same, table)
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [
+        lambda t: t,  # datetime64
+        lambda t: [x.value / 1e9 for x in t],  # seconds since 1970
+        lambda t: [str(UTCDateTime(x.value / 1e9)) for x in t],  # ISO with Z
+        lambda t: [UTCDateTime(x.value / 1e9) for x in t],
+    ],
+)
+def test_event_times_in_any_form(dataset, dts, convert):
+    from aseis.growclust import events_table, relocate_tables
+
+    events = events_table(dataset.catalog)
+    ref = relocate_tables(events, dataset.inventory, dts, dataset.model, **SHIFTS)
+    other = events.assign(time=convert(events["time"]))
+    got = relocate_tables(other, dataset.inventory, dts, dataset.model, **SHIFTS)
+    # Microsecond agreement (float seconds carry about 0.2 us at 2024).
+    diff = (got["time"] - ref["time"]).abs().max()
+    assert diff < pd.Timedelta(microseconds=1), diff
+    np.testing.assert_allclose(got["latitude"], ref["latitude"], rtol=0, atol=1e-9)
+
+
+def test_table_inputs_are_checked(dataset, dts):
+    from aseis.growclust import events_table, relocate_tables
+
+    events = events_table(dataset.catalog)
+    stations = pd.DataFrame(
+        dict(network=["XX"], station=["A"], latitude=[0.0], longitude=[0.0])
+    )
+    with pytest.raises(ValueError, match="stations table is missing"):
+        relocate_tables(events, stations, dts, dataset.model)
+    with pytest.raises(ValueError, match="events table is missing"):
+        relocate_tables(events.drop(columns="time"), stations, dts, dataset.model)
+    with pytest.raises(ValueError, match="either a velocity_model or grids"):
+        relocate_tables(events, stations, dts)
+    with pytest.raises(TypeError, match="events must be a pandas DataFrame"):
+        relocate_tables(dataset.catalog, stations, dts, dataset.model)
+    doubled = pd.concat([events, events.iloc[:1]])
+    with pytest.raises(ValueError, match="unique"):
+        relocate_tables(doubled, dataset.inventory, dts, dataset.model)
+    # A missing time makes an event unusable.
+    gap = events.copy()
+    gap.loc[0, "time"] = pd.NaT
+    with (
+        pytest.warns(UnusableEventWarning, match=events["event_id"][0]) as record,
+        pytest.warns(UnknownEventWarning),
+    ):
+        table = relocate_tables(gap, dataset.inventory, dts, dataset.model, **SHIFTS)
+    # Warnings point at the caller.
+    assert {w.filename for w in record} == {__file__}
+    assert not table["relocated"][0] and pd.isna(table["time"][0])
+    assert table["relocated"][1:].all()
+    # Without a depth column events start at sea level.
+    _, res = relocate_tables(
+        events.drop(columns="depth"),
+        dataset.inventory,
+        dts,
+        dataset.model,
+        return_results=True,
+    )
+    assert (res["events"]["depth"][res["events"]["cluster_size"] == 1] == 0).all()
+
+
+def test_outputs_and_inplace(dataset, dts):
+    import obsplus.events.schema as pyd
+
+    from aseis.core.tables import EventTables, convert, to_tables
+
+    args = (dataset.inventory, dts, dataset.model)
+    for kw, err, match in [
+        (dict(output="xml"), ValueError, "output must be one of"),
+        (dict(output="tables", inplace=True), ValueError, "inplace=True modifies"),
+    ]:
+        with pytest.raises(err, match=match):
+            relocate(dataset.catalog, *args, **kw)
+    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+        relocate(list(dataset.catalog), *args)
+
+    # output=None gives the input's kind; every kind gives the same origins.
+    tables = relocate(dataset.catalog, *args, output="tables", **SHIFTS)
+    assert isinstance(tables, EventTables)
+    new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
+    assert len(new) == 12 and new["preferred"].all()
+    pydantic = convert(dataset.catalog, "pydantic")
+    from_pydantic = relocate(pydantic, *args, **SHIFTS)
+    assert isinstance(from_pydantic, pyd.Catalog)
+    from_tables = relocate(to_tables(dataset.catalog), *args, **SHIFTS)
+    assert isinstance(from_tables, EventTables)
+    for other in (from_pydantic, from_tables):
+        o = to_tables(other).origins
+        o = o[o["method_id"].str.endswith("growclust")]
+        for col in ("latitude", "longitude", "depth", "standard_error"):
+            np.testing.assert_array_equal(o[col], new[col], err_msg=col)
+        # (ObsPy and pydantic times hold microseconds.)
+        dt = (o["time"].to_numpy() - new["time"].to_numpy()).astype(np.int64)
+        assert np.abs(dt).max() < 1000
+
+    # inplace=False: the input is untouched; the result's events are new
+    # objects with their own lists (the objects in them are shared).
+    cat = dataset.catalog.copy()
+    cat.comments.append(Comment(text="input"))
+
+    def snapshot(c):
+        lists = [
+            (k, len(v)) for e in c for k, v in vars(e).items() if isinstance(v, list)
+        ]
+        own = [(k, len(v)) for k, v in vars(c).items() if isinstance(v, list)]
+        return lists, own, [str(e.preferred_origin_id) for e in c]
+
+    before = snapshot(cat)
+    out, res = relocate(cat, *args, return_results=True, **SHIFTS)
+    assert type(out) is Catalog
+    assert snapshot(cat) == before
+    assert all(a is not b for a, b in zip(out, cat, strict=True))
+    assert all(len(e.origins) == 2 for e in out)
+    assert out[0].origins[0] is cat[0].origins[0]
+    # A later inplace=True step (as aseis.hash.relocate adds focal
+    # mechanisms and amplitudes) and appends to every list of the result
+    # leave the input as it was.
+    for e in out:
+        e.focal_mechanisms.append(FocalMechanism())
+        e.preferred_focal_mechanism_id = e.focal_mechanisms[-1].resource_id
+        for value in vars(e).values():
+            if isinstance(value, list):
+                value.append(None)
+    for value in vars(out).values():
+        if isinstance(value, list):
+            value.append(None)
+    assert snapshot(cat) == before
+    assert all(e.preferred_focal_mechanism_id is None for e in cat)
+    assert out[0].preferred_origin().method_id.id.endswith("growclust")
+    assert cat[0].preferred_origin().method_id is None
+    assert set(res["timings"]) == {"catalog", "collect", "tables", "rust", "output"}
+    # inplace=True: the input gains the origins and is returned.
+    same = relocate(cat, *args, inplace=True, **SHIFTS)
+    assert same is cat
+    assert all(len(e.origins) == 2 for e in cat)
+    assert cat[0].preferred_origin().method_id.id.endswith("growclust")
+
+
+class _Exploding(Catalog):
+    """A catalog that fails when its events are touched at all, to show
+    that parameters are checked before the catalog is read."""
+
+    @property
+    def events(self):
+        raise AssertionError("the catalog was read")
+
+    @events.setter
+    def events(self, value):
+        pass
+
+    def __iter__(self):
+        raise AssertionError("the catalog was read")
+
+
+class _Uniterable(Catalog):
+    """A catalog whose events can be counted but not read, to show that the
+    size limits are checked on the count before any conversion."""
+
+    def __iter__(self):
+        raise AssertionError("the catalog was read")
+
+
+def test_parameters_fail_fast(dataset, dts):
+    bad = _Exploding()
+    with pytest.raises(AssertionError, match="the catalog was read"):
+        relocate(bad, dataset.inventory, dts, dataset.model)
+    args = (dataset.inventory, dts, dataset.model)
+    for kw, err in [
+        (dict(nit=0), ValueError),
+        (dict(max_rms="x"), ValueError),
+        (dict(norm=7), ValueError),
+        (dict(bogus=1), TypeError),
+        (dict(maxlink=4), ValueError),
+    ]:
+        with pytest.raises(err):
+            relocate(bad, *args, **kw)
+    with pytest.raises(ValueError, match="torgdifmax"):
+        relocate(bad, dataset.inventory, dts, grids={}, torgdifmax=-1.0)
+
+
+def test_defaults_are_the_defaults(dataset, dts):
+    from aseis._aseis import growclust as _gc
+
+    from aseis.core.params import Defaults
+    from aseis.growclust import DEFAULTS, events_table, relocate_tables
+    from aseis.reference.growclust.core import DEFAULTS as REFERENCE_DEFAULTS
+
+    assert isinstance(DEFAULTS, Defaults)
+    with pytest.raises(TypeError):
+        DEFAULTS["nit"] = 3  # read-only
+    # The values are the Rust crate's (the binding's DEFAULTS), and those
+    # the reference wrapper writes for None.
+    assert DEFAULTS["max_rms"] == _gc.DEFAULTS["rmsmax"] == 0.2
+    assert DEFAULTS["vpvs_factor"] == 1.732 and DEFAULTS["shallow"] == "flat"
+    assert {k: DEFAULTS[k] for k in REFERENCE_DEFAULTS} == REFERENCE_DEFAULTS
+    one_d = {
+        k: v
+        for k, v in DEFAULTS.items()
+        if k not in ("maxlink", "nbeststa", "torgdifmax", "shallow")
+    }
+    # With resamples, so that samp_type and seed count as well.
+    one_d["n_bootstrap"] = 4
+    args = (events_table(dataset.catalog), dataset.inventory, dts, dataset.model)
+    implicit = relocate_tables(*args, n_bootstrap=4, **SHIFTS)
+    explicit = relocate_tables(*args, **{**one_d, **SHIFTS})
+    pd.testing.assert_frame_equal(implicit, explicit)
+    assert implicit["horizontal_uncertainty"].notna().all()
+    # None is the default too.
+    nones = {**dict.fromkeys(one_d), "n_bootstrap": 4, **SHIFTS}
+    pd.testing.assert_frame_equal(implicit, relocate_tables(*args, **nones))
+    # The documented default resampling is whole vectors (2), which differs
+    # from per-pair resampling (1).
+    per_pair = relocate_tables(*args, n_bootstrap=4, samp_type=1, **SHIFTS)
+    assert not per_pair.equals(implicit)
+
+
+#: A non-default value of every keyword of DEFAULTS and the binding
+#: setting it becomes (GrowClust3D options with a projection).
+NON_DEFAULT = {
+    "min_cc": ("rmin", 0.55),
+    "max_station_distance_km": ("delmax", 90.0),
+    "max_rms": ("rmsmax", 0.25),
+    "min_pair_cc": ("rpsavgmin", 0.05),
+    "min_cc_keep": ("rmincut", 0.05),
+    "min_good": ("ngoodmin", 2),
+    "p_only": ("p_only", True),
+    "n_bootstrap": ("nboot", 3),
+    "distmax": ("distmax", 9.0),
+    "distmax2": ("distmax2", 5.5),
+    "nclustshiftmin": ("nclustshiftmin", 3),
+    "hshiftmax": ("hshiftmax", 9.0),
+    "vshiftmax": ("vshiftmax", 8.0),
+    "rmedmax": ("rmedmax", 0.15),
+    "boxwid": ("boxwid", 2.5),
+    "nit": ("nit", 12),
+    "norm": ("norm", 3),
+    "tdifmax": ("tdifmax", 20.0),
+    "seed": ("seed", 7),
+    "samp_type": ("samp_type", 1),
+    "vpvs_factor": ("vpvs_factor", 1.8),
+    "maxlink": ("maxlink", 5),
+    "nbeststa": ("nbeststa", 7),
+    "torgdifmax": ("torgdifmax", 4.0),
+    "shallow": ("shallow", "reflect"),
+}
+
+
+def test_every_keyword_reaches_rust(dataset, dts):
+    """Each keyword arrives in the binding's resolved settings, for both
+    algorithms; min_ray_parameter (used only to build the tables) changes
+    the result instead."""
+    from aseis.growclust import DEFAULTS, Projection
+
+    assert set(NON_DEFAULT) | {"min_ray_parameter"} == set(DEFAULTS)
+    args = (dataset.catalog, dataset.inventory, dts, dataset.model)
+    proj = Projection("tmerc", "WGS84", 35.0, -117.0)
+    three_d = {"maxlink", "nbeststa", "torgdifmax", "shallow"}
+    _, base = relocate(*args, output="tables", return_results=True)
+    # The datum is the stations' mean elevation, given to Rust in km.
+    assert base["settings"]["datum"] == base["datum_km"] == 0.0
+    for key, (rust, value) in NON_DEFAULT.items():
+        kw = {key: value, "projection": proj} if key in three_d else {key: value}
+        _, res = relocate(*args, output="tables", return_results=True, **kw)
+        assert res["settings"][rust] == value, key
+        if key in three_d:
+            assert res["settings"]["datum"] == "zero"
+        else:
+            assert base["settings"][rust] != value, key
+    # vpvs_factor reaches the GrowClust3D binding too.
+    _, res = relocate(
+        *args, output="tables", return_results=True, projection=proj, vpvs_factor=1.8
+    )
+    assert res["settings"]["vpvs_factor"] == 1.8
+    # min_ray_parameter reaches the tables (GrowClust drops turning rays
+    # with smaller ray parameters, so far first arrivals change).
+    import aseis.growclust.core as core
+
+    built = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(core, "travel_time_tables", _recording(core, built))
+        relocate(*args, output="tables", min_ray_parameter=0.16)
+        relocate(*args, output="tables")
+    cut, full = built
+    assert cut.p.shape == full.p.shape == (len(full.distance), len(full.depth))
+    assert not np.array_equal(cut.p, full.p, equal_nan=True)
+
+
+def _recording(core, built):
+    """``travel_time_tables`` that keeps what it builds."""
+    original = core.travel_time_tables
+
+    def record(*args, **kwargs):
+        built.append(original(*args, **kwargs))
+        return built[-1]
+
+    return record
+
+
+def test_stations_without_coordinates_are_dropped(dataset, dts):
+    from aseis.core.stations import station_table
+    from aseis.growclust import MissingStationWarning, events_table, relocate_tables
+
+    stations = station_table(dataset.inventory)
+    first = stations["station"].iloc[0]
+    for column in ("latitude", "longitude", "elevation"):
+        bad = stations.copy()
+        bad.loc[bad["station"] == first, column] = np.nan
+        with pytest.warns(MissingStationWarning, match=first):
+            table, res = relocate_tables(
+                events_table(dataset.catalog),
+                bad,
+                dts,
+                dataset.model,
+                return_results=True,
+                **SHIFTS,
+            )
+        used = res["summary"]["n_dt_p"] + res["summary"]["n_dt_s"]
+        expected = int((dts["station"] != first).sum())
+        assert used <= expected < len(dts)
+        assert np.isfinite(table["latitude"]).all()
+        assert np.isfinite(res["datum_km"])
+
+
+def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
+    from aseis.growclust import DifferentialTimeWarning
+
+    big = dts.copy()
+    big.loc[big.index[:3], "dt"] = [40.0, -45.0, np.inf]
+    # The same pair and dt at another station counts too (the message
+    # names it once).
+    other = next(s for s in dts["station"] if s != big["station"].iloc[0])
+    big = pd.concat([big, big.iloc[[0]].assign(station=other)], ignore_index=True)
+    with pytest.warns(DifferentialTimeWarning, match=r"^4 differential time\(s\)"):
+        out = relocate(dataset.catalog, dataset.inventory, big, dataset.model, **SHIFTS)
+    assert len(out) == 12
+    # Only the rows the message names are formatted; the rest are counted.
+    many = dts.assign(dt=np.where(np.arange(len(dts)) < 40, 50.0, dts["dt"]))
+    formatted = []
+
+    def spy(what, items, **kw):
+        items = list(items)
+        formatted.append(len(items))
+        return real(what, items, **kw)
+
+    real = aw.warning_message
+    with monkeypatch.context() as m:
+        m.setattr(aw, "warning_message", spy)
+        with pytest.warns(DifferentialTimeWarning) as record:
+            relocate(dataset.catalog, dataset.inventory, many, dataset.model)
+    message = str(record[0].message)
+    assert message.startswith("40 differential time(s)")
+    assert message.endswith(f" and {40 - aw.MAX_LISTED} more")
+    assert formatted == [aw.MAX_LISTED]
+    # Phases other than P and S are an error, not silently dropped.
+    odd = dts.copy()
+    odd.loc[odd.index[0], "phase"] = "X"
+    with pytest.raises(ValueError, match="phases must be P or S"):
+        relocate(dataset.catalog, dataset.inventory, odd, dataset.model)
+    # The limit is the keyword's.
+    with pytest.warns(DifferentialTimeWarning):
+        relocate(dataset.catalog, dataset.inventory, dts, dataset.model, tdifmax=1e-3)
+
+
+def test_size_limits_are_checked_first(dataset, dts, monkeypatch):
+    from aseis._aseis import growclust as _gc
+
+    bad = _Uniterable(events=list(dataset.catalog))
+    args = (dataset.inventory, dts, dataset.model)
+    for name, limit, match in [
+        ("MAX_EVENTS", 5, "events: 12 rows"),
+        ("MAX_DIFF_TIMES", 10, "differential_times"),
+        ("MAX_BOOT_VALUES", 100, "n_bootstrap x number of events"),
+    ]:
+        with monkeypatch.context() as m:
+            m.setattr(_gc, name, limit)
+            with pytest.raises(ValueError, match=match):
+                relocate(bad, *args, n_bootstrap=10)
+    with monkeypatch.context() as m:
+        m.setattr(_gc, "MAX_STATIONS", 1)
+        from aseis.core.stations import station_table
+        from aseis.growclust import events_table, relocate_tables
+
+        with pytest.raises(ValueError, match="stations"):
+            relocate_tables(
+                events_table(dataset.catalog),
+                station_table(dataset.inventory),
+                dts,
+                dataset.model,
+            )

@@ -1,0 +1,113 @@
+---
+title: "Using aseis"
+---
+
+::: {.callout-warning}
+aseis is highly experimental. It is an agent-driven port of popular earthquake seismology software. The ports are tested against the original programs, but expect bugs and breaking changes, and check results against the originals before relying on them.
+:::
+
+aseis rewrites five established seismology programs in Rust and runs them from Python. Each program takes an earthquake catalog and returns it with new results added:
+
+| Program | Python package | What it adds to the catalog |
+|---|---|---|
+| [HASH](hash.qmd) | `aseis.hash` | focal mechanisms from P first-motion polarities and S/P amplitude ratios |
+| [Hypoinverse](hypoinverse.qmd) | `aseis.hypoinverse` | absolute locations in 1D layered velocity models |
+| [NonLinLoc](nonlinloc.qmd) | `aseis.nonlinloc` | probabilistic, non-linear locations on travel-time grids |
+| [GrowClust](growclust.qmd) | `aseis.growclust` | relative relocations by hierarchical clustering of differential times |
+| [HypoDD](hypodd.qmd) | `aseis.hypodd` | double-difference relative relocations |
+
+The rewrites are tested against the original programs. Where aseis deliberately differs (a bug fix, a removed limit), the program's page says so.
+
+## Installation
+
+```bash
+pip install aseis
+```
+
+aseis needs Python 3.14 or newer. Wheels for Linux, macOS and Windows include the compiled code; the original programs are not needed.
+
+## Quick tour
+
+`aseis.examples.load()` returns a small synthetic dataset (12 events, 16 stations) with everything the programs take:
+
+```python
+import aseis.growclust
+import aseis.hash
+import aseis.hypodd
+import aseis.hypoinverse
+import aseis.nonlinloc
+from aseis import examples
+
+ex = examples.load()
+cat, inv, model = ex.catalog, ex.inventory, ex.model
+dt = ex.differential_times
+
+located = aseis.hypoinverse.locate(cat, inv, model)
+probabilistic = aseis.nonlinloc.locate(cat, inv, model)
+mechanisms = aseis.hash.focal_mechanisms(located, inv, model)
+clustered = aseis.growclust.relocate(located, inv, dt, model)
+relocated = aseis.hypodd.relocate(located, inv, model, catalog_dt=dt)
+
+located.events[0].preferred_origin().depth  # 8385 m (true depth 8387 m)
+```
+
+Each call returns a new catalog with the results added as each event's preferred origin or focal mechanism.
+
+## Catalogs in, catalogs out
+
+The first argument is an ObsPy `Catalog` or `Event` [@beyreuther2010], an obsplus pydantic catalog, or event tables (`aseis.core.EventTables`). The result is the same kind, or the kind named by `output` (`"obspy"`, `"pydantic"` or `"tables"`).
+
+The programs read picks, each event's preferred origin (else its last) and the origin's arrivals. Only first arrivals count as P or S: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`); depth and core phases such as `pP` or `PKP` are not used.
+
+## Configuration
+
+Each program is configured with keyword arguments on its main function; there is no control file. Each program page maps every option to the original program's parameter:
+
+```python
+aseis.hypoinverse.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
+```
+
+An option left at `None` takes the program's default, listed in its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`.
+
+## Stations
+
+`stations` is an ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m) columns, and optionally `location`, `channel` and `depth`. Picks at unknown stations are left out with a `MissingStationWarning`.
+
+## Velocity models
+
+`aseis.VelocityModel` is a 1D model of constant-velocity layers: layer tops in km below sea level and velocities in km/s.
+
+```python
+from aseis import VelocityModel
+
+model = VelocityModel.from_vp_vs_ratio(
+    depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
+)
+```
+
+Hypoinverse also takes its own `CrustModel`, and NonLinLoc and GrowClust travel-time grids; see their pages.
+
+## Output and inplace
+
+By default the input catalog is not changed: the result shares unchanged objects (picks, earlier origins) with it, so deep-copy before editing those. `inplace=True` adds the results to the input catalog and returns it.
+
+## Warnings
+
+Problems with single events or picks never stop a run. Each kind of problem gives one warning per call listing what was affected. All subclass `aseis.core.warnings.AseisWarning`, so `warnings.simplefilter("error", AseisWarning)` turns them into errors.
+
+## Threads and reproducibility
+
+The Rust code runs events, grid nodes and bootstrap samples in parallel on all CPUs; set `RAYON_NUM_THREADS` to use fewer. Results do not depend on the number of threads, and programs with random steps take a `seed`.
+
+## Event tables
+
+Catalogs are converted once into pandas tables (events, origins, picks, arrivals, ...). To chain programs without converting back and forth, pass tables:
+
+```python
+from aseis.core import from_tables, to_tables
+
+tables = aseis.hypoinverse.locate(to_tables(cat), inv, model)
+catalog = from_tables(tables, "obspy")
+```
+
+## References

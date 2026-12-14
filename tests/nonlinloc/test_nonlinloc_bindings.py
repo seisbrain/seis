@@ -1,0 +1,792 @@
+"""The ``aseis._aseis.nonlinloc`` bindings: zero copy, validation,
+hypothesis fuzzing and thread-count determinism."""
+
+from __future__ import annotations
+
+import os
+import pickle
+import subprocess
+import sys
+from collections import Counter
+
+import numpy as np
+import pytest
+from aseis._aseis import nonlinloc as _nll
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from nll_helpers import (
+    SAMPLE_SEED,
+    SEARCH,
+    Draws,
+    is_mapped,
+    pick_arrays,
+    small_grids,
+)
+
+from aseis import nonlinloc as nll
+from aseis.testing import assert_runs_on_aseis_pool, make_synthetic_dataset
+
+SPECIAL = [np.nan, np.inf, -np.inf, 1e300, -1e300, 0.0, -1.0]
+LAYERS = np.array(
+    [[-1.0, 5.0, 0.0, 2.9, 0.0, 2.7, 0.0], [5.0, 6.0, 0.0, 3.4, 0.0, 2.7, 0.0]]
+)
+
+
+@pytest.fixture(scope="module")
+def grids():
+    return small_grids()
+
+
+@pytest.fixture(scope="module")
+def picks(grids):
+    return pick_arrays(
+        grids,
+        [(1.0, 2.0, 6.0), (-3.0, 1.0, 9.0), (4.0, -5.0, 3.0)],
+        [100.0, 300.0, 1e9],
+    )
+
+
+def strided(a):
+    """A non-contiguous view of a copy of ``a``."""
+    view = np.repeat(a, 2, axis=0)[::2]
+    assert not view.flags.c_contiguous
+    return view
+
+
+def test_locate_inputs_reach_rust_without_copies(grids, picks):
+    """Addresses Rust read are those of the caller's arrays, strided and
+    float32 memory-mapped ones included, through ``locate_arrays``."""
+    kw = dict(
+        weight=np.ones(len(picks["time"])), stream=np.array([3, 4, 5], dtype=np.int64)
+    )
+    for p, g in (
+        (picks, grids),
+        (
+            {**picks, "time": strided(picks["time"]), "error": strided(picks["error"])},
+            grids,
+        ),
+    ):
+        out = nll.locate_arrays(
+            **p, grids=g, search_grid=SEARCH, _debug_input_addresses=True, **kw
+        )
+        a = out["_input_addresses"]
+        assert a["time"] == _nll._data_address(p["time"])
+        assert a["error"] == _nll._data_address(p["error"])
+        assert a["offsets"] == _nll._data_address(p["offsets"])
+        assert a["weight"] == _nll._data_address(kw["weight"])
+        assert a["stream"] == _nll._data_address(kw["stream"])
+        for i, x in enumerate(g):
+            assert a[f"grid_times[{i}]"] == _nll._data_address(x.data)
+            assert a[f"grid_angles[{i}]"] == x.angles.data.ctypes.data
+        assert list(out["status"]) == [0, 0, 0]
+
+
+def test_memory_mapped_float32_grids_are_borrowed(grids, picks, tmp_path):
+    files = []
+    for g in grids:
+        g32 = nll.Grid(
+            g.data.astype(np.float32),
+            g.origin,
+            g.spacing,
+            g.grid_type,
+            source=g.source,
+            phase=g.phase,
+        )
+        files.append(g32.write(tmp_path / f"m.{g.phase}.{g.source.label}.time"))
+    mapped = [nll.read_grid(f) for f in files]
+    assert all(is_mapped(g.data) and g.data.dtype == np.float32 for g in mapped)
+    out = nll.locate_arrays(
+        **picks, grids=mapped, search_grid=SEARCH, _debug_input_addresses=True
+    )
+    a = out["_input_addresses"]
+    assert [a[f"grid_times[{i}]"] for i in range(len(mapped))] == [
+        g.data.ctypes.data for g in mapped
+    ]
+    ref = nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
+    # float32 times: same cells, hypocenters within the oct-tree cell size
+    np.testing.assert_allclose(out["hypocenter"], ref["hypocenter"], atol=0.05)
+
+
+def test_grid2time_inputs_are_borrowed():
+    model = _nll.vel2grid(LAYERS, [2, 21, 15], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    out = _nll.grid2time(
+        model,
+        [0.0, 0.0, -1.0],
+        [0.5] * 3,
+        ["A", "B"],
+        xyz,
+        phase="P",
+        _debug_input_addresses=True,
+    )
+    assert out[-1] == {
+        "_input_addresses": {
+            "model[0]": _nll._data_address(model),
+            "station_xyz": _nll._data_address(xyz),
+        }
+    }
+    assert len(out) == 3 and out[0]["times"].shape == (1, 21, 15)
+    # one model per phase, all borrowed
+    s_model = _nll.vel2grid(LAYERS, [2, 21, 15], [0.0, 0.0, -1.0], [0.5] * 3, wave="S")
+    out = _nll.grid2time(
+        [model, s_model],
+        [0.0, 0.0, -1.0],
+        [0.5] * 3,
+        ["A", "B"],
+        xyz,
+        phase=["P", "S"],
+        _debug_input_addresses=True,
+    )
+    a = out[-1]["_input_addresses"]
+    assert [a["model[0]"], a["model[1]"]] == [
+        _nll._data_address(m) for m in (model, s_model)
+    ]
+
+
+def test_grid2time_phases_and_solvers(tmp_path):
+    """
+    Several phases in one call equal one call per phase (phase-major; the
+    phase fan-out does not depend on the solver); both solvers are exact in
+    a homogeneous model; bad options raise.
+    """
+    shape, origin, spacing = [2, 31, 21], [0.0, 0.0, -1.0], [0.5] * 3
+    models = [_nll.vel2grid(LAYERS, shape, origin, spacing, wave=w) for w in ("P", "S")]
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0]])
+    args = (origin, spacing, ["A", "B"], xyz)
+    both = _nll.grid2time(models, *args, phase=["P", "S"], solver="plfd")
+    one = [
+        r
+        for m, p in zip(models, ("P", "S"), strict=True)
+        for r in _nll.grid2time(m, *args, phase=p, solver="plfd")
+    ]
+    assert len(both) == 4
+    for a, b in zip(both, one, strict=True):
+        np.testing.assert_array_equal(a["times"], b["times"])
+        np.testing.assert_array_equal(a["angles"], b["angles"])
+    homogeneous = np.full(shape, 0.5 / 5.0)
+    exact = np.hypot(*np.meshgrid(np.arange(31), np.arange(21) - 6.0, indexing="ij"))
+    for solver in ("fmm", "plfd"):
+        (r,) = _nll.grid2time(
+            homogeneous, origin, spacing, ["A"], xyz[1:], phase="P", solver=solver
+        )
+        np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
+    assert _nll.DEFAULTS["solver"] == "fmm"
+    for bad, match in [
+        ({"solver": "podvin"}, "solver"),
+        ({"phase": ["P"]}, "2 models for 1 phases"),
+        ({"phase": "P"}, "2 models for 1 phases"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            _nll.grid2time(models, *args, **{"phase": ["P", "S"], **bad})
+    with pytest.raises(ValueError, match="no models"):
+        _nll.grid2time([], *args, phase=[])
+    # grids written to one file root (repeated phase or station names,
+    # names whose dots join alike, or names differing only in case, one
+    # file on case-insensitive file systems) are refused before any is
+    # computed
+    for phase, station in [
+        (["P", "P"], ["A", "B"]),
+        (["P", "S"], ["A", "A"]),
+        (["P.A", "P"], ["B", "A.B"]),
+        (["P", "p"], ["A", "B"]),
+        (["P", "S"], ["\u00c4", "\u00e4"]),
+    ]:
+        with pytest.raises(ValueError, match="two grids would be written"):
+            _nll.grid2time(
+                models, origin, spacing, station, xyz, phase=phase, directory=tmp_path
+            )
+    assert not any(tmp_path.iterdir())
+    # a bad slowness value fails the call once, not each station
+    bad = models[0].copy()
+    bad[0, 3, 4] = 1e-310
+    with pytest.raises(ValueError, match="subnormal"):
+        _nll.grid2time(bad, *args, phase="P")
+    with pytest.raises(ValueError, match="shape"):
+        _nll.grid2time([models[0], models[1][:, :-1]], *args, phase=["P", "S"])
+
+
+def test_outputs_are_moved_not_copied(grids, picks):
+    out = nll.locate_arrays(
+        **picks, grids=grids, search_grid=SEARCH, keep_scatter=True, num_scatter=10
+    )
+    arrays = [v for v in out.values() if isinstance(v, np.ndarray)]
+    assert len(arrays) > 30
+    for a in arrays:
+        assert a.flags.owndata is False and a.base is not None
+    model = _nll.vel2grid(LAYERS, [2, 5, 5], [0, 0, -1], [1] * 3, wave="S")
+    assert model.flags.owndata is False and model.base is not None
+    for v in grids[0].angles.angle_values():
+        assert v.flags.owndata is False and v.base is not None
+
+
+def test_misaligned_or_odd_strided_inputs_are_rejected(grids, picks):
+    rec = np.zeros(len(picks["time"]), dtype=[("a", "u1"), ("t", "<f8")])
+    rec["t"] = picks["time"]
+    with pytest.raises(ValueError, match="ascontiguousarray"):
+        nll.locate_arrays(
+            **{**picks, "time": rec["t"]}, grids=grids, search_grid=SEARCH
+        )
+    raw = np.zeros(8 * 30 + 1, np.uint8)[1:].view(np.float64)
+    with pytest.raises(ValueError, match="ascontiguousarray"):
+        _nll.interpolate(
+            np.zeros((2, 2, 2)), [0, 0, 0], [1, 1, 1], raw[:3], raw[:3], raw[:3]
+        )
+    with pytest.raises(ValueError, match="ascontiguousarray"):
+        _nll._data_address(rec["t"])
+
+
+def test_validation(grids, picks):
+    def run(**kw):
+        return nll.locate_arrays(
+            **{**picks, **kw.pop("p", {})},
+            grids=kw.pop("g", grids),
+            search_grid=kw.pop("s", SEARCH),
+            **kw,
+        )
+
+    for kw in (
+        dict(p={"offsets": np.array([0, 5], np.int64)}),
+        dict(p={"offsets": np.array([1, len(picks["time"])], np.int64)}),
+        dict(p={"time": picks["time"][:-1]}),
+        dict(p={"station": picks["station"][:-1]}),
+        dict(s=([0, 21, 13], [0, 0, 0], [1, 1, 1])),
+        # the grid search allocates the search grid (the oct-tree does not)
+        dict(s=([10**6, 10**6, 10**3], [0, 0, 0], [1, 1, 1]), search="grid"),
+        dict(s=([21, 21, 13], [0, 0, np.nan], [1, 1, 1])),
+        dict(search="random"),
+        dict(search="grid", octree=(2, 2, 2, 0.1, 100, True)),
+        dict(method="L1"),
+        dict(octree=(0, 1, 1, 0.1, 10, True)),
+        dict(num_scatter=-1),
+        dict(sigma_time=np.nan),
+        dict(gau2=(0.1, -1.0, 2.0)),
+        dict(duplicates="sometimes"),
+        dict(projection="LAMBERT"),
+        dict(weight=np.ones(2)),
+        dict(stream=np.ones(1, np.int64)),
+        dict(min_phases=-1),
+        dict(delays=[("A", "P", np.nan)]),
+    ):
+        with pytest.raises(ValueError):
+            run(**kw)
+    with pytest.raises(ValueError, match="TIME/TIME2D"):
+        run(g=[nll.Grid(np.zeros((2, 2, 2)), (0, 0, 0), (1, 1, 1))])
+    bad = nll.Grid(
+        np.zeros((2, 3, 3)),
+        grids[0].origin,
+        grids[0].spacing,
+        "TIME2D",
+        source=grids[0].source,
+        phase="P",
+    )
+    with pytest.raises(ValueError, match="nx = 1"):
+        run(g=[bad])
+
+
+def test_invalid_pick_fails_only_its_event(grids, picks):
+    """Bad data fails its event with a code and the offending index."""
+    time = picks["time"].copy()
+    n0 = picks["offsets"][1]
+    time[n0 + 2] = np.nan
+    out = nll.locate_arrays(**{**picks, "time": time}, grids=grids, search_grid=SEARCH)
+    assert [nll.STATUS[s] for s in out["status"]] == ["located", "invalid", "located"]
+    assert nll.REASONS[out["reason"][1]] == "invalid_pick"
+    assert out["failure_index"].tolist() == [-1, n0 + 2, -1]
+    assert np.isnan(out["hypocenter"][1]).all()
+
+
+def test_dropped_picks_are_counted(grids, picks):
+    station = list(picks["station"])
+    station[0] = "NOPE"
+    phase = list(picks["phase"])
+    phase[1] = "X"  # LOCPHASEID $ X: never used
+    ids = [("P", ["P"]), ("S", ["S"]), ("$", ["X"])]
+    out = nll.locate_arrays(
+        **{**picks, "station": station, "phase": phase},
+        grids=grids,
+        search_grid=SEARCH,
+        phase_ids=ids,
+    )
+    dropped = sorted(
+        zip(
+            out["dropped_pick"].tolist(),
+            [nll.DROP_REASONS[r] for r in out["dropped_reason"]],
+            strict=True,
+        )
+    )
+    assert dropped == [(0, "no_grid"), (1, "dollar_phase")]
+    assert out["dropped_event"].tolist() == [0, 0]
+
+
+def test_grid2time_to_files(tmp_path):
+    """grid2time with directory= writes Grid2Time files per station and
+    returns their roots; names and transform lines are validated."""
+    model = _nll.vel2grid(LAYERS, [2, 21, 11], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
+    args = (model, [0, 0, -1], [0.5] * 3, ["A", "B"], np.zeros((2, 3)))
+    kw = dict(phase="P", mode="2D", directory=str(tmp_path), max_memory=0)
+    out = _nll.grid2time(*args, **kw, prefix="m", transform="TRANSFORM  NONE")
+    assert [r["root"] for r in out] == [str(tmp_path / f"m.P.{s}") for s in "AB"]
+    mem = _nll.grid2time(*args, phase="P", mode="2D")
+    for r, m in zip(out, mem, strict=True):
+        g = nll.read_grid(r["root"] + ".time")
+        np.testing.assert_array_equal(g.data, m["times"])
+        np.testing.assert_array_equal(
+            g.angles.data.view(np.uint32), m["angles"].view(np.uint32)
+        )
+    # a station outside the grid fails alone; default prefix "aseis"
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99.0]])
+    out = _nll.grid2time(model, [0, 0, -1], [0.5] * 3, ["A", "B"], xyz, **kw)
+    assert out[0]["root"].endswith("aseis.P.A") and "error" in out[1]
+    for bad in (
+        dict(transform="NONE"),
+        dict(transform="TRANSFORM  NONE\nX"),
+        dict(prefix="a/b"),
+        dict(prefix=".."),
+        dict(prefix=""),
+    ):
+        with pytest.raises(ValueError):
+            _nll.grid2time(*args, **kw, **bad)
+    with pytest.raises(ValueError, match="cannot be part of a file name"):
+        _nll.grid2time(*args, **{**kw, "phase": "P/S"})
+    with pytest.raises(ValueError, match="does not exist"):
+        _nll.grid2time(*args, **{**kw, "directory": str(tmp_path / "nope")})
+    # a directory that cannot be written: each station reports the error
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        if os.access(ro, os.W_OK):
+            pytest.skip("running as a user that can write read-only directories")
+        out = _nll.grid2time(*args, **{**kw, "directory": str(ro)})
+        assert all("error" in r for r in out)
+    finally:
+        ro.chmod(0o700)
+
+
+def test_low_level_grid_functions():
+    model = _nll.vel2grid(LAYERS, [2, 41, 21], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
+    assert model.shape == (2, 41, 21)
+    np.testing.assert_allclose(model[0, 0, :3], 0.5 / 5.0)  # SLOW_LEN: spacing / v
+    vel = _nll.vel2grid(
+        LAYERS, [2, 4, 21], [0.0, 0.0, -1.0], [0.5] * 3, wave="S", grid_type="VELOCITY"
+    )
+    assert vel[0, 0, 0] == 2.9 and vel[0, 0, -1] == 3.4
+    res = _nll.grid2time(
+        model,
+        [0, 0, -1],
+        [0.5] * 3,
+        ["A"],
+        np.zeros((1, 3)),
+        phase="P",
+        mode="2D",
+        angles=True,
+    )
+    (r,) = res
+    assert set(r) == {"times", "angles"}
+    assert r["times"].dtype == np.float32 and r["angles"].dtype == np.float32
+    t = _nll.travel_times(
+        r["times"],
+        [0, 0, -1],
+        [0.5] * 3,
+        [0, 0, 0],
+        np.array([3.0]),
+        np.array([4.0]),
+        np.array([0.0]),
+        mode="2D",
+        angles=r["angles"],
+    )
+    assert t["time"][0] == pytest.approx(1.0, rel=0.01)
+    assert 80 < t["takeoff_angle"][0] < 100 and t["ray_quality"][0] > 0
+    with pytest.raises(ValueError):
+        _nll.grid2time(
+            model, [0, 0, -1], [0.5] * 3, ["A", "B"], np.zeros((1, 3)), phase="P"
+        )
+    with pytest.raises(ValueError):
+        _nll.grid2time(
+            model, [0, 0, -1], [0.5] * 3, ["A"], np.zeros((1, 3)), phase="P", mode="4D"
+        )
+    # a station outside the grid fails alone
+    res = _nll.grid2time(
+        model,
+        [0, 0, -1],
+        [0.5] * 3,
+        ["A", "B"],
+        np.array([[0, 0, 0], [0, 0, 50.0]]),
+        phase="P",
+    )
+    assert (
+        "times" in res[0] and "outside" in res[1]["error"].lower()
+    ) or "inside" in res[1]["error"]
+    with pytest.raises(ValueError):
+        _nll.vel2grid(LAYERS[:, :6], [2, 4, 4], [0, 0, 0], [1] * 3, wave="P")
+    with pytest.raises(ValueError):
+        _nll.vel2grid(LAYERS, [2, 4, 4], [0, 0, 0], [1] * 3, wave="X")
+    with pytest.raises(ValueError):
+        _nll.vel2grid(LAYERS, [-2, 4, 4], [0, 0, 0], [1] * 3, wave="P")
+    with pytest.raises(ValueError):
+        _nll.vel2grid(LAYERS, [2**20, 2**20, 2**20], [0, 0, 0], [1] * 3, wave="P")
+    with pytest.raises(ValueError, match="3 values"):
+        _nll.vel2grid(LAYERS, [2, 4], [0, 0, 0], [1] * 3, wave="P")
+    with pytest.raises(ValueError):
+        _nll.travel_times(
+            np.zeros((2, 2)),
+            [0] * 3,
+            [1] * 3,
+            [0] * 3,
+            np.zeros(1),
+            np.zeros(1),
+            np.zeros(1),
+            mode="3D",
+        )
+    with pytest.raises(ValueError, match="y has 2 elements but x has 1"):
+        _nll.interpolate(
+            np.zeros((2, 2, 2)), [0] * 3, [1] * 3, np.zeros(1), np.zeros(2), np.zeros(1)
+        )
+    with pytest.raises(ValueError):
+        _nll.pack_angles(
+            np.zeros((1, 1, 2)), np.zeros((1, 1, 3)), np.zeros((1, 1, 2), np.int64)
+        )
+    assert _nll._data_address(np.zeros((2, 2), np.float32)) > 0
+    assert _nll._data_address(np.zeros(3, np.int64)) > 0
+    with pytest.raises(ValueError):
+        _nll._data_address(np.zeros(3, np.int8))
+
+
+def test_projection_bindings():
+    info = _nll.projection_info("SIMPLE 40 -120 10")
+    assert info["name"] == "SIMPLE" and info["rotation"] == 10.0
+    assert info["transform"].startswith("TRANSFORM")
+    x, y = _nll.project("SIMPLE 40 -120 0", np.array([40.0]), np.array([-120.0]))
+    assert x[0] == y[0] == 0.0
+    with pytest.raises(ValueError):
+        _nll.project("SIMPLE 40 -120 0", np.zeros(2), np.zeros(3))
+
+
+def test_defaults_and_control_kwargs():
+    assert _nll.DEFAULTS["search"] == "octree" and _nll.DEFAULTS["min_phases"] == 4
+    assert _nll.DEFAULTS["limits"]["max_grid_nodes"] == 2**27
+    kw = _nll.control_inputs(
+        "LOCSEARCH OCT 4 4 2 0.1 100 50 0 1\n"
+        "LOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
+        "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
+    )["locate"]
+    assert kw["octree"] == (4, 4, 2, 0.1, 100, True) and kw["num_scatter"] == 50
+    assert kw["search_shape"] == [5, 5, 5]
+
+
+# ------------------------------------------------------------- fuzzing
+
+
+@st.composite
+def locate_inputs(draw, grids, picks):
+    return build_locate_inputs(Draws(draw=draw), picks)
+
+
+LOCATE_PARAMS = [
+    ("num_scatter", -1),
+    ("sigma_time", np.nan),
+    ("correlation_length", np.inf),
+    ("min_phases", -3),
+    ("max_phases", -1),
+    ("octree", (1, 1, 1, np.nan, 10, True)),
+    ("octree", (1, 1, 1, 0.1, -10, True)),
+    ("seed", -1),
+    ("max_station_distance", np.nan),
+]
+
+
+def build_locate_inputs(d: Draws, picks):
+    """Valid picks of three events, then at most one perturbation."""
+    kw = {
+        k: (v.copy() if isinstance(v, np.ndarray) else list(v))
+        for k, v in picks.items()
+    }
+    kw["time"] = kw["time"] + d.real(-0.05, 0.05)
+    kw["search"] = d.choice(["octree", "grid"])
+    if kw["search"] == "octree":
+        kw["octree"] = (
+            d.integer(2, 5),
+            d.integer(2, 5),
+            d.integer(1, 3),
+            0.1,
+            300,
+            True,
+        )
+    kw["num_scatter"] = d.integer(0, 30)
+    kw["keep_scatter"] = d.boolean()
+    kw["keep_pdf"] = d.boolean()
+    kw["method"] = d.choice(["EDT", "EDT_OT_WT", "EDT_OT_WT_ML", "GAU_ANALYTIC"])
+    kw["legacy_nonlinloc"] = d.boolean()
+    kw["min_phases"] = d.integer(1, 10)
+    perturb = d.choice(
+        [None, None, None, "value", "length", "offsets", "phase", "param"]
+    )
+    n = len(kw["time"])
+    if perturb == "value":
+        key = d.choice(["time", "error"])
+        kw[key][d.integer(0, n - 1)] = d.choice(SPECIAL)
+    elif perturb == "length":
+        key = d.choice(["time", "error", "station", "phase"])
+        kw[key] = kw[key][:-1]
+    elif perturb == "offsets":
+        off = kw["offsets"]
+        choice = d.choice(["start", "end", "order", "empty"])
+        if choice == "start":
+            off[0] = 1
+        elif choice == "end":
+            off[-1] += 1
+        elif choice == "order":
+            off[1] = off[2] + 1
+        else:
+            off = off[:0]
+        kw["offsets"] = off
+    elif perturb == "phase":
+        i = d.integer(0, n - 1)
+        kw[d.choice(["phase", "station"])][i] = d.choice(
+            ["", "$P", "*P", "X", "é", "P" * 50]
+        )
+    elif perturb == "param":
+        name, value = d.choice(LOCATE_PARAMS)
+        kw[name] = value
+    return perturb, kw
+
+
+def check_locate(case, grids, outcomes: Counter) -> None:
+    """Locate one fuzz case: ValueError exactly for the invalid inputs."""
+    perturb, kw = case
+    must_fail = perturb in ("length", "offsets", "param")
+    try:
+        out = nll.locate_arrays(**kw, grids=grids, search_grid=SEARCH)
+    except ValueError:
+        outcomes["locate error"] += 1
+        assert must_fail or perturb == "value", perturb
+        return
+    assert not must_fail, perturb
+    n_events = len(kw["offsets"]) - 1
+    assert len(out["status"]) == n_events
+    ok = out["status"] == 0
+    # located and rejected (on the search-grid boundary, as NLLoc) events
+    # have a hypocenter; not-located and invalid ones have none
+    found = np.isin(out["status"], [0, 1])
+    assert np.all(np.isfinite(out["hypocenter"][found]))
+    assert np.all(np.isnan(out["hypocenter"][~found]))
+    outcomes["rejected events"] += int((out["status"] == 1).sum())
+    assert np.all(np.diff(out["arrival_event"]) >= 0)
+    assert np.all(np.isin(out["status"], list(nll.STATUS)))
+    if kw["keep_scatter"]:
+        assert np.all(out["scatter_event"] < n_events)
+    outcomes["located events"] += int(ok.sum())
+    outcomes["events"] += n_events
+    outcomes["locate calls"] += 1
+
+
+def test_fuzz_locate(grids, picks):
+    @settings(max_examples=120, deadline=None, suppress_health_check=list(HealthCheck))
+    @given(locate_inputs(grids, picks))
+    def check(case):
+        check_locate(case, grids, Counter())
+
+    check()
+
+
+@st.composite
+def grid_inputs(draw):
+    return build_grid_inputs(Draws(draw=draw))
+
+
+def build_grid_inputs(d: Draws):
+    """A valid layered model and grid, then at most one perturbation."""
+    n = d.integer(1, 4)
+    depth = np.sort(np.concatenate([[-1.0], [d.real(0, 8) for _ in range(n - 1)]]))
+    vp = np.array([d.real(2.0, 8.0) for _ in range(n)])
+    layers = np.column_stack(
+        [depth, vp, np.zeros(n), vp / 1.75, np.zeros(n), np.full(n, 2.7), np.zeros(n)]
+    )
+    shape = [2, d.integer(3, 25), d.integer(3, 20)]
+    spacing = d.choice([0.25, 0.5, 1.0])
+    sta = np.array([[0.0, 0.0, d.real(-1.0, -1.0 + (shape[2] - 1) * spacing)]])
+    mode = d.choice(["2D", "3D"])
+    if mode == "3D":
+        shape[0] = shape[1]
+        sta[0, :2] = (
+            d.real(0, (shape[0] - 1) * spacing),
+            d.real(0, (shape[1] - 1) * spacing),
+        )
+    perturb = d.choice([None, None, None, "layer", "shape", "station"])
+    if perturb == "layer":
+        layers[d.integer(0, n - 1), d.integer(0, 6)] = d.choice(SPECIAL)
+    elif perturb == "shape":
+        shape[d.integer(0, 2)] = d.choice([0, 1, -1])
+    elif perturb == "station":
+        sta[0, d.integer(0, 2)] = d.choice([*SPECIAL, 100.0])
+    return perturb, layers, shape, spacing, sta, mode
+
+
+def check_grids(case, seed: int, outcomes: Counter) -> None:
+    """Compute one fuzz grid and read times from it; ValueError (or a
+    station error) only for a perturbed case."""
+    perturb, layers, shape, spacing, sta, mode = case
+    origin = [0.0, 0.0, -1.0]
+    try:
+        model = _nll.vel2grid(layers, shape, origin, [spacing] * 3, wave="P")
+        (res,) = _nll.grid2time(
+            model, origin, [spacing] * 3, ["S"], sta, phase="P", mode=mode, angles=True
+        )
+    except ValueError:
+        outcomes["grid error"] += 1
+        assert perturb is not None
+        return
+    if "error" in res:
+        outcomes["station error"] += 1
+        assert perturb is not None
+        return
+    outcomes["grids"] += 1
+    t = res["times"]
+    assert np.all(np.isfinite(t)) and np.all(t >= 0)
+    rng = np.random.default_rng(seed)
+    # mostly inside the grid: 2D grids are read by distance from the station
+    top, bottom = origin[2], origin[2] + (shape[2] - 1) * spacing
+    reach = (shape[1] - 1) * spacing if mode == "2D" else (shape[0] - 1) * spacing
+    pts = [
+        rng.uniform(-0.1 * reach, 1.1 * reach, 30),
+        rng.uniform(-0.1 * reach, 1.1 * reach, 30),
+    ]
+    if mode == "2D":
+        pts = [sta[0, 0] + pts[0] / 2, sta[0, 1] + pts[1] / 2]
+    pts.append(rng.uniform(top - 0.5, bottom + 0.5, 30))
+    packed = res["angles"]
+    out = _nll.travel_times(
+        t, origin, [spacing] * 3, list(sta[0]), *pts, mode=mode, angles=packed
+    )
+    inside = np.isfinite(out["time"])
+    outcomes["lookups"] += 30
+    outcomes["lookup times"] += int(inside.sum())
+    assert np.all(out["time"][inside] >= 0)
+    q = out["ray_quality"]
+    assert np.all((q >= 0) & (q <= 10))
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(grid_inputs(), st.integers(0, 2**31))
+def test_fuzz_grids(case, seed):
+    check_grids(case, seed, Counter())
+
+
+def test_fuzzing_reached_the_success_path(grids, picks):
+    """
+    Over a fixed sample of fuzz cases (from a seeded numpy generator, so the
+    same in every run, install and test selection) most locate calls and
+    grids succeed and some inputs are refused (``pytest -s`` prints the
+    counts). Measured: 77 of 120 locate calls succeed (0.64) and 43 are
+    refused (0.36), 217 of their 231 events located (0.94; 2 rejected on
+    the search-grid boundary); 95 of 150 grids computed (0.63; 35 refused,
+    20 station errors), 1961 of 2850 lookups inside a grid (0.69).
+    """
+    outcomes: Counter = Counter()
+    d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
+    for _ in range(120):
+        check_locate(build_locate_inputs(d, picks), grids, outcomes)
+    for _ in range(150):
+        check_grids(build_grid_inputs(d), d.integer(0, 2**31), outcomes)
+    print(dict(outcomes))
+    total = outcomes["locate calls"] + outcomes["locate error"]
+    assert total == 120
+    assert outcomes["locate calls"] >= 0.5 * total
+    assert outcomes["located events"] >= 0.5 * outcomes["events"]
+    assert outcomes["locate error"] >= 0.1 * total
+    grids_total = outcomes["grids"] + outcomes["grid error"] + outcomes["station error"]
+    assert grids_total == 150
+    assert outcomes["grids"] >= 0.5 * grids_total
+    assert outcomes["lookup times"] >= 0.5 * outcomes["lookups"]
+
+
+SCRIPT = """
+import pickle, sys
+import numpy as np
+sys.path.insert(0, {here!r})
+from nll_helpers import SEARCH, pick_arrays, small_grids
+from aseis import nonlinloc as nll
+grids = small_grids(mode="3D", grid_spacing=1.0)
+hypos = [(x, y, z) for x in (-4.0, 0.0, 3.0) for y in (-2.0, 2.0) for z in (3.0, 8.0)]
+p = pick_arrays(grids, hypos, [10.0 * i for i in range(len(hypos))])
+out = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, keep_scatter=True,
+                        num_scatter=20,
+                        octree=(4, 4, 2, 0.1, 400, True))
+grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
+                         keep_pdf=True, method="GAU_ANALYTIC")
+times = [g.data for g in grids]
+angles = [g.angles.data for g in grids]
+sys.stdout.buffer.write(pickle.dumps((out, grid, times, angles)))
+"""
+
+
+def test_thread_count_does_not_change_results():
+    here = os.path.dirname(os.path.abspath(__file__))
+    results = []
+    for threads in ("1", "4"):
+        env = dict(os.environ, RAYON_NUM_THREADS=threads)
+        proc = subprocess.run(
+            [sys.executable, "-c", SCRIPT.format(here=here)],
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        results.append(pickle.loads(proc.stdout))
+    one, four = results
+    for a, b in zip(one[:2], four[:2], strict=True):
+        assert a.keys() == b.keys()
+        for key in a:
+            np.testing.assert_array_equal(a[key], b[key], err_msg=key)
+    for a, b in zip(one[2] + one[3], four[2] + four[3], strict=True):
+        np.testing.assert_array_equal(a, b)
+    # the oct-tree draws about num_scatter samples per event
+    assert len(one[0]["scatter"]) > 12 * 15 and (one[0]["status"] == 0).all()
+    assert len(one[1]["pdf"]) == 12 * 21 * 21 * 13
+
+
+def test_angle_grids_are_bounded():
+    """Sizes implied by broadcast views are checked before allocating."""
+    huge = np.broadcast_to(np.float32(0), (2**40, 1, 1))
+    with pytest.raises(ValueError, match="nodes"):
+        _nll.unpack_angles(huge)
+    f = np.broadcast_to(0.0, (2**40, 1, 1))
+    i = np.broadcast_to(np.int64(0), (2**40, 1, 1))
+    with pytest.raises(ValueError, match="nodes"):
+        _nll.pack_angles(f, f, i)
+
+
+DATASET = (
+    "from aseis.testing import make_synthetic_dataset\n"
+    "from aseis import nonlinloc as nll\n"
+    "d = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)\n"
+)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_grid2time_runs_on_the_aseis_pool():
+    """Travel-time grids (Grid2Time, angles, projections) run on aseis's
+    pool, never on rayon's global one."""
+    assert_runs_on_aseis_pool(
+        DATASET + "nll.travel_time_grids(d.inventory, d.model, grid_spacing=1.0)\n",
+        threads=3,
+    )
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_locate_runs_on_the_aseis_pool(tmp_path):
+    """Locations on grids read from files (so no grid is computed in the
+    checked process) run on aseis's pool."""
+    ds = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)
+    grids = nll.travel_time_grids(
+        ds.inventory, ds.model, grid_spacing=1.0, directory=tmp_path
+    )
+    assert_runs_on_aseis_pool(
+        DATASET
+        + "import pathlib\n"
+        + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
+        "grids = [nll.read_grid(p) for p in paths]\n"
+        f"assert len(grids) == {len(grids)}\n"
+        "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2.0, "
+        f"projection={grids[0].projection.trans!r})\n",
+        threads=3,
+    )

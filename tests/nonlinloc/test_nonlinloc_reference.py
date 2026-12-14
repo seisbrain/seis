@@ -1,0 +1,570 @@
+"""
+The rewrite against the original NonLinLoc (``aseis.reference.nonlinloc``):
+locations, travel-time grids and every file the original programs write
+(grids, control file, observations, hyp and scatter files), read and
+written back by :mod:`aseis.nonlinloc`.
+
+The rewrite's travel times come from both of its solvers (fast marching,
+the default, and Podvin-Lecomte); the original's from Grid2Time
+(Podvin-Lecomte). Caps are the measured values per solver plus a stated
+margin; events are excused from a check only by a per-event cause.
+"""
+
+from __future__ import annotations
+
+import math
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+from aseis._aseis import nonlinloc as _nll
+from conftest import requires_reference
+from nll_helpers import epicentral_km, is_mapped
+
+from aseis import nonlinloc as nll
+from aseis.reference.nonlinloc import locate as reference_locate
+from aseis.testing import make_synthetic_dataset
+
+pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    """The original programs on a synthetic dataset; their files are kept."""
+    ds = make_synthetic_dataset()
+    wd = tmp_path_factory.mktemp("nll")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cat = reference_locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
+    return ds, cat, wd
+
+
+def hyp_files(wd: Path) -> list[Path]:
+    files = sorted(p for p in (wd / "loc").glob("aseis.2*.grid0.loc.hyp"))
+    assert len(files) == 6
+    return files
+
+
+#: Measured differences from the original per solver (all six events):
+#: epicentre (km), depth (m), origin time (s), azimuthal gap (deg),
+#: minimum distance (deg), RMS (s); ellipsoid axes, depth error and the
+#: horizontal covariance (relative); major-axis direction (deg); the
+#: normalized ellipse azimuth and ellipsoid rotation (see
+#: :func:`test_catalog_locations_match`, :func:`test_catalog_errors_match`)
+#: and the latitude/longitude errors (relative, largest and mean |log|).
+MEASURED = {
+    "fmm": dict(
+        epicentre=0.0292,
+        depth=32.0,
+        time=0.0111,
+        gap=0.0316,
+        min_distance=3e-4,
+        rms=0.0066,
+        axes=0.0608,
+        depth_error=0.0463,
+        covariance=0.148,
+        axis=3.20,
+        azimuth=6.63,
+        rotation=6.17,
+        errors=0.090,
+        errors_mean=0.0344,
+    ),
+    "plfd": dict(
+        epicentre=0.0276,
+        depth=16.0,
+        time=0.0039,
+        gap=0.0287,
+        min_distance=1e-4,
+        rms=0.0013,
+        axes=0.0416,
+        depth_error=0.0429,
+        covariance=0.102,
+        axis=4.32,
+        azimuth=6.97,
+        rotation=2.00,
+        errors=0.0545,
+        errors_mean=0.0267,
+    ),
+}
+
+
+#: Largest axis direction difference (deg) allowed for any ellipse, however
+#: round: half the 90 deg range of an axis direction, so that each event's
+#: check can fail (event 5's normalized caps alone allow 45-144 deg).
+MAX_TURN = 45.0
+
+
+def _allowed_turn(solver: str, name: str, ratio: float) -> float:
+    """
+    Cap (deg) on an axis direction difference at axis ratio ``ratio``: the
+    solver's normalized cap over ``ratio**2 - 1`` (the eigenvalue gap,
+    Davis-Kahan), at most :data:`MAX_TURN`.
+    """
+    gap = ratio**2 - 1
+    return min(cap(solver, name) / gap, MAX_TURN) if gap > 0 else MAX_TURN
+
+
+def cap(solver: str, name: str) -> float:
+    """
+    Measured value plus 50%: the oct-tree samples nearly flat pdfs, and a
+    small change of the times moves the sampled cells and with them the
+    maximum-likelihood point and the ellipsoid by a sizeable fraction of
+    their difference from the original's.
+    """
+    return 1.5 * MEASURED[solver][name]
+
+
+@pytest.fixture(scope="module", params=["fmm", "plfd"])
+def located(run, request):
+    """The rewrite's locations with its own grids of each solver, and with
+    ``legacy_nonlinloc``."""
+    ds, _, _ = run
+    solver = request.param
+    new = nll.locate(ds.catalog, ds.inventory, ds.model, solver=solver)
+    legacy = nll.locate(
+        ds.catalog, ds.inventory, ds.model, legacy_nonlinloc=True, solver=solver
+    )
+    return solver, new, legacy
+
+
+def test_catalog_locations_match(run, located):
+    """``locate`` with its own grids against the original on the same picks,
+    every event within the solver's caps (:data:`MEASURED`): oct-tree
+    sampling of nearly flat pdfs and the solvers' travel-time differences
+    bound the agreement.
+
+    The ellipse azimuth (an axis, modulo 180 deg) of a nearly round ellipse
+    is ill-defined: a covariance change ``dC`` turns the major axis by
+    about ``|dC| / (a^2 - b^2)`` (Davis-Kahan), so the azimuth difference
+    is compared normalized by the eigenvalue gap, times ``r^2 - 1`` for the
+    axis ratio ``r`` (the smaller of the two ellipses'), and at most
+    :data:`MAX_TURN` (:func:`_allowed_turn`). Measured 1.2-23 deg raw at
+    ratios 1.10-1.34."""
+    _, ref, _ = run
+    solver, new, _ = located
+    for a, b in zip(ref, new, strict=True):
+        oa, ob = a.preferred_origin(), b.preferred_origin()
+        assert ob.comments[0].text.startswith("NonLinLoc (aseis)")
+        dist = epicentral_km(oa.latitude, oa.longitude, ob.latitude, ob.longitude)
+        assert dist <= cap(solver, "epicentre")
+        assert abs(oa.depth - ob.depth) <= cap(solver, "depth")
+        assert abs(oa.time - ob.time) <= cap(solver, "time")
+        assert len(oa.arrivals) == len(ob.arrivals) == 32
+        assert {x.pick_id for x in oa.arrivals} == {x.pick_id for x in ob.arrivals}
+        assert ob.quality.used_phase_count == oa.quality.used_phase_count
+        assert ob.quality.used_station_count == oa.quality.used_station_count
+        qa, qb = oa.quality, ob.quality
+        assert abs(qb.azimuthal_gap - qa.azimuthal_gap) <= cap(solver, "gap")
+        assert abs(qb.minimum_distance - qa.minimum_distance) <= cap(
+            solver, "min_distance"
+        )
+        assert abs(qb.standard_error - qa.standard_error) <= cap(solver, "rms")
+        ea = oa.origin_uncertainty.confidence_ellipsoid
+        eb = ob.origin_uncertainty.confidence_ellipsoid
+        # obspy's hyp reader (used by the reference wrapper) leaves the
+        # ellipsoid in km; QuakeML and the rewrite use m.
+        for axis in ("semi_major_axis_length", "semi_minor_axis_length"):
+            ratio = getattr(eb, axis) / (1000 * getattr(ea, axis))
+            assert abs(ratio - 1) <= cap(solver, "axes"), axis
+        depth_error = ob.depth_errors.uncertainty / oa.depth_errors.uncertainty
+        assert abs(depth_error - 1) <= cap(solver, "depth_error")
+        # horizontal ellipse: its covariance (Frobenius norm) and its
+        # azimuth normalized by the axis ratio (above)
+        ua, ub = oa.origin_uncertainty, ob.origin_uncertainty
+        ca, cb = _horizontal_covariance(ua), _horizontal_covariance(ub)
+        cov = np.linalg.norm(cb - ca) / np.linalg.norm(ca)
+        assert cov <= cap(solver, "covariance")
+        ratio = min(_axis_ratio(ua), _axis_ratio(ub))
+        azimuth = _axial(
+            ua.azimuth_max_horizontal_uncertainty,
+            ub.azimuth_max_horizontal_uncertainty,
+        )
+        allowed = _allowed_turn(solver, "azimuth", ratio)
+        assert azimuth <= allowed, (azimuth, ratio, allowed)
+        # major axis direction (an axis)
+        assert _axis_angle(ea, eb) <= cap(solver, "axis")
+
+
+def _axis_ratio(u) -> float:
+    return u.max_horizontal_uncertainty / u.min_horizontal_uncertainty
+
+
+def _horizontal_covariance(u) -> np.ndarray:
+    """East-north covariance (m^2) of a QuakeML horizontal ellipse."""
+    az = np.radians(u.azimuth_max_horizontal_uncertainty)
+    major = np.array([np.sin(az), np.cos(az)])
+    minor = np.array([-major[1], major[0]])
+    return u.max_horizontal_uncertainty**2 * np.outer(
+        major, major
+    ) + u.min_horizontal_uncertainty**2 * np.outer(minor, minor)
+
+
+def _axial(a: float, b: float, period: float = 180.0) -> float:
+    d = (a - b) % period
+    return min(d, period - d)
+
+
+def _axis_angle(ea, eb) -> float:
+    """Angle (deg) between the major axes of two QuakeML ellipsoids."""
+
+    def axis(e):
+        az, pl = np.radians(e.major_axis_azimuth), np.radians(e.major_axis_plunge)
+        return np.array([np.cos(pl) * np.sin(az), np.cos(pl) * np.cos(az), np.sin(pl)])
+
+    return math.degrees(math.acos(min(1.0, abs(float(axis(ea) @ axis(eb))))))
+
+
+def test_catalog_errors_match(run, located):
+    """Latitude and longitude errors in degrees against the original's,
+    within the solver's caps per event and on average (:data:`MEASURED`).
+    obspy's hyp reader divides the longitude error by km per degree without
+    cos(latitude), so the original's value is compared with ours times
+    cos(latitude).
+
+    The ellipsoid rotation of ``legacy_nonlinloc`` (the original's formula)
+    orients the intermediate and minor axes about the major one: normalized
+    like the ellipse azimuth by ``d^2 - 1`` for the intermediate-to-minor
+    axis ratio ``d``, and at most :data:`MAX_TURN` (event 5, ``d`` 1.03,
+    is held to that). Where the major axis is within 5 deg of vertical the
+    rotation trades with the azimuth (gimbal lock), and it is not compared
+    (two events here, plunge 85.8 and 86.3 deg)."""
+    _, ref, _ = run
+    solver, new, legacy = located
+    logs = []
+    checked = 0
+    for a, b, c in zip(ref, new, legacy, strict=True):
+        oa, ob, oc = a.preferred_origin(), b.preferred_origin(), c.preferred_origin()
+        cos = math.cos(math.radians(ob.latitude))
+        pairs = [
+            (oa.latitude_errors.uncertainty, ob.latitude_errors.uncertainty),
+            (oa.longitude_errors.uncertainty, ob.longitude_errors.uncertainty * cos),
+        ]
+        for x, y in pairs:
+            assert abs(y / x - 1) <= cap(solver, "errors")
+            logs.append(abs(math.log(y / x)))
+        ea = oa.origin_uncertainty.confidence_ellipsoid
+        ec = oc.origin_uncertainty.confidence_ellipsoid
+        if abs(ea.major_axis_plunge) < 85.0:
+            checked += 1
+            d = min(
+                e.semi_intermediate_axis_length / e.semi_minor_axis_length
+                for e in (ea, ec)
+            )
+            rotation = _axial(ea.major_axis_rotation, ec.major_axis_rotation)
+            allowed = _allowed_turn(solver, "rotation", d)
+            assert rotation <= allowed, (rotation, d, allowed)
+    assert np.mean(logs) <= cap(solver, "errors_mean")
+    assert checked == 4
+
+
+def test_locations_with_the_original_files_match_the_hyp_files(run):
+    """``locate_arrays`` on the original's memory-mapped float32 grids,
+    observation file and control file finds the original's
+    maximum-likelihood hypocenter and origin time (same grids, same oct-tree
+    subdivision), and its statistics within the scatter sampling error."""
+    _, _, wd = run
+    inputs = nll.control_inputs(wd / "nll_P.in")
+    obs = nll.parse_obs(
+        wd / "aseis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
+    )
+    grids = [nll.read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
+    assert len(grids) == 32 and all(is_mapped(g.data) for g in grids)
+    assert all(g.data.dtype == np.float32 and not g.data.flags.writeable for g in grids)
+    res = nll.locate_arrays(
+        obs["station"],
+        obs["phase"],
+        obs["time"],
+        obs["error"],
+        obs["offsets"],
+        grids,
+        weight=obs["weight"],
+        _debug_input_addresses=True,
+        **inputs["locate"],
+    )
+    addresses = res.pop("_input_addresses")
+    for i, g in enumerate(grids):
+        assert addresses[f"grid_times[{i}]"] == _nll._data_address(g.data)
+    assert list(res["status"]) == [0] * 6
+    for row, path in enumerate(hyp_files(wd)):
+        (h,) = nll.parse_hyp(path)
+        v = h["values"]
+        assert h["status"] == "LOCATED"
+        hypo = res["hypocenter"][row]
+        np.testing.assert_allclose(
+            hypo, [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]], atol=1e-3
+        )
+        assert res["origin_time"][row] == pytest.approx(h["origin_time"], abs=1e-3)
+        assert res["latitude"][row] == pytest.approx(v["GEOGRAPHIC.Lat"], abs=1e-5)
+        assert res["rms"][row] == pytest.approx(v["QUALITY.RMS"], rel=1e-3)
+        assert res["used_phase_count"][row] == v["QUALITY.Nphs"]
+        sd = np.sqrt([v["STATISTICS.CovXX"], v["STATISTICS.YY"], v["STATISTICS.ZZ"]])
+        expect = [v["STATISTICS.ExpectX"], v["STATISTICS.Y"], v["STATISTICS.Z"]]
+        assert np.all(np.abs(res["expectation"][row] - expect) <= 0.2 * sd)
+        np.testing.assert_allclose(np.diag(res["covariance"][row]), sd**2, rtol=0.3)
+        ph = h["phases"]
+        sel = res["arrival_event"] == row
+        assert sel.sum() == len(ph["station"]) == 32
+        # hyp phases are in distance order; match them by station and phase
+        picks = res["arrival_pick"][sel]
+        keys = [(obs["station"][k], obs["phase"][k]) for k in picks]
+        order = [
+            keys.index(key) for key in zip(ph["station"], ph["phase"], strict=True)
+        ]
+        np.testing.assert_allclose(
+            res["arrival_residual"][sel][order], ph["residual"], atol=2e-3
+        )
+        np.testing.assert_allclose(
+            res["arrival_distance"][sel][order], ph["distance"], atol=1e-3
+        )
+        dip = res["arrival_takeoff_angle"][sel][order]
+        assert np.all(np.isfinite(dip)) and np.all(np.isfinite(ph["takeoff_angle"]))
+        np.testing.assert_allclose(dip, ph["takeoff_angle"], atol=0.11)
+
+
+@pytest.mark.parametrize(
+    ("solver", "measured"),
+    [
+        # largest and mean |dt| / (1 + t), fraction of take-off angles
+        # more than 5 deg apart, largest angle difference (deg)
+        ("fmm", (3.46e-3, 1.39e-3, 0.0045, 7.53)),
+        ("plfd", (3.05e-3, 1.14e-4, 0.0, 2.09)),
+    ],
+)
+def test_travel_times_match_grid2time(run, solver, measured):
+    """2D grids of each solver against Grid2Time's at random points of the
+    search volume, within the measured values plus 15% (0.2% of the points
+    for the angle fraction; angles at layer interfaces differ most, see
+    PORTING.md)."""
+    ds, _, wd = run
+    ref = {
+        (g.source.label, g.phase): g
+        for g in map(nll.read_grid, sorted((wd / "time").glob("*.time.hdr")))
+    }
+    proj = next(iter(ref.values())).projection
+    new = nll.travel_time_grids(
+        ds.inventory,
+        ds.model,
+        projection=proj,
+        max_distance=130.0,
+        top=-1.0,
+        max_depth=40.0,
+        solver=solver,
+    )
+    assert {(g.source.label, g.phase) for g in new} == set(ref)
+    rng = np.random.default_rng(0)
+    x, y, z = (
+        rng.uniform(-40, 40, 400),
+        rng.uniform(-40, 40, 400),
+        rng.uniform(0, 30, 400),
+    )
+    rel, dangle = [], []
+    for g in new:
+        r = ref[(g.source.label, g.phase)]
+        assert g.source.x == pytest.approx(r.source.x, abs=1e-3)
+        a = g.travel_time(x, y, z, with_angles=True)
+        b = r.travel_time(x, y, z, with_angles=True)
+        assert np.all(np.isfinite(a["time"])) and np.all(np.isfinite(b["time"]))
+        rel.append(np.abs(a["time"] - b["time"]) / (1 + b["time"]))
+        dangle.append(np.abs(a["takeoff_angle"] - b["takeoff_angle"]))
+    rel, dangle = np.concatenate(rel), np.concatenate(dangle)
+    assert np.all(np.isfinite(dangle))
+    got = (rel.max(), rel.mean(), np.mean(dangle >= 5.0), dangle.max())
+    caps = (1.15 * measured[0], 1.15 * measured[1], measured[2] + 0.002)
+    caps += (1.15 * measured[3],)
+    assert all(g <= c for g, c in zip(got, caps, strict=True)), (got, caps)
+
+
+def test_grid_files_round_trip(run, tmp_path):
+    """Original model, time and angle grids are read (memory-mapped or not)
+    and written back byte for byte. Grid2Time writes 2D grids with the
+    buffer of its 2-sheet computation grid; the header's single sheet is
+    the first half, and only that is written back."""
+    _, _, wd = run
+    paths = [
+        wd / "model" / "layer.P.mod",
+        wd / "time" / "layer.S.XX_S003_--.time",
+        wd / "time" / "layer.S.XX_S003_--.angle",
+    ]
+    for path in paths:
+        g = nll.read_grid(path)
+        assert is_mapped(g.data)
+        h = nll.parse_grid_header(path.with_name(path.name + ".hdr"))
+        assert g.shape == tuple(h["shape"])
+        out = g.write(tmp_path / path.name)
+        written = out.with_name(out.name + ".buf").read_bytes()
+        assert len(written) == 4 * g.data.size
+        assert (
+            path.with_name(path.name + ".buf").read_bytes()[: len(written)] == written
+        )
+        assert (
+            out.with_name(out.name + ".hdr").read_text()
+            == path.with_name(path.name + ".hdr").read_text()
+        )
+        loaded = nll.read_grid(str(path) + ".buf", mmap=False)
+        assert not is_mapped(loaded.data)
+        np.testing.assert_array_equal(loaded.data, g.data)
+    model = nll.read_grid(paths[0])
+    assert model.grid_type == "SLOW_LEN" and model.source is None
+    angles = nll.read_grid(paths[2])
+    az, dip, q = angles.angle_values()
+    assert np.all((q >= 0) & (q <= 10)) and (q > 0).mean() > 0.9
+    # Edge nodes hold NonLinLoc's null angles (azimuth 400, dip 200),
+    # unpacked as NaN.
+    assert np.all((dip[q > 0] >= 0) & (dip[q > 0] <= 180))
+    assert np.all(np.isnan(dip[q == 0])) and np.all(np.isnan(az[q == 0]))
+    words = angles.data.view(np.uint32)
+    assert np.all(words[q == 0] == (4000 << 16) | (2000 * 16))
+
+
+def test_control_file_round_trip(run):
+    _, _, wd = run
+    text = (wd / "nll_P.in").read_text()
+    statements = nll.parse_control(text=text)
+    keywords = [k for k, _ in statements]
+    assert keywords.count("LAYER") == 4 and keywords.count("GTSRCE") == 16
+    assert nll.parse_control(text=nll.format_control(statements)) == statements
+    assert dict(statements)["LOCGRID"]["save"] == "SAVE"
+    inputs = nll.control_inputs(str(wd / "nll_P.in"))
+    assert inputs["mode"] == "2D" and inputs["angles"] is True
+    assert inputs["station_xyz"].shape == (16, 3)
+
+
+def test_observations_match_the_catalog(run):
+    ds, _, wd = run
+    obs = nll.parse_obs(wd / "aseis.obs")
+    assert list(np.diff(obs["offsets"])) == [32] * 6
+    assert obs["public_id"] == [str(i) for i in range(1, 7)]
+    picks = sorted(
+        (p.time.timestamp, p.phase_hint) for e in ds.catalog for p in e.picks
+    )
+    got = sorted(zip(obs["time"], obs["phase"], strict=True))
+    np.testing.assert_allclose([t for t, _ in got], [t for t, _ in picks], atol=1e-4)
+    assert [p for _, p in got] == [p for _, p in picks]
+
+
+def test_hyp_and_scatter_files(run, tmp_path):
+    """Hyp files parse to the reference catalog; scatter files to samples
+    whose mean is the hyp expectation; both are written back exactly."""
+    _, ref, wd = run
+    for event, path in zip(ref, hyp_files(wd), strict=True):
+        (h,) = nll.parse_hyp(text=path.read_text())
+        o = event.preferred_origin()
+        assert h["values"]["GEOGRAPHIC.Lat"] == pytest.approx(o.latitude, abs=1e-6)
+        assert h["values"]["HYPOCENTER.z"] * 1000 == pytest.approx(o.depth, abs=1.0)
+        assert h["origin_time"] == pytest.approx(o.time.timestamp, abs=1e-3)
+        assert h["text"]["SIGNATURE"].startswith("aseis")
+        ph = h["phases"]
+        assert len(ph["station"]) == 32 and np.all(np.isfinite(ph["residual"]))
+        scat = path.with_suffix(".scat")
+        prob_max, samples = nll.read_scatter(scat)
+        # LOCSEARCH asks for 1000 samples; the oct-tree draws about that many
+        assert 900 < len(samples) <= 1000 and np.all(np.isfinite(samples))
+        v = h["values"]
+        sd = math.sqrt(v["STATISTICS.ZZ"])
+        assert samples[:, 2].mean() == pytest.approx(v["STATISTICS.Z"], abs=0.2 * sd)
+        nll.write_scatter(tmp_path / "x.scat", samples, prob_max)
+        assert (tmp_path / "x.scat").read_bytes() == scat.read_bytes()
+    # The summary file holds every event.
+    events = nll.parse_hyp(wd / "loc" / "aseis.sum.grid0.loc.hyp")
+    assert len(events) == 6 and all(e["status"] == "LOCATED" for e in events)
+
+
+def test_both_apply_the_same_uncertainty_rule(tmp_path):
+    """
+    The original and the rewrite get the same observations: on picks with
+    one-sided, two-sided, zero, missing, negative and infinite
+    uncertainties, the reference wrapper writes exactly the picks and
+    errors the rewrite locates with (missing and 0 take the default; an
+    infinite or negative value leaves the pick out).
+    """
+    from obspy.core.event import QuantityError
+
+    from aseis.core import tables as T
+    from aseis.nonlinloc._catalog import _collect
+
+    ds = make_synthetic_dataset(n_events=2, seed=11)
+    cat = ds.catalog.copy()
+    rules = [
+        QuantityError(lower_uncertainty=0.1),
+        QuantityError(upper_uncertainty=0.2),
+        QuantityError(lower_uncertainty=0.05, upper_uncertainty=0.15),
+        QuantityError(uncertainty=-0.1),
+        QuantityError(uncertainty=math.inf),
+        QuantityError(lower_uncertainty=math.inf),
+        QuantityError(uncertainty=0.0),
+        QuantityError(),
+        QuantityError(uncertainty=0.03),
+    ]
+    for event in cat:
+        for k, pick in enumerate(event.picks):
+            pick.time_errors = rules[k % len(rules)].copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
+        port = _collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+    obs = nll.parse_obs(tmp_path / "aseis.obs")
+    event = np.repeat(np.arange(len(obs["offsets"]) - 1), np.diff(obs["offsets"]))
+    reference = {
+        (int(e), s, p): err
+        for e, s, p, err in zip(
+            event, obs["station"], obs["phase"], obs["error"], strict=True
+        )
+    }
+    rewrite = {
+        (int(e), s, p): err
+        for e, s, p, err in zip(
+            port["event"], port["label"], port["phase"], port["error"], strict=True
+        )
+    }
+    assert reference.keys() == rewrite.keys()
+    # rules 3-5 (negative, infinite) leave their picks out
+    skipped = sum(k % len(rules) in (3, 4, 5) for e in cat for k in range(len(e.picks)))
+    assert len(rewrite) == sum(len(e.picks) for e in cat) - skipped > 0
+    for key, err in rewrite.items():
+        assert reference[key] == pytest.approx(err, rel=1e-3), key
+    errors = set(np.round(list(rewrite.values()), 6))
+    assert {0.1, 0.2, 0.05, 0.03} <= errors
+
+
+def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
+    """
+    An event whose reference origin is dated 1500 (out of range for the
+    event tables) is located by both, with the same picks: only that origin
+    is left out of the tables (``need_origin=False``), not the event.
+    """
+    from obspy import UTCDateTime
+    from obspy.core.event import Origin
+
+    from aseis.core import tables as T
+    from aseis.nonlinloc._catalog import _collect
+
+    ds = make_synthetic_dataset(n_events=2, seed=11)
+    cat = ds.catalog.copy()
+    given = cat[0].preferred_origin()
+    # where the event is, so the oracle's grid keeps its size
+    old = Origin(
+        time=UTCDateTime(1500, 1, 1),
+        latitude=given.latitude,
+        longitude=given.longitude,
+        depth=given.depth,
+    )
+    cat[0].origins.append(old)
+    cat[0].preferred_origin_id = old.resource_id
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ref = reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
+        out = nll.locate(cat, ds.inventory, ds.model)
+        port = _collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+    for located in (ref, out):
+        assert located[0].preferred_origin_id != old.resource_id
+        assert located[0].preferred_origin().time.year != 1500
+    obs = nll.parse_obs(tmp_path / "aseis.obs")
+    assert len(obs["offsets"]) - 1 == len(cat)
+    event = np.repeat(np.arange(len(cat)), np.diff(obs["offsets"]))
+    reference = set(zip(event.tolist(), obs["station"], obs["phase"], strict=True))
+    rewrite = set(
+        zip(port["event"].tolist(), port["label"], port["phase"], strict=True)
+    )
+    assert reference == rewrite
+    assert {e for e, _, _ in rewrite} == {0, 1}

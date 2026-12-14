@@ -1,0 +1,38 @@
+"""
+aseis: established seismology programs rewritten in Rust, used from Python.
+
+HASH, Hypoinverse, NonLinLoc, GrowClust and HypoDD are reimplemented in Rust
+(``crates/aseis-<program>``), compiled into the extension module
+``aseis._aseis`` with zero-copy numpy (and Arrow) inputs, and wrapped by the
+subpackages ``aseis.hash``, ``aseis.hypoinverse``, ``aseis.nonlinloc``,
+``aseis.growclust`` and ``aseis.hypodd``. Each takes an ObsPy or obsplus
+pydantic catalog, or event tables (:mod:`aseis.core.tables`), and returns
+the same kind by default, or the kind named by ``output`` (``"pydantic"``,
+``"obspy"`` or ``"tables"``). Use ``catalog.events`` for the length,
+indexing and iteration of an obsplus pydantic catalog.
+
+:mod:`aseis.core` holds what the programs share: event tables and their
+conversions, station tables, velocity models, times, warnings and parameter
+defaults. :mod:`aseis.testing` makes synthetic datasets with known truth.
+The original programs are not shipped; :mod:`aseis.reference` runs them,
+when built locally, as oracles for testing the rewrites.
+"""
+
+__version__ = "0.0.0"
+
+from aseis.core.programs import (
+    ProgramError,
+    ProgramNotFoundError,
+    available_programs,
+    program_path,
+)
+from aseis.core.velocity import VelocityModel
+
+__all__ = [
+    "ProgramError",
+    "ProgramNotFoundError",
+    "VelocityModel",
+    "__version__",
+    "available_programs",
+    "program_path",
+]

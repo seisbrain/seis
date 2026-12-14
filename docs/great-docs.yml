@@ -1,0 +1,115 @@
+# Great Docs configuration for aseis.
+# Options and their defaults: https://posit-dev.github.io/great-docs/user-guide/configuration.html
+# Build with `great-docs build` from the repository root; the site goes to docs/_site/.
+
+display_name: aseis
+site_url: https://seisbrain.github.io/aseis/
+parser: numpy
+dynamic: true
+
+authors:
+  - name: Derrick Chambers
+    role: Author
+
+bibliography:
+  - bib/core.bib
+  - bib/hash.bib
+  - bib/hypoinverse.bib
+  - bib/nonlinloc.bib
+  - bib/growclust.bib
+  - bib/hypodd.bib
+
+homepage: user_guide
+
+user_guide:
+  - section: Introduction
+    contents:
+      - text: Using aseis
+        href: intro.qmd
+  - section: Programs
+    contents:
+      - hash.qmd
+      - hypoinverse.qmd
+      - nonlinloc.qmd
+      - growclust.qmd
+      - hypodd.qmd
+
+reference:
+  title: API Reference
+  desc: The public functions and classes of each program, and the shared helpers they use.
+  sections:
+    - title: HASH
+      desc: First-motion and S/P amplitude ratio focal mechanisms.
+      contents:
+        - aseis.hash.focal_mechanisms
+        - aseis.hash.focal_mechanisms_from_arrays
+        - aseis.hash.takeoff_table
+        - aseis.hash.TakeoffTable
+    - title: Hypoinverse
+      desc: Absolute earthquake location in layered velocity models.
+      contents:
+        - aseis.hypoinverse.locate
+        - aseis.hypoinverse.locate_arrays
+        - aseis.hypoinverse.CrustModel
+        - aseis.hypoinverse.layered_model
+        - aseis.hypoinverse.read_dataset
+        - aseis.hypoinverse.read_stations
+        - aseis.hypoinverse.read_crh
+        - aseis.hypoinverse.read_crt
+        - aseis.hypoinverse.read_delays
+        - aseis.hypoinverse.read_archive
+        - aseis.hypoinverse.write_stations
+        - aseis.hypoinverse.write_crh
+        - aseis.hypoinverse.write_crt
+        - aseis.hypoinverse.write_delays
+        - aseis.hypoinverse.write_archive
+    - title: NonLinLoc
+      desc: Probabilistic, non-linear location on travel-time grids.
+      contents:
+        - aseis.nonlinloc.locate
+        - aseis.nonlinloc.locate_arrays
+        - aseis.nonlinloc.travel_time_grids
+        - aseis.nonlinloc.Grid
+        - aseis.nonlinloc.Projection
+        - aseis.nonlinloc.read_grid
+        - aseis.nonlinloc.write_grid
+        - aseis.nonlinloc.read_scatter
+        - aseis.nonlinloc.write_scatter
+        - aseis.nonlinloc.parse_control
+        - aseis.nonlinloc.format_control
+    - title: GrowClust
+      desc: Relative relocation by hierarchical clustering of differential times.
+      contents:
+        - aseis.growclust.relocate
+        - aseis.growclust.relocate_tables
+        - aseis.growclust.relocate_arrays
+        - aseis.growclust.catalog_differential_times
+        - aseis.growclust.travel_time_tables
+        - aseis.growclust.TravelTimeTables
+        - aseis.growclust.TravelTimeGrid
+        - aseis.growclust.read_nll_grid
+    - title: HypoDD
+      desc: Double-difference relative relocation.
+      contents:
+        - aseis.hypodd.relocate
+        - aseis.hypodd.relocate_df
+        - aseis.hypodd.relocate_arrays
+        - aseis.hypodd.catalog_differential_times
+        - aseis.hypodd.ph2dt
+        - aseis.hypodd.travel_times
+    - title: Shared tables and models
+      desc: Event and station tables, velocity models and differential times shared by every program.
+      contents:
+        - aseis.core.VelocityModel
+        - aseis.core.EventTables
+        - aseis.core.to_tables
+        - aseis.core.from_tables
+        - aseis.core.station_table
+        - aseis.core.channel_table
+        - aseis.core.pick_table
+    - title: Examples
+      desc: Example datasets for trying out the programs.
+      contents:
+        - aseis.examples.load
+        - aseis.examples.Example
+        - aseis.testing.make_synthetic_dataset

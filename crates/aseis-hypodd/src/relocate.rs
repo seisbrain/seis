@@ -1,0 +1,2727 @@
+//! Double-difference relocation (Waldhauser & Ellsworth, 2000).
+//!
+//! For an event pair (i, j) observed at station k the double difference
+//! dr = (t_i - t_j)_obs - (t_i - t_j)_cal is linearized in the hypocentral
+//! adjustments of both events (equation 6 of the paper). All equations of a
+//! cluster form the weighted system W G m = W d (equation 7), whose columns
+//! are scaled to unit length. It is solved by SVD, with four rows that hold
+//! the mean shift of the cluster at zero (equation 8), or by damped LSQR
+//! (equation 9). Iteration updates the locations, travel times and partial
+//! derivatives; data are reweighted by their misfit and the inter-event
+//! distance as the user guide documents.
+//!
+//! Bad data fail only the events they belong to, and a numerical failure
+//! fails only its cluster: every event gets an [`EventStatus`].
+
+use aseis_core::geom;
+use rayon::prelude::*;
+
+use crate::cluster::{DataTypes, cluster_events};
+use crate::data::{
+    CatalogDtRef, CrossDtRef, EventsRef, NO_ROW, Phase, StationsRef, index32, phase_at,
+};
+use crate::error::{Error, Result};
+use crate::geo::LocalFrame;
+use crate::solver::{DdSystem, LsqrOptions, SparseMatrix, lsqr_op, svd_solve};
+use crate::velocity::{LayeredModel, Ray};
+
+/// Input data weights below this value are not used, and observations
+/// whose weight after misfit reweighting falls below it are removed for the
+/// rest of the run (black-box calibration, see PORTING.md).
+pub const MIN_DATA_WEIGHT: f64 = 1e-5;
+/// MAD of unit Gaussian noise (Waldhauser & Ellsworth, 2000, eq. 15).
+pub use aseis_core::stats::MAD_GAUSSIAN;
+/// Factor from standard deviations to the reported location errors: the
+/// oracle reports 1.96 standard deviations (the 95% normal quantile), found
+/// by black-box comparison, not the 2σ of the user guide's Figure 2.
+pub const ERROR_SCALE: f64 = 1.96;
+/// Singular values at or below this fraction of the largest are treated as
+/// zero.
+pub const SVD_RCOND: f64 = 1e-10;
+/// Shallowest source depth (km). Shallower sources, air quakes included,
+/// are moved to this depth before each iteration, as the original does
+/// (black-box finding).
+pub const MIN_SOURCE_DEPTH: f64 = 0.01;
+/// Largest cluster (events) the SVD solver takes. Its dense factorization
+/// needs O((4 N)^2) memory and O((4 N)^3) time: on one core a synthetic
+/// catalog of 200 events took 88 s with 12 iterations (PORTING.md). A
+/// larger cluster with SVD is an [`Error::Limit`] (the original's compiled
+/// limit, MAXEVE0, is 215 in the aseis build).
+pub const MAX_SVD_EVENTS: usize = 200;
+/// Clusters up to this size are relocated concurrently; larger ones one
+/// after another (their inner steps are parallel), which bounds memory to
+/// that of one large cluster.
+const SMALL_CLUSTER: usize = 64;
+
+/// Which phases to use (IPHA).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhaseSelection {
+    /// P only (1).
+    P,
+    /// S only (2).
+    S,
+    /// P and S (3).
+    Both,
+}
+
+impl PhaseSelection {
+    /// From the IPHA code.
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::P),
+            2 => Some(Self::S),
+            3 => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    /// The IPHA code.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::P => 1,
+            Self::S => 2,
+            Self::Both => 3,
+        }
+    }
+
+    fn accepts(self, phase: Phase) -> bool {
+        match self {
+            Self::P => phase == Phase::P,
+            Self::S => phase == Phase::S,
+            Self::Both => true,
+        }
+    }
+}
+
+/// Initial locations (ISTART).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartLocations {
+    /// All events at the cluster centroid (1).
+    Centroid,
+    /// Catalog locations (2).
+    Catalog,
+}
+
+impl StartLocations {
+    /// From the ISTART code.
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::Centroid),
+            2 => Some(Self::Catalog),
+            _ => None,
+        }
+    }
+
+    /// The ISTART code.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Centroid => 1,
+            Self::Catalog => 2,
+        }
+    }
+}
+
+/// Least-squares solver (ISOLV).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Solver {
+    /// Singular value decomposition (1).
+    Svd,
+    /// Damped LSQR (2).
+    Lsqr,
+}
+
+impl Solver {
+    /// From the ISOLV code.
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::Svd),
+            2 => Some(Self::Lsqr),
+            _ => None,
+        }
+    }
+
+    /// The ISOLV code.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Svd => 1,
+            Self::Lsqr => 2,
+        }
+    }
+}
+
+/// Weighting parameters of one set of iterations, as in hypoDD.inp.
+///
+/// Cutoffs and distances that are not positive switch the item off.
+/// Type weights behave as in the original (black-box findings): a weight
+/// of 0 leaves the data unused for the set (they come back in later sets
+/// unless a residual cutoff of their class removes them), and a negative
+/// weight weights the data by its magnitude, the sign cancelling in the
+/// least-squares system, with -9 read as -999. With a residual cutoff of
+/// the class active, data whose weight is not positive are removed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IterationSet {
+    /// NITER: number of iterations with these parameters.
+    pub niter: usize,
+    /// WTCCP: weight of cross-correlation P data.
+    pub wt_ccp: f64,
+    /// WTCCS: weight of cross-correlation S data.
+    pub wt_ccs: f64,
+    /// WRCC: residual cutoff of cross-correlation data (s if below 1, else
+    /// a multiple of the MAD-based standard deviation).
+    pub wr_cc: f64,
+    /// WDCC: maximum inter-event distance (km) of cross-correlation data.
+    pub wd_cc: f64,
+    /// WTCTP: weight of catalog P data.
+    pub wt_ctp: f64,
+    /// WTCTS: weight of catalog S data.
+    pub wt_cts: f64,
+    /// WRCT: residual cutoff of catalog data.
+    pub wr_ct: f64,
+    /// WDCT: maximum inter-event distance (km) of catalog data.
+    pub wd_ct: f64,
+    /// DAMP: LSQR damping.
+    pub damp: f64,
+}
+
+impl Default for IterationSet {
+    /// One iteration with P weight 1 and S weight 0.5 for both data types,
+    /// no cutoffs and no damping.
+    fn default() -> Self {
+        Self {
+            niter: 1,
+            wt_ccp: 1.0,
+            wt_ccs: 0.5,
+            wr_cc: -9.0,
+            wd_cc: -9.0,
+            wt_ctp: 1.0,
+            wt_cts: 0.5,
+            wr_ct: -9.0,
+            wd_ct: -9.0,
+            damp: 0.0,
+        }
+    }
+}
+
+impl IterationSet {
+    /// A-priori weight of a data kind (1 = cc P, 2 = cc S, 3 = ct P, 4 =
+    /// ct S), with -9 read as -999.
+    fn type_weight(&self, kind: i64) -> f64 {
+        let w = [self.wt_ccp, self.wt_ccs, self.wt_ctp, self.wt_cts][kind as usize - 1];
+        if w == -9.0 { -999.0 } else { w }
+    }
+}
+
+/// Default iteration sets for the data used: three (catalog or
+/// cross-correlation data) or four (both) sets of four iterations, adapted
+/// from the HypoDD examples. Each set tightens the residual cutoff (none,
+/// 6 and 4 times the MAD-based spread); with both data types the catalog
+/// data dominate the first two sets (weights 1 and 0.5 against 0.01 and
+/// 0.005) and the cross-correlation data the last two. DAMP is 70.
+pub fn default_iterations(data: DataTypes) -> Vec<IterationSet> {
+    let set = |cc: (f64, f64, f64), ct: (f64, f64, f64)| IterationSet {
+        niter: 4,
+        wt_ccp: cc.0,
+        wt_ccs: cc.1,
+        wr_cc: cc.2,
+        wd_cc: -9.0,
+        wt_ctp: ct.0,
+        wt_cts: ct.1,
+        wr_ct: ct.2,
+        wd_ct: -9.0,
+        damp: 70.0,
+    };
+    let off = (-9.0, -9.0, -9.0);
+    match data {
+        DataTypes::Catalog => [-9.0, 6.0, 4.0]
+            .iter()
+            .map(|&wr| set(off, (1.0, 0.5, wr)))
+            .collect(),
+        DataTypes::Cross => [-9.0, 6.0, 4.0]
+            .iter()
+            .map(|&wr| set((1.0, 0.5, wr), off))
+            .collect(),
+        DataTypes::Both => vec![
+            set((0.01, 0.005, -9.0), (1.0, 0.5, -9.0)),
+            set((0.01, 0.005, -9.0), (1.0, 0.5, 6.0)),
+            set((1.0, 0.5, 6.0), (0.01, 0.005, 6.0)),
+            set((1.0, 0.5, 4.0), (0.01, 0.005, 4.0)),
+        ],
+    }
+}
+
+/// hypoDD control parameters (the content of hypoDD.inp without file
+/// names).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HypoddConfig {
+    /// IDAT: data types.
+    pub data: DataTypes,
+    /// IPHA: phases.
+    pub phases: PhaseSelection,
+    /// DIST: maximum distance (km) between the centroid of the selected
+    /// events (ID) and a station; negative: no limit, and 0: no station, as
+    /// the original reads them (probed; PORTING.md).
+    pub max_dist: f64,
+    /// OBSCC: minimum cross-correlation observations per linked pair.
+    pub obs_cc: usize,
+    /// OBSCT: minimum catalog observations per linked pair.
+    pub obs_ct: usize,
+    /// MINDS: minimum pair-station distance (km; not positive: off).
+    pub min_ds: f64,
+    /// MAXDS: maximum pair-station distance (km; not positive: off).
+    pub max_ds: f64,
+    /// MAXGAP: maximum azimuthal gap (degrees) of the stations of a pair
+    /// (not in (0, 360): off).
+    pub max_gap: f64,
+    /// ISTART: initial locations.
+    pub start: StartLocations,
+    /// ISOLV: solver.
+    pub solver: Solver,
+    /// IAQ: remove air quakes (true) or reset their depths (false).
+    pub remove_airquakes: bool,
+    /// Iteration sets.
+    pub iterations: Vec<IterationSet>,
+    /// Layered velocity model.
+    pub model: LayeredModel,
+    /// CID: cluster to relocate (1-based; 0 = all).
+    pub cluster: usize,
+    /// ID: events to relocate (empty = all).
+    pub event_ids: Vec<i64>,
+    /// Report LSQR error estimates (Paige-Saunders standard errors times
+    /// [`ERROR_SCALE`]). They are NaN by default: the user guide calls
+    /// LSQR errors not meaningful, and these do not reproduce the
+    /// original's values (PORTING.md).
+    pub lsqr_errors: bool,
+}
+
+impl HypoddConfig {
+    /// Defaults with the model `model`: both data types and phases, DIST
+    /// 150 km (the user guide's example), OBSCC 0, OBSCT 8, no pair-station or gap limits, catalog
+    /// start, LSQR, air quakes removed and one default iteration set.
+    pub fn new(model: LayeredModel) -> Self {
+        Self {
+            data: DataTypes::Both,
+            phases: PhaseSelection::Both,
+            max_dist: 150.0,
+            obs_cc: 0,
+            obs_ct: 8,
+            min_ds: -9.0,
+            max_ds: -9.0,
+            max_gap: -9.0,
+            start: StartLocations::Catalog,
+            solver: Solver::Lsqr,
+            remove_airquakes: true,
+            iterations: vec![IterationSet::default()],
+            model,
+            cluster: 0,
+            event_ids: Vec::new(),
+            lsqr_errors: false,
+        }
+    }
+
+    /// Check the parameters.
+    pub fn validate(&self) -> Result<()> {
+        if !self.max_dist.is_finite()
+            || !self.min_ds.is_finite()
+            || !self.max_ds.is_finite()
+            || !self.max_gap.is_finite()
+        {
+            return Err(Error::Config(
+                "DIST, MINDS, MAXDS and MAXGAP must be finite".into(),
+            ));
+        }
+        if self.iterations.iter().all(|s| s.niter == 0) {
+            return Err(Error::Config(
+                "at least one iteration is needed (NITER of every set is 0)".into(),
+            ));
+        }
+        for (k, s) in self.iterations.iter().enumerate() {
+            let v = [
+                s.wt_ccp, s.wt_ccs, s.wr_cc, s.wd_cc, s.wt_ctp, s.wt_cts, s.wr_ct, s.wd_ct, s.damp,
+            ];
+            if v.iter().any(|x| !x.is_finite()) {
+                return Err(Error::Config(format!(
+                    "iteration set {}: values must be finite",
+                    k + 1
+                )));
+            }
+            if self.solver == Solver::Lsqr && s.damp < 0.0 {
+                return Err(Error::Config(format!(
+                    "iteration set {}: DAMP must not be negative",
+                    k + 1
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What became of an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventStatus {
+    /// Relocated (0).
+    Relocated,
+    /// Excluded by the ID list or the CID cluster selection (1).
+    NotSelected,
+    /// Non-finite time, depth or coordinates, or coordinates out of range
+    /// (2).
+    InvalidEvent,
+    /// A catalog differential time of the event has a non-finite value
+    /// (3; its row is given).
+    InvalidCatalogDt,
+    /// A cross-correlation differential time of the event has a non-finite
+    /// value (4; its row is given).
+    InvalidCrossDt,
+    /// No differential times left after data selection (5).
+    Unlinked,
+    /// Data, but too few to link it into a cluster (OBSCC, OBSCT) (6).
+    Isolated,
+    /// Lost all its data to the residual and distance cutoffs (7).
+    RemovedByCutoff,
+    /// Relocated above the surface and removed (IAQ = 1) (8).
+    AirQuake,
+    /// Its cluster could not be relocated (9; see the cluster message).
+    ClusterFailed,
+}
+
+impl EventStatus {
+    /// Numeric code (0-9, in the order of the variants).
+    pub fn code(self) -> i64 {
+        self as i64
+    }
+}
+
+/// Results per input event, one row each. Values are NaN (counts 0,
+/// indices [`NO_ROW`]) for events that were not relocated.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventResults {
+    /// [`EventStatus`] code.
+    pub status: Vec<i64>,
+    /// For the invalid-data statuses: the first offending row of the
+    /// differential time table; [`NO_ROW`] otherwise.
+    pub invalid_row: Vec<i64>,
+    /// Cluster number (1-based), or [`NO_ROW`].
+    pub cluster: Vec<i64>,
+    /// Latitude (degrees).
+    pub lat: Vec<f64>,
+    /// Longitude (degrees).
+    pub lon: Vec<f64>,
+    /// Depth (km).
+    pub depth: Vec<f64>,
+    /// Origin time (s since 1970).
+    pub time: Vec<f64>,
+    /// East offset (m) from the cluster centroid.
+    pub x: Vec<f64>,
+    /// North offset (m).
+    pub y: Vec<f64>,
+    /// Depth offset (m).
+    pub z: Vec<f64>,
+    /// Initial east offset (m) from the cluster centroid (hypoDD.loc);
+    /// set for every event of a relocated cluster.
+    pub initial_x: Vec<f64>,
+    /// Initial north offset (m).
+    pub initial_y: Vec<f64>,
+    /// Initial depth offset (m).
+    pub initial_z: Vec<f64>,
+    /// East error (m; SVD, or LSQR with [`HypoddConfig::lsqr_errors`]).
+    pub ex: Vec<f64>,
+    /// North error (m).
+    pub ey: Vec<f64>,
+    /// Depth error (m).
+    pub ez: Vec<f64>,
+    /// Origin time error (s).
+    pub et: Vec<f64>,
+    /// Cross-correlation P observations used.
+    pub n_cc_p: Vec<i64>,
+    /// Cross-correlation S observations used.
+    pub n_cc_s: Vec<i64>,
+    /// Catalog P observations used.
+    pub n_ct_p: Vec<i64>,
+    /// Catalog S observations used.
+    pub n_ct_s: Vec<i64>,
+    /// RMS residual of cross-correlation data (s).
+    pub rms_cc: Vec<f64>,
+    /// RMS residual of catalog data (s).
+    pub rms_ct: Vec<f64>,
+}
+
+impl EventResults {
+    fn new(n: usize) -> Self {
+        let nan = vec![f64::NAN; n];
+        Self {
+            status: vec![EventStatus::Unlinked.code(); n],
+            invalid_row: vec![NO_ROW; n],
+            cluster: vec![NO_ROW; n],
+            lat: nan.clone(),
+            lon: nan.clone(),
+            depth: nan.clone(),
+            time: nan.clone(),
+            x: nan.clone(),
+            y: nan.clone(),
+            z: nan.clone(),
+            initial_x: nan.clone(),
+            initial_y: nan.clone(),
+            initial_z: nan.clone(),
+            ex: nan.clone(),
+            ey: nan.clone(),
+            ez: nan.clone(),
+            et: nan.clone(),
+            n_cc_p: vec![0; n],
+            n_cc_s: vec![0; n],
+            n_ct_p: vec![0; n],
+            n_ct_s: vec![0; n],
+            rms_cc: nan.clone(),
+            rms_ct: nan,
+        }
+    }
+}
+
+/// Cluster status codes of [`Clusters::status`].
+pub mod cluster_status {
+    /// Relocated.
+    pub const RELOCATED: i64 = 0;
+    /// Not selected by CID.
+    pub const NOT_SELECTED: i64 = 1;
+    /// Failed; see the message.
+    pub const FAILED: i64 = 2;
+}
+
+/// The clusters found, one row each (largest first).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Clusters {
+    /// Cluster number (1-based).
+    pub number: Vec<i64>,
+    /// Number of events.
+    pub n_events: Vec<i64>,
+    /// Status ([`cluster_status`]).
+    pub status: Vec<i64>,
+    /// Centroid latitude of the initial locations (NaN unless relocated).
+    pub lat: Vec<f64>,
+    /// Centroid longitude.
+    pub lon: Vec<f64>,
+    /// Centroid depth (km).
+    pub depth: Vec<f64>,
+    /// Failure message (empty unless failed).
+    pub message: Vec<String>,
+}
+
+/// Station residual statistics of the last iteration (hypoDD.sta).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StationResiduals {
+    /// Station row.
+    pub station: Vec<i64>,
+    /// Cross-correlation P observations.
+    pub n_cc_p: Vec<i64>,
+    /// Cross-correlation S observations.
+    pub n_cc_s: Vec<i64>,
+    /// Catalog P observations.
+    pub n_ct_p: Vec<i64>,
+    /// Catalog S observations.
+    pub n_ct_s: Vec<i64>,
+    /// RMS residual of cross-correlation data (s; NaN if none).
+    pub rms_cc: Vec<f64>,
+    /// RMS residual of catalog data (s; NaN if none).
+    pub rms_ct: Vec<f64>,
+    /// Cluster number.
+    pub cluster: Vec<i64>,
+}
+
+/// Residuals of the data used in the last iteration (hypoDD.res).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DataResiduals {
+    /// Station row.
+    pub station: Vec<i64>,
+    /// First event row.
+    pub ev1: Vec<i64>,
+    /// Second event row.
+    pub ev2: Vec<i64>,
+    /// Data type: 1 = cc P, 2 = cc S, 3 = ct P, 4 = ct S.
+    pub kind: Vec<i64>,
+    /// Row of the observation in its input table (cc or ct).
+    pub input_row: Vec<i64>,
+    /// Observed differential time (s; for cc data after the origin time
+    /// correction).
+    pub dt: Vec<f64>,
+    /// A priori weight from the input.
+    pub weight_apriori: Vec<f64>,
+    /// Residual at the final locations (s).
+    pub residual: Vec<f64>,
+    /// Weight of the last iteration.
+    pub weight: Vec<f64>,
+    /// Inter-event distance (km).
+    pub separation: Vec<f64>,
+    /// Cluster number.
+    pub cluster: Vec<i64>,
+}
+
+/// The iteration log (the hypoDD screen output), one row per iteration of
+/// each cluster. Values without data are NaN.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IterationLog {
+    /// Cluster number.
+    pub cluster: Vec<i64>,
+    /// Iteration count, including repeated iterations.
+    pub iteration: Vec<i64>,
+    /// Count of successful iterations (without air quakes removed).
+    pub successful: Vec<i64>,
+    /// Percentage of the cluster's events still used.
+    pub events_pct: Vec<f64>,
+    /// Percentage of catalog data still used.
+    pub ct_pct: Vec<f64>,
+    /// Percentage of cross-correlation data still used.
+    pub cc_pct: Vec<f64>,
+    /// Weighted RMS residual of catalog data after the iteration (s).
+    pub rms_ct: Vec<f64>,
+    /// Its change (percent) from the previous iteration.
+    pub rms_ct_change: Vec<f64>,
+    /// Weighted RMS residual of cross-correlation data (s).
+    pub rms_cc: Vec<f64>,
+    /// Its change (percent).
+    pub rms_cc_change: Vec<f64>,
+    /// Largest station RMS residual (s).
+    pub rms_station: Vec<f64>,
+    /// Station row of that residual, or [`NO_ROW`].
+    pub rms_station_row: Vec<i64>,
+    /// Mean absolute adjustment east (m).
+    pub dx: Vec<f64>,
+    /// Mean absolute adjustment north (m).
+    pub dy: Vec<f64>,
+    /// Mean absolute adjustment down (m).
+    pub dz: Vec<f64>,
+    /// Mean absolute origin time adjustment (s).
+    pub dt: Vec<f64>,
+    /// Largest component of the shift of the cluster centroid (m).
+    pub os: Vec<f64>,
+    /// Air quakes found.
+    pub airquakes: Vec<i64>,
+    /// Condition number (largest over smallest retained singular value for
+    /// SVD, the LSQR estimate otherwise).
+    pub cnd: Vec<f64>,
+    /// Mean east error (m) of the events (NaN without error estimates).
+    pub mean_ex: Vec<f64>,
+    /// Mean north error (m).
+    pub mean_ey: Vec<f64>,
+    /// Mean depth error (m).
+    pub mean_ez: Vec<f64>,
+    /// Mean origin time error (s).
+    pub mean_et: Vec<f64>,
+}
+
+/// Counts of the data selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionStats {
+    /// Stations within DIST of the centroid.
+    pub stations_used: usize,
+    /// Cross-correlation observations read.
+    pub cc_read: usize,
+    /// Catalog observations read.
+    pub ct_read: usize,
+    /// Cross-correlation observations kept.
+    pub cc_kept: usize,
+    /// Catalog observations kept.
+    pub ct_kept: usize,
+    /// Cross-correlation observations dropped for an unknown origin time
+    /// correction with combined data.
+    pub cc_unknown_otc: usize,
+    /// Observations at stations with invalid coordinates (dropped).
+    pub bad_station: usize,
+    /// Observations dropped for MINDS/MAXDS.
+    pub pair_station_distance: usize,
+    /// Observations dropped for MAXGAP.
+    pub gap: usize,
+}
+
+/// Result of [`relocate`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Relocation {
+    /// One row per input event.
+    pub events: EventResults,
+    /// One row per cluster.
+    pub clusters: Clusters,
+    /// Station statistics.
+    pub stations: StationResiduals,
+    /// Data residuals.
+    pub residuals: DataResiduals,
+    /// Iteration log.
+    pub iterations: IterationLog,
+    /// Data selection counts.
+    pub selection: SelectionStats,
+}
+
+/// One differential time.
+#[derive(Clone, Copy, Debug)]
+struct Obs {
+    ev1: usize,
+    ev2: usize,
+    station: usize,
+    phase: Phase,
+    cc: bool,
+    dt: f64,
+    weight: f64,
+    input_row: usize,
+}
+
+impl Obs {
+    /// Data kind: 1 = cc P, 2 = cc S, 3 = ct P, 4 = ct S.
+    fn kind(&self) -> i64 {
+        1 + 2 * i64::from(!self.cc) + self.phase.code()
+    }
+
+    /// Double-difference residual for travel times `t1`, `t2` and origin
+    /// time adjustments `tau1`, `tau2`.
+    fn residual(&self, t1: f64, t2: f64, tau1: f64, tau2: f64) -> f64 {
+        self.dt - (t1 + tau1 - t2 - tau2)
+    }
+}
+
+/// Tricube misfit weight of a residual for a cutoff. With a zero cutoff
+/// (all residuals of the class equal), exact fits keep their weight.
+pub fn misfit_weight(residual: f64, cutoff: f64) -> f64 {
+    let x = if cutoff > 0.0 {
+        residual.abs() / cutoff
+    } else if residual == 0.0 {
+        0.0
+    } else {
+        1.0
+    };
+    if x >= 1.0 {
+        0.0
+    } else {
+        let t = 1.0 - x * x * x;
+        t * t * t
+    }
+}
+
+/// Residual cutoff (s) of a class of data: `wr` seconds when below 1,
+/// else `wr` times the MAD-based standard deviation of `residuals`.
+pub fn residual_cutoff(wr: f64, residuals: &[f64]) -> f64 {
+    if wr < 1.0 {
+        wr
+    } else {
+        wr * aseis_core::stats::mad(residuals) / MAD_GAUSSIAN
+    }
+}
+
+/// Weighted RMS of residuals `r` with weights `w`, as hypoDD reports it:
+/// sqrt(n sum (w r)^2) / sum |w| (NaN without data).
+fn weighted_rms(r: &[f64], w: &[f64]) -> f64 {
+    let sw: f64 = w.iter().map(|v| v.abs()).sum();
+    if sw <= 0.0 {
+        return f64::NAN;
+    }
+    let s2: f64 = r.iter().zip(w).map(|(a, b)| (a * b) * (a * b)).sum();
+    (r.len() as f64 * s2).sqrt() / sw
+}
+
+fn azimuthal_gap(mut az: Vec<f64>) -> f64 {
+    if az.len() < 2 {
+        return 360.0;
+    }
+    az.sort_by(f64::total_cmp);
+    let mut gap = az[0] + 360.0 - az[az.len() - 1];
+    for w in az.windows(2) {
+        gap = gap.max(w[1] - w[0]);
+    }
+    gap
+}
+
+/// Mark `e` failed with `status` unless it already is.
+fn fail(out: &mut EventResults, e: usize, status: EventStatus, row: usize) {
+    if out.status[e] == EventStatus::Unlinked.code() {
+        out.status[e] = status.code();
+        out.invalid_row[e] = row as i64;
+    }
+}
+
+/// Relocate events with double differences.
+///
+/// `ct` and `cc` are the catalog and cross-correlation differential times
+/// (either may be absent); their event and station columns are rows of
+/// `events` and `stations`. Column lengths, indices, phase codes and the
+/// configuration are checked (errors). Bad values fail only their events,
+/// and a numerical failure only its cluster; see [`EventStatus`].
+pub fn relocate(
+    events: EventsRef<'_>,
+    stations: StationsRef<'_>,
+    ct: Option<CatalogDtRef<'_>>,
+    cc: Option<CrossDtRef<'_>>,
+    config: &HypoddConfig,
+) -> Result<Relocation> {
+    events.validate()?;
+    stations.validate()?;
+    config.validate()?;
+    if let Some(ct) = &ct {
+        ct.validate(events.len(), stations.len())?;
+    }
+    if let Some(cc) = &cc {
+        cc.validate(events.len(), stations.len())?;
+    }
+    let ct = ct.filter(|_| config.data.uses_catalog());
+    let cc = cc.filter(|_| config.data.uses_cross());
+    let n = events.len();
+    let mut out = Relocation {
+        events: EventResults::new(n),
+        ..Default::default()
+    };
+    let res = &mut out.events;
+
+    // Event validity and selection (ID).
+    let ids: std::collections::HashSet<i64> = config.event_ids.iter().copied().collect();
+    for i in 0..n {
+        if !events.is_valid(i) {
+            res.status[i] = EventStatus::InvalidEvent.code();
+        } else if !ids.is_empty() && !ids.contains(&events.id[i]) {
+            res.status[i] = EventStatus::NotSelected.code();
+        }
+    }
+    let pending = |res: &EventResults, e: usize| res.status[e] == EventStatus::Unlinked.code();
+    // Bad data rows fail both of their events.
+    if let Some(ct) = &ct {
+        for k in 0..ct.len() {
+            let (a, b) = (ct.ev1[k] as usize, ct.ev2[k] as usize);
+            if !ct.is_valid(k) && pending(res, a) && pending(res, b) {
+                fail(res, a, EventStatus::InvalidCatalogDt, k);
+                fail(res, b, EventStatus::InvalidCatalogDt, k);
+            }
+        }
+    }
+    if let Some(cc) = &cc {
+        for k in 0..cc.len() {
+            let (a, b) = (cc.ev1[k] as usize, cc.ev2[k] as usize);
+            if !cc.is_valid(k) && pending(res, a) && pending(res, b) {
+                fail(res, a, EventStatus::InvalidCrossDt, k);
+                fail(res, b, EventStatus::InvalidCrossDt, k);
+            }
+        }
+    }
+    let usable: Vec<bool> = (0..n).map(|i| pending(res, i)).collect();
+
+    // Stations within DIST of the centroid of the selected events.
+    let frame = LocalFrame::centroid(
+        (0..n)
+            .filter(|&i| usable[i])
+            .map(|i| (events.lat[i], events.lon[i])),
+    );
+    let sta_ok: Vec<bool> = (0..stations.len())
+        .map(|k| {
+            let (x, y) = frame.to_xy(stations.lat[k], stations.lon[k]);
+            stations.is_valid(k) && (config.max_dist < 0.0 || x.hypot(y) <= config.max_dist)
+        })
+        .collect();
+    out.selection.stations_used = sta_ok.iter().filter(|&&b| b).count();
+
+    // Gather observations.
+    let mut obs: Vec<Obs> = Vec::new();
+    let sel = &mut out.selection;
+    let mut keep = |e1: usize, e2: usize, s: usize, ph: Phase, w: f64| {
+        if !stations.is_valid(s) && usable[e1] && usable[e2] {
+            sel.bad_station += 1;
+        }
+        usable[e1]
+            && usable[e2]
+            && e1 != e2
+            && sta_ok[s]
+            && config.phases.accepts(ph)
+            && w >= MIN_DATA_WEIGHT
+    };
+    if let Some(cc) = &cc {
+        sel.cc_read = cc.len();
+        for k in 0..cc.len() {
+            let ph = phase_at(&cc.phase, k);
+            let (e1, e2, s) = (
+                cc.ev1[k] as usize,
+                cc.ev2[k] as usize,
+                cc.station[k] as usize,
+            );
+            if !keep(e1, e2, s, ph, cc.weight[k]) {
+                continue;
+            }
+            let otc = cc.otc_at(k);
+            if otc.is_nan() && config.data == DataTypes::Both {
+                sel.cc_unknown_otc += 1;
+                continue;
+            }
+            obs.push(Obs {
+                ev1: e1,
+                ev2: e2,
+                station: s,
+                phase: ph,
+                cc: true,
+                dt: cc.dt[k] - if otc.is_nan() { 0.0 } else { otc },
+                weight: cc.weight[k],
+                input_row: k,
+            });
+        }
+    }
+    if let Some(ct) = &ct {
+        sel.ct_read = ct.len();
+        for k in 0..ct.len() {
+            let ph = phase_at(&ct.phase, k);
+            let (e1, e2, s) = (
+                ct.ev1[k] as usize,
+                ct.ev2[k] as usize,
+                ct.station[k] as usize,
+            );
+            if !keep(e1, e2, s, ph, ct.weight[k]) {
+                continue;
+            }
+            obs.push(Obs {
+                ev1: e1,
+                ev2: e2,
+                station: s,
+                phase: ph,
+                cc: false,
+                dt: ct.tt1[k] - ct.tt2[k],
+                weight: ct.weight[k],
+                input_row: k,
+            });
+        }
+    }
+
+    // Pair-station distance and azimuthal gap.
+    let ev_xy: Vec<(f64, f64)> = (0..n)
+        .map(|i| frame.to_xy(events.lat[i], events.lon[i]))
+        .collect();
+    let st_xy: Vec<(f64, f64)> = (0..stations.len())
+        .map(|k| frame.to_xy(stations.lat[k], stations.lon[k]))
+        .collect();
+    let pair_station = |o: &Obs| -> (f64, f64) {
+        let mx = 0.5 * (ev_xy[o.ev1].0 + ev_xy[o.ev2].0);
+        let my = 0.5 * (ev_xy[o.ev1].1 + ev_xy[o.ev2].1);
+        let (sx, sy) = st_xy[o.station];
+        (
+            (sx - mx).hypot(sy - my),
+            (sx - mx).atan2(sy - my).to_degrees().rem_euclid(360.0),
+        )
+    };
+    if config.min_ds > 0.0 || config.max_ds > 0.0 {
+        let before = obs.len();
+        obs.retain(|o| {
+            let d = pair_station(o).0;
+            !(config.min_ds > 0.0 && d < config.min_ds)
+                && !(config.max_ds > 0.0 && d > config.max_ds)
+        });
+        out.selection.pair_station_distance = before - obs.len();
+    }
+    if config.max_gap > 0.0 && config.max_gap < 360.0 {
+        let mut az: std::collections::HashMap<(usize, usize), Vec<f64>> =
+            std::collections::HashMap::new();
+        for o in &obs {
+            az.entry((o.ev1.min(o.ev2), o.ev1.max(o.ev2)))
+                .or_default()
+                .push(pair_station(o).1);
+        }
+        let bad: std::collections::HashSet<(usize, usize)> = az
+            .into_iter()
+            .filter(|(_, a)| azimuthal_gap(a.clone()) > config.max_gap)
+            .map(|(k, _)| k)
+            .collect();
+        let before = obs.len();
+        obs.retain(|o| !bad.contains(&(o.ev1.min(o.ev2), o.ev1.max(o.ev2))));
+        out.selection.gap = before - obs.len();
+    }
+    out.selection.cc_kept = obs.iter().filter(|o| o.cc).count();
+    out.selection.ct_kept = obs.len() - out.selection.cc_kept;
+
+    // Clustering.
+    let pairs = |is_cc: bool| -> Vec<(usize, usize)> {
+        obs.iter()
+            .filter(|o| o.cc == is_cc)
+            .map(|o| (o.ev1, o.ev2))
+            .collect()
+    };
+    let clustering = cluster_events(
+        n,
+        &pairs(true),
+        &pairs(false),
+        config.data,
+        config.obs_cc,
+        config.obs_ct,
+    );
+    for &e in &clustering.isolated {
+        out.events.status[e] = EventStatus::Isolated.code();
+    }
+    if config.cluster > clustering.clusters.len() {
+        return Err(Error::Config(format!(
+            "CID {} requested but only {} clusters found",
+            config.cluster,
+            clustering.clusters.len()
+        )));
+    }
+    let mut cluster_of = vec![usize::MAX; n];
+    let ncl = clustering.clusters.len();
+    let cl = &mut out.clusters;
+    for (c, members) in clustering.clusters.iter().enumerate() {
+        let selected = config.cluster == 0 || config.cluster == c + 1;
+        for &e in members {
+            cluster_of[e] = c;
+            out.events.cluster[e] = c as i64 + 1;
+            if !selected {
+                out.events.status[e] = EventStatus::NotSelected.code();
+            }
+        }
+        cl.number.push(c as i64 + 1);
+        cl.n_events.push(members.len() as i64);
+        cl.status.push(if selected {
+            cluster_status::RELOCATED
+        } else {
+            cluster_status::NOT_SELECTED
+        });
+        cl.lat.push(f64::NAN);
+        cl.lon.push(f64::NAN);
+        cl.depth.push(f64::NAN);
+        cl.message.push(String::new());
+    }
+    let mut cluster_obs: Vec<Vec<Obs>> = vec![Vec::new(); ncl];
+    for o in obs {
+        let c = cluster_of[o.ev1];
+        if c != usize::MAX && c == cluster_of[o.ev2] {
+            cluster_obs[c].push(o);
+        }
+    }
+    let todo: Vec<(usize, Vec<Obs>)> = cluster_obs
+        .into_iter()
+        .enumerate()
+        .filter(|(c, _)| out.clusters.status[*c] == cluster_status::RELOCATED)
+        .collect();
+    if config.solver == Solver::Svd
+        && let Some((c, _)) = todo
+            .iter()
+            .find(|(c, _)| clustering.clusters[*c].len() > MAX_SVD_EVENTS)
+    {
+        return Err(Error::Limit(format!(
+            "cluster {} has {} events; the SVD solver takes at most {MAX_SVD_EVENTS} \
+             (its time grows with the cube of the cluster size): use LSQR",
+            c + 1,
+            clustering.clusters[*c].len()
+        )));
+    }
+    let ctx = Context {
+        events: &events,
+        stations: &stations,
+        config,
+    };
+    let run = |(c, cobs): (usize, Vec<Obs>)| {
+        (
+            c,
+            relocate_cluster(&ctx, c + 1, &clustering.clusters[c], cobs),
+        )
+    };
+    let (small, large): (Vec<_>, Vec<_>) = todo
+        .into_iter()
+        .partition(|(c, _)| clustering.clusters[*c].len() <= SMALL_CLUSTER);
+    let mut results: Vec<(usize, Result<ClusterOutput>)> = small.into_par_iter().map(run).collect();
+    results.extend(large.into_iter().map(run));
+    results.sort_by_key(|r| r.0);
+    for (c, r) in results {
+        match r {
+            Ok(o) => o.append_to(&mut out),
+            Err(e) => {
+                out.clusters.status[c] = cluster_status::FAILED;
+                out.clusters.message[c] = e.to_string();
+                for &k in &clustering.clusters[c] {
+                    out.events.status[k] = EventStatus::ClusterFailed.code();
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+struct Context<'a, 'e, 's> {
+    events: &'a EventsRef<'e>,
+    stations: &'a StationsRef<'s>,
+    config: &'a HypoddConfig,
+}
+
+/// Per-event output of one cluster.
+struct EventRow {
+    row: usize,
+    status: EventStatus,
+    initial: [f64; 3],
+    /// Relocated values: lat, lon, depth, time, x, y, z, ex, ey, ez, et.
+    values: Option<[f64; 11]>,
+    counts: [i64; 4],
+    rms: [f64; 2],
+}
+
+/// Results of one cluster, merged into [`Relocation`] in cluster order.
+struct ClusterOutput {
+    number: usize,
+    centroid: (f64, f64, f64),
+    events: Vec<EventRow>,
+    stations: StationResiduals,
+    residuals: DataResiduals,
+    iterations: IterationLog,
+}
+
+impl ClusterOutput {
+    fn append_to(self, out: &mut Relocation) {
+        let c = self.number - 1;
+        out.clusters.lat[c] = self.centroid.0;
+        out.clusters.lon[c] = self.centroid.1;
+        out.clusters.depth[c] = self.centroid.2;
+        let ev = &mut out.events;
+        for r in self.events {
+            let i = r.row;
+            ev.status[i] = r.status.code();
+            ev.initial_x[i] = r.initial[0];
+            ev.initial_y[i] = r.initial[1];
+            ev.initial_z[i] = r.initial[2];
+            if let Some(v) = r.values {
+                for (col, val) in [
+                    &mut ev.lat,
+                    &mut ev.lon,
+                    &mut ev.depth,
+                    &mut ev.time,
+                    &mut ev.x,
+                    &mut ev.y,
+                    &mut ev.z,
+                    &mut ev.ex,
+                    &mut ev.ey,
+                    &mut ev.ez,
+                    &mut ev.et,
+                ]
+                .into_iter()
+                .zip(v)
+                {
+                    col[i] = val;
+                }
+                ev.n_cc_p[i] = r.counts[0];
+                ev.n_cc_s[i] = r.counts[1];
+                ev.n_ct_p[i] = r.counts[2];
+                ev.n_ct_s[i] = r.counts[3];
+                ev.rms_cc[i] = r.rms[0];
+                ev.rms_ct[i] = r.rms[1];
+            }
+        }
+        macro_rules! extend {
+            ($dst:expr, $src:expr, $($f:ident),*) => { $( $dst.$f.extend($src.$f); )* };
+        }
+        extend!(
+            out.stations,
+            self.stations,
+            station,
+            n_cc_p,
+            n_cc_s,
+            n_ct_p,
+            n_ct_s,
+            rms_cc,
+            rms_ct,
+            cluster
+        );
+        extend!(
+            out.residuals,
+            self.residuals,
+            station,
+            ev1,
+            ev2,
+            kind,
+            input_row,
+            dt,
+            weight_apriori,
+            residual,
+            weight,
+            separation,
+            cluster
+        );
+        extend!(
+            out.iterations,
+            self.iterations,
+            cluster,
+            iteration,
+            successful,
+            events_pct,
+            ct_pct,
+            cc_pct,
+            rms_ct,
+            rms_ct_change,
+            rms_cc,
+            rms_cc_change,
+            rms_station,
+            rms_station_row,
+            dx,
+            dy,
+            dz,
+            dt,
+            os,
+            airquakes,
+            cnd,
+            mean_ex,
+            mean_ey,
+            mean_ez,
+            mean_et
+        );
+    }
+}
+
+/// Per-iteration weights and residuals of the observations of a cluster.
+struct Weighting {
+    residual: Vec<f64>,
+    weight: Vec<f64>,
+}
+
+/// State of a cluster during the iterations.
+struct ClusterState {
+    pos: Vec<[f64; 3]>,
+    tau: Vec<f64>,
+    active: Vec<bool>,
+    /// Why an inactive event left the cluster.
+    removed: Vec<Option<EventStatus>>,
+    /// Observations not yet removed by a residual or distance cutoff;
+    /// removal is permanent, as in the original.
+    alive: Vec<bool>,
+    err: Vec<[f64; 4]>,
+}
+
+impl ClusterState {
+    fn deactivate(&mut self, k: usize, why: EventStatus) {
+        self.active[k] = false;
+        self.removed[k] = Some(why);
+    }
+
+    /// Whether observation `o` (index `l`) can still be used.
+    fn usable(&self, l: usize, o: &Obs) -> bool {
+        self.alive[l] && self.active[o.ev1] && self.active[o.ev2]
+    }
+}
+
+/// Mean over the events `act` of `f`.
+fn mean_of(act: &[usize], f: impl Fn(usize) -> f64) -> f64 {
+    act.iter().map(|&k| f(k)).sum::<f64>() / act.len() as f64
+}
+
+fn relocate_cluster(
+    ctx: &Context<'_, '_, '_>,
+    number: usize,
+    members: &[usize],
+    obs: Vec<Obs>,
+) -> Result<ClusterOutput> {
+    let ev = ctx.events;
+    let cfg = ctx.config;
+    let n = members.len();
+    debug_assert!(cfg.solver == Solver::Lsqr || n <= MAX_SVD_EVENTS);
+    let frame = LocalFrame::centroid(members.iter().map(|&i| (ev.lat[i], ev.lon[i])));
+    let z0 = members.iter().map(|&i| ev.depth[i]).sum::<f64>() / n as f64;
+    let mut local = std::collections::HashMap::with_capacity(n);
+    for (k, &e) in members.iter().enumerate() {
+        local.insert(e, k);
+    }
+    // Stations of the cluster.
+    let mut st_rows: Vec<usize> = obs.iter().map(|o| o.station).collect();
+    st_rows.sort_unstable();
+    st_rows.dedup();
+    let st_local: std::collections::HashMap<usize, usize> =
+        st_rows.iter().enumerate().map(|(k, &s)| (s, k)).collect();
+    let st_pos: Vec<[f64; 3]> = st_rows
+        .iter()
+        .map(|&s| {
+            let (x, y) = frame.to_xy(ctx.stations.lat[s], ctx.stations.lon[s]);
+            [x, y, -ctx.stations.elev_at(s).max(0.0) / 1000.0]
+        })
+        .collect();
+    let obs: Vec<Obs> = obs
+        .into_iter()
+        .map(|o| Obs {
+            ev1: local[&o.ev1],
+            ev2: local[&o.ev2],
+            station: st_local[&o.station],
+            ..o
+        })
+        .collect();
+    // Unique (event, station, phase) rays.
+    let mut keys: Vec<(usize, usize, Phase)> = obs
+        .iter()
+        .flat_map(|o| [(o.ev1, o.station, o.phase), (o.ev2, o.station, o.phase)])
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let key_index = |k: (usize, usize, Phase)| keys.binary_search(&k).unwrap_or(0);
+    let ray_of: Vec<(usize, usize)> = obs
+        .iter()
+        .map(|o| {
+            (
+                key_index((o.ev1, o.station, o.phase)),
+                key_index((o.ev2, o.station, o.phase)),
+            )
+        })
+        .collect();
+
+    let initial_pos: Vec<[f64; 3]> = members
+        .iter()
+        .map(|&e| {
+            let (x, y) = frame.to_xy(ev.lat[e], ev.lon[e]);
+            [x, y, ev.depth[e]]
+        })
+        .collect();
+    let mut state = ClusterState {
+        pos: match cfg.start {
+            StartLocations::Catalog => initial_pos.clone(),
+            StartLocations::Centroid => vec![[0.0, 0.0, z0]; n],
+        },
+        tau: vec![0.0; n],
+        active: vec![true; n],
+        removed: vec![None; n],
+        alive: vec![true; obs.len()],
+        err: vec![[f64::NAN; 4]; n],
+    };
+    let start_pos = state.pos.clone();
+    let total_cc = obs.iter().filter(|o| o.cc).count();
+    let total_ct = obs.len() - total_cc;
+    let mut log = IterationLog::default();
+    let (mut iteration, mut successful) = (0usize, 0usize);
+    let (mut prev_rms_ct, mut prev_rms_cc) = (None::<f64>, None::<f64>);
+    let mut last_weights: Option<Weighting> = None;
+
+    'sets: for set in &cfg.iterations {
+        for _ in 0..set.niter {
+            loop {
+                iteration += 1;
+                for k in 0..n {
+                    if state.active[k] && state.pos[k][2] < MIN_SOURCE_DEPTH {
+                        state.pos[k][2] = MIN_SOURCE_DEPTH;
+                    }
+                }
+                let rays = {
+                    let mut needed = vec![false; keys.len()];
+                    for (l, o) in obs.iter().enumerate() {
+                        if state.usable(l, o) {
+                            needed[ray_of[l].0] = true;
+                            needed[ray_of[l].1] = true;
+                        }
+                    }
+                    compute_rays(&cfg.model, &keys, &state, &st_pos, Some(&needed))
+                };
+                let mut w = weigh(&obs, &ray_of, &rays, &mut state, set);
+                // Events that lost all their data leave the cluster.
+                let mut linked = vec![false; n];
+                for (l, o) in obs.iter().enumerate() {
+                    if state.usable(l, o) {
+                        linked[o.ev1] = true;
+                        linked[o.ev2] = true;
+                    }
+                }
+                for (k, &is_linked) in linked.iter().enumerate() {
+                    if state.active[k] && !is_linked {
+                        state.deactivate(k, EventStatus::RemovedByCutoff);
+                    }
+                }
+                let n_active = state.active.iter().filter(|&&a| a).count();
+                if n_active < 2 {
+                    break 'sets;
+                }
+                let before_pos = state.pos.clone();
+                let before_tau = state.tau.clone();
+                let cnd = solve_iteration(&obs, &ray_of, &rays, &w, &mut state, set, cfg)?;
+                if let Some(k) = (0..n).find(|&k| state.active[k] && !frame.maps(state.pos[k])) {
+                    return Err(Error::Numerical(format!(
+                        "event {} moved to ({:.0}, {:.0}) km, beyond the range of the local \
+                         projection",
+                        ev.id[members[k]], state.pos[k][0], state.pos[k][1]
+                    )));
+                }
+                // Air quakes.
+                let aq: Vec<usize> = (0..n)
+                    .filter(|&k| state.active[k] && state.pos[k][2] < 0.0)
+                    .collect();
+                let used = |is_cc: bool| {
+                    obs.iter()
+                        .enumerate()
+                        .filter(|(l, o)| o.cc == is_cc && state.usable(*l, o))
+                        .count()
+                };
+                let (ct_pct, cc_pct) = (pct(used(false), total_ct), pct(used(true), total_cc));
+                log.cluster.push(number as i64);
+                log.iteration.push(iteration as i64);
+                log.events_pct.push(100.0 * n_active as f64 / n as f64);
+                log.ct_pct.push(ct_pct);
+                log.cc_pct.push(cc_pct);
+                log.airquakes.push(aq.len() as i64);
+                log.cnd.push(cnd);
+                if cfg.remove_airquakes && !aq.is_empty() {
+                    // Undo, drop the air quakes and repeat the iteration.
+                    state.pos = before_pos;
+                    state.tau = before_tau;
+                    for &k in &aq {
+                        state.deactivate(k, EventStatus::AirQuake);
+                    }
+                    log.successful.push(successful as i64);
+                    for col in [
+                        &mut log.rms_ct,
+                        &mut log.rms_ct_change,
+                        &mut log.rms_cc,
+                        &mut log.rms_cc_change,
+                        &mut log.rms_station,
+                        &mut log.dx,
+                        &mut log.dy,
+                        &mut log.dz,
+                        &mut log.dt,
+                        &mut log.os,
+                        &mut log.mean_ex,
+                        &mut log.mean_ey,
+                        &mut log.mean_ez,
+                        &mut log.mean_et,
+                    ] {
+                        col.push(f64::NAN);
+                    }
+                    log.rms_station_row.push(NO_ROW);
+                    continue;
+                }
+                for &k in &aq {
+                    state.pos[k][2] = before_pos[k][2];
+                }
+                successful += 1;
+                log.successful.push(successful as i64);
+                // Residuals after the update, predicted from the linearized
+                // system.
+                let mut post = w.residual.clone();
+                for (l, o) in obs.iter().enumerate() {
+                    if w.weight[l] != 0.0 {
+                        let (r1, r2) = ray_of[l];
+                        let d1 = sub(&state.pos[o.ev1], &before_pos[o.ev1]);
+                        let d2 = sub(&state.pos[o.ev2], &before_pos[o.ev2]);
+                        let pred = geom::dot(&rays[r1].slowness(), &d1)
+                            + (state.tau[o.ev1] - before_tau[o.ev1])
+                            - geom::dot(&rays[r2].slowness(), &d2)
+                            - (state.tau[o.ev2] - before_tau[o.ev2]);
+                        post[l] -= pred;
+                    }
+                }
+                let (rct, rcc) = class_rms(&obs, &post, &w.weight);
+                let (rct0, rcc0) = class_rms(&obs, &w.residual, &w.weight);
+                log.rms_ct.push(rct);
+                log.rms_cc.push(rcc);
+                log.rms_ct_change
+                    .push(change(prev_rms_ct.unwrap_or(rct0), rct));
+                log.rms_cc_change
+                    .push(change(prev_rms_cc.unwrap_or(rcc0), rcc));
+                prev_rms_ct = Some(rct);
+                prev_rms_cc = Some(rcc);
+                let (rs, row) = station_rms_max(&obs, &post, &w.weight, st_rows.len());
+                log.rms_station.push(rs);
+                log.rms_station_row
+                    .push(row.map_or(NO_ROW, |s| st_rows[s] as i64));
+                let act: Vec<usize> = (0..n).filter(|&k| state.active[k]).collect();
+                for (c, col) in [&mut log.dx, &mut log.dy, &mut log.dz]
+                    .into_iter()
+                    .enumerate()
+                {
+                    col.push(
+                        mean_of(&act, |k| (state.pos[k][c] - before_pos[k][c]).abs()) * 1000.0,
+                    );
+                }
+                log.dt
+                    .push(mean_of(&act, |k| (state.tau[k] - before_tau[k]).abs()));
+                log.os.push(
+                    (0..3)
+                        .map(|c| {
+                            (mean_of(&act, |k| state.pos[k][c] - start_pos[k][c]) * 1000.0).abs()
+                        })
+                        .fold(0.0, f64::max),
+                );
+                for (c, col) in [
+                    &mut log.mean_ex,
+                    &mut log.mean_ey,
+                    &mut log.mean_ez,
+                    &mut log.mean_et,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let unit = if c < 3 { 1000.0 } else { 1.0 };
+                    col.push(mean_of(&act, |k| state.err[k][c]) * unit);
+                }
+                w.residual = post;
+                last_weights = Some(w);
+                break;
+            }
+        }
+    }
+
+    // Final residuals at the final locations, with the weights of the last
+    // successful iteration.
+    let rays = compute_rays(&cfg.model, &keys, &state, &st_pos, None);
+    let weights = last_weights
+        .map(|w| w.weight)
+        .unwrap_or_else(|| vec![0.0; obs.len()]);
+    let mut out = ClusterOutput {
+        number,
+        centroid: (frame.lat0, frame.lon0, z0),
+        events: Vec::with_capacity(n),
+        stations: StationResiduals::default(),
+        residuals: DataResiduals::default(),
+        iterations: log,
+    };
+    let mut counts = vec![[0i64; 4]; n];
+    let mut sq = vec![[0.0f64; 2]; n];
+    let mut st_counts = vec![[0i64; 4]; st_rows.len()];
+    let mut st_sq = vec![[0.0f64; 2]; st_rows.len()];
+    for (l, o) in obs.iter().enumerate() {
+        if weights[l] == 0.0 || !state.usable(l, o) {
+            continue;
+        }
+        let (r1, r2) = ray_of[l];
+        let res = o.residual(
+            rays[r1].time,
+            rays[r2].time,
+            state.tau[o.ev1],
+            state.tau[o.ev2],
+        );
+        let kind = o.kind();
+        let class = usize::from(!o.cc);
+        for e in [o.ev1, o.ev2] {
+            counts[e][kind as usize - 1] += 1;
+            sq[e][class] += res * res;
+        }
+        st_counts[o.station][kind as usize - 1] += 1;
+        st_sq[o.station][class] += res * res;
+        let r = &mut out.residuals;
+        r.station.push(st_rows[o.station] as i64);
+        r.ev1.push(members[o.ev1] as i64);
+        r.ev2.push(members[o.ev2] as i64);
+        r.kind.push(kind);
+        r.input_row.push(o.input_row as i64);
+        r.dt.push(o.dt);
+        r.weight_apriori.push(o.weight);
+        r.residual.push(res);
+        r.weight.push(weights[l]);
+        r.separation
+            .push(geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2])));
+        r.cluster.push(number as i64);
+    }
+    let rms = |s: f64, c: i64| {
+        if c > 0 {
+            (s / c as f64).sqrt()
+        } else {
+            f64::NAN
+        }
+    };
+    for (k, &e) in members.iter().enumerate() {
+        let p = state.pos[k];
+        let values = state.active[k].then(|| {
+            let (lat, lon) = frame.to_latlon(p[0], p[1]);
+            let err = state.err[k];
+            [
+                lat,
+                lon,
+                p[2],
+                ev.time[e] + state.tau[k],
+                p[0] * 1000.0,
+                p[1] * 1000.0,
+                (p[2] - z0) * 1000.0,
+                err[0] * 1000.0,
+                err[1] * 1000.0,
+                err[2] * 1000.0,
+                err[3],
+            ]
+        });
+        out.events.push(EventRow {
+            row: e,
+            status: state.removed[k].unwrap_or(EventStatus::Relocated),
+            initial: [
+                initial_pos[k][0] * 1000.0,
+                initial_pos[k][1] * 1000.0,
+                (initial_pos[k][2] - z0) * 1000.0,
+            ],
+            values,
+            counts: counts[k],
+            rms: [
+                rms(sq[k][0], counts[k][0] + counts[k][1]),
+                rms(sq[k][1], counts[k][2] + counts[k][3]),
+            ],
+        });
+    }
+    for (s, &row) in st_rows.iter().enumerate() {
+        let c = st_counts[s];
+        if c.iter().sum::<i64>() == 0 {
+            continue;
+        }
+        let r = &mut out.stations;
+        r.station.push(row as i64);
+        r.n_cc_p.push(c[0]);
+        r.n_cc_s.push(c[1]);
+        r.n_ct_p.push(c[2]);
+        r.n_ct_s.push(c[3]);
+        r.rms_cc.push(rms(st_sq[s][0], c[0] + c[1]));
+        r.rms_ct.push(rms(st_sq[s][1], c[2] + c[3]));
+        r.cluster.push(number as i64);
+    }
+    Ok(out)
+}
+
+fn pct(a: usize, b: usize) -> f64 {
+    if b == 0 {
+        f64::NAN
+    } else {
+        100.0 * a as f64 / b as f64
+    }
+}
+
+fn change(old: f64, new: f64) -> f64 {
+    if old > 0.0 {
+        100.0 * (new - old) / old
+    } else {
+        f64::NAN
+    }
+}
+
+fn sub(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// Rays of the keys; with `needed`, only of the keys it marks (the others
+/// are NaN), and without takeoff angles and azimuths.
+fn compute_rays(
+    model: &LayeredModel,
+    keys: &[(usize, usize, Phase)],
+    state: &ClusterState,
+    st_pos: &[[f64; 3]],
+    needed: Option<&[bool]>,
+) -> Vec<Ray> {
+    const NONE: Ray = Ray {
+        time: f64::NAN,
+        dtdx: f64::NAN,
+        dtdy: f64::NAN,
+        dtdz: f64::NAN,
+        takeoff: f64::NAN,
+        azimuth: f64::NAN,
+        refracted: false,
+    };
+    keys.par_iter()
+        .enumerate()
+        .with_min_len(256)
+        .map_init(
+            crate::velocity::RayScratch::default,
+            |scratch, (i, &(e, s, ph))| {
+                if needed.is_some_and(|n| !n[i]) {
+                    return NONE;
+                }
+                let p = state.pos[e];
+                model.ray_with(
+                    ph,
+                    [p[0], p[1], model.source_depth(p[2])],
+                    st_pos[s],
+                    scratch,
+                    needed.is_none(),
+                )
+            },
+        )
+        .collect()
+}
+
+/// Weighted RMS (s) of the catalog and cross-correlation residuals.
+fn class_rms(obs: &[Obs], r: &[f64], w: &[f64]) -> (f64, f64) {
+    let mut out = [0.0; 2];
+    for (c, is_cc) in [(0, false), (1, true)] {
+        let (rr, ww): (Vec<f64>, Vec<f64>) = obs
+            .iter()
+            .zip(r.iter().zip(w))
+            .filter(|(o, (_, wt))| o.cc == is_cc && **wt != 0.0)
+            .map(|(_, (a, b))| (*a, *b))
+            .unzip();
+        out[c] = weighted_rms(&rr, &ww);
+    }
+    (out[0], out[1])
+}
+
+/// Largest per-station, per-class unweighted RMS residual (s) and its
+/// station (NaN and none without data).
+fn station_rms_max(obs: &[Obs], r: &[f64], w: &[f64], n_st: usize) -> (f64, Option<usize>) {
+    let mut acc = vec![[(0.0f64, 0usize); 2]; n_st];
+    for (l, o) in obs.iter().enumerate() {
+        if w[l] != 0.0 {
+            let a = &mut acc[o.station][usize::from(o.cc)];
+            a.0 += r[l] * r[l];
+            a.1 += 1;
+        }
+    }
+    let mut best = (f64::NAN, None);
+    for (s, a) in acc.iter().enumerate() {
+        for &(sum, c) in a {
+            if c > 0 {
+                let v = (sum / c as f64).sqrt();
+                if best.1.is_none() || v > best.0 {
+                    best = (v, Some(s));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Residuals, separations and weights of all observations for one
+/// iteration; applies the distance and residual cutoffs (permanently).
+fn weigh(
+    obs: &[Obs],
+    ray_of: &[(usize, usize)],
+    rays: &[Ray],
+    state: &mut ClusterState,
+    set: &IterationSet,
+) -> Weighting {
+    let m = obs.len();
+    let mut residual = vec![0.0; m];
+    let mut weight = vec![0.0; m];
+    for (l, o) in obs.iter().enumerate() {
+        if !state.usable(l, o) {
+            continue;
+        }
+        let (r1, r2) = ray_of[l];
+        residual[l] = o.residual(
+            rays[r1].time,
+            rays[r2].time,
+            state.tau[o.ev1],
+            state.tau[o.ev2],
+        );
+        let wd = if o.cc { set.wd_cc } else { set.wd_ct };
+        if wd > 0.0 && geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2])) > wd {
+            state.alive[l] = false;
+            continue;
+        }
+        weight[l] = o.weight * set.type_weight(o.kind());
+    }
+    for is_cc in [true, false] {
+        let wr = if is_cc { set.wr_cc } else { set.wr_ct };
+        if wr <= 0.0 {
+            continue;
+        }
+        let class: Vec<usize> = (0..m)
+            .filter(|&l| obs[l].cc == is_cc && state.usable(l, &obs[l]))
+            .collect();
+        for l in reweight(&residual, &mut weight, &class, wr) {
+            state.alive[l] = false;
+        }
+    }
+    Weighting { residual, weight }
+}
+
+/// Misfit reweighting of one class of data (`class`: its rows) with the
+/// cutoff parameter `wr` (WRCC or WRCT): the cutoff comes from the
+/// residuals of the rows that still carry weight (black-box finding), and
+/// each weight is multiplied by the tricube of its uncentred residual
+/// (as the residual enters eq. 15 of Waldhauser & Ellsworth, 2000). Rows
+/// whose weight falls below [`MIN_DATA_WEIGHT`] get 0 and are returned:
+/// they are removed for good.
+fn reweight(residual: &[f64], weight: &mut [f64], class: &[usize], wr: f64) -> Vec<usize> {
+    let res: Vec<f64> = class
+        .iter()
+        .filter(|&&l| weight[l] > 0.0)
+        .map(|&l| residual[l])
+        .collect();
+    let cutoff = residual_cutoff(wr, &res);
+    let mut removed = Vec::new();
+    for &l in class {
+        weight[l] *= misfit_weight(residual[l], cutoff);
+        if weight[l] < MIN_DATA_WEIGHT {
+            weight[l] = 0.0;
+            removed.push(l);
+        }
+    }
+    removed
+}
+
+/// Build the scaled system, solve it and update the state; returns the
+/// condition number.
+fn solve_iteration(
+    obs: &[Obs],
+    ray_of: &[(usize, usize)],
+    rays: &[Ray],
+    w: &Weighting,
+    state: &mut ClusterState,
+    set: &IterationSet,
+    cfg: &HypoddConfig,
+) -> Result<f64> {
+    let n = state.pos.len();
+    let mut col_of = vec![usize::MAX; n];
+    let mut act = Vec::new();
+    for k in 0..n {
+        if state.active[k] {
+            col_of[k] = 4 * act.len();
+            act.push(k);
+        }
+    }
+    let ncols = 4 * act.len();
+    let used: Vec<usize> = (0..obs.len())
+        .filter(|&l| w.weight[l] != 0.0 && state.usable(l, &obs[l]))
+        .collect();
+    let mut d: Vec<f64> = used.iter().map(|&l| w.weight[l] * w.residual[l]).collect();
+    let m_data = used.len();
+    let inv = |norms: &[f64]| -> Vec<f64> {
+        norms
+            .iter()
+            .map(|&s| if s > 0.0 { 1.0 / s } else { 1.0 })
+            .collect()
+    };
+
+    let (x, err_scaled, cnd, norms, scale) = match cfg.solver {
+        Solver::Svd => {
+            let rows: Vec<[(usize, f64); 8]> = used
+                .par_iter()
+                .with_min_len(256)
+                .map(|&l| {
+                    let o = &obs[l];
+                    let wt = w.weight[l];
+                    let (r1, r2) = ray_of[l];
+                    let (a, b) = (&rays[r1], &rays[r2]);
+                    let (c1, c2) = (col_of[o.ev1], col_of[o.ev2]);
+                    [
+                        (c1, wt * a.dtdx),
+                        (c1 + 1, wt * a.dtdy),
+                        (c1 + 2, wt * a.dtdz),
+                        (c1 + 3, wt),
+                        (c2, -wt * b.dtdx),
+                        (c2 + 1, -wt * b.dtdy),
+                        (c2 + 2, -wt * b.dtdz),
+                        (c2 + 3, -wt),
+                    ]
+                })
+                .collect();
+            let mut g = SparseMatrix::new(ncols);
+            for row in &rows {
+                g.push_row(row)?;
+            }
+            let norms = g.column_norms();
+            let scale = inv(&norms);
+            g.scale_columns(&scale);
+            // Mean-shift constraint: sum over events of each adjustment is
+            // zero, each row weighted by the mean column norm of its
+            // component so that it carries the weight of a typical column.
+            for c in 0..4 {
+                let mean_norm = mean_of(&act, |k| norms[col_of[k] + c]);
+                let row: Vec<(usize, f64)> = act
+                    .iter()
+                    .map(|&k| (col_of[k] + c, mean_norm * scale[col_of[k] + c]))
+                    .collect();
+                g.push_row(&row)?;
+                d.push(0.0);
+            }
+            let s = svd_solve(&g, &d, SVD_RCOND)?;
+            // Variance of the weighted data residuals (eq. 13).
+            let pred = g.matvec(&s.x);
+            let r: Vec<f64> = (0..m_data).map(|i| d[i] - pred[i]).collect();
+            let mean = r.iter().sum::<f64>() / m_data.max(1) as f64;
+            let ss: f64 = r.iter().map(|v| (v - mean) * (v - mean)).sum();
+            let dof = if m_data > ncols {
+                (m_data - ncols) as f64
+            } else {
+                1.0
+            };
+            let var = ss / dof;
+            let err: Vec<f64> = s
+                .cov_diag
+                .iter()
+                .map(|c| ERROR_SCALE * (c * var).sqrt())
+                .collect();
+            (s.x, err, s.condition, norms, scale)
+        }
+        Solver::Lsqr => {
+            let rows = used
+                .iter()
+                .map(|&l| {
+                    let o = &obs[l];
+                    let (r1, r2) = ray_of[l];
+                    (
+                        w.weight[l],
+                        [index32(r1), index32(r2)],
+                        [index32(col_of[o.ev1]), index32(col_of[o.ev2])],
+                    )
+                })
+                .collect::<Vec<_>>();
+            let slow: Vec<[f64; 3]> = rays.iter().map(|r| [r.dtdx, r.dtdy, r.dtdz]).collect();
+            let mut sys = DdSystem::new(ncols, &rows, slow);
+            drop(rows);
+            let norms = sys.column_norms();
+            let scale = inv(&norms);
+            sys.set_scale(scale.clone());
+            let l = lsqr_op(
+                &sys,
+                &d,
+                &LsqrOptions {
+                    // The oracle's damping acts on columns scaled to unit
+                    // RMS rather than unit norm (black-box calibration):
+                    // with unit-norm columns that is DAMP / sqrt(M).
+                    damp: set.damp / (m_data.max(1) as f64).sqrt(),
+                    ..Default::default()
+                },
+            )?;
+            // Paige & Saunders' standard errors, only on request: the user
+            // guide warns that LSQR errors are not meaningful, and they do
+            // not reproduce the oracle's values.
+            let se: Vec<f64> = if cfg.lsqr_errors {
+                l.se.iter().map(|v| ERROR_SCALE * v).collect()
+            } else {
+                vec![f64::NAN; ncols]
+            };
+            (l.x, se, l.acond, norms, scale)
+        }
+    };
+    for (j, &k) in act.iter().enumerate() {
+        let c = 4 * j;
+        for a in 0..4 {
+            let delta = x[c + a] * scale[c + a];
+            if a < 3 {
+                state.pos[k][a] += delta;
+            } else {
+                state.tau[k] += delta;
+            }
+            // Events without data in this iteration have no error estimate.
+            state.err[k][a] = if norms[c + a] > 0.0 {
+                err_scaled[c + a] * scale[c + a]
+            } else {
+                f64::NAN
+            };
+        }
+    }
+    if state.pos.iter().any(|p| p.iter().any(|v| !v.is_finite()))
+        || state.tau.iter().any(|v| !v.is_finite())
+    {
+        return Err(Error::Numerical("non-finite location update".into()));
+    }
+    Ok(cnd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{CatalogDt, CrossDt, Events, Stations};
+    use crate::synthetic::{Synthetic, SyntheticConfig, generate};
+    use approx::assert_abs_diff_eq;
+
+    #[test]
+    fn weighting_functions() {
+        assert_abs_diff_eq!(misfit_weight(0.0, 1.0), 1.0);
+        assert_abs_diff_eq!(misfit_weight(-0.5, 1.0), (1.0f64 - 0.125).powi(3));
+        assert_abs_diff_eq!(misfit_weight(1.0, 1.0), 0.0);
+        assert_abs_diff_eq!(misfit_weight(2.0, 1.0), 0.0);
+        // A zero cutoff keeps exact fits only.
+        assert_abs_diff_eq!(misfit_weight(0.0, 0.0), 1.0);
+        assert_abs_diff_eq!(misfit_weight(1e-9, 0.0), 0.0);
+        assert_abs_diff_eq!(residual_cutoff(0.2, &[5.0, 6.0]), 0.2);
+        assert_abs_diff_eq!(residual_cutoff(6.0, &[1.0, 2.0, 3.0]), 6.0 / MAD_GAUSSIAN);
+        assert_abs_diff_eq!(weighted_rms(&[1.0, -1.0], &[1.0, 1.0]), 1.0);
+        assert_abs_diff_eq!(weighted_rms(&[1.0, -1.0], &[-1.0, -1.0]), 1.0);
+        assert!(weighted_rms(&[1.0], &[0.0]).is_nan());
+        assert_abs_diff_eq!(azimuthal_gap(vec![10.0, 100.0, 200.0]), 170.0);
+        assert_abs_diff_eq!(azimuthal_gap(vec![10.0]), 360.0);
+        assert!(change(0.0, 1.0).is_nan());
+        assert_abs_diff_eq!(change(2.0, 1.0), -50.0);
+        assert!(pct(1, 0).is_nan());
+        let s = IterationSet {
+            wt_ccs: -9.0,
+            wt_ctp: -2.0,
+            ..Default::default()
+        };
+        assert_eq!(s.type_weight(1), 1.0);
+        assert_eq!(s.type_weight(2), -999.0);
+        assert_eq!(s.type_weight(3), -2.0);
+        assert_eq!(s.type_weight(4), 0.5);
+    }
+
+    /// The misfit weight takes the residual itself, not its distance from
+    /// the class median (eq. 15 of the paper; PORTING.md): a class whose
+    /// residuals are all near 0.3 s with a spread of 0.01 s is removed.
+    #[test]
+    fn reweighting_uses_uncentred_residuals() {
+        let residual = [0.30, 0.31, 0.29, 0.30, 0.32, 0.5];
+        let mut weight = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        // Row 5 is not in the class: untouched.
+        let removed = reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
+        assert_eq!(removed, vec![0, 1, 2, 3, 4]);
+        assert_eq!(weight, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        // Residuals around 0 with the same spread are kept.
+        let residual = [0.0, 0.01, -0.01, 0.0, 0.02];
+        let mut weight = [1.0; 5];
+        assert!(reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0).is_empty());
+        assert!(weight.iter().all(|&w| w > 0.7));
+    }
+
+    /// The MAD of the cutoff is taken over the rows that still carry
+    /// weight (black-box finding, PORTING.md): a zero-weighted outlier
+    /// does not widen it.
+    #[test]
+    fn reweighting_cutoff_ignores_unweighted_rows() {
+        let residual = [0.0, 0.01, -0.01, 0.02, -0.02, 5.0];
+        let mut weight = [1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 3.0);
+        // MAD 0.01 s over the five weighted rows (0.015 s with the
+        // outlier).
+        let cutoff = 3.0 * 0.01 / MAD_GAUSSIAN;
+        assert_abs_diff_eq!(weight[3], misfit_weight(0.02, cutoff), epsilon = 1e-12);
+        assert_abs_diff_eq!(
+            weight[3],
+            (1.0f64 - (0.02 / cutoff).powi(3)).powi(3),
+            epsilon = 1e-12
+        );
+        assert_eq!(weight[5], 0.0);
+        // A cutoff below 1 is in seconds, whatever the residuals.
+        let mut weight = [1.0; 6];
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 0.04);
+        assert_abs_diff_eq!(weight[3], misfit_weight(0.02, 0.04), epsilon = 1e-12);
+    }
+
+    #[test]
+    fn codes() {
+        for c in 1..=3 {
+            assert_eq!(PhaseSelection::from_code(c).unwrap().code(), c);
+        }
+        for c in 1..=2 {
+            assert_eq!(StartLocations::from_code(c).unwrap().code(), c);
+            assert_eq!(Solver::from_code(c).unwrap().code(), c);
+        }
+        assert!(PhaseSelection::from_code(0).is_none());
+        assert!(StartLocations::from_code(3).is_none() && Solver::from_code(0).is_none());
+        assert!(PhaseSelection::P.accepts(Phase::P) && !PhaseSelection::P.accepts(Phase::S));
+        assert!(PhaseSelection::S.accepts(Phase::S) && !PhaseSelection::S.accepts(Phase::P));
+        assert!(PhaseSelection::Both.accepts(Phase::S));
+        assert_eq!(EventStatus::ClusterFailed.code(), 9);
+        assert_eq!(EventStatus::Relocated.code(), 0);
+    }
+
+    fn set(niter: usize, damp: f64) -> IterationSet {
+        IterationSet {
+            niter,
+            damp,
+            ..Default::default()
+        }
+    }
+
+    fn config(solver: Solver, data: DataTypes, sets: Vec<IterationSet>) -> HypoddConfig {
+        HypoddConfig {
+            data,
+            max_dist: 500.0,
+            solver,
+            iterations: sets,
+            ..HypoddConfig::new(SyntheticConfig::default().model)
+        }
+    }
+
+    fn scenario(n: usize) -> Synthetic {
+        generate(&SyntheticConfig {
+            n_events: n,
+            n_stations: 12,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    fn cross_of(ct: &CatalogDt) -> CrossDt {
+        let mut cc = CrossDt::default();
+        for k in 0..ct.len() {
+            cc.push(
+                (
+                    ct.ev1[k] as usize,
+                    ct.ev2[k] as usize,
+                    ct.station[k] as usize,
+                ),
+                ct.tt1[k] - ct.tt2[k],
+                1.0,
+                Phase::from_code(ct.phase[k]).unwrap(),
+                0.0,
+            );
+        }
+        cc
+    }
+
+    fn run(
+        s: &Synthetic,
+        ct: Option<&CatalogDt>,
+        cc: Option<&CrossDt>,
+        cfg: &HypoddConfig,
+    ) -> Relocation {
+        relocate(
+            s.catalog.view(),
+            s.stations.view(),
+            ct.map(|c| c.view()),
+            cc.map(|c| c.view()),
+            cfg,
+        )
+        .unwrap()
+    }
+
+    fn relocated(r: &Relocation) -> Vec<usize> {
+        r.events.columns().relocated_rows()
+    }
+
+    /// Largest 3-D distance (km) between relocated and true hypocentres.
+    fn max_error(r: &Relocation, truth: &Events) -> f64 {
+        let frame = LocalFrame::new(truth.lat[0], truth.lon[0]);
+        let mut worst: f64 = 0.0;
+        for e in relocated(r) {
+            let (x0, y0) = frame.to_xy(truth.lat[e], truth.lon[e]);
+            let (x1, y1) = frame.to_xy(r.events.lat[e], r.events.lon[e]);
+            let d = ((x1 - x0).powi(2)
+                + (y1 - y0).powi(2)
+                + (r.events.depth[e] - truth.depth[e]).powi(2))
+            .sqrt();
+            worst = worst.max(d);
+        }
+        worst
+    }
+
+    #[test]
+    fn svd_recovers_exact_locations() {
+        let s = scenario(10);
+        let ct = s.catalog_dt();
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(6, 0.0)]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(relocated(&r).len(), 10);
+        assert!(
+            max_error(&r, &s.truth) < 1e-5,
+            "{}",
+            max_error(&r, &s.truth)
+        );
+        for k in 0..10 {
+            assert!((r.events.time[k] - s.truth.time[k]).abs() < 1e-6);
+        }
+        assert!(r.residuals.residual.iter().all(|v| v.abs() < 1e-6));
+        let last = r.iterations.cnd.len() - 1;
+        assert!(r.iterations.rms_ct[last] < 1e-6 && r.iterations.cnd[last] > 1.0);
+        assert_eq!(r.iterations.airquakes[last], 0);
+        // No cross-correlation data: their columns have no value.
+        assert!(r.iterations.rms_cc[last].is_nan() && r.iterations.cc_pct[last].is_nan());
+        assert!(r.events.rms_cc.iter().all(|v| v.is_nan()));
+        assert!(r.events.ex.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(r.events.et.iter().all(|v| v.is_finite()));
+        assert_eq!(r.clusters.number, vec![1]);
+        assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
+        assert!(r.events.initial_x.iter().all(|v| v.is_finite()));
+        assert_eq!(r.events.cluster, vec![1; 10]);
+        assert_eq!(r.stations.station.len(), 12);
+        assert_eq!(r.selection.ct_kept, ct.len());
+    }
+
+    #[test]
+    fn origin_times_follow_the_data() {
+        // Shift the catalog origin time of event 3 by 0.25 s: the relocated
+        // time must return to the truth, so the adjustment's sign matters.
+        let mut s = scenario(8);
+        let ct = s.catalog_dt();
+        s.catalog.time[3] += 0.25;
+        let mut ct2 = ct.clone();
+        for k in 0..ct2.len() {
+            // Picks are travel times from the catalog origin: keep the
+            // absolute arrival times fixed.
+            if ct2.ev1[k] == 3 {
+                ct2.tt1[k] -= 0.25;
+            }
+            if ct2.ev2[k] == 3 {
+                ct2.tt2[k] -= 0.25;
+            }
+        }
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(5, 0.0)]);
+        let r = run(&s, Some(&ct2), None, &cfg);
+        // The mean-shift constraint holds the mean origin time adjustment
+        // at zero, so only relative times are recovered.
+        for k in 1..8 {
+            let rel = (r.events.time[k] - r.events.time[0]) - (s.truth.time[k] - s.truth.time[0]);
+            assert!(rel.abs() < 1e-5, "{k}: {rel}");
+        }
+    }
+
+    #[test]
+    fn lsqr_matches_svd() {
+        let s = scenario(10);
+        let ct = s.catalog_dt();
+        let cc = cross_of(&ct);
+        let svd = config(Solver::Svd, DataTypes::Both, vec![set(6, 0.0)]);
+        let lsq = config(Solver::Lsqr, DataTypes::Both, vec![set(10, 0.01)]);
+        let a = run(&s, Some(&ct), Some(&cc), &svd);
+        let b = run(&s, Some(&ct), Some(&cc), &lsq);
+        assert!(max_error(&a, &s.truth) < 1e-5);
+        assert!(
+            max_error(&b, &s.truth) < 1e-4,
+            "{}",
+            max_error(&b, &s.truth)
+        );
+        assert_eq!(
+            b.residuals.kind.iter().filter(|&&k| k <= 2).count(),
+            cc.len()
+        );
+        assert!(b.events.n_cc_p.iter().all(|&n| n > 0));
+        assert!(b.iterations.cnd.iter().all(|&c| c > 0.0));
+        // LSQR errors only on request.
+        assert!(b.events.ex.iter().all(|v| v.is_nan()));
+        assert!(b.iterations.mean_ex.iter().all(|v| v.is_nan()));
+        let c = run(
+            &s,
+            Some(&ct),
+            Some(&cc),
+            &HypoddConfig {
+                lsqr_errors: true,
+                ..lsq
+            },
+        );
+        assert!(c.events.ex.iter().all(|v| v.is_finite() && *v > 0.0));
+        assert_eq!(c.events.lat, b.events.lat);
+    }
+
+    #[test]
+    fn centroid_start_and_cutoffs() {
+        let s = scenario(8);
+        let mut ct = s.catalog_dt();
+        // One gross outlier that the dynamic cutoff must remove.
+        ct.tt1[5] += 1.5;
+        let mut it = set(4, 0.0);
+        it.wr_ct = 5.0;
+        it.wd_ct = 100.0;
+        let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(2, 0.0), it]);
+        cfg.start = StartLocations::Centroid;
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert!(!r.residuals.input_row.contains(&5));
+        assert!(
+            max_error(&r, &s.truth) < 1e-3,
+            "{}",
+            max_error(&r, &s.truth)
+        );
+        // Static cutoff in seconds.
+        let mut it = set(3, 0.0);
+        it.wr_ct = 0.5;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(3, 0.0), it]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert!(!r.residuals.input_row.contains(&5));
+    }
+
+    #[test]
+    fn tricube_taper_downweights_moderate_residuals() {
+        // Noise-free data plus moderate offsets on a few observations: the
+        // tapered weights fall strictly between 0 and 1 for them, so a hard
+        // cutoff would be caught.
+        let s = scenario(8);
+        let mut ct = s.catalog_dt();
+        for k in (0..ct.len()).step_by(37) {
+            ct.tt1[k] += 0.02;
+        }
+        let mut it = set(1, 0.0);
+        it.wr_ct = 0.1;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        let partial = r
+            .residuals
+            .weight
+            .iter()
+            .zip(&r.residuals.weight_apriori)
+            .filter(|(w, a)| {
+                let t = type_w(&cfg.iterations[0]);
+                let f = **w / (**a * t);
+                f > 0.05 && f < 0.95
+            })
+            .count();
+        assert!(partial > 0);
+    }
+
+    fn type_w(s: &IterationSet) -> f64 {
+        s.wt_ctp
+    }
+
+    #[test]
+    fn distance_cutoff_removes_unlinked_events() {
+        let s = scenario(8);
+        let ct = s.catalog_dt();
+        let mut it = set(2, 0.0);
+        it.wd_ct = 1e-4;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        // Every pair is farther apart than the cutoff: all events are lost.
+        assert_eq!(
+            r.events.status,
+            vec![EventStatus::RemovedByCutoff.code(); 8]
+        );
+        assert!(r.events.lat.iter().all(|v| v.is_nan()));
+        assert!(r.iterations.cluster.is_empty());
+    }
+
+    /// Catalog data of every pair plus cross-correlation data linking
+    /// event 0 only to event `n - 1`.
+    fn permanence_setup() -> (Synthetic, CatalogDt, CrossDt) {
+        let s = scenario(8);
+        let all = s.catalog_dt();
+        let mut ct = CatalogDt::default();
+        let mut cc = CrossDt::default();
+        for k in 0..all.len() {
+            let (a, b) = (all.ev1[k], all.ev2[k]);
+            if a == 7 || b == 7 {
+                if a == 0 {
+                    cc.push(
+                        (0, 7, all.station[k] as usize),
+                        all.tt1[k] - all.tt2[k],
+                        1.0,
+                        Phase::from_code(all.phase[k]).unwrap(),
+                        0.0,
+                    );
+                }
+                continue;
+            }
+            ct.push(crate::data::CatalogObs {
+                ev1: a as usize,
+                ev2: b as usize,
+                station: all.station[k] as usize,
+                tt1: all.tt1[k],
+                tt2: all.tt2[k],
+                weight: all.weight[k],
+                phase: Phase::from_code(all.phase[k]).unwrap(),
+                picks: (all.pick1[k], all.pick2[k]),
+            });
+        }
+        (s, ct, cc)
+    }
+
+    #[test]
+    fn zero_type_weights_suspend_data_for_one_set() {
+        let (s, ct, cc) = permanence_setup();
+        // Set 1 turns the cross-correlation data off; set 2 back on. Event
+        // 7 (cc data only) must stay and be relocated by set 2.
+        let mut off = set(2, 0.0);
+        off.wt_ccp = 0.0;
+        off.wt_ccs = 0.0;
+        let mut cfg = config(Solver::Svd, DataTypes::Both, vec![off, set(3, 0.0)]);
+        cfg.obs_ct = 0;
+        let r = run(&s, Some(&ct), Some(&cc), &cfg);
+        assert_eq!(r.events.status[7], EventStatus::Relocated.code());
+        assert!(
+            max_error(&r, &s.truth) < 1e-4,
+            "{}",
+            max_error(&r, &s.truth)
+        );
+        assert!(r.events.n_cc_p[7] > 0);
+        // In set 1 the cc data are not used but still counted as present.
+        assert_eq!(r.iterations.cc_pct[0], 100.0);
+        assert!(r.iterations.rms_cc[0].is_nan());
+        // With a residual cutoff on, zero-weight data are removed for good,
+        // and event 7 with them.
+        off.wr_cc = 6.0;
+        cfg.iterations = vec![off, set(3, 0.0)];
+        let r = run(&s, Some(&ct), Some(&cc), &cfg);
+        assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
+        assert_eq!(r.iterations.cc_pct[0], 0.0);
+        // Negative weights use the data with the magnitude of the weight.
+        let mut neg = set(3, 0.0);
+        neg.wt_ccp = -1.0;
+        neg.wt_ccs = -0.5;
+        cfg.iterations = vec![neg];
+        let a = run(&s, Some(&ct), Some(&cc), &cfg);
+        cfg.iterations = vec![set(3, 0.0)];
+        let b = run(&s, Some(&ct), Some(&cc), &cfg);
+        assert_eq!(a.events.status[7], EventStatus::Relocated.code());
+        for k in 0..8 {
+            assert_abs_diff_eq!(a.events.depth[k], b.events.depth[k], epsilon = 1e-9);
+            assert_abs_diff_eq!(a.events.ez[k], b.events.ez[k], epsilon = 1e-9);
+        }
+    }
+
+    #[test]
+    fn distance_cutoff_removal_is_permanent() {
+        // Set 1 cuts cc data beyond 1 m (all of it); set 2 has no cutoff.
+        // Event 7's data must not come back.
+        let (s, ct, cc) = permanence_setup();
+        let mut cut = set(1, 0.0);
+        cut.wd_cc = 1e-3;
+        let mut cfg = config(Solver::Svd, DataTypes::Both, vec![cut, set(3, 0.0)]);
+        cfg.obs_ct = 0;
+        let r = run(&s, Some(&ct), Some(&cc), &cfg);
+        assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
+        assert!(r.residuals.kind.iter().all(|&k| k > 2));
+        assert_eq!(*r.iterations.cc_pct.last().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn residual_removal_threshold_is_permanent() {
+        // Catalog weights of 1e-6 survive without a residual cutoff and
+        // are removed (below 1e-5) as soon as one is on, for good.
+        let s = scenario(8);
+        let ct = s.catalog_dt();
+        let mut tiny = set(1, 0.0);
+        tiny.wt_ctp = 1e-6;
+        tiny.wt_cts = 1e-6;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![tiny, set(2, 0.0)]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(r.iterations.ct_pct, vec![100.0; 3]);
+        assert_eq!(relocated(&r).len(), 8);
+        let mut cut = tiny;
+        cut.wr_ct = 6.0;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![cut, set(2, 0.0)]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(
+            r.events.status,
+            vec![EventStatus::RemovedByCutoff.code(); 8]
+        );
+        // A weight just above the threshold survives the same cutoff.
+        let mut ok = cut;
+        ok.wt_ctp = 2e-5;
+        ok.wt_cts = 2e-5;
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![ok, set(2, 0.0)]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(relocated(&r).len(), 8);
+    }
+
+    #[test]
+    fn zero_spread_residuals_keep_exact_fits() {
+        // Two colocated events with identical travel times: every residual
+        // is 0 and so is the MAD; the events must survive the cutoff.
+        let mut s = scenario(2);
+        s.catalog.lat[1] = s.catalog.lat[0];
+        s.catalog.lon[1] = s.catalog.lon[0];
+        s.catalog.depth[1] = s.catalog.depth[0];
+        let mut ct = s.catalog_dt();
+        ct.tt2 = ct.tt1.clone();
+        let mut it = set(2, 0.0);
+        it.wr_ct = 5.0;
+        let mut cfg = config(Solver::Lsqr, DataTypes::Catalog, vec![it]);
+        cfg.iterations[0].damp = 1.0;
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(relocated(&r).len(), 2);
+        assert!(r.residuals.weight.iter().all(|&w| w > 0.0));
+    }
+
+    #[test]
+    fn shallow_and_boundary_sources() {
+        // A catalog depth above 0.01 km is moved down to 0.01 km (the
+        // black-box value).
+        let mut s = scenario(6);
+        let ct = s.catalog_dt();
+        s.catalog.depth[2] = -0.3;
+        let mut it = set(1, 1e6);
+        it.damp = 1e9;
+        let cfg = HypoddConfig {
+            remove_airquakes: false,
+            ..config(Solver::Lsqr, DataTypes::Catalog, vec![it])
+        };
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_abs_diff_eq!(r.events.depth[2], 0.01, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn airquakes_are_removed_or_reset() {
+        let shallow = SyntheticConfig {
+            n_events: 8,
+            n_stations: 12,
+            depth: 0.1,
+            cluster_radius: 0.05,
+            location_error: 0.0,
+            ..Default::default()
+        };
+        let mut s = generate(&shallow).unwrap();
+        // True depth of event 0 is above the surface: recompute its picks.
+        let model = shallow.model.clone();
+        let frame = LocalFrame::new(shallow.lat0, shallow.lon0);
+        let (x, y) = frame.to_xy(s.truth.lat[0], s.truth.lon[0]);
+        for st in 0..s.stations.len() {
+            let (sx, sy) = frame.to_xy(s.stations.lat[st], s.stations.lon[st]);
+            for ph in 0..2 {
+                let phase = Phase::from_code(ph).unwrap();
+                let t = model
+                    .ray(phase, [x, y, -0.4], [sx, sy, -s.stations.elev[st] / 1000.0])
+                    .time;
+                s.picks.time[st * 2 + ph as usize] = t;
+            }
+        }
+        let ct = s.catalog_dt();
+        let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(3, 0.0)]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(r.events.status[0], EventStatus::AirQuake.code());
+        assert!(r.iterations.airquakes.iter().any(|&a| a > 0));
+        assert!(r.events.lat[0].is_nan());
+        cfg.remove_airquakes = false;
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(r.events.status[0], EventStatus::Relocated.code());
+        assert!(r.events.depth.iter().all(|&d| d >= 0.0));
+    }
+
+    #[test]
+    fn selection_filters() {
+        let s = scenario(8);
+        let ct = s.catalog_dt();
+        let cc = cross_of(&ct);
+        let base = config(Solver::Svd, DataTypes::Both, vec![set(1, 0.0)]);
+        let go = |cfg: &HypoddConfig| run(&s, Some(&ct), Some(&cc), cfg);
+        // Event ids.
+        let mut cfg = base.clone();
+        cfg.event_ids = vec![1, 2, 3, 4];
+        let r = go(&cfg);
+        assert_eq!(relocated(&r), vec![0, 1, 2, 3]);
+        assert_eq!(r.events.status[5], EventStatus::NotSelected.code());
+        cfg.event_ids = vec![999];
+        let r = go(&cfg);
+        assert!(relocated(&r).is_empty() && r.clusters.number.is_empty());
+        assert_eq!(r.events.status, vec![EventStatus::NotSelected.code(); 8]);
+        // Station distance: no data left.
+        let mut cfg = base.clone();
+        cfg.max_dist = 1e-3;
+        let r = go(&cfg);
+        assert_eq!(r.events.status, vec![EventStatus::Unlinked.code(); 8]);
+        assert_eq!(r.selection.stations_used, 0);
+        // DIST 0 keeps no station, a negative DIST every one, as the
+        // original (PORTING.md).
+        cfg.max_dist = 0.0;
+        assert_eq!(go(&cfg).selection.stations_used, 0);
+        cfg.max_dist = -1.0;
+        let all = go(&cfg).selection.stations_used;
+        assert!(all > 0);
+        cfg.max_dist = 1e9;
+        assert_eq!(go(&cfg).selection.stations_used, all);
+        // Phases.
+        let mut cfg = base.clone();
+        cfg.phases = PhaseSelection::S;
+        let r = go(&cfg);
+        assert!(r.residuals.kind.iter().all(|&k| k == 2 || k == 4));
+        cfg.phases = PhaseSelection::P;
+        let r = go(&cfg);
+        assert!(r.residuals.kind.iter().all(|&k| k == 1 || k == 3));
+        // Pair-station distance and gap.
+        let mut cfg = base.clone();
+        cfg.min_ds = 30.0;
+        cfg.max_ds = 50.0;
+        let r = go(&cfg);
+        assert!(r.selection.pair_station_distance > 0);
+        let mut cfg = base.clone();
+        cfg.max_gap = 1.0;
+        let r = go(&cfg);
+        assert_eq!(r.selection.cc_kept + r.selection.ct_kept, 0);
+        cfg.max_gap = 359.0;
+        assert_eq!(go(&cfg).selection.gap, 0);
+        // Isolated events: OBSCT above the available count.
+        let mut cfg = base.clone();
+        cfg.data = DataTypes::Catalog;
+        cfg.obs_ct = 1000;
+        let r = go(&cfg);
+        assert_eq!(r.events.status, vec![EventStatus::Isolated.code(); 8]);
+        // Unknown origin time corrections are dropped with combined data
+        // and read as zero otherwise; the sign of known ones matters.
+        let mut cc2 = cc.clone();
+        cc2.otc[0] = f64::NAN;
+        let r = run(&s, Some(&ct), Some(&cc2), &base);
+        assert_eq!(r.selection.cc_unknown_otc, 1);
+        let mut cfg = base.clone();
+        cfg.data = DataTypes::Cross;
+        cfg.obs_cc = 4;
+        let r = run(&s, None, Some(&cc2), &cfg);
+        assert_eq!(r.selection.cc_unknown_otc, 0);
+        assert_eq!(r.selection.cc_kept, cc2.len());
+        let mut cc3 = cc.clone();
+        for k in 0..cc3.len() {
+            cc3.otc[k] = 0.1;
+            cc3.dt[k] += 0.1;
+        }
+        let mut cfg = base.clone();
+        cfg.data = DataTypes::Cross;
+        cfg.iterations = vec![set(4, 0.0)];
+        let r = run(&s, None, Some(&cc3), &cfg);
+        assert!(
+            max_error(&r, &s.truth) < 1e-5,
+            "{}",
+            max_error(&r, &s.truth)
+        );
+        // Clusters and CID.
+        let mut cfg = base.clone();
+        cfg.cluster = 1;
+        assert_eq!(go(&cfg).clusters.status, vec![cluster_status::RELOCATED]);
+        cfg.cluster = 2;
+        assert!(matches!(
+            relocate(
+                s.catalog.view(),
+                s.stations.view(),
+                Some(ct.view()),
+                None,
+                &cfg
+            ),
+            Err(Error::Config(_))
+        ));
+    }
+
+    #[test]
+    fn bad_values_fail_single_events() {
+        let mut s = scenario(8);
+        let mut ct = s.catalog_dt();
+        let cc = cross_of(&ct);
+        s.catalog.lat[0] = f64::NAN;
+        let row = (0..ct.len())
+            .find(|&k| ct.ev1[k] == 2 && ct.ev2[k] == 3)
+            .unwrap();
+        ct.tt1[row] = f64::INFINITY;
+        let mut cc = cc.clone();
+        let crow = (0..cc.len())
+            .find(|&k| cc.ev1[k] == 4 && cc.ev2[k] == 5)
+            .unwrap();
+        cc.dt[crow] = f64::NAN;
+        s.stations.lat[3] = f64::NAN;
+        let cfg = config(Solver::Svd, DataTypes::Both, vec![set(3, 0.0)]);
+        let r = run(&s, Some(&ct), Some(&cc), &cfg);
+        let st = &r.events.status;
+        assert_eq!(st[0], EventStatus::InvalidEvent.code());
+        assert_eq!((st[2], st[3]), (3, 3));
+        assert_eq!(
+            (r.events.invalid_row[2], r.events.invalid_row[3]),
+            (row as i64, row as i64)
+        );
+        assert_eq!((st[4], st[5]), (4, 4));
+        assert_eq!(r.events.invalid_row[4], crow as i64);
+        assert_eq!(relocated(&r), vec![1, 6, 7]);
+        assert!(r.selection.bad_station > 0);
+        assert!(r.residuals.station.iter().all(|&k| k != 3));
+    }
+
+    #[test]
+    fn invalid_configurations() {
+        let s = scenario(4);
+        let ct = s.catalog_dt();
+        let go = |cfg: &HypoddConfig| {
+            relocate(
+                s.catalog.view(),
+                s.stations.view(),
+                Some(ct.view()),
+                None,
+                cfg,
+            )
+        };
+        let base = config(Solver::Lsqr, DataTypes::Catalog, vec![set(1, 1.0)]);
+        let mut cfg = base.clone();
+        cfg.iterations.clear();
+        assert!(go(&cfg).is_err());
+        let mut cfg = base.clone();
+        cfg.iterations[0].niter = 0;
+        assert!(go(&cfg).is_err());
+        let mut cfg = base.clone();
+        cfg.iterations[0].damp = -1.0;
+        assert!(go(&cfg).is_err());
+        let mut cfg = base.clone();
+        cfg.iterations[0].wt_ctp = f64::NAN;
+        assert!(go(&cfg).is_err());
+        let mut cfg = base.clone();
+        cfg.max_dist = f64::INFINITY;
+        assert!(go(&cfg).is_err());
+        let mut bad = ct.clone();
+        bad.station[0] = 99;
+        assert!(
+            relocate(
+                s.catalog.view(),
+                s.stations.view(),
+                Some(bad.view()),
+                None,
+                &base
+            )
+            .is_err()
+        );
+        let cc = cross_of(&ct);
+        let mut badc = cc.clone();
+        badc.ev1[0] = 99;
+        assert!(
+            relocate(
+                s.catalog.view(),
+                s.stations.view(),
+                None,
+                Some(badc.view()),
+                &base
+            )
+            .is_err()
+        );
+        // No data: every event is unlinked, without an error.
+        let empty = Stations::default();
+        let r = relocate(s.catalog.view(), empty.view(), None, None, &base).unwrap();
+        assert_eq!(r.events.status, vec![EventStatus::Unlinked.code(); 4]);
+    }
+
+    #[test]
+    fn oversized_svd_clusters_are_errors() {
+        let s = generate(&SyntheticConfig {
+            n_events: MAX_SVD_EVENTS + 1,
+            n_stations: 4,
+            ..Default::default()
+        })
+        .unwrap();
+        // Chain the events pairwise so that they form one cluster cheaply.
+        let mut ct = CatalogDt::default();
+        let all = s.catalog_dt_pairs(&(0..MAX_SVD_EVENTS).map(|i| (i, i + 1)).collect::<Vec<_>>());
+        ct.clone_from(&all);
+        let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(1, 0.0)]);
+        cfg.obs_ct = 1;
+        let e = relocate(
+            s.catalog.view(),
+            s.stations.view(),
+            Some(ct.view()),
+            None,
+            &cfg,
+        );
+        assert!(matches!(e, Err(Error::Limit(m)) if m.contains("SVD")));
+        // LSQR takes it.
+        cfg.solver = Solver::Lsqr;
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
+    }
+
+    #[test]
+    fn events_leaving_the_projection_fail_their_cluster() {
+        // Fuzz regression: four cross-correlation times of four events at
+        // one station, under-determined, moved an event 23 500 km north,
+        // which had no latitude, yet was reported as relocated.
+        let mut ev = Events::default();
+        for (id, time, lat, lon, depth) in [
+            (1, 0.0, 40.0, -120.0, 0.0),
+            (2, 0.0, 40.0, -120.0, -0.749),
+            (3, 0.0, 40.0, -120.0, -1.0),
+            (4, 0.0, f64::INFINITY, f64::NAN, 0.0),
+            (5, -1.0, 39.0, -121.0, 15.0),
+            (6, 1e9, 40.05, -119.95, 15.0),
+        ] {
+            ev.push(id, time, [lat, lon, depth, 1.0, 1.0, 1.0, 1.0]);
+        }
+        let mut st = Stations::default();
+        st.push("S0", 40.0, -120.4137, -500.0);
+        let mut cc = CrossDt::default();
+        for (rows, dt, w, ph, otc) in [
+            ((3, 3, 0), -0.398, 0.102, Phase::S, 0.0969),
+            ((4, 2, 0), 0.484, 0.984, Phase::S, 0.0969),
+            ((2, 5, 0), 0.378, 0.878, Phase::P, 0.0757),
+            ((0, 4, 0), -0.398, 0.102, Phase::P, -0.0796),
+        ] {
+            cc.push(rows, dt, w, ph, otc);
+        }
+        let mut cfg = config(Solver::Svd, DataTypes::Cross, vec![set(1, 0.0)]);
+        cfg.obs_cc = 1;
+        cfg.max_dist = 43.1;
+        cfg.min_ds = 10.0;
+        cfg.max_ds = 99.9;
+        cfg.iterations[0].wt_ccp = -0.796;
+        cfg.iterations[0].wt_ccs = -0.796;
+        cfg.model =
+            LayeredModel::new(&[0.0, 0.9588, 20.0], &[3.3059, 6.0, 7.0], &[1.73; 3]).unwrap();
+        let r = relocate(ev.view(), st.view(), None, Some(cc.view()), &cfg).unwrap();
+        for (i, &s) in r.events.status.iter().enumerate() {
+            if s == EventStatus::Relocated.code() {
+                assert!(r.events.lat[i].is_finite() && r.events.lon[i].is_finite());
+            }
+        }
+        assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
+        assert!(
+            r.clusters.message[0].contains("local projection"),
+            "{:?}",
+            r.clusters
+        );
+    }
+
+    #[test]
+    fn thread_count_does_not_change_results() {
+        let s = generate(&SyntheticConfig {
+            n_events: 14,
+            n_stations: 10,
+            pick_noise: 0.01,
+            ..Default::default()
+        })
+        .unwrap();
+        let ct = s.catalog_dt();
+        let cc = cross_of(&ct);
+        let mut it = set(3, 0.0);
+        it.wr_ct = 6.0;
+        it.wr_cc = 6.0;
+        for solver in [Solver::Svd, Solver::Lsqr] {
+            let cfg = config(solver, DataTypes::Both, vec![set(2, 5.0), it]);
+            let go = |threads: usize| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap()
+                    .install(|| run(&s, Some(&ct), Some(&cc), &cfg))
+            };
+            // Debug strings compare NaN entries as equal.
+            let one = format!("{:?}", go(1));
+            assert_eq!(one, format!("{:?}", go(4)));
+            assert_eq!(one, format!("{:?}", go(3)));
+        }
+    }
+}

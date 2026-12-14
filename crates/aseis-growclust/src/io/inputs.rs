@@ -1,0 +1,1100 @@
+//! Input files: event lists, station lists, differential times (dt.cc) and
+//! velocity models.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use super::fortran::{
+    check_format, date_fields, f_fit, f_sep, field, fixed_int, fixed_real, id_field, parse_int,
+    parse_real, tokens,
+};
+use crate::data::{DiffTimes, Events, Stations};
+use crate::error::{GrowClustError, Result};
+use crate::time::{calendar_ms, file_time};
+use crate::velocity::{Phase, VelocityModel};
+
+/// An event list (owned columns).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventList {
+    /// Event IDs.
+    pub id: Vec<i64>,
+    /// Origin times (s since 1970-01-01).
+    pub time: Vec<f64>,
+    /// Latitudes (degrees).
+    pub lat: Vec<f64>,
+    /// Longitudes (degrees).
+    pub lon: Vec<f64>,
+    /// Depths (km).
+    pub depth: Vec<f64>,
+    /// Magnitudes.
+    pub mag: Vec<f64>,
+}
+
+impl EventList {
+    /// Borrowed view for [`crate::relocate`].
+    pub fn view(&self) -> Events<'_> {
+        Events {
+            time: (&self.time[..]).into(),
+            lat: (&self.lat[..]).into(),
+            lon: (&self.lon[..]).into(),
+            depth: (&self.depth[..]).into(),
+        }
+    }
+
+    /// Number of events.
+    pub fn len(&self) -> usize {
+        self.id.len()
+    }
+
+    /// True if empty.
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    fn push(&mut self, id: i64, time: f64, lat: f64, lon: f64, depth: f64, mag: f64) {
+        self.id.push(id);
+        self.time.push(time);
+        self.lat.push(lat);
+        self.lon.push(lon);
+        self.depth.push(depth);
+        self.mag.push(mag);
+    }
+
+    /// Index of each event ID; an error for duplicated IDs.
+    pub fn index(&self) -> Result<HashMap<i64, usize>> {
+        let mut m = HashMap::with_capacity(self.id.len());
+        for (k, &id) in self.id.iter().enumerate() {
+            if m.insert(id, k).is_some() {
+                return Err(GrowClustError::input(
+                    "event id",
+                    k,
+                    format!("duplicate event id {id}"),
+                ));
+            }
+        }
+        Ok(m)
+    }
+}
+
+fn need<T>(v: Option<T>, path: &str, line: usize, what: &str) -> Result<T> {
+    v.ok_or_else(|| GrowClustError::parse(path, line, format!("cannot read {what}")))
+}
+
+fn time_of(t: Option<f64>, path: &str, line: usize) -> Result<f64> {
+    t.ok_or_else(|| {
+        GrowClustError::parse(
+            path,
+            line,
+            "date out of range (year 0-9999, fields within 10^6)",
+        )
+    })
+}
+
+/// Parse an event list in format `fmt`: 0 = fixed-column evlist, 1 =
+/// phase-file event lines, 2 = GrowClust catalog, 3 = HypoInverse-like.
+pub fn parse_event_list(text: &str, fmt: i64, path: &str) -> Result<EventList> {
+    check_format("evlist_fmt", fmt, 3)?;
+    let mut ev = EventList::default();
+    for (n, line) in text.lines().enumerate() {
+        let ln = n + 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if fmt == 0 {
+            let b = line.as_bytes();
+            let int = |s, w, what| need(fixed_int(&field(b, s, w)), path, ln, what);
+            // Non-finite values (overflowing exponents, inf, nan) are
+            // rejected: the writers could not print them back.
+            let real = |s, w, d, what| {
+                let v = fixed_real(&field(b, s, w), d).filter(|v: &f64| v.is_finite());
+                need(v, path, ln, what)
+            };
+            let id = int(10, 9, "event id")?;
+            let t = file_time(
+                int(20, 4, "year")?,
+                int(25, 2, "month")?,
+                int(28, 2, "day")?,
+                int(31, 2, "hour")?,
+                int(34, 2, "minute")?,
+                real(37, 6, 3, "second")?,
+            );
+            let t = time_of(t, path, ln)?;
+            ev.push(
+                id,
+                t,
+                real(55, 9, 5, "latitude")?,
+                real(65, 10, 5, "longitude")?,
+                real(76, 7, 3, "depth")?,
+                real(47, 5, 2, "magnitude")?,
+            );
+            continue;
+        }
+        let t = tokens(line);
+        let want = match fmt {
+            1 | 3 => 14,
+            _ => 11,
+        };
+        if t.len() < want {
+            return Err(GrowClustError::parse(
+                path,
+                ln,
+                format!("expected {want} fields, found {}", t.len()),
+            ));
+        }
+        let int = |k: usize, what| need(parse_int(t[k]), path, ln, what);
+        let real =
+            |k: usize, what| need(parse_real(t[k]).filter(|v| v.is_finite()), path, ln, what);
+        // Positions of (year..second), id, lat, lon, depth, mag.
+        let (o, id, lat, mag) = match fmt {
+            1 => (0, 13, 6, 9),
+            2 => (0, 6, 7, 10),
+            _ => (1, 0, 7, 13),
+        };
+        let time = file_time(
+            int(o, "year")?,
+            int(o + 1, "month")?,
+            int(o + 2, "day")?,
+            int(o + 3, "hour")?,
+            int(o + 4, "minute")?,
+            real(o + 5, "second")?,
+        );
+        let time = time_of(time, path, ln)?;
+        ev.push(
+            int(id, "event id")?,
+            time,
+            real(lat, "latitude")?,
+            real(lat + 1, "longitude")?,
+            real(lat + 2, "depth")?,
+            real(mag, "magnitude")?,
+        );
+    }
+    Ok(ev)
+}
+
+/// Format an event list in format `fmt` (see [`parse_event_list`]).
+/// Unknown fields (event type, errors) are written as blanks or zeros. An
+/// ID that does not fit its field (9 characters in format 0, else 10), or a
+/// value that does not fit its `Fw.d` field, is an error.
+pub fn format_event_list(ev: &EventList, fmt: i64) -> Result<String> {
+    check_format("evlist_fmt", fmt, 3)?;
+    let mut s = String::new();
+    for k in 0..ev.len() {
+        let c = calendar_ms(ev.time[k]);
+        let date = date_fields(ev.time[k]).concat();
+        let mut id = id_field(ev.id[k], if fmt == 0 { 9 } else { 10 }, k)?;
+        if fmt != 0 && !id.starts_with(' ') {
+            // Formats 1-3 are read by tokens: keep a blank before the ID.
+            id.insert(0, ' ');
+        }
+        // Format 0 is read by columns (a value must fit its field); the
+        // others by tokens (a value must be separated from the previous one).
+        let fit = |x: f64, w: usize, d: usize| {
+            if fmt == 0 {
+                f_fit(x, w, d, "event values", k)
+            } else {
+                Ok(f_sep(x, w, d))
+            }
+        };
+        let loc = format!(
+            "{}{}{}",
+            fit(ev.lat[k], 10, 5)?,
+            fit(ev.lon[k], 11, 5)?,
+            fit(ev.depth[k], 8, 3)?
+        );
+        let _ = match fmt {
+            0 => writeln!(
+                s,
+                "{:10}{} {:04} {:02} {:02} {:02} {:02} {}    {}   {} {} {}",
+                "",
+                id,
+                c.year,
+                c.month,
+                c.day,
+                c.hour,
+                c.minute,
+                fit(c.second, 6, 3)?,
+                fit(ev.mag[k], 5, 2)?,
+                fit(ev.lat[k], 9, 5)?,
+                fit(ev.lon[k], 10, 5)?,
+                fit(ev.depth[k], 7, 3)?
+            ),
+            1 => writeln!(
+                s,
+                "{date}{loc}{}  0.000  0.000  0.000 {}",
+                fit(ev.mag[k], 8, 2)?,
+                id
+            ),
+            2 => writeln!(s, "{date}{id}{loc}{}", fit(ev.mag[k], 6, 2)?),
+            _ => writeln!(
+                s,
+                "{id} {date}{loc}  0.00  0.00  0.00{}",
+                fit(ev.mag[k], 6, 2)?
+            ),
+        };
+    }
+    Ok(s)
+}
+
+/// A station list (owned columns).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StationList {
+    /// Station names.
+    pub name: Vec<String>,
+    /// Latitudes (degrees).
+    pub lat: Vec<f64>,
+    /// Longitudes (degrees).
+    pub lon: Vec<f64>,
+    /// Elevations (m; 0 when the format has none).
+    pub elev: Vec<f64>,
+}
+
+/// Network code and station name of a free-format station line, with the
+/// rest of the line, by the original's rule (`READ_STLIST`): a line whose
+/// column 1 is not blank and column 3 is blank starts with a network code
+/// in columns 1-2 and the name starts in column 4; otherwise the first
+/// field is the name.
+fn split_station_line(line: &str) -> Option<(&str, &str)> {
+    let b = line.as_bytes();
+    let rest = if b.len() >= 3 && b[0] != b' ' && b[0] != b'\t' && b[2] == b' ' {
+        let rest = line.get(3..)?;
+        if rest.starts_with(char::is_whitespace) || rest.is_empty() {
+            return None;
+        }
+        rest
+    } else {
+        line.trim_start()
+    };
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let name = &rest[..end];
+    (!name.is_empty()).then(|| (name, &rest[end..]))
+}
+
+impl StationList {
+    /// Borrowed view for [`crate::relocate`].
+    pub fn view(&self) -> Stations<'_> {
+        Stations {
+            lat: (&self.lat[..]).into(),
+            lon: (&self.lon[..]).into(),
+            elev: (&self.elev[..]).into(),
+        }
+    }
+
+    /// Number of stations.
+    pub fn len(&self) -> usize {
+        self.name.len()
+    }
+
+    /// True if empty.
+    pub fn is_empty(&self) -> bool {
+        self.name.is_empty()
+    }
+
+    /// Index of each station name.
+    pub fn index(&self) -> HashMap<&str, usize> {
+        self.name
+            .iter()
+            .enumerate()
+            .map(|(k, n)| (n.as_str(), k))
+            .collect()
+    }
+}
+
+/// Parse a station list in format `fmt`: 0 = fixed-column SEED channel
+/// lines, 1 = `[net] sta lat lon`, 2 = `[net] sta lat lon elev` (m). A
+/// network code is recognized by the original's column rule: two
+/// characters in columns 1-2, a blank in column 3 and the name from column
+/// 4 (so a name of one or two characters without a network code needs a
+/// leading blank). Duplicate names keep their first entry.
+pub fn parse_station_list(text: &str, fmt: i64, path: &str) -> Result<StationList> {
+    check_format("stlist_fmt", fmt, 2)?;
+    let mut st = StationList::default();
+    let mut seen = std::collections::HashSet::new();
+    for (n, line) in text.lines().enumerate() {
+        let ln = n + 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (name, lat, lon, elev) = if fmt == 0 {
+            let b = line.as_bytes();
+            let name = field(b, 3, 5).trim().to_string();
+            let lat = need(fixed_real(&field(b, 18, 10), 5), path, ln, "latitude")?;
+            let lon = need(fixed_real(&field(b, 28, 12), 5), path, ln, "longitude")?;
+            (name, lat, lon, 0.0)
+        } else {
+            let (name, rest) = split_station_line(line)
+                .ok_or_else(|| GrowClustError::parse(path, ln, "no station name"))?;
+            let t = tokens(rest);
+            let nval = if fmt == 2 { 3 } else { 2 };
+            if t.len() < nval {
+                return Err(GrowClustError::parse(
+                    path,
+                    ln,
+                    "expected station name and coordinates",
+                ));
+            }
+            let real = |k: usize, what| need(parse_real(t[k]), path, ln, what);
+            let elev = if fmt == 2 { real(2, "elevation")? } else { 0.0 };
+            (
+                name.to_string(),
+                real(0, "latitude")?,
+                real(1, "longitude")?,
+                elev,
+            )
+        };
+        if name.is_empty() {
+            return Err(GrowClustError::parse(path, ln, "empty station name"));
+        }
+        // Overflowing exponents (e.g. 1D999) parse as infinity.
+        if !(lat.is_finite() && lon.is_finite() && elev.is_finite()) {
+            return Err(GrowClustError::parse(
+                path,
+                ln,
+                "station coordinates must be finite",
+            ));
+        }
+        if seen.insert(name.clone()) {
+            st.name.push(name);
+            st.lat.push(lat);
+            st.lon.push(lon);
+            st.elev.push(elev);
+        }
+    }
+    Ok(st)
+}
+
+/// Format a station list in format `fmt` (see [`parse_station_list`]).
+/// Names must be non-empty without blanks; format 0 needs at most 5 ASCII
+/// characters. Names of one or two characters are written after a `--`
+/// network code so that they read back.
+pub fn format_station_list(st: &StationList, fmt: i64) -> Result<String> {
+    check_format("stlist_fmt", fmt, 2)?;
+    let mut s = String::new();
+    for k in 0..st.len() {
+        let name = &st.name[k];
+        // Format 0 is read by byte columns: names must be ASCII.
+        let fixed_ok = name.len() <= 5 && name.is_ascii();
+        if name.is_empty() || name.contains(char::is_whitespace) || (fmt == 0 && !fixed_ok) {
+            return Err(GrowClustError::input(
+                "station name",
+                k,
+                "names need 1-5 ASCII (format 0) or more characters without blanks",
+            ));
+        }
+        let name = if name.len() <= 2 {
+            format!("-- {name}")
+        } else {
+            name.clone()
+        };
+        let field = |x: f64, w: usize, d: usize| f_fit(x, w, d, "station coordinates", k);
+        let _ = match fmt {
+            0 => {
+                let (lat, lon) = (field(st.lat[k], 10, 5)?, field(st.lon[k], 12, 5)?);
+                // The original reads (3x, a5, 10x, f10.5, f12.5).
+                writeln!(s, "XX {:<5} -- {:<6}{lat}{lon}", st.name[k], "")
+            }
+            // Formats 1 and 2 are read by tokens.
+            1 => {
+                let (lat, lon) = (f_sep(st.lat[k], 11, 5), f_sep(st.lon[k], 12, 5));
+                writeln!(s, "{name:<6}{lat}{lon}")
+            }
+            _ => {
+                let lat = f_sep(st.lat[k], 11, 5);
+                let lon = f_sep(st.lon[k], 12, 5);
+                let elev = f_sep(st.elev[k], 10, 1);
+                writeln!(s, "{name:<6}{lat}{lon}{elev}")
+            }
+        };
+    }
+    Ok(s)
+}
+
+/// Differential times as read from a dt.cc file, with event IDs and station
+/// names. `dt` is the file's value; its sign convention is
+/// [`crate::Config::tdif_fmt`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct XcorData {
+    /// ID of the first event of each observation's pair.
+    pub id1: Vec<i64>,
+    /// ID of the second event.
+    pub id2: Vec<i64>,
+    /// Station name.
+    pub station: Vec<String>,
+    /// Differential time (s).
+    pub dt: Vec<f64>,
+    /// Cross-correlation coefficient.
+    pub rxcor: Vec<f64>,
+    /// Phase code (1 = P, 2 = S).
+    pub phase: Vec<i64>,
+}
+
+/// Differential times resolved to event and station indices (owned).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DiffTimeArrays {
+    /// First event index.
+    pub ev1: Vec<i64>,
+    /// Second event index.
+    pub ev2: Vec<i64>,
+    /// Station index.
+    pub station: Vec<i64>,
+    /// Phase code.
+    pub phase: Vec<i64>,
+    /// Differential time (s).
+    pub dt: Vec<f64>,
+    /// Weight (correlation coefficient).
+    pub rxcor: Vec<f64>,
+}
+
+impl DiffTimeArrays {
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            ev1: Vec::with_capacity(n),
+            ev2: Vec::with_capacity(n),
+            station: Vec::with_capacity(n),
+            phase: Vec::with_capacity(n),
+            dt: Vec::with_capacity(n),
+            rxcor: Vec::with_capacity(n),
+        }
+    }
+
+    /// Borrowed view for [`crate::relocate`].
+    pub fn view(&self) -> DiffTimes<'_> {
+        DiffTimes {
+            ev1: (&self.ev1[..]).into(),
+            ev2: (&self.ev2[..]).into(),
+            station: (&self.station[..]).into(),
+            phase: (&self.phase[..]).into(),
+            dt: (&self.dt[..]).into(),
+            rxcor: (&self.rxcor[..]).into(),
+        }
+    }
+}
+
+/// Event IDs and station names to indices.
+struct Resolver<'a> {
+    events: HashMap<i64, usize>,
+    stations: HashMap<&'a str, usize>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(events: &EventList, stations: &'a StationList) -> Result<Self> {
+        Ok(Self {
+            events: events.index()?,
+            stations: stations.index(),
+        })
+    }
+
+    /// Append one observation, resolved, to `out`.
+    fn push(&self, o: &XcorObs, out: &mut DiffTimeArrays) -> Result<()> {
+        let e1 = *self
+            .events
+            .get(&o.id1)
+            .ok_or(GrowClustError::UnknownEvent(o.id1))?;
+        let e2 = *self
+            .events
+            .get(&o.id2)
+            .ok_or(GrowClustError::UnknownEvent(o.id2))?;
+        let s = *self
+            .stations
+            .get(o.station)
+            .ok_or_else(|| GrowClustError::UnknownStation(o.station.to_string()))?;
+        out.ev1.push(e1 as i64);
+        out.ev2.push(e2 as i64);
+        out.station.push(s as i64);
+        out.phase.push(o.phase);
+        out.dt.push(o.dt);
+        out.rxcor.push(o.rxcor);
+        Ok(())
+    }
+}
+
+impl XcorData {
+    /// Resolve event IDs and station names to indices. With [`parse_xcor`]
+    /// this is the in-memory form of [`read_xcor`], kept for data built in
+    /// memory, for [`format_xcor`] round trips and as the reference that
+    /// tests and the fuzz target compare [`read_xcor`] with.
+    pub fn resolve(&self, events: &EventList, stations: &StationList) -> Result<DiffTimeArrays> {
+        let r = Resolver::new(events, stations)?;
+        let mut out = DiffTimeArrays::with_capacity(self.dt.len());
+        for k in 0..self.dt.len() {
+            let o = XcorObs {
+                id1: self.id1[k],
+                id2: self.id2[k],
+                station: &self.station[k],
+                dt: self.dt[k],
+                rxcor: self.rxcor[k],
+                phase: self.phase[k],
+            };
+            r.push(&o, &mut out)?;
+        }
+        Ok(out)
+    }
+}
+
+/// One observation line of a dt.cc file.
+struct XcorObs<'l> {
+    id1: i64,
+    id2: i64,
+    station: &'l str,
+    dt: f64,
+    rxcor: f64,
+    /// Phase code.
+    phase: i64,
+}
+
+/// The line-by-line reader of dt.cc files: `# id1 id2 [otc]` pair lines
+/// followed by `sta dt rxcor phase` lines.
+#[derive(Default)]
+struct XcorScanner {
+    pair: Option<(i64, i64)>,
+}
+
+impl XcorScanner {
+    /// Read line `ln` (1-based): `None` for a blank or pair line.
+    fn line<'l>(&mut self, line: &'l str, ln: usize, path: &str) -> Result<Option<XcorObs<'l>>> {
+        if line.trim().is_empty() {
+            return Ok(None);
+        }
+        if let Some(rest) = line.strip_prefix('#') {
+            let t = tokens(rest);
+            if t.len() < 2 {
+                return Err(GrowClustError::parse(
+                    path,
+                    ln,
+                    "pair line needs two event ids",
+                ));
+            }
+            self.pair = Some((
+                need(parse_int(t[0]), path, ln, "event id")?,
+                need(parse_int(t[1]), path, ln, "event id")?,
+            ));
+            return Ok(None);
+        }
+        let (id1, id2) = self.pair.ok_or_else(|| {
+            GrowClustError::parse(path, ln, "observation before the first pair line")
+        })?;
+        let t = tokens(line);
+        if t.len() < 4 {
+            return Err(GrowClustError::parse(
+                path,
+                ln,
+                "expected station, dt, rxcor and phase",
+            ));
+        }
+        let dt = need(parse_real(t[1]), path, ln, "differential time")?;
+        let rxcor = need(parse_real(t[2]), path, ln, "correlation")?;
+        let phase = if t[3].starts_with(['S', 's']) {
+            Phase::S
+        } else {
+            Phase::P
+        }
+        .code();
+        Ok(Some(XcorObs {
+            id1,
+            id2,
+            station: t[0],
+            dt,
+            rxcor,
+            phase,
+        }))
+    }
+}
+
+/// Parse a dt.cc file: `# id1 id2 [otc]` pair lines followed by
+/// `sta dt rxcor phase` lines. Phases other than `S`/`s` are P, as in the
+/// original. The driver reads dt.cc with [`read_xcor`] instead; see
+/// [`XcorData::resolve`] for the uses of this form.
+pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
+    let mut x = XcorData::default();
+    let mut scan = XcorScanner::default();
+    for (n, line) in text.lines().enumerate() {
+        if let Some(o) = scan.line(line, n + 1, path)? {
+            x.id1.push(o.id1);
+            x.id2.push(o.id2);
+            x.station.push(o.station.to_string());
+            x.dt.push(o.dt);
+            x.rxcor.push(o.rxcor);
+            x.phase.push(o.phase);
+        }
+    }
+    Ok(x)
+}
+
+/// [`parse_xcor`] then [`XcorData::resolve`] in one pass over `reader`,
+/// without holding the file or the station names in memory. Invalid UTF-8
+/// is replaced as by [`super::read_text`]. Errors are those of reading the
+/// whole text and then the two steps: a read error, else the first parse
+/// error, else the first resolution error. `path` names the file in all
+/// errors.
+pub fn read_xcor(
+    reader: impl std::io::BufRead,
+    path: &str,
+    events: &EventList,
+    stations: &StationList,
+) -> Result<DiffTimeArrays> {
+    scan_xcor(reader, std::path::Path::new(path), path, events, stations)?
+}
+
+/// [`read_xcor`] with the read and parse errors (outer) apart from the
+/// resolution errors (inner). Read errors name `file`, parse errors `name`.
+pub(super) fn scan_xcor(
+    mut reader: impl std::io::BufRead,
+    file: &std::path::Path,
+    name: &str,
+    events: &EventList,
+    stations: &StationList,
+) -> Result<Result<DiffTimeArrays>> {
+    // Read errors take precedence over parse errors, which take precedence
+    // over resolution errors: after a parse error the rest is only read.
+    let resolver = Resolver::new(events, stations);
+    let mut unresolved: Option<GrowClustError> = None;
+    let mut unparsed: Option<GrowClustError> = None;
+    let mut out = DiffTimeArrays::default();
+    let mut scan = XcorScanner::default();
+    let mut buf = Vec::new();
+    let mut ln = 0;
+    loop {
+        buf.clear();
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| GrowClustError::io(file, e))?;
+        if n == 0 {
+            break;
+        }
+        ln += 1;
+        if unparsed.is_some() {
+            continue;
+        }
+        // As `str::lines`: drop "\n" or "\r\n".
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+        }
+        let line = String::from_utf8_lossy(&buf);
+        match scan.line(&line, ln, name) {
+            Err(e) => unparsed = Some(e),
+            Ok(Some(o)) => {
+                if let (Ok(r), None) = (&resolver, &unresolved)
+                    && let Err(e) = r.push(&o, &mut out)
+                {
+                    unresolved = Some(e);
+                }
+            }
+            Ok(None) => {}
+        }
+    }
+    if let Some(e) = unparsed {
+        return Err(e);
+    }
+    Ok(match (resolver, unresolved) {
+        (Err(e), _) | (Ok(_), Some(e)) => Err(e),
+        (Ok(_), None) => Ok(out),
+    })
+}
+
+/// Format differential times as dt.cc. Consecutive observations of the
+/// same pair share a pair line.
+pub fn format_xcor(x: &XcorData) -> String {
+    let mut s = String::new();
+    let mut last = None;
+    for k in 0..x.dt.len() {
+        let key = (x.id1[k], x.id2[k]);
+        if last != Some(key) {
+            let _ = writeln!(s, "# {:>9} {:>9} 0.0", key.0, key.1);
+            last = Some(key);
+        }
+        let ph = if x.phase[k] == Phase::S.code() {
+            'S'
+        } else {
+            'P'
+        };
+        let _ = writeln!(s, "{:>7} {:?} {:?} {ph}", x.station[k], x.dt[k], x.rxcor[k]);
+    }
+    s
+}
+
+/// A velocity model file (owned columns).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VelocityModelData {
+    /// Depth (or radius) (km).
+    pub depth: Vec<f64>,
+    /// Vp (km/s).
+    pub vp: Vec<f64>,
+    /// Vs (km/s), 0 to derive from Vp.
+    pub vs: Vec<f64>,
+}
+
+impl VelocityModelData {
+    /// Borrowed view.
+    pub fn view(&self) -> VelocityModel<'_> {
+        VelocityModel::from_slices(&self.depth, &self.vp, &self.vs)
+    }
+}
+
+/// Parse a velocity model: one `depth vp vs` line per point.
+pub fn parse_velocity_model(text: &str, path: &str) -> Result<VelocityModelData> {
+    let mut m = VelocityModelData::default();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let t = tokens(line);
+        if t.len() < 3 {
+            return Err(GrowClustError::parse(
+                path,
+                n + 1,
+                "expected depth, vp and vs",
+            ));
+        }
+        let v: Vec<f64> = t[..3]
+            .iter()
+            .map(|s| need(parse_real(s), path, n + 1, "velocity model value"))
+            .collect::<Result<_>>()?;
+        m.depth.push(v[0]);
+        m.vp.push(v[1]);
+        m.vs.push(v[2]);
+    }
+    Ok(m)
+}
+
+/// Format a velocity model.
+pub fn format_velocity_model(m: &VelocityModelData) -> String {
+    let mut s = String::new();
+    for k in 0..m.depth.len() {
+        let _ = writeln!(s, "{:?} {:?} {:?}", m.depth[k], m.vp[k], m.vs[k]);
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::epoch_seconds;
+
+    fn fixture(name: &str) -> String {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/small/IN/");
+        std::fs::read_to_string(format!("{dir}{name}")).unwrap()
+    }
+
+    fn events() -> EventList {
+        let mut e = EventList::default();
+        e.push(
+            956586,
+            epoch_seconds(2012, 10, 13, 5, 53, 3.92),
+            39.66333,
+            -119.688,
+            7.5,
+            0.01,
+        );
+        e.push(
+            17,
+            epoch_seconds(2013, 1, 2, 23, 0, 59.125),
+            -12.5,
+            170.25,
+            0.0,
+            -0.5,
+        );
+        e
+    }
+
+    fn close(a: &EventList, b: &EventList) {
+        assert_eq!(a.id, b.id);
+        for k in 0..a.len() {
+            assert!((a.time[k] - b.time[k]).abs() < 1e-3);
+            assert!((a.lat[k] - b.lat[k]).abs() < 1e-5);
+            assert!((a.lon[k] - b.lon[k]).abs() < 1e-5);
+            assert!((a.depth[k] - b.depth[k]).abs() < 1e-3);
+            assert!((a.mag[k] - b.mag[k]).abs() < 1e-2);
+        }
+    }
+
+    #[test]
+    fn event_formats_round_trip() {
+        let e = events();
+        for fmt in 0..=3 {
+            let text = format_event_list(&e, fmt).unwrap();
+            let back = parse_event_list(&text, fmt, "x").unwrap();
+            close(&e, &back);
+        }
+        assert!(format_event_list(&e, 4).is_err());
+        assert!(parse_event_list("", 9, "x").is_err());
+        assert_eq!(e.view().len(), 2);
+        assert!(!e.is_empty());
+        // IDs must fit the file's field
+        let mut wide = events();
+        wide.id[1] = 1_000_000_000;
+        assert!(format_event_list(&wide, 0).is_err());
+        assert!(format_event_list(&wide, 1).is_ok());
+        wide.id[1] = 10_000_000_000;
+        for fmt in 1..=3 {
+            assert!(format_event_list(&wide, fmt).is_err());
+        }
+    }
+
+    #[test]
+    fn example_event_list() {
+        let e = parse_event_list(&fixture("evlist.txt"), 1, "evlist").unwrap();
+        assert_eq!(e.len(), 251);
+        assert_eq!(e.id[0], 956586);
+        assert_eq!(e.lat[0], 39.66333);
+        assert_eq!(e.index().unwrap()[&e.id[1]], 1);
+    }
+
+    #[test]
+    fn event_list_errors() {
+        assert!(parse_event_list("2012 10 13 5 53 3.9 39.6\n", 1, "x").is_err());
+        assert!(parse_event_list("2012 10 13 5 53 3.9 39.6 -119 7 0 0 0 0 abc\n", 1, "x").is_err());
+        assert!(parse_event_list(&format!("{:10}xxxxxxxxx\n", ""), 0, "x").is_err());
+        // years outside 0-9999 (the original's i4) and huge fields
+        for bad in [
+            "99999999999999999 10 13 5 53 3.9 39.6 -119 7 0 0 0 0 1\n",
+            "-5 10 13 5 53 3.9 39.6 -119 7 0 0 0 0 1\n",
+            "2012 10 9999999999 5 53 3.9 39.6 -119 7 0 0 0 0 1\n",
+        ] {
+            assert!(parse_event_list(bad, 1, "x").is_err(), "{bad}");
+        }
+        let fixed = format_event_list(&events(), 0)
+            .unwrap()
+            .replace("2012", "-012");
+        assert!(parse_event_list(&fixed, 0, "x").is_err());
+        // A blank fixed-column line reads as year 0, month 0, day 0, which
+        // normalizes to year -1 and could not be written back (found by
+        // fuzz/growclust inputs).
+        assert!(parse_event_list("\u{FFFD}\n", 0, "x").is_err());
+        // Values too wide for their fields are errors, not asterisks that
+        // do not read back (found by fuzz/growclust inputs).
+        let mut e = events();
+        e.mag[0] = 1e7;
+        let err = format_event_list(&e, 0).unwrap_err().to_string();
+        assert!(err.contains("does not fit"), "{err}");
+        e.depth[1] = -1e9;
+        e.id[0] = 1_234_567_890;
+        for fmt in 1..=3 {
+            // Token formats keep every value and ID separated.
+            let text = format_event_list(&e, fmt).unwrap();
+            let back = parse_event_list(&text, fmt, "x").unwrap();
+            assert_eq!(
+                (back.mag[0], back.depth[1], back.id[0]),
+                (1e7, -1e9, 1_234_567_890)
+            );
+            assert_eq!(format_event_list(&back, fmt).unwrap(), text);
+        }
+        // Non-finite values are rejected (found by fuzz/growclust inputs).
+        for bad in ["1D999", "inf", "nan"] {
+            let line = format!("2012 10 13 5 53 3.9 {bad} -119 7 0 0 0 0 1\n");
+            assert!(parse_event_list(&line, 1, "x").is_err(), "{bad}");
+        }
+        let fixed = format_event_list(&events(), 0).unwrap();
+        let line = fixed.lines().next().unwrap();
+        let broken = format!("{}{:>9}{}\n", &line[..55], "1D999", &line[64..]);
+        let err = parse_event_list(&broken, 0, "x").unwrap_err().to_string();
+        assert!(err.contains("latitude"), "{err}");
+        let mut e = events();
+        e.id[1] = e.id[0];
+        assert!(e.index().is_err());
+    }
+
+    #[test]
+    fn station_formats() {
+        let st = StationList {
+            name: vec!["PAH".into(), "SRV2".into()],
+            lat: vec![39.7106, 39.6533],
+            lon: vec![-119.3854, -120.3432],
+            elev: vec![1200.0, 0.0],
+        };
+        for fmt in 0..=2 {
+            let back =
+                parse_station_list(&format_station_list(&st, fmt).unwrap(), fmt, "x").unwrap();
+            assert_eq!(back.name, st.name);
+            assert_eq!(back.lat, st.lat);
+            assert_eq!(back.lon, st.lon);
+            if fmt == 2 {
+                assert_eq!(back.elev, st.elev);
+            }
+        }
+        // network prefix, duplicates, blank lines
+        let s = parse_station_list("NN PAH 39.7 -119.4\n\nPAH 1 2\nSRV2 39.6 -120.3\n", 1, "x")
+            .unwrap();
+        assert_eq!(s.name, vec!["PAH", "SRV2"]);
+        assert_eq!(s.lat[0], 39.7);
+        assert_eq!(s.index()["SRV2"], 1);
+        assert_eq!(s.view().len(), 2);
+        assert!(!s.is_empty());
+        // the original's column rule: numeric names after a network code,
+        // short names after a leading blank
+        let s = parse_station_list("NN 001 39.7 -119.4 1000\n AB 39.6 -120.3 5\n", 2, "x").unwrap();
+        assert_eq!(s.name, vec!["001", "AB"]);
+        assert_eq!((s.lat[0], s.elev[0], s.elev[1]), (39.7, 1000.0, 5.0));
+        // without the leading blank a two-character name is a network code
+        assert!(parse_station_list("AB 39.6 -120.3\n", 1, "x").is_err());
+        assert!(parse_station_list("NN  PAH 39.7 -119.4\n", 1, "x").is_err());
+        assert!(parse_station_list("NN \n", 1, "x").is_err());
+        assert!(parse_station_list("PAH 39.7\n", 1, "x").is_err());
+        assert!(parse_station_list("PAH 39.7 abc\n", 1, "x").is_err());
+        assert!(parse_station_list("XX       -- abc     39.71060  -119.38540\n", 0, "x").is_err());
+        assert!(parse_station_list("XX       --         39.71060  -119.38540\n", 0, "x").is_err());
+        assert!(parse_station_list("", 3, "x").is_err());
+        let names = |n: &[&str]| StationList {
+            name: n.iter().map(|s| s.to_string()).collect(),
+            lat: vec![1.0; n.len()],
+            lon: vec![2.0; n.len()],
+            elev: vec![3.0; n.len()],
+        };
+        // Format 0 columns are bytes (found by fuzz/growclust inputs).
+        assert!(format_station_list(&names(&["\u{FFFD}I"]), 0).is_err());
+        assert!(format_station_list(&names(&["\u{FFFD}I"]), 1).is_ok());
+        let long = names(&["TOOLONG"]);
+        assert!(format_station_list(&long, 0).is_err());
+        assert!(format_station_list(&long, 1).is_ok());
+        assert!(format_station_list(&long, 3).is_err());
+        assert!(format_station_list(&names(&[""]), 1).is_err());
+        assert!(format_station_list(&names(&["A B"]), 2).is_err());
+        // Values too wide for their fixed field (found by fuzzing: format 0
+        // reads columns 18-27 as 3333333333, i.e. 33333.33333 degrees).
+        let parsed =
+            parse_station_list("\t.3333333333333333333333333333333333333333\n", 0, "x").unwrap();
+        assert_eq!(parsed.lat, vec![33333.33333]);
+        assert!(format_station_list(&parsed, 0).is_err());
+        // Non-finite coordinates, from overflow or inf/nan tokens (found by
+        // fuzz/growclust inputs).
+        for (fmt, bad) in [
+            (0, format!("{:18}{:10}{:12}\n", "XX ABCDE", "1D999", "1.0")),
+            (1, "PAH nan -119.4\n".to_string()),
+            (2, "PAH 39.7 -119.4 inf\n".to_string()),
+        ] {
+            let err = parse_station_list(&bad, fmt, "x").unwrap_err().to_string();
+            assert!(err.contains("finite"), "{bad:?}: {err}");
+        }
+        // Columns of (3x, a5, 10x, f10.5, f12.5): a longitude that fills its
+        // field reads back (found by fuzz/growclust inputs).
+        let mut full = names(&["555;5"]);
+        full.lon[0] = 555555.55555;
+        let text = format_station_list(&full, 0).unwrap();
+        assert_eq!(text, "XX 555;5 --          1.00000555555.55555\n");
+        assert_eq!(parse_station_list(&text, 0, "x").unwrap().lon, full.lon);
+        // Token formats write wide values in full after a blank, including
+        // values that exactly fill their field (355526.00000 in f12.5).
+        let mut wide = names(&["\u{0}"]);
+        wide.lon[0] = 355526.0;
+        wide.elev[0] = 1e12;
+        for fmt in 1..=2 {
+            let text = format_station_list(&wide, fmt).unwrap();
+            let back = parse_station_list(&text, fmt, "x").unwrap();
+            assert_eq!(format_station_list(&back, fmt).unwrap(), text);
+            assert_eq!(back.lon, wide.lon);
+        }
+        let short = names(&["A", "BC", "001"]);
+        for fmt in 0..=2 {
+            let text = format_station_list(&short, fmt).unwrap();
+            assert_eq!(
+                parse_station_list(&text, fmt, "x").unwrap().name,
+                short.name
+            );
+        }
+    }
+
+    #[test]
+    fn xcor_round_trip_and_resolution() {
+        let text = "#   956586   17  0.000\n    PAH -0.05600 0.9300 P\n   SRV2 0.1 0.5 s\n\n# 17 956586\nPAH 0.2 0.8 S\n";
+        let x = parse_xcor(text, "x").unwrap();
+        // the file's values as they are (the sign convention is a config)
+        assert_eq!(x.dt, vec![-0.056, 0.1, 0.2]);
+        assert_eq!(x.phase, vec![1, 2, 2]);
+        assert_eq!(x.id1, vec![956586, 956586, 17]);
+        let back = parse_xcor(&format_xcor(&x), "x").unwrap();
+        assert_eq!(back, x);
+        let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
+        let d = x.resolve(&events(), &st).unwrap();
+        assert_eq!(d.ev1, vec![0, 0, 1]);
+        assert_eq!(d.station, vec![0, 1, 0]);
+        assert_eq!(d.view().len(), 3);
+        let missing = parse_station_list("PAH 39.7 -119.4\n", 1, "x").unwrap();
+        assert!(matches!(
+            x.resolve(&events(), &missing),
+            Err(GrowClustError::UnknownStation(_))
+        ));
+        let mut y = x.clone();
+        y.id2[0] = 5;
+        assert!(matches!(
+            y.resolve(&events(), &st),
+            Err(GrowClustError::UnknownEvent(5))
+        ));
+        for bad in [
+            "PAH 0.1 0.5 P\n",
+            "# 1\n",
+            "# 1 x\n",
+            "# 1 2\nPAH 0.1 0.5\n",
+            "# 1 2\nPAH x 0.5 P\n",
+        ] {
+            assert!(parse_xcor(bad, "x").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn streamed_xcor_matches_parse_and_resolve() {
+        let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
+        let both = |text: &[u8], ev: &EventList| {
+            let lossy = String::from_utf8_lossy(text);
+            let two = parse_xcor(&lossy, "x").and_then(|x| x.resolve(ev, &st));
+            let one = read_xcor(text, "x", ev, &st);
+            assert_eq!(format!("{one:?}"), format!("{two:?}"), "{lossy:?}");
+        };
+        let mut dup = events();
+        dup.id[1] = dup.id[0];
+        let good: &[u8] = b"#   956586   17  0.000\r\n    PAH -0.05600 0.9300 P\r\n   SRV2 0.1 0.5 s\n\n# 17 956586\nPAH 0.2 0.8 S";
+        for text in [
+            good,
+            b"",
+            b"# 17 956586\nPAH 0.2 0.8 S\r",
+            // invalid UTF-8 in a station name: an unknown station
+            b"# 17 956586\nPA\xffH 0.2 0.8 S\n",
+            // an unknown event, then a parse error: the parse error wins
+            b"# 17 5\nPAH 0.2 0.8 S\n# 1\n",
+            b"# 17 5\nPAH 0.2 0.8 S\nXYZ 0.2 0.8 S\n",
+            b"# 17 956586\nXYZ 0.2 0.8 S\n# 17 5\nPAH 0.2 0.8 S\n",
+        ] {
+            both(text, &events());
+            // duplicate event ids come after parse errors, before unknown ones
+            both(text, &dup);
+        }
+    }
+
+    /// A read error after a bad line is reported, as when the file is read
+    /// whole before it is parsed.
+    #[test]
+    fn streamed_xcor_read_error_beats_parse_error() {
+        struct Fail;
+        impl std::io::Read for Fail {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk"))
+            }
+        }
+        let st = parse_station_list("PAH 39.7 -119.4\n", 1, "x").unwrap();
+        let reader = std::io::BufReader::new(std::io::Read::chain(&b"# 1\n"[..], Fail));
+        match read_xcor(reader, "dt.cc", &events(), &st) {
+            Err(GrowClustError::Io { path, .. }) => assert_eq!(path, std::path::Path::new("dt.cc")),
+            r => panic!("{r:?}"),
+        }
+        // without the read error, the parse error
+        let err = read_xcor(&b"# 1\n"[..], "dt.cc", &events(), &st).unwrap_err();
+        assert!(
+            matches!(err, GrowClustError::Parse { line: 1, .. }),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn velocity_model_round_trip() {
+        let m = parse_velocity_model(&fixture("vzmodel.txt"), "vz").unwrap();
+        assert_eq!(m.depth.len(), 18);
+        assert_eq!(m.vp[2], 4.5);
+        assert_eq!(
+            parse_velocity_model(&format_velocity_model(&m), "vz").unwrap(),
+            m
+        );
+        assert_eq!(m.view().vs.len(), 18);
+        assert!(parse_velocity_model("0 3\n", "vz").is_err());
+        assert!(parse_velocity_model("0 3 x\n", "vz").is_err());
+    }
+}

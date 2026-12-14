@@ -102,3 +102,24 @@ CLAUDE.md
 
 # profile stuff
 prof/
+
+# aseis
+.scratch/
+src/aseis/bin/
+/target/
+/build/
+/fuzz/*/target/
+/fuzz/*/corpus/
+/fuzz/*/artifacts/
+/fuzz/*/coverage/
+src/aseis/*.so
+
+# virtual environments
+.venv/
+
+# Great Docs build output
+/docs/_quarto/
+/docs/_site/
+/docs/.cache/
+/.great-docs-build/
+/.great-docs/

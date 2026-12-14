@@ -1,0 +1,62 @@
+[package]
+name = "aseis-hypoinverse-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-hypoinverse = { path = "../../crates/aseis-hypoinverse" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "station_files"
+path = "fuzz_targets/station_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crust_models"
+path = "fuzz_targets/crust_models.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dataset"
+path = "fuzz_targets/dataset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "locate"
+path = "fuzz_targets/locate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rays"
+path = "fuzz_targets/rays.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,32 @@
+[package]
+name = "aseis-py"
+description = "Python bindings (pyo3) for aseis-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "_aseis"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aseis-core = { path = "../aseis-core" }
+aseis-growclust = { path = "../aseis-growclust" }
+aseis-hash = { path = "../aseis-hash" }
+aseis-hypodd = { path = "../aseis-hypodd" }
+aseis-hypoinverse = { path = "../aseis-hypoinverse" }
+aseis-nonlinloc = { path = "../aseis-nonlinloc" }
+arrow-array = { version = "60.1", features = ["ffi"] }
+arrow-buffer = "60.1"
+arrow-data = { version = "60.1", features = ["ffi"] }
+arrow-schema = { version = "60.1", features = ["ffi"] }
+ndarray.workspace = true
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["abi3-py314"] }
+rayon.workspace = true
+
+[features]
+default = ["extension-module"]
+extension-module = ["pyo3/extension-module"]

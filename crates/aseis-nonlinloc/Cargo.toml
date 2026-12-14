@@ -1,0 +1,28 @@
+[package]
+name = "aseis-nonlinloc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+aseis-core = { path = "../aseis-core" }
+memmap2 = "0.9"
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+# gzip golden fixtures (src/testutil.rs)
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+proptest.workspace = true
+
+# the benchmark's thread CPU timer
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[[bench]]
+name = "nonlinloc"
+harness = false

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TypedDict
 
 import numpy as np
 import pandas as pd
@@ -132,6 +133,29 @@ def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustM
     )
 
 
+class Arrays(TypedDict):
+    """The station and pick keywords of ``locate_arrays``."""
+
+    station_latitude: np.ndarray
+    station_longitude: np.ndarray
+    station_elevation: np.ndarray
+    event_offsets: np.ndarray
+    pick_station: np.ndarray
+    pick_phase: np.ndarray
+    pick_time: np.ndarray
+    pick_weight_code: np.ndarray
+
+
+class Trials(TypedDict):
+    """The trial keywords of ``locate_arrays``."""
+
+    trial_latitude: np.ndarray
+    trial_longitude: np.ndarray
+    trial_model_depth: np.ndarray
+    trial_origin_time: np.ndarray
+    trial_fix: np.ndarray
+
+
 @dataclass
 class Inputs:
     """
@@ -160,7 +184,7 @@ class Inputs:
     offsets: np.ndarray
     stations: pd.DataFrame
 
-    def arrays(self) -> dict[str, np.ndarray]:
+    def arrays(self) -> Arrays:
         """Station and pick arrays for ``locate_arrays``."""
         st, pk = self.stations, self.picks
         return {
@@ -174,7 +198,7 @@ class Inputs:
             "pick_weight_code": pk["code"].to_numpy(dtype=np.int64),
         }
 
-    def trials(self) -> dict[str, np.ndarray]:
+    def trials(self) -> Trials:
         """Trial arrays for ``locate_arrays`` (no fix codes)."""
         ev = self.events
         return {

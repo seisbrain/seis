@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -86,8 +87,10 @@ def write_input(
     upward vertical (HASH's convention; 0 when the tables provide them).
     """
     obs = inputs.observations
+    # itertuples gives namedtuples (the stubs say plain tuples)
+    events = cast(Iterable[Any], inputs.events.itertuples(index=False))
     with open(path, "w") as fh:
-        for k, ev in enumerate(inputs.events.itertuples(index=False)):
+        for k, ev in enumerate(events):
             lo, hi = inputs.offsets[k], inputs.offsets[k + 1]
             sez = depth_uncertainty if math.isnan(ev.depth_error) else ev.depth_error
             fh.write(

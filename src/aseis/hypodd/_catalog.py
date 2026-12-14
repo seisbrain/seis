@@ -568,7 +568,7 @@ def results(frame: pd.DataFrame) -> dict[str, pd.DataFrame]:
             "azimuth_max_horizontal_uncertainty"
         ].to_numpy(dtype=np.float64),
         preferred_description=np.where(
-            np.isfinite(h), "uncertainty ellipse", None
+            np.isfinite(h), "uncertainty ellipse", np.array(None)
         ).astype(object),
         confidence_level=at_95(h),
         depth_uncertainty=z,

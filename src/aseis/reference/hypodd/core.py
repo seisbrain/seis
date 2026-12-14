@@ -16,7 +16,8 @@ from __future__ import annotations
 import datetime as dt_
 import os
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -324,7 +325,8 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
             f"cross-correlation, {r.n_ct_p} P and {r.n_ct_s} S catalog "
             "differential times (reference run)",
         )
-        for r in reloc.itertuples(index=False)
+        # itertuples gives namedtuples (the stubs say plain tuples)
+        for r in cast(Iterable[Any], reloc.itertuples(index=False))
     ]
     return T.new_rows(
         "origins",
@@ -342,7 +344,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
             np.isfinite(h), np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
         preferred_description=np.where(
-            np.isfinite(h), "uncertainty ellipse", None
+            np.isfinite(h), "uncertainty ellipse", np.array(None)
         ).astype(object),
         confidence_level=at_95,
         depth_uncertainty=ez,

@@ -276,7 +276,9 @@ class Grid:
             y,
             z,
             mode="2D" if self.is_2d else "3D",
-            angles=self.angles.data if with_angles else None,
+            angles=self.angles.data
+            if with_angles and self.angles is not None
+            else None,
         )
         return out if with_angles else out["time"]
 

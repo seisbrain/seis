@@ -1,0 +1,320 @@
+# Tests on every pull request and every push to main; release.yaml calls it
+# before publishing, so a release ships the wheels tested here.
+#
+# - lint: ruff, ty, rustfmt, clippy.
+# - coverage: Python and Rust line coverage with floors.
+# - wheels: an sdist and one abi3 wheel (cp314-abi3) per platform, each
+#   installed (not the source tree) and tested on Python 3.14 and 3.15.
+#   Free-threaded Pythons (3.14t, 3.15t) are not built: abi3 does not cover
+#   them.
+# - rust: cargo tests with exact golden digests.
+#
+# The original programs (HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD) are
+# not built here, so differential tests against them skip; they run locally
+# (AGENTS.md). Coverage is therefore measured without them, and the reference
+# wrappers in src/aseis/reference are left out of the Python figure.
+
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A literal prefix: inside release.yaml's run, github.workflow is "release",
+# and sharing release.yaml's group would cancel the caller.
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Explicit bash runs with -o pipefail, so `cmd | tee` fails when cmd fails.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  MATURIN_VERSION: v1.16.0
+  RUFF_VERSION: "0.15.5"
+  TY_VERSION: "1.4.0"
+  # The wheel and sdist builds use no cache at all. The other jobs cache
+  # dependencies, except on tags.
+  USE_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # Coverage floors (lines), measured without the reference programs:
+  # Python 100% (src/aseis/reference excluded), Rust 98.97% (aseis-py
+  # excluded), rounded down. AGENTS.md's per-program minimum is 90%.
+  PYTHON_COVERAGE_MIN: "100"
+  RUST_COVERAGE_MIN: "98"
+
+jobs:
+  lint:
+    name: lint (ruff, ty, rustfmt, clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.USE_CACHE == 'true'
+      - name: ruff
+        run: |
+          uvx "ruff@${RUFF_VERSION}" check src tests
+          uvx "ruff@${RUFF_VERSION}" format --check src tests
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # ty resolves imports against an environment with aseis's dependencies.
+      - name: ty
+        run: |
+          uv venv --python 3.14 .venv
+          uv pip install --python .venv -e .
+          uvx "ty@${TY_VERSION}" check --python .venv
+
+  coverage-python:
+    name: coverage (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.USE_CACHE == 'true'
+      - name: install
+        run: |
+          uv venv --python 3.14 .venv
+          uv pip install --python .venv -e ".[test]"
+      - name: test
+        run: .venv/bin/python -m pytest tests -q -ra -p no:cacheprovider --cov=src/aseis --cov-report=
+      - name: report
+        run: |
+          .venv/bin/python -m coverage report --omit='src/aseis/reference/*' --show-missing --skip-covered \
+            --fail-under="${PYTHON_COVERAGE_MIN}" | tee coverage.txt
+      - name: summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Python coverage'
+            echo '```'
+            tail -n 40 coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  coverage-rust:
+    name: coverage (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.USE_CACHE == 'true'
+      # aseis-py is the pyo3 binding layer, exercised from Python, not by
+      # cargo tests.
+      - name: coverage
+        run: |
+          cargo llvm-cov --workspace --exclude aseis-py --locked --release --summary-only \
+            --fail-under-lines "${RUST_COVERAGE_MIN}" | tee coverage.txt
+      - name: summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Rust coverage'
+            echo '```'
+            cat coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sdist:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
+            exit 1
+          fi
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          command: sdist
+          args: --out dist
+      - name: No vendored or local files in the sdist
+        run: |
+          tar tzf dist/*.tar.gz > contents.txt
+          if grep -E '^[^/]+/(vendor|build|\.scratch|\.github|tests|fuzz)/' contents.txt; then
+            echo "::error::the sdist contains files that must stay out"
+            exit 1
+          fi
+          wc -l < contents.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  build:
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04, target: x86_64, manylinux: auto }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64, manylinux: auto }
+          - { platform: musllinux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2 }
+          - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, manylinux: "off" }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, manylinux: "off" }
+          - { platform: windows-x86_64, runner: windows-2025, target: x64, manylinux: "off" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  test:
+    name: test ${{ matrix.platform }} py${{ matrix.python }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.15"]
+        platform: [linux-x86_64, linux-aarch64, macos-arm64, macos-x86_64, windows-x86_64]
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04, golden_exact: "1" }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, golden_exact: "" }
+          - { platform: macos-arm64, runner: macos-15, golden_exact: "" }
+          - { platform: macos-x86_64, runner: macos-15-intel, golden_exact: "" }
+          - { platform: windows-x86_64, runner: windows-2025, golden_exact: "" }
+    env:
+      # No reference programs in CI: their tests skip.
+      ASEIS_GOLDEN_EXACT: ${{ matrix.golden_exact }}
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: dist
+      # The pip cache holds test dependencies only; no published file is
+      # built in this job.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 # zizmor: ignore[cache-poisoning]
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+          cache: ${{ env.USE_CACHE == 'true' && 'pip' || '' }}
+          cache-dependency-path: pyproject.toml
+      - name: Install the wheel
+        run: |
+          python -m pip install --upgrade pip
+          wheel=$(ls dist/*.whl)
+          python -m pip install "${wheel}[test]"
+          # Tests must import the installed wheel, never the source tree.
+          rm -rf src
+          python -c "import aseis, sys; print(aseis.__file__); assert 'site-packages' in aseis.__file__"
+      - name: Test
+        run: python -m pytest tests -ra -p no:cacheprovider
+
+  test-musllinux:
+    name: smoke musllinux-x86_64 py${{ matrix.python }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.15"]
+    # Only a smoke test: tables, obspy and blosc2 publish no musllinux wheels,
+    # so the full suite would build them (and HDF5) from source.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-musllinux-x86_64
+          path: dist
+      - name: Load the extension in Alpine and run parallel work
+        env:
+          IMAGE: python:${{ matrix.python }}-alpine
+        run: |
+          cat > smoke.py <<'EOF'
+          import glob, importlib.util, os, sysconfig
+          import numpy as np
+          platlib = sysconfig.get_paths()["platlib"]
+          path = glob.glob(os.path.join(platlib, "aseis", "_aseis*.so"))[0]
+          spec = importlib.util.spec_from_file_location("aseis._aseis", path)
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+          z = np.zeros(1000)
+          normal, slip = m.common.sdr_to_vectors(z, np.full(1000, 45.0), z)
+          assert normal.shape == (1000, 3) and np.isfinite(normal).all()
+          print(path, sorted(n for n in dir(m) if not n.startswith("_")))
+          EOF
+          docker run --rm -v "$PWD:/work" -w /work "$IMAGE" sh -euc '
+            python -m pip install --root-user-action=ignore --only-binary=:all: numpy
+            python -m pip install --root-user-action=ignore --no-deps dist/*.whl
+            python smoke.py'
+
+  rust:
+    name: rust tests linux-x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ASEIS_GOLDEN_EXACT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      # Tests only; no published file is built in this job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.USE_CACHE == 'true'
+      - run: cargo test --workspace --release --locked

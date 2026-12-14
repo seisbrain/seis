@@ -59,8 +59,9 @@ class VelocityModel:
         name: str = "aseis",
     ) -> VelocityModel:
         """Create a model from P velocities and a Vp/Vs ratio (scalar or per layer)."""
-        vp = np.asarray(vp, dtype=float)
-        return cls(depth, vp, vp / np.asarray(vp_vs, dtype=float), name=name)
+        vp_array = np.asarray(vp, dtype=float)
+        vs_array = vp_array / np.asarray(vp_vs, dtype=float)
+        return cls(np.asarray(depth, dtype=float), vp_array, vs_array, name=name)
 
     @classmethod
     def from_dataframe(cls, df: pd.DataFrame, name: str = "aseis") -> VelocityModel:

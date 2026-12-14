@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import re
 import warnings
 
 import numpy as np
@@ -1108,12 +1110,12 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
         quiet = hypodd.relocate_df(*args, iterations=PLAIN, **SMALL)
     assert quiet["relocated"].all()
     minus_nine = [PLAIN[0], [4, -9, -9, -9, -9, -9, 0.5, -9, -9, 0]]
-    match = r"set\(s\) 1 give a type weight"
+    match = r"set\(s\) 2 give a type weight"
     with pytest.warns(hypodd.HypoddWarning, match=match) as w:
         hypodd.relocate_df(*args, iterations=minus_nine, **SMALL)
     assert "weigh 999" in str(w[0].message) and "Give 0" in str(w[0].message)
     cc = hypodd.catalog_differential_times(*args, min_links=2, max_distance=200.0)
-    with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 0 give a type weight"):
+    with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_df(
             *args,
             cross_dt=cc.assign(cc=0.9, kind="cc"),
@@ -1121,6 +1123,73 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
             iterations=PLAIN,
             max_distance=200.0,
         )
+
+
+def test_warnings_and_errors_number_iteration_sets_alike(dataset):
+    """The -9 warning (Python) and the errors of the Rust crate and binding
+    about the second iteration set all call it set 2: sets are numbered from
+    1 wherever a user reads them."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    niter, wtctp, damp = 0, 5, 9
+
+    def second(column, value):
+        row = [1, -9, -9, -9, -9, 1.0, 0.5, -9, -9, 0]
+        row[column] = value
+        return [PLAIN[0], row]
+
+    with pytest.warns(hypodd.HypoddWarning) as w:
+        hypodd.relocate_df(*args, iterations=second(wtctp, -9), **SMALL)
+    numbers = [re.search(r"iteration set\(s\) (\d+) give", str(w[0].message))[1]]
+    for column, value in ((damp, -1.0), (wtctp, np.nan), (niter, -1)):
+        with pytest.raises(ValueError, match=r"iteration set \d+:") as e:
+            hypodd.relocate_df(
+                *args, iterations=second(column, value), solver="lsqr", **SMALL
+            )
+        numbers.append(re.search(r"iteration set (\d+):", str(e.value))[1])
+    assert numbers == ["2"] * 4
+
+
+def _doc_sections(function) -> dict[str, str]:
+    """The numpydoc sections of ``function``'s docstring by title (the
+    summary under ""), as written in the source."""
+    lines = inspect.cleandoc(function.__doc__).splitlines()
+    sections, title, start = {}, "", 0
+    for k in range(1, len(lines)):
+        if set(lines[k]) == {"-"} and len(lines[k]) == len(lines[k - 1]):
+            sections[title] = "\n".join(lines[start : k - 1]).strip()
+            title, start = lines[k - 1], k + 1
+    sections[title] = "\n".join(lines[start:]).strip()
+    return sections
+
+
+def _doc_parameters(function) -> dict[str, str]:
+    """The entries of the Parameters section by name line."""
+    entries, name = {}, None
+    for line in _doc_sections(function)["Parameters"].splitlines():
+        if line and not line.startswith(" "):
+            name = line
+            entries[name] = []
+        else:
+            entries[name].append(line)
+    return {k: "\n".join(v).strip() for k, v in entries.items()}
+
+
+def test_relocate_docstrings_share_their_sections():
+    """relocate and relocate_df are documented in full in the source (for
+    the static reference pages), so their shared sections are written twice:
+    they must stay identical, and name every parameter of the signature."""
+    df, obj = _doc_parameters(hypodd.relocate_df), _doc_parameters(hypodd.relocate)
+    assert {k: v for k, v in obj.items() if k not in ("output", "inplace")} == df
+    for function, params in ((hypodd.relocate_df, df), (hypodd.relocate, obj)):
+        names = {n.strip() for line in params for n in line.split(":")[0].split(",")}
+        signature = inspect.signature(function).parameters
+        assert names == {n for n in signature if n != "removed"}
+    a, b = _doc_sections(hypodd.relocate_df), _doc_sections(hypodd.relocate)
+    for title in ("Raises", "Warns", "Notes"):
+        assert a[title] == b[title], title
+    assert (
+        list(a) == list(b) == ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
+    )
 
 
 def test_cluster_status_codes():

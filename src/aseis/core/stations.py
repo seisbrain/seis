@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any, TypeGuard, cast
+
 import pandas as pd
 from obspy import Inventory
 
@@ -90,7 +93,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
-def is_channel_table(df) -> bool:
+def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
     """
     Whether ``df`` is a channel table as :func:`channel_table` returns it:
     exactly its columns, text codes without missing values, float
@@ -134,13 +137,16 @@ class StationLookup:
 
     def __init__(self, stations: StationsLike):
         self.channels = channel_table(stations)
+        # itertuples gives namedtuples (the stubs say plain tuples)
         self._by_channel = {
             (r.network, r.station, r.location, r.channel): r
-            for r in self.channels.itertuples(index=False)
+            for r in cast(Iterable[Any], self.channels.itertuples(index=False))
         }
         self._by_station = {
             (r.network, r.station): r
-            for r in first_channels(self.channels).itertuples(index=False)
+            for r in cast(
+                Iterable[Any], first_channels(self.channels).itertuples(index=False)
+            )
         }
 
     def get(self, network: str, station: str, location: str = "", channel: str = ""):

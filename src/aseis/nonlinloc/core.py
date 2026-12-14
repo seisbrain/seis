@@ -12,8 +12,9 @@ z depth below sea level) and float seconds since 1970-01-01.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 
@@ -160,7 +161,8 @@ def _station_rows(stations: StationsLike):
     """(label, latitude, longitude, z km) per station (first channel)."""
     table = channel_table(stations)
     rows = {}
-    for r in table.itertuples(index=False):
+    # itertuples gives namedtuples (the stubs say plain tuples)
+    for r in cast(Iterable[Any], table.itertuples(index=False)):
         label = station_label(r.network, r.station, r.location)
         if label in rows:
             continue
@@ -315,6 +317,7 @@ def travel_time_grids(
     if projection is None:
         projection = _centre_projection(lat, lon)
     projection = as_projection(projection)
+    assert projection is not None  # (not None in, not None out)
     x, y = projection.to_xy(lat, lon)
     z_top = math.floor(z.min() / spacing) * spacing - spacing
     if top is not None:
@@ -415,23 +418,23 @@ def travel_time_grids(
 
 def _grid_inputs(grids: Sequence[Grid]) -> dict:
     """The parallel ``grid_*`` lists of the binding."""
+    sources = []
     for g in grids:
         if not g.grid_type.startswith("TIME") or g.source is None or g.phase is None:
             raise ValueError(
                 f"{g!r}: locate needs TIME/TIME2D grids with a source and a phase"
             )
+        sources.append(g.source)
     return {
         "grid_times": [g.data for g in grids],
-        "grid_station": [g.source.label for g in grids],
+        "grid_station": [s.label for s in sources],
         "grid_phase": [g.phase for g in grids],
         "grid_mode": ["2D" if g.is_2d else "3D" for g in grids],
         "grid_origin": np.array([g.origin for g in grids], dtype=float).reshape(-1, 3),
         "grid_spacing": np.array([g.spacing for g in grids], dtype=float).reshape(
             -1, 3
         ),
-        "grid_source": np.array([g.source[1:] for g in grids], dtype=float).reshape(
-            -1, 3
-        ),
+        "grid_source": np.array([s[1:] for s in sources], dtype=float).reshape(-1, 3),
         "grid_angles": [None if g.angles is None else g.angles.data for g in grids],
     }
 

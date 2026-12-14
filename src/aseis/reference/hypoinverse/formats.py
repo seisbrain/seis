@@ -106,7 +106,9 @@ class PhaseLine:
     s_weight: int = 0
 
     def format(self) -> str:
-        base = _base_minute(self.p_time if self.p_time is not None else self.s_time)
+        first = self.p_time if self.p_time is not None else self.s_time
+        assert first is not None  # (a line has a P or an S reading)
+        base = _base_minute(first)
         p_rmk = f"{self.p_onset}P" if self.p_time is not None else "  "
         s_rmk = f"{self.s_onset}S" if self.s_time is not None else "  "
         p_sec = (

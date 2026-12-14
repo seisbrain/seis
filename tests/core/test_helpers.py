@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+import os
 import pickle
 import warnings
 
@@ -523,6 +524,57 @@ class TestGeo:
         xyz = geo.ecef_km([0.0, 0.0], [0.0, 0.0], [0.0, 10.0])
         assert np.linalg.norm(xyz[0] - xyz[1]) == pytest.approx(10.0)
         assert xyz.shape == (2, 3)
+
+    def test_synthetic_datasets_have_their_own_models(self):
+        from aseis import testing
+
+        first = testing.make_synthetic_dataset(n_events=1, n_stations=2)
+        second = testing.make_synthetic_dataset(n_events=1, n_stations=2)
+        default_vp = testing.DEFAULT_MODEL.vp.copy()
+        assert first.model is not testing.DEFAULT_MODEL
+        assert not np.shares_memory(first.model.vp, testing.DEFAULT_MODEL.vp)
+        first.model.vp[0] = 5.5
+        first.model.vs[0] = 3.0
+        assert second.model.vp[0] == default_vp[0] != 5.5
+        np.testing.assert_array_equal(testing.DEFAULT_MODEL.vp, default_vp)
+        third = testing.make_synthetic_dataset(n_events=1, n_stations=2)
+        assert third.model.vp[0] == default_vp[0]
+        # A given model is copied too.
+        given = testing.make_synthetic_dataset(1, 2, model=second.model)
+        given.model.vp[0] = 7.0
+        assert second.model.vp[0] == default_vp[0]
+
+    def test_epicentral_distance(self):
+        from obspy.geodetics import gps2dist_azimuth
+
+        from aseis import testing
+
+        km = testing.epicentral_distance_km(35.0, -120.0, 35.5, -119.0)
+        assert km == pytest.approx(
+            gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0] / 1e3
+        )
+
+    def test_thread_census_reads_task_names(self, tmp_path, monkeypatch):
+        # A stand-in for /proc/self/task, so this runs on every platform:
+        # the main thread, a pool worker, an unnamed and a named thread, and
+        # one that ended while it was read (no comm).
+        from aseis import testing
+
+        tasks = tmp_path / "task"
+        for tid, name in [(os.getpid(), "python"), (1, "aseis-0"), (2, "python")]:
+            (tasks / str(tid)).mkdir(parents=True)
+            (tasks / str(tid) / "comm").write_text(name + "\n")
+        (tasks / "3").mkdir()
+        (tasks / "4").mkdir()
+        (tasks / "4" / "comm").write_text("tokio-runtime\n")
+        real = testing.Path
+        monkeypatch.setattr(
+            testing, "Path", lambda p: tasks if p == "/proc/self/task" else real(p)
+        )
+        assert testing.thread_census() == {"aseis": 1, "unnamed": 1, "named": 1}
+        tasks = tmp_path / "missing"  # (no /proc: not Linux; read late)
+        with pytest.raises(RuntimeError, match="needs Linux"):
+            testing.thread_census()
 
     def test_synthetic_dataset_across_antimeridian(self):
         from aseis.testing import make_synthetic_dataset

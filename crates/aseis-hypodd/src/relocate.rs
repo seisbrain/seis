@@ -278,7 +278,8 @@ pub struct HypoddConfig {
     pub solver: Solver,
     /// IAQ: remove air quakes (true) or reset their depths (false).
     pub remove_airquakes: bool,
-    /// Iteration sets.
+    /// Iteration sets, applied in order. Errors name a set by its position
+    /// counted from 1 ("iteration set 2" is the second).
     pub iterations: Vec<IterationSet>,
     /// Layered velocity model.
     pub model: LayeredModel,
@@ -2577,12 +2578,16 @@ mod tests {
         let mut cfg = base.clone();
         cfg.iterations[0].niter = 0;
         assert!(go(&cfg).is_err());
+        // Errors number the sets from 1, as the Python warnings do.
+        let second = |cfg: &HypoddConfig| go(cfg).unwrap_err().to_string();
         let mut cfg = base.clone();
-        cfg.iterations[0].damp = -1.0;
-        assert!(go(&cfg).is_err());
+        cfg.iterations.push(set(1, 1.0));
+        cfg.iterations[1].damp = -1.0;
+        assert!(second(&cfg).contains("iteration set 2: DAMP"));
         let mut cfg = base.clone();
-        cfg.iterations[0].wt_ctp = f64::NAN;
-        assert!(go(&cfg).is_err());
+        cfg.iterations.push(set(1, 1.0));
+        cfg.iterations[1].wt_ctp = f64::NAN;
+        assert!(second(&cfg).contains("iteration set 2: values"));
         let mut cfg = base.clone();
         cfg.max_dist = f64::INFINITY;
         assert!(go(&cfg).is_err());

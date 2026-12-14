@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from hypodd_helpers import synthetic_arrays
+from obspy import UTCDateTime
 
 import aseis.hypodd as hypodd
 from aseis.hypodd import io
@@ -115,6 +116,153 @@ def test_read_the_example_files(tmp_path):
     assert (
         io.read_ph2dt_inp(tmp_path / "p.inp")["max_separation"] == p2["max_separation"]
     )
+
+
+#: Small input files written from the format descriptions of the user
+#: guide (Waldhauser, 2001, OFR 01-113, and its 2012 update), so that the
+#: readers and writers are covered without the HypoDD example data.
+#: phase.dat, dt.ct and dt.cc each have a line the readers drop (station
+#: XYZ and event 9 are not listed).
+FORMATS = {
+    "station.dat": "ABC 35.50000 -122.33333 320\nDEF 35.60000 -122.20000 0\n",
+    "event.dat": (
+        "19970613  13443733   49.2424  -123.6192    3.42   1.5   0.03   0.05"
+        "   0.10        1\n"
+        "19970613  13450000   49.2500  -123.6000    3.50   0.0   0.00   0.00"
+        "   0.00        2\n"
+        "19970614  01020304   49.2600  -123.5900    4.00   2.0   0.10   0.20"
+        "   0.05        3\n"
+    ),
+    "phase.dat": (
+        "# 1997 6 13 13 44 37.33 49.2424 -123.6192 3.42 1.5 0.03 0.05 0.10 1\n"
+        "ABC 4.871 1 P\nDEF 7.043 0.5 S\nXYZ 5.0 1 P\n"
+        "# 1997 6 13 13 45 0.00 49.25 -123.60 3.50 0 0 0 0 2\n"
+        "ABC 4.9 -0.2 P\n"
+    ),
+    "dt.ct": (
+        "#  1  2\nABC 4.871 4.900 1.0 P\nDEF 7.043 7.100 0.5 S\n"
+        "#  2  9\nABC 1.0 2.0 1.0 P\n"
+    ),
+    "dt.cc": (
+        "# 1 2 0.0\nABC -0.029 0.9 P\n# 1 3 -999\nDEF -0.057 0.8 S\nXYZ 0.1 0.8 P\n"
+    ),
+    "ph2dt.inp": (
+        "* ph2dt.inp\n*--- I/O FILES:\n* filename of station input:\n"
+        "station.dat\n* filename of phase data input:\nphase.dat\n"
+        "*--- DATA SELECTION PARAMETERS:\n"
+        "* MINWGHT MAXDIST MAXSEP MAXNGH MINLNK MINOBS MAXOBS\n"
+        "     0      500     10     10     8      8      50\n"
+    ),
+}
+
+
+@pytest.fixture
+def formats(tmp_path):
+    for name, text in FORMATS.items():
+        (tmp_path / name).write_text(text)
+    return tmp_path
+
+
+def _frames_equal(a, b):
+    pd.testing.assert_frame_equal(a, b, check_exact=False, atol=1e-6, rtol=0)
+
+
+def test_read_files_of_the_published_formats(formats):
+    """The readers on files written from the user guide's descriptions."""
+    stations = io.read_stations(formats / "station.dat")
+    assert list(stations["code"]) == ["ABC", "DEF"]
+    np.testing.assert_array_equal(stations["elevation"], [320.0, 0.0])
+    np.testing.assert_allclose(stations["longitude"], [-122.33333, -122.2])
+    events = io.read_events(formats / "event.dat")
+    assert list(events["id"]) == [1, 2, 3]
+    times = [
+        UTCDateTime(t).timestamp
+        for t in (
+            "1997-06-13T13:44:37.33",
+            "1997-06-13T13:45:00",
+            "1997-06-14T01:02:03.04",
+        )
+    ]
+    np.testing.assert_allclose(events["time"], times, atol=1e-6, rtol=0)
+    np.testing.assert_array_equal(events["magnitude"], [1.5, 0.0, 2.0])
+    np.testing.assert_array_equal(events["depth_error"], [0.05, 0.0, 0.2])
+    phase_events, picks = io.read_phase(formats / "phase.dat", stations)
+    _frames_equal(phase_events, events.iloc[:2])
+    expected = pd.DataFrame(
+        {
+            "event_id": [1, 1, 2],
+            "station": ["ABC", "DEF", "ABC"],
+            "time": [4.871, 7.043, 4.9],
+            "weight": [1.0, 0.5, -0.2],
+            "phase": ["P", "S", "P"],
+        }
+    )
+    _frames_equal(picks.astype({"station": "str", "phase": "str"}), expected)
+    ct = io.read_dt_ct(formats / "dt.ct", events, stations)
+    _frames_equal(
+        ct.astype({"station": "str", "phase": "str"}),
+        pd.DataFrame(
+            {
+                "id_1": [1, 1],
+                "id_2": [2, 2],
+                "station": ["ABC", "DEF"],
+                "travel_time_1": [4.871, 7.043],
+                "travel_time_2": [4.9, 7.1],
+                "weight": [1.0, 0.5],
+                "phase": ["P", "S"],
+            }
+        ),
+    )
+    cc = io.read_dt_cc(formats / "dt.cc", events, stations)
+    _frames_equal(
+        cc.astype({"station": "str", "phase": "str"}),
+        pd.DataFrame(
+            {
+                "id_1": [1, 1],
+                "id_2": [2, 3],
+                "station": ["ABC", "DEF"],
+                "dt": [-0.029, -0.057],
+                "weight": [0.9, 0.8],
+                "phase": ["P", "S"],
+                "origin_time_correction": [0.0, np.nan],
+            }
+        ),
+    )
+    assert io.read_ph2dt_inp(formats / "ph2dt.inp") == {
+        "station_file": "station.dat",
+        "phase_file": "phase.dat",
+        "min_weight": 0.0,
+        "max_distance": 500.0,
+        "max_separation": 10.0,
+        "max_neighbors": 10,
+        "min_links": 8,
+        "min_observations": 8,
+        "max_observations": 50,
+    }
+
+
+def test_published_formats_round_trip(formats, tmp_path):
+    """Each writer's file reads back to the table it was given."""
+    stations = io.read_stations(formats / "station.dat")
+    events = io.read_events(formats / "event.dat")
+    out = tmp_path / "out"
+    out.mkdir()
+    io.write_stations(out / "station.dat", stations)
+    _frames_equal(io.read_stations(out / "station.dat"), stations)
+    io.write_events(out / "event.dat", events)
+    _frames_equal(io.read_events(out / "event.dat"), events)
+    phase_events, picks = io.read_phase(formats / "phase.dat", stations)
+    io.write_phase(out / "phase.dat", phase_events, picks)
+    again_events, again_picks = io.read_phase(out / "phase.dat", stations)
+    _frames_equal(again_events, phase_events)
+    _frames_equal(again_picks, picks)
+    for name, read, write in (
+        ("dt.ct", io.read_dt_ct, io.write_dt_ct),
+        ("dt.cc", io.read_dt_cc, io.write_dt_cc),
+    ):
+        dt = read(formats / name, events, stations)
+        write(out / name, dt)
+        _frames_equal(read(out / name, events, stations), dt)
 
 
 def test_relocation_outputs_round_trip(tmp_path, arrays):

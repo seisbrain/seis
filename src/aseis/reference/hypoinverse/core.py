@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any, cast
 
 import numpy as np
 from obspy import UTCDateTime
@@ -84,7 +85,9 @@ def write_inputs(
     # The port's phase cards (P and S of a channel on one line when the S
     # fits the line's seconds), in the port's order.
     starts = inputs.card_starts()
-    for e, ev in enumerate(inputs.events.itertuples(index=False)):
+    # itertuples gives namedtuples (the stubs say plain tuples)
+    events = cast(Iterable[Any], inputs.events.itertuples(index=False))
+    for e, ev in enumerate(events):
         if offsets[e] == offsets[e + 1]:
             continue
         event_number = e + 1

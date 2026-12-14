@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 import warnings
+from collections.abc import Iterable
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -182,6 +184,25 @@ def _max_distance_km(events, coords) -> float:
     return best
 
 
+def datum_model(velocity_model: VelocityModel, datum_km: float) -> VelocityModel:
+    """
+    The part of a layered model (depths km below sea level) below the datum
+    (km above sea level), starting at it: the layer the datum lies in
+    starts at the datum, so a model starting below the datum has its top
+    layer extended up to it, and layers above it are dropped.
+    """
+    top = -datum_km
+    tops = [float(d) for d in velocity_model.depth]
+    # The last layer starting at or above the datum (the first if none).
+    first = max([k for k, d in enumerate(tops) if d <= top], default=0)
+    return VelocityModel(
+        depth=np.array([top, *tops[first + 1 :]]),
+        vp=velocity_model.vp[first:],
+        vs=velocity_model.vs[first:],
+        name=velocity_model.name,
+    )
+
+
 def write_inputs(
     workdir,
     catalog: Catalog,
@@ -195,6 +216,12 @@ def write_inputs(
     :func:`aseis.core.relative.event_numbers` gives them), and the maximum
     event depth and station distance (km) used to size the travel-time
     tables.
+
+    The model's depths are km below sea level. GrowClust reads its model in
+    depths below its datum, the mean elevation of the listed stations
+    (station list format 2), so the model is written shifted to that datum:
+    its top layer extended up to the datum, or the part above the datum
+    cut off (see :func:`datum_model`).
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times, reads_cc=True)
@@ -239,11 +266,12 @@ def write_inputs(
                 f"{_magnitude(event):.2f} 0.0 0.0 0.0 "
                 f"{number}\n"
             )
-    coords = {}
+    coords, elevations = {}, []
     with open(os.path.join(workdir, "stlist.txt"), "w") as fh:
         for row in stas.itertuples(index=False):
             code = codes[(row.network, row.station)]
             coords[code] = (row.latitude, row.longitude)
+            elevations.append(round(row.elevation, 1))  # as written
             fh.write(
                 f"{code} {row.latitude:.6f} {row.longitude:.6f} {row.elevation:.1f}\n"
             )
@@ -267,13 +295,19 @@ def write_inputs(
                     f"{row.rxcor:.4f} {row.phase}\n"
                 )
 
+    # GrowClust's datum: the mean elevation (km) of the listed stations
+    # (its MEAN of slelevs; 0 for none). A NaN elevation makes the
+    # original's datum NaN, so only finite ones count here.
+    finite = [e for e in elevations if math.isfinite(e)]
+    datum_km = sum(finite) / len(finite) / 1000.0 if finite else 0.0
     bottom = max(
         max(depths, default=10.0) * 2 + 20.0, float(velocity_model.depth[-1]) + 10.0
     )
-    depth, vp = velocity_model.nodes(bottom, "P")
-    _, vs = velocity_model.nodes(bottom, "S")
+    model = datum_model(velocity_model, datum_km)
+    depth, vp = model.nodes(bottom, "P")
+    _, vs = model.nodes(bottom, "S")
     with open(os.path.join(workdir, "vzmodel.txt"), "w") as fh:
-        for d, p, s in zip(depth - velocity_model.depth[0], vp, vs, strict=True):
+        for d, p, s in zip(depth + datum_km, vp, vs, strict=True):
             fh.write(f"{d:.4f} {p:.4f} {s:.4f}\n")
     return (
         numbers,
@@ -369,9 +403,8 @@ def relocate(
     stations
         Inventory or DataFrame with the station coordinates (the first
         channel or row of a station). Station elevations are used: event
-        depths are taken relative to the mean station elevation during
-        relocation, so the top of the velocity model is placed at that
-        datum.
+        depths are taken relative to the mean station elevation (the
+        datum, station list format 2) during relocation.
     differential_times
         Table with columns event_id_1, event_id_2 (event ids as
         :func:`aseis.core.relative.event_numbers` names them), network,
@@ -384,7 +417,11 @@ def relocate(
         ``cc`` value is refused: the original reads what it is given. See
         :func:`aseis.core.relative.catalog_differential_times`.
     velocity_model
-        Layered model used to compute travel-time tables.
+        Layered model used to compute travel-time tables, depths in km
+        below sea level as everywhere in aseis. It is written to GrowClust
+        in depths below the datum, its top layer extended up to the datum
+        or the part above it cut off, as :func:`aseis.growclust.relocate`
+        does (:func:`datum_model`).
     min_cc, max_station_distance_km, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance used for event-pair similarity, and the maximum RMS
@@ -417,7 +454,9 @@ def relocate(
     are stored in origin comments. Unrelocated events are unchanged.
     """
     given = {k: v for k, v in locals().items() if k in DEFAULTS}
-    control = {k: DEFAULTS[k] if v is None else v for k, v in given.items()}
+    control: dict[str, Any] = {
+        k: DEFAULTS[k] if v is None else v for k, v in given.items()
+    }
     namelist = {
         NAMELIST[k]: v for k, v in locals().items() if k in NAMELIST and v is not None
     }
@@ -449,7 +488,8 @@ def relocate(
 
 
 def _add_origins(catalog: Catalog, result: pd.DataFrame, n_bootstrap: int) -> None:
-    for row in result.itertuples(index=False):
+    # itertuples gives namedtuples (the stubs say plain tuples)
+    for row in cast(Iterable[Any], result.itertuples(index=False)):
         if not 1 <= row.evid <= len(catalog):
             continue
         if row.n_branch <= 1:

@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from aseis.core import _objects, geo, select, tables
 from aseis.core import warnings as aw
@@ -331,7 +331,7 @@ def catalog_differential_times(
     obs = obs.drop_duplicates(["event", "network", "station", "phase"])
     depth = np.nan_to_num(origins["depth"].to_numpy(dtype=np.float64)) / 1000.0
     xyz = geo.ecef_km(origins["latitude"], origins["longitude"], depth)
-    pairs = cKDTree(xyz).query_pairs(max_separation_km, output_type="ndarray")
+    pairs = KDTree(xyz).query_pairs(max_separation_km, output_type="ndarray")
     if not len(pairs):
         return empty
     pairs = pd.DataFrame({"event": pairs.min(axis=1), "event_2": pairs.max(axis=1)})

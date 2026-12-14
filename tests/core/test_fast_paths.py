@@ -301,7 +301,9 @@ class TestReadPicks:
 
         part = best_time(lambda: T.to_tables(cat, read_picks=False))
         full = best_time(lambda: T.to_tables(cat))
-        assert part < full / 5, (part, full)
+        # Locally about 1/10; a shared macOS CI runner measured 0.22. Reading
+        # the picks would make part about equal to full.
+        assert part < full / 3, (part, full)
 
 
 class TestDtEvents:

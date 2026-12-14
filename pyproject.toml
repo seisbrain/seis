@@ -69,3 +69,11 @@ extend-exclude = ["vendor", "target", "fuzz"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ty.src]
+# Enforce types in library code. Tests intentionally use invalid inputs.
+include = ["src/aseis"]
+
+[tool.ty.analysis]
+# The compiled extension has no stubs; its members are typed as Any.
+allowed-unresolved-imports = ["aseis._aseis", "aseis._aseis.**"]

@@ -542,7 +542,7 @@ def _config(options: Mapping, three_d: bool, grids: bool = False) -> dict:
 @lru_cache(maxsize=1)
 def _check_tables() -> TravelTimeTables:
     """Tiny tables for :func:`_config`."""
-    model = VelocityModel(depth=[0.0], vp=[6.0], vs=[3.5])
+    model = VelocityModel(depth=np.array([0.0]), vp=np.array([6.0]), vs=np.array([3.5]))
     return travel_time_tables(model, 1.0, 1.0, tt_ddep=5.0, tt_ddel=10.0)
 
 
@@ -602,6 +602,7 @@ def _station_keys(network, station) -> tuple[np.ndarray, pd.Index]:
     net_c, net_u = pd.factorize(network, use_na_sentinel=False)
     sta_c, sta_u = pd.factorize(station, use_na_sentinel=False)
     codes, pairs = pd.factorize(net_c.astype(np.int64) * len(sta_u) + sta_c)
+    pairs = np.asarray(pairs)  # (an array already: factorize of an array)
     names = pd.Index(net_u).astype(str)[pairs // len(sta_u)]
     names = names + "." + pd.Index(sta_u).astype(str)[pairs % len(sta_u)]
     return codes, pd.Index(names)
@@ -1084,6 +1085,7 @@ def relocate_tables(
             **config,
         )
     else:
+        assert velocity_model is not None  # (checked: one of the two is given)
         max_depth = float(arrays["depth"].max()) if len(rows) else 10.0
         table_kw = {} if vpvs_factor is None else {"vpvs_factor": vpvs_factor}
         # GrowClust's datum (its stations and model top) is the mean

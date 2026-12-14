@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 
 @contextmanager
-def working_directory(path: str | os.PathLike | None = None) -> Iterator[Path]:
+def working_directory(path: str | os.PathLike | None = None) -> Generator[Path]:
     """
     Yield a directory for a program run.
 

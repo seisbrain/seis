@@ -451,11 +451,13 @@ fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
     }
     let mut total = 0.0;
     let mut sets = Vec::with_capacity(a.nrows().min(1024));
-    for r in a.rows() {
+    for (k, r) in a.rows().into_iter().enumerate() {
         let n = r[0];
         if !(n >= 0.0 && n.fract() == 0.0) {
+            // Sets are numbered from 1, as in the crate's errors.
             return Err(PyValueError::new_err(format!(
-                "NITER must be a whole number >= 0, got {n}"
+                "iteration set {}: NITER must be a whole number >= 0, got {n}",
+                k + 1
             )));
         }
         total += n;

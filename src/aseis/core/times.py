@@ -241,7 +241,8 @@ def _pandas_times(values: pd.Series | pd.Index):
         # Arrow timestamps hold UTC integers whatever their zone, dates
         # days (date32) or milliseconds (date64); nulls are filled in Arrow
         # so the integers never pass through float64.
-        arr = values.array._pa_array.combine_chunks()
+        # ArrowExtensionArray's private _pa_array; the stubs know only ExtensionArray
+        arr = values.array._pa_array.combine_chunks()  # ty: ignore[missing-attribute]
         if pa.types.is_date32(arr.type):
             arr, unit = arr.cast(pa.int32()), "D"
         elif pa.types.is_date64(arr.type):
@@ -254,6 +255,7 @@ def _pandas_times(values: pd.Series | pd.Index):
         if isinstance(values, pd.Series):
             values = values.dt.tz_convert("UTC").dt.tz_localize(None)
         else:
+            assert isinstance(values, pd.DatetimeIndex)  # (a tz-aware Index)
             values = values.tz_convert("UTC").tz_localize(None)
         dtype = values.dtype
     if dtype.kind == "M":

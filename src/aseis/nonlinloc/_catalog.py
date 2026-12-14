@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import math
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -360,7 +361,7 @@ seed, keep_scatter, keep_pdf, legacy_nonlinloc
     shared warnings of :mod:`aseis.core.tables`.
     """
     # parameters first, so errors come before any work on the catalog
-    params = {
+    params: dict[str, Any] = {
         "search": search,
         "octree": octree,
         "num_scatter": num_scatter,
@@ -459,6 +460,7 @@ seed, keep_scatter, keep_pdf, legacy_nonlinloc
         top = min(
             origin[2], math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         )
+        assert velocity_model is not None  # (checked: one of the two is given)
         grids = travel_time_grids(
             stations,
             velocity_model,

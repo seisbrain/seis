@@ -69,7 +69,7 @@ Every option defaults to `None`, which takes the value in `aseis.hypodd.DEFAULTS
 | `iterations` | for the data given | NSET and the iteration lines | Iteration sets, an (n, 10) array (below). |
 | `lsqr_errors` | `False` | none | Report LSQR location errors (NaN otherwise). |
 
-Each row of `iterations` is one set, in hypoDD.inp order: NITER (iterations), WTCCP, WTCCS (cross-correlation P and S weights), WRCC (residual cutoff: below 1 in s, else a multiple of the residuals' spread), WDCC (largest pair separation, km), the same four for catalog data (WTCTP, WTCTS, WRCT, WDCT) and DAMP (LSQR damping). A cutoff of -9 is off. A weight of 0 leaves that data out of the set; -9 does not (the original weighs such data 999, and `relocate` warns), so use 0. The default for catalog data only:
+Each row of `iterations` is one set, in hypoDD.inp order: NITER (iterations), WTCCP, WTCCS (cross-correlation P and S weights), WRCC (residual cutoff: below 1 in s, else a multiple of the residuals' spread), WDCC (largest pair separation, km), the same four for catalog data (WTCTP, WTCTS, WRCT, WDCT) and DAMP (LSQR damping). A cutoff of -9 is off. A weight of 0 leaves that data out of the set; -9 does not (the original weighs such data 999, and `relocate` warns), so use 0. Warnings and errors number the sets from 1, in row order. The default for catalog data only:
 
 ```python
 aseis.hypodd.DEFAULTS["iterations_ct"]

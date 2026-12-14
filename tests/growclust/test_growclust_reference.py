@@ -248,34 +248,45 @@ def test_correlation_cuts_match_reference(dataset):
         assert [summary(e) for e in other] != mine, relaxed
 
 
-def test_model_depths_are_below_sea_level(dataset):
+@pytest.mark.parametrize(
+    ("elevation", "top"),
+    [(1000.0, 0.0), (1000.0, -1.5), (0.0, -1.5)],
+    ids=["extended-to-datum", "cut-at-datum", "cut-at-sea-level"],
+)
+def test_model_depths_are_below_sea_level(dataset, elevation, top):
     """
-    The port reads the velocity model's depths as km below sea level
-    (PORTING.md, deviation 19a), the original as km below its datum, the
-    mean station elevation. With the stations 1 km up and a model from
-    sea level, the port must match the original given the model with its
-    top layer extended 1 km up to the datum, and the original's results
-    for the two models must differ (so the comparison tells the two
-    readings apart: before, the port matched the original on the
-    unextended model).
+    Both programs read the velocity model's depths as km below sea level
+    (PORTING.md, deviation 19a): the reference wrapper writes the model
+    shifted to the original's datum (the mean station elevation), its top
+    layer extended up to the datum or cut off at it, as the port does. With
+    stations at ``elevation`` (m) and the model's top at ``top`` (km), the
+    port matches the original on the same inputs. The former wrappers read
+    the model from its first depth, placed at the datum; the original given
+    that model must differ from the port, so that the test fails with them
+    (both the wrapper's former ``depth - depth[0]`` and the port's former
+    rule are that model).
     """
     from aseis.core.velocity import VelocityModel
 
     inventory = dataset.inventory.copy()
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
-            item.elevation = 1000.0
-    model = dataset.model
-    assert model.depth[0] == 0.0
-    extended = VelocityModel(
-        depth=np.r_[-1.0, model.depth[1:]], vp=model.vp, vs=model.vs
+            item.elevation = elevation
+    base = dataset.model
+    assert base.depth[0] == 0.0
+    model = VelocityModel(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
+    # The model the former rule used: its top at the datum.
+    datum = elevation / 1000.0
+    former = VelocityModel(
+        depth=model.depth - model.depth[0] - datum, vp=model.vp, vs=model.vs
     )
+    assert top != -datum  # (otherwise the two rules agree)
     dts = noisy_dts(dataset, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         new = relocate(dataset.catalog, inventory, dts, model)
-        ref = reference(dataset.catalog, inventory, dts, extended)
-        old = reference(dataset.catalog, inventory, dts, model)
+        ref = reference(dataset.catalog, inventory, dts, model)
+        old = reference(dataset.catalog, inventory, dts, former)
     assert assert_same(ref, new, LOOSE) >= 8
     with pytest.raises(AssertionError):
         assert_same(old, new, LOOSE)

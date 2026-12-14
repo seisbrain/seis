@@ -81,7 +81,8 @@ import datetime as _dt
 import hashlib
 import re
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -154,7 +155,7 @@ class EventTables:
 
     @classmethod
     def _trusted(
-        cls, frames: Mapping[str, pd.DataFrame], unread: Iterable[str] = ()
+        cls, frames: Mapping[str, pd.DataFrame], unread: Collection[str] = ()
     ) -> EventTables:
         """Tables from frames that already follow the schemas (no checks)."""
         out = cls.__new__(cls)
@@ -1191,6 +1192,7 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
     if single:
         return out_events[0]
     if source is None:  # converted
+        assert attributes is not None  # converted and not single
         return k.catalog(out_events, **attributes)
     if inplace:
         return source
@@ -1331,7 +1333,7 @@ def _relinked(obj, lookup: dict, shared: set | None):
     if shared is not None and id(obj) in shared:
         shared = None  # (its nested objects are shared too: copies)
     d = obj.__dict__
-    changes = {}
+    changes: dict[str, Any] = {}
     for name in _plan(type(obj))[0]:
         rid = d.get(name)
         target = None if rid is None else lookup[_REFERENCE_TARGETS[name]].get(rid.id)

@@ -12,7 +12,6 @@ Every program page of the documentation starts from one of these::
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass
 
 import pandas as pd
@@ -59,9 +58,7 @@ def _synthetic() -> Example:
     return Example(
         catalog=data.catalog,
         inventory=data.inventory,
-        # The dataset's model is the shared aseis.testing.DEFAULT_MODEL; copy
-        # it so changing one example's model cannot change another's.
-        model=copy.deepcopy(data.model),
+        model=data.model,
         differential_times=catalog_differential_times(data.catalog),
         truth=data.truth,
     )

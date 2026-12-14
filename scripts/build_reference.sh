@@ -14,4 +14,6 @@ cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel
 cmake --install "$root/build/reference/cmake"
+# Optional: the original PyOcto (from PyPI, compiled locally) for tests/pyocto.
+if [ "${ASEIS_PYOCTO:-0}" = 1 ]; then python -m pip install "pyocto==0.2.2"; fi
 echo "export ASEIS_BIN_DIR=$root/build/reference/aseis/bin"

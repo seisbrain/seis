@@ -21,7 +21,7 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
 - **Model:** an `aseis.VelocityModel` (first layer top = station datum), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#catalogs-in-catalogs-out)); uncertainties map to weight codes 0-4 via `weight_thresholds`.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); uncertainties map to weight codes 0-4 via `weight_thresholds`.
 - **Signature:** [`aseis.hypoinverse.locate`](../reference/hypoinverse.locate.qmd).
 
 ## From Hypoinverse files

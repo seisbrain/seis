@@ -21,7 +21,7 @@ error = o.origin_uncertainty.max_horizontal_uncertainty
 print(f"horizontal error {error:.0f} m (68% confidence)")
 ```
 
-First-arrival P and S picks only ([which phases](basics.qmd#catalogs-in-catalogs-out)) · [full signature](../reference/nonlinloc.locate.qmd)
+First-arrival P and S picks only ([which phases](basics.qmd#events-and-picks)) · [full signature](../reference/nonlinloc.locate.qmd)
 
 Grids take most of the time; compute them once (one per station and phase) and reuse them:
 

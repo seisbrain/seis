@@ -19,6 +19,7 @@ bibliography:
   - bib/growclust.bib
   - bib/hypodd.bib
   - bib/pick.bib
+  - bib/pyocto.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -62,6 +63,7 @@ user_guide:
   - section: Programs
     contents:
       - pick.qmd
+      - pyocto.qmd
       - hypoinverse.qmd
       - nonlinloc.qmd
       - growclust.qmd
@@ -92,6 +94,18 @@ reference:
         - pick.refine
         - pick.refine_arrays
         - pick.empty_picks
+    - title: PyOcto
+      desc: Phase association by octree space-time partitioning.
+      contents:
+        - pyocto.associate
+        - pyocto.associate_df
+        - pyocto.associate_arrays
+        - pyocto.resolve_model
+        - pyocto.travel_time_table
+        - pyocto.OctoAssociator
+        - pyocto.VelocityModel0D
+        - pyocto.VelocityModel1D
+        - pyocto.StationSpecificVelocityModel1D
     - title: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:

@@ -76,7 +76,7 @@ plt.show()
 ```
 
 - **Rays:** traced in `velocity_models`; without them, each arrival's azimuth and takeoff angle (no `stations` needed).
-- **Picks:** first-arrival P ([which phases](basics.qmd#catalogs-in-catalogs-out)) with a polarity; non-`impulsive` onsets get half weight.
+- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a polarity; non-`impulsive` onsets get half weight.
 - **S/P ratios:** `sp_ratios`, a DataFrame of `event_id`, `network`, `station`, `sp_ratio` (linear, station-corrected).
 - **Signature:** [`aseis.hash.focal_mechanisms`](../reference/hash.focal_mechanisms.qmd).
 

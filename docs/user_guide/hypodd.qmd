@@ -85,7 +85,7 @@ relocated = aseis.hypodd.relocate(
 len(dt)
 ```
 
-- Picks: first-arrival P and S ([which phases](basics.qmd#catalogs-in-catalogs-out)), weighted by their arrival's `time_weight` (else 1); a negative weight is a pick ph2dt always keeps.
+- Picks: first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); a negative weight is a pick ph2dt always keeps.
 - Depths are from the model top; stations below it are moved onto it.
 - Full signature: [`aseis.hypodd.relocate`](../reference/hypodd.relocate.qmd); `relocate_df` returns one table.
 

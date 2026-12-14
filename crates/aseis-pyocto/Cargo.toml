@@ -1,0 +1,24 @@
+[package]
+name = "aseis-pyocto"
+description = "Rust port of PyOcto, the octree seismic phase associator of Münchmeyer (2024)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+aseis-core = { path = "../aseis-core" }
+# The 2D eikonal solvers (plfd, fmm) for the 1D travel-time tables.
+aseis-nonlinloc = { path = "../aseis-nonlinloc" }
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "associate"
+harness = false

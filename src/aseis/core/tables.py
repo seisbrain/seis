@@ -921,13 +921,96 @@ def new_rows(table: str, program: str, **columns) -> pd.DataFrame:
         data["method_id"] = [f"smi:local/aseis/method/{program}"] * n
     if table in PREFERRED and "preferred" not in data:
         data["preferred"] = [True] * n
+    _stamp(data, program, n)
+    return conform(pd.DataFrame(data), table)
+
+
+def _stamp(data: dict, program: str, n: int) -> None:
+    """Author ``aseis/<program>``, the aseis version and the current
+    creation time for ``n`` new rows, where ``data`` has none."""
     data.setdefault("author", [f"aseis/{program}"] * n)
     data.setdefault("version", [aseis.__version__] * n)
     data.setdefault(
         "creation_time",
         np.full(n, np.datetime64(_dt.datetime.now(_dt.UTC).replace(tzinfo=None), "ns")),
     )
-    return conform(pd.DataFrame(data), table)
+
+
+def _ids_of(df: pd.DataFrame, program: str, kind: str) -> np.ndarray:
+    """The resource ids of ``df``, new ones of ``program`` where empty."""
+    ids = df["resource_id"].to_numpy(dtype=object).copy()
+    missing = ids == ""
+    ids[missing] = new_ids(program, kind, int(missing.sum()))
+    return ids
+
+
+def new_events(
+    program: str,
+    origins: pd.DataFrame,
+    picks: pd.DataFrame | None = None,
+    *,
+    arrival_origin=(),
+    arrival_pick=(),
+    **arrival_columns,
+) -> EventTables:
+    """
+    Event tables of new events made by ``program`` (e.g. by an associator
+    or a detector), one per row of ``origins`` (new rows, e.g. from
+    :func:`new_rows`, without event ids), which becomes the event's
+    preferred origin. Each event gets a new id and ``program``'s author,
+    version and creation time.
+
+    ``picks`` (a picks table, e.g. ``to_tables(...).picks``; its event ids
+    are not read) are linked to the events by arrivals, one per row of
+    ``arrival_origin`` (the origin row) and ``arrival_pick`` (the pick
+    row), with the further ``arrival_columns`` of :func:`new_rows` (e.g.
+    ``phase``, ``time_residual``). Each event gets a copy of each of its
+    picks, which keeps the pick's resource id (picks without one get a new
+    one, the same in every event). Combine with :func:`from_tables` or
+    :func:`attach` for the output.
+    """
+    if "event_id" in origins.columns and (origins["event_id"].fillna("") != "").any():
+        raise ValueError("new events take origins without event ids")
+    n = len(origins)
+    event_ids = new_ids(program, "event", n)
+    origins = conform(origins.assign(event_id=event_ids), "origins")
+    origins["resource_id"] = _ids_of(origins, program, "origin")
+    events = {
+        "event_id": event_ids,
+        "source_id": event_ids,
+        "preferred_origin_id": origins["resource_id"].to_numpy(),
+    }
+    _stamp(events, program, n)
+    o = np.asarray(arrival_origin, dtype=np.int64)
+    p = np.asarray(arrival_pick, dtype=np.int64)
+    if o.shape != p.shape or o.ndim != 1:
+        raise ValueError("arrival_origin and arrival_pick must be 1-D of one length")
+    if picks is None:
+        picks = empty_table("picks")
+    if len(o) and not (
+        o.min() >= 0 and o.max() < n and p.min() >= 0 and p.max() < len(picks)
+    ):
+        raise ValueError(
+            "arrival_origin and arrival_pick must be rows of origins and picks"
+        )
+    pick_ids = _ids_of(conform(picks, "picks"), program, "pick")
+    linked = pd.DataFrame({"o": o, "p": p}).drop_duplicates()
+    rows = picks.iloc[linked["p"].to_numpy()].reset_index(drop=True)
+    rows = rows.assign(
+        event_id=np.asarray(event_ids, dtype=object)[linked["o"].to_numpy()],
+        resource_id=pick_ids[linked["p"].to_numpy()],
+    )
+    arrivals = new_rows(
+        "arrivals",
+        program,
+        event_id=np.asarray(event_ids, dtype=object)[o],
+        origin_id=origins["resource_id"].to_numpy()[o],
+        pick_id=pick_ids[p],
+        **arrival_columns,
+    )
+    return EventTables(
+        events=pd.DataFrame(events), origins=origins, picks=rows, arrivals=arrivals
+    )
 
 
 def _per_row(kind: str, value) -> bool:
@@ -1516,6 +1599,7 @@ __all__ = [
     "convert",
     "events_of",
     "from_tables",
+    "new_events",
     "new_ids",
     "new_rows",
     "object_kind",

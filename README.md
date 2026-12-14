@@ -42,7 +42,8 @@ print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
 
 | Step | Program | Docs |
 |---|---|---|
-| Associate | PyOcto (coming) | |
+| Pick | STA/LTA triggers, FilterPicker, Baer and AR-AIC | [aseis.pick](https://seisbrain.github.io/aseis/user-guide/pick.html) |
+| Associate | PyOcto: octree search | [aseis.pyocto](https://seisbrain.github.io/aseis/user-guide/pyocto.html) |
 | Locate | Hypoinverse: damped least squares in 1D models | [aseis.hypoinverse](https://seisbrain.github.io/aseis/user-guide/hypoinverse.html) |
 | Locate | NonLinLoc: probabilistic, full uncertainty | [aseis.nonlinloc](https://seisbrain.github.io/aseis/user-guide/nonlinloc.html) |
 | Relocate | GrowClust: hierarchical clustering | [aseis.growclust](https://seisbrain.github.io/aseis/user-guide/growclust.html) |

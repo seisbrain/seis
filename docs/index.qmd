@@ -5,7 +5,9 @@ description: "A complete earthquake seismology environment in Python: picking, a
 From waveforms to picks, association, location, relocation and focal mechanisms, each step one Python call on ObsPy objects, pandas tables or numpy arrays. The programs run as compiled Rust, so they are fast and need no compiler or binaries.
 
 ::: {.gd-cta-grid .aseis-programs}
-[[PyOcto]{.gd-cta-title} [Associate · coming soon]{.gd-cta-desc}]{.gd-cta-card .aseis-coming}
+[[Pick]{.gd-cta-title} [Pick · STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
+
+[[PyOcto]{.gd-cta-title} [Associate · octree search]{.gd-cta-desc}](user-guide/pyocto.qmd){.gd-cta-card}
 
 [[Hypoinverse]{.gd-cta-title} [Locate · damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
 
@@ -22,7 +24,8 @@ From waveforms to picks, association, location, relocation and focal mechanisms,
 
 | Step | Program | Needs beyond picks, stations and a 1D model |
 |---|---|---|
-| Associate | PyOcto (coming) | picks without events |
+| Pick | [aseis.pick](user-guide/pick.qmd) | waveforms, not a velocity model |
+| Associate | [PyOcto](user-guide/pyocto.qmd) | picks without events |
 | Locate | [Hypoinverse](user-guide/hypoinverse.qmd) | nothing |
 | Locate | [NonLinLoc](user-guide/nonlinloc.qmd) | nothing; grids are built for you |
 | Relocate | [GrowClust](user-guide/growclust.qmd) | starting locations; differential times |

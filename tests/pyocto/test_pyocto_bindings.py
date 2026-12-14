@@ -1,0 +1,476 @@
+"""The Rust bindings ``aseis._aseis.pyocto``: tables, models, validation,
+zero copy, fuzzing and thread-count determinism."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from aseis._aseis import pyocto as R
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from hypothesis.extra.numpy import arrays
+from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
+
+from aseis.testing import assert_runs_on_aseis_pool
+
+F, INT = np.float64, np.int64
+
+
+def _arrays(stations, picks):
+    ids = {s: i for i, s in enumerate(stations["id"])}
+    return dict(
+        station_x=stations["x"].to_numpy(F),
+        station_y=stations["y"].to_numpy(F),
+        station_z=stations["z"].to_numpy(F),
+        pick_time=picks["time"].to_numpy(F),
+        pick_station=picks["station"].map(ids).to_numpy(INT),
+        pick_phase=(picks["phase"] == "S").to_numpy(INT),
+    )
+
+
+@pytest.fixture(scope="module")
+def case():
+    stations = grid_stations()
+    picks, truth = synthetic_picks(stations)
+    return stations, picks, truth
+
+
+def _run(case, **kw):
+    stations, picks, _ = case
+    kw = {"model": R.TravelTimeModel.homogeneous(VP, VS, 1.0)} | kw
+    return R.associate(**_arrays(stations, picks), **limits(stations), **SMALL, **kw)
+
+
+class TestTable:
+    def test_homogeneous_is_straight_rays(self):
+        t = R.TravelTimeTable.homogeneous(6.0, 3.0, 0.5, 21, 11)
+        assert (t.nx, t.nz, t.delta) == (21, 11, 0.5)
+        x = np.arange(21)[:, None] * 0.5
+        z = np.arange(11)[None, :] * 0.5
+        np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6.0)
+        np.testing.assert_allclose(t.s_times, np.hypot(x, z) / 3.0)
+        assert "nx=21" in repr(t)
+
+    def test_interpolate(self):
+        t = R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 11, 11)
+        got = t.interpolate(np.array([3.0, 0.5, 20.0]), np.array([4.0, 0.0, 1.0]), "P")
+        assert got[0] == pytest.approx(1.0)
+        assert got[1] == pytest.approx(0.1)
+        assert np.isnan(got[2])
+        assert t.interpolate(np.array([3.0]), np.array([4.0]), "S")[0] == (
+            pytest.approx(5 / 3)
+        )
+
+    def test_from_times_and_files(self, tmp_path):
+        p = np.arange(12, dtype=F).reshape(4, 3)
+        t = R.TravelTimeTable.from_times(p, 2 * p, 2.0)
+        path = tmp_path / "t.pyocto"
+        t.write(path)
+        back = R.TravelTimeTable.read(path)
+        np.testing.assert_array_equal(back.p_times, p)
+        np.testing.assert_array_equal(back.s_times, 2 * p)
+        # PyOcto's format: int32 nx, int32 nz, float64 delta, then P and S
+        raw = path.read_bytes()
+        assert np.frombuffer(raw[:8], "<i4").tolist() == [4, 3]
+        assert np.frombuffer(raw[8:16], "<f8")[0] == 2.0
+        np.testing.assert_array_equal(np.frombuffer(raw[16:112], "<f8"), p.ravel())
+
+    @pytest.mark.parametrize(
+        "data, match",
+        [
+            (b"", "header"),
+            (
+                np.array([2, 2], "<i4").tobytes() + np.array([1.0]).tobytes(),
+                "truncated",
+            ),
+            (np.array([1, 2], "<i4").tobytes() + np.array([1.0]).tobytes(), "2 nodes"),
+            (np.array([2, 2], "<i4").tobytes() + np.array([-1.0]).tobytes(), "delta"),
+            (
+                np.array([2, 2], "<i4").tobytes()
+                + np.array([1.0] + [np.nan] * 8).tobytes(),
+                "finite",
+            ),
+        ],
+    )
+    def test_read_rejects_bad_files(self, tmp_path, data, match):
+        path = tmp_path / "bad"
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match=match):
+            R.TravelTimeTable.read(path)
+
+    def test_huge_broadcast_inputs_are_rejected_before_copying(self):
+        huge = np.broadcast_to(np.zeros(1), (2**27, 2))
+        with pytest.raises(ValueError, match="nodes"):
+            R.TravelTimeTable.from_times(huge, huge, 1.0)
+        v = np.broadcast_to(np.ones(1), (2**40,))
+        with pytest.raises(ValueError, match="cell velocities"):
+            R.TravelTimeTable.from_velocities(v, v, 1.0, 3, 3)
+
+    def test_read_missing_file(self, tmp_path):
+        with pytest.raises(ValueError):
+            R.TravelTimeTable.read(tmp_path / "nope")
+
+    @pytest.mark.parametrize(
+        "args, match",
+        [
+            ((np.zeros((2, 2)), np.zeros((2, 3)), 1.0), "shape"),
+            ((np.zeros((1, 2)), np.zeros((1, 2)), 1.0), "2 nodes"),
+            ((np.zeros((2, 2)), np.zeros((2, 2)), 0.0), "delta"),
+            ((np.full((2, 2), np.inf), np.zeros((2, 2)), 1.0), "finite"),
+        ],
+    )
+    def test_from_times_rejects(self, args, match):
+        with pytest.raises(ValueError, match=match):
+            R.TravelTimeTable.from_times(*args)
+
+    @pytest.mark.parametrize("solver", ["plfd", "fmm"])
+    def test_from_velocities_half_space(self, solver):
+        t = R.TravelTimeTable.from_velocities(
+            np.full(40, 6.0), np.full(40, 3.5), 1.0, 61, 41, solver=solver
+        )
+        x = np.arange(61)[:, None]
+        z = np.arange(41)[None, :]
+        np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6.0, atol=1e-3)
+        np.testing.assert_allclose(t.s_times, np.hypot(x, z) / 3.5, atol=2e-3)
+
+    @pytest.mark.parametrize(
+        "kw, match",
+        [
+            (dict(solver="podvin"), "solver"),
+            (dict(vp=np.full(3, 6.0)), "cell velocities"),
+            (dict(vp=np.full(4, -6.0)), "velocit"),
+            (dict(delta=np.nan), "delta"),
+        ],
+    )
+    def test_from_velocities_rejects(self, kw, match):
+        args = dict(vp=np.full(4, 6.0), vs=np.full(4, 3.5), delta=1.0, nx=5, nz=5)
+        args |= kw
+        solver = args.pop("solver", "plfd")
+        with pytest.raises(ValueError, match=match):
+            R.TravelTimeTable.from_velocities(**args, solver=solver)
+
+    def test_bad_phase(self):
+        t = R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3)
+        with pytest.raises(ValueError, match="phase"):
+            t.interpolate(np.zeros(1), np.zeros(1), "Q")
+
+
+class TestModel:
+    def test_homogeneous_travel_time(self):
+        m = R.TravelTimeModel.homogeneous(5.0, 3.0, 1.0)
+        assert m.kind == "homogeneous"
+        assert "homogeneous" in repr(m)
+        tt = m.travel_time(
+            np.array([3.0]), np.array([4.0]), np.array([0.0]), "P", 0.0, 0.0, 0.0
+        )
+        assert tt[0] == pytest.approx(1.0)
+        tt = m.travel_time(
+            np.array([3.0]),
+            np.array([4.0]),
+            np.array([0.0]),
+            "S",
+            0.0,
+            0.0,
+            0.0,
+            station_residual=0.5,
+        )
+        assert tt[0] == pytest.approx(5 / 3 + 0.5)
+
+    def test_table_travel_time_with_elevation(self):
+        table = R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 11, 11)
+        m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5.0)
+        assert m.kind == "table"
+        args = (np.array([3.0]), np.array([0.0]), np.array([4.0]), "P", 0.0, 0.0)
+        assert m.travel_time(*args, 0.0)[0] == pytest.approx(1.0)
+        # a station 1 km up: 1 km more at the surface velocity
+        assert m.travel_time(*args, -1.0)[0] == pytest.approx(1.2)
+
+    def test_station_tables(self):
+        # stations 2 nodes below the tables' tops
+        v = np.full(12, 5.0)
+        table = R.TravelTimeTable.from_velocities(v, v * 0.6, 1.0, 11, 13, source=2)
+        m = R.TravelTimeModel.station_tables([table, table], 2, 1.0)
+        assert m.kind == "station_tables"
+        args = (np.array([3.0]), np.array([0.0]), np.array([4.0]), "P", 0.0, 0.0, 0.0)
+        assert m.travel_time(*args, station=1)[0] == pytest.approx(1.0)
+        with pytest.raises(ValueError, match="table row"):
+            m.travel_time(*args, station=2)
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda: R.TravelTimeModel.homogeneous(-5.0, 3.0, 1.0),
+            lambda: R.TravelTimeModel.homogeneous(5.0, 3.0, np.nan),
+            lambda: R.TravelTimeModel.homogeneous(
+                5.0, 3.0, 1.0, association_cutoff_distance=-1.0
+            ),
+            lambda: R.TravelTimeModel.table(
+                R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3),
+                1.0,
+                surface_p_velocity=0.0,
+            ),
+        ],
+    )
+    def test_rejects(self, make):
+        with pytest.raises(ValueError):
+            make()
+
+
+class TestAssociate:
+    def test_finds_the_events(self, case):
+        _, picks, truth = case
+        out = _run(case)
+        assert len(out["time"]) == len(truth)
+        np.testing.assert_allclose(out["time"], truth["time"], atol=0.5)
+        np.testing.assert_allclose(out["x"], truth["x"], atol=4.0)
+        np.testing.assert_allclose(out["y"], truth["y"], atol=4.0)
+        ev = picks["event"].to_numpy()[out["assignment_pick"]]
+        assert (ev == out["assignment_event"]).mean() > 0.97
+        assert out["n_picks"].sum() == len(out["assignment_pick"])
+        assert np.abs(out["assignment_residual"]).max() < 1.5
+
+    def test_legacy_matches_default_here(self, case):
+        a, b = _run(case), _run(case, legacy_pyocto=True)
+        for k in a:
+            np.testing.assert_array_equal(a[k], b[k])
+
+    def test_outputs_are_moved(self, case):
+        out = _run(case)
+        for name, arr in out.items():
+            assert arr.flags.owndata is False and arr.base is not None, name
+
+    def test_inputs_are_not_copied(self, case):
+        stations, picks, _ = case
+        arrays = _arrays(stations, picks)
+        arrays["station_p_residual"] = np.zeros(len(stations))
+        arrays["station_s_residual"] = np.zeros(len(stations))
+        out = R.associate(
+            **arrays,
+            model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+            **limits(stations),
+            **SMALL,
+            _debug_input_addresses=True,
+        )
+        seen = out["_input_addresses"]
+        for name, arr in arrays.items():
+            assert seen[name] == arr.ctypes.data, name
+        assert "_input_addresses" not in _run(case)
+
+    def test_no_picks(self, case):
+        stations, picks, _ = case
+        arrays = _arrays(stations, picks.iloc[:0])
+        out = R.associate(
+            **arrays,
+            model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+            **limits(stations),
+        )
+        assert all(len(v) == 0 for v in out.values())
+
+    def test_residuals_shift_the_origin(self, case):
+        stations, _, _ = case
+        n = len(stations)
+        a = _run(case)
+        b = _run(
+            case, station_p_residual=np.full(n, 0.5), station_s_residual=np.zeros(n)
+        )
+        assert not np.array_equal(a["time"], b["time"])
+
+    def test_location_model(self, case):
+        out = _run(case, location_model=R.TravelTimeModel.homogeneous(VP, VS, 1.0))
+        np.testing.assert_array_equal(out["time"], _run(case)["time"])
+
+    @pytest.mark.parametrize(
+        "change, match",
+        [
+            (dict(pick_phase=2), "phase"),
+            (dict(pick_station=99), "station"),
+            (dict(pick_time=np.nan), "finite"),
+            (dict(station_x=np.inf), "finite"),
+        ],
+    )
+    def test_rejects_bad_rows(self, case, change, match):
+        stations, picks, _ = case
+        arrays = _arrays(stations, picks)
+        for k, v in change.items():
+            arrays[k] = arrays[k].copy()
+            arrays[k][0] = v
+        with pytest.raises(ValueError, match=match):
+            R.associate(
+                **arrays,
+                model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+                **limits(stations),
+            )
+
+    @pytest.mark.parametrize(
+        "kw",
+        [
+            dict(n_picks=0),
+            dict(refinement_iterations=0),
+            dict(location_split_depth=4, location_split_return=4),
+            dict(location_split_depth=21, location_split_return=4),
+            dict(time_slicing=-1.0),
+            dict(min_node_size=np.nan),
+            dict(xlim=(1.0, 0.0)),
+            dict(time_before=-1.0),
+        ],
+    )
+    def test_rejects_bad_settings(self, case, kw):
+        stations, picks, _ = case
+        args = limits(stations) | kw
+        with pytest.raises(ValueError):
+            R.associate(
+                **_arrays(stations, picks),
+                model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+                **args,
+            )
+
+    def test_mismatched_lengths(self, case):
+        stations, picks, _ = case
+        arrays = _arrays(stations, picks)
+        arrays["pick_phase"] = arrays["pick_phase"][:-1]
+        with pytest.raises(ValueError, match="elements"):
+            R.associate(
+                **arrays,
+                model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+                **limits(stations),
+            )
+
+    def test_station_table_count_must_match(self, case):
+        stations, picks, _ = case
+        tables = [R.TravelTimeTable.homogeneous(VP, VS, 1.0, 200, 60)]
+        model = R.TravelTimeModel.station_tables(tables, 0, 1.0)
+        with pytest.raises(ValueError, match="table"):
+            R.associate(**_arrays(stations, picks), model=model, **limits(stations))
+
+    def test_defaults(self):
+        assert R.DEFAULTS["n_picks"] == 10
+        assert R.DEFAULTS["time_slicing"] == 1200.0
+        assert R.DEFAULTS["legacy_pyocto"] is False
+
+
+@st.composite
+def fuzz_case(draw):
+    n_st = draw(st.integers(0, 6))
+    n_pk = draw(st.integers(0, 40))
+    floats = st.floats(allow_nan=True, allow_infinity=True, width=64)
+    coords = arrays(F, n_st, elements=st.one_of(st.floats(-50, 50), floats))
+    return dict(
+        station_x=draw(coords),
+        station_y=draw(coords),
+        station_z=draw(arrays(F, n_st, elements=st.floats(-2, 30))),
+        pick_time=draw(arrays(F, n_pk, elements=st.one_of(st.floats(0, 3000), floats))),
+        pick_station=draw(arrays(INT, n_pk, elements=st.integers(-2, n_st))),
+        pick_phase=draw(arrays(INT, n_pk, elements=st.integers(-1, 2))),
+        n_picks=draw(st.integers(0, 6)),
+        min_node_size=draw(st.sampled_from([0.0, 1.0, 10.0, np.nan])),
+        legacy_pyocto=draw(st.booleans()),
+    )
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(fuzz_case())
+def test_fuzz_never_crashes(kw):
+    try:
+        out = R.associate(
+            **kw,
+            model=R.TravelTimeModel.homogeneous(VP, VS, 1.0),
+            xlim=(-60.0, 60.0),
+            ylim=(-60.0, 60.0),
+            zlim=(0.0, 30.0),
+            time_before=30.0,
+            n_p_picks=1,
+            n_s_picks=1,
+            n_p_and_s_picks=1,
+        )
+    except ValueError:
+        return
+    assert len(out["assignment_event"]) == out["n_picks"].sum()
+
+
+@settings(max_examples=80, deadline=None)
+@given(
+    nx=st.integers(-3, 6),
+    nz=st.integers(-3, 6),
+    delta=st.floats(allow_nan=True, allow_infinity=True),
+    rest=st.binary(max_size=200),
+)
+def test_fuzz_table_files(nx, nz, delta, rest, tmp_path_factory):
+    path = tmp_path_factory.mktemp("fuzz") / "t"
+    path.write_bytes(
+        np.array([nx, nz], "<i4").tobytes() + np.array([delta]).tobytes() + rest
+    )
+    try:
+        t = R.TravelTimeTable.read(path)
+    except ValueError:
+        return
+    assert t.p_times.shape == (nx, nz)
+
+
+DETERMINISM = """
+import json, sys
+import numpy as np
+sys.path.insert(0, {here!r})
+from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
+from aseis._aseis import pyocto as R
+stations = grid_stations(6)
+picks, _ = synthetic_picks(stations, 40, gap=20.0, false_per_event=20)
+ids = {{s: i for i, s in enumerate(stations["id"])}}
+v = np.full(80, VP)
+table = R.TravelTimeTable.from_velocities(v, v * VS / VP, 1.0, 200, 81)
+out = {{}}
+for name, model in [("0d", R.TravelTimeModel.homogeneous(VP, VS, 1.0)),
+                    ("1d", R.TravelTimeModel.table(table, 1.0))]:
+    for legacy in (False, True):
+        r = R.associate(stations["x"].to_numpy(), stations["y"].to_numpy(),
+            stations["z"].to_numpy(), picks["time"].to_numpy(),
+            picks["station"].map(ids).to_numpy(np.int64),
+            (picks["phase"] == "S").to_numpy(np.int64), model=model,
+            time_slicing=200.0, legacy_pyocto=legacy, **limits(stations), **SMALL)
+        out[f"{{name}}{{legacy}}"] = {{k: v.tolist() for k, v in r.items()}}
+print(json.dumps(out))
+"""
+
+
+def test_same_results_for_any_thread_count():
+    code = DETERMINISM.format(here=os.path.dirname(__file__))
+    runs = []
+    for threads in ("1", "3", None):
+        env = dict(os.environ)
+        env.pop("RAYON_NUM_THREADS", None)
+        if threads:
+            env["RAYON_NUM_THREADS"] = threads
+        proc = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        runs.append(json.loads(proc.stdout))
+    assert runs[0] == runs[1] == runs[2]
+    assert all(len(r["time"]) > 30 for r in runs[0].values())
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc")
+def test_runs_on_aseis_pool():
+    here = os.path.dirname(__file__)
+    assert_runs_on_aseis_pool(
+        f"import sys; sys.path.insert(0, {here!r})\n"
+        "import numpy as np\n"
+        "from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, "
+        "synthetic_picks\n"
+        "from aseis._aseis import pyocto as R\n"
+        "s = grid_stations()\n"
+        "p, _ = synthetic_picks(s, 30, gap=20.0)\n"
+        "ids = {x: i for i, x in enumerate(s['id'])}\n"
+        "R.TravelTimeTable.from_velocities(np.full(9, 6.0), np.full(9, 3.5), 1.0, "
+        "10, 10)\n"
+        "R.associate(s['x'].to_numpy(), s['y'].to_numpy(), s['z'].to_numpy(), "
+        "p['time'].to_numpy(), p['station'].map(ids).to_numpy(np.int64), "
+        "(p['phase'] == 'S').to_numpy(np.int64), "
+        "model=R.TravelTimeModel.homogeneous(VP, VS, 1.0), time_slicing=100.0, "
+        "**limits(s), **SMALL)\n",
+        threads=3,
+    )

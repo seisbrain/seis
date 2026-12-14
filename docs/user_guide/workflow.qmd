@@ -6,7 +6,7 @@ Picks → associate → locate → relocate → focal mechanisms, all in pandas 
 
 | Step | Program | Call |
 |---|---|---|
-| 1. Associate | PyOcto (coming) | |
+| 1. Associate | [PyOcto](pyocto.qmd) | `associate(picks, stations, model)` |
 | 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model)` |
 | 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
 | 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
@@ -57,7 +57,7 @@ picks.head(3)
 
 ## 1. Associate
 
-Coming: `aseis.pyocto` will group picks without events into events. Until then, picks need an `event_id`.
+[PyOcto](pyocto.qmd) groups picks without events into events. The picks here already have an `event_id`, so this example starts at step 2.
 
 ## 2. Locate
 

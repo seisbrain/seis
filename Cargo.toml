@@ -8,6 +8,7 @@ members = [
   "crates/aseis-hypoinverse",
   "crates/aseis-nonlinloc",
   "crates/aseis-pick",
+  "crates/aseis-pyocto",
   "crates/aseis-py",
 ]
 exclude = ["fuzz"]

@@ -1018,6 +1018,68 @@ class TestResults:
         notes = T.new_rows("events", "p", event_id=["a"], comments=[("x",)])
         assert list(notes.columns) == ["event_id", "comments"]
 
+    def test_new_events(self, full_tables):
+        """Associator output: two new events from unassociated picks, one
+        pick shared by both and one without an id."""
+        picks = full_tables.picks.drop(columns="event_id").iloc[:4].copy()
+        picks.iloc[3, picks.columns.get_loc("resource_id")] = ""
+        origins = T.new_rows(
+            "origins",
+            "assoc",
+            time=np.full(2, np.datetime64("2024-05-01T12:00:05", "ns")),
+            latitude=[1.0, 2.0],
+            longitude=0.0,
+        )
+        out = T.new_events(
+            "assoc",
+            origins,
+            picks,
+            arrival_origin=[0, 0, 1, 1, 1],
+            arrival_pick=[0, 1, 1, 2, 3],
+            phase=["P", "S", "S", "P", "P"],
+            time_residual=[0.1, 0.2, 0.3, 0.4, 0.5],
+        )
+        assert isinstance(out, T.EventTables)
+        events = out.events["event_id"].tolist()
+        assert len(events) == 2 and all("assoc/event" in e for e in events)
+        assert out.events["author"].tolist() == ["aseis/assoc"] * 2
+        assert out.events["preferred_origin_id"].tolist() == (
+            origins["resource_id"].tolist()
+        )
+        assert out.origins["event_id"].tolist() == events
+        assert out.picks["event_id"].tolist() == [events[0]] * 2 + [events[1]] * 3
+        ids = picks["resource_id"].tolist()
+        assert out.picks["resource_id"].tolist()[:4] == ids[:2] + ids[1:3]
+        assert "assoc/pick" in out.picks["resource_id"].iloc[4]
+        assert out.arrivals["pick_id"].tolist() == out.picks["resource_id"].tolist()
+        assert out.arrivals["origin_id"].tolist() == (
+            [origins["resource_id"].iloc[0]] * 2 + [origins["resource_id"].iloc[1]] * 3
+        )
+        assert out.arrivals["time_residual"].tolist() == [0.1, 0.2, 0.3, 0.4, 0.5]
+        cat = T.from_tables(out, "obspy")
+        assert [len(e.picks) for e in cat] == [2, 3]
+        assert (
+            cat[1].preferred_origin().arrivals[2].pick_id.id
+            == (out.picks["resource_id"].iloc[4])
+        )
+        # an origin without an id gets one; no picks give pickless events
+        bare = origins.assign(resource_id="")
+        alone = T.new_events("assoc", bare)
+        assert alone.origins["resource_id"].str.contains("assoc/origin").all()
+        assert len(alone.picks) == len(alone.arrivals) == 0
+
+    def test_new_events_rejects(self, full_tables):
+        picks = full_tables.picks.iloc[:2]
+        origins = T.new_rows("origins", "assoc", latitude=[1.0])
+        with pytest.raises(ValueError, match="without event ids"):
+            T.new_events("assoc", origins.assign(event_id="x"))
+        with pytest.raises(ValueError, match="one length"):
+            T.new_events("assoc", origins, picks, arrival_origin=[0], arrival_pick=[])
+        with pytest.raises(ValueError, match="rows of origins and picks"):
+            T.new_events("assoc", origins, picks, arrival_origin=[1], arrival_pick=[0])
+        with pytest.raises(ValueError, match="rows of origins and picks"):
+            T.new_events("assoc", origins, picks, arrival_origin=[0], arrival_pick=[2])
+
     def test_new_rows_take_arrow_strings_without_copy(self):
         import pyarrow as pa
 

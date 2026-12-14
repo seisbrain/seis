@@ -10,6 +10,7 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 | NonLinLoc | `crates/aseis-nonlinloc` | `aseis.nonlinloc` | `vendor/nonlinloc` (C, GPL-3) |
 | HypoDD | `crates/aseis-hypodd` | `aseis.hypodd` | not vendored; black-box binary only (see Licensing) |
 | Pickers (FilterPicker, ObsPy triggers) | `crates/aseis-pick` | `aseis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
+| PyOcto 0.2.2 | `crates/aseis-pyocto` | `aseis.pyocto` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
 
 ## Layout
 

@@ -31,7 +31,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
-use crate::common::{Addresses, MAX_ROWS, count, detach, rows_checked, value_error, view};
+use crate::common::{Addresses, Columns, MAX_ROWS, count, detach, rows_checked, value_error, view};
 
 fn bad(name: &str, why: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(format!("{name}: {why}"))
@@ -427,6 +427,90 @@ impl PyProjection {
             py.detach(|| a.iter().zip(&b).map(|(&x, &y)| f(x, y)).unzip());
         Ok((u.into_pyarray(py), v.into_pyarray(py)))
     }
+}
+
+/// Parse a GrowClust event list (the text of ``fin_evlist``) in format
+/// ``fmt`` (``evlist_fmt``: 0 = evlist, 1 = phase-file event lines, 2 =
+/// GrowClust catalog, 3 = HypoInverse-like). ``path`` names the file in
+/// errors. Returns columns ``id`` (int64), ``time`` (s since 1970),
+/// ``latitude``, ``longitude``, ``depth`` (km, as written) and
+/// ``magnitude``.
+#[pyfunction]
+#[pyo3(signature = (text, fmt, path = "<event list>"))]
+fn parse_event_list<'py>(
+    py: Python<'py>,
+    text: &str,
+    fmt: i64,
+    path: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let e = aseis_growclust::io::parse_event_list(text, fmt, path).map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put("id", e.id)?
+        .put("time", e.time)?
+        .put("latitude", e.lat)?
+        .put("longitude", e.lon)?
+        .put("depth", e.depth)?
+        .put("magnitude", e.mag)?;
+    Ok(out.into_dict())
+}
+
+/// Parse a GrowClust station list (``fin_stlist``) in format ``fmt``
+/// (``stlist_fmt``: 0 = SEED channel lines, 1 = ``[net] sta lat lon``, 2 =
+/// ``[net] sta lat lon elev``). Returns columns ``station`` (text, the
+/// name GrowClust matches; a network code is not kept), ``latitude``,
+/// ``longitude`` and ``elevation`` (m, 0 for formats 0 and 1).
+#[pyfunction]
+#[pyo3(signature = (text, fmt, path = "<station list>"))]
+fn parse_station_list<'py>(
+    py: Python<'py>,
+    text: &str,
+    fmt: i64,
+    path: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let st = aseis_growclust::io::parse_station_list(text, fmt, path).map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put_str("station", &st.name)?
+        .put("latitude", st.lat)?
+        .put("longitude", st.lon)?
+        .put("elevation", st.elev)?;
+    Ok(out.into_dict())
+}
+
+/// Parse GrowClust differential times (``fin_xcordat``, text format):
+/// ``# id1 id2 [otc]`` pair lines, each followed by ``sta dt rxcor phase``
+/// lines. Returns columns ``id1``, ``id2`` (int64), ``station`` (text),
+/// ``dt`` (s, as written), ``rxcor`` and ``phase`` (1 = P, 2 = S; phases
+/// other than S are P, as in the original).
+#[pyfunction]
+#[pyo3(signature = (text, path = "<xcordata>"))]
+fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
+    let x = aseis_growclust::io::parse_xcor(text, path).map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put("id1", x.id1)?
+        .put("id2", x.id2)?
+        .put_str("station", &x.station)?
+        .put("dt", x.dt)?
+        .put("rxcor", x.rxcor)?
+        .put("phase", x.phase)?;
+    Ok(out.into_dict())
+}
+
+/// Parse a GrowClust velocity model (``fin_vzmdl``): one ``depth vp vs``
+/// line per point (km, km/s; Vs 0 means Vp / vpvs_factor). Returns
+/// columns ``depth``, ``vp`` and ``vs`` as written.
+#[pyfunction]
+#[pyo3(signature = (text, path = "<velocity model>"))]
+fn parse_velocity_model<'py>(
+    py: Python<'py>,
+    text: &str,
+    path: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let m = aseis_growclust::io::parse_velocity_model(text, path).map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put("depth", m.depth)?
+        .put("vp", m.vp)?
+        .put("vs", m.vs)?;
+    Ok(out.into_dict())
 }
 
 /// Parse a NonLinLoc grid header (``*.hdr``). Returns a dict with ``n``
@@ -1045,6 +1129,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(relocate, m)?)?;
     m.add_function(wrap_pyfunction!(relocate_3d, m)?)?;
     m.add_function(wrap_pyfunction!(parse_nll_header, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_event_list, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_station_list, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_xcor, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_velocity_model, m)?)?;
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("MAX_EVENTS", aseis_growclust::MAX_EVENTS)?;
     m.add("MAX_STATIONS", aseis_growclust::MAX_STATIONS)?;

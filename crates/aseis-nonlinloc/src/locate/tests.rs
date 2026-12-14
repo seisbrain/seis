@@ -771,6 +771,80 @@ fn boundary_rejection_and_minimal_search() {
     }
 }
 
+/// The grid search's `prob_max` is the maximum of its normalized pdf for
+/// every method; legacy, the original's value re-evaluated with the origin
+/// time, which for EDT_OT_WT is not the pdf at the hypocentre node.
+#[test]
+fn grid_search_prob_max_is_the_pdf_maximum() {
+    let g = grids(TimeGridMode::Grid3D);
+    let arr = synthetic(g, [1.0, -2.0, 7.0], 0.0, 3);
+    for method in [
+        Method::EdtOtWt,
+        Method::Edt,
+        Method::EdtOtWtMl,
+        Method::GauAnalytic,
+    ] {
+        let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
+        cfg.keep_pdf = true;
+        let loc = locate_one(&arr, g, &cfg);
+        let best = loc
+            .pdf
+            .iter()
+            .map(|c| c[6])
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (best.exp() - loc.prob_max).abs() < 1e-12 * loc.prob_max,
+            "{method:?}: {} {}",
+            best.exp(),
+            loc.prob_max
+        );
+        cfg.legacy_nonlinloc = true;
+        let legacy = locate_one(&arr, g, &cfg);
+        let at = legacy
+            .pdf
+            .iter()
+            .find(|c| c[..3] == legacy.hypocenter)
+            .unwrap()[6]
+            .exp();
+        // the re-evaluation adds the maximum-likelihood origin-time term
+        // to the methods that search without it
+        let reevaluated = matches!(method, Method::Edt | Method::EdtOtWt);
+        let rel = (legacy.prob_max - at).abs() / at;
+        assert_eq!(
+            rel > 0.01,
+            reevaluated,
+            "{method:?}: {} {at}",
+            legacy.prob_max
+        );
+    }
+}
+
+/// Grid-search nodes without travel times have zero probability: with
+/// picks so inconsistent that every valid ln pdf is below the original's
+/// sentinel (-1e20), `prob_max` and the pdf are still those of the valid
+/// nodes.
+#[test]
+fn grid_search_ignores_nodes_without_travel_times() {
+    let mut g = grids(TimeGridMode::Grid3D).to_vec();
+    // no travel times west of x = -10 km for the first station
+    g[0].times.slice_mut(ndarray::s![..10, .., ..]).fill(-1.0);
+    let mut arr = synthetic(&g, [1.0, -2.0, 7.0], 0.0, 0);
+    arr[1].second += 1.0e11;
+    let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::GauAnalytic);
+    cfg.keep_pdf = true;
+    let loc = locate_one(&arr, &g, &cfg);
+    let valid: Vec<f64> = loc
+        .pdf
+        .iter()
+        .map(|c| c[6])
+        .filter(|v| !v.is_nan())
+        .collect();
+    assert!(valid.len() < loc.pdf.len());
+    let best = valid.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(best.is_finite() && loc.prob_max.is_finite());
+    assert!((best.exp() - loc.prob_max).abs() < 1e-12 * loc.prob_max);
+}
+
 /// Without scatter samples the oct-tree statistics come from the leaves
 /// and agree with the sample statistics.
 #[test]

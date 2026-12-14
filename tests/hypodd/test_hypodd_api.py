@@ -1179,17 +1179,66 @@ def test_relocate_docstrings_share_their_sections():
     the static reference pages), so their shared sections are written twice:
     they must stay identical, and name every parameter of the signature."""
     df, obj = _doc_parameters(hypodd.relocate_df), _doc_parameters(hypodd.relocate)
-    assert {k: v for k, v in obj.items() if k not in ("output", "inplace")} == df
+    assert {
+        k: v for k, v in obj.items() if k.split(" : ")[0] not in ("output", "inplace")
+    } == df
     for function, params in ((hypodd.relocate_df, df), (hypodd.relocate, obj)):
         names = {n.strip() for line in params for n in line.split(":")[0].split(",")}
         signature = inspect.signature(function).parameters
         assert names == {n for n in signature if n != "removed"}
     a, b = _doc_sections(hypodd.relocate_df), _doc_sections(hypodd.relocate)
-    for title in ("Raises", "Warns", "Notes"):
+    for title in ("Raises", "Warns"):
         assert a[title] == b[title], title
+    # relocate adds a paragraph on inplace.
+    assert b["Notes"].startswith(a["Notes"] + "\n\n")
     assert (
         list(a) == list(b) == ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
     )
+
+
+#: Parameters documented differently where they differ: the tables (dicts
+#: of arrays or DataFrames), and max_distance, solver and iterations, whose
+#: defaults or meaning depend on the function.
+DIFFERING = {
+    "events",
+    "stations",
+    "velocity_model",
+    "catalog_dt",
+    "cross_dt",
+    "max_distance",
+    "solver",
+    "iterations",
+}
+
+
+def test_shared_parameters_are_documented_alike():
+    """A parameter of several functions has the same entry (type line and
+    meaning) in each, unless it is one of DIFFERING; ph2dt's max_distance
+    (MAXDIST) is the same in ph2dt and catalog_differential_times."""
+    functions = (
+        hypodd.ph2dt,
+        hypodd.catalog_differential_times,
+        hypodd.relocate_df,
+        hypodd.relocate,
+        hypodd.relocate_arrays,
+    )
+    seen: dict[str, tuple[str, str, str]] = {}
+    shared = set()
+    for function in functions:
+        for line, text in _doc_parameters(function).items():
+            name = line.split(" : ")[0]
+            if name in DIFFERING:
+                continue
+            if name in seen:
+                assert seen[name][1:] == (line, text), (name, seen[name][0])
+                shared.add(name)
+            else:
+                seen[name] = (function.__name__, line, text)
+    assert {"min_weight", "max_observations", "phases", "lsqr_errors"} <= shared
+    ph2dt = _doc_parameters(hypodd.ph2dt)
+    cdt = _doc_parameters(hypodd.catalog_differential_times)
+    maxdist = [k for k in ph2dt if k.startswith("max_distance")]
+    assert ph2dt[maxdist[0]] == cdt[maxdist[0]]
 
 
 def test_cluster_status_codes():

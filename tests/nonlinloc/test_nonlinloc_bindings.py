@@ -170,7 +170,7 @@ def test_grid2time_phases_and_solvers(tmp_path):
             homogeneous, origin, spacing, ["A"], xyz[1:], phase="P", solver=solver
         )
         np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
-    assert _nll.DEFAULTS["solver"] == "fmm"
+    assert _nll.DEFAULTS["solver"] == nll.DEFAULTS["solver"] == "plfd"
     for bad, match in [
         ({"solver": "podvin"}, "solver"),
         ({"phase": ["P"]}, "2 models for 1 phases"),

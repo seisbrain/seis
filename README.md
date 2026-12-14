@@ -1,18 +1,54 @@
+![aseis](https://raw.githubusercontent.com/seisbrain/aseis/main/docs/assets/logo-hero-light.svg)
+
 # Aseis
+
+[![PyPI](https://img.shields.io/pypi/v/aseis)](https://pypi.org/project/aseis/)
+[![Python](https://img.shields.io/pypi/pyversions/aseis)](https://pypi.org/project/aseis/)
+[![test](https://github.com/seisbrain/aseis/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/seisbrain/aseis/actions/workflows/test.yaml)
+[![docs](https://github.com/seisbrain/aseis/actions/workflows/docs.yaml/badge.svg?branch=main)](https://github.com/seisbrain/aseis/actions/workflows/docs.yaml)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/aseis/blob/main/LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Faseis-b4441f)](https://seisbrain.github.io/aseis/)
+
+A complete earthquake seismology environment in Python: association, location, relocation and focal mechanisms on ObsPy catalogs.
+
+**Documentation: https://seisbrain.github.io/aseis/**
 
 > [!WARNING]
 > Aseis is currently a high-risk experiment and you shouldn't use it. It is an agent-driven port of popular earthquake seismology software to Rust with a Python interface. 
 
 `Aseis` is the (A)gentic (S)eismic (E)nvironment (I)ncluding (S)kills.
 
-It has the following goals:
+## Install
 
-1. Include a complete seismic environment, including pre-compiled binaries, of popular seismic programs which is easily installable. 
+```bash
+pip install "aseis>=0.1"
+```
 
-2. Provide agentic skills for making off-the-shelf coding agents more proficient at common seismic tasks and research. 
+Python 3.14 or newer. The wheels are self-contained: no compiler or original binaries needed.
 
-3. Enable interactive human-in-the loop planning and execution. 
+## Example
+
+```python
+import aseis.hypoinverse
+from aseis import examples
+
+ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
+located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
+depth = located[0].preferred_origin().depth / 1000
+print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
+```
+
+## Steps
+
+| Step | Program | Docs |
+|---|---|---|
+| Associate | PyOcto (coming) | |
+| Locate | Hypoinverse: damped least squares in 1D models | [aseis.hypoinverse](https://seisbrain.github.io/aseis/user-guide/hypoinverse.html) |
+| Locate | NonLinLoc: probabilistic, full uncertainty | [aseis.nonlinloc](https://seisbrain.github.io/aseis/user-guide/nonlinloc.html) |
+| Relocate | GrowClust: hierarchical clustering | [aseis.growclust](https://seisbrain.github.io/aseis/user-guide/growclust.html) |
+| Relocate | HypoDD: double difference | [aseis.hypodd](https://seisbrain.github.io/aseis/user-guide/hypodd.html) |
+| Focal mechanisms | HASH: P polarities and S/P ratios | [aseis.hash](https://seisbrain.github.io/aseis/user-guide/hash.html) |
 
 ## License
 
-Aseis is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+GNU General Public License v3.0; see [LICENSE](https://github.com/seisbrain/aseis/blob/main/LICENSE).

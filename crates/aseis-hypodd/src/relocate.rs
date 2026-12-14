@@ -621,7 +621,7 @@ pub struct SelectionStats {
     /// Catalog observations kept.
     pub ct_kept: usize,
     /// Cross-correlation observations dropped for an unknown origin time
-    /// correction with combined data.
+    /// correction (-999 in dt.cc).
     pub cc_unknown_otc: usize,
     /// Observations at stations with invalid coordinates (dropped).
     pub bad_station: usize,
@@ -836,8 +836,10 @@ pub fn relocate(
             if !keep(e1, e2, s, ph, cc.weight[k]) {
                 continue;
             }
+            // hypoDD drops an unknown OTC with any data selection (probed
+            // with cross-correlation data only: see PORTING.md).
             let otc = cc.otc_at(k);
-            if otc.is_nan() && config.data == DataTypes::Both {
+            if otc.is_nan() {
                 sel.cc_unknown_otc += 1;
                 continue;
             }
@@ -847,7 +849,7 @@ pub fn relocate(
                 station: s,
                 phase: ph,
                 cc: true,
-                dt: cc.dt[k] - if otc.is_nan() { 0.0 } else { otc },
+                dt: cc.dt[k] - otc,
                 weight: cc.weight[k],
                 input_row: k,
             });
@@ -2483,8 +2485,8 @@ mod tests {
         cfg.obs_ct = 1000;
         let r = go(&cfg);
         assert_eq!(r.events.status, vec![EventStatus::Isolated.code(); 8]);
-        // Unknown origin time corrections are dropped with combined data
-        // and read as zero otherwise; the sign of known ones matters.
+        // Unknown origin time corrections are dropped with any data
+        // selection; the sign of known ones matters.
         let mut cc2 = cc.clone();
         cc2.otc[0] = f64::NAN;
         let r = run(&s, Some(&ct), Some(&cc2), &base);
@@ -2493,8 +2495,8 @@ mod tests {
         cfg.data = DataTypes::Cross;
         cfg.obs_cc = 4;
         let r = run(&s, None, Some(&cc2), &cfg);
-        assert_eq!(r.selection.cc_unknown_otc, 0);
-        assert_eq!(r.selection.cc_kept, cc2.len());
+        assert_eq!(r.selection.cc_unknown_otc, 1);
+        assert_eq!(r.selection.cc_kept, cc2.len() - 1);
         let mut cc3 = cc.clone();
         for k in 0..cc3.len() {
             cc3.otc[k] = 0.1;

@@ -75,13 +75,23 @@ def _renamed_keywords(func):
 
 
 def _search_grid(xy_points, z_top, max_depth, margin, spacing):
-    xs, ys = xy_points
-    x0 = math.floor((min(xs) - margin) / spacing) * spacing
-    y0 = math.floor((min(ys) - margin) / spacing) * spacing
-    nx = math.ceil((max(xs) + margin - x0) / spacing) + 1
-    ny = math.ceil((max(ys) + margin - y0) / spacing) + 1
+    """
+    The automatic search grid: horizontally, nodes from the stations' box
+    minus ``margin`` (as the reference wrapper's LOCGRID) and inside the
+    box plus ``margin``, so any grid covering that box (as those of
+    ``travel_time_grids`` with the same ``margin``) covers it whatever the
+    spacing; vertically, from ``z_top`` down to ``max_depth``.
+    """
+    origin, shape = [], []
+    for v in xy_points:
+        lo, hi = min(v) - margin, max(v) + margin
+        n = math.floor((hi - lo) / spacing) + 1
+        if n > 1 and lo + (n - 1) * spacing > hi:  # rounded past hi
+            n -= 1
+        origin.append(lo)
+        shape.append(n)
     nz = math.ceil((max_depth - z_top) / spacing - 1e-9) + 1
-    return [nx, ny, nz], [x0, y0, z_top], [spacing] * 3
+    return [*shape, nz], [*origin, z_top], [spacing] * 3
 
 
 def _positive(name: str, value) -> float:
@@ -262,103 +272,155 @@ def locate(
     return_arrays: bool = False,
 ):
     """
-    Locate the events of a catalog (NLLoc).
+    Locate the events of a catalog, as NLLoc does.
 
     Travel times come from ``grids`` (e.g. :func:`travel_time_grids` or
-    :func:`read_grid` of Grid2Time files, labelled ``NET_STA_LOC``) or
-    are computed from ``velocity_model`` for the picked stations (2D
-    grids, default solver; see :func:`travel_time_grids` for how its
-    times compare with NonLinLoc's). Each event's P and S picks are
-    located by oct-tree search on a grid covering all ``stations`` plus
-    ``margin`` km, down to ``max_depth`` km. The search grid, projection
-    and depths depend only on the stations and parameters, so an event
-    gets the same location alone or with others (events outside the grid
-    end on its boundary and are rejected). Parameters that are None take
-    their value from :data:`DEFAULTS`.
+    :func:`read_grid` of Grid2Time files, labelled ``NET_STA_LOC``) or are
+    computed from ``velocity_model`` for the picked stations (2D grids; see
+    :func:`travel_time_grids` for how their times compare with
+    NonLinLoc's). Each event's P and S picks are located by oct-tree search
+    on a grid covering all ``stations`` plus ``margin`` km (its nodes within
+    ``margin`` of the stations' box), down to ``max_depth`` km. The search
+    grid, projection and depths depend only on the stations and parameters,
+    so an event gets the same location alone or with others (events outside
+    the grid end on its boundary and are rejected). Parameters that are None
+    take their value from :data:`DEFAULTS`.
 
     Parameters
     ----------
-    catalog
-        Events with P and S picks (phase hints P, Pg, Pn, S, ...): an
-        ObsPy or obsplus pydantic catalog or event, or event tables
-        (anything :func:`aseis.core.tables.to_tables` reads).
-    stations
-        Inventory or DataFrame with the coordinates of the picked channels.
-    velocity_model
+    catalog : Catalog, Event or EventTables
+        Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
+        obsplus pydantic catalog or event, or event tables (anything
+        :func:`aseis.core.tables.to_tables` reads).
+    stations : Inventory or DataFrame
+        Coordinates of the picked channels.
+    velocity_model : VelocityModel, optional
         Layered model (depths km below sea level), if ``grids`` is None.
-    grids
+    grids : sequence of Grid, optional
         Travel-time grids; their projection is used.
-    projection
-        :class:`Projection` or TRANS string; by default that of the grids
-        or azimuthal equidistant around ``stations``.
-    search_grid
+    projection : Projection or str, optional
+        Map projection or TRANS string; by default that of the grids, or
+        azimuthal equidistant around ``stations``.
+    search_grid : tuple, optional
         ``(shape, origin, spacing)`` of the search grid (km, depth below
         sea level), instead of the automatic one.
-    grid_spacing, search_spacing
-        Node spacing (km) of computed travel-time grids and of the
-        search grid.
-    margin
-        Horizontal margin (km) of the search grid around the stations.
-    max_depth
-        Bottom (km below sea level) of the search grid; by default
-        ``DEFAULTS["max_depth"]``, or with ``grids`` the bottom of the
-        shallowest grid. With ``grids`` the automatic search grid also
-        starts no higher than the grids; its horizontal extent is not
-        reduced, so the grids must reach it (as those of
-        :func:`travel_time_grids` with the same ``margin`` do); picks of
-        smaller grids are dropped as ``grid_too_small`` with a
-        :class:`PickSkippedWarning`.
-    pick_uncertainty
+    grid_spacing : float, default 0.5
+        Node spacing (km) of computed travel-time grids.
+    search_spacing : float, default 1.0
+        Node spacing (km) of the automatic search grid.
+    margin : float, default 30.0
+        Horizontal margin (km) of the automatic search grid around the
+        stations.
+    max_depth : float, default 40.0
+        Bottom (km below sea level) of the automatic search grid; with
+        ``grids``, by default the bottom of the shallowest grid (see Notes).
+    pick_uncertainty : float, default 0.05
         Error (s) of picks without a time uncertainty.
-    solver
-        Solver of computed travel-time grids, ``"fmm"`` or ``"plfd"`` (see
+    solver : str, default "plfd"
+        Solver of computed travel-time grids, ``"plfd"`` or ``"fmm"`` (see
         :func:`travel_time_grids`).
-    search, octree, num_scatter, method, sigma_time, correlation_length, \
-gau2, min_phases, max_phases, min_s_phases, max_station_distance, \
-min_station_distance, duplicates, angles, phase_ids, delays, exclude, \
-seed, keep_scatter, keep_pdf, legacy_nonlinloc
-        Location parameters, as in :func:`locate_arrays`. The random
-        stream of each event is :func:`aseis.core.tables.stream_ids` of
-        its row of the event tables: of its resource id (a repeat shares
-        the stream of the first), or of its content when it has none.
-    output
+    search : str, default "octree"
+        ``"octree"`` or ``"grid"``, as in :func:`locate_arrays`.
+    octree : tuple, default (10, 10, 5, 0.01, 20000, True)
+        Oct-tree parameters, as in :func:`locate_arrays`.
+    num_scatter : int, default 1000
+        Number of pdf samples, as in :func:`locate_arrays`.
+    method : str, default "EDT_OT_WT"
+        Likelihood, as in :func:`locate_arrays`.
+    sigma_time : float, default 0.2
+        Travel-time error (s), as in :func:`locate_arrays`.
+    correlation_length : float, default 0.0
+        Correlation length (km), as in :func:`locate_arrays`.
+    gau2 : tuple or bool, default (0.02, 0.05, 2.0)
+        ``LOCGAU2`` parameters, as in :func:`locate_arrays`.
+    min_phases : int, default 4
+        Fewest phases to locate an event.
+    max_phases : int, default 2000
+        Most phases used.
+    min_s_phases : int, default 0
+        Fewest S phases to locate an event.
+    max_station_distance : float, default 9999.0
+        Ignore stations farther from the search grid centre (km).
+    min_station_distance : float, default -1.0
+        Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
+        off).
+    duplicates : str, default "reject"
+        Repeated station-phase picks, as in :func:`locate_arrays`.
+    angles : bool, default True
+        Report take-off angles from the grids' angle grids.
+    phase_ids : sequence of (str, list of str), optional
+        ``LOCPHASEID`` pairs, as in :func:`locate_arrays`.
+    delays : sequence of (str, str, float), default ()
+        ``LOCDELAY`` station corrections, as in :func:`locate_arrays`.
+    exclude : sequence of (str, str), default ()
+        ``LOCEXCLUDE`` arrivals to ignore, as in :func:`locate_arrays`.
+    seed : int, default 0
+        Random seed of the pdf samples (see Notes).
+    keep_scatter : bool, default False
+        Return the pdf samples (with ``return_arrays``).
+    keep_pdf : bool, default False
+        Return the pdf (with ``return_arrays``).
+    legacy_nonlinloc : bool, default False
+        Reproduce the original's defects, as in :func:`locate_arrays`.
+    output : str, optional
         ``"obspy"``, ``"pydantic"`` or ``"tables"``; by default the kind of
         ``catalog`` (:func:`aseis.core.tables.check_output`).
-    inplace
+    inplace : bool, default False
         Add the origins to the events of ``catalog`` instead of to copies
-        (needs ``output`` of the input's kind); the copies are made by
-        :func:`aseis.core.tables.output_results`.
-    return_arrays
+        (needs ``output`` of the input's kind).
+    return_arrays : bool, default False
         Also return the result of :func:`locate_arrays` (pdf, scatter...).
 
     Returns
     -------
-    The catalog, as ``output``, in which each located event has a new
-    preferred origin: time, latitude, longitude and depth (m) of the
-    maximum-likelihood point; errors from the covariance; the 68%
-    confidence ellipsoid (m); quality (phase and station counts, RMS,
-    gaps, distances in degrees); arrivals linked to the picks (residual,
-    posterior weight, distance in degrees, azimuth, take-off angle from
-    down, station correction); and comments with the search summary and
-    the rectangular coordinates. Events not located keep their origins
-    and are listed in one :class:`LocationFailedWarning`. With
-    ``return_arrays`` returns ``(catalog, arrays)``;
-    ``arrays["event_index"]`` maps result rows to the events' positions in
-    ``catalog`` (rows of its events table for tables input), also when the
-    event tables leave an event out. Results share
-    unchanged objects with the input; deepcopy to edit them (every output
-    event has its own lists, but picks, unchanged origins and other
-    children are the input's objects).
+    Catalog or EventTables, or tuple
+        The catalog, as ``output``, in which each located event has a new
+        preferred origin: time, latitude, longitude and depth (m) of the
+        maximum-likelihood point; errors from the covariance; the 68%
+        confidence ellipsoid (m); quality (phase and station counts, RMS,
+        gaps, distances in degrees); arrivals linked to the picks
+        (residual, posterior weight, distance in degrees, azimuth, take-off
+        angle from down, station correction); and comments with the search
+        summary and the rectangular coordinates. Events not located keep
+        their origins. With ``return_arrays``, ``(catalog, arrays)``:
+        ``arrays["event_index"]`` maps result rows to the events' positions
+        in ``catalog`` (rows of its events table for tables input), also
+        when the event tables leave an event out. Results share unchanged
+        objects with the input; deepcopy to edit them (every output event
+        has its own lists, but picks, unchanged origins and other children
+        are the input's objects).
 
-    Picks left out (no time, an infinite or negative uncertainty, or
-    dropped by the location) are listed in one :class:`PickSkippedWarning`
-    per reason, picks on channels without coordinates in one
-    :class:`MissingStationWarning`, picks dropped as duplicates in one
-    :class:`DuplicatePickWarning`, events without usable picks in one
-    :class:`EventSkippedWarning`. All subclass :class:`NonLinLocWarning`
-    and, where one exists, the shared kind of :mod:`aseis.core.warnings`.
-    Events that the event tables leave out are unchanged too, with the
-    shared warnings of :mod:`aseis.core.tables`.
+    Warns
+    -----
+    LocationFailedWarning
+        One warning listing the events not located.
+    PickSkippedWarning
+        One per reason, listing the picks left out (no time, an infinite or
+        negative uncertainty, or dropped by the location).
+    MissingStationWarning
+        Picks on channels without coordinates.
+    DuplicatePickWarning
+        Picks dropped as duplicates.
+    EventSkippedWarning
+        Events without usable picks.
+
+    Notes
+    -----
+    With ``grids``, the automatic search grid starts no higher than the
+    grids and ends at their bottom; its horizontal extent is not reduced,
+    so the grids must reach it (as those of :func:`travel_time_grids` with
+    the same ``margin`` do, for any ``search_spacing``). Picks of smaller
+    grids are dropped as ``grid_too_small`` with a
+    :class:`PickSkippedWarning`.
+
+    The random stream of each event is :func:`aseis.core.tables.stream_ids`
+    of its row of the event tables: of its resource id (a repeat shares
+    the stream of the first), or of its content when it has none.
+
+    All warnings subclass :class:`NonLinLocWarning` and, where one exists,
+    the shared kind of :mod:`aseis.core.warnings`. Events that the event
+    tables leave out are unchanged too, with the shared warnings of
+    :mod:`aseis.core.tables`.
     """
     # parameters first, so errors come before any work on the catalog
     params: dict[str, Any] = {

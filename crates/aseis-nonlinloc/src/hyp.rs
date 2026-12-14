@@ -177,26 +177,7 @@ pub fn format_hyp(loc: &EventLocation, picks: &[Arrival], meta: &HypMeta, legacy
     );
     s += "PHASE ID Ins Cmp On Pha  FM Date     HrMn   Sec     Err  ErrMag    Coda      Amp       Per       PriorWt  >   TTpred    Res       Weight    StaLoc(X  Y         Z)        SDist    SAzim  RAz  RDip RQual    Tcorr       TTerr\n";
     for a in &loc.arrivals {
-        let o = &picks[a.pick];
-        let t = CivilTime::from_day_offset(o.day, o.second);
-        s += &format!(
-            "{:<12} {:<4} {:<4} {:<1} {:<6} {:<1} {:08} {:04} {:>9} {:<3} {:>9} {:>9} {:>9} {:>9} {:>9}",
-            o.station,
-            o.instrument,
-            o.component,
-            o.onset,
-            o.phase,
-            o.first_motion,
-            t.year * 10000 + t.month * 100 + t.day,
-            t.hour * 100 + t.minute,
-            fixed(t.second, 4),
-            o.error_type,
-            e(o.error, 2),
-            e(o.coda_duration, 2),
-            e(o.amplitude, 2),
-            e(o.period, 2),
-            fixed(o.prior_weight, 4)
-        );
+        s += &crate::obs::format_arrival(&picks[a.pick]);
         s += &format!(
             " > {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>6} {:>5} {:>5} {:>2}  {:>9} {:>9}\n",
             fixed(or(a.travel_time, 0.0), 4),

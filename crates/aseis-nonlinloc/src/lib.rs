@@ -19,12 +19,16 @@
 //!   traveltimes in very contrasted velocity models: a massively parallel
 //!   approach and its associated tools, Geophys. J. Int. 105, 271-284.
 //!   Time_3d's header asks: "Please contact P. Podvin if you intend to use
-//!   this code for use other than with the NonLinLoc software package"
-//!   (see `PORTING.md`).
+//!   this code for use other than with the NonLinLoc software package".
+//!   P. Podvin died in 2024, so the request can no longer be honoured;
+//!   Time_3d is distributed in NonLinLoc under the GPL-3, which allows no
+//!   further restrictions, and this solver, written from the paper and
+//!   from reading Time_3d, is distributed under this crate's GPL-3.0-only
+//!   licence with this attribution (see `PORTING.md`).
 //!
-//! The default travel-time solver ([`fmm`]) is an independent fast-marching
-//! implementation. Both are validated against NonLinLoc's C Grid2Time and
-//! analytic solutions.
+//! The default travel-time solver is Podvin-Lecomte ([`plfd`]); the other,
+//! [`fmm`], is an independent fast-marching implementation. Both are
+//! validated against NonLinLoc's C Grid2Time and analytic solutions.
 //!
 //! This port is distributed under the GNU General Public License, version 3.
 //! Deliberate differences from the original are listed in `PORTING.md`.
@@ -33,7 +37,7 @@
 //!
 //! 1. [`velocity::vel2grid`] builds a model grid from a 1D layered model.
 //! 2. [`grid2time::grid2time`] computes travel-time (and take-off angle)
-//!    grids for each station (fast marching or Podvin-Lecomte).
+//!    grids for each station (Podvin-Lecomte or fast marching).
 //! 3. [`locate::locate`] locates events with the oct-tree or grid search,
 //!    reading borrowed `f32` or `f64` travel-time grids
 //!    ([`grid::TravelTimeGrid`]).

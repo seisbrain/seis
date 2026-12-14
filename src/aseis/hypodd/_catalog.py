@@ -3,12 +3,14 @@ Catalog reading and result rows of :mod:`aseis.hypodd`, on the shared
 event tables (:mod:`aseis.core.tables`): ObsPy and obsplus pydantic
 catalogs and event tables are all accepted.
 
-HypoDD measures depths from the top of its velocity model and treats
-sources above it as air quakes. The top of the model
-(``velocity_model.depth[0]``, km below sea level) is therefore the datum:
-event depths and layer tops are given relative to it, and station
-elevations as heights above it (HypoDD puts stations below the datum on
-it).
+HypoDD reads event depths, layer tops and station elevations in one
+frame whose surface is depth 0: stations below it are put on it, and the
+first layer extends upward (its top is not used); the port treats
+sources above it as air quakes. aseis puts that surface at the top of
+the model
+(``velocity_model.depth[0]``, km below sea level), the datum: event
+depths and layer tops are given relative to it, and station elevations
+as heights above it.
 """
 
 from __future__ import annotations

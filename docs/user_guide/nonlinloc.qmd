@@ -1,110 +1,259 @@
 ---
 title: "NonLinLoc"
+tbl-colwidths: [24, 22, 16, 38]
 ---
 
-NonLinLoc locates earthquakes probabilistically: it maps the posterior probability density of each hypocenter over a search volume from P and S arrival times and precomputed travel-time grids, and reports the maximum-likelihood point with uncertainties from samples of that density [@lomax2000; @lomax2009]. `aseis.nonlinloc` is a Rust rewrite of the core of NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time and NLLoc, and their file formats), distributed under the GPL-3 like the original. Functions for grids, control files and other NonLinLoc files are in the [API reference](../reference/index.qmd).
+Probabilistic location: each hypocenter with its full uncertainty, from a likelihood map over a search volume [@lomax2000; @lomax2009]. One call builds the grids and locates every event.
+
+**Original:** NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time, NLLoc), Anthony Lomax, GPL-3 · **Not included:** 3D velocity models, NonLinLoc's other programs · [Differences](#differences-from-the-original)
 
 ## Example
 
-`locate` computes 2D travel-time grids from the velocity model, locates every event, and adds a new preferred origin to each located event:
-
-```python
+```{python}
 import aseis.nonlinloc as nll
 from aseis import examples
 
 ex = examples.load()
 located = nll.locate(ex.catalog, ex.inventory, ex.model)
-origin = located[0].preferred_origin()
-origin.latitude, origin.longitude, origin.depth
-# (40.00275608108454, -120.0006560824295, 8393.164062499998)
+o, t = located[0].preferred_origin(), ex.truth.iloc[0]
+print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+error = o.origin_uncertainty.max_horizontal_uncertainty
+print(f"horizontal error {error:.0f} m (68% confidence)")
 ```
 
-Grids take most of the time. Compute them once with `travel_time_grids` (one grid per station and phase) and reuse them:
+First-arrival P and S picks only ([which phases](basics.qmd#catalogs-in-catalogs-out)) · [full signature](../reference/nonlinloc.locate.qmd)
 
-```python
-grids = nll.travel_time_grids(ex.inventory, ex.model, solver="plfd")
-len(grids)
-# 32
+Grids take most of the time; compute them once (one per station and phase) and reuse them:
+
+```{python}
+grids = nll.travel_time_grids(ex.inventory, ex.model)
 located = nll.locate(ex.catalog, ex.inventory, grids=grids)
+len(grids)
 ```
 
-Two solvers compute the travel times, and neither reproduces Grid2Time's numbers exactly. `"fmm"` is an independent fast-marching solver [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]. `"plfd"` uses the Podvin-Lecomte finite differences of Grid2Time [@podvin1991]. The default solver, `"fmm"`, is still under review. To reproduce NLLoc's numbers, compute grids with NonLinLoc's Grid2Time and load them with `read_grid`.
+`keep_scatter=True, return_arrays=True` also returns samples of each event's probability density, here elongated in depth:
+
+```{python}
+located, arrays = nll.locate(
+    ex.catalog,
+    ex.inventory,
+    grids=grids,
+    keep_scatter=True,
+    return_arrays=True,
+)
+# east, north, depth (km) in the grids' projection
+samples = arrays["scatter"]
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Map and east-depth section of the probability density samples of 12 events, with each event's maximum-likelihood point."
+import matplotlib.pyplot as plt
+
+best = arrays["hypocenter"]
+fig, (top, side) = plt.subplots(
+    1, 2, figsize=(8, 3.6), layout="constrained"
+)
+top.scatter(
+    samples[:, 0], samples[:, 1], s=1, alpha=0.15, c="0.4", rasterized=True
+)
+side.scatter(
+    samples[:, 0], samples[:, 2], s=1, alpha=0.15, c="0.4", rasterized=True
+)
+top.scatter(
+    best[:, 0], best[:, 1], s=14, c="#b4441f", label="maximum likelihood"
+)
+side.scatter(best[:, 0], best[:, 2], s=14, c="#b4441f")
+top.set(
+    xlabel="East (km)", ylabel="North (km)", aspect="equal", title="Map"
+)
+side.set(
+    xlabel="East (km)",
+    ylabel="Depth (km)",
+    aspect="equal",
+    title="Cross-section",
+)
+side.invert_yaxis()
+top.legend(fontsize=8, frameon=False)
+plt.show()
+```
+
+## From NonLinLoc files
+
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_grids(directory=...)` and `write_obs`:
+
+```{python}
+#| echo: false
+#| output: false
+# Write a NonLinLoc project from the example data, in a scratch directory:
+# Grid2Time-style grids, NLLOC_OBS picks and an NLLoc control file.
+import os
+import tempfile
+from pathlib import Path
+
+home = os.getcwd()
+os.chdir(tempfile.mkdtemp())
+grids = nll.travel_time_grids(ex.inventory, ex.model, directory="time")
+
+station, component, phase, time, error, offsets = [], [], [], [], [], [0]
+for event in ex.catalog:
+    for p in event.picks:
+        w = p.waveform_id
+        station.append(
+            nll.station_label(w.network_code, w.station_code, w.location_code)
+        )
+        component.append(w.channel_code)
+        phase.append(p.phase_hint)
+        time.append(p.time.timestamp)
+        error.append(p.time_errors.uncertainty)
+    offsets.append(len(station))
+nll.write_obs(
+    "picks.obs",
+    station,
+    phase,
+    time,
+    error,
+    offsets,
+    component=component,
+    public_id=[str(i) for i in range(len(ex.catalog))],
+)
+
+# The search grid of aseis.nonlinloc.locate with these grids: 1 km nodes
+# from the stations' box minus 30 km to within the box plus 30 km, and from
+# the grids' top to within their bottom.
+xs, ys = [g.source.x for g in grids], [g.source.y for g in grids]
+x0, y0 = min(xs) - 30, min(ys) - 30
+nx = int(max(xs) + 30 - x0) + 1
+ny = int(max(ys) + 30 - y0) + 1
+z0 = grids[0].origin[2]
+nz = int(grids[0].origin[2] + (grids[0].shape[2] - 1) * grids[0].spacing[2] - z0) + 1
+Path("nlloc.in").write_text(f"""\
+CONTROL 1 54321
+TRANS {grids[0].projection.trans}
+LOCFILES ./picks.obs NLLOC_OBS ./time/aseis ./loc/aseis
+LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1
+LOCGRID {nx} {ny} {nz} {x0} {y0} {z0} 1.0 1.0 1.0 PROB_DENSITY SAVE
+LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6 -1.0 1
+LOCGAU 0.2 0.0
+LOCGAU2 0.02 0.05 2.0
+LOCPHASEID P P p Pn Pg
+LOCPHASEID S S s Sn Sg
+LOCQUAL2ERR 0.1 0.5 1.0 2.0 99999.9
+LOCANGLES ANGLES_YES 5
+""")
+```
+
+```{python}
+from glob import glob
+
+control = nll.control_inputs("nlloc.in")
+picks = nll.obs_inputs(
+    "picks.obs",
+    qual2err=control["qual2err"],
+    phase_ids=control["phase_ids"],
+)
+grids = [nll.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
+out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
+print(
+    f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
+    f"{out['hypocenter'][0, 2]:.2f} km",
+)
+```
+
+```{python}
+#| echo: false
+os.chdir(home)
+```
+
+Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-files).
 
 ## Configuration
 
-A `None` option takes its value from `aseis.nonlinloc.DEFAULTS`. Distances are in km and depths in km below sea level. For `output` and `inplace`, see [Output and inplace](intro.qmd#output-and-inplace).
+`None` takes the value in `aseis.nonlinloc.DEFAULTS`. Distances in km, depths in km below sea level.
 
-**`locate`**
-
-| Option | Default | Original | Meaning |
-|---|---|---|---|
-| `velocity_model` | None | `LAYER` | 1D model to compute grids from, if `grids` is not given. |
-| `grids` | None | Grid2Time output | Travel-time grids labeled `NET_STA_LOC`, all with one projection. |
-| `projection` | that of `grids`, else azimuthal equidistant around the stations | `TRANS` | Map projection, as a `Projection` or `TRANS` string. |
-| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` of the search grid in km. |
-| `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing of computed grids (km). |
-| `search_spacing` | 1.0 | `LOCGRID` `dx` | Node spacing of the automatic search grid (km). |
-| `margin` | 30.0 | `LOCGRID` extent | Horizontal margin of the automatic search grid around the stations (km). |
-| `max_depth` | 40.0, or the bottom of the shallowest of `grids` | `LOCGRID` `z_num` | Bottom of the automatic search grid (km). |
-| `pick_uncertainty` | 0.05 | `NLLOC_OBS` `ErrMag` | Error of picks without a time uncertainty (s). |
-| `solver` | `"fmm"` | `GT_PLFD` for `"plfd"` | Solver of computed grids: `"fmm"` or `"plfd"`. |
-| `search` | `"octree"` | `LOCSEARCH OCT`/`GRID` | Oct-tree sampling or exhaustive grid search. |
-| `octree` | `(10, 10, 5, 0.01, 20000, True)` | `LOCSEARCH OCT` | Initial cells in x, y and z, minimum cell side (km), maximum number of cells, and whether to stop at the minimum cell size. |
-| `num_scatter` | 1000 | `LOCSEARCH` `num_scatter` | Number of pdf samples behind the expectation, covariance and ellipsoid; the oct-tree returns at most this many. |
-| `method` | `"EDT_OT_WT"` | `LOCMETH` method | Likelihood: `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. |
-| `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model (travel-time) error added to the pick errors (s). |
-| `correlation_length` | 0.0 | `LOCGAU` `CorrLen` | Correlation length of model errors between stations (km); 0 means uncorrelated. |
-| `gau2` | `(0.02, 0.05, 2.0)` | `LOCGAU2` | Model error as a fraction of the travel time, clipped to [min, max] (s); `False` turns it off. |
-| `min_phases` | 4 | `LOCMETH` `minNumberPhases` | Minimum number of phases needed to locate an event. |
-| `max_phases` | 2000 | `LOCMETH` `maxNumberPhases` | Maximum number of phases used. |
-| `min_s_phases` | 0 | `LOCMETH` `minNumberSphases` | Minimum number of S phases needed to locate an event. |
-| `max_station_distance` | 9999.0 | `LOCMETH` `maxDistStaGrid` | Ignore stations farther than this from the search grid center (km). |
-| `min_station_distance` | -1.0 | `LOCMETH` `minDistStaGrid` | Ignore stations nearer than this to the search grid center (km; ≤ 0 turns it off). |
-| `duplicates` | `"reject"` | `LOCMETH` `iRejectDuplicateArrivals` | Repeated picks of a station and phase: `"reject"`, `"same_time"` or `"keep"`. |
-| `angles` | `True` | `LOCANGLES` | Report take-off angles from the grids' angle grids. |
-| `phase_ids` | P: `P p Pn Pg`; S: `S s Sn Sg` | `LOCPHASEID` | `(grid phase, [pick phase codes])` pairs. |
-| `delays` | `()` | `LOCDELAY` | `(station label, phase, delay in s)` station corrections. |
-| `exclude` | `()` | `LOCEXCLUDE` | `(station label prefix, phase or "*")` arrivals to ignore. |
-| `seed` | 0 | `CONTROL` seed | Random seed of the pdf samples. |
-| `keep_scatter` | `False` | `.scat` file | Return the pdf samples (with `return_arrays`). |
-| `keep_pdf` | `False` | `LOCGRID` `SAVE` | Return the pdf: oct-tree cells or grid-search nodes (with `return_arrays`). |
-| `legacy_nonlinloc` | `False` | none | Reproduce the original's defects (see below). |
-| `return_arrays` | `False` | none | Also return the raw result arrays of `locate_arrays`. |
-
-**`travel_time_grids`**
+### locate options
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `projection` | azimuthal equidistant around the stations | `TRANS` | Map projection of the grids. |
+| `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
+| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in km. |
+| `method` | `"EDT_OT_WT"` | `LOCMETH` method | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"`, `"GAU_ANALYTIC"`. |
+| `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model error added to pick errors (s). |
+| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
+| `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
+
+::: {.callout-note collapse="true" title="All 32 options of locate"}
+| Option | Default | Original | Meaning |
+|---|---|---|---|
+| `velocity_model` | None | `LAYER` | 1D model, if no `grids`. |
+| `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
+| `projection` | from `grids`, else azimuthal equidistant | `TRANS` | `Projection` or `TRANS` string. |
+| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in km. |
+| `grid_spacing` | 0.5 | `VGGRID` `dx` | Computed grid spacing (km). |
+| `search_spacing` | 1.0 | `LOCGRID` `dx` | Automatic search grid spacing (km). |
+| `margin` | 30.0 | `LOCGRID` extent | Search grid margin around stations (km); nodes stay within it. |
+| `max_depth` | 40.0, or shallowest grid bottom | `LOCGRID` `z_num` | Search grid bottom (km). |
+| `pick_uncertainty` | 0.05 | `NLLOC_OBS` `ErrMag` | Error of picks without one (s). |
+| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
+| `search` | `"octree"` | `LOCSEARCH OCT`/`GRID` | `"octree"` or `"grid"` (exhaustive). |
+| `octree` | `(10, 10, 5, 0.01, 20000, True)` | `LOCSEARCH OCT` | Initial cells x, y, z; minimum side (km); maximum cells; stop at minimum size. |
+| `num_scatter` | 1000 | `LOCSEARCH` `num_scatter` | pdf samples for expectation, covariance, ellipsoid. |
+| `method` | `"EDT_OT_WT"` | `LOCMETH` method | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"`, `"GAU_ANALYTIC"`. |
+| `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model error added to pick errors (s). |
+| `correlation_length` | 0.0 | `LOCGAU` `CorrLen` | Model error correlation length (km); 0 is none. |
+| `gau2` | `(0.02, 0.05, 2.0)` | `LOCGAU2` | Fraction of travel time, clipped to [min, max] (s); `False` is off. |
+| `min_phases` | 4 | `LOCMETH` `minNumberPhases` | Fewest phases to locate. |
+| `max_phases` | 2000 | `LOCMETH` `maxNumberPhases` | Most phases used. |
+| `min_s_phases` | 0 | `LOCMETH` `minNumberSphases` | Fewest S phases to locate. |
+| `max_station_distance` | 9999.0 | `LOCMETH` `maxDistStaGrid` | Drop stations farther from the grid center (km). |
+| `min_station_distance` | -1.0 | `LOCMETH` `minDistStaGrid` | Drop stations nearer (km; ≤ 0 is off). |
+| `duplicates` | `"reject"` | `LOCMETH` `iRejectDuplicateArrivals` | `"reject"`, `"same_time"` or `"keep"`. |
+| `angles` | `True` | `LOCANGLES` | Report take-off angles. |
+| `phase_ids` | P: `P p Pn Pg`; S: `S s Sn Sg` | `LOCPHASEID` | `(grid phase, [pick phases])` pairs. |
+| `delays` | `()` | `LOCDELAY` | `(label, phase, delay s)` corrections. |
+| `exclude` | `()` | `LOCEXCLUDE` | `(label prefix, phase or "*")` to ignore. |
+| `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
+| `keep_scatter` | `False` | `.scat` file | Return pdf samples (with `return_arrays`). |
+| `keep_pdf` | `False` | `LOCGRID` `SAVE` | Return the pdf cells or nodes (with `return_arrays`). |
+| `legacy_nonlinloc` | `False` | none | Original's defects ([below](#differences-from-the-original)). |
+| `return_arrays` | `False` | none | Also return `locate_arrays`' arrays. |
+:::
+
+### travel_time_grids options
+
+::: {.callout-note collapse="true" title="All 13 options of travel_time_grids"}
+| Option | Default | Original | Meaning |
+|---|---|---|---|
+| `projection` | azimuthal equidistant | `TRANS` | Map projection. |
 | `phases` | `("P", "S")` | `VGTYPE` | Phases to compute. |
 | `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing (km). |
-| `margin` | 30.0 | `VGGRID` extent | Horizontal margin around the stations (km). |
-| `max_distance` | from `margin` | `VGGRID` `y_num` | Reach of 2D grids from each station (km). |
-| `max_depth` | 40.0 | `VGGRID` `z_num` | Bottom of the grids (km). |
-| `top` | one node above the highest station | `VGGRID` `z_orig` | Top of the grids (km; negative is above sea level). |
-| `mode` | `"2D"` | `GTMODE` `GRID2D`/`GRID3D` | 2D (distance-depth) or 3D grids. |
-| `angles` | `True` | `GTMODE` `ANGLES_YES` | Also compute take-off angle grids. |
-| `labels` | all stations | `GTSRCE` | Compute grids only for these `NET_STA_LOC` labels; the grids are still sized from all stations. |
-| `directory` | None | `GTFILES` | Write each grid there as it finishes, and return the grids memory-mapped. |
-| `max_memory` | 2147483648 | none | Working memory for the stations computed at once (bytes). |
-| `solver` | `"fmm"` | `GT_PLFD` for `"plfd"` | `"fmm"` (fast marching) or `"plfd"` (Podvin-Lecomte). |
+| `margin` | 30.0 | `VGGRID` extent | Margin around stations (km). |
+| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km). |
+| `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km). |
+| `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level). |
+| `mode` | `"2D"` | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
+| `angles` | `True` | `GTMODE` `ANGLES_YES` | Take-off angle grids too. |
+| `labels` | all stations | `GTSRCE` | Only these labels; sized from all stations. |
+| `directory` | None | `GTFILES` | Write grids there; return them memory-mapped. |
+| `max_memory` | 2147483648 | none | Working memory (bytes). |
+| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` ([below](#differences-from-the-original)). |
+:::
 
 ## Results
 
-- `locate` adds a new preferred origin to each located event: the time, latitude, longitude and depth of the maximum-likelihood point, with errors from the covariance and the 68% confidence ellipsoid in `origin_uncertainty` (m).
-- `origin.quality` holds the phase and station counts, `standard_error` (RMS residual, s), azimuthal gaps, and station distances (degrees).
-- Arrivals are linked to the picks, with the residual, posterior weight, distance, azimuth and take-off angle.
-- Two comments give the search summary with `prob_max` and the Vp/Vs estimate, and the hypocenter in rectangular km.
-- Only first-arrival P and S picks are read (`P`, `Pg`, `Pn`, `Pb`, `S`...); depth, reflected and core phases are ignored.
-- Warnings: `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning` (see [Warnings](intro.qmd#warnings)).
+- **Origin** (new, preferred): maximum-likelihood time and hypocenter; errors from the covariance and 68% ellipsoid in `origin_uncertainty` (m).
+- **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
+- **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth, take-off angle.
+- **Comments:** search summary (`prob_max`, Vp/Vs), hypocenter in km.
+- **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning`.
 
 ## Differences from the original
 
-- Neither travel-time solver gives Grid2Time's numbers exactly. On the test models, they differ from it by at most 1.4% (`"fmm"`) and 1.0% (`"plfd"`) of the travel time.
-- Each event draws from its own random stream, derived from `seed` and the event's resource id. Results therefore do not depend on the thread count or on the other events in the call, and the samples differ from the original's in their random draws only.
-- Missing values are NaN instead of the original's sentinels, and failures are reported per event and per station instead of stopping the run.
-- The fixed array limits are gone, and several undefined or looping cases are fixed.
-- `legacy_nonlinloc=True` restores five original behaviors: the minimum-misfit grid-search node, the station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the unnormalized oct-tree `prob_max`.
-- For the full list, see [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-nonlinloc/PORTING.md).
+- **Travel times** match Grid2Time to 1.0% with `"plfd"`, the default (Grid2Time's Podvin-Lecomte method [@podvin1991], 6-8 times as fast as `"fmm"` in 3D), or 1.4% with `"fmm"` (fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]; closer to exact solutions on most test models). For exact NLLoc numbers, load Grid2Time grids with `read_grid`.
+- **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
+- **NaN** for missing values; failures reported per event and station, not fatal.
+- **No fixed array limits**; several undefined or looping cases are fixed.
+- **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).
 
 ## References

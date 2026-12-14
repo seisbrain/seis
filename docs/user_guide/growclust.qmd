@@ -1,80 +1,160 @@
 ---
 title: "GrowClust"
+tbl-colwidths: [30, 12, 18, 40]
 ---
 
-GrowClust relocates earthquakes relative to each other from differential travel times between event pairs [@trugman2017]. It works through the event pairs from most to least correlated. Each pair merges two clusters if a joint grid-search relocation of the clusters fits the data. `aseis.growclust` is a Rust rewrite of the Fortran GrowClust 1.x. Given a map `projection` or 3D travel-time `grids`, it runs the algorithm of GrowClust3D.jl instead [@trugman2023]. Both originals are GPL-3, and so is the rewrite. See the [API reference](../reference/index.qmd) for `relocate_tables`, `relocate_arrays`, `TravelTimeGrid`, `read_nll_grid` and `Projection`.
+GrowClust relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection` or 3D `grids` it runs GrowClust3D [@trugman2023].
+
+**Original:** GrowClust 1.x and GrowClust3D.jl, Daniel Trugman and Peter Shearer, GPL-3 · **Not included:** the control file, output files and binary `xcordata` · [Differences](#differences-from-the-original)
 
 ## Example
 
-```python
+Starting from Hypoinverse locations:
+
+```{python}
 import aseis.growclust
+import aseis.hypoinverse
 from aseis import examples
 
 ex = examples.load()
+located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
 relocated = aseis.growclust.relocate(
-    ex.catalog, ex.inventory, ex.differential_times, ex.model
+    located, ex.inventory, ex.differential_times, ex.model
 )
-relocated[0].preferred_origin().comments[0].text
-# 'GrowClust cluster 1 with 9 events; 5 pairs, 80 P and 80 S differential
-#  times; rms P 0.040 s, rms S 0.071 s'
+o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
+print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(o.comments[0].text)
 ```
 
-The differential-time table has columns `event_id_1`, `event_id_2`, `network`, `station`, `phase` (a P or S first arrival such as `P`, `Pg` or `Sn`), `dt` (travel time 1 minus travel time 2, s) and `cc` (the correlation coefficient, NaN where none was measured). An optional `kind` column marks each row as a catalog time (`"ct"`) or a cross-correlation time (`"cc"`). A catalog time without a `cc` counts as fully correlated. A cross-correlation time with `cc` NaN is a failed correlation and is left out. `aseis.growclust.catalog_differential_times(catalog)` builds catalog times from the picks; concatenate them with your cross-correlation times to use both. Velocity-model depths are km below sea level, and GrowClust places its stations and the top of its travel-time tables at the mean elevation of the stations used (sea level with a projection).
+One differential time per row (pair, station, phase):
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `event_id_1`, `event_id_2` | | The event pair. |
+| `network`, `station` | | Station recording both. |
+| `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
+| `dt` | s | Travel time of event 1 minus event 2. |
+| `cc` | | Correlation coefficient; NaN if not measured. |
+| `kind` | | Optional: `"ct"` (catalog) or `"cc"` (cross-correlation). |
+
+: Differential-time columns {tbl-colwidths="[32,8,60]"}
+
+- `catalog_differential_times(catalog)` makes catalog times from picks; concatenate cross-correlation times to add them.
+- Catalog times without `cc` count as fully correlated; `"cc"` rows with NaN `cc` are dropped.
+- Model depths are km below sea level; the datum is the stations' mean elevation (sea level with a projection).
+- Full signature: [`aseis.growclust.relocate`](../reference/growclust.relocate.qmd).
+
+## From GrowClust files
+
+`aseis.growclust.io` reads the event list, station list, text `xcordata` and velocity model into tables for `relocate_tables`. Pass each reader the format its control file names (`evlist_fmt`, `stlist_fmt`, `tdif_fmt`). These files hold the example data:
+
+```{python}
+#| echo: false
+#| output: false
+# Write GrowClust input files from the example data, in a scratch directory.
+import os
+import tempfile
+import warnings
+
+from aseis.reference.growclust.core import write_inputs
+
+home = os.getcwd()
+os.chdir(tempfile.mkdtemp())
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    write_inputs(".", located, ex.inventory, ex.differential_times, ex.model)
+```
+
+```{python}
+from aseis.growclust import io
+
+stations = io.read_stations("stlist.txt", 2)  # stlist_fmt 2: elevation in m
+table = aseis.growclust.relocate_tables(
+    io.read_events("evlist.txt", 1),
+    stations,
+    io.read_differential_times("xcordata.txt", 12),  # tdif_fmt 12: t1 - t2
+    io.read_velocity_model(
+        "vzmodel.txt", datum_km=stations["elevation"].mean() / 1000
+    ),
+)
+row = table.iloc[0]
+print(f"event {row.event_id}: depth {row.depth / 1000:.2f} km")
+```
+
+```{python}
+#| echo: false
+os.chdir(home)
+```
+
+- **Model datum:** the file's depths are below GrowClust's datum (the mean station elevation with station format 2, else sea level); `read_velocity_model` takes it and returns depths below sea level.
+- **Gradients:** GrowClust interpolates between model points; aseis uses thin constant layers (`gradient_step_km`).
+- **Ids:** event ids are the file's numbers, as text.
+- `read_nll_grid` reads NonLinLoc grids for GrowClust3D. All readers: [reference](../reference/index.qmd#growclust-files).
 
 ## Configuration
 
-`None` means the value in `aseis.growclust.DEFAULTS`. For `output` and `inplace` see [Output and inplace](intro.qmd#output-and-inplace). The "Original" column gives the GrowClust control-file or `grow_params.f90` name, or for the GrowClust3D options the constant in GrowClust3D.jl's `run_growclust3D.jl`.
+`None` takes `aseis.growclust.DEFAULTS`. "Original" is the control-file or `grow_params.f90` name, or GrowClust3D.jl's constant.
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `velocity_model` | `None` | `fin_vzmdl` | Layered model for the 1D travel-time tables; give this or `grids`. |
-| `grids` | `None` | `ttabsrc = nllgrid`, `fdir_ttab` (GrowClust3D) | Mapping of `("NET.STA", "P" or "S")` to travel-time grids; selects GrowClust3D. |
-| `projection` | `None` | `proj`, `lat0`, `lon0`, `rotANG` (GrowClust3D) | `Projection` of GrowClust3D's frame; selects GrowClust3D (with grids it defaults to theirs). |
-| `min_cc` | 0.6 | `rmin` | Smallest correlation of a "good" observation (used for pair similarity and residuals). |
-| `max_station_distance_km` | 80.0 | `delmax` | Largest station distance (km) of a good observation. |
-| `min_cc_keep` | 0.0 | `rmincut` | Smallest correlation of an observation to keep it at all. |
-| `min_pair_cc` | 0.0 | `rpsavgmin` | Smallest mean correlation of an event pair to keep the pair. |
-| `min_good` | 0 | `ngoodmin` | Smallest number of good observations to keep an event pair. |
-| `p_only` | `False` | `iponly` | Keep only P differential times. |
-| `tdifmax` | 30.0 | `tdifmax` | Largest absolute differential time (s); larger ones are left out. |
-| `max_rms` | 0.2 | `rmsmax` | Largest RMS residual (s) of a cluster merge. |
-| `rmedmax` | 0.1 | `rmedmax` | Largest median absolute residual (s) of a merge. |
-| `distmax` | 8.0 | `distmax` | Largest distance (km) between two cluster centroids to try a merge. |
-| `distmax2` | 6.0 | `distmax2` | Largest distance (km) between the relocated centroids of a merge. |
-| `hshiftmax` | 2.0 | `hshiftmax` | Largest horizontal shift (km) of a cluster centroid in a merge. |
-| `vshiftmax` | 2.0 | `vshiftmax` | Largest vertical shift (km) of a cluster centroid in a merge. |
-| `nclustshiftmin` | 1 | `nclustshiftmin` | Smallest cluster size (events) to which the shift limits apply. |
-| `boxwid` | 3.0 | `boxwid` | Initial width (km) of the shrinking search box. |
-| `nit` | 15 | `nit` | Number of shrinking-box iterations. |
-| `norm` | 1 | `irelonorm` | Misfit norm: 1 = L1, 2 = L2, 3 = robust L2. |
-| `min_ray_parameter` | 0.0 | `rayparam_min` | Smallest P ray parameter (s/km) of the tables; negative uses 0.133 (P) and 0.238 (S); not allowed with grids. |
-| `vpvs_factor` | 1.732 | `vpvs_factor` | Vp/Vs: scales the S ray-parameter cut (`None`: the model's mean Vp/Vs), or a station's only grid to its missing phase. |
-| `n_bootstrap` | 0 | `nboot` | Number of bootstrap resamples for uncertainties (0: none). |
-| `samp_type` | 2 | `samp_type` | Resampling: 1 = within each event pair, 2 = all differential times at once. |
-| `seed` | 0 | `iseed` | Seed of the bootstrap's random streams. |
-| `maxlink` | 12 | `maxlink` | GrowClust3D: largest number of event pairs linking two clusters in a merge (the 1D algorithm uses 10). |
-| `nbeststa` | 24 | `nbeststa` | GrowClust3D: number of best correlations averaged into a pair's similarity. |
-| `torgdifmax` | 10.0 | `torgdifmax` | GrowClust3D: largest origin-time correction (s) of a merge. |
-| `shallow` | `"flat"` | `shallowmode` | GrowClust3D: travel times above the grid top: `"flat"`, `"reflect"`, `"linear"` or `"throw"`. |
-| `return_results` | `False` | none | Also return the engine's result dictionary (clusters, merges, bootstrap samples). |
+| `min_cc` | 0.6 | `rmin` | Smallest correlation of a good observation. |
+| `max_rms` | 0.2 | `rmsmax` | Largest RMS residual (s) of a merge. |
+| `distmax` | 8.0 | `distmax` | Largest centroid distance (km) to try a merge. |
+| `n_bootstrap` | 0 | `nboot` | Bootstrap resamples for uncertainties (0: none). |
+| `seed` | 0 | `iseed` | Bootstrap random seed. |
 
-The original names (`rmin`, `nboot`, `iseed`, `irelonorm`, ...) are not accepted as keywords: they raise a `TypeError` that names the replacement. The GrowClust3D-only options without a projection or grids raise a `ValueError`.
+::: {.callout-note collapse="true" title="All 30 options"}
+| Option | Default | Original | Meaning |
+|---|---|---|---|
+| `velocity_model` | `None` | `fin_vzmdl` | 1D layered model; give this or `grids`. |
+| `grids` | `None` | `ttabsrc = nllgrid`, `fdir_ttab` | `("NET.STA", "P"/"S")` → grid; selects GrowClust3D. |
+| `projection` | `None` | `proj`, `lat0`, `lon0`, `rotANG` | `Projection`; selects GrowClust3D (default: the grids'). |
+| `min_cc` | 0.6 | `rmin` | Smallest correlation of a good observation. |
+| `max_station_distance_km` | 80.0 | `delmax` | Largest station distance (km), good observation. |
+| `min_cc_keep` | 0.0 | `rmincut` | Smallest correlation to keep an observation. |
+| `min_pair_cc` | 0.0 | `rpsavgmin` | Smallest mean correlation to keep an event pair. |
+| `min_good` | 0 | `ngoodmin` | Fewest good observations to keep an event pair. |
+| `p_only` | `False` | `iponly` | Keep only P differential times. |
+| `tdifmax` | 30.0 | `tdifmax` | Largest absolute differential time (s). |
+| `max_rms` | 0.2 | `rmsmax` | Largest RMS residual (s) of a merge. |
+| `rmedmax` | 0.1 | `rmedmax` | Largest median absolute residual (s) of a merge. |
+| `distmax` | 8.0 | `distmax` | Largest centroid distance (km) to try a merge. |
+| `distmax2` | 6.0 | `distmax2` | Largest relocated-centroid distance (km) of a merge. |
+| `hshiftmax` | 2.0 | `hshiftmax` | Largest horizontal centroid shift (km) of a merge. |
+| `vshiftmax` | 2.0 | `vshiftmax` | Largest vertical centroid shift (km) of a merge. |
+| `nclustshiftmin` | 1 | `nclustshiftmin` | Smallest cluster the shift limits apply to. |
+| `boxwid` | 3.0 | `boxwid` | Initial search-box width (km). |
+| `nit` | 15 | `nit` | Shrinking-box iterations. |
+| `norm` | 1 | `irelonorm` | Misfit: 1 = L1, 2 = L2, 3 = robust L2. |
+| `min_ray_parameter` | 0.0 | `rayparam_min` | Smallest ray parameter of the tables (s/km); negative uses 0.133 (P) and 0.238 (S). Not with grids. |
+| `vpvs_factor` | 1.732 | `vpvs_factor` | Vp/Vs for the S ray-parameter cut (`None`: model mean) or a missing-phase grid. |
+| `n_bootstrap` | 0 | `nboot` | Bootstrap resamples for uncertainties (0: none). |
+| `samp_type` | 2 | `samp_type` | Resample 1 = per pair, 2 = all at once. |
+| `seed` | 0 | `iseed` | Bootstrap random seed. |
+| `maxlink` | 12 | `maxlink` | GrowClust3D: most pairs linking two clusters (1D: 10). |
+| `nbeststa` | 24 | `nbeststa` | GrowClust3D: best correlations averaged into pair similarity. |
+| `torgdifmax` | 10.0 | `torgdifmax` | GrowClust3D: largest origin-time correction (s) of a merge. |
+| `shallow` | `"flat"` | `shallowmode` | GrowClust3D, above the grid: `"flat"`, `"reflect"`, `"linear"`, `"throw"`. |
+| `return_results` | `False` | none | Also return clusters, merges and bootstrap samples. |
+:::
+
+Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; GrowClust3D options without `projection` or `grids` raise `ValueError`.
 
 ## Results
 
-- Each relocated event (in a cluster of two or more) gets a new preferred origin with depth type "from location". Other events are returned unchanged.
-- `quality.standard_error` is the event's RMS differential-time residual (s). A comment gives the cluster number and size, the pair and differential-time counts, and the P and S RMS residuals.
-- With `n_bootstrap` of at least 3 (2 with GrowClust3D), the bootstrap median absolute deviations are in `origin_uncertainty.horizontal_uncertainty` and `depth_errors` (m), and in `time_errors` (s).
-- `relocate_tables(events_table(catalog), ...)` returns the same results as a table with one row per event.
-- Warnings (all `GrowClustWarning`): `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning` and `TimeOutOfRangeWarning`.
+- Clustered events get a new preferred origin; others are unchanged.
+- `quality.standard_error`: RMS residual (s); a comment gives the cluster, counts and P and S RMS.
+- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s).
+- `relocate_tables(events_table(catalog), ...)`: one row per event.
+- Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`.
 
 ## Differences from the original
 
-- Double precision throughout. Near-ties in the grid search can resolve differently from the single-precision original, so results agree statistically rather than event by event; on GrowClust's example data, 90 % of events agree within 16 m horizontally and 33 m vertically.
-- The bootstrap gives each resample its own random stream, so results are the same for any number of threads. It also fixes the original's bugs: with gfortran any nonzero `iseed` breaks the bootstrap, resampling is not uniform, and the first event pair is skipped.
-- No fixed array limits. Conditions where the original stops (such as an origin-time correction above 50 s) raise `ValueError`.
-- `tdifmax` applies to negative differential times too, and such rows are dropped with a warning instead of stopping the run.
-- The 1D datum is the mean elevation of the stations the differential times use, not of all listed stations. Model depths are below sea level, not below the datum as in the original's model file.
-- See [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-growclust/PORTING.md) for the full list, including the GrowClust3D differences.
+- Double precision: grid-search near-ties can differ, so results agree statistically (GrowClust's example: 90 % within 16 m horizontally, 33 m vertically).
+- Bootstrap: one random stream per resample (thread-count independent); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
+- No array limits; where the original stops (e.g. origin-time correction > 50 s), `ValueError`.
+- `tdifmax` also drops large negative times, with a warning.
+- Datum: mean elevation of the stations used, not all listed; depths below sea level, not the datum.
+- Full list, with GrowClust3D: [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-growclust/PORTING.md).
 
 ## References

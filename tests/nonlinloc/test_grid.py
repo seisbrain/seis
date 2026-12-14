@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 from nll_helpers import PROJECTION, is_mapped, small_grids
 
 from aseis import nonlinloc as nll
-from aseis.nonlinloc._grid import MAX_POINTS, _replace
+from aseis.nonlinloc._grid import MAX_POINTS, _replace, _replace_files
 
 
 def linear_grid(dtype=np.float64):
@@ -372,7 +372,8 @@ def test_replacing_a_mapped_file_keeps_the_old_map(tmp_path):
     np.testing.assert_array_equal(nll.read_grid(root).data, new.data)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
     with pytest.raises(FileNotFoundError):
-        _nll.rename(str(tmp_path / "missing"), str(tmp_path / "v.buf"))
+        _nll.replace_files([(str(tmp_path / "v.buf"), str(tmp_path / "missing"))])
+    np.testing.assert_array_equal(nll.read_grid(root).data, new.data)
 
 
 def test_failed_write_leaves_no_temporary_file(tmp_path):
@@ -392,6 +393,46 @@ def test_failed_write_leaves_no_temporary_file(tmp_path):
     for _ in range(2):
         _replace(path, lambda f: names.append(f.name))
     assert len(set(names)) == 2 and str(path) not in names
+
+
+@pytest.mark.parametrize("failing", ["buf", "hdr"])
+def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
+    """A write that fails part way (its .buf or .hdr cannot be written, or
+    a directory stands at one of the paths) keeps the old pair and leaves
+    no other file; a later write succeeds. (Rust tests the rollback of a
+    rename that fails after others succeeded.)"""
+    old = linear_grid(np.float32)
+    root = old.write(tmp_path / "v")
+    new = nll.Grid(np.zeros((1, 2, 3), np.float64), (0, 0, 0), (1, 1, 1))
+
+    def check_old_pair():
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
+        back = nll.read_grid(root, mmap=False)
+        assert back.header() == old.header()
+        np.testing.assert_array_equal(back.data, old.data)
+
+    contents = {"buf": b"new values", "hdr": b"new header", failing: _fail}
+    files = [(tmp_path / f"v.{k}", contents[k]) for k in ("buf", "hdr")]
+    with pytest.raises(OSError, match="disk full"):
+        _replace_files(files)
+    check_old_pair()
+    # a directory at the .hdr (or .buf) path fails before anything moves
+    blocked = tmp_path / f"v.{failing}"
+    blocked.rename(tmp_path / "keep")
+    blocked.mkdir()
+    with pytest.raises(OSError, match="is a directory"):
+        new.write(root)
+    blocked.rmdir()
+    (tmp_path / "keep").rename(blocked)
+    check_old_pair()
+    new.write(root)
+    np.testing.assert_array_equal(nll.read_grid(root, mmap=False).data, new.data)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
+
+
+def _fail(f):
+    f.write(b"partial")
+    raise OSError("disk full")
 
 
 def test_null_angles_are_nan():

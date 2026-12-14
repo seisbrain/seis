@@ -27,6 +27,7 @@ from aseis import nonlinloc as nll
 from aseis.core import warnings as aw
 from aseis.core.params import Defaults
 from aseis.core.velocity import VelocityModel
+from aseis.nonlinloc._catalog import _search_grid
 from aseis.testing import make_synthetic_dataset
 
 
@@ -417,6 +418,35 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
+def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
+    """travel_time_grids covers locate's automatic search grid whatever its
+    spacing (the search nodes stay within ``margin`` of the stations), so
+    no pick is dropped as ``grid_too_small``."""
+    ds = synthetic
+    grids = nll.travel_time_grids(
+        ds.inventory, ds.model, mode=mode, grid_spacing=1.0, margin=5.0, angles=False
+    )
+    for spacing in (0.7, 2.0, 3.0, 4.5, 11.0):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", nll.PickSkippedWarning)
+            _, res = nll.locate(
+                ds.catalog,
+                ds.inventory,
+                grids=grids,
+                margin=5.0,
+                search_spacing=spacing,
+                octree=(4, 4, 2, 0.5, 300, True),
+                return_arrays=True,
+            )
+        assert len(res["dropped_pick"]) == 0, spacing
+    # the last node never rounds past the box plus margin
+    for lo, hi, spacing in [(-0.013, 0.0, 0.001), (-30.3, 30.3, 0.1), (0, 1, 2)]:
+        shape, origin, _ = _search_grid(([lo, hi], [lo, hi]), 0.0, 1.0, 0.0, spacing)
+        last = origin[0] + (shape[0] - 1) * spacing
+        assert origin[0] == lo and last <= hi < last + spacing + 1e-9
+
+
+@pytest.mark.parametrize("mode", ["2D", "3D"])
 def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
     """``labels`` only selects which grids are computed: they are sized
     (and the default projection centred) from all stations, so they equal
@@ -478,10 +508,10 @@ def test_location_without_projection_has_no_latitude():
 def test_scatter_count_and_prob_max():
     """As in NLLoc, each cell's share of ``num_scatter`` is rounded at
     random: the oct-tree draws at most ``num_scatter`` samples, the grid
-    search about as many. The oct-tree's ``prob_max`` is the largest value
-    of its normalized pdf (that of the grid search is normalized too, see
-    ``test_grid_search_pdf_and_arrays``); ``legacy_nonlinloc`` gives
-    NLLoc's unnormalized value."""
+    search about as many. ``prob_max`` is the largest value of the
+    normalized pdf for both searches (with the default EDT_OT_WT too);
+    ``legacy_nonlinloc`` gives NLLoc's values, unnormalized for the
+    oct-tree."""
     grids = small_grids()
     hypos = [(2.0, -1.5, 6.0), (-3.0, 2.0, 4.0), (1.0, 1.0, 8.0)]
     arrays = pick_arrays(grids, hypos, [500.0, 900.0, 1300.0])
@@ -492,9 +522,10 @@ def test_scatter_count_and_prob_max():
         counts = np.bincount(res["scatter_event"], minlength=3)
         assert np.all(np.abs(counts - 1000) < 60), counts
     assert np.all(np.bincount(oct_["scatter_event"]) <= 1000)
-    for e in range(3):
-        ln = oct_["pdf"][oct_["pdf_event"] == e, 6]
-        assert oct_["prob_max"][e] == pytest.approx(np.exp(ln.max()), rel=1e-9)
+    for res in (oct_, grid):
+        for e in range(3):
+            ln = res["pdf"][res["pdf_event"] == e, 6]
+            assert res["prob_max"][e] == pytest.approx(np.exp(ln.max()), rel=1e-9)
     legacy = nll.locate_arrays(**arrays, legacy_nonlinloc=True, **kw)
     np.testing.assert_array_equal(legacy["hypocenter"], oct_["hypocenter"])
     assert np.all(legacy["prob_max"] > 1e6 * oct_["prob_max"])

@@ -63,11 +63,12 @@ def test_synthetic3d_has_a_laterally_varying_model():
     assert G.projection_of(model).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
     assert len(ex.catalog) == 12 and ex.truth.equals(flat.truth)
     shifts = [
-        a.time - b.time
+        abs(a.time - b.time) / (b.time - f.origins[0].time)
         for e, f in zip(ex.catalog, flat.catalog, strict=True)
         for a, b in zip(e.picks, f.picks, strict=True)
     ]
-    # the same events with other travel times, within half a second
-    assert 0 < max(abs(s) for s in shifts) < 0.5
+    # the same events with other travel times: the model departs from the
+    # flat one by up to 5%, plus about 1% of grid error
+    assert 0 < max(shifts) < 0.06
     assert all(p.polarity for e in ex.catalog for p in e.picks if p.phase_hint == "P")
     assert set(ex.differential_times["phase"]) == {"P", "S"}

@@ -74,17 +74,20 @@ _KEYWORDS = (
     "shallow",  # GrowClust3D shallowmode
 )
 
-#: Defaults of the keyword arguments of :func:`relocate_tables` (and of
-#: :func:`aseis.growclust.relocate`), from the Rust crate (read-only;
-#: ``dict(DEFAULTS)`` is an editable copy). None given as a keyword means
-#: the default. ``vpvs_factor`` is a Vp/Vs ratio used in two places. With a
-#: velocity model it scales the S ray-parameter cut of the travel-time
-#: tables (``min_ray_parameter`` x factor for S, GrowClust's
-#: ``rayparam_min`` rule), and None means the model's mean Vp/Vs, not the
-#: value here; it has no other effect there, since the model's Vs is always
-#: given. With grids it converts a station's only grid to its missing phase
-#: (S = P x factor, P = S / factor), and None means the value here.
 DEFAULTS = Defaults({k: _growclust.DEFAULTS[_RUST_NAMES.get(k, k)] for k in _KEYWORDS})
+"""
+Defaults of the options of :func:`relocate_tables` and :func:`relocate`.
+
+The values come from the Rust crate. The mapping is read-only;
+``dict(DEFAULTS)`` is an editable copy. None given as a keyword means the
+default. ``vpvs_factor`` is a Vp/Vs ratio used in two places. With a
+velocity model it scales the S ray-parameter cut of the travel-time tables
+(``min_ray_parameter`` x factor for S, GrowClust's ``rayparam_min`` rule),
+and None means the model's mean Vp/Vs, not the value here; it has no other
+effect there, since the model's Vs is always given. With grids it converts
+a station's only grid to its missing phase (S = P x factor, P = S /
+factor), and None means the value here.
+"""
 
 #: Former or original parameter names and the keyword that replaces each.
 _REPLACED = {
@@ -104,8 +107,6 @@ _TABLE_ONLY = ("min_ray_parameter",)
 #: ``weight``, which it does not read (a missing one is added as NaN).
 _DT_REQUIRED = tuple(c for c in DT_COLUMNS if c != "weight")
 
-#: Columns of the result table of :func:`relocate_tables`, after
-#: ``event_id``, in the obsplus events schema where one exists.
 RESULT_COLUMNS = (
     "event_id",
     "time",
@@ -125,9 +126,45 @@ RESULT_COLUMNS = (
     "rms_p",
     "rms_s",
 )
+"""Columns of the result table of :func:`relocate_tables`, in order.
+
+The names follow the obsplus events schema where one exists.
+"""
 
 TravelTimeTables = _growclust.TravelTimeTables
+"""
+P and S travel-time tables of a layered model (GrowClust's VZFILLIN and DEPTABLE).
+
+Build them with :func:`travel_time_tables`. The class is the Rust
+binding's: ``TravelTimeTables(depth, vp, vs, **params)`` takes the model's
+points (``depth`` in km below the model top, or radius with
+``vzmodel_type=2``; ``vp`` and ``vs`` in km/s, a Vs of 0 meaning
+``vp / vpvs_factor``) and the grid and ray-parameter cut as keywords
+(``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1``,
+``tt_ddel`` in km, ``rayparam_min``, ``vpvs_factor``, ``vzmodel_type``);
+other keywords are accepted and ignored. Its ``depth`` and ``distance``
+arrays (km) are the table axes, ``p`` and ``s`` the travel times (s) and
+``fine_model`` the interpolated model.
+"""
+
 Projection = _growclust.Projection
+"""
+A map projection of GrowClust3D's frame (the Rust binding's class).
+
+``Projection(kind, ellipsoid, latitude, longitude, rotation=0.0,
+parallels=None, *, scale=1.0, false_easting=0.0)``: ``kind`` is ``"tmerc"``,
+``"aeqd"``, ``"merc"`` or ``"lcc"`` (with ``parallels=(lat1, lat2)``) on the
+named ``ellipsoid`` (``"WGS84"``, ``"GRS80"``, ``"clrk66"``, ... as in
+PROJ), about the origin (``latitude``, ``longitude``, degrees; for
+``merc`` the latitude of true scale), followed by a rotation of the axes by
+``rotation`` degrees. Coordinates are x (east) and y (north) in km.
+``tmerc`` also takes the ``scale`` on the central meridian and a
+``false_easting`` (km) added to x before the rotation; points more than
+about 150 degrees of arc from its central meridian are outside its domain
+and project to infinity, as in PROJ. ``forward`` and ``inverse`` convert
+arrays of coordinates, and ``Projection.from_nll`` reads a NonLinLoc
+``TRANSFORM``.
+"""
 
 
 class GrowClustWarning(aw.AseisWarning):
@@ -155,15 +192,22 @@ class DifferentialTimeWarning(GrowClustWarning):
 
 
 class TimeOutOfRangeWarning(GrowClustWarning, aw.TimeOutOfRangeWarning):
-    """Relocated origin times outside ``datetime64[ns]``: those events are
-    reported as not relocated (time NaT)."""
+    """
+    Relocated origin times outside ``datetime64[ns]``.
+
+    Those events are reported as not relocated (time NaT).
+    """
 
 
 class MissingCorrelationWarning(GrowClustWarning, aw.MissingCorrelationWarning):
-    """Cross-correlation differential times (``kind`` "cc") without a
+    """
+    Differential times lack a correlation.
+
+    Cross-correlation differential times (``kind`` "cc") without a
     correlation (``cc`` NaN: failed) are left out; or rows without a
-    ``kind`` and with ``cc`` NaN are read as catalog times (rxcor 1.0)
-    next to cross-correlation ones."""
+    ``kind`` and with ``cc`` NaN are read as catalog times (rxcor 1.0) next
+    to cross-correlation ones.
+    """
 
 
 def _warn(category: type[GrowClustWarning], what: str, items, noun: str) -> None:
@@ -248,12 +292,25 @@ def as_travel_time_grid(grid) -> TravelTimeGrid:
     """
     Adapt a grid object to :class:`TravelTimeGrid`.
 
-    Accepts a :class:`TravelTimeGrid`, or any object that exposes the
-    values as ``data`` (or ``values``), the geometry as ``origin`` and
-    ``spacing`` (km), the grid type as ``kind`` (``"volume"``/``"distance"``)
-    or ``grid_type`` (``"TIME"``/``"TIME2D"``), and optionally ``scale`` and
-    a ``projection`` (a :class:`Projection`) or a ``transform`` dict (as
-    returned by ``parse_nll_header``).
+    Parameters
+    ----------
+    grid : object
+        A :class:`TravelTimeGrid`, or any object that exposes the values as
+        ``data`` (or ``values``), the geometry as ``origin`` and ``spacing``
+        (km), the grid type as ``kind`` (``"volume"``/``"distance"``) or
+        ``grid_type`` (``"TIME"``/``"TIME2D"``), and optionally ``scale``
+        and a ``projection`` (a :class:`Projection`) or a ``transform``
+        dict (as returned by ``parse_nll_header``).
+
+    Returns
+    -------
+    TravelTimeGrid
+        ``grid`` itself if it is one, else a new grid on its values.
+
+    Raises
+    ------
+    TypeError
+        When ``grid`` has no values or no grid type.
     """
     if isinstance(grid, TravelTimeGrid):
         return grid
@@ -321,10 +378,10 @@ def model_nodes(
     velocity_model: VelocityModel, max_depth_km: float, datum_km: float = 0.0
 ):
     """
-    Depth, Vp and Vs points of a layered model as GrowClust reads them
-    (interfaces as repeated depths), extended below ``max_depth_km`` (km
-    below sea level) as the reference wrapper does.
+    Depth, Vp and Vs points of a layered model as GrowClust reads them.
 
+    Interfaces are repeated depths, and the points extend below
+    ``max_depth_km`` (km below sea level) as the reference wrapper does.
     The model's depths are km below sea level, as everywhere in aseis.
     GrowClust measures its model's depths from the datum, the top of its
     model, where its stations are: ``datum_km`` (km above sea level, e.g.
@@ -349,9 +406,20 @@ def model_nodes(
 
 def table_grid(max_depth_km: float, max_distance_km: float) -> dict[str, float]:
     """
-    Travel-time table grid parameters (``tt_dep0`` ... ``tt_ddel``, km)
-    covering sources to 1.5 times ``max_depth_km`` + 10 km and stations to
-    ``max_distance_km`` + 20 km, with the reference wrapper's spacing.
+    Travel-time table grid parameters with the reference wrapper's spacing.
+
+    Parameters
+    ----------
+    max_depth_km : float
+        Deepest source (km); the tables reach 1.5 times this plus 10 km.
+    max_distance_km : float
+        Farthest station (km); the tables reach this plus 20 km.
+
+    Returns
+    -------
+    dict of str to float
+        ``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1`` and
+        ``tt_ddel`` (km), the keywords of :class:`TravelTimeTables`.
     """
     dep1 = math.ceil(max_depth_km * 1.5 + 10.0)
     del1 = math.ceil(max_distance_km + 20.0)
@@ -375,16 +443,33 @@ def travel_time_tables(
     **params,
 ) -> TravelTimeTables:
     """
-    P and S travel-time tables of a layered model (depths in km below sea
-    level) for sources down to ``max_depth_km`` (km below sea level) and
-    stations out to ``max_distance_km`` (see :func:`table_grid`). The
-    tables' depths are km below ``datum_km`` (km above sea level; the
-    ``datum`` to give the relocation with them), where the stations are:
-    see :func:`model_nodes`. ``min_ray_parameter`` (s/km) is GrowClust's
-    ``rayparam_min``, the P cut; the S cut is ``min_ray_parameter`` x
-    ``vpvs_factor``, which defaults here to the model's mean Vp/Vs.
-    ``params`` override the grid or other table parameters of the Rust
-    binding.
+    Compute the P and S travel-time tables of a layered model.
+
+    Parameters
+    ----------
+    velocity_model : VelocityModel
+        Layered model, depths in km below sea level.
+    max_depth_km : float
+        Deepest source (km below sea level); see :func:`table_grid`.
+    max_distance_km : float
+        Farthest station (km); see :func:`table_grid`.
+    datum_km : float, default 0.0
+        Datum (km above sea level) where the stations are; see :func:`model_nodes`.
+    min_ray_parameter : float, optional
+        Smallest P ray parameter (s/km), GrowClust's ``rayparam_min``.
+    **params
+        Grid or other keywords of :class:`TravelTimeTables`, which override these.
+
+    Returns
+    -------
+    TravelTimeTables
+        Tables whose depths are km below ``datum_km``, the ``datum`` to give
+        the relocation with them.
+
+    Notes
+    -----
+    The S ray-parameter cut is ``min_ray_parameter`` x ``vpvs_factor``,
+    which defaults here to the model's mean Vp/Vs.
     """
     depth, vp, vs = model_nodes(velocity_model, max_depth_km, datum_km)
     kwargs = {
@@ -421,35 +506,81 @@ def relocate_arrays(
     """
     Relocate events given as arrays (the Rust binding with array checks).
 
-    Events: origin ``time`` (float s), ``latitude``, ``longitude``
-    (degrees) and ``depth`` (km below sea level; a ``datum``, km above sea
-    level, places the top of the tables, whose depths are counted from it,
-    never the depths given or returned: build the tables with the same
-    ``datum_km``, :func:`travel_time_tables`).
-    Stations: latitude, longitude (degrees) and elevation (m). Differential
-    times, one row per observation: 0-based ``event1``, ``event2`` and
-    ``station`` indices, ``phase`` (1 = P, 2 = S), ``dt`` (t1 - t2, s) and
-    ``rxcor`` (the cross-correlation coefficient, which ``rmin``,
-    ``rpsavgmin`` and ``rmincut`` select on; it was ``weight`` before
-    the migration onto the shared core). Arrays of the right dtype are
-    read in place.
+    Parameters
+    ----------
+    time : array_like of float
+        Origin time of each event (s).
+    latitude : array_like of float
+        Latitude of each event (degrees).
+    longitude : array_like of float
+        Longitude of each event (degrees).
+    depth : array_like of float
+        Depth of each event (km below sea level).
+    station_latitude : array_like of float
+        Latitude of each station (degrees).
+    station_longitude : array_like of float
+        Longitude of each station (degrees).
+    station_elevation : array_like of float
+        Elevation of each station (m).
+    event1 : array_like of int
+        0-based index of each differential time's first event.
+    event2 : array_like of int
+        0-based index of each differential time's second event.
+    station : array_like of int
+        0-based station index of each differential time.
+    phase : array_like of int
+        Phase of each differential time: 1 = P, 2 = S.
+    dt : array_like of float
+        Differential time, travel time 1 minus travel time 2 (s).
+    rxcor : array_like of float
+        Cross-correlation coefficient of each differential time.
+    tables : TravelTimeTables, optional
+        Travel-time tables of a layered model (:func:`travel_time_tables`).
+    grids : list of TravelTimeGrid, optional
+        Travel-time grids; selects GrowClust3D and needs a ``projection``.
+    p_grid : array_like of int, optional
+        Index in ``grids`` of each station's P grid, -1 for none.
+    s_grid : array_like of int, optional
+        Index in ``grids`` of each station's S grid, -1 for none.
+    projection : Projection, optional
+        The GrowClust3D frame; selects GrowClust3D.
+    **params
+        Parameters of the binding, named as the fields of the Rust ``Config``.
 
-    Travel times: ``tables`` (:class:`TravelTimeTables`) runs the Fortran
-    GrowClust algorithm, unless a ``projection`` (:class:`Projection`) is
-    given, which selects the GrowClust3D algorithm in projected
-    coordinates. ``grids`` (a list of :class:`TravelTimeGrid`) with
-    ``p_grid`` and ``s_grid`` (the grid index of each station, -1 for none)
-    also selects GrowClust3D and needs the ``projection``. ``params`` are
-    the parameters of ``aseis._aseis.growclust.relocate`` (named as the
-    fields of the Rust ``Config``, e.g. ``rmsmax``, ``nboot``,
+    Returns
+    -------
+    dict
+        The binding's results: ``events``, ``clusters`` and ``merges``
+        column dicts (depths in km), ``summary``, ``bootstrap`` (None or
+        resampled locations of shape ``(nboot, n_events)``), ``datum_km``,
+        ``warnings`` and ``settings`` (every parameter as the relocation
+        resolved it, named as the binding's keywords). Missing values are
+        NaN.
+
+    Raises
+    ------
+    TypeError
+        Without ``rxcor``, or with the former ``weight``.
+    ValueError
+        For grids without a projection, and for arrays or parameters the
+        binding refuses.
+
+    Notes
+    -----
+    ``tables`` runs the Fortran GrowClust algorithm unless a ``projection``
+    is given, which selects the GrowClust3D algorithm in projected
+    coordinates. ``params`` are the parameters of
+    ``aseis._aseis.growclust.relocate`` (e.g. ``rmsmax``, ``nboot``,
     ``datum="stations"``) and, for GrowClust3D, ``maxlink``, ``nbeststa``,
     ``torgdifmax`` and ``shallow``; None means the default.
 
-    Returns the binding's dict: ``events``, ``clusters`` and ``merges``
-    column dicts (depths in km), ``summary``, ``bootstrap`` (None or
-    resampled locations of shape ``(nboot, n_events)``), ``datum_km``,
-    ``warnings`` and ``settings`` (every parameter as the relocation
-    resolved it, named as the binding's keywords). Missing values are NaN.
+    A ``datum`` (km above sea level) places the top of the tables, whose
+    depths are counted from it, never the depths given or returned: build
+    the tables with the same ``datum_km`` (:func:`travel_time_tables`).
+
+    ``rxcor`` is what ``rmin``, ``rpsavgmin`` and ``rmincut`` select on; it
+    was ``weight`` before the migration onto the shared core. Arrays of the
+    right dtype are read in place.
     """
     if "weight" in params or rxcor is None:
         raise TypeError(
@@ -928,122 +1059,192 @@ def relocate_tables(
     return_results: bool = False,
 ):
     """
-    Relocate events with GrowClust (Trugman & Shearer, 2017) or, with a
-    projection or travel-time grids, GrowClust3D (Trugman et al., 2023),
-    rewritten in Rust, from plain tables.
+    Relocate events given as tables with GrowClust or GrowClust3D.
+
+    The algorithm is GrowClust (Trugman & Shearer, 2017) with a velocity
+    model, or GrowClust3D (Trugman et al., 2023) with a projection or
+    travel-time grids, both rewritten in Rust. For a catalog use
+    :func:`aseis.growclust.relocate`.
 
     Parameters
     ----------
-    events
-        One row per event with columns ``event_id`` (unique), ``time``
-        (datetime64, ``UTCDateTime``, ISO strings or seconds since 1970),
-        ``latitude``, ``longitude`` (degrees) and optionally ``depth`` (m
-        below sea level; missing is 0), the starting locations (obsplus
-        events-table names). Rows without time, latitude or longitude are
-        left out with an :class:`UnusableEventWarning`, as are times
-        outside ``datetime64[ns]`` (1677-09-21 to 2262-04-11), whatever
-        their type. Ids are read as text
-        (:func:`aseis.core._keys.id_strings`, so ObsPy and pydantic resource
-        ids give their id), as in the differential times.
-    stations
-        An ObsPy Inventory or a station or channel table
-        (:func:`aseis.core.stations.channel_table`; columns ``network``,
-        ``station``, ``latitude``, ``longitude`` and ``elevation`` in m);
-        the first channel (row) of a network and station is used. With a
-        velocity model and no projection, GrowClust puts every station at
-        its datum, the mean elevation of the stations that the
-        differential times use (``results["datum_km"]``), as the original
-        does with station elevations (station list format 2); with a
-        projection (GrowClust3D) the stations are at sea level. Event
-        depths stay below sea level either way. Stations without finite
-        coordinates count as missing, with a
-        :class:`MissingStationWarning`.
-    differential_times
-        Columns ``event_id_1``, ``event_id_2``, ``network``, ``station``,
-        ``phase`` (P/S), ``dt`` (travel time 1 minus travel time 2, s),
-        optionally ``weight`` (not used), ``cc``, the cross-correlation coefficient
-        that GrowClust reads as rxcor (``min_cc``, ``min_pair_cc`` and
-        ``min_cc_keep`` select on it), in [-1, 1] or NaN where none was
-        measured, and optionally ``kind`` (:data:`aseis.core.relative.DT_KINDS`;
-        :func:`aseis.core.relative.check_differential_times` infers it
-        where missing: "cc" where ``cc`` is finite, else "ct"). A catalog
-        time (``kind`` "ct", see
-        :func:`aseis.core.relative.catalog_differential_times`) without a
-        ``cc`` counts as fully correlated (rxcor 1.0); a ``cc`` given is
-        read for either kind, and a cross-correlation time ("cc") with
-        ``cc`` NaN is a failed correlation, left out with a
-        :class:`MissingCorrelationWarning` that counts them.
-        Rows without a ``kind`` and with ``cc`` NaN next to
-        cross-correlation rows warn too (they read as catalog times).
-        ``cc`` outside [-1, 1] (infinite included) is a ValueError, and so
-        is a table without a ``cc`` column: ``weight`` was the correlation
-        before the migration onto the shared core, so rename it to ``cc``
-        if it holds correlations, or add ``cc`` NaN. The ``weight`` of a
-        catalog or ph2dt table (a pick quality) is never read as a
-        correlation.
-        Differential times naming unknown events (or events without a
-        usable origin) are left out with an :class:`UnknownEventWarning`,
-        those larger than ``tdifmax`` in magnitude with a
-        :class:`DifferentialTimeWarning`.
-    velocity_model
-        Layered model used to compute travel-time tables, depths in km
-        below sea level as everywhere in aseis. Its top layer is extended
-        up to the stations' datum (sea level with a projection) if it
-        starts below it, and the part above the datum is cut off (see
-        :func:`model_nodes`). A model in the original's own convention
-        (depths below the mean station elevation h, km) is this model with
-        h subtracted from every depth. Give either this or ``grids``.
-    grids
-        Mapping of ``("NET.STA", "P" or "S")`` to travel-time grids
-        (:class:`TravelTimeGrid`, the result of :func:`read_nll_grid`, or
-        any object :func:`as_travel_time_grid` accepts), in the projected
-        frame of ``projection``, depths in km below sea level. A station
-        with only one phase uses it scaled by ``vpvs_factor`` (default
-        1.732) for the other. ``min_ray_parameter`` does not apply to grids
-        (a ValueError).
-    projection
-        :class:`Projection` of the GrowClust3D frame. With a velocity model
-        it selects GrowClust3D (depths below sea level, no datum); with
-        grids it defaults to the grids' own projection.
-    min_cc, max_station_distance_km, max_rms, ...
-        Algorithm parameters; None takes the default in :data:`DEFAULTS`,
-        which also names the GrowClust parameter of each. ``maxlink``,
-        ``nbeststa``, ``torgdifmax`` and ``shallow`` (``"flat"``,
-        ``"reflect"``, ``"linear"`` or ``"throw"``) apply only to
-        GrowClust3D, ``min_ray_parameter`` (s/km, the P ray-parameter cut
-        of the tables) only to a velocity model. ``vpvs_factor`` with a
-        velocity model scales the S cut (``min_ray_parameter`` x factor;
-        None: the model's mean Vp/Vs), with grids a station's only grid
-        to its missing phase (None: 1.732).
-    return_results
-        Also return the binding's result dict (see :func:`relocate_arrays`;
-        depths in km) with ``catalog_index`` (the ``events`` row of each
-        result row) and ``timings`` (seconds spent collecting the inputs,
-        ``collect``, building tables, ``tables``, and in Rust, ``rust``).
+    events : pandas.DataFrame
+        One row per event: ``event_id`` (unique), ``time``, ``latitude``,
+        ``longitude`` (degrees) and optionally ``depth`` (m below sea
+        level; missing is 0), the starting locations.
+    stations : Inventory or pandas.DataFrame
+        An ObsPy Inventory, or a station or channel table with ``network``,
+        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
+    differential_times : pandas.DataFrame
+        One row per event pair, station and phase: ``event_id_1``,
+        ``event_id_2``, ``network``, ``station``, ``phase``, ``dt`` (travel
+        time 1 minus travel time 2, s), ``cc`` and optionally ``kind``.
+    velocity_model : VelocityModel, optional
+        Layered model (depths in km below sea level) for the travel-time
+        tables; give this or ``grids``.
+    grids : Mapping, optional
+        ``("NET.STA", "P" or "S")`` to travel-time grids
+        (:class:`TravelTimeGrid`); selects GrowClust3D.
+    projection : Projection, optional
+        The GrowClust3D frame; selects GrowClust3D (with grids it defaults
+        to theirs).
+    min_cc : float, default 0.6
+        Smallest correlation of a "good" observation (``rmin``).
+    max_station_distance_km : float, default 80.0
+        Largest station distance (km) of a good observation (``delmax``).
+    max_rms : float, default 0.2
+        Largest RMS residual (s) of a cluster merge (``rmsmax``).
+    min_pair_cc : float, default 0.0
+        Smallest mean correlation of an event pair to keep the pair.
+    min_cc_keep : float, default 0.0
+        Smallest correlation of an observation to keep it at all (``rmincut``).
+    min_good : int, default 0
+        Smallest number of good observations to keep an event pair.
+    p_only : bool, default False
+        Keep only P differential times (``iponly``).
+    n_bootstrap : int, default 0
+        Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
+    min_ray_parameter : float, default 0.0
+        Smallest P ray parameter (s/km) of a velocity model's tables.
+    distmax : float, default 8.0
+        Largest distance (km) between two cluster centroids to try a merge.
+    distmax2 : float, default 6.0
+        Largest distance (km) between the relocated centroids of a merge.
+    nclustshiftmin : int, default 1
+        Smallest cluster size (events) to which the shift limits apply.
+    hshiftmax : float, default 2.0
+        Largest horizontal shift (km) of a cluster centroid in a merge.
+    vshiftmax : float, default 2.0
+        Largest vertical shift (km) of a cluster centroid in a merge.
+    rmedmax : float, default 0.1
+        Largest median absolute residual (s) of a merge.
+    boxwid : float, default 3.0
+        Initial width (km) of the shrinking search box.
+    nit : int, default 15
+        Number of shrinking-box iterations.
+    norm : int, default 1
+        Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
+    tdifmax : float, default 30.0
+        Largest absolute differential time (s); larger ones are left out.
+    seed : int, default 0
+        Seed of the bootstrap's random streams (``iseed``).
+    samp_type : int, default 2
+        Resampling: 1 = within each event pair, 2 = all differential times.
+    vpvs_factor : float, default 1.732
+        Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
+    maxlink : int, default 12
+        GrowClust3D: largest number of event pairs linking two clusters.
+    nbeststa : int, default 24
+        GrowClust3D: number of best correlations averaged into a similarity.
+    torgdifmax : float, default 10.0
+        GrowClust3D: largest origin-time correction (s) of a merge.
+    shallow : str, default "flat"
+        GrowClust3D: travel times above the grid top (see Notes).
+    return_results : bool, default False
+        Also return the engine's result dictionary.
 
     Returns
     -------
-    A DataFrame with one row per input event, in input order, with the
-    columns of :data:`RESULT_COLUMNS`: ``event_id`` (text, an Arrow
-    ``str`` column as in HypoDD's results), ``time``
-    (datetime64[ns]; the input time, exact to the ns, shifted by the
-    relocation's time offset where relocated; NaT where unusable),
-    ``latitude``, ``longitude``, ``depth`` (m below sea
-    level), ``horizontal_uncertainty`` and ``depth_uncertainty`` (m,
-    bootstrap MAD), ``time_uncertainty`` (s) (NaN unless ``n_bootstrap``
-    is at least 3, or 2 for GrowClust3D), ``standard_error`` (RMS
-    residual, s), ``relocated`` (part of a cluster of two or more; other
-    rows keep the input location; an event whose relocated time
-    ``datetime64[ns]`` cannot hold is reported as not relocated, with
-    time NaT and a :class:`TimeOutOfRangeWarning`), ``cluster`` (-1 for an event left
-    out for an unusable origin, as in HypoDD's results), ``cluster_size``,
-    ``n_pairs``, ``n_dt_p`` and ``n_dt_s`` (the event's P and S
-    differential times in its cluster's residuals: all its differential
-    data with a correlation of at least ``min_cc`` at stations within
-    ``max_station_distance_km``; GrowClust has one kind of data), ``rms_p``
-    and ``rms_s``. The names are those HypoDD's results share
-    (``depth_uncertainty`` as in the origins schema). With
-    ``return_results``, a tuple ``(table, results)``.
+    pandas.DataFrame or tuple of (pandas.DataFrame, dict)
+        One row per input event, in input order, with the columns of
+        :data:`RESULT_COLUMNS`: ``event_id`` (text), ``time``
+        (datetime64[ns]; the input time shifted by the relocation's time
+        offset where relocated, NaT where unusable), ``latitude``,
+        ``longitude``, ``depth`` (m below sea level),
+        ``horizontal_uncertainty`` and ``depth_uncertainty`` (m, bootstrap
+        MAD), ``time_uncertainty`` (s; NaN unless ``n_bootstrap`` is at
+        least 3, or 2 for GrowClust3D), ``standard_error`` (RMS residual,
+        s), ``relocated`` (part of a cluster of two or more; other rows keep
+        the input location), ``cluster`` (-1 for an event left out),
+        ``cluster_size``, ``n_pairs``, ``n_dt_p`` and ``n_dt_s`` (the
+        event's P and S differential times in its cluster's residuals: its
+        data with a correlation of at least ``min_cc`` at stations within
+        ``max_station_distance_km``), ``rms_p`` and ``rms_s``. With
+        ``return_results``, the tuple ``(table, results)``: the binding's
+        dict (see :func:`relocate_arrays`; depths in km) with
+        ``catalog_index`` (the ``events`` row of each result row) and
+        ``timings`` (seconds spent collecting the inputs, ``collect``,
+        building tables, ``tables``, and in Rust, ``rust``).
+
+    Raises
+    ------
+    TypeError
+        For ``events`` that is not a DataFrame.
+    ValueError
+        For invalid parameters (before any work), both or neither of
+        ``velocity_model`` and ``grids``, GrowClust3D-only options without
+        a projection or grids, ``min_ray_parameter`` with grids, sizes over
+        the engine's limits, non-unique event ids, ``cc`` outside [-1, 1],
+        or a non-empty table without ``cc``.
+
+    Warns
+    -----
+    UnusableEventWarning
+        Events without a time, latitude or longitude (or a time outside
+        ``datetime64[ns]``) are left out.
+    UnknownEventWarning
+        Differential times naming events that are not relocated are left
+        out.
+    MissingStationWarning
+        Differential times at stations without coordinates (or grids) are
+        left out.
+    MissingCorrelationWarning
+        Cross-correlation times without a correlation are left out.
+    DifferentialTimeWarning
+        Differential times larger than ``tdifmax`` in magnitude are left
+        out.
+    TravelTimeWarning
+        Events outside the velocity model or grids.
+    TimeOutOfRangeWarning
+        A relocated time outside ``datetime64[ns]``: the event is reported
+        as not relocated.
+
+    Notes
+    -----
+    Options given as None take the value in :data:`DEFAULTS`. ``maxlink``,
+    ``nbeststa``, ``torgdifmax`` and ``shallow`` apply only to GrowClust3D;
+    ``shallow`` is ``"flat"``, ``"reflect"``, ``"linear"`` or ``"throw"``.
+    ``min_ray_parameter`` applies only to the tables of a velocity model;
+    a negative value uses the original's fixed 0.133 (P) and 0.238 (S)
+    s/km. ``vpvs_factor`` with a velocity model scales the S ray-parameter
+    cut (``min_ray_parameter`` x factor; None: the model's mean Vp/Vs), and
+    with grids converts a station's only grid to its missing phase (None:
+    1.732).
+
+    Event times may be datetime64, ``UTCDateTime``, ISO strings or seconds
+    since 1970. Event ids are read as text
+    (:func:`aseis.core._keys.id_strings`, so ObsPy and pydantic resource
+    ids give their id), as in the differential times.
+
+    Stations: the first channel (row) of a network and station is used.
+    With a velocity model and no projection, GrowClust puts every station
+    at its datum, the mean elevation of the stations that the differential
+    times use (``results["datum_km"]``), as the original does with station
+    elevations (station list format 2); with a projection the stations are
+    at sea level. Event depths stay below sea level either way.
+
+    The velocity model's top layer is extended up to the datum if it
+    starts below it, and the part above the datum is cut off (see
+    :func:`model_nodes`). A model in the original's own convention (depths
+    below the mean station elevation h, km) is this model with h
+    subtracted from every depth.
+
+    Differential times: ``cc`` is the cross-correlation coefficient that
+    GrowClust reads as rxcor (``min_cc``, ``min_pair_cc`` and
+    ``min_cc_keep`` select on it), in [-1, 1] or NaN where none was
+    measured. ``kind`` is "ct" (catalog time) or "cc" (cross-correlation
+    time); where missing, :func:`aseis.core.relative.check_differential_times`
+    infers "cc" where ``cc`` is finite, else "ct". A catalog time without a
+    ``cc`` counts as fully correlated (rxcor 1.0); a cross-correlation time
+    with ``cc`` NaN is a failed correlation and is left out. A ``weight``
+    column is not read and may be absent. Before the migration onto the
+    shared core ``weight`` was the correlation, so a table without ``cc``
+    is refused: rename ``weight`` to ``cc`` if it holds correlations, or
+    add ``cc`` NaN.
+
+    Grids are in the projected frame of ``projection``, depths in km below
+    sea level; a station with only one phase uses it scaled by
+    ``vpvs_factor`` for the other.
     """
     options = {k: v for k, v in locals().items() if k in DEFAULTS}
     if not isinstance(events, pd.DataFrame):

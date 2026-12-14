@@ -111,6 +111,8 @@ def _synthetic3d() -> Example:
         phase=["P", "S"],
         mode="3D",
         angles=True,
+        # Named, so the dataset does not change with NonLinLoc's default.
+        solver="plfd",
     )
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)

@@ -25,6 +25,8 @@ from aseis import nonlinloc as nll
 DATA = Path(__file__).parent / "data"
 HYP = (DATA / "event.hyp").read_text()
 OBS = (DATA / "picks.obs").read_text()
+#: NLLOC_OBS times are written to 0.1 ms: half of that, plus float rounding.
+TIME_TOL = 5e-5 + 1e-6
 CONTROL = (DATA / "control.in").read_text()
 HEADER = (
     "1 277 83  0.000000 0.000000 -1.000000  0.500000 0.500000 0.500000 TIME2D FLOAT\n"
@@ -196,6 +198,111 @@ def test_control_inputs_pass_to_locate_arrays():
     assert res["longitude"][0] == pytest.approx(lon[0], abs=1e-9)
 
 
+def test_obs_round_trip(tmp_path):
+    """``write_obs`` takes the columns of ``parse_obs`` and writes a file
+    that reads back to them, to the format's precision; columns left out
+    take the format's null values."""
+    obs = nll.parse_obs(text=OBS + "\n" + OBS.replace("PUBLIC_ID 1", "PUBLIC_ID x2"))
+    nll.write_obs(tmp_path / "a.obs", **obs)
+    back = nll.parse_obs(tmp_path / "a.obs")
+    assert back.keys() == obs.keys()
+    for key, value in obs.items():
+        if isinstance(value, np.ndarray) and value.dtype == np.float64:
+            # times to the 0.1 ms written, the rest to 3 significant digits
+            tol = dict(rtol=0, atol=TIME_TOL) if key == "time" else dict(rtol=5e-3)
+            np.testing.assert_allclose(back[key], value, **tol)
+        else:
+            assert list(back[key]) == list(value), key
+    assert back["public_id"] == ["1", "x2"]
+    # written again, the text is the same
+    nll.write_obs(tmp_path / "b.obs", **back)
+    assert (tmp_path / "b.obs").read_text() == (tmp_path / "a.obs").read_text()
+    # only the needed columns
+    picks = pick_arrays(small_grids(), [(2.0, -1.5, 6.0)], [1.7e9])
+    nll.write_obs(tmp_path / "c.obs", **picks)
+    c = nll.parse_obs(tmp_path / "c.obs")
+    assert c["station"] == picks["station"] and c["phase"] == picks["phase"]
+    np.testing.assert_allclose(c["time"], picks["time"], rtol=0, atol=TIME_TOL)
+    assert set(c["instrument"] + c["onset"]) == {"?"} and set(c["error_type"]) == {
+        "GAU"
+    }
+    assert np.all(c["weight"] == 1) and np.all(c["amplitude"] == -1)
+    assert c["public_id"] == [None]
+
+
+def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
+    picks = pick_arrays(small_grids(), [(2.0, -1.5, 6.0)], [1.7e9])
+    n = len(picks["station"])
+    for change, match in [
+        ({"phase": picks["phase"][:-1]}, "phase has"),
+        ({"weight": np.ones(n + 1)}, "weight has"),
+        ({"offsets": [0, 3]}, "offsets"),
+        ({"offsets": [0, 0, n]}, "event 0 has no arrivals"),
+        ({"station": ["A B"] * n}, "station of arrival 0"),
+        ({"station": ["PUBLIC_ID"] * n}, "reads as a directive"),
+        ({"phase": ["é"] * n}, "not printable ASCII"),
+        ({"amplitude": np.full(n, np.finfo(float).max)}, "too large for the format"),
+        ({"instrument": [""] * n}, "instrument of arrival 0"),
+        ({"time": np.full(n, np.nan)}, "not finite"),
+        ({"error": np.full(n, np.inf)}, "not finite"),
+        ({"error": np.full(n, -0.1)}, "negative GAU error"),
+        ({"time": np.full(n, 3e11)}, "outside the format"),
+        ({"public_id": ["a", "b"]}, "public_id has 2 elements"),
+        ({"public_id": ["a b"]}, "public id of event 0"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            nll.write_obs(tmp_path / "x.obs", **{**picks, **change})
+    assert not (tmp_path / "x.obs").exists()
+
+
+def test_obs_inputs_pass_to_locate_arrays(tmp_path):
+    """The documented path from NonLinLoc files: ``obs_inputs`` gives the
+    pick arguments of ``locate_arrays`` (BOX errors with weight 0, as NLLoc
+    ignores them), so the picks and the control file's ``locate`` go
+    straight in."""
+    grids = small_grids()
+    truth = (2.0, -1.5, 6.0)
+    picks = pick_arrays(grids, [truth], [1.7e9])
+    error_type = ["GAU"] * len(picks["station"])
+    error_type[0] = "BOX"
+    nll.write_obs(tmp_path / "p.obs", **picks, error_type=error_type)
+    kw = nll.control_inputs(
+        text=(
+            f"TRANS {PROJECTION.trans}\n"
+            "LOCSEARCH OCT 6 6 3 0.05 2000 200 0 1\n"
+            "LOCGRID 21 21 13 -10.0 -10.0 -1.0 1.0 1.0 1.0 PROB_DENSITY SAVE\n"
+            "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 -1 -1.0 1\n"
+            "LOCGAU 0.1 0.0\n"
+        )
+    )["locate"]
+    inputs = nll.obs_inputs(tmp_path / "p.obs")
+    assert set(inputs) == {
+        "station",
+        "phase",
+        "instrument",
+        "time",
+        "error",
+        "weight",
+        "offsets",
+    }
+    assert inputs["weight"][0] == 0 and np.all(inputs["weight"][1:] == 1)
+    for key in ("time", "error", "weight", "offsets"):
+        # moved from Rust into numpy, not copied
+        assert inputs[key].flags.owndata is False and inputs[key].base is not None
+    assert inputs["instrument"] == ["?"] * len(picks["station"])
+    res = nll.locate_arrays(**inputs, grids=grids, **kw)
+    assert list(res["status"]) == [0]
+    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=0.2)
+    first = res["arrival_pick"] == 0
+    assert first.sum() == 1 and res["arrival_weight"][first][0] == 0
+    assert nll.IGNORE_REASONS[int(res["arrival_ignored"][first][0])] != "used"
+    # the same as parse_obs's text input
+    text = (tmp_path / "p.obs").read_text()
+    same = nll.obs_inputs(text=text)
+    assert same["station"] == inputs["station"]
+    np.testing.assert_array_equal(same["time"], inputs["time"])
+
+
 def test_scatter(tmp_path):
     rng = np.random.default_rng(0)
     samples = rng.normal(size=(50, 4)).astype(np.float32).astype(np.float64)
@@ -226,6 +333,7 @@ def test_paths_and_text_are_explicit(tmp_path):
     funcs = (
         nll.parse_hyp,
         nll.parse_obs,
+        nll.obs_inputs,
         nll.parse_control,
         nll.control_inputs,
         nll.parse_grid_header,
@@ -331,6 +439,50 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
         n = len(out["station"])
         assert out["offsets"][-1] == n and np.all(np.diff(out["offsets"]) >= 0)
         assert len(out["offsets"]) == len(out["public_id"]) + 1
+        # what parses is written back (or refused) and reads back the same
+        written = attempt(outcomes, "write obs", lambda o: _nll.format_obs(**o), out)
+        if written is not None:
+            back = nll.parse_obs(text=written)
+            assert back["station"] == out["station"]
+            np.testing.assert_array_equal(back["offsets"], out["offsets"])
+            assert back["public_id"] == out["public_id"]
+
+
+def check_write_obs(d: Draws, outcomes: Counter) -> None:
+    """Valid pick columns, a third of them with one defect (a column of
+    another length, NaN, an infinity, a time outside the years 0-9999,
+    empty or spaced text, an empty event or bad offsets): ``ValueError``,
+    or text that reads back to the same picks."""
+    n = d.integer(1, 6)
+    cols = dict(
+        station=[d.choice(["STA_1", "X_Y_--", "?"]) for _ in range(n)],
+        phase=[d.choice(["P", "S", "Pg", "*P"]) for _ in range(n)],
+        time=np.array([d.real(-1e9, 4e9) for _ in range(n)]),
+        error=np.array([d.real(0.0, 2.0) for _ in range(n)]),
+        offsets=np.array([0, n], dtype=np.int64),
+    )
+    if d.integer(0, 2) == 0:
+        defect = d.choice(["length", "number", "text", "offsets"])
+        i = d.integer(0, n - 1)
+        if defect == "length":
+            key = d.choice(["station", "phase", "time", "error"])
+            cols[key] = cols[key][:-1]
+        elif defect == "number":
+            key = d.choice(["time", "error"])
+            cols[key][i] = d.choice([np.nan, np.inf, -np.inf, 3e11, -1e12])
+        elif defect == "text":
+            key = d.choice(["station", "phase"])
+            cols[key][i] = d.choice(["", "a b", "x\ty"])
+        else:
+            cols["offsets"] = np.array(
+                d.choice([[0, 0, n], [0, n + 1], [1, n], [0, n, n - 1]]), dtype=np.int64
+            )
+    out = attempt(outcomes, "write obs columns", lambda c: _nll.format_obs(**c), cols)
+    if out is not None:
+        back = nll.parse_obs(text=out)
+        assert back["station"] == cols["station"] and back["phase"] == cols["phase"]
+        np.testing.assert_array_equal(back["offsets"], cols["offsets"])
+        np.testing.assert_allclose(back["time"], cols["time"], rtol=0, atol=TIME_TOL)
 
 
 def check_control(case, outcomes: Counter) -> None:
@@ -388,6 +540,12 @@ def test_fuzz_obs(case, with_options):
 
 
 @FUZZ
+@given(st.data())
+def test_fuzz_write_obs(data):
+    check_write_obs(Draws(data.draw), Counter())
+
+
+@FUZZ
 @given(perturbed(CONTROL))
 def test_fuzz_control(case):
     check_control(case, Counter())
@@ -424,23 +582,26 @@ def test_fuzzing_reached_the_success_path():
     Over a fixed sample of 300 perturbed inputs per parser (from a seeded
     numpy generator, so the same in every run, install and test selection)
     every parser succeeds on a meaningful fraction and refuses some
-    (``pytest -s`` prints the counts). Measured, of 300: hyp 247 parsed,
+    (``pytest -s`` prints the counts). Measured, of 300: hyp 228 parsed,
     obs 300 (bad phase lines are skipped, as by the original; only an
-    integer in a date or hour field is refused, rare in the sample), control
-    292 (control_inputs 249 of those), header 165, scatter 203.
+    integer in a date or hour field is refused, rare in the sample; 297
+    written back, the rest holding text that is not printable ASCII),
+    control 295 (control_inputs 256 of those), header 172, scatter 210, and
+    218 of 300 random pick columns written by ``write_obs``.
     """
     outcomes: Counter = Counter()
     d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
     for _ in range(300):
         check_hyp(build_perturbed(d, HYP), outcomes)
         check_obs(build_perturbed(d, OBS), d.boolean(), outcomes)
+        check_write_obs(d, outcomes)
         check_control(build_perturbed(d, CONTROL), outcomes)
         check_header(build_perturbed(d, HEADER), outcomes)
         check_scatter(
             d.binary(80), d.integer(-3, 6), d.choice(SCATTER_PERTURBATIONS), outcomes
         )
     print(dict(outcomes))
-    for name in ("hyp", "obs", "control", "header", "scatter"):
+    for name in ("hyp", "obs", "control", "header", "scatter", "write obs columns"):
         ok, bad = outcomes[name + " ok"], outcomes[name + " error"]
         assert ok + bad == 300, name
         # the 3-line grid header breaks under most single perturbations

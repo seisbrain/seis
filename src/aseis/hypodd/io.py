@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 
 from aseis._aseis import hypodd as _hypodd
+from aseis.core import warnings as aw
+from aseis.core.velocity import VelocityModel
 
 PathLike = str | os.PathLike
 
@@ -94,7 +96,19 @@ def _station_columns(stations: pd.DataFrame) -> tuple[list[str], dict[str, np.nd
 
 
 def read_stations(path: PathLike) -> pd.DataFrame:
-    """Read station.dat: columns code, latitude, longitude, elevation (m)."""
+    """
+    Read station.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns code, latitude, longitude and elevation (m).
+    """
     d = _hypodd.parse_stations(_read(path))
     d["code"] = _text(d["code"])
     return pd.DataFrame(
@@ -103,21 +117,50 @@ def read_stations(path: PathLike) -> pd.DataFrame:
 
 
 def write_stations(path: PathLike, stations: pd.DataFrame) -> None:
-    """Write station.dat from columns code, latitude, longitude, elevation."""
+    """
+    Write station.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    stations : pandas.DataFrame
+        Columns code, latitude, longitude and elevation (m).
+    """
     codes, cols = _station_columns(stations)
     _write(path, _hypodd.format_stations(codes, cols))
 
 
 def read_events(path: PathLike) -> pd.DataFrame:
-    """Read event.dat: columns id, time, latitude, longitude, depth (km),
-    magnitude, horizontal_error, depth_error (km) and rms (s)."""
+    """
+    Read event.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns id, time (s since 1970), latitude, longitude, depth (km), magnitude,
+        horizontal_error, depth_error (km) and rms (s).
+    """
     d = _hypodd.parse_events(_read(path))
     return pd.DataFrame({k: d[k] for k in ("id", *EVENT_FLOATS)})
 
 
 def write_events(path: PathLike, events: pd.DataFrame) -> None:
-    """Write event.dat from the columns of :func:`read_events` (the last
-    four optional)."""
+    """
+    Write event.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    events : pandas.DataFrame
+        The columns of :func:`read_events`; the last four are optional.
+    """
     _write(path, _hypodd.format_events(_event_columns(events)))
 
 
@@ -125,10 +168,21 @@ def read_phase(
     path: PathLike, stations: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Read phase.dat. Returns the events (as :func:`read_events`) and the
-    picks (columns event_id, station (code), time (travel time, s), weight
-    and phase). Picks at stations not in ``stations`` (a table of
-    :func:`read_stations`) are dropped.
+    Read phase.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    stations : pandas.DataFrame
+        Stations, as :func:`read_stations` gives them; picks or rows at other stations
+        are dropped.
+
+    Returns
+    -------
+    tuple of pandas.DataFrame
+        The events (as :func:`read_events`) and the picks: columns event_id, station
+        (code), time (travel time, s), weight and phase.
     """
     codes = [str(c) for c in stations["code"]]
     d = _hypodd.parse_phase(_read(path), codes)
@@ -149,8 +203,18 @@ def read_phase(
 
 
 def write_phase(path: PathLike, events: pd.DataFrame, picks: pd.DataFrame) -> None:
-    """Write phase.dat from events (as :func:`read_events`) and picks (as
-    :func:`read_phase`)."""
+    """
+    Write phase.dat.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    events : pandas.DataFrame
+        Events, as :func:`read_events` gives them.
+    picks : pandas.DataFrame
+        Picks, as :func:`read_phase` gives them.
+    """
     ev = _event_columns(events)
     row = {int(i): k for k, i in enumerate(ev["id"])}
     codes = sorted(set(picks["station"].astype(str)))
@@ -195,10 +259,23 @@ def read_dt_ct(
     path: PathLike, events: pd.DataFrame, stations: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Read dt.ct: columns id_1, id_2, station (code), travel_time_1,
-    travel_time_2 (s), weight, phase. Rows of events or stations not in
-    ``events`` or ``stations`` (tables of :func:`read_events` and
-    :func:`read_stations`) are dropped.
+    Read dt.ct.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    events : pandas.DataFrame
+        Events, as :func:`read_events` gives them; rows of other events are dropped.
+    stations : pandas.DataFrame
+        Stations, as :func:`read_stations` gives them; picks or rows at other stations
+        are dropped.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns id_1, id_2, station (code), travel_time_1, travel_time_2 (s), weight and
+        phase.
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
@@ -209,9 +286,23 @@ def read_dt_cc(
     path: PathLike, events: pd.DataFrame, stations: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Read dt.cc: columns id_1, id_2, station, dt (s), weight, phase,
-    origin_time_correction (s; NaN for unknown, written as -999), as
-    :func:`read_dt_ct`.
+    Read dt.cc.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    events : pandas.DataFrame
+        Events, as :func:`read_events` gives them; rows of other events are dropped.
+    stations : pandas.DataFrame
+        Stations, as :func:`read_stations` gives them; picks or rows at other stations
+        are dropped.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns id_1, id_2, station (code), dt (s), weight, phase and
+        origin_time_correction (s; NaN for unknown, written as -999).
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
@@ -237,39 +328,90 @@ def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
 
 
 def write_dt_ct(path: PathLike, dt: pd.DataFrame) -> None:
-    """Write dt.ct from the columns of :func:`read_dt_ct`."""
+    """
+    Write dt.ct.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    dt : pandas.DataFrame
+        The columns of :func:`read_dt_ct`.
+    """
     cols, ids, codes = _dt_columns(dt, ("travel_time_1", "travel_time_2", "weight"))
     _write(path, _hypodd.format_dt_ct(cols, ids, codes))
 
 
 def write_dt_cc(path: PathLike, dt: pd.DataFrame) -> None:
-    """Write dt.cc from the columns of :func:`read_dt_cc`
-    (origin_time_correction optional, 0 when missing)."""
+    """
+    Write dt.cc.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    dt : pandas.DataFrame
+        The columns of :func:`read_dt_cc`; origin_time_correction is optional, 0 when
+        missing.
+    """
     cols, ids, codes = _dt_columns(dt, ("dt", "weight", "origin_time_correction"))
     _write(path, _hypodd.format_dt_cc(cols, ids, codes))
 
 
 def read_ph2dt_inp(path: PathLike) -> dict:
-    """Read ph2dt.inp: station_file, phase_file and the parameters of
-    :func:`aseis.hypodd.ph2dt`."""
+    """
+    Read ph2dt.inp.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    dict
+        ``station_file``, ``phase_file`` and the parameters of
+        :func:`aseis.hypodd.ph2dt`.
+    """
     return dict(_hypodd.parse_ph2dt_inp(_read(path)))
 
 
 def write_ph2dt_inp(
     path: PathLike, station_file: str, phase_file: str, **params
 ) -> None:
-    """Write ph2dt.inp; ``params`` are those of :func:`aseis.hypodd.ph2dt`
-    (``None`` or missing for the defaults)."""
+    """
+    Write ph2dt.inp.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    station_file : str
+        Name of the station file (at least two characters).
+    phase_file : str
+        Name of the phase file.
+    **params
+        Parameters of :func:`aseis.hypodd.ph2dt`; ``None`` or missing for the defaults.
+    """
     _write(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
 
 
 def read_hypodd_inp(path: PathLike) -> dict:
     """
-    Read hypoDD.inp (version 2): ``files`` (dict of file names by key:
-    dt_cc, dt_ct, events, stations, loc, reloc, sta, res, src; None when
-    not given), ``data`` ("cc", "ct" or "both"), ``model_top`` (km),
-    ``model_vp``, ``model_vs`` (km/s) and the parameters of
-    :func:`aseis.hypodd.relocate_arrays`.
+    Read hypoDD.inp (version 2).
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    dict
+        ``files`` (file names by key: dt_cc, dt_ct, events, stations, loc, reloc, sta,
+        res, src; None when not given), ``data`` ("cc", "ct" or "both"), ``model_top``
+        (km), ``model_vp``, ``model_vs`` (km/s) and the parameters of
+        :func:`aseis.hypodd.relocate_arrays`. :func:`read_inputs` reads the files too.
     """
     return dict(_hypodd.parse_hypodd_inp(_read(path)))
 
@@ -277,8 +419,26 @@ def read_hypodd_inp(path: PathLike) -> dict:
 def write_hypodd_inp(
     path: PathLike, files: dict, model_top, model_vp, model_vs, *, data: str, **params
 ) -> None:
-    """Write hypoDD.inp (version 2) from the content of
-    :func:`read_hypodd_inp`."""
+    """
+    Write hypoDD.inp (version 2).
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    files : dict
+        File names by key, as :func:`read_hypodd_inp` gives them.
+    model_top : array_like
+        Layer tops (km).
+    model_vp : array_like
+        P velocities (km/s).
+    model_vs : array_like
+        S velocities (km/s).
+    data : str
+        "cc", "ct" or "both" (IDAT).
+    **params
+        Parameters of :func:`aseis.hypodd.relocate_arrays`.
+    """
     if params.get("iterations") is not None:
         params["iterations"] = np.asarray(params["iterations"], dtype=np.float64)
     if params.get("event_ids") is not None:
@@ -293,6 +453,164 @@ def write_hypodd_inp(
             data=data,
             **params,
         ),
+    )
+
+
+#: The hypoDD.inp parameters that :func:`read_inputs` passes on, under the
+#: names of :func:`aseis.hypodd.relocate_df`.
+INPUT_PARAMETERS = (
+    "phases",
+    "max_distance",
+    "min_obs_cc",
+    "min_obs_ct",
+    "min_pair_station_distance",
+    "max_pair_station_distance",
+    "max_gap",
+    "start",
+    "solver",
+    "remove_airquakes",
+    "iterations",
+)
+
+
+def read_inputs(path: PathLike) -> dict:
+    """
+    Read hypoDD.inp and its input files as keywords of ``relocate_df``.
+
+    ``aseis.hypodd.relocate_df(**read_inputs("hypoDD.inp"))`` relocates
+    what the compiled hypoDD would with that file.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The hypoDD.inp file. Relative file names in it are read from its
+        directory.
+
+    Returns
+    -------
+    dict
+        ``catalog`` (``{"events": table}``: event_id, time (s since 1970),
+        latitude, longitude, depth (m)), ``stations`` (network, empty;
+        station, latitude, longitude, elevation (m)),
+        ``velocity_model``, ``use_catalog``, ``catalog_dt`` and
+        ``cross_dt`` (tables of :mod:`aseis.core.relative`, for the data
+        that IDAT selects) and the parameters of :data:`INPUT_PARAMETERS`.
+
+    Raises
+    ------
+    ValueError
+        A cluster (CID) or event (ID) selection, which ``relocate_df`` does
+        not take (:func:`aseis.hypodd.relocate_arrays` does), a missing file
+        name for the data selected, or a layer top other than the first at
+        or above depth 0.
+
+    Warns
+    -----
+    DataDroppedWarning
+        Cross-correlation times of unknown origin time correction (OTC
+        -999), dropped as hypoDD drops them.
+
+    Notes
+    -----
+    hypoDD reads event depths, layer tops and station elevations in one
+    frame whose surface is depth 0: stations below it are put on it, and
+    the first layer extends upward, so the first top is not used
+    (black-box findings; see the crate's PORTING.md). ``relocate_df`` puts
+    that surface at the top of ``velocity_model``, so the model returned
+    has its first top at 0 and the other tops as in the file; depths (m
+    below sea level) and elevations (m) are those of the files. A
+    cross-correlation time becomes DT - OTC, as hypoDD uses it. Rows of
+    events or stations not in event.dat or station.dat are dropped, as
+    :func:`read_dt_ct` does.
+    """
+    path = Path(path)
+    inp = read_hypodd_inp(path)
+    if inp["cluster"] != 0 or len(inp["event_ids"]):
+        raise ValueError(
+            f"{path} selects a cluster (CID) or events (ID), which relocate_df "
+            "does not take: use relocate_arrays (cluster, event_ids), or CID 0 "
+            "and no ID lines"
+        )
+
+    def file(key: str) -> Path:
+        name = inp["files"][key]
+        if not name:
+            raise ValueError(f"{path} names no {key} file")
+        return path.parent / name
+
+    top = np.array(inp["model_top"], dtype=np.float64)
+    if len(top) > 1 and top[1] <= 0.0:
+        raise ValueError(
+            f"{path} has a layer top other than the first at or above depth 0 "
+            f"({top[1]} km), where relocate_df puts hypoDD's surface"
+        )
+    top[0] = 0.0
+    events = read_events(file("events"))
+    stations = read_stations(file("stations"))
+    out: dict = {
+        "catalog": {
+            "events": pd.DataFrame(
+                {
+                    "event_id": events["id"],
+                    "time": events["time"],
+                    "latitude": events["latitude"],
+                    "longitude": events["longitude"],
+                    "depth": events["depth"] * 1000.0,
+                }
+            )
+        },
+        "stations": pd.DataFrame(
+            {
+                "network": "",
+                "station": stations["code"],
+                "latitude": stations["latitude"],
+                "longitude": stations["longitude"],
+                "elevation": stations["elevation"],
+            }
+        ),
+        "velocity_model": VelocityModel(top, inp["model_vp"], inp["model_vs"]),
+        "use_catalog": inp["data"] != "cc",
+        **{k: inp[k] for k in INPUT_PARAMETERS},
+    }
+    if inp["data"] != "cc":
+        ct = read_dt_ct(file("dt_ct"), events, stations)
+        dt = ct["travel_time_1"] - ct["travel_time_2"]
+        out["catalog_dt"] = _relative_table(ct, dt).assign(
+            travel_time_1=ct["travel_time_1"], travel_time_2=ct["travel_time_2"]
+        )
+    if inp["data"] != "ct":
+        cc = read_dt_cc(file("dt_cc"), events, stations)
+        otc = cc["origin_time_correction"]
+        if otc.isna().any():
+            # _catalog imports this module.
+            from aseis.hypodd._catalog import DataDroppedWarning
+
+            unknown = otc.isna().to_numpy()
+            pairs = cc.loc[unknown, ["id_1", "id_2"]].drop_duplicates()
+            aw.warn(
+                DataDroppedWarning,
+                f"{int(unknown.sum())} cross-correlation time(s) of "
+                f"{len(pairs)} event pair(s) with an unknown origin time "
+                "correction (OTC -999) dropped, as hypoDD drops them",
+            )
+            cc, otc = cc[~unknown], otc[~unknown]
+        out["cross_dt"] = _relative_table(cc, cc["dt"] - otc)
+    return out
+
+
+def _relative_table(dt: pd.DataFrame, values: pd.Series) -> pd.DataFrame:
+    """A differential time table of :mod:`aseis.core.relative` (no
+    network) from a table of :func:`read_dt_ct` or :func:`read_dt_cc`."""
+    return pd.DataFrame(
+        {
+            "event_id_1": dt["id_1"].to_numpy(),
+            "event_id_2": dt["id_2"].to_numpy(),
+            "network": "",
+            "station": dt["station"].to_numpy(),
+            "phase": dt["phase"].to_numpy(),
+            "dt": values.to_numpy(np.float64),
+            "weight": dt["weight"].to_numpy(np.float64),
+        }
     )
 
 
@@ -320,19 +638,41 @@ RELOC_COLUMNS = (
 
 
 def read_reloc(path: PathLike) -> pd.DataFrame:
-    """Read hypoDD.reloc or hypoDD.loc: columns id, latitude, longitude,
-    depth (km), x, y, z (m from the cluster centroid), x_error, y_error,
-    z_error (m), time (s since 1970), magnitude, the numbers of
-    differential times used, rms_cc and rms_ct (s; -9 for none, NaN in
-    .loc) and cluster."""
+    """
+    Read hypoDD.reloc or hypoDD.loc.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns id, latitude, longitude, depth (km), x, y, z (m from the cluster
+        centroid), x_error, y_error, z_error (m), time (s since 1970), magnitude, the
+        numbers of differential times used, rms_cc and rms_ct (s; -9 for none, NaN in
+        .loc) and cluster.
+    """
     d = _hypodd.parse_reloc(_read(path))
     return pd.DataFrame({k: d[k] for k in RELOC_COLUMNS})
 
 
 def read_res(path: PathLike) -> pd.DataFrame:
-    """Read hypoDD.res: columns station, dt, id_1, id_2, kind (1 cc P, 2 cc
-    S, 3 ct P, 4 ct S), weight_apriori, residual (s), weight, separation
-    (km)."""
+    """
+    Read hypoDD.res.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns station, dt, id_1, id_2, kind (1 cc P, 2 cc S, 3 ct P, 4 ct S),
+        weight_apriori, residual (s), weight and separation (km).
+    """
     d = _hypodd.parse_res(_read(path))
     d["station"] = _text(d["station"])
     return pd.DataFrame(
@@ -354,8 +694,20 @@ def read_res(path: PathLike) -> pd.DataFrame:
 
 
 def read_sta(path: PathLike) -> pd.DataFrame:
-    """Read hypoDD.sta: columns station, latitude, longitude, the numbers
-    of differential times, rms_cc, rms_ct (s) and cluster."""
+    """
+    Read hypoDD.sta.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns station, latitude, longitude, the numbers of differential times, rms_cc,
+        rms_ct (s) and cluster.
+    """
     d = _hypodd.parse_sta(_read(path))
     d["station"] = _text(d["station"])
     return pd.DataFrame(
@@ -378,19 +730,52 @@ def read_sta(path: PathLike) -> pd.DataFrame:
 
 
 def write_reloc(path: PathLike, results: dict, events: dict) -> None:
-    """Write hypoDD.reloc from ``relocate_arrays(...)["events"]`` and the
-    ``events`` given to it."""
+    """
+    Write hypoDD.reloc.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    results : dict
+        ``relocate_arrays(...)["events"]``.
+    events : dict
+        The ``events`` given to :func:`aseis.hypodd.relocate_arrays`.
+    """
     _write(path, _hypodd.format_reloc(results, events))
 
 
 def write_loc(path: PathLike, results: dict, events: dict) -> None:
-    """Write hypoDD.loc (initial locations) like :func:`write_reloc`."""
+    """
+    Write hypoDD.loc, the initial locations.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    results : dict
+        ``relocate_arrays(...)["events"]``.
+    events : dict
+        The ``events`` given to :func:`aseis.hypodd.relocate_arrays`.
+    """
     _write(path, _hypodd.format_loc(results, events))
 
 
 def write_res(path: PathLike, residuals: dict, ids, codes) -> None:
-    """Write hypoDD.res from ``relocate_arrays(...)["residuals"]``, the
-    event ids and the station codes of the input rows."""
+    """
+    Write hypoDD.res.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    residuals : dict
+        ``relocate_arrays(...)["residuals"]``.
+    ids : array_like
+        The event ids of the input rows.
+    codes : sequence of str
+        The station codes of the input rows.
+    """
     _write(
         path,
         _hypodd.format_res(
@@ -400,6 +785,18 @@ def write_res(path: PathLike, residuals: dict, ids, codes) -> None:
 
 
 def write_sta(path: PathLike, residuals: dict, codes, stations: dict) -> None:
-    """Write hypoDD.sta from ``relocate_arrays(...)["stations"]``, the
-    station codes and the ``stations`` given to it."""
+    """
+    Write hypoDD.sta.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    residuals : dict
+        ``relocate_arrays(...)["stations"]``.
+    codes : sequence of str
+        The station codes of the input rows.
+    stations : dict
+        The ``stations`` given to :func:`aseis.hypodd.relocate_arrays`.
+    """
     _write(path, _hypodd.format_sta(residuals, [str(c) for c in codes], stations))

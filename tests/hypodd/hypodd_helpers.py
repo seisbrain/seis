@@ -115,3 +115,140 @@ def with_arrivals(dataset):
             k += 1
         event.origins.append(decoy)
     return replace(dataset, catalog=catalog)
+
+
+#: Origin time corrections (s) of the dt.cc pairs of :func:`write_hypodd_files`,
+#: in turn: known (0 and not) and unknown (NaN, written as -999).
+OTC = (0.0, 0.02, np.nan, -0.01)
+
+
+def write_hypodd_files(
+    directory, *, data: str = "both", top_shift: float = 0.0, **params
+) -> None:
+    """
+    hypoDD input files of :func:`exact_dataset` in ``directory``: station.dat,
+    event.dat, dt.ct (ph2dt's, of :data:`SMALL`), dt.cc (the same pairs and
+    stations with ``dt`` = TT1 - TT2 + OTC, OTC from :data:`OTC` by pair,
+    and weight 0.8) and hypoDD.inp with ``data`` and ``params``, its layer
+    tops moved by ``top_shift`` km (the events and stations stay).
+    """
+    import pandas as pd
+
+    import aseis.hypodd as hypodd
+    from aseis.hypodd import io
+
+    inputs, picks, _ = synthetic_arrays()
+    model = exact_dataset().model
+    ids, codes = inputs.events["id"], np.asarray(inputs.codes, dtype=object)
+    stations = pd.DataFrame({"code": codes, **inputs.stations})
+    columns = ("id", "time", "latitude", "longitude", "depth")
+    events = pd.DataFrame({k: inputs.events[k] for k in columns})
+    ph2dt = {k: SMALL[k] for k in ("min_links", "min_observations", "max_distance")}
+    dt = hypodd.ph2dt(inputs.events, inputs.stations, picks, **ph2dt)["dt"]
+    ct = pd.DataFrame(
+        {
+            "id_1": ids[dt["event_1"]],
+            "id_2": ids[dt["event_2"]],
+            "station": codes[dt["station"]],
+            "travel_time_1": dt["travel_time_1"],
+            "travel_time_2": dt["travel_time_2"],
+            "weight": dt["weight"],
+            "phase": np.where(dt["phase"] == 1, "S", "P"),
+        }
+    )
+    pair = ct.groupby(["id_1", "id_2"], sort=False).ngroup().to_numpy()
+    otc = np.asarray(OTC)[pair % len(OTC)]
+    cc = ct[["id_1", "id_2", "station", "phase"]].assign(
+        dt=ct["travel_time_1"] - ct["travel_time_2"] + np.nan_to_num(otc),
+        weight=0.8,
+        origin_time_correction=otc,
+    )
+    io.write_stations(directory / "station.dat", stations)
+    io.write_events(directory / "event.dat", events)
+    io.write_dt_ct(directory / "dt.ct", ct)
+    io.write_dt_cc(directory / "dt.cc", cc)
+    files = {
+        "dt_ct": "dt.ct",
+        "dt_cc": "dt.cc",
+        "events": "event.dat",
+        "stations": "station.dat",
+        "loc": "hypoDD.loc",
+        "reloc": "hypoDD.reloc",
+    }
+    io.write_hypodd_inp(
+        directory / "hypoDD.inp",
+        files,
+        model.depth + top_shift,
+        model.vp,
+        model.vs,
+        data=data,
+        **params,
+    )
+
+
+def file_arrays(directory) -> dict:
+    """The input files of :func:`write_hypodd_files` as the arrays and
+    parameters of relocate_arrays, by the readers alone."""
+    import pandas as pd
+
+    from aseis.core.velocity import VelocityModel
+    from aseis.hypodd import io
+
+    inp = io.read_hypodd_inp(directory / "hypoDD.inp")
+    stations = io.read_stations(directory / "station.dat")
+    events = io.read_events(directory / "event.dat")
+    row = pd.Series(np.arange(len(events)), index=events["id"])
+    srow = pd.Series(np.arange(len(stations)), index=stations["code"])
+
+    def rows(dt):
+        return {
+            "event_1": row[dt["id_1"]].to_numpy(np.int64),
+            "event_2": row[dt["id_2"]].to_numpy(np.int64),
+            "station": srow[dt["station"]].to_numpy(np.int64),
+            "weight": dt["weight"].to_numpy(np.float64),
+            "phase": (dt["phase"] == "S").to_numpy(np.int64),
+        }
+
+    ct = io.read_dt_ct(directory / "dt.ct", events, stations)
+    cc = io.read_dt_cc(directory / "dt.cc", events, stations)
+    columns = ("id", "time", "latitude", "longitude", "depth")
+    return dict(
+        events={k: events[k].to_numpy() for k in columns},
+        stations={
+            k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
+        },
+        velocity_model=VelocityModel(
+            inp["model_top"], inp["model_vp"], inp["model_vs"]
+        ),
+        catalog_dt={
+            **rows(ct),
+            "travel_time_1": ct["travel_time_1"].to_numpy(),
+            "travel_time_2": ct["travel_time_2"].to_numpy(),
+        },
+        cross_dt={
+            **rows(cc),
+            "dt": cc["dt"].to_numpy(),
+            "origin_time_correction": cc["origin_time_correction"].to_numpy(),
+        },
+        **{k: inp[k] for k in io.INPUT_PARAMETERS},
+    )
+
+
+def relocate_in_file_frame(directory, kinds=("cc", "ct")) -> dict:
+    """The crate run (``relocate``'s ``events`` table) on the raw contents of
+    the files of :func:`write_hypodd_files` in ``directory``, layer tops as
+    in hypoDD.inp, with the data ``kinds`` given: the frame of the Rust
+    oracle tests and of the original program."""
+    from aseis._aseis import hypodd as _hypodd
+
+    from aseis.hypodd import io
+
+    arrays = file_arrays(directory)
+    model = arrays.pop("velocity_model")
+    for kind, key in (("cc", "cross_dt"), ("ct", "catalog_dt")):
+        if kind not in kinds:
+            del arrays[key]
+    top = io.read_hypodd_inp(directory / "hypoDD.inp")["model_top"]
+    return _hypodd.relocate(
+        arrays.pop("events"), arrays.pop("stations"), top, model.vp, model.vs, **arrays
+    )["events"]

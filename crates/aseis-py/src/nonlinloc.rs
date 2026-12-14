@@ -168,8 +168,8 @@ impl<T> OneOrMany<T> {
 /// that failed. With ``directory`` each grid is written as it finishes, to
 /// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with the
 /// header line ``transform``, and the dict holds that ``root`` instead of
-/// arrays. ``solver`` is ``"fmm"`` (fast marching, the default) or
-/// ``"plfd"`` (Podvin-Lecomte finite differences, the original's method).
+/// arrays. ``solver`` is ``"plfd"`` (Podvin-Lecomte finite differences,
+/// the original's method; the default) or ``"fmm"`` (fast marching).
 #[pyfunction]
 #[pyo3(signature = (
     model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
@@ -920,14 +920,21 @@ fn map_grid<'py>(
     }
 }
 
-/// Rename the file ``src`` over ``dst`` (Rust's ``std::fs::rename``). On
-/// Windows, where ``os.replace`` cannot replace a file that is open or
-/// memory-mapped, this falls back to a rename with POSIX semantics (NTFS,
-/// Windows 10 1607 or later), which replaces it; maps of the old file stay
-/// valid, as on Linux and macOS.
+/// Put written temporary files in place as a group: ``files`` holds
+/// ``(path, temporary)`` pairs; the old files are moved aside, the
+/// temporaries renamed over the paths and the old files deleted, and on a
+/// failure the old files are put back and the temporaries removed
+/// (``aseis_nonlinloc::io::replace_files``). Renames and deletes are
+/// Rust's: on Windows, where ``os.replace`` cannot replace a file that is
+/// open or memory-mapped, they fall back to POSIX semantics (NTFS,
+/// Windows 10 1607 or later); maps of the old files stay valid, as on
+/// Linux and macOS.
 #[pyfunction]
-fn rename(py: Python<'_>, src: std::path::PathBuf, dst: std::path::PathBuf) -> PyResult<()> {
-    Ok(py.detach(|| std::fs::rename(&src, &dst))?)
+fn replace_files(
+    py: Python<'_>,
+    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+) -> PyResult<()> {
+    Ok(py.detach(|| aseis_nonlinloc::io::replace_files(&files))?)
 }
 
 /// Parse a grid header (``.hdr`` text) into a dict: ``shape``, ``origin``,
@@ -1084,6 +1091,145 @@ fn parse_obs<'py>(
     d.set_item("offsets", obs.offsets().into_pyarray(py))?;
     d.set_item("public_id", obs.public_ids.clone())?;
     Ok(d)
+}
+
+/// Pick columns of NLLOC_OBS text as ``locate_arrays`` reads them:
+/// ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s since
+/// 1970), ``error`` (s), ``weight`` (the prior weight; 0 for ``BOX``
+/// errors, which NLLoc ignores) and ``offsets`` (int64, per event).
+/// ``qual2err`` and ``phase_ids`` as for ``parse_obs``.
+#[pyfunction]
+#[pyo3(signature = (text, *, qual2err=None, phase_ids=None))]
+fn obs_inputs<'py>(
+    py: Python<'py>,
+    text: &str,
+    qual2err: Option<Vec<f64>>,
+    phase_ids: Option<Vec<(String, Vec<String>)>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let opts = obs_options(qual2err, phase_ids);
+    let obs = aseis_nonlinloc::parse_nlloc_obs(text, &opts).map_err(value_error)?;
+    let p = obs.picks();
+    let d = PyDict::new(py);
+    d.set_item("station", p.station)?;
+    d.set_item("phase", p.phase)?;
+    d.set_item("instrument", p.instrument)?;
+    d.set_item("time", p.time.into_pyarray(py))?;
+    d.set_item("error", p.error.into_pyarray(py))?;
+    d.set_item("weight", p.weight.into_pyarray(py))?;
+    d.set_item("offsets", obs.offsets().into_pyarray(py))?;
+    Ok(d)
+}
+
+/// NLLOC_OBS text of pick columns (those of ``parse_obs``): ``station``,
+/// ``phase``, ``time`` (s since 1970), ``error`` (s) and ``offsets`` (per
+/// event) are needed; the other text columns default to ``"?"``,
+/// ``error_type`` to ``"GAU"``, ``coda_duration``, ``amplitude`` and
+/// ``period`` to -1, ``weight`` to 1 and ``public_id`` to None. Raises
+/// ``ValueError`` on columns of other lengths, invalid offsets, an event
+/// without picks, text that is empty or not printable ASCII, stations named
+/// like a directive, numbers that are not finite or too large for the
+/// format, negative ``GAU`` errors or times outside the years 0-9999.
+#[pyfunction]
+#[pyo3(signature = (station, phase, time, error, offsets, *, instrument=None,
+    component=None, onset=None, first_motion=None, error_type=None,
+    coda_duration=None, amplitude=None, period=None, weight=None, public_id=None))]
+#[allow(clippy::too_many_arguments)]
+fn format_obs(
+    py: Python<'_>,
+    station: Vec<String>,
+    phase: Vec<String>,
+    time: PyReadonlyArray1<'_, f64>,
+    error: PyReadonlyArray1<'_, f64>,
+    offsets: PyReadonlyArray1<'_, i64>,
+    instrument: Option<Vec<String>>,
+    component: Option<Vec<String>>,
+    onset: Option<Vec<String>>,
+    first_motion: Option<Vec<String>>,
+    error_type: Option<Vec<String>>,
+    coda_duration: Option<PyReadonlyArray1<'_, f64>>,
+    amplitude: Option<PyReadonlyArray1<'_, f64>>,
+    period: Option<PyReadonlyArray1<'_, f64>>,
+    weight: Option<PyReadonlyArray1<'_, f64>>,
+    public_id: Option<Vec<Option<String>>>,
+) -> PyResult<String> {
+    let time = view(&time, "time")?;
+    let error = view(&error, "error")?;
+    let offsets = view(&offsets, "offsets")?;
+    let numbers = [
+        ("coda_duration", &coda_duration),
+        ("amplitude", &amplitude),
+        ("period", &period),
+        ("weight", &weight),
+    ]
+    .map(|(name, a)| Ok::<_, PyErr>((name, a.as_ref().map(|a| view(a, name)).transpose()?)));
+    let mut num = Vec::with_capacity(4);
+    for r in numbers {
+        num.push(r?);
+    }
+    let texts = [
+        ("instrument", &instrument),
+        ("component", &component),
+        ("onset", &onset),
+        ("first_motion", &first_motion),
+        ("error_type", &error_type),
+    ];
+    let mut lens = vec![
+        ("station", station.len()),
+        ("phase", phase.len()),
+        ("time", time.len()),
+        ("error", error.len()),
+    ];
+    lens.extend(
+        texts
+            .iter()
+            .filter_map(|(n, v)| v.as_ref().map(|v| (*n, v.len()))),
+    );
+    lens.extend(
+        num.iter()
+            .filter_map(|(n, v)| v.as_ref().map(|v| (*n, v.len()))),
+    );
+    let n = crate::common::same_len(&lens, MAX_ARRIVALS)?;
+    let n_events = crate::common::offsets(offsets, n, MAX_EVENTS)?;
+    let public_ids = public_id.unwrap_or_else(|| vec![None; n_events]);
+    if public_ids.len() != n_events {
+        return Err(PyValueError::new_err(format!(
+            "public_id has {} elements for {n_events} events",
+            public_ids.len()
+        )));
+    }
+    let text = |v: &Option<Vec<String>>, i: usize, null: &str| {
+        v.as_ref()
+            .map_or_else(|| null.to_string(), |v| v[i].clone())
+    };
+    let number = |k: usize, i: usize, null: f64| num[k].1.as_ref().map_or(null, |v| v[i]);
+    let arrivals = (0..n)
+        .map(|i| {
+            let day = (time[i] / 86400.0).floor();
+            aseis_nonlinloc::Arrival {
+                station: station[i].clone(),
+                instrument: text(&instrument, i, "?"),
+                component: text(&component, i, "?"),
+                onset: text(&onset, i, "?"),
+                phase: phase[i].clone(),
+                first_motion: text(&first_motion, i, "?"),
+                day: day as i64,
+                second: time[i] - day * 86400.0,
+                error_type: text(&error_type, i, "GAU"),
+                error: error[i],
+                coda_duration: number(0, i, -1.0),
+                amplitude: number(1, i, -1.0),
+                period: number(2, i, -1.0),
+                prior_weight: number(3, i, 1.0),
+            }
+        })
+        .collect();
+    let obs = aseis_nonlinloc::Observations {
+        arrivals,
+        event_offsets: offsets.iter().map(|&o| o as usize).collect(),
+        public_ids,
+    };
+    py.detach(|| aseis_nonlinloc::obs::format_nlloc_obs(&obs))
+        .map_err(value_error)
 }
 
 /// Parse hyp text (one or more ``NLLOC ... END_NLLOC`` blocks). Returns
@@ -1530,12 +1676,14 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(locate, m)?)?;
     m.add_function(wrap_pyfunction!(parse_grid_header, m)?)?;
     m.add_function(wrap_pyfunction!(map_grid, m)?)?;
-    m.add_function(wrap_pyfunction!(rename, m)?)?;
+    m.add_function(wrap_pyfunction!(replace_files, m)?)?;
     m.add_class::<MappedBuffer>()?;
     m.add_function(wrap_pyfunction!(format_grid_header, m)?)?;
     m.add_function(wrap_pyfunction!(parse_scatter, m)?)?;
     m.add_function(wrap_pyfunction!(format_scatter, m)?)?;
     m.add_function(wrap_pyfunction!(parse_obs, m)?)?;
+    m.add_function(wrap_pyfunction!(obs_inputs, m)?)?;
+    m.add_function(wrap_pyfunction!(format_obs, m)?)?;
     m.add_function(wrap_pyfunction!(parse_hyp, m)?)?;
     m.add_function(wrap_pyfunction!(parse_control, m)?)?;
     m.add_function(wrap_pyfunction!(format_control, m)?)?;

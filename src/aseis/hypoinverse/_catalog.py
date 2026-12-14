@@ -28,7 +28,6 @@ from aseis.core.velocity import VelocityModel
 
 PROGRAM = "hypoinverse"
 
-#: Meaning of the ``status`` codes of :func:`aseis.hypoinverse.locate_arrays`.
 STATUS = {
     0: "located",
     1: "located, but with fewer weighted readings than min_stations",
@@ -36,6 +35,7 @@ STATUS = {
     3: "travel time could not be computed",
     4: "invalid pick or trial",
 }
+"""Meaning of the ``status`` codes of :func:`aseis.hypoinverse.locate_arrays`."""
 
 PHASE_CODES = {"P": 0, "S": 1}
 
@@ -57,8 +57,10 @@ class MissingStationWarning(HypoinverseWarning, aw.MissingStationWarning):
 
 class PickSkippedWarning(HypoinverseWarning, aw.PickSkippedWarning):
     """
-    Picks left out of a location: picks without a time, and picks more than
-    6 minutes from the event's reference minute (as Hypoinverse skips them).
+    Picks left out of a location.
+
+    Picks without a time, and picks more than 6 minutes from the event's
+    reference minute (as Hypoinverse skips them).
     """
 
 
@@ -78,10 +80,21 @@ def warn(
 
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
     """
-    Hypoinverse weight codes (int64) of pick uncertainties (s): 0 at or
-    below the first threshold, 1 at or below the second and so on, 4
-    (unused) above every threshold (an infinite uncertainty too); a missing
-    (NaN) uncertainty gets full weight (0).
+    Hypoinverse weight codes of pick uncertainties.
+
+    Parameters
+    ----------
+    uncertainty : array_like of float
+        Pick uncertainties (s); NaN is missing.
+    thresholds : sequence of float
+        Uncertainties at or below which codes 0, 1, 2, ... are assigned.
+
+    Returns
+    -------
+    numpy.ndarray of int64
+        0 at or below the first threshold, 1 at or below the second and so
+        on, 4 (unused) above every threshold (an infinite uncertainty too);
+        a missing uncertainty gets full weight (0).
     """
     unc = np.asarray(uncertainty, dtype=np.float64)
     limits = np.asarray(thresholds, dtype=np.float64)
@@ -112,15 +125,41 @@ def pick_uncertainty(uncertainty, lower, upper) -> np.ndarray:
 
 
 def weight_code(uncertainty: float | None, thresholds: Sequence[float]) -> int:
-    """The weight code of one uncertainty (None is missing), :func:`weight_codes`."""
+    """
+    The weight code of one uncertainty, as :func:`weight_codes`.
+
+    Parameters
+    ----------
+    uncertainty : float or None
+        Pick uncertainty (s); None or NaN is missing.
+    thresholds : sequence of float
+        Uncertainties at or below which codes 0, 1, 2, ... are assigned.
+
+    Returns
+    -------
+    int
+        The weight code.
+    """
     value = np.nan if uncertainty is None else uncertainty
     return int(weight_codes(value, thresholds))
 
 
 def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustModel:
     """
-    The P or S velocities of a layered model as a Hypoinverse CRH model,
-    with depths measured from the model top (where the stations are).
+    The P or S velocities of a layered model as a Hypoinverse CRH model.
+
+    Parameters
+    ----------
+    velocity_model : VelocityModel
+        A layered model.
+    wave : str, default "P"
+        ``"P"`` or ``"S"``.
+
+    Returns
+    -------
+    CrustModel
+        The layers, with depths measured from the model top (where the
+        stations are).
     """
     wave = wave.upper()
     if wave not in ("P", "S"):

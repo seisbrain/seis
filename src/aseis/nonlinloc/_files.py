@@ -13,8 +13,8 @@ import numpy as np
 
 from aseis._aseis import nonlinloc as _nll
 
-#: Field names of the parsed control statements, by keyword.
 CONTROL_FIELDS = {k: tuple(v) for k, v in _nll.CONTROL_FIELDS.items()}
+"""Field names of the parsed control statements, by keyword."""
 
 
 def _text(path, text) -> str:
@@ -35,37 +35,79 @@ def _text(path, text) -> str:
 
 def parse_control(path=None, *, text: str | None = None) -> list[tuple[str, dict]]:
     """
-    Statements of a NonLinLoc control file ``path`` (or ``text``), in order and
-    without comments: ``(keyword, fields)``. Statements listed in
-    :data:`CONTROL_FIELDS` have named fields (``LAYER`` gives ``depth``,
-    ``vp``, ``vp_grad``...); others a single ``text`` field.
+    Read the statements of a NonLinLoc control file.
+
+    Statements listed in :data:`CONTROL_FIELDS` have named fields (``LAYER``
+    gives ``depth``, ``vp``, ``vp_grad``...); others a single ``text``
+    field. Comments are left out.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Control file; give ``path`` or ``text``.
+    text : str, optional
+        Control-file text, instead of ``path``.
+
+    Returns
+    -------
+    list of (str, dict)
+        ``(keyword, fields)`` of each statement, in file order.
     """
     return [(k, dict(v)) for k, v in _nll.parse_control(_text(path, text))]
 
 
 def format_control(statements) -> str:
-    """Control-file text of ``(keyword, fields)`` statements (:func:`parse_control`)."""
+    """
+    Write control-file text, the inverse of :func:`parse_control`.
+
+    Parameters
+    ----------
+    statements : sequence of (str, dict)
+        ``(keyword, fields)`` statements, as :func:`parse_control` gives.
+
+    Returns
+    -------
+    str
+        The control-file text, one statement per line.
+    """
     return _nll.format_control([(k, dict(v)) for k, v in statements])
 
 
 def control_inputs(path=None, *, text: str | None = None) -> dict:
     """
-    What a control file ``path`` (or ``text``) defines, as arguments of this
-    package: ``layers`` (``(n, 7)``: depth, vp, vp gradient, vs, vs
-    gradient, density, density gradient), ``model_grid`` (shape, origin,
-    spacing, grid type; or None), ``mode`` and ``angles`` (``GTMODE``),
-    ``station`` and ``station_xyz`` (``GTSRCE``, km), ``projection``
-    (``TRANS``), ``qual2err``, ``phase_ids`` and ``locate``: keyword
-    arguments of :func:`aseis.nonlinloc.locate_arrays` from the ``LOC*``
-    statements and ``TRANS``, ``search_grid`` (``LOCGRID``) included, or
-    None if ``LOCGRID`` or ``LOCSEARCH`` is missing::
+    Read a control file as arguments of this package's functions.
 
-        inputs = control_inputs("nlloc.in")
-        obs = parse_obs("picks.obs", qual2err=inputs["qual2err"],
-                        phase_ids=inputs["phase_ids"])
-        locate_arrays(obs["station"], obs["phase"], obs["time"],
-                      obs["error"], obs["offsets"], grids,
-                      weight=obs["weight"], **inputs["locate"])
+    Parameters
+    ----------
+    path : str or Path, optional
+        Control file; give ``path`` or ``text``.
+    text : str, optional
+        Control-file text, instead of ``path``.
+
+    Returns
+    -------
+    dict
+        ``layers`` (``(n, 7)``: depth, vp, vp gradient, vs, vs gradient,
+        density, density gradient), ``model_grid`` (shape, origin, spacing,
+        grid type; or None), ``mode`` and ``angles`` (``GTMODE``),
+        ``station`` and ``station_xyz`` (``GTSRCE``, km), ``projection``
+        (``TRANS``), ``qual2err`` (``LOCQUAL2ERR``), ``phase_ids``
+        (``LOCPHASEID``) and ``locate``: keyword arguments of
+        :func:`locate_arrays` from the ``LOC*`` statements and ``TRANS``,
+        ``search_grid`` (``LOCGRID``) included, or None if ``LOCGRID`` or
+        ``LOCSEARCH`` is missing.
+
+    Examples
+    --------
+    Locate the picks of an NLLOC_OBS file as NLLoc's control file says::
+
+        control = control_inputs("nlloc.in")
+        picks = obs_inputs(
+            "picks.obs",
+            qual2err=control["qual2err"],
+            phase_ids=control["phase_ids"],
+        )
+        out = locate_arrays(**picks, grids=grids, **control["locate"])
     """
     out = _nll.control_inputs(_text(path, text))
     loc = out["locate"]
@@ -82,52 +124,242 @@ def parse_obs(
     path=None, *, text: str | None = None, qual2err=None, phase_ids=None
 ) -> dict:
     """
-    Picks of the NLLOC_OBS file ``path`` (or ``text``) as columns: ``station``,
-    ``instrument``, ``component``, ``onset``, ``phase``, ``first_motion``,
-    ``error_type`` (lists of str), ``time`` (s since 1970), ``error`` (s),
-    ``coda_duration``, ``amplitude``, ``period``, ``weight`` (float64);
-    ``offsets`` (int64, events are ``offsets[i]:offsets[i + 1]``) and
-    ``public_id`` (per event, None if absent). Phases are kept as written.
-    ``qual2err`` maps quality classes to errors (``LOCQUAL2ERR``): ``QUAL``
-    errors are classes, and negative ``GAU`` errors take the class 0 error
-    for P phases and the class 1 error otherwise, where ``phase_ids`` (a
-    list of ``(phase, [codes])``, ``LOCPHASEID``) decides which codes are
-    P.
+    Read every column of an NLLOC_OBS observation file.
+
+    Phases are kept as written. ``QUAL`` errors are quality classes, turned
+    into errors by ``qual2err``; a negative ``GAU`` error takes the class 0
+    error for P phases and the class 1 error otherwise, where ``phase_ids``
+    decides which codes are P. :func:`obs_inputs` gives the columns that
+    :func:`locate_arrays` takes, and :func:`write_obs` writes these columns
+    back.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Observation file; give ``path`` or ``text``.
+    text : str, optional
+        Observation text, instead of ``path``.
+    qual2err : sequence of float, optional
+        Error (s) of each quality class (``LOCQUAL2ERR``); by default
+        0.1, 0.5, 1.0, 2.0, 99999.9.
+    phase_ids : sequence of (str, list of str), optional
+        ``(phase, [codes])`` pairs (``LOCPHASEID``); by default P: ``P p Pn
+        Pg``, S: ``S s Sn Sg``.
+
+    Returns
+    -------
+    dict
+        ``station``, ``instrument``, ``component``, ``onset``, ``phase``,
+        ``first_motion``, ``error_type`` (lists of str), ``time`` (s since
+        1970), ``error`` (s), ``coda_duration``, ``amplitude``, ``period``,
+        ``weight`` (prior weight; float64 arrays), ``offsets`` (int64; event
+        ``i`` is ``offsets[i]:offsets[i + 1]``) and ``public_id`` (per
+        event, None if absent).
     """
     return _nll.parse_obs(_text(path, text), qual2err=qual2err, phase_ids=phase_ids)
 
 
+def obs_inputs(
+    path=None, *, text: str | None = None, qual2err=None, phase_ids=None
+) -> dict:
+    """
+    Read an NLLOC_OBS file as the pick arguments of :func:`locate_arrays`.
+
+    The picks are those of :func:`parse_obs`, as NLLoc uses them: a pick
+    with a ``BOX`` error has weight 0 (NLLoc ignores it). Pass the result
+    straight on: ``locate_arrays(**obs_inputs(path), grids=grids, ...)``.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Observation file; give ``path`` or ``text``.
+    text : str, optional
+        Observation text, instead of ``path``.
+    qual2err : sequence of float, optional
+        Error (s) of each quality class (``LOCQUAL2ERR``), as for
+        :func:`parse_obs`.
+    phase_ids : sequence of (str, list of str), optional
+        ``(phase, [codes])`` pairs (``LOCPHASEID``), as for
+        :func:`parse_obs`.
+
+    Returns
+    -------
+    dict
+        ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s
+        since 1970), ``error`` (s), ``weight`` and ``offsets``: the
+        arguments of the same names of :func:`locate_arrays`.
+    """
+    return _nll.obs_inputs(_text(path, text), qual2err=qual2err, phase_ids=phase_ids)
+
+
+def write_obs(
+    path,
+    station,
+    phase,
+    time,
+    error,
+    offsets,
+    *,
+    instrument=None,
+    component=None,
+    onset=None,
+    first_motion=None,
+    error_type=None,
+    coda_duration=None,
+    amplitude=None,
+    period=None,
+    weight=None,
+    public_id=None,
+) -> None:
+    """
+    Write picks as an NLLOC_OBS observation file.
+
+    The columns are those of :func:`parse_obs`, so ``write_obs(path,
+    **parse_obs(other))`` copies a file, to the format's precision (0.1 ms
+    and three significant digits of the error). Each event gets its
+    ``PUBLIC_ID`` line (if it has one), its picks and a blank line.
+
+    Parameters
+    ----------
+    path : str or Path
+        File to write.
+    station : sequence of str
+        Station label of each pick (``NET_STA_LOC``, see
+        :func:`station_label`).
+    phase : sequence of str
+        Phase of each pick.
+    time : array_like of float
+        Pick time (s since 1970).
+    error : array_like of float
+        Pick error (s; a quality class for ``QUAL`` errors).
+    offsets : array_like of int
+        Event offsets: event ``i`` is picks ``offsets[i]:offsets[i + 1]``.
+    instrument : sequence of str, optional
+        Instrument (``"?"`` if not given).
+    component : sequence of str, optional
+        Component (``"?"`` if not given).
+    onset : sequence of str, optional
+        Onset (``"?"`` if not given).
+    first_motion : sequence of str, optional
+        First motion (``"?"`` if not given).
+    error_type : sequence of str, optional
+        Error type (``"GAU"`` if not given).
+    coda_duration : array_like of float, optional
+        Coda duration (-1 if not given).
+    amplitude : array_like of float, optional
+        Amplitude (-1 if not given).
+    period : array_like of float, optional
+        Period (-1 if not given).
+    weight : array_like of float, optional
+        Prior weight (1 if not given).
+    public_id : sequence of str or None, optional
+        Public id of each event (none if not given).
+
+    Raises
+    ------
+    ValueError
+        If the columns differ in length, the offsets are invalid, an event
+        has no picks (the format has no empty events), a text field is
+        empty or not printable ASCII, a station is named ``PUBLIC_ID``,
+        ``QUALITY`` or ``FOCALMECH`` (read as directives), a number is not
+        finite or too large for the format, a ``GAU`` error is negative (the
+        format reads that as the error of the phase's quality class) or a
+        time falls outside the years 0-9999.
+
+    Notes
+    -----
+    A ``QUAL`` error is a quality class: it reads back as the error of that
+    class (``qual2err``), as NLLoc reads it. Coda durations, amplitudes and
+    periods below 1e-30 read back as -1 (not given).
+    """
+    text = _nll.format_obs(
+        list(station),
+        list(phase),
+        np.asarray(time, dtype=np.float64),
+        np.asarray(error, dtype=np.float64),
+        np.asarray(offsets, dtype=np.int64),
+        instrument=_strings(instrument),
+        component=_strings(component),
+        onset=_strings(onset),
+        first_motion=_strings(first_motion),
+        error_type=_strings(error_type),
+        coda_duration=_floats(coda_duration),
+        amplitude=_floats(amplitude),
+        period=_floats(period),
+        weight=_floats(weight),
+        public_id=None if public_id is None else list(public_id),
+    )
+    Path(path).write_text(text)
+
+
+def _strings(values) -> list[str] | None:
+    return None if values is None else list(values)
+
+
+def _floats(values) -> np.ndarray | None:
+    return None if values is None else np.asarray(values, dtype=np.float64)
+
+
 def parse_hyp(path=None, *, text: str | None = None) -> list[dict]:
     """
-    Events of the ``.hyp`` file ``path`` (or ``text``; single or
-    multi-event): one dict
-    per ``NLLOC`` block with ``status``, ``status_comment``, ``file_root``,
-    ``values`` (``"TAG.key"`` -> number with the keys as written in the
-    file, e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``,
-    ``"STATISTICS.ExpectX"``, ``"STATISTICS.Y"``, ``"STATISTICS.YY"``),
-    ``text`` (tag -> rest of the line: ``SIGNATURE``, ``TRANSFORM``...),
-    ``origin_time`` (s since 1970) and ``phases`` (columns as
-    :func:`parse_obs` plus ``travel_time``, ``residual``, ``weight``
-    (posterior), ``station_x``/``_y``/``_z``, ``distance``, ``azimuth``,
-    ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
-    ``travel_time_error``; ``prior_weight`` is the pick weight).
+    Read the events of a hypocenter-phase (``.hyp``) file.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Hyp file (single or multi-event); give ``path`` or ``text``.
+    text : str, optional
+        Hyp text, instead of ``path``.
+
+    Returns
+    -------
+    list of dict
+        One dict per ``NLLOC`` block: ``status``, ``status_comment``,
+        ``file_root``, ``values`` (``"TAG.key"`` -> number, with the keys
+        as written in the file, e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``,
+        ``"STATISTICS.ExpectX"``), ``text`` (tag -> rest of the line:
+        ``SIGNATURE``, ``TRANSFORM``...), ``origin_time`` (s since 1970)
+        and ``phases``: the columns of :func:`parse_obs` plus
+        ``travel_time``, ``residual``, ``weight`` (posterior),
+        ``station_x``/``_y``/``_z``, ``distance``, ``azimuth``,
+        ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
+        ``travel_time_error``; ``prior_weight`` is the pick weight.
     """
     return _nll.parse_hyp(_text(path, text))
 
 
 def read_scatter(path) -> tuple[float, np.ndarray]:
     """
-    ``(prob_max, samples)`` of a ``.scat`` file; samples ``(n, 4)``: x, y,
-    z (km) and pdf value.
+    Read a NonLinLoc scatter (``.scat``) file.
+
+    Parameters
+    ----------
+    path : str or Path
+        Scatter file.
+
+    Returns
+    -------
+    tuple of (float, numpy.ndarray)
+        ``prob_max`` and the samples ``(n, 4)``: x, y, z (km) and pdf value.
     """
     return _nll.parse_scatter(Path(path).read_bytes())
 
 
 def write_scatter(path, samples, prob_max: float | None = None) -> None:
     """
-    Write scatter samples ``(n, 4)`` (x, y, z km, pdf value) as a
-    NonLinLoc ``.scat`` file (float32). ``prob_max`` defaults to the
-    largest sample value.
+    Write pdf samples as a NonLinLoc scatter (``.scat``) file.
+
+    The values are written as float32, as NonLinLoc does.
+
+    Parameters
+    ----------
+    path : str or Path
+        File to write.
+    samples : array_like
+        Samples ``(n, 4)``: x, y, z (km) and pdf value.
+    prob_max : float, optional
+        Largest pdf value of the header; by default the largest sample
+        value (0 without samples).
     """
     samples = np.asarray(samples, dtype=np.float64)
     if prob_max is None:
@@ -137,10 +369,21 @@ def write_scatter(path, samples, prob_max: float | None = None) -> None:
 
 def parse_grid_header(path=None, *, text: str | None = None) -> dict:
     """
-    Fields of the grid header file ``path`` (``.hdr``, or ``text``):
-    ``shape``, ``origin``, ``spacing`` (km), ``grid_type``, ``float_type``,
-    ``source`` (label, x, y, z or None) and ``projection`` (TRANS arguments
-    or None).
+    Read a NonLinLoc grid header (``.hdr``) file.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Header file; give ``path`` or ``text``.
+    text : str, optional
+        Header text, instead of ``path``.
+
+    Returns
+    -------
+    dict
+        ``shape``, ``origin``, ``spacing`` (km), ``grid_type``,
+        ``float_type`` (``FLOAT`` or ``DOUBLE``), ``source`` (label, x, y, z;
+        or None) and ``projection`` (TRANS arguments; or None).
     """
     return _nll.parse_grid_header(_text(path, text))
 
@@ -148,7 +391,33 @@ def parse_grid_header(path=None, *, text: str | None = None) -> dict:
 def format_grid_header(
     shape, origin, spacing, grid_type, *, float_type=None, source=None, projection=None
 ) -> str:
-    """Grid header text (the inverse of :func:`parse_grid_header`)."""
+    """
+    Write grid header text, the inverse of :func:`parse_grid_header`.
+
+    Parameters
+    ----------
+    shape : sequence of int
+        Nodes along x, y and z.
+    origin : sequence of float
+        Coordinates (km) of the first node.
+    spacing : sequence of float
+        Node spacing (km) along x, y and z.
+    grid_type : str
+        One of :data:`GRID_TYPES`, e.g. ``"TIME2D"`` or ``"PROB_DENSITY"``.
+    float_type : str, default "FLOAT"
+        ``"FLOAT"`` or ``"DOUBLE"``.
+    source : tuple of (str, float, float, float), optional
+        Source label and x, y, z (km); required by travel-time and angle
+        grid types, refused by the others.
+    projection : str, optional
+        TRANS arguments, e.g. ``"AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0
+        0.0"``; ``TRANSFORM NONE`` if not given.
+
+    Returns
+    -------
+    str
+        The header text.
+    """
     return _nll.format_grid_header(
         list(shape),
         list(origin),

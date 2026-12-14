@@ -4,9 +4,10 @@
 
 use ndarray::Array1;
 
+use crate::cfmt::e;
 use crate::error::{NllError, Result};
 use crate::locate::Picks;
-use aseis_core::time::days_from_civil;
+use aseis_core::time::{CivilTime, days_from_civil};
 
 /// Null string field (`ARRIVAL_NULL_STR`).
 pub const NULL_STR: &str = "?";
@@ -394,6 +395,135 @@ pub fn parse_nlloc_obs(text: &str, opts: &ObsOptions) -> Result<Observations> {
     Ok(obs)
 }
 
+/// The NLLOC_OBS phase line of `a` (`WriteArrival`, the observation
+/// columns of a hyp phase line): station, instrument, component, onset,
+/// phase, first motion, date, hour-minute, seconds (4 decimals), error
+/// type, error, coda duration, amplitude, period (`%9.2e`) and prior
+/// weight, without a newline. The time is rounded to 0.1 ms before it is
+/// split, so the seconds never read 60.0000 (the original's `%9.4f` of
+/// the seconds can).
+pub fn format_arrival(a: &Arrival) -> String {
+    let t = written_time(a);
+    format!(
+        "{:<12} {:<4} {:<4} {:<1} {:<6} {:<1} {:08} {:04} {:>9.4} {:<3} {:>9} {:>9} {:>9} {:>9} {:>9.4}",
+        a.station,
+        a.instrument,
+        a.component,
+        a.onset,
+        a.phase,
+        a.first_motion,
+        t.year * 10000 + t.month * 100 + t.day,
+        t.hour * 100 + t.minute,
+        t.second,
+        a.error_type,
+        e(a.error, 2),
+        e(a.coda_duration, 2),
+        e(a.amplitude, 2),
+        e(a.period, 2),
+        a.prior_weight
+    )
+}
+
+/// The time of `a` as written: rounded to the 0.1 ms written before the
+/// split into date, minute and seconds, so 59.99996 s is the next minute's
+/// 0.0000, not 60.0000.
+fn written_time(a: &Arrival) -> CivilTime {
+    CivilTime::from_day_offset(a.day, (a.second * 1e4).round() / 1e4)
+}
+
+/// NLLOC_OBS text of `obs` that [`parse_nlloc_obs`] reads back (to the
+/// precision of the format): per event, a `PUBLIC_ID` line if it has one,
+/// its phase lines and a blank line. Fails on invalid offsets, an event
+/// without arrivals (the format has no empty events), a text field that is
+/// empty or not printable ASCII, a station named like a directive
+/// (`PUBLIC_ID`, `QUALITY`, `FOCALMECH`), a public id that is empty or
+/// holds whitespace, a number that is not finite (or written as `%9.2e`
+/// overflows), a negative `GAU` error (which the format reads as "the
+/// error of the phase's quality class") or a time outside the years
+/// 0-9999. A `QUAL` error is a quality class, read back as the error of
+/// that class (`LOCQUAL2ERR`), as NLLoc reads it.
+pub fn format_nlloc_obs(obs: &Observations) -> Result<String> {
+    obs.validate()?;
+    let bad = NllError::InvalidParameter;
+    let word = |name: &str, s: &str, i: usize| -> Result<()> {
+        // the reader splits on whitespace and reads a field that does not
+        // start with printable ASCII as "?"
+        if s.is_empty() || !s.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(bad(format!(
+                "{name} of arrival {i} is empty or not printable ASCII: {s:?}"
+            )));
+        }
+        Ok(())
+    };
+    let mut out = String::new();
+    for k in 0..obs.num_events() {
+        let (lo, hi) = (obs.event_offsets[k], obs.event_offsets[k + 1]);
+        if lo == hi {
+            return Err(bad(format!("event {k} has no arrivals")));
+        }
+        if let Some(id) = &obs.public_ids[k] {
+            if id.is_empty() || id.chars().any(char::is_whitespace) {
+                return Err(bad(format!(
+                    "public id of event {k} is empty or holds whitespace: {id:?}"
+                )));
+            }
+            out += &format!("PUBLIC_ID {id}\n");
+        }
+        for (i, a) in obs.arrivals[lo..hi].iter().enumerate() {
+            let i = lo + i;
+            word("station", &a.station, i)?;
+            if matches!(a.station.as_str(), "PUBLIC_ID" | "QUALITY" | "FOCALMECH") {
+                return Err(bad(format!(
+                    "station of arrival {i} is {:?}, which the format reads as a directive",
+                    a.station
+                )));
+            }
+            word("instrument", &a.instrument, i)?;
+            word("component", &a.component, i)?;
+            word("onset", &a.onset, i)?;
+            word("phase", &a.phase, i)?;
+            word("first_motion", &a.first_motion, i)?;
+            word("error_type", &a.error_type, i)?;
+            let numbers = [
+                a.second,
+                a.error,
+                a.coda_duration,
+                a.amplitude,
+                a.period,
+                a.prior_weight,
+            ];
+            if numbers.iter().any(|v| !v.is_finite()) {
+                return Err(bad(format!("arrival {i} has a number that is not finite")));
+            }
+            let written = [a.error, a.coda_duration, a.amplitude, a.period];
+            if written
+                .iter()
+                .any(|&v| !e(v, 2).trim().parse::<f64>().is_ok_and(f64::is_finite))
+            {
+                return Err(bad(format!(
+                    "arrival {i} has a number too large for the format"
+                )));
+            }
+            if a.error_type == "GAU" && a.error < 0.0 {
+                // read back as "the error of the phase's quality class"
+                return Err(bad(format!(
+                    "arrival {i} has a negative GAU error, which the format reads as a quality class"
+                )));
+            }
+            let year = written_time(a).year;
+            if !(0..=9999).contains(&year) {
+                return Err(bad(format!(
+                    "arrival {i} is in year {year}, outside the format's 0-9999"
+                )));
+            }
+            out += &format_arrival(a);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +537,87 @@ STA3 *x HHZ ? Pg ? 20200102 2359 59.0000 QUAL 1 0 0 0 0.5\n\
 STA4 ? HHZ ? Sn ? 20200102 2359 59.0000 GAU -1 0 0 0\n\
 QUALITY ignored\n\
 STA4 ? HHZ ? Pn ? 20200102 2359 59.0000 GAU -1 0 0 0\n";
+
+    /// The writer's text reads back to the same observations (QUAL and
+    /// negative GAU errors are converted on reading, so the second reading
+    /// is of GAU errors), and refuses what the format cannot hold.
+    #[test]
+    fn format_round_trip_and_errors() {
+        let o = parse_nlloc_obs(OBS, &ObsOptions::default()).unwrap();
+        let text = format_nlloc_obs(&o).unwrap();
+        assert!(text.starts_with("PUBLIC_ID 1\nSTA1 "), "{text}");
+        let back = parse_nlloc_obs(&text, &ObsOptions::default()).unwrap();
+        assert_eq!(back.public_ids, o.public_ids);
+        assert_eq!(back.event_offsets, o.event_offsets);
+        for (a, b) in back.arrivals.iter().zip(&o.arrivals) {
+            assert_eq!(
+                (&a.station, &a.instrument, &a.phase, a.day, &a.error_type),
+                (&b.station, &b.instrument, &b.phase, b.day, &b.error_type)
+            );
+            assert!((a.second - b.second).abs() < 1e-9);
+            assert!((a.error - b.error).abs() <= 0.005 * b.error);
+            assert_eq!(a.prior_weight, b.prior_weight);
+        }
+        assert_eq!(format_nlloc_obs(&back).unwrap(), text);
+        // a time that rounds to the next minute is written in that minute
+        let mut late = o.clone();
+        late.arrivals[0].second = 59.99996;
+        let text = format_nlloc_obs(&late).unwrap();
+        assert!(text.contains(" 0001    0.0000 GAU"), "{text}");
+        let fails = |f: &dyn Fn(&mut Observations), what: &str| {
+            let mut x = o.clone();
+            f(&mut x);
+            let err = format_nlloc_obs(&x).unwrap_err().to_string();
+            assert!(err.contains(what), "{err}");
+        };
+        fails(
+            &|x| x.arrivals[0].station = "A B".into(),
+            "station of arrival 0",
+        );
+        fails(
+            &|x| x.arrivals[1].phase = String::new(),
+            "phase of arrival 1",
+        );
+        fails(
+            &|x| x.arrivals[2].error = f64::NAN,
+            "arrival 2 has a number",
+        );
+        fails(&|x| x.arrivals[3].day = i64::MAX, "arrival 3 is in year");
+        fails(
+            &|x| x.arrivals[0].error = -1.0,
+            "arrival 0 has a negative GAU",
+        );
+        fails(
+            &|x| x.arrivals[1].period = f64::MAX,
+            "arrival 1 has a number too large",
+        );
+        fails(
+            &|x| x.arrivals[0].station = "PUBLIC_ID".into(),
+            "a directive",
+        );
+        fails(&|x| x.arrivals[0].phase = "é".into(), "not printable ASCII");
+        // a time that rounds into the year 10000
+        fails(
+            &|x| {
+                x.arrivals[0].day = days_from_civil(9999, 12, 31);
+                x.arrivals[0].second = 86399.99997;
+            },
+            "year 10000",
+        );
+        fails(&|x| x.arrivals[3].second = -1e12, "arrival 3 is in year");
+        fails(
+            &|x| x.public_ids[0] = Some("a b".into()),
+            "public id of event 0",
+        );
+        fails(
+            &|x| {
+                x.event_offsets.insert(1, 0);
+                x.public_ids.push(None);
+            },
+            "event 0 has no arrivals",
+        );
+        fails(&|x| x.event_offsets.push(99), "event offsets");
+    }
 
     #[test]
     fn parse_events() {

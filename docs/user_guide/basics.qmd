@@ -1,0 +1,83 @@
+---
+title: "Inputs and outputs"
+---
+
+Every program is one function of the same shape:
+
+```python
+program.function(catalog, stations, velocity_model, **options)
+```
+
+GrowClust also takes the differential times third; HypoDD makes its own unless given `catalog_dt`.
+
+## Catalogs in, catalogs out
+
+- **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
+- **Out:** the same kind, or the one named by `output` (`"obspy"`, `"pydantic"`, `"tables"`).
+- **Read:** picks, each event's preferred origin (else its last) and its arrivals.
+- **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
+
+## Stations
+
+An ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel` and `depth`. Picks at unknown stations are left out with a `MissingStationWarning`.
+
+## Velocity models
+
+`aseis.VelocityModel` is a 1D model of constant-velocity layers: tops in km below sea level, velocities in km/s.
+
+```{python}
+from aseis import VelocityModel
+
+model = VelocityModel.from_vp_vs_ratio(
+    depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
+)
+```
+
+Hypoinverse also takes its own `CrustModel`; NonLinLoc and GrowClust take travel-time grids.
+
+## Configuration
+
+Keyword arguments, no control files. Each program page maps every option to the original's parameter.
+
+```python
+aseis.hypoinverse.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
+```
+
+`None` takes the program's default from its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`.
+
+## Output and inplace
+
+The input catalog is not changed. The result shares unchanged objects (picks, earlier origins) with it, so deep-copy before editing those. `inplace=True` adds the results to the input and returns it.
+
+## Event tables
+
+Catalogs are converted once into pandas tables (events, origins, picks, arrivals, focal mechanisms, ...), the quickest way to see every result:
+
+```{python}
+import aseis.hypoinverse
+from aseis import examples
+from aseis.core import from_tables, to_tables
+
+ex = examples.load()
+tables = aseis.hypoinverse.locate(
+    to_tables(ex.catalog), ex.inventory, ex.model
+)
+origins = tables.origins.query("preferred").sort_values("time")
+origins[["event_id", "latitude", "longitude", "depth"]].head(3)
+```
+
+Pass tables between programs, then `from_tables(tables, "obspy")` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
+
+## Warnings
+
+Problems with single events or picks never stop a run: each kind gives one warning per call. All subclass `aseis.core.warnings.AseisWarning`, so `warnings.simplefilter("error", AseisWarning)` makes them errors.
+
+## Threads and reproducibility
+
+Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count, and programs with random steps take a `seed`.
+
+## Example data
+
+`aseis.examples.load()`: 12 events near 40°N 120°W at 16 stations, exact first-arrival picks, P polarities from one mechanism (strike 30°, dip 60°, rake 90°), and starting origins a few km off. Fields: `catalog`, `inventory`, `model`, `differential_times`, `truth` (depth in km). Each call returns new objects.
+
+## References

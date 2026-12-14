@@ -364,10 +364,11 @@ def test_settings():
 
 
 def test_testone_files_round_trip():
+    # Through the public readers and writers.
     stations = hp.read_stations((TESTONE / "allseed.sta").read_text())
     assert len(stations["station"]) == 9325
     assert stations["latitude"].dtype == np.float64
-    text = _hyp.write_stations(
+    text = hp.write_stations(
         stations["station"],
         stations["network"],
         stations["channel"],
@@ -391,22 +392,22 @@ def test_testone_files_round_trip():
     assert len(delays["delay"]) > 300
     # The file has no header (hydel.for): its first line is CML's delay.
     assert (delays["station"][0], delays["delay"][0]) == ("CML", 0.11)
-    text = _hyp.write_delays(delays["station"], delays["network"], delays["delay"])
+    text = hp.write_delays(delays["station"], delays["network"], delays["delay"])
     assert np.array_equal(hp.read_delays(text)["delay"], delays["delay"])
-    name, crh = _hyp.read_crh((TESTONE / "gey.crh").read_text())
+    name, crh = hp.read_crh((TESTONE / "gey.crh").read_text())
     assert crh.kind == "layered" and name
-    assert _hyp.read_crh(_hyp.write_crh(name, crh))[1].parameters()["top"].tolist() == (
+    assert hp.read_crh(hp.write_crh(name, crh))[1].parameters()["top"].tolist() == (
         crh.parameters()["top"].tolist()
     )
     table, _ = table_model()
-    text = _hyp.write_crt(table)
+    text = hp.write_crt(table)
     np.testing.assert_array_equal(
-        _hyp.read_crt(text).parameters()["kt"], table.parameters()["kt"]
+        hp.read_crt(text).parameters()["kt"], table.parameters()["kt"]
     )
     with pytest.raises(ValueError, match="layered"):
-        _hyp.write_crh("X", table)
+        hp.write_crh("X", table)
     with pytest.raises(ValueError, match="table"):
-        _hyp.write_crt(crh)
+        hp.write_crt(crh)
 
 
 def test_writers_take_padded_codes():
@@ -469,7 +470,7 @@ def test_archive_round_trip():
     assert len(arc["header_minute"]) == 1
     assert len(arc["phase_station"]) == 126
     assert arc["header_error_length"].shape == (1, 3)
-    text = _hyp.write_archive(arc)
+    text = hp.write_archive(arc)
     again = hp.read_archive(text)
     assert again.keys() == arc.keys()
     # The writer writes input fields only (not the location results).
@@ -534,10 +535,20 @@ def test_dataset_locates_testone():
         delays=(TESTONE / "gey4.del").read_text(),
     )
     assert len(data["event_offsets"]) == 2
-    _, crh = _hyp.read_crh((TESTONE / "gey.crh").read_text())
-    keys = [k for k in data if not k.startswith(("skipped", "pick_line"))]
-    out = locate_arrays(**{k: data[k] for k in keys}, p_model=crh, vp_vs=1.78)
+    _, crh = hp.read_crh((TESTONE / "gey.crh").read_text())
+    # The reader's result passes directly, line bookkeeping included.
+    assert {"pick_line", "skipped_event", "skipped_line"} <= set(data)
+    out = locate_arrays(**data, p_model=crh, vp_vs=1.78)
     assert out["status"].tolist() == [0]
+    # The bookkeeping is checked, not used.
+    with pytest.raises(ValueError, match="pick_line has 1 elements"):
+        locate_arrays(**dict(data, pick_line=np.zeros(1)), p_model=crh)
+    with pytest.raises(ValueError, match="skipped_event has 1 elements"):
+        locate_arrays(**dict(data, skipped_event=np.zeros(1)), p_model=crh)
+    with pytest.raises(ValueError, match="give both skipped_event"):
+        locate_arrays(**dict(data, skipped_line=None), p_model=crh)
+    with pytest.raises(ValueError, match="pick_line must be one-dimensional"):
+        locate_arrays(**dict(data, pick_line=np.zeros((1, 1))), p_model=crh)
     arc = hp.read_archive((TESTONE / "testone.arc2").read_text())
     assert out["latitude"][0] == pytest.approx(arc["header_latitude"][0], abs=0.01)
     for trials in ("none", "header"):

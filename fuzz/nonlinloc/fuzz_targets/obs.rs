@@ -1,6 +1,8 @@
 #![no_main]
-//! NLLOC_OBS text with arbitrary quality-to-error tables.
+//! NLLOC_OBS text with arbitrary quality-to-error tables, read and, when
+//! it parses, written back and read again (`format_nlloc_obs`).
 
+use aseis_nonlinloc::obs::format_nlloc_obs;
 use aseis_nonlinloc::{ObsOptions, parse_nlloc_obs};
 use libfuzzer_sys::fuzz_target;
 
@@ -22,5 +24,13 @@ fuzz_target!(|data: &[u8]| {
         let cols = obs.picks();
         assert_eq!(cols.station.len(), n);
         let _ = obs.num_events();
+        // the writer refuses what the format cannot hold (e.g. NaN errors
+        // from the tables above); what it writes reads back
+        if let Ok(written) = format_nlloc_obs(&obs) {
+            let back = parse_nlloc_obs(&written, &ObsOptions::default()).unwrap();
+            assert_eq!(back.event_offsets, obs.event_offsets);
+            assert_eq!(back.public_ids, obs.public_ids);
+            assert_eq!(format_nlloc_obs(&back).unwrap(), written);
+        }
     }
 });

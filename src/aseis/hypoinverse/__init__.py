@@ -1,12 +1,12 @@
 """
-Hypoinverse 1.41 (Klein, USGS) earthquake locations computed by the Rust
-rewrite. See :func:`locate` for ObsPy catalogs and :func:`locate_arrays`
-for plain arrays, with the settings and their defaults in
-:data:`DEFAULTS`. The readers and writers handle the original's station,
-delay, CRH and CRT model and Y2000 archive (phase) files as columns.
+Hypoinverse 1.41 (Klein, USGS) earthquake locations by the Rust rewrite.
+
+See :func:`locate` for ObsPy catalogs and :func:`locate_arrays` for plain
+arrays, with the settings and their defaults in :data:`DEFAULTS`. The
+readers and writers handle the original's station, delay, CRH and CRT
+model and Y2000 archive (phase) files as columns.
 """
 
-from aseis._aseis.hypoinverse import distance_azimuth
 from aseis.hypoinverse._catalog import (
     STATUS,
     DuplicatePickWarning,
@@ -22,6 +22,7 @@ from aseis.hypoinverse.core import (
     DEFAULTS,
     HYPOINVERSE_DEFAULTS,
     CrustModel,
+    distance_azimuth,
     locate,
     locate_arrays,
 )

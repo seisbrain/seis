@@ -10,18 +10,15 @@ file for locating (input fields only).
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pandas as pd
 import pyarrow as pa
 
 from aseis._aseis import hypoinverse as _hyp
 
-read_crh = _hyp.read_crh
-read_crt = _hyp.read_crt
-write_crh = _hyp.write_crh
-write_crt = _hyp.write_crt
-write_archive = _hyp.write_archive
-write_delays = _hyp.write_delays
-write_stations = _hyp.write_stations
+if TYPE_CHECKING:
+    from aseis.hypoinverse.core import CrustModel
 
 
 def _text_arrays(columns: dict) -> dict:
@@ -37,33 +34,222 @@ def _text_arrays(columns: dict) -> dict:
 
 def read_stations(text: str) -> dict:
     """
-    Read a station file (format #2): station, network, component, channel,
-    location (text), latitude and longitude (degrees), elevation (m) and
-    weight (0 to 1).
+    Read a Hypoinverse station file (format #2).
+
+    Parameters
+    ----------
+    text : str
+        The file's text.
+
+    Returns
+    -------
+    dict
+        Columns, one row per line: station, network, component, channel
+        and location (text), latitude and longitude (degrees), elevation (m)
+        and weight (0 to 1).
     """
     return _text_arrays(_hyp.read_stations(text))
 
 
+def write_stations(
+    station,
+    network,
+    channel,
+    location,
+    latitude,
+    longitude,
+    elevation,
+    *,
+    weight=None,
+    component=None,
+) -> str:
+    """
+    Write a Hypoinverse station file (format #2) from columns.
+
+    Parameters
+    ----------
+    station, network, channel, location : sequence of str
+        Codes of each station row.
+    latitude, longitude : numpy.ndarray of float64
+        Coordinates (degrees).
+    elevation : numpy.ndarray of float64
+        Elevations (m).
+    weight : numpy.ndarray of float64, optional
+        Weights in whole tenths from 0 to 1 (default 1).
+    component : sequence of str, optional
+        One-letter component codes (default blank).
+
+    Returns
+    -------
+    str
+        The file's text.
+    """
+    return _hyp.write_stations(
+        station,
+        network,
+        channel,
+        location,
+        latitude,
+        longitude,
+        elevation,
+        weight=weight,
+        component=component,
+    )
+
+
 def read_delays(text: str) -> dict:
-    """Read a station delay file: station, network (text) and delay (s)."""
+    """
+    Read a Hypoinverse station delay file.
+
+    Parameters
+    ----------
+    text : str
+        The file's text (it has no header line).
+
+    Returns
+    -------
+    dict
+        Columns: station and network (text) and delay (s).
+    """
     return _text_arrays(_hyp.read_delays(text))
+
+
+def write_delays(station, network, delay) -> str:
+    """
+    Write a Hypoinverse station delay file from columns.
+
+    Parameters
+    ----------
+    station, network : sequence of str
+        Codes of each row.
+    delay : numpy.ndarray of float64
+        Delays (s).
+
+    Returns
+    -------
+    str
+        The file's text.
+    """
+    return _hyp.write_delays(station, network, delay)
+
+
+def read_crh(text: str) -> tuple[str, CrustModel]:
+    """
+    Read a Hypoinverse CRH (layered) model file.
+
+    Parameters
+    ----------
+    text : str
+        The file's text.
+
+    Returns
+    -------
+    tuple of (str, CrustModel)
+        The model's name and the model.
+    """
+    return _hyp.read_crh(text)
+
+
+def write_crh(name: str, model: CrustModel) -> str:
+    """
+    Write a layered model as a Hypoinverse CRH file.
+
+    Parameters
+    ----------
+    name : str
+        The model's name (the file's first line).
+    model : CrustModel
+        A layered model (``CrustModel.layered``).
+
+    Returns
+    -------
+    str
+        The file's text.
+    """
+    return _hyp.write_crh(name, model)
+
+
+def read_crt(text: str) -> CrustModel:
+    """
+    Read a Hypoinverse CRT (travel-time table) model file.
+
+    Parameters
+    ----------
+    text : str
+        The file's text.
+
+    Returns
+    -------
+    CrustModel
+        The table model.
+    """
+    return _hyp.read_crt(text)
+
+
+def write_crt(model: CrustModel) -> str:
+    """
+    Write a travel-time table model as a Hypoinverse CRT file.
+
+    Parameters
+    ----------
+    model : CrustModel
+        A table model (``CrustModel.table``).
+
+    Returns
+    -------
+    str
+        The file's text.
+    """
+    return _hyp.write_crt(model)
 
 
 def read_archive(text: str) -> dict:
     """
-    Read a Y2000 archive (phase) file. Per event: ``header_*`` (time as
-    ``header_minute``, epoch seconds of the minute, plus ``header_seconds``;
-    latitude and longitude in degrees; ``header_depth`` the model depth and
-    ``header_geoid_depth`` the depth below sea level, in km; errors in km,
-    ``header_error_*`` of shape ``(n, 3)``), ``has_terminator`` and
-    ``terminator_*``. Per station line: ``phase_event`` (event row),
-    ``phase_*`` (distance in km, takeoff in degrees from down, azimuth in
-    degrees from north), ``has_p``/``has_s`` and ``p_*``/``s_*`` (times as
-    epoch seconds). Missing readings and terminators have NaN floats, -1
-    integers and empty text; blank latitudes, longitudes and depths read as
-    0.
+    Read a Hypoinverse Y2000 archive (phase) file.
+
+    Parameters
+    ----------
+    text : str
+        The file's text.
+
+    Returns
+    -------
+    dict
+        Columns per event: ``header_*`` (time as ``header_minute``, epoch
+        seconds of the minute, plus ``header_seconds``; latitude and
+        longitude in degrees; ``header_depth`` the model depth and
+        ``header_geoid_depth`` the depth below sea level, in km; errors in
+        km, ``header_error_*`` of shape ``(n, 3)``), ``has_terminator`` and
+        ``terminator_*``. Per station line: ``phase_event`` (event row),
+        ``phase_*`` (distance in km, takeoff in degrees from down, azimuth
+        in degrees from north), ``has_p``/``has_s`` and ``p_*``/``s_*``
+        (times as epoch seconds). Missing readings and terminators have NaN
+        floats, -1 integers and empty text; blank latitudes, longitudes and
+        depths read as 0.
     """
     return _text_arrays(_hyp.read_archive(text))
+
+
+def write_archive(columns: dict) -> str:
+    """
+    Write a Hypoinverse Y2000 archive (phase) file for locating.
+
+    Parameters
+    ----------
+    columns : dict
+        Columns as :func:`read_archive` returns them: per event
+        ``header_*``, ``has_terminator`` and ``terminator_*``, and per
+        station line ``phase_event`` (event row, non-decreasing),
+        ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Every column
+        must be present.
+
+    Returns
+    -------
+    str
+        The file's text, with the input fields only (times, epicenters,
+        depths, event IDs, codes, remarks, weight codes and fix codes).
+    """
+    return _hyp.write_archive(columns)
 
 
 def read_dataset(
@@ -75,14 +261,35 @@ def read_dataset(
     trials: str = "terminator",
 ) -> dict:
     """
-    Station, pick and trial arrays for :func:`aseis.hypoinverse.locate_arrays`
-    from the texts of a station file, an archive (phase) file and an
-    optional delay file, matched as Hypoinverse does (``letters`` as its
-    ``LET`` command; trials from ``"none"``, ``"terminator"`` or
-    ``"header"`` lines; trial depths in km are model depths, see
-    ``locate_arrays``). Also returns ``pick_line`` (station line within the
-    event) and the skipped lines (``skipped_event``, ``skipped_line``),
-    which ``locate_arrays`` does not take.
+    Read Hypoinverse station, archive and delay files for locating.
+
+    The picks are matched to the stations as Hypoinverse does, and the
+    result passes directly to :func:`aseis.hypoinverse.locate_arrays`:
+    ``locate_arrays(**read_dataset(...), p_model=...)``.
+
+    Parameters
+    ----------
+    stations : str
+        Text of a station file (format #2).
+    archive : str
+        Text of a Y2000 archive (phase) file.
+    delays : str, default ""
+        Text of a station delay file.
+    letters : tuple of int, default (5, 2, 3, 2)
+        Letters of the station, network, channel and location codes that
+        must match, as Hypoinverse's ``LET`` command.
+    trials : str, default "terminator"
+        Where the trials come from: ``"none"``, ``"terminator"`` or
+        ``"header"`` lines.
+
+    Returns
+    -------
+    dict
+        The station, pick and trial arrays of ``locate_arrays`` (trial
+        depths in km are model depths), with ``pick_line`` (station line of
+        each pick within its event) and the lines left out (unknown
+        stations or outside the time window) as ``skipped_event`` and
+        ``skipped_line``.
     """
     return _hyp.read_dataset(
         stations, archive, delays=delays, letters=letters, trials=trials

@@ -28,10 +28,6 @@ from aseis.nonlinloc._grid import Grid, Projection, as_projection, read_grid
 
 PROGRAM = "nonlinloc"
 
-#: Defaults of every parameter that is None in a signature (read-only;
-#: ``dict(DEFAULTS)`` for a copy). The location and grid parameters come
-#: from the Rust crate; the grid sizing and pick values are those of this
-#: Python layer, which only it uses.
 DEFAULTS = Defaults(
     {
         **_nll.DEFAULTS,
@@ -39,7 +35,7 @@ DEFAULTS = Defaults(
         "grid_spacing": 0.5,
         # node spacing (km) of the search grid
         "search_spacing": 1.0,
-        # horizontal margin (km) around the stations and epicentres
+        # horizontal margin (km) around the stations
         "margin": 30.0,
         # bottom of the grids and search grid (km below sea level)
         "max_depth": 40.0,
@@ -47,15 +43,23 @@ DEFAULTS = Defaults(
         "pick_uncertainty": 0.05,
     }
 )
+"""
+Defaults of every parameter that is None in a signature.
 
-#: Names of the location status codes (``status`` column).
+Read-only; ``dict(DEFAULTS)`` gives a copy. The location and grid
+parameters come from the Rust crate; the grid sizing and pick values
+(``grid_spacing``, ``search_spacing``, ``margin``, ``max_depth``,
+``pick_uncertainty``) are those of this Python layer.
+"""
+
 STATUS = dict(_nll.STATUS)
-#: Names of the reasons an event was not located (``reason`` column).
+"""Names of the location status codes (``status`` column)."""
 REASONS = dict(_nll.REASONS)
-#: Names of the reasons a pick was dropped (``dropped_reason`` column).
+"""Names of the reasons an event was not located (``reason`` column)."""
 DROP_REASONS = dict(_nll.DROP_REASONS)
-#: Names of the reasons an arrival was not used (``arrival_ignored``).
+"""Names of the reasons a pick was dropped (``dropped_reason`` column)."""
 IGNORE_REASONS = dict(_nll.IGNORE_REASONS)
+"""Names of the reasons an arrival was not used (``arrival_ignored`` column)."""
 
 
 class NonLinLocWarning(aw.AseisWarning):
@@ -72,9 +76,11 @@ class EventSkippedWarning(NonLinLocWarning, aw.EventSkippedWarning):
 
 class PickSkippedWarning(NonLinLocWarning, aw.PickSkippedWarning):
     """
-    Picks not used, with the reason: no time, an invalid uncertainty, or
-    dropped by the location (``DROP_REASONS``: no grid, grid too small for
-    the search grid...). Picks on channels without coordinates
+    Picks not used, with the reason.
+
+    The reasons are no time, an invalid uncertainty, or a drop by the
+    location (``DROP_REASONS``: no grid, grid too small for the search
+    grid...). Picks on channels without coordinates
     (:class:`MissingStationWarning`) and duplicates
     (:class:`DuplicatePickWarning`) are skipped picks too.
     """
@@ -86,8 +92,10 @@ class MissingStationWarning(PickSkippedWarning, aw.MissingStationWarning):
 
 class DuplicatePickWarning(PickSkippedWarning, aw.DuplicatePickWarning):
     """
-    Picks dropped by the location as duplicates of another pick of the same
-    station and phase (``duplicates``).
+    Picks dropped by the location as duplicates.
+
+    A duplicate is another pick of the same station and phase
+    (``duplicates``).
     """
 
 
@@ -104,13 +112,46 @@ def _warn(category: type[NonLinLocWarning], what: str, items: Sequence[str]) -> 
     aw.warn_events(category, rest, items, noun=noun, count=len(items))
 
 
-#: Random stream of an event from its resource id
-#: (:func:`aseis.core.tables.stream_id`).
-stream_id = T.stream_id
+def stream_id(resource_id) -> int:
+    """
+    Return the random stream of an event, from its resource id alone.
+
+    :func:`locate` draws an event's pdf samples from this stream (with
+    ``seed``), so they do not depend on the other events of a call. Give
+    it as ``stream`` to :func:`locate_arrays` to sample the same way.
+
+    Parameters
+    ----------
+    resource_id : str or ResourceIdentifier
+        The event's resource id (a str, or an ObsPy or pydantic
+        ``ResourceIdentifier``).
+
+    Returns
+    -------
+    int
+        The stream id (:func:`aseis.core.tables.stream_id`).
+    """
+    return T.stream_id(resource_id)
 
 
 def station_label(network: str, station: str, location: str = "") -> str:
-    """Station label of a travel-time grid: ``NET_STA_LOC`` (``--`` for no location)."""
+    """
+    Return the station label of a travel-time grid, ``NET_STA_LOC``.
+
+    Parameters
+    ----------
+    network : str
+        Network code.
+    station : str
+        Station code.
+    location : str, default ""
+        Location code; empty becomes ``--``.
+
+    Returns
+    -------
+    str
+        The label, e.g. ``"XX_STA_--"``.
+    """
     return f"{network}_{station}_{location or '--'}"
 
 
@@ -190,98 +231,99 @@ def travel_time_grids(
     solver: str | None = None,
 ) -> list[Grid]:
     """
-    Travel-time grids of a 1D velocity model for each station and phase
-    (Vel2Grid and Grid2Time).
+    Compute travel-time grids of a 1D velocity model for each station and phase.
 
-    Two solvers compute the times (``solver``), neither reproducing
-    Grid2Time's numbers exactly:
-
-    * ``"fmm"`` (default): an independent fast-marching eikonal solver.
-      2D grids are solved on the station's plane alone (Grid2Time solves
-      a slab of two planes), and second-order differences are not taken
-      across velocity interfaces, where the time has a kink. Against exact
-      solutions on 0.5 km grids it is the more accurate solver on most
-      gradient and layered models; it is early where a head wave overtakes
-      the direct wave (up to 0.048 s at a 1:5 contrast, Grid2Time 0.047 s
-      late) and in steep gradients (velocity rising by 0.3 and 1 km/s per
-      km from 1 and 1.5 km/s, over 5% per cell).
-      On layered test models it differs from Grid2Time by at most 0.7%
-      (2D) and 1.2% (3D) of the travel time, 1.4% with a low-velocity
-      zone.
-    * ``"plfd"``: Podvin-Lecomte finite differences, Grid2Time's method,
-      6-8 times as fast as ``"fmm"`` in 3D and 2.5-3 times in 2D. It is
-      never less accurate than Grid2Time on the test models, but late by
-      up to 0.049 s on gradient models and 0.042 s with the source 0.25 km
-      above a 1:5 contrast, where fast marching errs by up to 0.027 and
-      0.025 s. It differs from Grid2Time by at most 1.0% of the travel
-      time (mean 0.1%).
-
-    To reproduce NLLoc numbers, compute the grids with NonLinLoc's
-    Grid2Time and read them with :func:`read_grid`.
+    This is NonLinLoc's Vel2Grid and Grid2Time in one call. Two solvers
+    compute the times (``solver``), neither reproducing Grid2Time's numbers
+    exactly (see Notes). To reproduce NLLoc numbers, compute the grids with
+    NonLinLoc's Grid2Time and read them with :func:`read_grid`.
 
     Parameters
     ----------
-    stations
-        Inventory or DataFrame (see :func:`aseis.core.channel_table`);
-        one grid per network, station and location, labelled
-        ``NET_STA_LOC`` (:func:`station_label`), at the first channel's
-        coordinates (elevation and burial depth honoured).
-    velocity_model
+    stations : Inventory or DataFrame
+        Station coordinates (see :func:`aseis.core.channel_table`); one
+        grid per network, station and location, labelled ``NET_STA_LOC``
+        (:func:`station_label`), at the first channel's coordinates
+        (elevation and burial depth honoured).
+    velocity_model : VelocityModel
         Layered model, depths in km below sea level; the top layer is
         extended up to the highest station.
-    projection
-        :class:`Projection` or TRANS string of the rectangular frame; by
+    projection : Projection or str, optional
+        Map projection (or TRANS string) of the rectangular frame; by
         default azimuthal equidistant around the mean station position.
-    phases
-        ``"P"`` and/or ``"S"``.
-    grid_spacing
+    phases : sequence of str, default ("P", "S")
+        Phases to compute: ``"P"`` and/or ``"S"``.
+    grid_spacing : float, default 0.5
         Node spacing (km).
-    margin
-        The grids cover the stations plus ``margin`` (km) on each side,
-        the default search volume of :func:`locate`: 2D grids reach from
-        each station to the far corners of that box.
-    max_distance
-        2D grids: reach (km) from each station, instead of ``margin``.
-    max_depth
+    margin : float, default 30.0
+        Horizontal margin (km) around the stations; the grids cover the
+        stations plus ``margin``, which holds the default search grid of
+        :func:`locate` (2D grids reach from each station to the far
+        corners of that box).
+    max_distance : float, optional
+        Reach (km) of 2D grids from each station, instead of ``margin``.
+    max_depth : float, default 40.0
         Bottom of the grids (km below sea level).
-    top
-        Raise the top of the grids to this depth (km below sea level,
-        negative above); the grids always reach one node above the highest
-        station, so a deeper ``top`` has no effect.
-    mode
+    top : float, optional
+        Top of the grids (km below sea level, negative above); the grids
+        always reach one node above the highest station, so a deeper
+        ``top`` has no effect.
+    mode : str, default "2D"
         ``"2D"`` (distance-depth grids, enough for a 1D model) or ``"3D"``.
-    angles
+    angles : bool, default True
         Also compute take-off angles (attached as ``grid.angles``).
-    labels
-        Compute the grids of these station labels only. The grids are
-        still sized, and the default projection centred, from all
-        ``stations``: they are those of a call without ``labels``, and
-        cover the default search volume of :func:`locate`. A label not
-        among ``stations`` raises ``ValueError``.
-    directory
-        Write each grid as it is computed, as Grid2Time does
+    labels : sequence of str, optional
+        Compute the grids of these station labels only; they are still
+        sized, and the default projection centred, from all ``stations``.
+        A label not among ``stations`` raises ``ValueError``.
+    directory : str or Path, optional
+        Write each grid there as it is computed, as Grid2Time does
         (``<directory>/aseis.<phase>.<label>.time`` and ``.angle``), and
-        return the grids memory-mapped from those files, so the grids of
-        many stations need not fit in memory.
-    max_memory
+        return the grids memory-mapped from those files.
+    max_memory : int, default 2147483648
         Bytes of working memory of the stations computed at the same time
-        (each counted as 20 bytes per travel-time grid node plus 3.6 MB
-        for the refined grid around the station in 3D with ``"fmm"``, and 8
-        bytes per node, 12 per node of a 2D grid, plus a few MB with
-        ``"plfd"``; at least one station runs). Finished grids are not
-        counted; see ``directory``.
-    solver
-        ``"fmm"`` (fast marching) or ``"plfd"`` (Podvin-Lecomte); see
-        above.
+        (see Notes); at least one station runs.
+    solver : str, default "plfd"
+        ``"plfd"`` (Podvin-Lecomte) or ``"fmm"`` (fast marching).
 
     Returns
     -------
-    One ``TIME2D``/``TIME`` :class:`Grid` per station and phase, with
-    ``source``, ``phase``, ``projection`` and ``angles``. Stations whose
-    grid fails (e.g. below the grid) are left out with a
-    :class:`GridFailedWarning`. Results share unchanged objects with the
-    input; deepcopy to edit them (a given :class:`Projection` is the
-    grids' own ``projection``).
+    list of Grid
+        One ``TIME2D`` or ``TIME`` grid per station and phase, with
+        ``source``, ``phase``, ``projection`` and ``angles``. Stations
+        whose grid fails (e.g. below the grid) are left out with a
+        :class:`GridFailedWarning`. Results share unchanged objects with
+        the input; deepcopy to edit them (a given :class:`Projection` is
+        the grids' own ``projection``).
+
+    Notes
+    -----
+    The solvers:
+
+    * ``"plfd"`` (default): Podvin-Lecomte finite differences, Grid2Time's
+      method, 6-8 times as fast as ``"fmm"`` in 3D and 2.5-3 times in 2D.
+      It differs from Grid2Time by at most 1.0% of the travel time (mean
+      0.1%) and is never less accurate than Grid2Time on the test models,
+      but late by up to 0.049 s on gradient models and 0.042 s with the
+      source 0.25 km above a 1:5 contrast, where fast marching errs by up
+      to 0.027 and 0.025 s.
+    * ``"fmm"``: an independent fast-marching eikonal solver. 2D grids are
+      solved on the station's plane alone (Grid2Time solves a slab of two
+      planes), and second-order differences are not taken across velocity
+      interfaces, where the time has a kink. Against exact solutions on
+      0.5 km grids it is the more accurate solver on most gradient and
+      layered models; it is early where a head wave overtakes the direct
+      wave (up to 0.048 s at a 1:5 contrast, Grid2Time 0.047 s late) and
+      in steep gradients (velocity rising by 0.3 and 1 km/s per km from 1
+      and 1.5 km/s, over 5% per cell). On layered test models it differs
+      from Grid2Time by at most 0.7% (2D) and 1.2% (3D) of the travel
+      time, 1.4% with a low-velocity zone.
+
+    ``max_memory`` counts each station running as 20 bytes per travel-time
+    grid node plus 3.6 MB for the refined grid around the station in 3D
+    with ``"fmm"``, and 8 bytes per node, 12 per node of a 2D grid, plus a
+    few MB with ``"plfd"``. Finished grids are not counted; with
+    ``directory`` they are not held in memory either.
     """
     spacing = float(_default("grid_spacing", grid_spacing))
     margin = float(_default("margin", margin))
@@ -326,11 +368,10 @@ def travel_time_grids(
     if mode == "2D":
         if max_distance is None:
             # from each station to the corners of the stations' box plus
-            # margin: the default search grid of locate without epicentres
-            # (its nodes rounded outward to the search spacing)
-            m = margin + DEFAULTS["search_spacing"]
-            cx = np.array([x.min() - m, x.max() + m])
-            cy = np.array([y.min() - m, y.max() + m])
+            # margin, which holds locate's automatic search grid for any
+            # search spacing
+            cx = np.array([x.min() - margin, x.max() + margin])
+            cy = np.array([y.min() - margin, y.max() + margin])
             max_distance = float(
                 np.hypot(
                     x[:, None, None] - cx[None, :, None],
@@ -477,136 +518,160 @@ def locate_arrays(
     _debug_input_addresses: bool = False,
 ) -> dict:
     """
-    Locate events from pick columns (NLLoc).
+    Locate events from pick columns, as NLLoc does.
 
     Parameters
     ----------
-    station, phase
-        Station label (matching a grid's ``source.label``) and phase of
-        each pick (sequences of str). The phase is mapped to a grid phase
-        with ``phase_ids``; a leading ``*`` gives the pick zero weight and
-        ``$`` phases are dropped.
-    time
-        Pick times, float seconds since 1970-01-01 (float64).
-    error
+    station : sequence of str
+        Station label of each pick, matching a grid's ``source.label``.
+    phase : sequence of str
+        Phase of each pick, mapped to a grid phase with ``phase_ids``; a
+        leading ``*`` gives the pick zero weight and ``$`` phases are
+        dropped.
+    time : array_like of float
+        Pick times, float seconds since 1970-01-01.
+    error : array_like of float
         Pick errors (s, Gaussian standard deviation).
-    offsets
-        int64, length events + 1: picks ``offsets[i]:offsets[i + 1]`` are
-        event ``i``.
-    grids
-        Travel-time :class:`Grid` objects (``TIME``/``TIME2D`` with source
-        and phase; float32 or float64 data, e.g. memory-mapped, used
-        without copying), with optional angle grids.
-    search_grid
-        ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; km,
-        z depth below sea level). Every grid of a pick must cover it (2D
-        grids: reach its far corners from the station, and its top and
-        bottom), or the pick is dropped as ``grid_too_small``.
-    weight
-        A priori pick weights (default 1).
-    instrument
+    offsets : array_like of int
+        Length events + 1: picks ``offsets[i]:offsets[i + 1]`` are event
+        ``i``.
+    grids : sequence of Grid
+        Travel-time grids (``TIME``/``TIME2D`` with source and phase;
+        float32 or float64 data, e.g. memory-mapped, used without copying),
+        with optional angle grids.
+    search_grid : tuple
+        ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; km, z
+        depth below sea level). Every grid of a pick must cover it, or the
+        pick is dropped as ``grid_too_small``.
+    weight : array_like of float, optional
+        A priori pick weights (1 if not given).
+    instrument : sequence of str, optional
         Instrument of each pick; a leading ``*`` marks a pick without
         absolute timing.
-    stream
-        int64 random stream of each event (default its position).
-    search
+    stream : array_like of int, optional
+        Random stream of each event (by default its position); see
+        :func:`stream_id`.
+    search : str, default "octree"
         ``"octree"`` or ``"grid"`` (``LOCSEARCH``).
-    octree
+    octree : tuple, default (10, 10, 5, 0.01, 20000, True)
         ``(nx, ny, nz, min_node_size, max_nodes, stop_on_min_node_size)``;
         the last is a bool (the scatter count is ``num_scatter``).
-    num_scatter
-        Number of scatter samples requested (``LOCSEARCH``). As in NLLoc,
-        each oct-tree leaf or grid node gets its expected share rounded at
-        random, so the count varies around it: the oct-tree returns at
-        most ``num_scatter`` (typically a few fewer), the grid search a
-        few more or fewer.
-    method
-        ``EDT``, ``EDT_OT_WT``, ``EDT_OT_WT_ML`` or ``GAU_ANALYTIC``.
-    sigma_time, correlation_length
-        ``LOCGAU``: travel-time error (s) and correlation length (km).
-    gau2
+    num_scatter : int, default 1000
+        Number of scatter samples requested (``LOCSEARCH``; see Notes).
+    method : str, default "EDT_OT_WT"
+        ``"EDT"``, ``"EDT_OT_WT"``, ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``
+        (``LOCMETH``).
+    sigma_time : float, default 0.2
+        Travel-time error (s; ``LOCGAU``).
+    correlation_length : float, default 0.0
+        Correlation length (km) of travel-time errors (``LOCGAU``).
+    gau2 : tuple or bool, default (0.02, 0.05, 2.0)
         ``LOCGAU2`` ``(fraction, min, max)``, or False for none.
-    min_phases, max_phases, min_s_phases
-        ``LOCMETH`` phase counts.
-    max_station_distance, min_station_distance
-        ``LOCMETH`` station distance limits from the search grid centre (km).
-    duplicates
-        Repeated station-phase picks: ``"reject"``, ``"same_time"``
-        (reject when within the mean error in the same minute) or
-        ``"keep"``.
-    use_prior_weights
+    min_phases : int, default 4
+        Fewest phases to locate an event (``LOCMETH``).
+    max_phases : int, default 2000
+        Most phases used (``LOCMETH``).
+    min_s_phases : int, default 0
+        Fewest S phases to locate an event (``LOCMETH``).
+    max_station_distance : float, default 9999.0
+        Ignore stations farther from the search grid centre (km;
+        ``LOCMETH``).
+    min_station_distance : float, default -1.0
+        Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
+        off; ``LOCMETH``).
+    duplicates : str, default "reject"
+        Repeated station-phase picks: ``"reject"``, ``"same_time"`` (reject
+        when within the mean error in the same minute) or ``"keep"``.
+    use_prior_weights : bool, default True
         Use ``weight``.
-    angles
-        Take-off angles from the grids' angle grids.
-    phase_ids
-        ``LOCPHASEID``: list of ``(phase, [codes])``.
-    projection
-        TRANS string or :class:`Projection` from the rectangular frame to
-        latitudes and longitudes, normally that of the grids
-        (``grids[0].projection``). Without one (None or ``"NONE"``) the
-        location is in the rectangular frame only: ``latitude``,
-        ``longitude`` and ``expectation_latlon`` are NaN (NLLoc's
-        ``TRANS NONE`` writes y and x there) and azimuths are clockwise
-        from the y axis.
-    delays
-        ``LOCDELAY``: list of ``(station, phase, delay s)``, subtracted from
-        the pick times.
-    exclude
-        ``LOCEXCLUDE``: list of ``(station prefix, phase or "*")``.
-    seed
+    angles : bool, default True
+        Report take-off angles from the grids' angle grids.
+    phase_ids : sequence of (str, list of str), optional
+        ``LOCPHASEID`` ``(phase, [codes])`` pairs; by default P: ``P p Pn
+        Pg``, S: ``S s Sn Sg``.
+    projection : Projection or str, optional
+        Map projection (or TRANS string) from the rectangular frame to
+        latitudes and longitudes, normally that of the grids; see Notes.
+    delays : sequence of (str, str, float), default ()
+        ``LOCDELAY`` ``(station, phase, delay s)``, subtracted from the pick
+        times.
+    exclude : sequence of (str, str), default ()
+        ``LOCEXCLUDE`` ``(station prefix, phase or "*")`` arrivals to ignore.
+    seed : int, default 0
         Random seed of the scatter samples and the oct-tree statistics
-        computed from them (the stream of each event is ``stream``).
-    keep_scatter
+        computed from them (each event's stream is ``stream``).
+    keep_scatter : bool, default False
         Return the scatter samples.
-    keep_pdf
-        Return the pdf: oct-tree leaf cells, or every grid-search node in
-        C order of the search grid (the likelihood grid).
-    legacy_nonlinloc
+    keep_pdf : bool, default False
+        Return the pdf: oct-tree leaf cells, or every grid-search node in C
+        order of the search grid (see :func:`pdf_grid`).
+    legacy_nonlinloc : bool, default False
         Reproduce the original's defects: minimum-misfit grid-search node,
         station counts and distances, non-orthogonal QuakeML ellipsoid
-        rotation, Vp/Vs estimate, unnormalized oct-tree ``prob_max`` (see
-        the crate's ``PORTING.md``).
+        rotation, Vp/Vs estimate and NLLoc's ``prob_max`` (see the crate's
+        ``PORTING.md``).
 
     Returns
     -------
-    A dict of numpy columns. Per event: ``status`` (:data:`STATUS`),
-    ``reason`` (:data:`REASONS`), ``failure_index`` (offending pick or
-    -1), ``hypocenter`` (n, 3: x, y, z km), ``origin_time``, ``latitude``,
-    ``longitude`` (NaN without ``projection``), ``prob_max`` (the pdf
-    normalized to unit integral, km^-3, at the maximum-likelihood point:
-    the grid search's value there, the oct-tree's largest leaf value; with
-    ``legacy_nonlinloc`` the oct-tree gives NLLoc's unnormalized
-    ``Pmax``), ``misfit``, ``misfit_max``, ``rms``,
-    ``used_phase_count``, ``associated_phase_count``,
-    ``used_station_count``, ``azimuthal_gap``, ``secondary_azimuthal_gap``,
-    ``minimum_distance``/``maximum_distance``/``median_distance`` (km),
-    ``vp_vs``, ``vp_vs_pairs``, ``expectation`` (n, 3), ``expectation_latlon``
-    (n, 2), ``covariance`` (n, 3, 3; km^2), ``ellipsoid`` (n, 9: azimuth,
-    dip, semi-axis of the three axes, shortest first; 68%), ``ellipse``
-    (n, 3: azimuth of the short axis, short and long semi-axes),
-    ``confidence_ellipsoid`` (n, 6: QuakeML semi-major, semi-minor,
-    semi-intermediate (km), plunge, azimuth, rotation (deg)); all ellipse
-    and ellipsoid azimuths are in the rectangular frame (clockwise from
+    dict
+        Numpy columns. Per event: ``status`` (:data:`STATUS`), ``reason``
+        (:data:`REASONS`), ``failure_index`` (offending pick or -1),
+        ``hypocenter`` (n, 3: x, y, z km), ``origin_time``, ``latitude``,
+        ``longitude`` (NaN without ``projection``), ``prob_max`` (see
+        Notes), ``misfit``, ``misfit_max``, ``rms``, ``used_phase_count``,
+        ``associated_phase_count``, ``used_station_count``,
+        ``azimuthal_gap``, ``secondary_azimuthal_gap``,
+        ``minimum_distance``, ``maximum_distance``, ``median_distance``
+        (km), ``vp_vs``, ``vp_vs_pairs``, ``expectation`` (n, 3),
+        ``expectation_latlon`` (n, 2), ``covariance`` (n, 3, 3; km^2),
+        ``ellipsoid`` (n, 9: azimuth, dip, semi-axis of the three axes,
+        shortest first; 68%), ``ellipse`` (n, 3: azimuth of the short axis,
+        short and long semi-axes), ``confidence_ellipsoid`` (n, 6: QuakeML
+        semi-major, semi-minor, semi-intermediate (km), plunge, azimuth,
+        rotation (deg)) and ``search_info``. Per arrival:
+        ``arrival_event``, ``arrival_pick`` (input row),
+        ``arrival_ignored`` (:data:`IGNORE_REASONS`),
+        ``arrival_travel_time``, ``arrival_residual``, ``arrival_weight``,
+        ``arrival_station_xyz``, ``arrival_distance`` (km),
+        ``arrival_azimuth``, ``arrival_ray_azimuth``,
+        ``arrival_takeoff_angle`` (deg from the downward vertical),
+        ``arrival_ray_quality``, ``arrival_travel_time_error`` and
+        ``arrival_delay``. Per dropped pick: ``dropped_event``,
+        ``dropped_pick`` and ``dropped_reason`` (:data:`DROP_REASONS`).
+        Samples: ``scatter_event``, ``scatter`` (k, 3: x, y, z),
+        ``scatter_ln_pdf`` (ln pdf, not normalized: only differences within
+        an event mean something); ``pdf_event`` and ``pdf`` (k, 7: x, y, z,
+        dx, dy, dz, ln pdf normalized to unit integral). Missing values are
+        NaN (events not located, arrivals without travel time or take-off
+        angles, ``vp_vs`` without S-P pairs).
+
+    Notes
+    -----
+    ``num_scatter``: as in NLLoc, each oct-tree leaf or grid node gets its
+    expected share of the samples rounded at random, so the count varies:
+    the oct-tree returns at most ``num_scatter`` (typically a few fewer),
+    the grid search a few more or fewer.
+
+    ``search_grid`` coverage: a 2D grid must reach the search grid's far
+    corners from its station, and its top and bottom.
+
+    ``projection``: without one (None or ``"NONE"``) the location is in the
+    rectangular frame only: ``latitude``, ``longitude`` and
+    ``expectation_latlon`` are NaN (NLLoc's ``TRANS NONE`` writes y and x
+    there) and azimuths are clockwise from the y axis. Ellipse and
+    ellipsoid azimuths are always in the rectangular frame (clockwise from
     its y axis), whereas ``arrival_azimuth`` and ``arrival_ray_azimuth``
-    are geographic;
-    ``search_info`` (text columns are pyarrow string arrays, as in every
-    aseis result: ``pd.array(a, dtype="str")`` gives pandas strings,
-    ``a.to_pylist()`` a list, and ``a[i].as_py()`` one ``str``; a pyarrow
-    scalar never equals a ``str``). Per arrival: ``arrival_event``,
-    ``arrival_pick`` (input row), ``arrival_ignored``
-    (:data:`IGNORE_REASONS`), ``arrival_travel_time``,
-    ``arrival_residual``, ``arrival_weight``, ``arrival_station_xyz``,
-    ``arrival_distance`` (km), ``arrival_azimuth``, ``arrival_ray_azimuth``,
-    ``arrival_takeoff_angle`` (deg from the downward vertical),
-    ``arrival_ray_quality``, ``arrival_travel_time_error``,
-    ``arrival_delay``. Per dropped pick: ``dropped_event``,
-    ``dropped_pick``, ``dropped_reason`` (:data:`DROP_REASONS`). Samples:
-    ``scatter_event``, ``scatter`` (k, 3: x, y, z), ``scatter_ln_pdf``
-    (ln pdf at the samples, not normalized: only differences within an
-    event are meaningful); ``pdf_event``, ``pdf`` (k, 7: x, y, z, dx, dy,
-    dz, ln pdf normalized to unit integral). Missing values are NaN
-    (events not located, arrivals without travel time or take-off angles,
-    ``vp_vs`` without S-P pairs).
+    are geographic.
+
+    ``prob_max`` is the maximum of the pdf normalized to unit integral
+    (km^-3), that of ``keep_pdf``; with ``legacy_nonlinloc`` it is NLLoc's
+    ``Pmax``, the pdf re-evaluated at the hypocenter, unnormalized by the
+    oct-tree.
+
+    Text columns are pyarrow string arrays, as in every aseis result:
+    ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a
+    list and ``a[i].as_py()`` one ``str``; a pyarrow scalar never equals a
+    ``str``.
     """
     shape, origin, spacing = search_grid
     projection = as_projection(projection)
@@ -671,9 +736,27 @@ def locate_arrays(
 
 def pdf_grid(result: dict, event: int, search_grid) -> Grid:
     """
-    The grid-search likelihood of ``event`` as a ``PROB_DENSITY`` grid
-    (ln pdf; NaN where a pick has no travel time), from the result of a
-    grid search with ``keep_pdf=True``.
+    Return the grid-search pdf of one event as a ``PROB_DENSITY`` grid.
+
+    Parameters
+    ----------
+    result : dict
+        Result of :func:`locate_arrays` with ``search="grid"`` and
+        ``keep_pdf=True``.
+    event : int
+        Event index in ``result``.
+    search_grid : tuple
+        The ``(shape, origin, spacing)`` search grid of that call.
+
+    Returns
+    -------
+    Grid
+        ln pdf at each search node (NaN where a pick has no travel time).
+
+    Raises
+    ------
+    ValueError
+        If ``result`` has no grid-search pdf for ``event``.
     """
     shape, origin, spacing = search_grid
     rows = result["pdf"][result["pdf_event"] == event]

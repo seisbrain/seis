@@ -1,0 +1,108 @@
+---
+title: "Workflow"
+---
+
+Picks → associate → locate → relocate → focal mechanisms, all in pandas tables:
+
+| Step | Program | Call |
+|---|---|---|
+| 1. Associate | PyOcto (coming) | |
+| 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model)` |
+| 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
+| 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
+
+## Your picks
+
+| Column | Meaning |
+|---|---|
+| `event_id` | Any text that groups the picks of one event. |
+| `network`, `station` | Station codes, matching the station table. |
+| `phase_hint` | `P`, `S` or another first arrival (`Pg`, `Sn`, ...). |
+| `time` | Pick time (UTC), as `datetime64`. |
+| `uncertainty` | Optional: pick error (s), which sets the weights. |
+| `location`, `channel` | Optional: SEED codes. |
+| `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
+
+- Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m).
+- Events: only an `event_id`; Hypoinverse starts below the station with the earliest P.
+- Model: an `aseis.VelocityModel` ([Velocity models](basics.qmd#velocity-models)).
+
+```{python}
+#| echo: false
+# Plain DataFrames made from the example dataset stand in for your own.
+import warnings
+
+from aseis import examples
+from aseis.core import station_table, to_tables
+
+ex = examples.load()
+picks = to_tables(ex.catalog).picks[
+    ["event_id", "network", "station", "phase_hint", "time", "polarity", "onset"]
+].copy()
+picks["event_id"] = picks["event_id"].str.replace("smi:local/synthetic/event/", "ev")
+stations = station_table(ex.inventory)
+```
+
+```{python}
+import pandas as pd
+from aseis import VelocityModel
+
+events = pd.DataFrame({"event_id": picks["event_id"].unique()})
+tables = {"events": events, "picks": picks}
+model = VelocityModel.from_vp_vs_ratio(
+    depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
+)
+picks.head(3)
+```
+
+## 1. Associate
+
+Coming: `aseis.pyocto` will group picks without events into events. Until then, picks need an `event_id`.
+
+## 2. Locate
+
+```{python}
+import aseis.hypoinverse
+
+located = aseis.hypoinverse.locate(
+    tables, stations, model, use_catalog_trial=False, output="tables"
+)
+```
+
+`output="tables"` returns `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
+
+## 3. Relocate
+
+GrowClust needs differential times: make them from the picks, or add your own cross-correlation times ([columns](growclust.qmd#example)).
+
+```{python}
+import aseis.growclust
+
+dt = aseis.growclust.catalog_differential_times(located)
+relocated = aseis.growclust.relocate(located, stations, dt, model)
+```
+
+HypoDD instead: `aseis.hypodd.relocate(located, stations, model)`.
+
+## 4. Focal mechanisms
+
+```{python}
+import aseis.hash
+
+result = aseis.hash.focal_mechanisms(relocated, stations, model)
+```
+
+## Results
+
+```{python}
+origins = result.origins.query("preferred").sort_values("time")
+origins[["event_id", "latitude", "longitude", "depth"]].head(3)
+```
+
+```{python}
+result.focal_mechanisms[
+    ["event_id", "strike_1", "dip_1", "rake_1"]
+].round().head(3)
+```
+
+`from_tables(result, "obspy")` gives an ObsPy catalog, for example to write QuakeML.

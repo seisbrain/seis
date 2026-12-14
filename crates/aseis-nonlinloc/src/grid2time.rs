@@ -75,10 +75,10 @@ pub enum TimeGridMode {
 pub enum Solver {
     /// Podvin & Lecomte's finite differences ([`crate::plfd`]), the
     /// method of NonLinLoc's Grid2Time (`GT_PLFD`, with `hs_eps_init`
-    /// [`crate::plfd::HOMOGENEITY`]).
+    /// [`crate::plfd::HOMOGENEITY`]); the default.
+    #[default]
     PodvinLecomte,
     /// Factored second-order fast marching ([`crate::fmm`]).
-    #[default]
     FastMarching,
 }
 
@@ -561,7 +561,7 @@ mod tests {
         for s in [Solver::PodvinLecomte, Solver::FastMarching] {
             assert_eq!(Solver::parse(s.name()).unwrap(), s);
         }
-        assert_eq!(Solver::default(), Solver::FastMarching);
+        assert_eq!(Solver::default(), Solver::PodvinLecomte);
         for bad in ["", "PLFD", "podvin", "fmm "] {
             assert!(matches!(
                 Solver::parse(bad),

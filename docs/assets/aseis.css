@@ -1,0 +1,99 @@
+/* aseis visual identity: ink + terracotta, beachball mark */
+:root {
+  --aseis-ink: #1d2b36;
+  --aseis-accent: #b4441f;
+  --gd-active-link: var(--aseis-accent);
+  --gd-citation-color: var(--aseis-accent);
+  --gd-link-color: var(--aseis-ink);
+  --gd-accent-blue: var(--aseis-accent);
+}
+html.quarto-dark,
+body.quarto-dark {
+  --aseis-ink: #e6e9ec;
+  --aseis-accent: #ef9474;
+  --gd-active-link: var(--aseis-accent);
+  --gd-citation-color: var(--aseis-accent);
+  --gd-link-color: var(--aseis-ink);
+  --gd-accent-blue: var(--aseis-accent);
+}
+
+/* Navbar: wordmark instead of the boxed title, hairline instead of grey slab */
+.navbar-title { border: none; padding: 0; font-size: 1.4rem; font-weight: 650; letter-spacing: -0.02em; }
+.navbar-brand { display: flex; align-items: center; gap: .45rem; }
+#quarto-header .navbar { border-bottom: 1px solid var(--gd-border-color); }
+
+/* One link style: ink text, accent underline */
+#quarto-document-content :is(p, li, td) a:not([role="doc-biblioref"], .gd-meta-sidebar a),
+a.gdls-link {
+  color: var(--aseis-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--aseis-accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: .22em;
+}
+#quarto-document-content :is(p, li, td) a:not(.gd-meta-sidebar a):hover { color: var(--aseis-accent); }
+
+/* Active page in the sidebars */
+#quarto-sidebar a.sidebar-item-text.sidebar-link.active {
+  color: var(--aseis-accent);
+  text-decoration-color: var(--aseis-accent);
+  text-decoration-thickness: 2px;
+}
+
+/* Dark mode: neutral inline code instead of salmon */
+body.quarto-dark :not(pre) > code { color: #d7dde3; }
+
+/* Configuration tables (the only tables under "## Configuration") */
+#configuration table { font-size: .875rem; }
+#configuration table :is(th, td) { padding: .4rem .6rem; }
+#configuration table thead th { background: var(--gd-bg-secondary); }
+#configuration table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--aseis-ink) 3%, transparent); }
+#configuration table td:first-child code { white-space: nowrap; background: none; padding: 0; font-weight: 600; color: var(--aseis-ink); }
+#configuration table td:nth-child(3) code { background: none; padding: 0; color: var(--gd-text-muted); }
+
+/* Phones: each option becomes a small card instead of a 4-column scroller */
+@media (max-width: 576px) {
+  #configuration .gd-table-scroll { overflow: visible; }
+  #configuration .gd-table-scroll-indicator { display: none; }
+  #configuration table:has(th:nth-child(4)), #configuration table:has(th:nth-child(4)) tbody, #configuration table:has(th:nth-child(4)) tr, #configuration table:has(th:nth-child(4)) td {
+    display: block; width: auto !important; min-width: 0 !important;
+  }
+  #configuration table:has(th:nth-child(4)) colgroup, #configuration table:has(th:nth-child(4)) thead { display: none; }
+  #configuration table:has(th:nth-child(4)) tr { padding: .55rem 0; border-bottom: 1px solid var(--gd-border-color); background: none !important; }
+  #configuration table:has(th:nth-child(4)) td { border: 0; padding: .05rem 0; }
+  #configuration table:has(th:nth-child(4)) td:nth-child(2),
+  #configuration table:has(th:nth-child(4)) td:nth-child(3) { display: inline; font-size: .8rem; color: var(--gd-text-muted); }
+  #configuration table:has(th:nth-child(4)) td:nth-child(2)::before { content: "default "; }
+  #configuration table:has(th:nth-child(4)) td:nth-child(3)::before { content: " · original "; }
+  #configuration table:has(th:nth-child(4)) td:nth-child(4) { margin-top: .15rem; }
+}
+
+/* Landing-page program cards (reuse great-docs' .gd-cta-* styles) */
+.aseis-programs > p { display: contents; }  /* Markdown wraps each card link in a <p> */
+.aseis-programs { grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+.aseis-programs .gd-cta-card { padding: 1rem 1.1rem; border-radius: 10px; }
+.aseis-programs .gd-cta-card:hover { border-color: var(--aseis-accent); }
+.aseis-programs .gd-cta-title { font-size: 1.05rem; }
+.aseis-programs .gd-cta-desc { font-size: .85rem; }
+.aseis-programs .gd-cta-arrow { color: var(--aseis-accent); }
+@media (max-width: 576px) {
+  .aseis-programs { grid-template-columns: 1fr 1fr; }
+  .aseis-programs .gd-cta-arrow { display: none; }
+}
+
+/* Prose links in content tables keep the body font (great-docs styles every
+   table link as a monospace API name) */
+#quarto-document-content table:not(.gd-summary-table) a:not(:has(code)) {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+/* Wrap long printed lines in cell outputs instead of scrolling sideways */
+.cell-output pre code { white-space: pre-wrap; }
+
+/* Figures from executed cells shrink to the column on phones */
+.cell-output-display img { max-width: 100%; height: auto; }
+
+/* A program card for a step that is not available yet: no link, no hover */
+.aseis-programs .aseis-coming { border-style: dashed; opacity: .65; box-shadow: none; transform: none; cursor: default; }

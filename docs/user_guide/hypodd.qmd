@@ -1,101 +1,249 @@
 ---
 title: "HypoDD"
+tbl-colwidths: [30, 14, 16, 40]
 ---
 
-HypoDD relocates earthquakes relative to each other with the double-difference method [@waldhauser2000]: for pairs of nearby events recorded at common stations, it fits the differences of their travel times, which cancels most of the velocity model's error. Its ph2dt step selects the event pairs and catalog differential times from the picks; waveform cross-correlation times can be added. `aseis.hypodd` follows the method and the control parameters of the HypoDD user guide [@waldhauser2001], and solves by SVD or by damped LSQR [@paige1982]. HypoDD carries no license and its author asks that modified code not be redistributed, so this is a clean-room rewrite, tested against the compiled original as a black box and released under GPL-3.0.
+`aseis.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. It runs ph2dt (pair selection), then hypoDD (SVD or damped LSQR [@paige1982]).
+
+**Original:** HypoDD and ph2dt, Felix Waldhauser [@waldhauser2001]; no licence and its author asks that modified code not be redistributed, so aseis has a clean-room GPL-3 implementation tested against it as a black box · **Not included:** 3D velocity models, station corrections · [Differences](#differences-from-the-original)
 
 ## Example
 
-```python
-from aseis import examples
+```{python}
 import aseis.hypodd
+from aseis import examples
 
 ex = examples.load()
 relocated = aseis.hypodd.relocate(ex.catalog, ex.inventory, ex.model)
-origin = relocated[0].preferred_origin()
-origin.depth, origin.depth_errors.uncertainty  # (8707.8, 6.6) m
-origin.comments[0].text
-# 'HypoDD cluster 1; 0 P and 0 S cross-correlation, 125 P and 109 S
-#  catalog differential times; rms ct 0.0051 s'
+o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
+print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(o.comments[0].text)
 ```
 
-`relocate` runs ph2dt on the catalog's P and S picks, then hypoDD. To choose the pairs yourself, or to reuse them across runs, make the catalog differential times first and pass them as `catalog_dt`:
+The cluster stays where the input put it, so this depth keeps the input's offset while relative positions are recovered. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)).
 
-```python
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Map and east-depth section of the 12 example events: the scattered input locations, the HypoDD relocations and the true locations."
+import matplotlib.pyplot as plt
+import numpy as np
+
+
+def km(latitude, longitude):
+    """East and north (km) from 40°N 120°W."""
+    return (longitude + 120) * 111.19 * np.cos(np.radians(40)), (
+        latitude - 40
+    ) * 111.19
+
+
+def xyz(catalog):
+    o = [e.preferred_origin() for e in catalog]
+    east, north = km(
+        np.array([p.latitude for p in o]),
+        np.array([p.longitude for p in o]),
+    )
+    return east, north, np.array([p.depth / 1000 for p in o])
+
+
+fig, (top, side) = plt.subplots(
+    1, 2, figsize=(8, 3.6), layout="constrained"
+)
+t = ex.truth
+te, tn = km(t.latitude, t.longitude)
+for (e, n, z), style in [
+    (xyz(ex.catalog), dict(c="0.65", label="input")),
+    (xyz(relocated), dict(c="#b4441f", label="HypoDD")),
+]:
+    top.scatter(e, n, s=24, **style)
+    side.scatter(e, z, s=24, **style)
+top.scatter(te, tn, marker="+", c="k", s=70, label="true")
+side.scatter(te, t.depth_km, marker="+", c="k", s=70)
+top.set(
+    xlabel="East (km)", ylabel="North (km)", aspect="equal", title="Map"
+)
+side.set(
+    xlabel="East (km)",
+    ylabel="Depth (km)",
+    aspect="equal",
+    title="Cross-section",
+)
+side.invert_yaxis()
+top.legend(fontsize=8, frameon=False)
+plt.show()
+```
+
+To choose or reuse the pairs, pass your own `catalog_dt`:
+
+```{python}
 dt = aseis.hypodd.catalog_differential_times(
     ex.catalog, ex.inventory, max_separation=8.0, max_observations=30
 )
-len(dt)  # 1049
 relocated = aseis.hypodd.relocate(
     ex.catalog, ex.inventory, ex.model, catalog_dt=dt
 )
+len(dt)
 ```
 
-Only first-arrival picks count as P or S (P, Pg, Pn, Pb, P* and the same for S); each pick weighs the `time_weight` of its arrival at the reference origin, else 1, and a negative weight flags a pick that ph2dt always keeps. Depths are measured from the top of the velocity model, and stations below it are moved onto it. See the [API reference](../reference/index.qmd) for `relocate_df` (one table of results), the array functions and the `aseis.hypodd.io` readers and writers of the HypoDD files.
+- Picks: first-arrival P and S ([which phases](basics.qmd#catalogs-in-catalogs-out)), weighted by their arrival's `time_weight` (else 1); a negative weight is a pick ph2dt always keeps.
+- Depths are from the model top; stations below it are moved onto it.
+- Full signature: [`aseis.hypodd.relocate`](../reference/hypodd.relocate.qmd); `relocate_df` returns one table.
+
+## From HypoDD files
+
+`aseis.hypodd.io` reads and writes `hypoDD.inp`, `station.dat`, `event.dat`, `phase.dat`, `dt.ct` and `dt.cc`, with HypoDD's column names; `io.read_inputs` turns a `hypoDD.inp` and its files into the keywords of `relocate_df`. These files hold the example data:
+
+```{python}
+#| echo: false
+#| output: false
+# Write HypoDD input files from the example data, in a scratch directory.
+import os
+import tempfile
+
+import pandas as pd
+from aseis.hypodd import io
+
+home = os.getcwd()
+os.chdir(tempfile.mkdtemp())
+stations = pd.DataFrame(
+    [(s.code, s.latitude, s.longitude, s.elevation) for net in ex.inventory for s in net],
+    columns=["code", "latitude", "longitude", "elevation"],
+)
+events, picks = [], []
+for i, event in enumerate(ex.catalog, start=1):
+    o = event.origins[0]
+    events.append((i, o.time.timestamp, o.latitude, o.longitude, o.depth / 1000, 1.0))
+    picks += [(i, p.waveform_id.station_code, p.time - o.time, 1.0, p.phase_hint) for p in event.picks]
+events = pd.DataFrame(events, columns=["id", "time", "latitude", "longitude", "depth", "magnitude"])
+picks = pd.DataFrame(picks, columns=["event_id", "station", "time", "weight", "phase"])
+io.write_stations("station.dat", stations)
+io.write_phase("phase.dat", events, picks)
+# ph2dt: event.dat and dt.ct from phase.dat
+st = io.read_stations("station.dat")
+ev, pk = io.read_phase("phase.dat", st)
+row, srow = pd.Series(range(len(ev)), index=ev["id"]), pd.Series(range(len(st)), index=st["code"])
+dt = aseis.hypodd.ph2dt(
+    {k: ev[k].to_numpy() for k in ("id", "time", "latitude", "longitude", "depth")},
+    {k: st[k].to_numpy() for k in ("latitude", "longitude", "elevation")},
+    {"event": row[pk["event_id"]].to_numpy(), "station": srow[pk["station"]].to_numpy(),
+     "time": pk["time"].to_numpy(), "weight": pk["weight"].to_numpy(), "phase": (pk["phase"] == "S").to_numpy(int)},
+)["dt"]
+io.write_events("event.dat", ev)
+io.write_dt_ct("dt.ct", pd.DataFrame({
+    "id_1": ev["id"].to_numpy()[dt["event_1"]], "id_2": ev["id"].to_numpy()[dt["event_2"]],
+    "station": st["code"].to_numpy()[dt["station"]], "travel_time_1": dt["travel_time_1"],
+    "travel_time_2": dt["travel_time_2"], "weight": dt["weight"],
+    "phase": pd.Series(dt["phase"]).map({0: "P", 1: "S"}),
+}))
+io.write_hypodd_inp(
+    "hypoDD.inp",
+    {"dt_ct": "dt.ct", "events": "event.dat", "stations": "station.dat", "loc": "hypoDD.loc", "reloc": "hypoDD.reloc"},
+    ex.model.depth, ex.model.vp, ex.model.vs, data="ct", solver="svd",
+)
+```
+
+```{python}
+from aseis.hypodd import io
+
+out = aseis.hypodd.relocate_df(**io.read_inputs("hypoDD.inp"))
+print(
+    f"{out['latitude'][0]:.4f} {out['longitude'][0]:.4f}",
+    f"{out['depth'][0] / 1000:.2f} km"
+)
+```
+
+```{python}
+#| echo: false
+os.chdir(home)
+```
+
+- The compiled hypoDD gives 40.0041 -120.0019, 8.705 km on the same files.
+- Unknown origin-time corrections (OTC -999) in `dt.cc` are dropped, as hypoDD does; a CID or ID selection in `hypoDD.inp` raises `ValueError` (use `relocate_arrays`).
+- All readers and writers: [reference](../reference/index.qmd#hypodd-files).
 
 ## Configuration
 
-Every option defaults to `None`, which takes the value in `aseis.hypodd.DEFAULTS` (ph2dt's under `DEFAULTS["ph2dt"]`). For `output` and `inplace` see [Output and inplace](intro.qmd#output-and-inplace).
-
-**ph2dt** options, used when the catalog differential times are made from the picks (by `catalog_differential_times`, or by `relocate` without `catalog_dt`; otherwise they are ignored with a warning, except `max_distance`, which also sets DIST):
+`None` takes the value in `aseis.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`); `output` and `inplace` are in [Inputs and outputs](basics.qmd#output-and-inplace).
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `min_weight` | 0 | MINWGHT | Picks with a smaller (non-negative) weight are not used. |
-| `max_distance` | 500 km | MAXDIST | Largest station distance (km) from an event pair; must not be negative. |
-| `max_separation` | 10 km | MAXSEP | Largest hypocentral separation (km) of a pair. |
-| `max_neighbors` | 10 | MAXNGH | Strong neighbors linked to each event, nearest first. |
-| `min_links` | 8 | MINLNK | A neighbor is strong with at least `max(min_links, min_observations)` observations. |
-| `min_observations` | 8 | MINOBS | Pairs with fewer observations are dropped. |
-| `max_observations` | 50 | MAXOBS | Observations kept per pair, nearest stations first (flagged picks in addition). |
+| `catalog_dt` | made by ph2dt | dt.ct | Catalog differential times (`aseis.core.relative` table, dt in s). |
+| `cross_dt` | none | dt.cc | Cross-correlation differential times, same format. |
+| `max_separation` | 10 km | MAXSEP | Largest pair separation (km). |
+| `solver` | SVD up to 50 events, else LSQR | ISOLV | `"svd"` (errors; ≤ 200 events) or `"lsqr"`. |
+| `iterations` | for the data given | NSET, iteration lines | (n, 10) array ([below](#iteration-sets)). |
 
-**hypoDD** options:
+### ph2dt options
 
+Used only when differential times come from picks (no `catalog_dt`); otherwise ignored with a warning. `max_distance` also sets DIST.
+
+::: {.callout-note collapse="true" title="All 7 ph2dt options"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `catalog_dt` | made by ph2dt | dt.ct | Catalog differential times, an `aseis.core.relative` table (dt in s). |
-| `cross_dt` | none | dt.cc | Cross-correlation differential times, same table format. |
-| `use_catalog` | `True` | IDAT | Use catalog times; `False` relocates with `cross_dt` alone. |
-| `phases` | `"PS"` | IPHA | Phases used: `"P"`, `"S"` or `"PS"`. |
-| `max_distance` | 150 km | DIST | Largest station distance (km) from the events' centroid; negative is no limit. When ph2dt runs, a value given also sets MAXDIST. |
-| `min_obs_cc` | 0 | OBSCC | Cross-correlation observations that link a pair into a cluster. |
-| `min_obs_ct` | 8 | OBSCT | Catalog observations that link a pair into a cluster (with both kinds, their sum is used; 0 turns clustering off). |
-| `min_pair_station_distance` | off (-9) | MINDS | Drop observations at stations nearer (km) to the pair; not positive is off. |
-| `max_pair_station_distance` | off (-9) | MAXDS | Drop observations at stations farther (km) from the pair; not positive is off. |
-| `max_gap` | off (-9) | MAXGAP | Drop pairs whose stations leave a larger azimuthal gap (degrees). |
-| `start` | `"catalog"` | ISTART | Start from the catalog locations or the cluster `"centroid"`. |
-| `solver` | SVD up to 50 events, else LSQR | ISOLV | `"svd"` (location errors; at most 200 events) or `"lsqr"`. |
-| `remove_airquakes` | `True` | IAQ | Remove events relocated above the model top; `False` resets their depth. |
-| `iterations` | for the data given | NSET and the iteration lines | Iteration sets, an (n, 10) array (below). |
-| `lsqr_errors` | `False` | none | Report LSQR location errors (NaN otherwise). |
+| `min_weight` | 0 | MINWGHT | Drop picks with a smaller (non-negative) weight. |
+| `max_distance` | 500 km | MAXDIST | Largest station distance (km) from a pair; not negative. |
+| `max_separation` | 10 km | MAXSEP | Largest pair separation (km). |
+| `max_neighbors` | 10 | MAXNGH | Strong neighbors per event, nearest first. |
+| `min_links` | 8 | MINLNK | Strong: at least `max(min_links, min_observations)` observations. |
+| `min_observations` | 8 | MINOBS | Drop pairs with fewer observations. |
+| `max_observations` | 50 | MAXOBS | Kept per pair, nearest stations first, plus flagged picks. |
+:::
 
-Each row of `iterations` is one set, in hypoDD.inp order: NITER (iterations), WTCCP, WTCCS (cross-correlation P and S weights), WRCC (residual cutoff: below 1 in s, else a multiple of the residuals' spread), WDCC (largest pair separation, km), the same four for catalog data (WTCTP, WTCTS, WRCT, WDCT) and DAMP (LSQR damping). A cutoff of -9 is off. A weight of 0 leaves that data out of the set; -9 does not (the original weighs such data 999, and `relocate` warns), so use 0. Warnings and errors number the sets from 1, in row order. The default for catalog data only:
+### hypoDD options
 
-```python
-aseis.hypodd.DEFAULTS["iterations_ct"]
-# NITER WTCCP WTCCS WRCC WDCC WTCTP WTCTS WRCT WDCT DAMP
-# [[4,  -9,   -9,   -9,  -9,  1,    0.5,  -9,  -9,  70],
-#  [4,  -9,   -9,   -9,  -9,  1,    0.5,   6,  -9,  70],
-#  [4,  -9,   -9,   -9,  -9,  1,    0.5,   4,  -9,  70]]
-```
+::: {.callout-note collapse="true" title="All 15 hypoDD options"}
+| Option | Default | Original | Meaning |
+|---|---|---|---|
+| `catalog_dt` | made by ph2dt | dt.ct | Catalog differential times (`aseis.core.relative` table, dt in s). |
+| `cross_dt` | none | dt.cc | Cross-correlation differential times, same format. |
+| `use_catalog` | `True` | IDAT | `False` uses `cross_dt` alone. |
+| `phases` | `"PS"` | IPHA | `"P"`, `"S"` or `"PS"`. |
+| `max_distance` | 150 km | DIST | Largest station distance (km) from the centroid; negative is none. Also sets MAXDIST when ph2dt runs. |
+| `min_obs_cc` | 0 | OBSCC | Cross-correlation observations linking a pair into a cluster. |
+| `min_obs_ct` | 8 | OBSCT | Catalog observations linking a pair (with both kinds, the sum; 0 is no clustering). |
+| `min_pair_station_distance` | off (-9) | MINDS | Drop stations nearer (km) to the pair; ≤ 0 is off. |
+| `max_pair_station_distance` | off (-9) | MAXDS | Drop stations farther (km) from the pair; ≤ 0 is off. |
+| `max_gap` | off (-9) | MAXGAP | Drop pairs with a larger azimuthal gap (degrees); not positive is off. |
+| `start` | `"catalog"` | ISTART | Or the cluster `"centroid"`. |
+| `solver` | SVD up to 50 events, else LSQR | ISOLV | `"svd"` (errors; ≤ 200 events) or `"lsqr"`. |
+| `remove_airquakes` | `True` | IAQ | Remove events above the model top; `False` resets their depth. |
+| `iterations` | for the data given | NSET, iteration lines | (n, 10) array ([below](#iteration-sets)). |
+| `lsqr_errors` | `False` | none | LSQR location errors (else NaN); not comparable with hypoDD's. |
+:::
 
-`DEFAULTS["iterations_cc"]` and `DEFAULTS["iterations_both"]` are the defaults when cross-correlation data are given.
+### Iteration sets
+
+One row per set, as hypoDD.inp's iteration lines; warnings and errors number sets from 1. A cutoff of -9 is off. A weight of 0 drops that data; -9 does not (the original weighs it 999, and `relocate` warns).
+
+| Column | Meaning | Default, catalog data only |
+|---|---|---|
+| NITER | Iterations. | 4, 4, 4 |
+| WTCCP, WTCCS | Cross-correlation P, S weights. | -9 |
+| WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | -9 |
+| WDCC | Cross-correlation pair separation limit (km). | -9 |
+| WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 |
+| WRCT | Catalog residual cutoff. | -9, 6, 4 |
+| WDCT | Catalog pair separation limit (km). | -9 |
+| DAMP | LSQR damping. | 70 |
+
+: The columns of an iteration set {tbl-colwidths="[22,53,25]"}
+
+Defaults: `DEFAULTS["iterations_ct"]`, or `"iterations_cc"` / `"iterations_both"` with cross-correlation data.
 
 ## Results
 
-- Each relocated event gets a new preferred origin (method `smi:local/aseis/method/hypodd`) with a comment naming its cluster and the numbers of differential times used. Events that HypoDD did not relocate keep their origins and get a comment with the reason; events without a complete origin are returned unchanged.
-- With SVD (or `lsqr_errors=True`) the origin has horizontal, depth and time errors at 95% confidence (1.96 standard deviations). They are relative to the other events of the cluster, not absolute.
-- `relocate_df` returns the same results as one table, with the cluster, the status code (`aseis.hypodd.EVENT_STATUS`), the counts of P and S differential times used and their RMS residuals.
-- Warnings: `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning` and `HypoddWarning` (the base class, also used for -9 weights and ignored ph2dt options).
+- Relocated: a new preferred origin (method `smi:local/aseis/method/hypodd`), commented with its cluster and data counts.
+- Not relocated: origins kept, with a comment giving the reason; events without a complete origin are unchanged.
+- Errors: SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
+- `relocate_df` adds cluster, status (`aseis.hypodd.EVENT_STATUS`), P and S counts and RMS residuals.
+- Warnings: `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning`; base `HypoddWarning` (also -9 weights, ignored ph2dt options).
 
 ## Differences from the original
 
-- Double precision throughout, where the original uses single precision: on the user guide's first example the SVD locations agree to a few meters (RMS), and large LSQR runs can drift further apart over many iterations.
-- No compiled array limits. Tables are limited to `MAX_EVENTS`, `MAX_STATIONS`, `MAX_PICKS` and `MAX_DIFF_TIMES` (10 million events, 1 million stations, 100 million picks, 50 million differential times), and SVD to 200 events per cluster.
-- ph2dt uses only the first of repeated picks of a phase at a station.
-- LSQR errors are NaN unless `lsqr_errors=True`, and do not reproduce the original's.
-- Numerical failures fail only their cluster, with a message. 3D velocity models and station corrections are not implemented. There is no `legacy_*` switch.
-
-The full list is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-hypodd/PORTING.md).
+- Double precision: SVD locations match to meters on the user guide's first example; long LSQR runs drift more.
+- No compiled limits; table caps `MAX_EVENTS`, `MAX_STATIONS`, `MAX_PICKS`, `MAX_DIFF_TIMES` (10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events per cluster.
+- ph2dt keeps the first of repeated picks of a phase at a station.
+- LSQR errors are NaN unless `lsqr_errors=True`, and differ from the original's.
+- A numerical failure fails only its cluster. No `legacy_*` switch. More in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-hypodd/PORTING.md).
 
 ## References

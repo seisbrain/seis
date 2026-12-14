@@ -723,6 +723,26 @@ def test_defaults_come_from_rust():
     assert {"max_mechanisms", "max_distance"} <= catalog_names & array_names
 
 
+@pytest.mark.parametrize(
+    ("func", "prefix"),
+    [
+        (focal_mechanisms, ""),
+        (focal_mechanisms_from_arrays, ""),
+        (takeoff_table, "table_"),
+    ],
+)
+def test_docstring_parameters_match_signature(func, prefix):
+    """Each parameter has one numpydoc entry, whose default is DEFAULTS'."""
+    section = inspect.getdoc(func).split("Parameters\n----------\n")[1]
+    section = section.split("\n\n")[0]
+    entries = re.findall(r"^(\w+) : .*?(?:, default (\S+))?$", section, re.M)
+    public = [n for n in inspect.signature(func).parameters if not n.startswith("_")]
+    assert [name for name, _ in entries] == public
+    for name, default in entries:
+        if prefix + name in DEFAULTS:
+            assert default == str(DEFAULTS[prefix + name]).removesuffix(".0"), name
+
+
 def test_invalid_arguments(dataset):
     with pytest.raises(ValueError, match="stations are needed"):
         focal_mechanisms(dataset.catalog, velocity_models=dataset.model)

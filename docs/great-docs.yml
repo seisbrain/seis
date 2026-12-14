@@ -19,97 +19,162 @@ bibliography:
   - bib/growclust.bib
   - bib/hypodd.bib
 
-homepage: user_guide
+# Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
+logo:
+  light: assets/logo-light.svg
+  dark: assets/logo-dark.svg
+  show_title: true
+accent_color:
+  light: "#b4441f"
+  dark: "#ef9474"
+navbar_color:
+  light: "#ffffff"
+  dark: "#15191e"
+
+homepage: index
+show_homepage_metadata: false
+hero:
+  logo:
+    light: assets/logo-hero-light.svg
+    dark: assets/logo-hero-dark.svg
+  logo_height: 96px
+  tagline: "A complete earthquake seismology environment in Python. Catalog in, catalog out."
+  badges: false
+
+announcement:
+  content: "**Experimental:** aseis is an experiment in agentic engineering. It is tested against the original programs; check results before relying on them."
+  type: warning
+  dismissable: true
+
+quarto:
+  format:
+    html:
+      css: [assets/aseis.css]
+      toc-depth: 3
 
 user_guide:
-  - section: Introduction
+  - section: Get started
     contents:
-      - text: Using aseis
-        href: intro.qmd
+      - workflow.qmd
+      - basics.qmd
+      - installation.qmd
   - section: Programs
     contents:
-      - hash.qmd
       - hypoinverse.qmd
       - nonlinloc.qmd
       - growclust.qmd
       - hypodd.qmd
+      - hash.qmd
+
+# Sphinx roles in docstrings (:func:`x`) become code spans that link.
+api_reference_extension: gd_extension.py
+members_on_same_page: true
 
 reference:
   title: API Reference
   desc: The public functions and classes of each program, and the shared helpers they use.
+  package: aseis
   sections:
-    - title: HASH
-      desc: First-motion and S/P amplitude ratio focal mechanisms.
-      contents:
-        - aseis.hash.focal_mechanisms
-        - aseis.hash.focal_mechanisms_from_arrays
-        - aseis.hash.takeoff_table
-        - aseis.hash.TakeoffTable
     - title: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:
-        - aseis.hypoinverse.locate
-        - aseis.hypoinverse.locate_arrays
-        - aseis.hypoinverse.CrustModel
-        - aseis.hypoinverse.layered_model
-        - aseis.hypoinverse.read_dataset
-        - aseis.hypoinverse.read_stations
-        - aseis.hypoinverse.read_crh
-        - aseis.hypoinverse.read_crt
-        - aseis.hypoinverse.read_delays
-        - aseis.hypoinverse.read_archive
-        - aseis.hypoinverse.write_stations
-        - aseis.hypoinverse.write_crh
-        - aseis.hypoinverse.write_crt
-        - aseis.hypoinverse.write_delays
-        - aseis.hypoinverse.write_archive
+        - hypoinverse.locate
+        - hypoinverse.locate_arrays
+        - hypoinverse.CrustModel
+        - hypoinverse.layered_model
+    - subtitle: Hypoinverse files
+      contents:
+        - hypoinverse.read_dataset
+        - hypoinverse.read_stations
+        - hypoinverse.read_crh
+        - hypoinverse.read_crt
+        - hypoinverse.read_delays
+        - hypoinverse.read_archive
+        - hypoinverse.write_stations
+        - hypoinverse.write_crh
+        - hypoinverse.write_crt
+        - hypoinverse.write_delays
+        - hypoinverse.write_archive
     - title: NonLinLoc
       desc: Probabilistic, non-linear location on travel-time grids.
       contents:
-        - aseis.nonlinloc.locate
-        - aseis.nonlinloc.locate_arrays
-        - aseis.nonlinloc.travel_time_grids
-        - aseis.nonlinloc.Grid
-        - aseis.nonlinloc.Projection
-        - aseis.nonlinloc.read_grid
-        - aseis.nonlinloc.write_grid
-        - aseis.nonlinloc.read_scatter
-        - aseis.nonlinloc.write_scatter
-        - aseis.nonlinloc.parse_control
-        - aseis.nonlinloc.format_control
+        - nonlinloc.locate
+        - nonlinloc.locate_arrays
+        - nonlinloc.travel_time_grids
+        - nonlinloc.Grid
+        - nonlinloc.Projection
+    - subtitle: NonLinLoc files
+      contents:
+        - nonlinloc.read_grid
+        - nonlinloc.write_grid
+        - nonlinloc.control_inputs
+        - nonlinloc.parse_obs
+        - nonlinloc.obs_inputs
+        - nonlinloc.write_obs
+        - nonlinloc.read_scatter
+        - nonlinloc.write_scatter
+        - nonlinloc.parse_control
+        - nonlinloc.format_control
     - title: GrowClust
       desc: Relative relocation by hierarchical clustering of differential times.
       contents:
-        - aseis.growclust.relocate
-        - aseis.growclust.relocate_tables
-        - aseis.growclust.relocate_arrays
-        - aseis.growclust.catalog_differential_times
-        - aseis.growclust.travel_time_tables
-        - aseis.growclust.TravelTimeTables
-        - aseis.growclust.TravelTimeGrid
-        - aseis.growclust.read_nll_grid
+        - growclust.relocate
+        - growclust.relocate_tables
+        - growclust.relocate_arrays
+        - growclust.catalog_differential_times
+        - growclust.travel_time_tables
+        - growclust.TravelTimeTables
+        - growclust.TravelTimeGrid
+        - growclust.read_nll_grid
+    - subtitle: GrowClust files
+      contents:
+        - growclust.io.read_events
+        - growclust.io.read_stations
+        - growclust.io.read_differential_times
+        - growclust.io.read_velocity_model
     - title: HypoDD
       desc: Double-difference relative relocation.
       contents:
-        - aseis.hypodd.relocate
-        - aseis.hypodd.relocate_df
-        - aseis.hypodd.relocate_arrays
-        - aseis.hypodd.catalog_differential_times
-        - aseis.hypodd.ph2dt
-        - aseis.hypodd.travel_times
+        - hypodd.relocate
+        - hypodd.relocate_df
+        - hypodd.relocate_arrays
+        - hypodd.catalog_differential_times
+        - hypodd.ph2dt
+        - hypodd.travel_times
+    - subtitle: HypoDD files
+      contents:
+        - hypodd.io.read_inputs
+        - hypodd.io.read_hypodd_inp
+        - hypodd.io.read_stations
+        - hypodd.io.read_phase
+        - hypodd.io.read_events
+        - hypodd.io.read_dt_ct
+        - hypodd.io.read_dt_cc
+        - hypodd.io.write_stations
+        - hypodd.io.write_phase
+        - hypodd.io.write_events
+        - hypodd.io.write_dt_ct
+        - hypodd.io.write_dt_cc
+    - title: HASH
+      desc: First-motion and S/P amplitude ratio focal mechanisms.
+      contents:
+        - hash.focal_mechanisms
+        - hash.focal_mechanisms_from_arrays
+        - hash.takeoff_table
+        - hash.TakeoffTable
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
-        - aseis.core.VelocityModel
-        - aseis.core.EventTables
-        - aseis.core.to_tables
-        - aseis.core.from_tables
-        - aseis.core.station_table
-        - aseis.core.channel_table
-        - aseis.core.pick_table
+        - core.VelocityModel
+        - core.EventTables
+        - core.to_tables
+        - core.from_tables
+        - core.station_table
+        - core.channel_table
+        - core.pick_table
     - title: Examples
       desc: Example datasets for trying out the programs.
       contents:
-        - aseis.examples.load
-        - aseis.examples.Example
-        - aseis.testing.make_synthetic_dataset
+        - examples.load
+        - examples.Example
+        - testing.make_synthetic_dataset

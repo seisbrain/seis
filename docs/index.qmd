@@ -1,0 +1,100 @@
+---
+description: "A complete earthquake seismology environment in Python: association, location, relocation and focal mechanisms on ObsPy catalogs."
+---
+
+From picks to association, location, relocation and focal mechanisms, each step one Python call on an ObsPy catalog. The programs run as compiled Rust, so they are fast and need no compiler or binaries.
+
+::: {.gd-cta-grid .aseis-programs}
+[[PyOcto]{.gd-cta-title} [Associate · coming soon]{.gd-cta-desc}]{.gd-cta-card .aseis-coming}
+
+[[Hypoinverse]{.gd-cta-title} [Locate · damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
+
+[[NonLinLoc]{.gd-cta-title} [Locate · probabilistic, full uncertainty]{.gd-cta-desc}](user-guide/nonlinloc.qmd){.gd-cta-card}
+
+[[GrowClust]{.gd-cta-title} [Relocate · hierarchical clustering]{.gd-cta-desc}](user-guide/growclust.qmd){.gd-cta-card}
+
+[[HypoDD]{.gd-cta-title} [Relocate · double difference]{.gd-cta-desc}](user-guide/hypodd.qmd){.gd-cta-card}
+
+[[HASH]{.gd-cta-title} [Focal mechanisms · P polarities, S/P ratios]{.gd-cta-desc}](user-guide/hash.qmd){.gd-cta-card}
+:::
+
+## Which program?
+
+| Step | Program | Needs beyond picks, stations and a 1D model |
+|---|---|---|
+| Associate | PyOcto (coming) | picks without events |
+| Locate | [Hypoinverse](user-guide/hypoinverse.qmd) | nothing |
+| Locate | [NonLinLoc](user-guide/nonlinloc.qmd) | nothing; grids are built for you |
+| Relocate | [GrowClust](user-guide/growclust.qmd) | starting locations; differential times |
+| Relocate | [HypoDD](user-guide/hypodd.qmd) | starting locations |
+| Mechanisms | [HASH](user-guide/hash.qmd) | P polarities; optional S/P ratios |
+
+## Install
+
+```bash
+pip install "aseis>=0.1"
+```
+
+Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
+
+## Quick tour
+
+`examples.load()` gives 12 synthetic events at 16 stations, starting about 3 km off, with the truth in `ex.truth`. `dt` holds differential times (travel-time differences of event pairs at shared stations).
+
+```{python}
+import aseis.growclust
+import aseis.hash
+import aseis.hypodd
+import aseis.hypoinverse
+import aseis.nonlinloc
+from aseis import examples
+
+ex = examples.load()
+cat, inv, model = ex.catalog, ex.inventory, ex.model
+dt = ex.differential_times
+
+located = aseis.hypoinverse.locate(cat, inv, model)
+probabilistic = aseis.nonlinloc.locate(cat, inv, model)
+clustered = aseis.growclust.relocate(located, inv, dt, model)
+relocated = aseis.hypodd.relocate(located, inv, model, catalog_dt=dt)
+mechanisms = aseis.hash.focal_mechanisms(located, inv, model)
+```
+
+Median distance from the true hypocenters (exact synthetic picks, not a benchmark):
+
+```{python}
+#| code-fold: true
+#| code-summary: "Error code"
+import numpy as np
+import pandas as pd
+from aseis.core import to_tables
+
+truth = ex.truth.set_index("event_id")
+
+
+def median_error(catalog):
+    """Median distance (m) of the preferred origins from the truth."""
+    o = to_tables(catalog).origins.query("preferred").set_index("event_id")
+    t = truth.loc[o.index]
+    m_per_degree = 111_195
+    east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude))
+    east *= m_per_degree
+    north = (o.latitude - t.latitude) * m_per_degree
+    down = o.depth - t.depth_km * 1000
+    return np.hypot(np.hypot(east, north), down).median()
+
+
+results = {
+    "input catalog": cat,
+    "Hypoinverse": located,
+    "NonLinLoc": probabilistic,
+    "GrowClust": clustered,
+    "HypoDD": relocated,
+}
+pd.DataFrame(
+    {"median error (m)": [round(median_error(c)) for c in results.values()]},
+    index=list(results),
+)
+```
+
+Next: the [Workflow](user-guide/workflow.qmd) runs these steps on your own picks.

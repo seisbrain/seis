@@ -126,40 +126,63 @@ def ph2dt(
     """
     Catalog differential times from absolute picks (ph2dt), on arrays.
 
-    ``events`` (``id`` int64; ``time`` in s, ``latitude``, ``longitude``,
-    ``depth`` in km), ``stations`` (``latitude``, ``longitude``,
-    ``elevation`` in m) and ``picks`` (``event`` and ``station``: rows of
-    those tables, int64; ``time``: travel time in s; ``weight``; ``phase``:
-    0 for P, 1 for S) are dicts of one-dimensional arrays. float64 and
-    int64 arrays are used without copying.
-
-    Each event scans its neighbors within ``max_separation`` km, nearest
-    first, until ``max_neighbors`` of them are strong (at least
-    ``max(min_links, min_observations, 1)`` observations; weaker pairs are
-    kept but not counted). Each pair gets the P and S travel time
-    differences at common stations within ``max_distance`` km of the pair:
-    those with a pick flagged by a negative weight always, the others from
-    the station nearest the pair up to ``max_observations``. Pairs with
-    fewer than ``min_observations`` are dropped. As in the original, both
-    counts are of the observations a pair could take before the
-    ``max_observations`` cap, so with ``min_observations`` above
-    ``max_observations`` pairs keep fewer than ``min_observations``. Picks
-    with weights below ``min_weight`` (but not negative) are not used.
-    Following the user guide, delay times larger than the inter-event
-    travel time at 4 km/s (P) or 2.3 km/s (S) plus 0.5 s are removed as
-    outliers. At most :data:`MAX_DIFF_TIMES` differential times and
-    outliers are kept (a ValueError beyond). ``None`` takes the value of
-    ``DEFAULTS["ph2dt"]``.
+    Parameters
+    ----------
+    events : dict
+        ``id`` (int64), ``time`` (s), ``latitude``, ``longitude`` and ``depth`` (km).
+    stations : dict
+        ``latitude``, ``longitude`` and ``elevation`` (m).
+    picks : dict
+        ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
+        s), ``weight`` and ``phase`` (0 for P, 1 for S).
+    min_weight : float, default 0
+        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+    max_distance : float, default 500
+        Largest station distance (km) from an event pair; must not be negative
+        (MAXDIST).
+    max_separation : float, default 10
+        Largest hypocentral separation (km) of a pair (MAXSEP).
+    max_neighbors : int, default 10
+        Strong neighbors linked to each event, nearest first (MAXNGH).
+    min_links : int, default 8
+        A neighbor is strong with at least ``max(min_links, min_observations)``
+        observations (MINLNK).
+    min_observations : int, default 8
+        Pairs with fewer observations are dropped (MINOBS).
+    max_observations : int, default 50
+        Observations kept per pair, nearest stations first, flagged picks in addition
+        (MAXOBS).
 
     Returns
     -------
     dict
-        ``dt`` (columns event_1, event_2, station, travel_time_1,
-        travel_time_2, weight, phase, and pick_1 and pick_2: the pick
-        rows), ``outliers`` (differential times removed as too large for
-        the separation), ``status`` (per event, see :data:`PH2DT_STATUS`),
-        ``invalid_row`` (the invalid pick of events with status 3, else -1)
-        and ``stats`` (counts and averages, as ph2dt.log reports them).
+        ``dt`` (columns event_1, event_2, station, travel_time_1, travel_time_2, weight,
+        phase, and pick_1 and pick_2: the pick rows), ``outliers`` (differential times
+        removed as too large for the separation), ``status`` (per event, see
+        :data:`PH2DT_STATUS`), ``invalid_row`` (the invalid pick of events with status
+        3, else -1) and ``stats`` (counts and averages, as ph2dt.log reports them).
+
+    Notes
+    -----
+    Parameters left ``None`` take the value of ``DEFAULTS["ph2dt"]``. The tables are
+    dicts of one-dimensional arrays; float64 and int64 arrays are used without copying.
+
+    Each event scans its neighbors within ``max_separation`` km, nearest first, until
+    ``max_neighbors`` of them are strong (at least ``max(min_links, min_observations,
+    1)`` observations; weaker pairs are kept but not counted). Each pair gets the P and
+    S travel time differences at common stations within ``max_distance`` km of the pair:
+    those with a pick flagged by a negative weight always, the others from the station
+    nearest the pair up to ``max_observations``. Pairs with fewer than
+    ``min_observations`` are dropped. As in the original, both counts are of the
+    observations a pair could take before the ``max_observations`` cap, so with
+    ``min_observations`` above ``max_observations`` pairs keep fewer than
+    ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
+    not used.
+
+    Following the user guide, delay times larger than the inter-event travel time at 4
+    km/s (P) or 2.3 km/s (S) plus 0.5 s are removed as outliers. At most
+    :data:`MAX_DIFF_TIMES` differential times and outliers are kept (a ValueError
+    beyond).
     """
     return _hypodd.ph2dt(
         events,
@@ -209,105 +232,108 @@ def relocate_arrays(
     _debug_input_addresses: bool = False,
 ) -> dict:
     """
-    Double-difference relocation (hypoDD) on arrays.
+    Relocate events with HypoDD's double-difference method, on arrays.
 
     Parameters
     ----------
     events : dict
-        ``id`` (int64), ``time`` (s), ``latitude``, ``longitude``,
-        ``depth`` (km below the top of ``velocity_model``) and optionally
-        ``magnitude``, ``horizontal_error`` and ``depth_error`` (km) and
-        ``rms`` (s).
+        ``id`` (int64), ``time`` (s), ``latitude``, ``longitude``, ``depth`` (km below
+        the top of ``velocity_model``), and optionally ``magnitude``,
+        ``horizontal_error``, ``depth_error`` (km) and ``rms`` (s).
     stations : dict
-        ``latitude``, ``longitude`` and ``elevation`` (m above the top of
-        the model; stations below it are put on it).
+        ``latitude``, ``longitude`` and ``elevation`` (m above the top of the model;
+        stations below it are put on it).
     velocity_model : VelocityModel
         Layered model; its top is HypoDD's surface.
     catalog_dt : dict, optional
-        Catalog differential times: ``event_1``, ``event_2``, ``station``
-        (rows of those tables), ``travel_time_1``, ``travel_time_2`` (s),
-        ``weight`` and ``phase`` (0 for P, 1 for S).
+        Catalog differential times (dt.ct): ``event_1``, ``event_2``, ``station`` (rows
+        of those tables), ``travel_time_1``, ``travel_time_2`` (s), ``weight`` and
+        ``phase`` (0 for P, 1 for S).
     cross_dt : dict, optional
-        Cross-correlation differential times: the same with ``dt``, travel
-        time 1 minus 2, instead of the travel times, and an optional
-        ``origin_time_correction``, NaN for unknown: such rows are dropped
-        when ``catalog_dt`` is also given, else corrected by 0. Give
-        ``catalog_dt``, ``cross_dt`` or both.
+        Cross-correlation differential times (dt.cc): the same with ``dt`` (travel time
+        1 minus 2) instead of the travel times, and an optional
+        ``origin_time_correction`` (see Notes).
     phases : str, default "PS"
-        "P", "S" or "PS": the phases used (IPHA).
+        Phases used: "P", "S" or "PS" (IPHA).
     max_distance : float, default 150
-        Stations farther (km) from the centroid of the events are not used
-        (DIST; 150 km as in the user guide's example). As the original reads
-        it (probed): negative is no limit, and 0 keeps no station.
-    min_obs_cc, min_obs_ct : int, default 0 and 8
-        Observations per event pair needed to link the pair (OBSCC,
-        OBSCT).
-    min_pair_station_distance, max_pair_station_distance, max_gap : float, default off
-        Limits (km, degrees) on the stations of each pair (MINDS, MAXDS,
-        MAXGAP); not positive switches them off.
+        Largest station distance (km) from the events' centroid (DIST); negative is no
+        limit, and 0 keeps no station.
+    min_obs_cc : int, default 0
+        Cross-correlation observations that link a pair into a cluster (OBSCC).
+    min_obs_ct : int, default 8
+        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
+        their sum is used, and 0 turns clustering off.
+    min_pair_station_distance : float, default -9 (off)
+        Drop observations at stations nearer (km) to the pair; not positive is off
+        (MINDS).
+    max_pair_station_distance : float, default -9 (off)
+        Drop observations at stations farther (km) from the pair; not positive is off
+        (MAXDS).
+    max_gap : float, default -9 (off)
+        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
+        is off (MAXGAP).
     start : str, default "catalog"
-        Start from the catalog locations or from the cluster centroid
-        ("centroid") (ISTART).
+        Start from the "catalog" locations or the cluster "centroid" (ISTART).
     solver : str, default "lsqr"
-        "svd" or "lsqr" (ISOLV). SVD gives location errors; its time grows
-        with the cube of the cluster size, and clusters of more than
-        ``DEFAULTS["max_svd_events"]`` events are a ValueError.
+        "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
+        ``DEFAULTS["max_svd_events"]`` events are a ValueError with SVD.
     remove_airquakes : bool, default True
-        Remove events relocated above the top of the model, else put them
-        back (IAQ).
+        Remove events relocated above the model top; False resets their depth (IAQ).
     iterations : array_like, optional
-        (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC,
-        WTCTP, WTCTS, WRCT, WDCT, DAMP), as in hypoDD.inp. By default
-        ``DEFAULTS["iterations_<cc|ct|both>"]`` for the data given. A
-        cutoff (WRCC, WDCC, WRCT, WDCT) of -9 is none, as the user guide
-        says. A type weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the
-        user guide calls "data not used", is read as -999, as the original
-        program reads it: a weight of 999 (negative weights are used with
-        their magnitude), with the data removed only in a set with a
-        residual cutoff. Use 0 to leave a type of data out of a set.
-        :func:`relocate` and :func:`relocate_df` warn of a -9 type weight
-        for data that are given. Warnings and errors name a set by its row
-        counted from 1 ("iteration set 2" is the second row); no result
-        holds a set number.
+        (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS,
+        WRCT, WDCT, DAMP), as in hypoDD.inp; by default
+        ``DEFAULTS["iterations_<cc|ct|both>"]`` for the data given (see Notes).
     cluster : int, default 0
         Relocate only this cluster (1-based; 0 for all) (CID).
     event_ids : array_like, optional
         Relocate only these event ids (ID).
     lsqr_errors : bool, default False
-        Report LSQR error estimates; they are not comparable with
-        hypoDD's (see the crate's PORTING.md) and NaN by default.
+        Report LSQR location errors (NaN otherwise); they are not comparable with
+        hypoDD's.
 
     Returns
     -------
     dict
-        Tables (dicts of arrays): ``events`` (one row per
-        input event: ``status``, see :data:`EVENT_STATUS`; ``cluster``; the
-        new ``latitude``, ``longitude``, ``depth`` (km below the top of the
-        model) and ``time`` (s); offsets ``x``, ``y``, ``z`` (m east, north and
-        down from the cluster centroid) and their initial values; errors
-        ``x_error``, ``y_error``, ``z_error`` (m) and ``time_error`` (s); the
-        numbers of differential times used and their RMS residuals (s);
-        NaN for events not relocated), ``clusters`` (one row per cluster,
+        Tables (dicts of arrays): ``events`` (one row per input event: ``status``, see
+        :data:`EVENT_STATUS`; ``cluster``; the new ``latitude``, ``longitude``,
+        ``depth`` (km below the top of the model) and ``time`` (s); offsets ``x``,
+        ``y``, ``z`` (m east, north and down from the cluster centroid) and their
+        initial values; errors ``x_error``, ``y_error``, ``z_error`` (m) and
+        ``time_error`` (s); the numbers of differential times used and their RMS
+        residuals (s); NaN for events not relocated), ``clusters`` (one row per cluster,
         largest first: ``number`` (1-based), ``n_events``, ``status`` (see
-        :data:`CLUSTER_STATUS`), the ``latitude``, ``longitude`` and ``depth``
-        (km) of its centroid (NaN unless relocated), and ``message``, why it
-        failed or was not selected (empty if relocated)), ``stations``
-        (residuals per station), ``residuals`` (per differential time of the
-        last iteration, with ``input_row`` the row of its input table and
-        ``kind`` 1 to 4 for cc P, cc S, ct P and ct S), ``iterations`` (the
-        iteration log) and ``selection`` (counts of the data kept and
-        dropped).
+        :data:`CLUSTER_STATUS`), the ``latitude``, ``longitude`` and ``depth`` (km) of
+        its centroid (NaN unless relocated), and ``message``, why it failed or was not
+        selected (empty if relocated)), ``stations`` (residuals per station),
+        ``residuals`` (per differential time of the last iteration, with ``input_row``
+        the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
+        ``iterations`` (the iteration log) and ``selection`` (counts of the data kept
+        and dropped).
 
     Notes
     -----
-    Parameters left ``None`` take the value of :data:`DEFAULTS`. The
-    tables are dicts of one-dimensional arrays; float64 and int64 arrays
-    are used without copying.
+    Parameters left ``None`` take the value of :data:`DEFAULTS`. Give ``catalog_dt``,
+    ``cross_dt`` or both. The tables are dicts of one-dimensional arrays; float64 and
+    int64 arrays are used without copying.
 
-    ``message`` is a pyarrow string array, as text is in every aseis array
-    result: ``pd.array(m, dtype="str")`` gives pandas strings,
-    ``m.to_pylist()`` a list and ``m[i].as_py()`` one ``str``; a pyarrow
-    scalar never equals a ``str``.
+    The ``origin_time_correction`` of ``cross_dt`` is subtracted from ``dt``; NaN is
+    unknown (-999 in dt.cc), and such rows are dropped, as hypoDD drops them.
+
+    In ``iterations`` a cutoff (WRCC, WDCC, WRCT, WDCT) of -9 is none, as the user guide
+    says. A type weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls
+    "data not used", is read as -999, as the original program reads it: a weight of 999
+    (negative weights are used with their magnitude), with the data removed only in a
+    set with a residual cutoff. Use 0 to leave a type of data out of a set.
+    :func:`relocate` and :func:`relocate_df` warn of a -9 type weight for data that are
+    given. Warnings and errors name a set by its row counted from 1 ("iteration set 2"
+    is the second row); no result holds a set number.
+
+    The LSQR error estimates of ``lsqr_errors`` are not comparable with hypoDD's (see
+    the crate's PORTING.md).
+
+    ``message`` is a pyarrow string array, as text is in every aseis array result:
+    ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
+    ``m[i].as_py()`` one ``str``; a pyarrow scalar never equals a ``str``.
     """
     top, vp, vs = model_columns(velocity_model)
     return _hypodd.relocate(
@@ -385,35 +411,54 @@ def travel_times(
     receiver_z,
 ) -> dict[str, np.ndarray]:
     """
-    First-arrival rays through a layered model, as HypoDD traces them: the
-    first arrival among the direct ray and the rays refracted along the
-    layer tops below both ends. Unlike :func:`relocate`, sources are not
-    moved off layer tops or down to 0.01 km, and receivers below the top
-    of the model are not raised to it; a receiver below a layer top that
-    is faster than the layers beneath it (a borehole under a velocity
-    inversion) may have a faster refracted path that is not considered.
-    HypoDD itself never traces such paths, because it raises stations
-    below the top of the model to the top.
+    First-arrival rays through a layered model, as HypoDD traces them.
 
-    Sources and receivers are given by east and north offsets (km) and
-    depths (km below sea level, as the model's depths; a receiver at
-    elevation e m is at depth -e/1000). ``phase`` is "P" or "S", or an
-    array of them (or of the codes 0 and 1). The arrays broadcast together
-    (a source grid against a receiver grid, say), and the results are
-    flat, in C order of the broadcast shape. More than
-    :data:`MAX_BROADCAST_RAYS` rays are a ValueError unless an input holds
-    a value for every ray in memory of its own (broadcast and overlapping
-    window views do not); this is checked on the inputs as given, before
-    anything is converted or broadcast.
+    Parameters
+    ----------
+    velocity_model : VelocityModel
+        Layered model, layer tops in km below sea level.
+    phase : str or array_like
+        "P" or "S", or an array of them (or of the codes 0 and 1).
+    source_x : array_like
+        East offsets of the sources (km).
+    source_y : array_like
+        North offsets of the sources (km).
+    source_z : array_like
+        Depths of the sources (km below sea level).
+    receiver_x : array_like
+        East offsets of the receivers (km).
+    receiver_y : array_like
+        North offsets of the receivers (km).
+    receiver_z : array_like
+        Depths of the receivers (km below sea level; at elevation e m, -e/1000).
 
     Returns
     -------
     dict of numpy.ndarray
-        ``time`` (s), ``dtdx``, ``dtdy``, ``dtdz`` (derivatives of the time
-        with respect to the source position, s/km), ``takeoff`` (degrees
-        from the downward vertical), ``azimuth`` (degrees clockwise from
-        north, from source to receiver) and ``refracted`` (True for a head
-        wave).
+        ``time`` (s), ``dtdx``, ``dtdy``, ``dtdz`` (derivatives of the time with respect
+        to the source position, s/km), ``takeoff`` (degrees from the downward vertical),
+        ``azimuth`` (degrees clockwise from north, from source to receiver) and
+        ``refracted`` (True for a head wave), flat, in C order of the broadcast shape.
+
+    Raises
+    ------
+    ValueError
+        More than :data:`MAX_BROADCAST_RAYS` rays, unless an input holds a value for
+        every ray in memory of its own (broadcast and overlapping window views do not);
+        checked on the inputs as given, before anything is converted or broadcast.
+
+    Notes
+    -----
+    The first arrival is taken among the direct ray and the rays refracted along the
+    layer tops below both ends. The arrays broadcast together (a source grid against a
+    receiver grid, say).
+
+    Unlike :func:`relocate`, sources are not moved off layer tops or down to 0.01 km,
+    and receivers below the top of the model are not raised to it; a receiver below a
+    layer top that is faster than the layers beneath it (a borehole under a velocity
+    inversion) may have a faster refracted path that is not considered. HypoDD itself
+    never traces such paths, because it raises stations below the top of the model to
+    the top.
     """
     if not isinstance(velocity_model, VelocityModel):
         raise TypeError("velocity_model must be an aseis VelocityModel")
@@ -490,48 +535,74 @@ def catalog_differential_times(
     """
     Catalog differential times of a catalog's picks, selected by ph2dt.
 
-    The pairs are chosen as HypoDD's ph2dt chooses them; the table is that
-    of :func:`aseis.core.relative.catalog_differential_times`, which pairs
-    every two events within a distance instead.
-
-    ``catalog`` is anything :func:`aseis.core.tables.to_tables` reads (an
-    ObsPy or obsplus pydantic Catalog or Event, or event tables);
-    ``stations`` an Inventory (station or channel level) or a DataFrame
-    with network, station, latitude, longitude and elevation (m), or a
-    :func:`aseis.core.stations.channel_table`. Each station takes the
-    coordinates of its first channel (HypoDD has one position per station
-    code). The P and S picks (:func:`aseis.core.select.phase_picks`; the
-    first per event, station and phase) of events with a complete
-    reference origin (preferred, else last) at known stations are paired
-    as :func:`ph2dt` does (see there for the parameters; ``None`` takes
-    the value of ``DEFAULTS["ph2dt"]``). A pick's a-priori weight w is
-    the ``time_weight`` of its arrival at the reference origin where that
-    is finite, else 1 (the rule of :mod:`aseis.core.relative`). As in
-    ph2dt (OFR 01-113), a negative weight flags a pick to use always, with
-    the weight |w|. A :class:`PickWeightChangeWarning` says once per
-    session that weights differ from the rule before. Only the top of
-    ``velocity_model`` is used, as the datum of the depths; by default sea
-    level.
+    Parameters
+    ----------
+    catalog : Catalog, Event or EventTables
+        The events, with their reference origins and picks (see Notes).
+    stations : Inventory or DataFrame
+        Station coordinates (see Notes).
+    velocity_model : VelocityModel, optional
+        Only its top is used, as the datum of the depths; by default sea level.
+    min_weight : float, default 0
+        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+    max_distance : float, default 500
+        Largest station distance (km) from an event pair; must not be negative
+        (MAXDIST).
+    max_separation : float, default 10
+        Largest hypocentral separation (km) of a pair (MAXSEP).
+    max_neighbors : int, default 10
+        Strong neighbors linked to each event, nearest first (MAXNGH).
+    min_links : int, default 8
+        A neighbor is strong with at least ``max(min_links, min_observations)``
+        observations (MINLNK).
+    min_observations : int, default 8
+        Pairs with fewer observations are dropped (MINOBS).
+    max_observations : int, default 50
+        Observations kept per pair, nearest stations first, flagged picks in addition
+        (MAXOBS).
 
     Returns
     -------
     pandas.DataFrame
         The differential time table of :mod:`aseis.core.relative`
-        (:data:`aseis.core.relative.DT_ALL_COLUMNS`: ``event_id_1``,
-        ``event_id_2`` (the event ids of :func:`aseis.core.tables.to_tables`),
-        ``network``, ``station``, ``phase``, ``dt`` (travel time at event 1
-        minus at event 2, s), ``weight`` (ph2dt's (|w1| + |w2|) / 2 of the
-        two picks, as in :func:`aseis.core.relative.catalog_differential_times`;
-        never negative), ``cc`` (NaN: no correlation) and ``kind`` ("ct"))
-        with the columns ``pick_id_1``, ``pick_id_2``, ``travel_time_1`` and
-        ``travel_time_2`` (s) added.
+        (:data:`aseis.core.relative.DT_ALL_COLUMNS`: ``event_id_1``, ``event_id_2`` (the
+        event ids of :func:`aseis.core.tables.to_tables`), ``network``, ``station``,
+        ``phase``, ``dt`` (travel time at event 1 minus at event 2, s), ``weight``
+        (ph2dt's (|w1| + |w2|) / 2 of the two picks, as in
+        :func:`aseis.core.relative.catalog_differential_times`; never negative), ``cc``
+        (NaN: no correlation) and ``kind`` ("ct")) with the columns ``pick_id_1``,
+        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added.
+
+    Warns
+    -----
+    EventSkippedWarning
+        Events without a complete origin, skipped.
+    MissingStationWarning
+        Picks at stations not in ``stations``, dropped.
+    PickWeightChangeWarning
+        Once per session, when pick weights differ from the rule before.
 
     Notes
     -----
-    Events without a complete origin are skipped with an
-    ``EventSkippedWarning``; picks at stations not in ``stations`` are
-    dropped with a ``MissingStationWarning``. Parameters are checked before
-    the catalog is read.
+    Parameters left ``None`` take the value of ``DEFAULTS["ph2dt"]``; they are checked
+    before the catalog is read. The pairs are chosen as HypoDD's ph2dt chooses them (see
+    :func:`ph2dt`); the table is that of
+    :func:`aseis.core.relative.catalog_differential_times`, which pairs every two events
+    within a distance instead.
+
+    ``catalog`` is anything :func:`aseis.core.tables.to_tables` reads (an ObsPy or
+    obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
+    (station or channel level) or a DataFrame with network, station, latitude, longitude
+    and elevation (m), or a :func:`aseis.core.stations.channel_table`. Each station
+    takes the coordinates of its first channel (HypoDD has one position per station
+    code). The P and S picks (:func:`aseis.core.select.phase_picks`; the first per
+    event, station and phase) of events with a complete reference origin (preferred,
+    else last) at known stations are paired.
+
+    A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
+    origin where that is finite, else 1 (the rule of :mod:`aseis.core.relative`). As in
+    ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
+    |w|.
     """
     check_keywords("catalog_differential_times", removed, PH2DT_KEYWORDS)
     options: dict[str, Any] = {
@@ -622,8 +693,24 @@ _REPLACED = {
 
 
 def check_keywords(function: str, options: dict, allowed=RELOCATE_KEYWORDS) -> None:
-    """A TypeError for keywords of ``options`` that ``function`` does not
-    take, saying what replaced the renamed or removed ones."""
+    """
+    Raise a TypeError for keywords that a function does not take.
+
+    Parameters
+    ----------
+    function : str
+        Name of the function, for the message.
+    options : dict
+        The keywords given.
+    allowed : sequence of str, default RELOCATE_KEYWORDS
+        The keywords the function takes.
+
+    Raises
+    ------
+    TypeError
+        A keyword not in ``allowed``, saying what replaced the renamed or
+        removed ones.
+    """
     for key in options:
         if key in _REPLACED:
             raise TypeError(
@@ -877,155 +964,176 @@ def relocate_df(
     **removed,
 ) -> pd.DataFrame:
     """
-    Relocate events with the HypoDD double-difference method; a table of
-    the new origins out.
+    Relocate events with HypoDD's double-difference method into a table.
 
     Parameters
     ----------
-    catalog
-        Anything :func:`aseis.core.tables.to_tables` reads: an ObsPy or
-        obsplus pydantic Catalog or Event, or event tables
-        (:class:`aseis.core.tables.EventTables`, or a mapping of table names
-        to DataFrames, e.g. ``{"events": events, "origins": origins,
-        "picks": picks}``). The reference origins (preferred, else last)
-        are the starting locations, and the P and S picks
-        (:func:`aseis.core.select.phase_picks`) give the catalog
-        differential times.
-    stations
-        Inventory (station or channel level), a DataFrame with network,
-        station, latitude, longitude and elevation (m), or a
-        :func:`aseis.core.stations.channel_table`. Each station takes the
-        coordinates of its first channel.
-    velocity_model
-        Layered model (depths of the layer tops in km below sea level). Its
-        top is HypoDD's surface: events relocated above it are air quakes,
-        and stations below it are put on it.
-    catalog_dt
-        Catalog differential times (the table of
-        :func:`catalog_differential_times` or
-        :func:`aseis.core.relative.catalog_differential_times`: event_id_1,
-        event_id_2, network, station, phase, dt, weight). ``dt`` and
-        ``weight`` are used; optional travel_time_1 and travel_time_2
-        columns must agree with dt; a ``kind`` column, where given, must
-        be "ct". Rows with a weight below 1e-5 are not used, negative ones
-        with a warning (the tables of aseis have none). By default they
-        are made from the picks with :func:`catalog_differential_times`
-        and the ph2dt parameters below.
-    cross_dt
-        Waveform cross-correlation differential times, in the same table
-        format (dt is the travel time at event 1 minus at event 2; the
-        ``weight`` column is the data weight, which may be the correlation
-        coefficient; ``cc`` is not used; ``kind``, where given, must be
-        "cc").
-    use_catalog
-        Use catalog differential times (default True).
-    min_weight, max_separation, max_neighbors
-        As in :func:`catalog_differential_times`, when the catalog
-        differential times are made here; with ``catalog_dt`` or
-        ``use_catalog=False`` they are not used, with a warning.
-    min_links, min_observations, max_observations
-        The same.
-    max_distance
-        Stations farther (km) are not used: from the pair, when the catalog
-        differential times are made here (ph2dt MAXDIST, default
-        ``DEFAULTS["ph2dt"]["max_distance"]``, 500 km), and from the
-        centroid of the events (hypoDD DIST, default
-        ``DEFAULTS["max_distance"]``, 150 km). These are the values of the
-        user guide's examples; :mod:`aseis.reference.hypodd` uses the same.
-        Negative is a ValueError when ph2dt runs (it would keep no
-        station); with ``catalog_dt`` or only ``cross_dt`` it is no limit
-        for hypoDD, as the original reads DIST (0 keeps no station).
-    phases, min_obs_cc, min_obs_ct
-        As in :func:`relocate_arrays`.
-    min_pair_station_distance, max_pair_station_distance, max_gap
-        As in :func:`relocate_arrays`.
-    start, remove_airquakes, iterations, lsqr_errors
-        As in :func:`relocate_arrays`.
-    solver
-        "svd" or "lsqr". By default SVD when there are at most
-        ``DEFAULTS["auto_svd_events"]`` (50) events, where it takes a few
-        seconds and gives location errors, else LSQR. SVD time grows with
-        the cube of the number of events; more than
-        ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a
-        ValueError.
+    catalog : Catalog, Event or EventTables
+        The events, with their reference origins and picks (see Notes).
+    stations : Inventory or DataFrame
+        Station coordinates (see Notes).
+    velocity_model : VelocityModel
+        Layered model, layer tops in km below sea level; its top is HypoDD's surface.
+    catalog_dt : DataFrame, optional
+        Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
+        default made from the picks by ph2dt.
+    cross_dt : DataFrame, optional
+        Cross-correlation differential times (dt.cc), in the same table format.
+    use_catalog : bool, default True
+        Use catalog times; False relocates with ``cross_dt`` alone (IDAT).
+    min_weight : float, default 0
+        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+    max_distance : float, default 150
+        Largest station distance (km) from the events' centroid (DIST); negative is no
+        limit. When ph2dt runs, a value given also sets MAXDIST (default 500).
+    max_separation : float, default 10
+        Largest hypocentral separation (km) of a pair (MAXSEP).
+    max_neighbors : int, default 10
+        Strong neighbors linked to each event, nearest first (MAXNGH).
+    min_links : int, default 8
+        A neighbor is strong with at least ``max(min_links, min_observations)``
+        observations (MINLNK).
+    min_observations : int, default 8
+        Pairs with fewer observations are dropped (MINOBS).
+    max_observations : int, default 50
+        Observations kept per pair, nearest stations first, flagged picks in addition
+        (MAXOBS).
+    phases : str, default "PS"
+        Phases used: "P", "S" or "PS" (IPHA).
+    min_obs_cc : int, default 0
+        Cross-correlation observations that link a pair into a cluster (OBSCC).
+    min_obs_ct : int, default 8
+        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
+        their sum is used, and 0 turns clustering off.
+    min_pair_station_distance : float, default -9 (off)
+        Drop observations at stations nearer (km) to the pair; not positive is off
+        (MINDS).
+    max_pair_station_distance : float, default -9 (off)
+        Drop observations at stations farther (km) from the pair; not positive is off
+        (MAXDS).
+    max_gap : float, default -9 (off)
+        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
+        is off (MAXGAP).
+    start : str, default "catalog"
+        Start from the "catalog" locations or the cluster "centroid" (ISTART).
+    solver : str, optional
+        "svd" (location errors; at most 200 events) or "lsqr" (ISOLV); by default SVD up
+        to 50 events, else LSQR.
+    remove_airquakes : bool, default True
+        Remove events relocated above the model top; False resets their depth (IAQ).
+    iterations : array_like, optional
+        Iteration sets, an (n, 10) array (NSET and the iteration lines; see
+        :func:`relocate_arrays`); by default for the data given.
+    lsqr_errors : bool, default False
+        Report LSQR location errors (NaN otherwise); they are not comparable with
+        hypoDD's.
 
     Returns
     -------
     pandas.DataFrame
         One row per event of the catalog's tables, in their order
-        (:data:`ORIGIN_COLUMNS`): ``event_id`` (as
-        :func:`aseis.core.tables.to_tables` gives it); the ``time``,
-        ``latitude``, ``longitude`` and ``depth`` (m below sea level),
-        relocated where ``relocated`` is True and the reference origin's
-        otherwise (missing without one); the location errors when the solver
-        gives them (SVD, or LSQR with ``lsqr_errors``), each 1.96 standard
-        deviations, the half-width of a 95% confidence interval (HypoDD's EX,
-        EY, EZ: the diagonal of the solution covariance times the variance of
-        the weighted residuals, 1.96 found by black-box comparison; with LSQR
-        its standard errors times 1.96, which the user guide calls not
-        meaningful), relative to the other events of the cluster, not
-        absolute: ``horizontal_uncertainty`` (m, the larger of the east and
-        north errors, with the min, max and azimuth of the max),
-        ``depth_uncertainty`` (m) and ``time_uncertainty`` (s). The same
-        column of :mod:`aseis.growclust` holds a bootstrap MAD, not a 95%
-        half-width; :func:`relocate` writes these errors with
+        (:data:`ORIGIN_COLUMNS`): ``event_id`` (as :func:`aseis.core.tables.to_tables`
+        gives it); the ``time``, ``latitude``, ``longitude`` and ``depth`` (m below sea
+        level), relocated where ``relocated`` is True and the reference origin's
+        otherwise (missing without one); the location errors when the solver gives them
+        (SVD, or LSQR with ``lsqr_errors``), each 1.96 standard deviations, the
+        half-width of a 95% confidence interval (HypoDD's EX, EY, EZ: the diagonal of
+        the solution covariance times the variance of the weighted residuals, 1.96 found
+        by black-box comparison; with LSQR its standard errors times 1.96, which the
+        user guide calls not meaningful), relative to the other events of the cluster,
+        not absolute: ``horizontal_uncertainty`` (m, the larger of the east and north
+        errors, with the min, max and azimuth of the max), ``depth_uncertainty`` (m) and
+        ``time_uncertainty`` (s). The same column of :mod:`aseis.growclust` holds a
+        bootstrap MAD, not a 95% half-width; :func:`relocate` writes these errors with
         ``confidence_level`` 95. Then ``relocated``, ``status`` (see
-        :data:`EVENT_STATUS`; -1 for events skipped for an incomplete origin)
-        and ``reason`` (empty for relocated events); the ``cluster`` (-1 when
-        none); the numbers of P and S differential times used, all data
-        (``n_dt_p``, ``n_dt_s``, as in :mod:`aseis.growclust`) and by kind
-        (``n_cc_p``, ``n_cc_s`` cross-correlation, ``n_ct_p``, ``n_ct_s``
-        catalog); and their rms residuals by kind (s; ``rms_cc``, ``rms_ct``).
+        :data:`EVENT_STATUS`; -1 for events skipped for an incomplete origin) and
+        ``reason`` (empty for relocated events); the ``cluster`` (-1 when none); the
+        numbers of P and S differential times used, all data (``n_dt_p``, ``n_dt_s``, as
+        in :mod:`aseis.growclust`) and by kind (``n_cc_p``, ``n_cc_s``
+        cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by
+        kind (s; ``rms_cc``, ``rms_ct``).
 
     Raises
     ------
     TypeError
-        A keyword that the function does not take (renamed and removed
-        ones say what replaced them), or a ``velocity_model`` that is not a
+        A keyword that the function does not take (renamed and removed ones say what
+        replaced them), or a ``velocity_model`` that is not a
         :class:`aseis.core.velocity.VelocityModel`.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read),
-        such as a negative ``max_distance`` when ph2dt runs, or
-        ``solver="svd"`` with more than ``DEFAULTS["max_svd_events"]``
-        events.
+        Invalid parameters or tables (checked before the catalog is read), such as a
+        negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
+        ``DEFAULTS["max_svd_events"]`` events.
 
     Warns
     -----
     EventSkippedWarning
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
-        Picks and differential times at stations without coordinates,
-        dropped.
+        Picks and differential times at stations without coordinates, dropped.
     DataDroppedWarning
-        Differential times of unknown events, dropped, and those of
-        ``catalog_dt`` and ``cross_dt`` with a negative weight (hypoDD uses
-        no weight below 1e-5, as the original does).
+        Differential times of unknown events, dropped, and those of ``catalog_dt`` and
+        ``cross_dt`` with a negative weight (hypoDD uses no weight below 1e-5, as the
+        original does).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     PickWeightChangeWarning
-        Once per session, when pick weights differ from the rule before
-        (also a ``FutureWarning``).
+        Once per session, when pick weights differ from the rule before (also a
+        ``FutureWarning``).
     HypoddWarning
-        A type weight of -9 in ``iterations`` for data that are given:
-        hypoDD reads it as -999, a weight of 999, not "data not used" (see
-        :func:`relocate_arrays`).
-        Also ph2dt keywords (``min_weight``, ``max_separation``,
-        ``max_neighbors``, ``min_links``, ``min_observations``,
-        ``max_observations``) given with ``catalog_dt`` or
-        ``use_catalog=False``, which do not use them.
+        A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
+        as -999, a weight of 999, not "data not used" (see :func:`relocate_arrays`).
+        Also ph2dt keywords given with ``catalog_dt`` or ``use_catalog=False``, which do
+        not use them.
 
     Notes
     -----
-    Parameters left ``None`` take the value of :data:`DEFAULTS`. They are
-    checked before the catalog is read.
+    Parameters left ``None`` take the value of :data:`DEFAULTS`. They are checked before
+    the catalog is read.
 
-    All warnings subclass :class:`HypoddWarning`; the skipped,
-    missing-station and not-relocated kinds also the shared kinds of
-    :mod:`aseis.core.warnings`. Objects that
-    :func:`aseis.core.tables.to_tables` leaves out (repeated resource ids
-    within an event, times out of range) are reported with its shared
-    warnings, which are not :class:`HypoddWarning`. The location errors
-    are 1.96 sigma (95% confidence) relative errors within the cluster.
+    ``catalog`` is anything :func:`aseis.core.tables.to_tables` reads: an ObsPy or
+    obsplus pydantic Catalog or Event, or event tables
+    (:class:`aseis.core.tables.EventTables`, or a mapping of table names to DataFrames,
+    e.g. ``{"events": events, "origins": origins, "picks": picks}``;
+    :func:`aseis.hypodd.io.read_inputs` gives one from HypoDD's files). The reference
+    origins (preferred, else last) are the starting locations, and the P and S picks
+    (:func:`aseis.core.select.phase_picks`) give the catalog differential times.
+
+    ``stations`` is an Inventory (station or channel level), a DataFrame with network,
+    station, latitude, longitude and elevation (m), or a
+    :func:`aseis.core.stations.channel_table`. Each station takes the coordinates of its
+    first channel. Events relocated above the top of ``velocity_model`` are air quakes,
+    and stations below it are put on it.
+
+    ``catalog_dt`` is the table of :func:`catalog_differential_times` or
+    :func:`aseis.core.relative.catalog_differential_times` (event_id_1, event_id_2,
+    network, station, phase, dt, weight). ``dt`` and ``weight`` are used; optional
+    travel_time_1 and travel_time_2 columns must agree with dt; a ``kind`` column, where
+    given, must be "ct". Rows with a weight below 1e-5 are not used, negative ones with
+    a warning (the tables of aseis have none). In ``cross_dt`` dt is the travel time at
+    event 1 minus at event 2, the ``weight`` column is the data weight (it may be the
+    correlation coefficient), ``cc`` is not used and ``kind``, where given, must be
+    "cc".
+
+    The ph2dt parameters (``min_weight``, ``max_separation``, ``max_neighbors``,
+    ``min_links``, ``min_observations``, ``max_observations``, and ``max_distance`` as
+    MAXDIST) apply when the catalog differential times are made here, as in
+    :func:`catalog_differential_times`; with ``catalog_dt`` or ``use_catalog=False``
+    they are not used, with a warning. A negative ``max_distance`` is a ValueError when
+    ph2dt runs (it would keep no station); otherwise it is no limit for hypoDD, as the
+    original reads DIST, and 0 keeps no station. The defaults, 500 km and 150 km, are
+    the user guide's; :mod:`aseis.reference.hypodd` uses the same.
+
+    ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
+    (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
+    time grows with the cube of the number of events; more than
+    ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+
+    All warnings subclass :class:`HypoddWarning`; the skipped, missing-station and
+    not-relocated kinds also the shared kinds of :mod:`aseis.core.warnings`. Objects
+    that :func:`aseis.core.tables.to_tables` leaves out (repeated resource ids within an
+    event, times out of range) are reported with its shared warnings, which are not
+    :class:`HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
+    errors within the cluster.
     """
     check_keywords("relocate_df", removed)
     options = {k: v for k, v in locals().items() if k in RELOCATE_KEYWORDS}
@@ -1063,151 +1171,175 @@ def relocate(
     **removed,
 ):
     """
-    Relocate a catalog with the HypoDD double-difference method.
+    Relocate a catalog with HypoDD's double-difference method.
 
     Parameters
     ----------
-    catalog
-        Anything :func:`aseis.core.tables.to_tables` reads: an ObsPy or
-        obsplus pydantic Catalog or Event, or event tables
-        (:class:`aseis.core.tables.EventTables`, or a mapping of table names
-        to DataFrames, e.g. ``{"events": events, "origins": origins,
-        "picks": picks}``). The reference origins (preferred, else last)
-        are the starting locations, and the P and S picks
-        (:func:`aseis.core.select.phase_picks`) give the catalog
-        differential times.
-    stations
-        Inventory (station or channel level), a DataFrame with network,
-        station, latitude, longitude and elevation (m), or a
-        :func:`aseis.core.stations.channel_table`. Each station takes the
-        coordinates of its first channel.
-    velocity_model
-        Layered model (depths of the layer tops in km below sea level). Its
-        top is HypoDD's surface: events relocated above it are air quakes,
-        and stations below it are put on it.
-    catalog_dt
-        Catalog differential times (the table of
-        :func:`catalog_differential_times` or
-        :func:`aseis.core.relative.catalog_differential_times`: event_id_1,
-        event_id_2, network, station, phase, dt, weight). ``dt`` and
-        ``weight`` are used; optional travel_time_1 and travel_time_2
-        columns must agree with dt; a ``kind`` column, where given, must
-        be "ct". Rows with a weight below 1e-5 are not used, negative ones
-        with a warning (the tables of aseis have none). By default they
-        are made from the picks with :func:`catalog_differential_times`
-        and the ph2dt parameters below.
-    cross_dt
-        Waveform cross-correlation differential times, in the same table
-        format (dt is the travel time at event 1 minus at event 2; the
-        ``weight`` column is the data weight, which may be the correlation
-        coefficient; ``cc`` is not used; ``kind``, where given, must be
-        "cc").
-    use_catalog
-        Use catalog differential times (default True).
-    min_weight, max_separation, max_neighbors
-        As in :func:`catalog_differential_times`, when the catalog
-        differential times are made here; with ``catalog_dt`` or
-        ``use_catalog=False`` they are not used, with a warning.
-    min_links, min_observations, max_observations
-        The same.
-    max_distance
-        Stations farther (km) are not used: from the pair, when the catalog
-        differential times are made here (ph2dt MAXDIST, default
-        ``DEFAULTS["ph2dt"]["max_distance"]``, 500 km), and from the
-        centroid of the events (hypoDD DIST, default
-        ``DEFAULTS["max_distance"]``, 150 km). These are the values of the
-        user guide's examples; :mod:`aseis.reference.hypodd` uses the same.
-        Negative is a ValueError when ph2dt runs (it would keep no
-        station); with ``catalog_dt`` or only ``cross_dt`` it is no limit
-        for hypoDD, as the original reads DIST (0 keeps no station).
-    phases, min_obs_cc, min_obs_ct
-        As in :func:`relocate_arrays`.
-    min_pair_station_distance, max_pair_station_distance, max_gap
-        As in :func:`relocate_arrays`.
-    start, remove_airquakes, iterations, lsqr_errors
-        As in :func:`relocate_arrays`.
-    solver
-        "svd" or "lsqr". By default SVD when there are at most
-        ``DEFAULTS["auto_svd_events"]`` (50) events, where it takes a few
-        seconds and gives location errors, else LSQR. SVD time grows with
-        the cube of the number of events; more than
-        ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a
-        ValueError.
-
-    output
-        ``"pydantic"``, ``"obspy"`` or ``"tables"``; ``None`` (default)
-        returns the kind of ``catalog`` (:func:`aseis.core.tables.check_output`).
-    inplace
-        Add the results to ``catalog`` itself (of the output's kind) and
-        return it. Otherwise (default) ``catalog`` is not changed. Results
-        share unchanged objects with the input; deepcopy to edit them: an
-        object output of the input's kind has a shallow copy of every
-        event, with its own lists, holding the same picks, origins and
-        other objects as ``catalog``.
+    catalog : Catalog, Event or EventTables
+        The events, with their reference origins and picks (see Notes).
+    stations : Inventory or DataFrame
+        Station coordinates (see Notes).
+    velocity_model : VelocityModel
+        Layered model, layer tops in km below sea level; its top is HypoDD's surface.
+    catalog_dt : DataFrame, optional
+        Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
+        default made from the picks by ph2dt.
+    cross_dt : DataFrame, optional
+        Cross-correlation differential times (dt.cc), in the same table format.
+    use_catalog : bool, default True
+        Use catalog times; False relocates with ``cross_dt`` alone (IDAT).
+    min_weight : float, default 0
+        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+    max_distance : float, default 150
+        Largest station distance (km) from the events' centroid (DIST); negative is no
+        limit. When ph2dt runs, a value given also sets MAXDIST (default 500).
+    max_separation : float, default 10
+        Largest hypocentral separation (km) of a pair (MAXSEP).
+    max_neighbors : int, default 10
+        Strong neighbors linked to each event, nearest first (MAXNGH).
+    min_links : int, default 8
+        A neighbor is strong with at least ``max(min_links, min_observations)``
+        observations (MINLNK).
+    min_observations : int, default 8
+        Pairs with fewer observations are dropped (MINOBS).
+    max_observations : int, default 50
+        Observations kept per pair, nearest stations first, flagged picks in addition
+        (MAXOBS).
+    phases : str, default "PS"
+        Phases used: "P", "S" or "PS" (IPHA).
+    min_obs_cc : int, default 0
+        Cross-correlation observations that link a pair into a cluster (OBSCC).
+    min_obs_ct : int, default 8
+        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
+        their sum is used, and 0 turns clustering off.
+    min_pair_station_distance : float, default -9 (off)
+        Drop observations at stations nearer (km) to the pair; not positive is off
+        (MINDS).
+    max_pair_station_distance : float, default -9 (off)
+        Drop observations at stations farther (km) from the pair; not positive is off
+        (MAXDS).
+    max_gap : float, default -9 (off)
+        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
+        is off (MAXGAP).
+    start : str, default "catalog"
+        Start from the "catalog" locations or the cluster "centroid" (ISTART).
+    solver : str, optional
+        "svd" (location errors; at most 200 events) or "lsqr" (ISOLV); by default SVD up
+        to 50 events, else LSQR.
+    remove_airquakes : bool, default True
+        Remove events relocated above the model top; False resets their depth (IAQ).
+    iterations : array_like, optional
+        Iteration sets, an (n, 10) array (NSET and the iteration lines; see
+        :func:`relocate_arrays`); by default for the data given.
+    lsqr_errors : bool, default False
+        Report LSQR location errors (NaN otherwise); they are not comparable with
+        hypoDD's.
+    output : str, optional
+        "pydantic", "obspy" or "tables"; by default the kind of ``catalog``
+        (:func:`aseis.core.tables.check_output`).
+    inplace : bool, default False
+        Add the results to ``catalog`` itself (of the output's kind) and return it;
+        otherwise ``catalog`` is not changed (see Notes).
 
     Returns
     -------
     Catalog or EventTables
-        The catalog with the results, of the kind ``output`` names (an
-        ObsPy or obsplus pydantic Catalog, or
-        :class:`aseis.core.tables.EventTables`). Every relocated event gets
-        a new preferred origin (method ``smi:local/aseis/method/hypodd``) whose
-        comment gives its cluster and the data used, with the errors as origin
-        uncertainty, depth and time errors (95% confidence level) when the
-        solver gives them (SVD, or LSQR with ``lsqr_errors``). Events that
-        HypoDD did not relocate keep their origins and get a comment saying
-        why; events skipped for an incomplete origin are unchanged.
-        :func:`relocate_df` gives the results as one table.
+        The catalog with the results, of the kind ``output`` names (an ObsPy or obsplus
+        pydantic Catalog, or :class:`aseis.core.tables.EventTables`). Every relocated
+        event gets a new preferred origin (method ``smi:local/aseis/method/hypodd``)
+        whose comment gives its cluster and the data used, with the errors as origin
+        uncertainty, depth and time errors (95% confidence level) when the solver gives
+        them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did not relocate
+        keep their origins and get a comment saying why; events skipped for an
+        incomplete origin are unchanged. :func:`relocate_df` gives the results as one
+        table.
 
     Raises
     ------
     TypeError
-        A keyword that the function does not take (renamed and removed
-        ones say what replaced them), or a ``velocity_model`` that is not a
+        A keyword that the function does not take (renamed and removed ones say what
+        replaced them), or a ``velocity_model`` that is not a
         :class:`aseis.core.velocity.VelocityModel`.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read),
-        such as a negative ``max_distance`` when ph2dt runs, or
-        ``solver="svd"`` with more than ``DEFAULTS["max_svd_events"]``
-        events.
+        Invalid parameters or tables (checked before the catalog is read), such as a
+        negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
+        ``DEFAULTS["max_svd_events"]`` events.
 
     Warns
     -----
     EventSkippedWarning
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
-        Picks and differential times at stations without coordinates,
-        dropped.
+        Picks and differential times at stations without coordinates, dropped.
     DataDroppedWarning
-        Differential times of unknown events, dropped, and those of
-        ``catalog_dt`` and ``cross_dt`` with a negative weight (hypoDD uses
-        no weight below 1e-5, as the original does).
+        Differential times of unknown events, dropped, and those of ``catalog_dt`` and
+        ``cross_dt`` with a negative weight (hypoDD uses no weight below 1e-5, as the
+        original does).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     PickWeightChangeWarning
-        Once per session, when pick weights differ from the rule before
-        (also a ``FutureWarning``).
+        Once per session, when pick weights differ from the rule before (also a
+        ``FutureWarning``).
     HypoddWarning
-        A type weight of -9 in ``iterations`` for data that are given:
-        hypoDD reads it as -999, a weight of 999, not "data not used" (see
-        :func:`relocate_arrays`).
-        Also ph2dt keywords (``min_weight``, ``max_separation``,
-        ``max_neighbors``, ``min_links``, ``min_observations``,
-        ``max_observations``) given with ``catalog_dt`` or
-        ``use_catalog=False``, which do not use them.
+        A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
+        as -999, a weight of 999, not "data not used" (see :func:`relocate_arrays`).
+        Also ph2dt keywords given with ``catalog_dt`` or ``use_catalog=False``, which do
+        not use them.
 
     Notes
     -----
-    Parameters left ``None`` take the value of :data:`DEFAULTS`. They are
-    checked before the catalog is read.
+    Parameters left ``None`` take the value of :data:`DEFAULTS`. They are checked before
+    the catalog is read.
 
-    All warnings subclass :class:`HypoddWarning`; the skipped,
-    missing-station and not-relocated kinds also the shared kinds of
-    :mod:`aseis.core.warnings`. Objects that
-    :func:`aseis.core.tables.to_tables` leaves out (repeated resource ids
-    within an event, times out of range) are reported with its shared
-    warnings, which are not :class:`HypoddWarning`. The location errors
-    are 1.96 sigma (95% confidence) relative errors within the cluster.
+    ``catalog`` is anything :func:`aseis.core.tables.to_tables` reads: an ObsPy or
+    obsplus pydantic Catalog or Event, or event tables
+    (:class:`aseis.core.tables.EventTables`, or a mapping of table names to DataFrames,
+    e.g. ``{"events": events, "origins": origins, "picks": picks}``;
+    :func:`aseis.hypodd.io.read_inputs` gives one from HypoDD's files). The reference
+    origins (preferred, else last) are the starting locations, and the P and S picks
+    (:func:`aseis.core.select.phase_picks`) give the catalog differential times.
+
+    ``stations`` is an Inventory (station or channel level), a DataFrame with network,
+    station, latitude, longitude and elevation (m), or a
+    :func:`aseis.core.stations.channel_table`. Each station takes the coordinates of its
+    first channel. Events relocated above the top of ``velocity_model`` are air quakes,
+    and stations below it are put on it.
+
+    ``catalog_dt`` is the table of :func:`catalog_differential_times` or
+    :func:`aseis.core.relative.catalog_differential_times` (event_id_1, event_id_2,
+    network, station, phase, dt, weight). ``dt`` and ``weight`` are used; optional
+    travel_time_1 and travel_time_2 columns must agree with dt; a ``kind`` column, where
+    given, must be "ct". Rows with a weight below 1e-5 are not used, negative ones with
+    a warning (the tables of aseis have none). In ``cross_dt`` dt is the travel time at
+    event 1 minus at event 2, the ``weight`` column is the data weight (it may be the
+    correlation coefficient), ``cc`` is not used and ``kind``, where given, must be
+    "cc".
+
+    The ph2dt parameters (``min_weight``, ``max_separation``, ``max_neighbors``,
+    ``min_links``, ``min_observations``, ``max_observations``, and ``max_distance`` as
+    MAXDIST) apply when the catalog differential times are made here, as in
+    :func:`catalog_differential_times`; with ``catalog_dt`` or ``use_catalog=False``
+    they are not used, with a warning. A negative ``max_distance`` is a ValueError when
+    ph2dt runs (it would keep no station); otherwise it is no limit for hypoDD, as the
+    original reads DIST, and 0 keeps no station. The defaults, 500 km and 150 km, are
+    the user guide's; :mod:`aseis.reference.hypodd` uses the same.
+
+    ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
+    (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
+    time grows with the cube of the number of events; more than
+    ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+
+    All warnings subclass :class:`HypoddWarning`; the skipped, missing-station and
+    not-relocated kinds also the shared kinds of :mod:`aseis.core.warnings`. Objects
+    that :func:`aseis.core.tables.to_tables` leaves out (repeated resource ids within an
+    event, times out of range) are reported with its shared warnings, which are not
+    :class:`HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
+    errors within the cluster.
+
+    With ``inplace=False`` results share unchanged objects with the input; deepcopy to
+    edit them: an object output of the input's kind has a shallow copy of every event,
+    with its own lists, holding the same picks, origins and other objects as
+    ``catalog``.
     """
     output = T.check_output(output, source=catalog, inplace=inplace)
     check_keywords("relocate", removed)

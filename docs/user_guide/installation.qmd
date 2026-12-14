@@ -1,0 +1,20 @@
+---
+title: "Installation"
+---
+
+```bash
+pip install "aseis>=0.1"
+python -c "import aseis; print(aseis.__version__)"
+```
+
+Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
+
+## Troubleshooting
+
+- **pip installs aseis 0.0.0** and `import aseis` fails: 0.0.0 is an old placeholder; ask for `"aseis>=0.1"`.
+- **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
+- **Latest code**: `pip install git+https://github.com/seisbrain/aseis` (needs [rustup](https://rustup.rs)).
+
+## Original programs
+
+`aseis.reference` runs the compiled original programs for comparison. aseis does not ship them; most users do not need it.

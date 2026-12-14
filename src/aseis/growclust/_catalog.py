@@ -62,13 +62,22 @@ def _events(tables: T.EventTables) -> pd.DataFrame:
 
 def events_table(catalog) -> pd.DataFrame:
     """
-    The events table of :func:`aseis.growclust.relocate_tables` for
-    ``catalog`` (anything :func:`aseis.core.tables.to_tables` reads):
-    ``event_id`` (the tables' event ids: an event's resource id, ``x#2``
-    for the second event with id ``x``), ``time`` (``datetime64[ns]``),
-    ``latitude``, ``longitude`` and ``depth`` (m below sea level) of each
-    event's reference origin (the preferred one, else the last; NaN or NaT
-    without one), in catalog order.
+    Build the events table of :func:`aseis.growclust.relocate_tables` for a catalog.
+
+    Parameters
+    ----------
+    catalog : Catalog, Event, EventTables or Mapping
+        Anything :func:`aseis.core.tables.to_tables` reads.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per event, in catalog order: ``event_id`` (the tables'
+        event ids: an event's resource id, ``x#2`` for the second event
+        with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
+        ``longitude`` and ``depth`` (m below sea level) of each event's
+        reference origin (the preferred one, else the last; NaN or NaT
+        without one).
     """
     return _events(T.to_tables(catalog, read_picks=False))
 
@@ -117,14 +126,23 @@ def _comment(row) -> str:
 
 def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
     """
-    New ``origins`` rows (:func:`aseis.core.tables.new_rows`) of the
-    relocated rows of a result table of :func:`relocate_tables`: the
-    location (depth in m below sea level), ``depth_type`` "from
-    location", the RMS residual as ``standard_error``, the bootstrap MAD
-    uncertainties (horizontal and depth in m, time in s; NaN without
-    them) and a comment with the cluster number and size and the pair and
-    differential-time counts and residuals. Each becomes its event's
-    preferred origin.
+    Build new ``origins`` rows from a result table of :func:`relocate_tables`.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        A result table of :func:`aseis.growclust.relocate_tables`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One ``origins`` row (:func:`aseis.core.tables.new_rows`) per
+        relocated row: the location (depth in m below sea level),
+        ``depth_type`` "from location", the RMS residual as
+        ``standard_error``, the bootstrap MAD uncertainties (horizontal and
+        depth in m, time in s; NaN without them) and a comment with the
+        cluster number and size and the pair and differential-time counts
+        and residuals. Each becomes its event's preferred origin.
     """
     rows = table[table["relocated"].to_numpy()]
     h = rows["horizontal_uncertainty"].to_numpy(np.float64)
@@ -188,82 +206,153 @@ def relocate(
     **replaced,
 ):
     """
-    Relocate a catalog with GrowClust (Trugman & Shearer, 2017) or, with a
-    projection or travel-time grids, GrowClust3D (Trugman et al., 2023),
-    rewritten in Rust.
+    Relocate a catalog with GrowClust or GrowClust3D.
+
+    The algorithm is GrowClust (Trugman & Shearer, 2017) with a velocity
+    model, or GrowClust3D (Trugman et al., 2023) with a projection or
+    travel-time grids, both rewritten in Rust. For a plain events table use
+    :func:`aseis.growclust.relocate_tables`.
 
     Parameters
     ----------
-    catalog
-        An ObsPy or obsplus pydantic ``Catalog`` (or ``Event``) or event
-        tables (:class:`aseis.core.tables.EventTables`, or a mapping of
-        table names to DataFrames). The starting locations are the
-        events' reference origins (the preferred one, else the last; depths
-        in m below sea level); events without a time, latitude or longitude
-        there are left out with an :class:`UnusableEventWarning`. Events
-        are named by the tables' event ids (``x#2`` for the second event
-        with id ``x``), as :func:`aseis.core.relative.catalog_differential_times`
-        names them. For a plain events table use
-        :func:`aseis.growclust.relocate_tables`.
-    stations
-        An ObsPy Inventory or a station or channel table (elevations in
-        m); see :func:`aseis.growclust.relocate_tables`.
-    differential_times, velocity_model, grids, projection
-        Those of :func:`aseis.growclust.relocate_tables` (``cc`` is the
-        correlation GrowClust reads; ``weight`` is optional and not read).
-    min_cc, max_station_distance_km, max_rms, ..., shallow
-        The algorithm parameters of :func:`aseis.growclust.relocate_tables`;
-        None takes the default in :data:`aseis.growclust.DEFAULTS`.
-    output
-        ``"pydantic"``, ``"obspy"`` or ``"tables"``; None (default) returns
-        the kind of ``catalog`` (:func:`aseis.core.tables.check_output`).
-        ``"tables"`` returns event tables
-        (:class:`aseis.core.tables.EventTables`) with the new origins, not
-        the result table of :func:`aseis.growclust.relocate_tables`: the
-        cluster, cluster size, pair and differential-time counts and
-        ``rms_p``/``rms_s`` of each event are in its new origin's comment,
-        and per result row in ``results["events"]`` with
-        ``return_results`` (``catalog_index`` names the event); for the
-        table call ``relocate_tables(events_table(catalog), ...)``.
-    inplace
-        Add the origins to the events of ``catalog`` (of the output's kind)
-        and return it. Otherwise (default) ``catalog`` is not changed; an
-        object output of the input's kind shares every unchanged object
-        with ``catalog`` (the existing origins, picks, ... of every event),
-        so a full copy is avoided: results share unchanged objects with the
-        input; deepcopy to edit them. Every output event has its own lists.
-    return_results
-        Also return the binding's result dict (see
-        :func:`aseis.growclust.relocate_arrays`; depths in km) with
-        ``catalog_index`` (the position in ``catalog`` of the event of each
-        result row: for a mapping of tables, the row of its ``events``
-        table, -1 for an event only other tables name; events the tables
-        leave out have none) and ``timings``
-        (seconds: ``catalog`` (reading the tables), ``collect``,
-        ``tables``, ``rust`` and ``output``, which replaces the former
-        ``copy`` and ``attach``).
-
-    Parameters and sizes are checked before the catalog is read.
+    catalog : Catalog, Event, EventTables or Mapping
+        An ObsPy or obsplus pydantic catalog or event, or event tables.
+    stations : Inventory or pandas.DataFrame
+        An ObsPy Inventory, or a station or channel table (elevations in m).
+    differential_times : pandas.DataFrame
+        The differential times of :func:`aseis.growclust.relocate_tables`.
+    velocity_model : VelocityModel, optional
+        Layered model (depths in km below sea level); give this or ``grids``.
+    grids : Mapping, optional
+        ``("NET.STA", "P" or "S")`` to travel-time grids; selects GrowClust3D.
+    projection : Projection, optional
+        The GrowClust3D frame; selects GrowClust3D.
+    min_cc : float, default 0.6
+        Smallest correlation of a "good" observation (``rmin``).
+    max_station_distance_km : float, default 80.0
+        Largest station distance (km) of a good observation (``delmax``).
+    max_rms : float, default 0.2
+        Largest RMS residual (s) of a cluster merge (``rmsmax``).
+    min_pair_cc : float, default 0.0
+        Smallest mean correlation of an event pair to keep the pair.
+    min_cc_keep : float, default 0.0
+        Smallest correlation of an observation to keep it at all (``rmincut``).
+    min_good : int, default 0
+        Smallest number of good observations to keep an event pair.
+    p_only : bool, default False
+        Keep only P differential times (``iponly``).
+    n_bootstrap : int, default 0
+        Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
+    min_ray_parameter : float, default 0.0
+        Smallest P ray parameter (s/km) of a velocity model's tables.
+    distmax : float, default 8.0
+        Largest distance (km) between two cluster centroids to try a merge.
+    distmax2 : float, default 6.0
+        Largest distance (km) between the relocated centroids of a merge.
+    nclustshiftmin : int, default 1
+        Smallest cluster size (events) to which the shift limits apply.
+    hshiftmax : float, default 2.0
+        Largest horizontal shift (km) of a cluster centroid in a merge.
+    vshiftmax : float, default 2.0
+        Largest vertical shift (km) of a cluster centroid in a merge.
+    rmedmax : float, default 0.1
+        Largest median absolute residual (s) of a merge.
+    boxwid : float, default 3.0
+        Initial width (km) of the shrinking search box.
+    nit : int, default 15
+        Number of shrinking-box iterations.
+    norm : int, default 1
+        Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
+    tdifmax : float, default 30.0
+        Largest absolute differential time (s); larger ones are left out.
+    seed : int, default 0
+        Seed of the bootstrap's random streams (``iseed``).
+    samp_type : int, default 2
+        Resampling: 1 = within each event pair, 2 = all differential times.
+    vpvs_factor : float, default 1.732
+        Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
+    maxlink : int, default 12
+        GrowClust3D: largest number of event pairs linking two clusters.
+    nbeststa : int, default 24
+        GrowClust3D: number of best correlations averaged into a similarity.
+    torgdifmax : float, default 10.0
+        GrowClust3D: largest origin-time correction (s) of a merge.
+    shallow : str, default "flat"
+        GrowClust3D: travel times above the grid top (see Notes).
+    output : str, optional
+        ``"pydantic"``, ``"obspy"`` or ``"tables"``; None: the kind of ``catalog``.
+    inplace : bool, default False
+        Add the new origins to the events of ``catalog`` and return it.
+    return_results : bool, default False
+        Also return the engine's result dictionary.
 
     Returns
     -------
-    The catalog in which every relocated event (part of a cluster of two
-    or more) has a new preferred origin (depth in m below sea level) with
-    the cluster number, size, data counts and residuals in a comment, the
-    RMS residual as ``quality.standard_error`` and, with enough bootstrap
-    resamples, the MAD uncertainties (horizontal in ``origin_uncertainty``,
-    depth and time errors). Other events keep their origins. With
-    ``return_results``, a tuple ``(catalog, results)``. GrowClust's own
-    warnings subclass :class:`aseis.growclust.GrowClustWarning` and, where
-    one exists, the shared kind of :mod:`aseis.core.warnings`. Reading the
-    catalog (:func:`aseis.core.tables.to_tables`) raises shared warnings
-    that are not GrowClust's: objects that repeat a resource id within an
-    event are used once (``DuplicateWarning``), times outside
-    ``datetime64[ns]`` of objects GrowClust does not use are dropped
-    (the shared ``TimeOutOfRangeWarning``, not
-    :class:`aseis.growclust.TimeOutOfRangeWarning`, which is for relocated
-    times), and events that the tables leave out are unchanged
-    (``EventSkippedWarning``).
+    Catalog or EventTables, or tuple of (Catalog or EventTables, dict)
+        The catalog (of the ``output`` kind) in which every relocated event
+        (part of a cluster of two or more) has a new preferred origin
+        (depth in m below sea level) with the cluster number, size, data
+        counts and residuals in a comment, the RMS residual as
+        ``quality.standard_error`` and, with enough bootstrap resamples,
+        the MAD uncertainties (horizontal in ``origin_uncertainty``, depth
+        and time errors). Other events keep their origins. With
+        ``return_results``, the tuple ``(catalog, results)``: the binding's
+        dict (see :func:`aseis.growclust.relocate_arrays`; depths in km)
+        with ``catalog_index`` (the position in ``catalog`` of the event of
+        each result row: for a mapping of tables, the row of its ``events``
+        table, -1 for an event only other tables name; events the tables
+        leave out have none) and ``timings`` (seconds: ``catalog`` (reading
+        the tables), ``collect``, ``tables``, ``rust`` and ``output``).
+
+    Raises
+    ------
+    TypeError
+        For a former keyword name (``rmin``, ``nboot``, ...), which the
+        message replaces, and for a DataFrame as ``catalog``.
+    ValueError
+        As :func:`aseis.growclust.relocate_tables`, and for an invalid
+        ``output``.
+
+    Warns
+    -----
+    GrowClustWarning
+        As :func:`aseis.growclust.relocate_tables`.
+    DuplicateWarning
+        Objects that repeat a resource id within an event are used once.
+    TimeOutOfRangeWarning
+        Times outside ``datetime64[ns]`` of objects GrowClust does not use
+        are dropped (the shared warning, not
+        :class:`aseis.growclust.TimeOutOfRangeWarning`, which is for
+        relocated times).
+    EventSkippedWarning
+        Events that the tables leave out are unchanged.
+
+    Notes
+    -----
+    Parameters and sizes are checked before the catalog is read. Options
+    given as None take the value in :data:`aseis.growclust.DEFAULTS`; see
+    :func:`aseis.growclust.relocate_tables` for the inputs and options.
+
+    The starting locations are the events' reference origins (the
+    preferred one, else the last; depths in m below sea level); events
+    without a time, latitude or longitude there are left out with an
+    :class:`aseis.growclust.UnusableEventWarning`. Events are named by the
+    tables' event ids (``x#2`` for the second event with id ``x``), as
+    :func:`aseis.core.relative.catalog_differential_times` names them.
+
+    ``output="tables"`` returns event tables
+    (:class:`aseis.core.tables.EventTables`) with the new origins, not the
+    result table of :func:`aseis.growclust.relocate_tables`: the cluster,
+    cluster size, pair and differential-time counts and ``rms_p`` and
+    ``rms_s`` of each event are in its new origin's comment, and per result
+    row in ``results["events"]`` with ``return_results``. For the table
+    call ``relocate_tables(events_table(catalog), ...)``.
+
+    Without ``inplace``, ``catalog`` is not changed; an object output of the
+    input's kind shares every unchanged object with ``catalog`` (the
+    existing origins, picks, ... of every event), so a full copy is
+    avoided. Deep-copy the result to edit those objects. Every output event
+    has its own lists.
     """
     if replaced:
         # The former names and the binding's names name their replacement.

@@ -18,6 +18,7 @@ updates.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -25,7 +26,14 @@ import pandas as pd
 import pytest
 from aseis._aseis import hypodd as _hypodd
 from conftest import requires_reference
-from hypodd_helpers import SMALL, noisy_dataset, slow, with_arrivals
+from hypodd_helpers import (
+    SMALL,
+    noisy_dataset,
+    relocate_in_file_frame,
+    slow,
+    with_arrivals,
+    write_hypodd_files,
+)
 from obspy import UTCDateTime
 from obspy.geodetics import gps2dist_azimuth
 
@@ -612,3 +620,67 @@ class TestNumbering:
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[1].startswith("smi:local/aseis/event/")
+
+
+@pytest.mark.parametrize(
+    ("data", "top_shift"),
+    [("both", 0.0), ("ct", 0.0), ("cc", 0.0), ("ct", -1.5), ("ct", 1.5)],
+)
+def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
+    """
+    relocate_df(**io.read_inputs("hypoDD.inp")) against the compiled hypoDD
+    on the same files (SVD), for each data selection. dt.cc has pairs of
+    unknown origin time correction (-999), which both drop, also with
+    cross-correlation data only: read as 0 there, they put 16 to 48 more cc P
+    times per event into the port than into hypoDD, and moved events by up to
+    7 m. The layer tops moved by ``top_shift`` km (events and stations
+    stay) check the frame: hypoDD's surface is depth 0 whatever the first
+    top, so stations at elevation 0 under a top of -1.5 km stay inside the
+    model (with the first top as the surface, depths differed by up to
+    391 m). Locations agree within 3 m (hypoDD's single precision) and the
+    data counts within 3: reweighting in single precision moves a few
+    observations across the residual cutoffs.
+    """
+    from aseis.core.programs import run_program
+
+    kinds = {"both": ("cc", "ct"), "ct": ("ct",), "cc": ("cc",)}[data]
+    write_hypodd_files(
+        tmp_path,
+        data=data,
+        top_shift=top_shift,
+        solver="svd",
+        min_obs_ct=4,
+        min_obs_cc=4,
+    )
+    run_program("hypoDD", ["hypoDD.inp"], cwd=tmp_path, timeout=300)
+    reloc = io.read_reloc(tmp_path / "hypoDD.reloc")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    dropped = [] if data == "ct" else [hypodd.DataDroppedWarning]
+    assert [w.category for w in caught] == dropped
+    out = hypodd.relocate_df(**inputs)
+    out = out.set_index(out["event_id"].astype(int)).loc[reloc["id"]]
+    assert len(reloc) == len(out) == 12 and out["relocated"].all()
+    # The crate on the raw file contents (unknown OTCs included, layer tops
+    # as in the file) agrees with both.
+    ev = relocate_in_file_frame(tmp_path, kinds)
+    for column in ("n_cc_p", "n_cc_s", "n_ct_p", "n_ct_s"):
+        np.testing.assert_array_equal(ev[column], out[column].to_numpy())
+    h = [
+        gps2dist_azimuth(*a)[0]
+        for a in zip(
+            reloc["latitude"],
+            reloc["longitude"],
+            out["latitude"],
+            out["longitude"],
+            strict=True,
+        )
+    ]
+    assert max(h) < 3.0
+    np.testing.assert_allclose(out["depth"], reloc["depth"] * 1000, atol=3.0)
+    for column in ("n_cc_p", "n_cc_s", "n_ct_p", "n_ct_s"):
+        diff = np.abs(out[column].to_numpy() - reloc[column].to_numpy())
+        assert diff.max() <= 3, column
+    for kind in ("cc", "ct"):
+        assert (reloc[f"n_{kind}_p"].sum() > 0) == (kind in kinds)

@@ -1,0 +1,15 @@
+[package]
+name = "aseis-pick"
+description = "Phase detectors and pickers: FilterPicker, STA/LTA triggers, Baer-Kradolfer, AR-AIC, AIC onsets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

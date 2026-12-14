@@ -18,6 +18,7 @@ mod hash;
 mod hypodd;
 mod hypoinverse;
 mod nonlinloc;
+mod pick;
 
 fn add_submodule(
     parent: &Bound<'_, PyModule>,
@@ -44,5 +45,6 @@ fn _aseis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "hypodd", hypodd::register)?;
     add_submodule(m, "hypoinverse", hypoinverse::register)?;
     add_submodule(m, "nonlinloc", nonlinloc::register)?;
+    add_submodule(m, "pick", pick::register)?;
     Ok(())
 }

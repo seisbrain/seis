@@ -9,7 +9,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/aseis/blob/main/LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Faseis-b4441f)](https://seisbrain.github.io/aseis/)
 
-A complete earthquake seismology environment in Python: association, location, relocation and focal mechanisms on ObsPy catalogs.
+A complete earthquake seismology environment in Python: picking, association, location, relocation and focal mechanisms, on ObsPy streams and catalogs, pandas tables or numpy arrays.
 
 **Documentation: https://seisbrain.github.io/aseis/**
 

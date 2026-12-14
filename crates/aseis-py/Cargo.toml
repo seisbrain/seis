@@ -18,6 +18,7 @@ aseis-hash = { path = "../aseis-hash" }
 aseis-hypodd = { path = "../aseis-hypodd" }
 aseis-hypoinverse = { path = "../aseis-hypoinverse" }
 aseis-nonlinloc = { path = "../aseis-nonlinloc" }
+aseis-pick = { path = "../aseis-pick" }
 arrow-array = { version = "60.1", features = ["ffi"] }
 arrow-buffer = "60.1"
 arrow-data = { version = "60.1", features = ["ffi"] }

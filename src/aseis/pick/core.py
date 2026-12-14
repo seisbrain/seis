@@ -1,0 +1,714 @@
+"""Characteristic functions, triggers and pickers on ObsPy streams and arrays."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from obspy import Stream, Trace
+
+from aseis._aseis import pick as _pick
+from aseis.core import tables as T
+from aseis.core import warnings as aw
+from aseis.core.params import Defaults
+
+#: Defaults of the parameters left ``None``, from the Rust binding, by
+#: method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
+#: ``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
+#: ``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
+#: ``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
+#: ``delete_long``) and ``"phases"``, the phase hint by component.
+DEFAULTS = Defaults(_pick.DEFAULTS)
+
+#: Methods of :func:`characteristic` and :func:`trigger`.
+METHODS = tuple(_pick.METHODS)
+
+#: Columns of the pick tables after the pick schema of
+#: :mod:`aseis.core.schema` (``event_id`` left out): ``strength`` (the
+#: method's measure of the pick, see each function), ``end_time`` (the
+#: trigger's end; NaT for pickers) and ``period`` (s, FilterPicker's trigger
+#: band; NaN otherwise).
+EXTRA_COLUMNS = ("strength", "end_time", "period")
+
+_POLARITY = {1: "positive", -1: "negative", 0: "undecidable"}
+
+
+class PickWarning(aw.AseisWarning):
+    """Base class of the warnings of :mod:`aseis.pick`."""
+
+
+class PickSkippedWarning(PickWarning, aw.PickSkippedWarning):
+    """Picks :func:`refine` leaves unchanged: no trace holds them."""
+
+
+class StationSkippedWarning(PickWarning):
+    """
+    Stations :func:`ar_aic` leaves out: no vertical and two horizontals at
+    the same time, or components of different sampling rates or sample
+    times.
+    """
+
+
+# ------------------------------------------------------------------ inputs
+
+
+def _method_params(method: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """The given parameters of ``method`` (``TypeError`` for others)."""
+    if method not in METHODS:
+        raise ValueError(f"unknown method {method!r}; use one of {list(METHODS)}")
+    known = set(DEFAULTS[method]) - {"on", "off"}
+    unknown = sorted(set(params) - known)
+    if unknown:
+        raise TypeError(
+            f"method {method!r} takes no parameter(s) {unknown}; known: {sorted(known)}"
+        )
+    return {k: v for k, v in params.items() if v is not None}
+
+
+def _given(section: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """The parameters of ``DEFAULTS[section]`` that are not None."""
+    return DEFAULTS[section].given(**params)
+
+
+def _array_traces(data) -> list[np.ndarray]:
+    """A 1-D array, the rows of a 2-D array, or a sequence of 1-D arrays, as
+    float64 arrays (not copied when already float64)."""
+    if isinstance(data, np.ndarray) and data.ndim in (1, 2):
+        rows = [data] if data.ndim == 1 else list(data)
+    elif isinstance(data, np.ndarray):
+        raise ValueError(f"data must be 1-D or 2-D, not {data.ndim}-D")
+    else:
+        rows = list(data)
+    return [np.asarray(r, dtype=np.float64) for r in rows]
+
+
+def _rates(sampling_rate, n: int) -> np.ndarray:
+    rate = np.asarray(sampling_rate, dtype=np.float64)
+    if rate.ndim == 0:
+        return np.full(n, float(rate))
+    return np.ascontiguousarray(rate)
+
+
+def _stream(stream) -> list[Trace]:
+    """The traces of a Stream, Trace or sequence of traces, split at gaps
+    (masked samples)."""
+    st = Stream([stream]) if isinstance(stream, Trace) else Stream(list(stream))
+    if any(np.ma.is_masked(tr.data) for tr in st):
+        st = st.split()
+    return list(st)
+
+
+def _data(tr: Trace) -> np.ndarray:
+    """A trace's samples as float64 (not copied when already float64)."""
+    return np.ascontiguousarray(tr.data, dtype=np.float64)
+
+
+def _phased(traces: list[Trace], phases: Mapping[str, str] | None):
+    """The traces whose component (last letter of the channel code) has a
+    phase hint, with the hint."""
+    rule = DEFAULTS["phases"] if phases is None else phases
+    rule = {str(k).upper(): str(v) for k, v in rule.items()}
+    out = []
+    for tr in traces:
+        hint = rule.get(tr.stats.channel[-1:].upper())
+        if hint is not None:
+            out.append((tr, hint))
+    return out
+
+
+# ----------------------------------------------------------------- outputs
+
+
+def _times(traces: list[Trace], trace: np.ndarray, index: np.ndarray) -> np.ndarray:
+    """``datetime64[ns]`` of samples ``index`` of traces ``trace``."""
+    start = np.array([tr.stats.starttime.ns for tr in traces], dtype=np.int64)
+    rate = np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64)
+    trace = np.asarray(trace, dtype=np.int64)
+    if not len(trace):
+        return np.array([], dtype="datetime64[ns]")
+    offset = np.round(np.asarray(index, dtype=np.float64) * (1e9 / rate[trace]))
+    return (start[trace] + offset.astype(np.int64)).astype("datetime64[ns]")
+
+
+def _table(
+    method: str,
+    traces: list[Trace],
+    trace: np.ndarray,
+    index: np.ndarray,
+    phase_hint,
+    *,
+    uncertainty=None,
+    polarity=None,
+    onset=None,
+    strength=None,
+    end_index=None,
+    period=None,
+) -> pd.DataFrame:
+    """The pick table of picks at samples ``index`` of traces ``trace``."""
+    n = len(trace)
+    nan = np.full(n, np.nan)
+
+    def codes(attr: str) -> list[str]:
+        return [getattr(traces[i].stats, attr) for i in trace]
+
+    df = T.new_rows(
+        "picks",
+        "pick",
+        time=_times(traces, trace, index),
+        network=codes("network"),
+        station=codes("station"),
+        location=codes("location"),
+        channel=codes("channel"),
+        phase_hint=list(phase_hint)
+        if not isinstance(phase_hint, str)
+        else [phase_hint] * n,
+        polarity=[None] * n if polarity is None else list(polarity),
+        onset=[None] * n if onset is None else list(onset),
+        uncertainty=nan
+        if uncertainty is None
+        else np.asarray(uncertainty, dtype=float),
+        evaluation_mode=["automatic"] * n,
+        evaluation_status=["preliminary"] * n,
+        method_id=[f"smi:local/aseis/method/pick/{method}"] * n,
+    ).drop(columns="event_id")
+    df["strength"] = nan if strength is None else np.asarray(strength, dtype=float)
+    df["end_time"] = (
+        np.full(n, np.datetime64("NaT", "ns"))
+        if end_index is None
+        else _times(traces, trace, end_index)
+    )
+    df["period"] = nan if period is None else np.asarray(period, dtype=float)
+    return df.sort_values("time", kind="stable", ignore_index=True)
+
+
+def empty_picks() -> pd.DataFrame:
+    """An empty pick table with the columns of every pick table here."""
+    return _table("none", [], np.array([], dtype=np.int64), np.array([]), [])
+
+
+# --------------------------------------------------------- characteristic
+
+
+def characteristic(
+    data, method: str = "recursive", *, sampling_rate: float | None = None, **params
+):
+    """
+    Characteristic functions of a stream, trace or array.
+
+    Parameters
+    ----------
+    data
+        An ObsPy Stream or Trace, or a numpy array (1-D, or 2-D with one
+        trace per row) or a sequence of 1-D arrays.
+    method
+        ``"classic"`` (Allen, 1978), ``"recursive"`` (Withers et al.,
+        1998), ``"delayed"`` (delayed STA/LTA), ``"carl"`` (Earthworm's
+        carlSTAtrig), ``"z"`` (Z-detector) or ``"filterpicker"`` (the
+        summary function of Lomax et al., 2012).
+    sampling_rate
+        Samples per second (one, or one per trace) of array input; taken
+        from the traces of a stream.
+    **params
+        The method's parameters, in seconds where they are windows; see
+        ``DEFAULTS[method]`` (``on`` and ``off`` are for :func:`trigger`).
+
+    Returns
+    -------
+    For a Stream or Trace, a copy whose data are the functions (float64);
+    for an array, an array of the same shape (1-D or 2-D, the rows of a
+    2-D array computed in parallel); for a sequence, a list of arrays.
+    """
+    kw = _method_params(method, params)
+    if isinstance(data, Stream | Trace):
+        traces = _stream(data)
+        arrays = [_data(tr) for tr in traces]
+        rates = np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64)
+        cfs = _pick.characteristic(arrays, rates, method, **kw)
+        out = []
+        for tr, cf in zip(traces, cfs, strict=True):
+            new = Trace(data=cf, header=tr.stats.copy())
+            out.append(new)
+        return out[0] if isinstance(data, Trace) and len(out) == 1 else Stream(out)
+    if sampling_rate is None:
+        raise ValueError("sampling_rate is needed for array input")
+    arrays = _array_traces(data)
+    rates = _rates(sampling_rate, len(arrays))
+    if isinstance(data, np.ndarray):
+        out = _pick.characteristic(arrays, rates, method, stack=True, **kw)
+        return out[0] if data.ndim == 1 else out.reshape(data.shape)
+    return list(_pick.characteristic(arrays, rates, method, **kw))
+
+
+# ----------------------------------------------------------------- trigger
+
+
+def trigger_arrays(
+    data,
+    sampling_rate,
+    method: str = "recursive",
+    *,
+    on: float | None = None,
+    off: float | None = None,
+    max_length: float | None = None,
+    delete_long: bool | None = None,
+    **params,
+) -> pd.DataFrame:
+    """
+    Triggers of the characteristic function ``method`` of arrays (see
+    :func:`trigger`). Returns one row per trigger: ``trace`` (the row or
+    sequence position), ``index`` (first sample at or above ``on``),
+    ``end_index`` (last sample before the function falls below ``off``)
+    and ``strength`` (the function's maximum between them).
+    """
+    kw = _method_params(method, params)
+    kw.update(_given("trigger", {"max_length": max_length, "delete_long": delete_long}))
+    arrays = _array_traces(data)
+    r = _pick.trigger(
+        arrays, _rates(sampling_rate, len(arrays)), method, on=on, off=off, **kw
+    )
+    return pd.DataFrame(
+        {
+            "trace": r["trace"],
+            "index": r["on"],
+            "end_index": r["off"],
+            "strength": r["strength"],
+        }
+    )
+
+
+def trigger(
+    stream,
+    method: str = "recursive",
+    *,
+    on: float | None = None,
+    off: float | None = None,
+    max_length: float | None = None,
+    delete_long: bool | None = None,
+    phases: Mapping[str, str] | None = None,
+    **params,
+) -> pd.DataFrame:
+    """
+    Trigger onsets of a characteristic function as picks.
+
+    A trigger switches on at the first sample where the function reaches
+    ``on`` and off at the last sample before it falls below ``off`` (ObsPy's
+    ``trigger_onset``). Each trigger is a pick at its first sample.
+
+    Parameters
+    ----------
+    stream
+        An ObsPy Stream, Trace or sequence of traces. Gaps (masked samples)
+        split traces.
+    method
+        One of :data:`METHODS` (see :func:`characteristic`).
+    on, off
+        Thresholds (``off <= on``); ``None`` takes ``DEFAULTS[method]``.
+    max_length
+        Longest trigger (s); a longer one ends after ``max_length`` (a new
+        one can start where the function is above ``on`` again), or with
+        ``delete_long`` is dropped. ``None``: no limit.
+    phases
+        Phase hint by component, the last letter of the channel code
+        (default ``DEFAULTS["phases"]``: ``{"Z": "P"}``, so only vertical
+        components are picked, as P). Traces of other components are not
+        picked; ``{"Z": "P", "N": "S", "E": "S"}`` also picks horizontals
+        as S, though a trigger cannot tell P from S: P arrivals on the
+        horizontals then come out as S too.
+    **params
+        The method's parameters (``DEFAULTS[method]``).
+
+    Returns
+    -------
+    A pick table (:data:`EXTRA_COLUMNS`): ``strength`` is the function's
+    maximum during the trigger, ``end_time`` its last sample.
+    """
+    kw = _method_params(method, params)
+    kw.update(_given("trigger", {"max_length": max_length, "delete_long": delete_long}))
+    picked = _phased(_stream(stream), phases)
+    traces = [tr for tr, _ in picked]
+    r = _pick.trigger(
+        [_data(tr) for tr in traces],
+        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        method,
+        on=on,
+        off=off,
+        **kw,
+    )
+    hints = [picked[i][1] for i in r["trace"]]
+    return _table(
+        method,
+        traces,
+        r["trace"],
+        r["on"],
+        hints,
+        strength=r["strength"],
+        end_index=r["off"],
+    )
+
+
+# ------------------------------------------------------------ filterpicker
+
+
+def filterpicker_arrays(data, sampling_rate, **config) -> pd.DataFrame:
+    """
+    FilterPicker on arrays (see :func:`filterpicker`). Returns one row per
+    pick: ``trace``, ``index`` (pick sample), ``trigger`` (trigger sample),
+    ``uncertainty`` (s), ``polarity`` (1 up, -1 down, 0 undecidable),
+    ``strength``, ``band`` and ``period`` (s).
+    """
+    arrays = _array_traces(data)
+    r = _pick.filterpicker(
+        arrays, _rates(sampling_rate, len(arrays)), **_given("filterpicker", config)
+    )
+    return pd.DataFrame({k: r[k] for k in r})
+
+
+def filterpicker(
+    stream, *, phases: Mapping[str, str] | None = None, **config
+) -> pd.DataFrame:
+    """
+    Pick onsets with FilterPicker (Lomax, Satriano & Vassallo, 2012).
+
+    The data are differenced and filtered into bands of corner periods
+    ``Δt, 2Δt, 4Δt, ...`` up to the first at or above ``filter_window``;
+    each band's envelope is
+    compared with its running mean and deviation over ``long_window``, and
+    the largest of these characteristic functions triggers where it exceeds
+    ``trigger_threshold``. The trigger becomes a pick when the function's
+    mean over the next ``up_window`` exceeds ``pick_threshold``; the pick is
+    the last sample before the trigger where the trigger band was still at
+    its background level.
+
+    Parameters
+    ----------
+    stream
+        An ObsPy Stream, Trace or sequence of traces.
+    phases
+        Phase hint by component (see :func:`trigger`; default only vertical
+        components, as P).
+    **config
+        ``filter_window``, ``long_window``, ``up_window`` (s),
+        ``trigger_threshold``, ``pick_threshold``, ``period_ratio`` and
+        ``legacy_filterpicker110`` (reproduce filterpicker 1.1.0); see
+        ``DEFAULTS["filterpicker"]``.
+
+    Returns
+    -------
+    A pick table with the pick ``uncertainty`` (s, the time from pick to
+    trigger) and ``polarity``; ``strength`` is the characteristic function
+    at the trigger and ``period`` the trigger band's corner period.
+    """
+    config = _given("filterpicker", config)
+    config.pop("on", None)
+    config.pop("off", None)
+    picked = _phased(_stream(stream), phases)
+    traces = [tr for tr, _ in picked]
+    r = _pick.filterpicker(
+        [_data(tr) for tr in traces],
+        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        **config,
+    )
+    return _table(
+        "filterpicker",
+        traces,
+        r["trace"],
+        r["index"],
+        [picked[i][1] for i in r["trace"]],
+        uncertainty=r["uncertainty"],
+        polarity=[_POLARITY[int(p)] for p in r["polarity"]],
+        strength=r["strength"],
+        period=r["period"],
+    )
+
+
+# -------------------------------------------------------------------- baer
+
+
+def baer_arrays(data, sampling_rate, **config) -> pd.DataFrame:
+    """
+    Baer-Kradolfer picks of arrays (see :func:`baer`): at most one row per
+    trace with ``trace``, ``index``, ``polarity`` (1, -1, 0), ``quality``
+    (0 best to 4) and ``amplitude_ratio``.
+    """
+    arrays = _array_traces(data)
+    r = _pick.baer(arrays, _rates(sampling_rate, len(arrays)), **_given("baer", config))
+    return pd.DataFrame({k: r[k] for k in r})
+
+
+def baer(stream, *, phases: Mapping[str, str] | None = None, **config) -> pd.DataFrame:
+    """
+    The first P onset of each trace by the Baer & Kradolfer (1987) picker
+    (ObsPy's ``pk_baer``).
+
+    Parameters
+    ----------
+    stream
+        An ObsPy Stream, Trace or sequence of traces.
+    phases
+        Phase hint by component (see :func:`trigger`).
+    **config
+        ``max_down``, ``min_up``, ``noise_window`` and ``amplitude_window``
+        (s; ObsPy's ``tdownmax``, ``tupevent``, ``preset_len`` and
+        ``p_dur`` in samples), ``trigger_threshold`` and
+        ``update_threshold`` (``thr1``, ``thr2``); see ``DEFAULTS["baer"]``.
+
+    Returns
+    -------
+    A pick table with ``polarity``, ``onset`` (impulsive for quality 0 or
+    1, else emergent) and ``strength``, the ratio of the maximum amplitude
+    after the pick to that before it.
+    """
+    picked = _phased(_stream(stream), phases)
+    traces = [tr for tr, _ in picked]
+    r = _pick.baer(
+        [_data(tr) for tr in traces],
+        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        **_given("baer", config),
+    )
+    return _table(
+        "baer",
+        traces,
+        r["trace"],
+        r["index"],
+        [picked[i][1] for i in r["trace"]],
+        polarity=[_POLARITY[int(p)] for p in r["polarity"]],
+        onset=["impulsive" if q <= 1 else "emergent" for q in r["quality"]],
+        strength=r["amplitude_ratio"],
+    )
+
+
+# ------------------------------------------------------------------ ar_aic
+
+
+def ar_aic_arrays(z, n, e, sampling_rate, **config) -> pd.DataFrame:
+    """
+    AR-AIC picks of three-component arrays (see :func:`ar_aic`): ``z``,
+    ``n`` and ``e`` hold one trace each per station (1-D, 2-D rows or
+    sequences of arrays). Returns one row per station: ``p`` and ``s``
+    (samples, -1 for none) and ``s_component`` (1 for ``n``, 2 for ``e``).
+    """
+    zs, ns, es = _array_traces(z), _array_traces(n), _array_traces(e)
+    r = _pick.ar_aic(
+        zs, ns, es, _rates(sampling_rate, len(zs)), **_given("ar_aic", config)
+    )
+    return pd.DataFrame({k: r[k] for k in r})
+
+
+_HORIZONTALS = (("N", "E"), ("1", "2"))
+
+
+def _overlap(a: Trace, b: Trace) -> float:
+    """Seconds of time span the two traces share (negative: none)."""
+    return min(a.stats.endtime, b.stats.endtime) - max(
+        a.stats.starttime, b.stats.starttime
+    )
+
+
+def _stations(traces: list[Trace]):
+    """
+    Three-component groups ``(z, h1, h2)``: each vertical segment with the
+    horizontal segments of its station and band that overlap it most, and
+    the names of the groups left out, with the reason.
+    """
+    groups: dict[tuple, dict[str, list[Trace]]] = {}
+    for tr in traces:
+        s = tr.stats
+        key = (s.network, s.station, s.location, s.channel[:-1])
+        groups.setdefault(key, {}).setdefault(s.channel[-1:].upper(), []).append(tr)
+    complete, skipped = [], []
+    for key, comps in groups.items():
+        name = ".".join(key[:3]) + "." + key[3] + "?"
+        pair = next((p for p in _HORIZONTALS if p[0] in comps and p[1] in comps), None)
+        if "Z" not in comps or pair is None:
+            skipped.append(name)
+            continue
+        for z in comps["Z"]:
+            h = [max(comps[c], key=lambda tr: _overlap(z, tr)) for c in pair]
+            if any(_overlap(z, tr) <= 0 for tr in h):
+                skipped.append(name)
+            else:
+                complete.append((z, h[0], h[1]))
+    return complete, skipped
+
+
+def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
+    """The three traces trimmed to their common time span (copies), or None
+    when they do not share one sampling rate and sample grid."""
+    if len({tr.stats.sampling_rate for tr in group}) > 1:
+        return None
+    st = Stream(list(group)).copy()
+    start = max(tr.stats.starttime for tr in st)
+    end = min(tr.stats.endtime for tr in st)
+    st.trim(start, end, nearest_sample=True)
+    # Equal sample indices must be equal times (1% of a sample).
+    tolerance = 0.01 / group[0].stats.sampling_rate
+    starts = [tr.stats.starttime for tr in st]
+    if max(starts) - min(starts) > tolerance:
+        return None
+    npts = min(tr.stats.npts for tr in st)
+    for tr in st:
+        tr.data = tr.data[:npts]
+    return list(st)
+
+
+def ar_aic(stream, **config) -> pd.DataFrame:
+    """
+    P and S onsets of three-component stations by the AR-AIC picker
+    (Akazawa, 2004; Leonard & Kennett, 1999; ObsPy's ``ar_pick``).
+
+    Traces are grouped by network, station, location and channel band (the
+    channel code without its last letter); a group needs a vertical (``Z``)
+    and two horizontals (``N`` and ``E``, or ``1`` and ``2``). Each vertical
+    segment (gaps split traces) is paired with the horizontal segments that
+    overlap it most, and the three are trimmed to their common span; they
+    must have one sampling rate and sample grid. Groups without that are
+    left out with a :class:`StationSkippedWarning`.
+
+    Parameters
+    ----------
+    stream
+        An ObsPy Stream or sequence of traces.
+    **config
+        ``low`` and ``high`` (band-pass corners, Hz), ``lta_p``, ``sta_p``,
+        ``lta_s``, ``sta_s``, ``window_p``, ``window_s`` (s), ``order_p``,
+        ``order_s`` (autoregressive orders), ``s_pick`` and
+        ``legacy_obspy`` (reproduce ObsPy 1.5.2); see ``DEFAULTS["ar_aic"]``.
+
+    Returns
+    -------
+    A pick table: a P pick on the vertical and an S pick on the horizontal
+    with the larger amplitude, where found.
+    """
+    found, skipped = _stations(_stream(stream))
+    aw.warn_events(
+        StationSkippedWarning,
+        "left out: no vertical and two horizontals at the same time",
+        skipped,
+        noun="station(s)",
+    )
+    aligned = [(g, _aligned(g)) for g in found]
+    aw.warn_events(
+        StationSkippedWarning,
+        "left out: components of different sampling rates or sample times",
+        [g[0].id for g, a in aligned if a is None],
+        noun="station(s)",
+    )
+    groups = [a for _, a in aligned if a is not None]
+    rates = np.array([g[0].stats.sampling_rate for g in groups], dtype=np.float64)
+    r = _pick.ar_aic(
+        [_data(g[0]) for g in groups],
+        [_data(g[1]) for g in groups],
+        [_data(g[2]) for g in groups],
+        rates,
+        **_given("ar_aic", config),
+    )
+    traces, trace, index, hint = [], [], [], []
+    for i, g in enumerate(groups):
+        for phase, k, tr in (
+            ("P", r["p"][i], g[0]),
+            ("S", r["s"][i], g[int(r["s_component"][i])]),
+        ):
+            if k >= 0:
+                trace.append(len(traces))
+                traces.append(tr)
+                index.append(k)
+                hint.append(phase)
+    return _table(
+        "ar_aic", traces, np.array(trace, dtype=np.int64), np.array(index), hint
+    )
+
+
+# ------------------------------------------------------------------ refine
+
+
+def _window(window) -> dict[str, float]:
+    if window is None:
+        return {}
+    before, after = window
+    return {"before": float(before), "after": float(after)}
+
+
+def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.ndarray:
+    """
+    AIC onsets (Maeda, 1985) near samples ``index`` of arrays: for each
+    index, the onset at the minimum of the AIC function over ``window =
+    (before, after)`` seconds around it (``DEFAULTS["refine"]``). ``trace``
+    gives each index's trace (default 0). Returns the new samples, -1
+    where none is found.
+    """
+    arrays = _array_traces(data)
+    index = np.ascontiguousarray(index, dtype=np.int64)
+    trace = (
+        np.zeros(len(index), dtype=np.int64)
+        if trace is None
+        else np.ascontiguousarray(trace, dtype=np.int64)
+    )
+    return _pick.refine(
+        arrays, _rates(sampling_rate, len(arrays)), trace, index, **_window(window)
+    )
+
+
+def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None):
+    """
+    Refine pick times with the AIC onset (Maeda, 1985) of their traces.
+
+    For each pick, the trace of the same network, station, location and
+    channel that holds its time is cut to ``window = (before, after)``
+    seconds around it (``DEFAULTS["refine"]``: 1 s before, 0.5 s after),
+    and the pick moves to the first sample after the minimum of the AIC
+    function, which splits the window into a quieter and a louder part.
+    Useful after any trigger, whose onset comes late.
+
+    Returns a copy of ``picks`` with the new times. Picks without a trace
+    are kept unchanged with a :class:`PickSkippedWarning`; so are picks
+    where the AIC has no minimum (a constant window).
+    """
+    out = picks.copy()
+    traces = _stream(stream)
+    by_id: dict[tuple, list[int]] = {}
+    for i, tr in enumerate(traces):
+        s = tr.stats
+        by_id.setdefault((s.network, s.station, s.location, s.channel), []).append(i)
+    times = out["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+    rows, trace, index, missing = [], [], [], []
+    for row, key in enumerate(
+        zip(
+            out["network"], out["station"], out["location"], out["channel"], strict=True
+        )
+    ):
+        found = None
+        for i in by_id.get(tuple(key), []):
+            s = traces[i].stats
+            k = round((times[row] - s.starttime.ns) * s.sampling_rate / 1e9)
+            if 0 <= k < s.npts:
+                found = (i, k)
+                break
+        if found is None:
+            missing.append(".".join(key))
+            continue
+        rows.append(row)
+        trace.append(found[0])
+        index.append(found[1])
+    aw.warn_events(
+        PickSkippedWarning,
+        "kept unchanged: no trace holds them",
+        missing,
+        noun="pick(s)",
+    )
+    new = _pick.refine(
+        [_data(tr) for tr in traces],
+        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        np.array(trace, dtype=np.int64),
+        np.array(index, dtype=np.int64),
+        **_window(window),
+    )
+    ok = new >= 0
+    if ok.any():
+        rows_ok = np.asarray(rows, dtype=np.int64)[ok]
+        refined = _times(traces, np.asarray(trace)[ok], new[ok])
+        col = out["time"].to_numpy(dtype="datetime64[ns]").copy()
+        col[rows_ok] = refined
+        out["time"] = col
+    return out

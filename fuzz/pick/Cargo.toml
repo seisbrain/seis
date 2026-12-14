@@ -1,0 +1,61 @@
+[package]
+name = "aseis-pick-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aseis-pick = { path = "../../crates/aseis-pick" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "characteristic"
+path = "fuzz_targets/characteristic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trigger_onset"
+path = "fuzz_targets/trigger_onset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filterpicker"
+path = "fuzz_targets/filterpicker.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "baer"
+path = "fuzz_targets/baer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ar_aic"
+path = "fuzz_targets/ar_aic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aic_refine"
+path = "fuzz_targets/aic_refine.rs"
+test = false
+doc = false
+bench = false

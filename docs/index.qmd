@@ -1,8 +1,8 @@
 ---
-description: "A complete earthquake seismology environment in Python: association, location, relocation and focal mechanisms on ObsPy catalogs."
+description: "A complete earthquake seismology environment in Python: picking, association, location, relocation and focal mechanisms, on ObsPy streams and catalogs, pandas tables or numpy arrays."
 ---
 
-From picks to association, location, relocation and focal mechanisms, each step one Python call on an ObsPy catalog. The programs run as compiled Rust, so they are fast and need no compiler or binaries.
+From waveforms to picks, association, location, relocation and focal mechanisms, each step one Python call on ObsPy objects, pandas tables or numpy arrays. The programs run as compiled Rust, so they are fast and need no compiler or binaries.
 
 ::: {.gd-cta-grid .aseis-programs}
 [[PyOcto]{.gd-cta-title} [Associate · coming soon]{.gd-cta-desc}]{.gd-cta-card .aseis-coming}

@@ -18,6 +18,7 @@ bibliography:
   - bib/nonlinloc.bib
   - bib/growclust.bib
   - bib/hypodd.bib
+  - bib/pick.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -38,7 +39,7 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "A complete earthquake seismology environment in Python. Catalog in, catalog out."
+  tagline: "A complete earthquake seismology environment in Python."
   badges: false
 
 announcement:
@@ -60,6 +61,7 @@ user_guide:
       - installation.qmd
   - section: Programs
     contents:
+      - pick.qmd
       - hypoinverse.qmd
       - nonlinloc.qmd
       - growclust.qmd
@@ -75,6 +77,21 @@ reference:
   desc: The public functions and classes of each program, and the shared helpers they use.
   package: aseis
   sections:
+    - title: Phase picking
+      desc: Characteristic functions, triggers and pickers on ObsPy streams.
+      contents:
+        - pick.characteristic
+        - pick.trigger
+        - pick.trigger_arrays
+        - pick.filterpicker
+        - pick.filterpicker_arrays
+        - pick.baer
+        - pick.baer_arrays
+        - pick.ar_aic
+        - pick.ar_aic_arrays
+        - pick.refine
+        - pick.refine_arrays
+        - pick.empty_picks
     - title: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:

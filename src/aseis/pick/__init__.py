@@ -1,0 +1,54 @@
+"""
+Characteristic functions, triggers and phase pickers, computed by the Rust
+crate ``aseis-pick``: ObsPy's STA/LTA family (classic, recursive, delayed,
+carl, Z-detector) with its trigger logic, the Baer-Kradolfer and AR-AIC
+pickers, AIC onset refinement, and FilterPicker (Lomax et al., 2012).
+
+Every picker takes an ObsPy Stream and returns a pick table: the columns of
+the pick schema (:mod:`aseis.core.schema`) without ``event_id``, plus
+:data:`EXTRA_COLUMNS`, ready for association into events. Each has an
+``*_arrays`` form for numpy arrays. Traces run in parallel; results do not
+depend on the number of threads.
+"""
+
+from aseis.pick.core import (
+    DEFAULTS,
+    EXTRA_COLUMNS,
+    METHODS,
+    PickSkippedWarning,
+    PickWarning,
+    StationSkippedWarning,
+    ar_aic,
+    ar_aic_arrays,
+    baer,
+    baer_arrays,
+    characteristic,
+    empty_picks,
+    filterpicker,
+    filterpicker_arrays,
+    refine,
+    refine_arrays,
+    trigger,
+    trigger_arrays,
+)
+
+__all__ = [
+    "DEFAULTS",
+    "EXTRA_COLUMNS",
+    "METHODS",
+    "PickSkippedWarning",
+    "PickWarning",
+    "StationSkippedWarning",
+    "ar_aic",
+    "ar_aic_arrays",
+    "baer",
+    "baer_arrays",
+    "characteristic",
+    "empty_picks",
+    "filterpicker",
+    "filterpicker_arrays",
+    "refine",
+    "refine_arrays",
+    "trigger",
+    "trigger_arrays",
+]

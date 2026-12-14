@@ -1,0 +1,251 @@
+"""The ObsPy-level API of aseis.pick against synthetic truth."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from obspy import Stream
+from pick_helpers import RATE, T0, onset_signal, station_stream, trace
+
+import aseis.pick as ap
+from aseis.core import tables as T
+from aseis.core.schema import PICK_SCHEMA
+
+PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
+
+
+def seconds(df: pd.DataFrame, column: str = "time") -> np.ndarray:
+    return (df[column] - pd.Timestamp(T0.datetime)).dt.total_seconds().to_numpy()
+
+
+@pytest.fixture(scope="module")
+def stream() -> Stream:
+    return station_stream(0) + station_stream(1, station="B", p=2000, s=3500)
+
+
+def check_table(df: pd.DataFrame, method: str):
+    assert list(df.columns) == PICK_COLUMNS
+    assert (df["method_id"] == f"smi:local/aseis/method/pick/{method}").all()
+    assert (df["evaluation_mode"] == "automatic").all()
+    assert df["time"].is_monotonic_increasing
+    # The picks fit the shared schema (event_id to be filled by association).
+    T.conform(df.assign(event_id="smi:local/e"), "picks")
+
+
+#: carl's function is in data units and its defaults (ObsPy's tutorial, for
+#: counts) too high and slow for unit noise. FilterPicker's function
+#: reaches S1 on single noise samples, which its picker's confirmation
+#: (not a plain trigger) rejects.
+THRESHOLDS = {"carl": dict(on=1.0, off=0.0, sta=0.5), "filterpicker": dict(on=20.0)}
+
+
+@pytest.mark.parametrize("method", ap.METHODS)
+def test_trigger_picks_the_p_onsets(stream, method):
+    df = ap.trigger(stream, method, **THRESHOLDS.get(method, {}))
+    check_table(df, method)
+    assert set(df["channel"]) == {"HHZ"} and set(df["phase_hint"]) == {"P"}
+    for sta, truth in (("A", 25.0), ("B", 20.0)):
+        first = seconds(df[df["station"] == sta]).min()
+        assert truth - 0.05 <= first <= truth + 0.5, (method, sta)
+    assert (df["end_time"] >= df["time"]).all()
+    assert (df["strength"] > 0).all() or method == "carl"
+
+
+def test_trigger_phases_rule_picks_horizontals_as_s(stream):
+    df = ap.trigger(stream, "recursive", phases={"z": "P", "N": "S", "E": "S"})
+    assert set(df["channel"]) == {"HHZ", "HHN", "HHE"}
+    assert set(df.loc[df["channel"] != "HHZ", "phase_hint"]) == {"S"}
+    assert ap.trigger(stream, phases={}).empty
+
+
+def test_trigger_max_length_and_delete_long(stream):
+    long = ap.trigger(stream, on=2.0, off=0.5)
+    cut = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3)
+    gone = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3, delete_long=True)
+    span = (cut["end_time"] - cut["time"]).dt.total_seconds()
+    assert span.max() <= 0.3 + 1e-9 and len(gone) < len(long) <= len(cut)
+
+
+def test_filterpicker_picks_with_uncertainty_and_polarity(stream):
+    df = ap.filterpicker(stream)
+    check_table(df, "filterpicker")
+    t = seconds(df)
+    assert np.isclose(t, 25.0, atol=0.05).any() and np.isclose(t, 20.0, atol=0.05).any()
+    assert (df["uncertainty"] > 0).all() and (df["period"] > 0).all()
+    assert set(df["polarity"]) <= {"positive", "negative", "undecidable"}
+    assert (df["onset"] == "").all()
+    legacy = ap.filterpicker(stream, legacy_filterpicker110=True, up_window=0.3)
+    assert len(legacy)
+
+
+def test_baer_one_pick_per_trace(stream):
+    df = ap.baer(stream)
+    check_table(df, "baer")
+    assert sorted(seconds(df).round(1)) == [20.0, 25.0]
+    assert set(df["onset"]) <= {"impulsive", "emergent"}
+    assert (df["strength"] > 1).all()
+
+
+def test_ar_aic_p_and_s(stream):
+    df = ap.ar_aic(stream)
+    check_table(df, "ar_aic")
+    for sta, p, s in (("A", 25.0, 40.0), ("B", 20.0, 35.0)):
+        rows = df[df["station"] == sta].set_index("phase_hint")
+        assert seconds(rows.loc[["P"]])[0] == pytest.approx(p, abs=0.1)
+        assert seconds(rows.loc[["S"]])[0] == pytest.approx(s, abs=0.3)
+        assert rows.loc["P", "channel"] == "HHZ"
+        assert rows.loc["S", "channel"] in {"HHN", "HHE"}
+
+
+def test_ar_aic_groups_and_skips():
+    st = station_stream(2)
+    for tr in st:
+        tr.stats.channel = tr.stats.channel.replace("N", "1").replace("E", "2")
+    st[1].stats.starttime += 0.5  # trimmed to the common span
+    st += Stream([trace("HHZ", onset_signal(3), station="C")])  # no horizontals
+    with pytest.warns(ap.StationSkippedWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
+        df = ap.ar_aic(st, s_pick=False)
+    assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
+    rates = st[:3].copy()
+    rates[1].stats.sampling_rate = 50.0
+    grid = st[:3].copy()
+    grid[1].stats.starttime += 0.005  # half a sample
+    for bad in (rates, grid):
+        with pytest.warns(ap.StationSkippedWarning, match="sampling rates or sample"):
+            assert ap.ar_aic(bad).empty
+
+
+def test_ar_aic_keeps_every_recording():
+    """Two recordings of one station, an hour apart, are both picked."""
+    first = station_stream(4)
+    second = station_stream(5)
+    for tr in second:
+        tr.stats.starttime += 3600
+    lonely = Stream([trace("HHZ", onset_signal(6), station="A", start=T0 + 7200)])
+    with pytest.warns(ap.StationSkippedWarning, match="at the same time"):
+        df = ap.ar_aic(first + second + lonely)
+    p = np.sort(seconds(df[df["phase_hint"] == "P"]))
+    np.testing.assert_allclose(p, [25.0, 3625.0], atol=0.1)
+
+
+def test_refine_moves_late_picks_to_the_onset(stream):
+    picks = ap.trigger(stream, on=8.0, off=1.0)
+    refined = ap.refine(stream, picks, window=(1.0, 0.5))
+    assert (seconds(refined) <= seconds(picks)).all()
+    for sta, truth in (("A", 25.0), ("B", 20.0)):
+        t = seconds(refined[refined["station"] == sta]).min()
+        assert t == pytest.approx(truth, abs=0.02)
+    assert seconds(picks).min() >= 20.03  # the triggers were late
+    pd.testing.assert_frame_equal(
+        refined.drop(columns="time"), picks.drop(columns="time")
+    )
+
+
+def test_refine_without_trace_or_minimum(stream):
+    picks = ap.trigger(stream)
+    lost = picks.copy()
+    lost.loc[0, "station"] = "NOPE"
+    lost.loc[1, "time"] = pd.Timestamp("2030-01-01")
+    with pytest.warns(ap.PickSkippedWarning, match=r"2 pick\(s\)"):
+        out = ap.refine(stream, lost)
+    assert out.loc[0, "time"] == lost.loc[0, "time"]
+    flat = Stream([trace("HHZ", np.ones(6000), station=s) for s in ("A", "B")])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        same = ap.refine(flat, picks)
+    pd.testing.assert_series_equal(same["time"], picks["time"])
+
+
+def test_refine_arrays():
+    x = onset_signal(4)
+    # The wavelet is 0 at sample 3000 (a sine), so it starts at 3001.
+    assert ap.refine_arrays(x, RATE, [3040]).tolist() == [3001]
+    two = np.stack([x, x[::-1].copy()])
+    out = ap.refine_arrays(two, RATE, [3040, 2990], trace=[0, 1], window=(0.5, 0.5))
+    assert out[0] == 3001 and out[1] != -1
+    assert ap.refine_arrays(x, RATE, [-5]).tolist() == [-1]
+
+
+def test_characteristic_kinds():
+    x = onset_signal(5, n=2000, at=1500)
+    st = Stream([trace("HHZ", x), trace("HHN", x * 2)])
+    cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
+    assert isinstance(cf, Stream) and len(cf) == 2 and cf[0].stats == st[0].stats
+    one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
+    np.testing.assert_array_equal(one.data, cf[0].data)
+    arr = ap.characteristic(x, "classic", sampling_rate=RATE, sta=0.1, lta=1.0)
+    np.testing.assert_array_equal(arr, cf[0].data)
+    both = ap.characteristic(np.stack([x, x]), "z", sampling_rate=[RATE, 50.0])
+    assert both.shape == (2, 2000) and not np.array_equal(both[0], both[1])
+    many = ap.characteristic([x, x[:10]], "recursive", sampling_rate=RATE)
+    assert [len(c) for c in many] == [2000, 10]
+    assert ap.characteristic(np.empty((0, 5)), sampling_rate=RATE).shape == (0, 5)
+    assert ap.characteristic(np.empty((3, 0)), sampling_rate=RATE).shape == (3, 0)
+
+
+def test_characteristic_errors():
+    x = np.zeros(100)
+    with pytest.raises(ValueError, match="sampling_rate"):
+        ap.characteristic(x)
+    with pytest.raises(ValueError, match="1-D or 2-D"):
+        ap.characteristic(np.zeros((2, 2, 2)), sampling_rate=1.0)
+    with pytest.raises(ValueError, match="unknown method"):
+        ap.characteristic(x, "nope", sampling_rate=1.0)
+    with pytest.raises(TypeError, match="takes no parameter"):
+        ap.characteristic(x, "z", sampling_rate=1.0, lta=3.0)
+    with pytest.raises(TypeError, match="unknown parameter"):
+        ap.baer(Stream(), bogus=1)
+
+
+def test_gaps_split_traces():
+    x = onset_signal(6)
+    masked = np.ma.masked_array(x, mask=np.zeros(len(x), bool))
+    masked.mask[1000:1100] = True
+    st = Stream([trace("HHZ", masked)])
+    cf = ap.characteristic(st, sta=0.1, lta=1.0)
+    assert len(cf) == 2
+    df = ap.filterpicker(st)
+    assert np.isclose(seconds(df), 30.0, atol=0.05).any()
+
+
+def test_empty_inputs():
+    for f in (ap.trigger, ap.filterpicker, ap.baer, ap.ar_aic):
+        df = f(Stream())
+        assert list(df.columns) == PICK_COLUMNS and df.empty
+    assert list(ap.empty_picks().columns) == PICK_COLUMNS
+    picks = ap.empty_picks()
+    assert ap.refine(Stream(), picks).empty
+
+
+def test_array_forms():
+    x = onset_signal(7)
+    trig = ap.trigger_arrays([x, x], RATE, "carl", on=1.0, off=0.0)
+    assert set(trig["trace"]) == {0, 1}
+    fp = ap.filterpicker_arrays(x, RATE)
+    assert list(fp.columns) == [
+        "trace",
+        "index",
+        "trigger",
+        "uncertainty",
+        "polarity",
+        "strength",
+        "band",
+        "period",
+    ]
+    # The last sample before the wavelet (0 at 3000, a sine) starts.
+    assert (fp["index"] == 3000).any()
+    assert ap.baer_arrays(x, RATE)["index"].tolist() == [3001]
+    z, n, e = station_stream(8)
+    ar = ap.ar_aic_arrays(z.data, n.data, e.data, RATE, legacy_obspy=True)
+    assert list(ar.columns) == ["p", "s", "s_component"]
+
+
+def test_defaults_are_read_only_and_complete():
+    with pytest.raises(TypeError):
+        ap.DEFAULTS["baer"]["min_up"] = 1.0  # ty: ignore[invalid-assignment]
+    assert ap.DEFAULTS["phases"] == {"Z": "P"}
+    for m in ap.METHODS:
+        assert {"on", "off"} <= set(ap.DEFAULTS[m])

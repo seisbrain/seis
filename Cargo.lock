@@ -186,6 +186,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aseis-pick"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
 name = "aseis-py"
 version = "0.1.0"
 dependencies = [
@@ -199,6 +208,7 @@ dependencies = [
  "aseis-hypodd",
  "aseis-hypoinverse",
  "aseis-nonlinloc",
+ "aseis-pick",
  "ndarray",
  "numpy",
  "pyo3",

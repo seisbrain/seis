@@ -1,0 +1,58 @@
+"""Synthetic traces with known onsets for the pick tests."""
+
+from __future__ import annotations
+
+import numpy as np
+from obspy import Stream, Trace, UTCDateTime
+
+T0 = UTCDateTime(2024, 1, 1)
+RATE = 100.0
+
+
+def wavelet(n: int, at: int, amp: float, freq: float, rate: float = RATE):
+    """A decaying sinusoid starting at sample ``at`` (zero before)."""
+    out = np.zeros(n)
+    t = np.arange(n - at) / rate
+    out[at:] = amp * np.sin(2 * np.pi * freq * t) * np.exp(-t)
+    return out
+
+
+def onset_signal(seed: int, n: int = 6000, at: int = 3000, amp: float = 30.0):
+    """Unit noise with a P-like arrival at sample ``at``."""
+    rng = np.random.default_rng(seed)
+    return rng.normal(size=n) + wavelet(n, at, amp, 8.0)
+
+
+def three_component(seed: int, n: int = 6000, p: int = 2500, s: int = 4000):
+    """Vertical, north and east noise with a P arrival (mostly vertical) at
+    ``p`` and an S arrival (mostly horizontal) at ``s``."""
+    rng = np.random.default_rng(seed)
+    z, north, east = (rng.normal(size=n) for _ in range(3))
+    z += wavelet(n, p, 20, 8) + wavelet(n, s, 10, 4)
+    north += wavelet(n, p, 4, 8) + wavelet(n, s, 60, 4)
+    east += wavelet(n, p, 4, 8) + wavelet(n, s, 30, 4)
+    return z, north, east
+
+
+def trace(channel: str, data, *, station="A", rate=RATE, start=T0) -> Trace:
+    header = dict(
+        network="XX",
+        station=station,
+        location="",
+        channel=channel,
+        sampling_rate=rate,
+        starttime=start,
+    )
+    data = data if isinstance(data, np.ndarray) else np.asarray(data)
+    return Trace(data, header=header)
+
+
+def station_stream(seed: int, station: str = "A", **kw) -> Stream:
+    z, north, east = three_component(seed, **kw)
+    return Stream(
+        [
+            trace("HHZ", z, station=station),
+            trace("HHN", north, station=station),
+            trace("HHE", east, station=station),
+        ]
+    )

@@ -288,25 +288,37 @@ def catalog_differential_times(
     """
     Differential travel times between event pairs from catalog picks.
 
-    ``catalog`` is anything :func:`aseis.core.tables.to_tables` accepts. For
-    every pair of events whose reference origins
-    (:func:`aseis.core.select.preferred_origins`) are at most
-    ``max_separation_km`` apart (straight-line distance between the
-    hypocentres on the 6371 km sphere; a missing depth counts as 0), the
-    travel-time differences (pick time minus origin time, exact to the ns
-    before the conversion to float) of the P and S phases picked at the
-    same station by both events are returned; the first pick of a station
-    and phase in an event counts. ``weight`` is the mean of the absolute
-    values of the two picks' weights, (|w1| + |w2|) / 2 as in HypoDD's
-    ph2dt (see :func:`dt_table`), a pick's weight being its arrival's
-    ``time_weight`` where that is set and finite and 1.0 otherwise. Only
-    the averaging was checked against ph2dt (which reads its per-pick
-    weights from its input file); this is aseis's one catalog weight rule.
-    ``cc`` is NaN and ``kind`` "ct".
-    Pairs with fewer than ``min_links`` observations are dropped. Rows are
-    ordered by the events' order, then network, station and phase. This is
-    the catalog counterpart of waveform cross-correlation differential
-    times.
+    For every pair of events whose reference origins
+    (:func:`aseis.core.select.preferred_origins`) are close enough, the
+    travel-time differences of the P and S phases picked at the same
+    station by both events. A travel time is the pick time minus the origin
+    time, exact to the nanosecond before the conversion to float; the first
+    pick of a station and phase in an event counts. This is the catalog
+    counterpart of waveform cross-correlation differential times.
+
+    Parameters
+    ----------
+    catalog : Catalog or EventTables
+        The events and their picks: anything
+        :func:`aseis.core.tables.to_tables` accepts.
+    max_separation_km : float, default 10.0
+        Largest distance between the hypocentres of a pair (km, straight
+        line on the 6371 km sphere; a missing depth counts as 0).
+    min_links : int, default 1
+        Pairs with fewer observations are dropped.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per observation with the columns :data:`DT_ALL_COLUMNS`,
+        ordered by the events' order, then network, station and phase.
+        ``weight`` is the mean of the absolute values of the two picks'
+        weights, (|w1| + |w2|) / 2 as in HypoDD's ph2dt (see
+        :func:`dt_table`), a pick's weight being its arrival's
+        ``time_weight`` where that is set and finite and 1.0 otherwise.
+        Only the averaging was checked against ph2dt (which reads its
+        per-pick weights from its input file); this is aseis's one catalog
+        weight rule. ``cc`` is NaN and ``kind`` is ``"ct"``.
     """
     t = tables.to_tables(catalog)
     origins = _located(t)

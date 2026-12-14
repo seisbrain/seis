@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5f3bfc05d961d34e35f3f8bcdcea080afea840dbd7d81103e9b05e7c18e5f664 # shrinks to kind = 5, ell = 0, lat0 = -52.51324327691795, lon0 = 0.0, rot = 0.0, k0 = 0.5, fe_m = 0
+cc 21b94586ba19242550a29ab5dae0b4b3ca3438257769fbc9cfd05e6830fefc80 # shrinks to kind = 1, ell = 0, lat0 = -29.557108212146755, lon0 = 0.0, rot = 283.43164428580207, k0 = 1.0, fe = 0.0, dlat = 0.0, dlon = 0.0, lat = 92.41560506646542, lon = 0.0, x = 0.0, y = 0.0
+cc 8650cae3dc6343b162d726d02367d85669ad3ceaec898e6c0b0c4ffae609f65f # shrinks to kind = 5, ell = 0, lat0 = -83.9777414083197, lon0 = 0.0, rot = 0.0, k0 = 0.5, fe_m = 0

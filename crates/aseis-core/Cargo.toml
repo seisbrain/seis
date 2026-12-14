@@ -8,8 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 thiserror.workspace = true
-# Karney's geodesics (MIT), for wgs84_inverse.
-geographiclib-rs = { version = "0.2", default-features = false }
+# Karney's geodesics (MIT), for wgs84_inverse and the aeqd projection.
+geographiclib-rs.workspace = true
+# Read-only maps of grid files (proj-grid: grid::buf).
+memmap2.workspace = true
+ndarray.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

@@ -110,6 +110,8 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "geographiclib-rs",
+ "memmap2",
+ "ndarray",
  "proptest",
  "thiserror",
 ]

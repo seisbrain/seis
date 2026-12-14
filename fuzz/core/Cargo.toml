@@ -1,0 +1,48 @@
+[package]
+name = "aseis-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-core = { path = "../../crates/aseis-core" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "projection"
+path = "fuzz_targets/projection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "grid_header"
+path = "fuzz_targets/grid_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "interpolate"
+path = "fuzz_targets/interpolate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "angles"
+path = "fuzz_targets/angles.rs"
+test = false
+doc = false
+bench = false

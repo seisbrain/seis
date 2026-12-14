@@ -23,6 +23,8 @@ rayon = "1.12"
 thiserror = "2"
 proptest = "1.12"
 approx = "0.5"
+geographiclib-rs = { version = "0.2", default-features = false }
+memmap2 = "0.9"
 
 [profile.release]
 lto = "thin"

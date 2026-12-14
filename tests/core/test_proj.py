@@ -1,0 +1,286 @@
+"""The shared map projection (``aseis.core.proj``)."""
+
+from __future__ import annotations
+
+import math
+import pickle
+
+import numpy as np
+import pytest
+from aseis._aseis import growclust as _gc
+from aseis._aseis import nonlinloc as _nll
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from aseis.core.proj import Projection, as_projection
+
+NLL_TRANS = [
+    "NONE",
+    "SIMPLE 40 -120 30",
+    "SDC 40 -120 -10",
+    "AZIMUTHAL_EQUIDIST WGS-84 40 -120 15",
+    "AZIMUTHAL_EQUIDIST GRS-80 -33.5 151.2 0",
+    "LAMBERT WGS-84 35 -118 33.5 36.5 -15",
+    "TRANS_MERC WGS-84 35 -118 20",
+    "TRANS_MERC Clarke-1880 50 10 -30 1 300000 0.9996",
+]
+PROJ = [
+    ("tmerc", "WGS84", 35.0, -118.0, 20.0, None),
+    ("aeqd", "GRS80", 40.0, -120.0, -5.0, None),
+    ("merc", "clrk66", 10.0, 30.0, 0.0, None),
+    ("lcc", "intl", 45.0, 5.0, 12.0, (43.0, 47.0)),
+]
+LAT = np.array([39.5, 40.0, 40.3, 34.2, 35.5, 50.6])
+LON = np.array([-120.4, -120.0, -119.8, -118.9, -117.5, 11.0])
+
+
+def _same(a, b):
+    """Bit-identical, NaN equal to NaN."""
+    a, b = np.asarray(a), np.asarray(b)
+    return np.array_equal(a, b, equal_nan=True)
+
+
+@pytest.mark.parametrize("trans", NLL_TRANS[:5])
+def test_nonlinloc_kinds_match_the_nonlinloc_binding(trans):
+    """The shared projection gives the bits of NonLinLoc's own."""
+    p = Projection.from_trans(trans)
+    x, y = p.to_xy(LAT, LON)
+    rx, ry = _nll.project(trans, LAT, LON)
+    assert _same(x, rx) and _same(y, ry)
+    lat, lon = p.to_latlon(x, y)
+    rlat, rlon = _nll.unproject(trans, x, y)
+    assert _same(lat, rlat) and _same(lon, rlon)
+    np.testing.assert_allclose(lat, LAT, atol=1e-6)
+    assert p.trans is not None and Projection.from_trans(p.trans) == p
+    assert Projection.from_trans(p.transform) == p
+    assert p.ellipsoid_table in ("nonlinloc", None)
+
+
+@pytest.mark.parametrize(
+    "trans, lat, lon, x, y, tol",
+    [
+        # NonLinLoc's C map_project.c (TRANS_MERC, LAMBERT), linked and run
+        # on these points; transverse Mercator differs in the last digits
+        # because NonLinLoc's series is replaced by Krueger's (PORTING)
+        ("TRANS_MERC WGS-84 35 -118 0", 35.5, -117.5, 45.364885418741871,
+         55.587526018618604, 1e-6),
+        ("TRANS_MERC WGS-84 35 -118 0", 34.2, -118.9, -82.952204279383551,
+         -88.380399215631186, 1e-6),
+        ("TRANS_MERC WGS-84 35 -118 20 1 500000 0.9996", 35.5, -117.5,
+         531.462755639076818, -134.305276061622180, 1e-6),
+        ("TRANS_MERC Clarke-1880 50 10 -30 1 300000 0.9996", 50.6, 11.0,
+         287.503856207643935, 243.576856463776295, 1e-6),
+        ("LAMBERT WGS-84 35 -118 33.5 36.5 -15", 35.5, -117.5,
+         29.423415303487495, 65.412051616985124, 1e-9),
+        ("LAMBERT Clarke-1880 40.7804 15.4155 43.1993 44.9961 0", 41.2, 16.0,
+         49.085310383511469, 46.833053251020608, 1e-9),
+    ],
+)  # fmt: skip
+def test_trans_merc_and_lambert_match_nonlinloc_c(trans, lat, lon, x, y, tol):
+    p = Projection.from_trans(trans)
+    px, py = p.to_xy(lat, lon)
+    assert abs(px - x) < tol and abs(py - y) < tol
+    assert Projection.from_trans(p.trans) == p
+    assert Projection.from_trans(p.transform).to_xy(lat, lon) == pytest.approx(
+        (x, y), abs=1e-5
+    )
+
+
+@pytest.mark.parametrize("args", PROJ)
+def test_proj_kinds_match_the_growclust_binding(args):
+    p = Projection.from_proj(*args)
+    ref = _gc.Projection(*args)
+    x, y = p.to_xy(LAT, LON)
+    rx, ry = ref.forward(LAT, LON)
+    assert _same(x, rx) and _same(y, ry)
+    lat, lon = p.to_latlon(x, y)
+    rlat, rlon = ref.inverse(x, y)
+    assert _same(lat, rlat) and _same(lon, rlon)
+    assert p.kind == args[0] and p.ellipsoid == args[1]
+    assert p.ellipsoid_table == "proj"
+    assert p.parallels == args[5]
+    assert p.latitude == args[2] and p.longitude == args[3] and p.rotation == args[4]
+
+
+def test_transverse_mercator_scale_and_false_easting():
+    p = Projection.from_proj(
+        "tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500.0
+    )
+    ref = _gc.Projection("tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500.0)
+    assert _same(p.to_xy(LAT, LON), ref.forward(LAT, LON))
+    assert (p.scale, p.false_easting) == (0.9996, 500.0)
+    # NonLinLoc's TRANS_MERC with its own ellipsoid table
+    nll = Projection.from_trans("TRANS_MERC WGS-84 36 -117 0 1 500000 0.9996")
+    assert (nll.scale, nll.false_easting) == (0.9996, 500.0)
+    assert nll.trans == "TRANS_MERC WGS-84 36 -117 0 1 500000 0.9996"
+    assert nll != p and nll.a == p.a and nll.f != p.f
+    with pytest.raises(ValueError, match="tmerc"):
+        Projection.from_proj("aeqd", "WGS84", 0, 0, scale=0.9)
+
+
+def test_text_form_is_lossless_and_projections_pickle():
+    projections = [Projection.from_trans(t) for t in NLL_TRANS]
+    projections += [Projection.from_proj(*a) for a in PROJ]
+    projections.append(
+        Projection.from_proj(
+            "tmerc", "sphere", 0.1 + 0.2, 1 / 3, -7.25, scale=0.9996, false_easting=0.3
+        )
+    )
+    for p in projections:
+        text = p.to_string()
+        q = Projection.from_string(text)
+        assert q == p and hash(q) == hash(p) and q.to_string() == text
+        assert pickle.loads(pickle.dumps(p)) == p
+        assert repr(p) == f'Projection.from_string("{text}")'
+        assert as_projection(text) == p
+    assert len(set(projections)) == len(projections)
+
+
+def test_proj_names_have_no_nonlinloc_form():
+    for args in PROJ:
+        p = Projection.from_proj(*args)
+        assert p.trans is None and p.transform is None
+
+
+def test_growclust3d_reading():
+    p = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 15")
+    q = p.with_proj_ellipsoid()
+    assert q.kind == "aeqd" and q.ellipsoid == "WGS84" and q.ellipsoid_table == "proj"
+    assert q.rotation == 15.0
+    tm = Projection.from_trans("TRANS_MERC International 40 -120 0")
+    assert tm.with_proj_ellipsoid().ellipsoid == "new_intl"
+    for trans in ("NONE", "SIMPLE 40 -120 0", "SDC 40 -120 0"):
+        with pytest.raises(ValueError):
+            Projection.from_trans(trans).with_proj_ellipsoid()
+
+
+def test_attributes():
+    p = Projection.from_trans("NONE")
+    assert p.kind == "identity" and p.ellipsoid is None and p.a is None
+    assert p.f is None and p.ellipsoid_table is None and p.parallels is None
+    assert p.trans == "NONE"
+    assert Projection.from_trans("SIMPLE 1 2 3").kind == "simple"
+    lam = Projection.from_trans("LAMBERT WGS-84 35 -118 33.5 36.5 -15")
+    assert lam.kind == "lcc" and lam.parallels == (33.5, 36.5)
+    assert lam.a == 6378137.0 and lam.rotation == -15.0
+
+
+def test_as_projection():
+    p = Projection.from_trans("SIMPLE 1 2 3")
+    assert as_projection(None) is None and as_projection(p) is p
+    assert as_projection("SIMPLE 1 2 3") == p
+    assert as_projection("TRANSFORM  SIMPLE LatOrig 1 LongOrig 2 RotCW 3") == p
+    with pytest.raises(ValueError, match="not int"):
+        as_projection(3)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: Projection.from_trans("LAMBERT 1 2 3"),
+        lambda: Projection.from_trans("AZIMUTHAL_EQUIDIST Moon 1 2 3"),
+        lambda: Projection.from_trans("SIMPLE 95 0 0"),
+        lambda: Projection.from_trans("TRANSFORM  BOGUS"),
+        lambda: Projection.from_proj("utm", "WGS84", 0, 0),
+        lambda: Projection.from_proj("tmerc", "nope", 0, 0),
+        lambda: Projection.from_proj("lcc", "WGS84", 0, 0),
+        lambda: Projection.from_string("simple lat0=1"),
+        lambda: Projection.from_string(""),
+    ],
+)
+def test_errors(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+def test_arrays_broadcast_and_scalars():
+    p = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 0")
+    x, y = p.to_xy(40.1, -120.0)
+    assert x.shape == () and y == pytest.approx(11.12, rel=0.01)
+    x, y = p.to_xy([[40.0], [40.1]], [-120.1, -120.0, -119.9])
+    assert x.shape == (2, 3)
+    ref = p.to_xy(np.repeat([40.0, 40.1], 3), np.tile([-120.1, -120.0, -119.9], 2))
+    assert _same(x.ravel(), ref[0]) and _same(y.ravel(), ref[1])
+    lat, _ = p.to_latlon(np.zeros((2, 2)), 0.0)
+    assert lat.shape == (2, 2) and np.all(lat == 40.0)
+    assert p.to_xy(np.array([]), np.array([]))[0].shape == (0,)
+    with pytest.raises(ValueError, match="different shapes"):
+        p.to_xy([1.0, 2.0], [1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="numbers"):
+        p.to_xy(["a"], [1.0])
+    with pytest.raises(ValueError, match="elements"):
+        p.to_xy(np.zeros(2), np.zeros(3))
+
+
+def test_zero_copy_inputs_and_outputs():
+    p = Projection.from_trans("SIMPLE 40 -120 0")
+    lat, lon = np.full(5, 40.0), np.full(5, -120.0)
+    x, y, addresses = p.to_xy(lat, lon, _debug_input_addresses=True)
+    assert addresses == {"latitude": lat.ctypes.data, "longitude": lon.ctypes.data}
+    for a in (x, y):
+        assert a.flags.owndata is False and a.base is not None
+    # strided inputs are read in place
+    strided = np.full(10, 40.0)[::2]
+    *_, addresses = p.to_latlon(strided, lon, _debug_input_addresses=True)
+    assert addresses["x"] == strided.ctypes.data
+
+
+def test_thread_count_does_not_change_results():
+    """Each point is independent; also checked across thread counts by the
+    determinism test of the grids."""
+    p = Projection.from_trans("LAMBERT WGS-84 35 -118 33.5 36.5 -15")
+    lat = np.linspace(30, 40, 10001)
+    lon = np.linspace(-125, -110, 10001)
+    first = p.to_xy(lat, lon)
+    for _ in range(3):
+        assert _same(p.to_xy(lat, lon), first)
+
+
+finite = st.floats(allow_nan=True, allow_infinity=True)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    kind=st.sampled_from(NLL_TRANS + [";".join(map(str, a[:5])) for a in PROJ]),
+    lat=st.lists(finite, max_size=5),
+    lon=st.lists(finite, max_size=5),
+)
+def test_any_floats_never_crash(kind, lat, lon):
+    if ";" in kind:
+        k, e, a, b, r = kind.split(";")
+        p = Projection.from_proj(
+            k, e, float(a), float(b), float(r), (43.0, 47.0) if k == "lcc" else None
+        )
+    else:
+        p = Projection.from_trans(kind)
+    n = min(len(lat), len(lon))
+    lat, lon = np.array(lat[:n]), np.array(lon[:n])
+    x, y = p.to_xy(lat, lon)
+    p.to_latlon(x, y)
+    assert x.shape == (n,)
+
+
+@settings(max_examples=200, deadline=None)
+@given(text=st.text(max_size=80))
+def test_any_text_raises_value_error_or_parses(text):
+    for parse in (Projection.from_string, Projection.from_trans):
+        try:
+            p = parse(text)
+        except ValueError:
+            continue
+        assert Projection.from_string(p.to_string()) == p
+
+
+def test_round_trip_statistics():
+    """Forward then inverse recovers random points (a seeded sample: the
+    statistic does not depend on hypothesis's example sequence)."""
+    rng = np.random.default_rng(7)
+    lat = rng.uniform(30, 50, 2000)
+    lon = rng.uniform(-130, -110, 2000)
+    for p in [Projection.from_trans(t) for t in NLL_TRANS[1:6]] + [
+        Projection.from_proj("aeqd", "WGS84", 40, -120, 10)
+    ]:
+        x, y = p.to_xy(lat, lon)
+        lat2, lon2 = p.to_latlon(x, y)
+        err = np.hypot(lat2 - lat, (lon2 - lon) * math.cos(math.radians(40)))
+        assert np.max(err) < 1e-6, p

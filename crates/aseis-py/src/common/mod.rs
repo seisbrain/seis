@@ -37,6 +37,9 @@
 //! * Tests: ``aseis._aseis.common._testing`` holds the private test windows
 //!   onto these helpers and onto ``aseis_core::time``; no program uses it.
 
+mod grid;
+mod proj;
+
 use std::collections::HashMap;
 use std::fmt::Display;
 
@@ -1473,6 +1476,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wgs84_inverse, m)?)?;
     m.add_function(wrap_pyfunction!(_data_address, m)?)?;
     m.add("MAX_ROWS", MAX_ROWS)?;
+    proj::register(m)?;
+    grid::register(m)?;
     let py = m.py();
     let tests = PyModule::new(py, "_testing")?;
     testing::register(&tests)?;

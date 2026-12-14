@@ -1,5 +1,6 @@
 """The example datasets the documentation uses."""
 
+import numpy as np
 import pytest
 
 import aseis.growclust
@@ -8,10 +9,12 @@ import aseis.hypodd
 import aseis.hypoinverse
 import aseis.nonlinloc
 from aseis import examples
+from aseis.core import grid as G
+from aseis.core.velocity import check_velocity_grid
 
 
 def test_names():
-    assert examples.names() == ("synthetic",)
+    assert examples.names() == ("synthetic", "synthetic3d")
 
 
 def test_unknown_name():
@@ -50,3 +53,21 @@ def test_every_program_runs_on_the_synthetic_example():
     assert aseis.hypodd.relocate(
         located, ex.inventory, ex.model, catalog_dt=ex.differential_times
     )
+
+
+def test_synthetic3d_has_a_laterally_varying_model():
+    ex, flat = examples.load("synthetic3d"), examples.load()
+    model = check_velocity_grid(ex.model, cubic=True)
+    vp = model["vp"].values
+    assert vp[-1, 0, 10] > vp[0, 0, 10] and np.all(vp[:, :, 10] == vp[:, :1, 10])
+    assert G.projection_of(model).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    assert len(ex.catalog) == 12 and ex.truth.equals(flat.truth)
+    shifts = [
+        a.time - b.time
+        for e, f in zip(ex.catalog, flat.catalog, strict=True)
+        for a, b in zip(e.picks, f.picks, strict=True)
+    ]
+    # the same events with other travel times, within half a second
+    assert 0 < max(abs(s) for s in shifts) < 0.5
+    assert all(p.polarity for e in ex.catalog for p in e.picks if p.phase_hint == "P")
+    assert set(ex.differential_times["phase"]) == {"P", "S"}

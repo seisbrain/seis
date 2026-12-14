@@ -13,7 +13,11 @@ Shared helpers of the program interfaces.
   geodesic distances and azimuths.
 - :mod:`aseis.core.stations`, :mod:`aseis.core.velocity`,
   :mod:`aseis.core.relative`: station tables, velocity models and
-  differential times.
+  differential times; :func:`~aseis.core.velocity.velocity_grid` makes 3D
+  velocity models.
+- :mod:`aseis.core.proj`: map projections (:class:`Projection`).
+- :mod:`aseis.core.grid`: evenly sampled grids as xarray DataArrays, and
+  NonLinLoc grid files.
 - :mod:`aseis.core.events`: ObsPy pick tables and result objects for the
   reference wrappers, made on the tables path.
 """

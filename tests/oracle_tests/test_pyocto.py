@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
+from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, match, synthetic_picks
 from shared import requires_reference
 
 import aseis.pyocto as po
@@ -128,6 +128,45 @@ def test_second_pass_and_location_model(synthetic, table_path):
         **config,
     )
     _compare(orig, port, exact=True)
+
+
+def test_search_above_sea_level_with_a_1d_table(synthetic, table_path):
+    """PyOcto's VelocityModel1D has no travel times above sea level (its
+    docs say it does not allow such search spaces) but searches the rest of
+    a volume that reaches up there; the port does the same, bit for bit."""
+    stations, picks = synthetic
+    config = limits(stations, zlim=(-5.0, 40.0)) | SMALL | {"time_slicing": 300.0}
+    orig = ref.associate(picks, stations, ("1d", str(table_path), 1.0), **config)
+    port = _port(picks, stations, po.VelocityModel1D(table_path, 1.0), True, **config)
+    assert len(orig[0]) > 40 and np.all(orig[0]["z"] >= 0)
+    _compare(orig, port, exact=True)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_sources_above_sea_level_with_station_tables(tmp_path, legacy):
+    """PyOcto 0.2.2 supports sources above sea level with
+    StationSpecificVelocityModel1D (padding nodes above each station): with
+    the same tables, stations 2 km up and events 1.8 to 0.8 km above sea
+    level, the port gives the original's events, which are the true ones."""
+    stations = grid_stations(6, 5.0, elevation=2000.0)
+    picks, truth = synthetic_picks(stations, 6, depth=(-1.8, -0.8), noise=0.01, seed=4)
+    picks = picks[["station", "phase", "time"]]
+    frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
+    elevations = pd.DataFrame({"id": stations["id"], "elevation": 2000.0})
+    po.StationSpecificVelocityModel1D.create_model(
+        frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
+    )
+    config = limits(stations, zlim=(-2.5, 10.0)) | SMALL
+    config["min_node_size_location"] = 0.5
+    original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
+    orig = ref.associate(picks, stations, original, **config)
+    model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+    port = _port(picks, stations, model, legacy, **config)
+    _compare(orig, port, exact=legacy)
+    events = port[0]
+    rows = match(events, truth)
+    assert np.all(rows >= 0) and len(events) == len(truth)
+    np.testing.assert_allclose(events["z"].iloc[rows], truth["z"], atol=0.75)
 
 
 @pytest.mark.skipif(not (DATA / "picks").exists(), reason="ASEIS_PYOCTO_SDIST not set")

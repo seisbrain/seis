@@ -256,12 +256,15 @@ impl PyModel {
 
     /// A 1D table for every station, with stations at their depth moved
     /// to the table's datum at ``surface_p_velocity`` and
-    /// ``surface_s_velocity`` (km/s); cutoffs are epicentral (km).
+    /// ``surface_s_velocity`` (km/s); cutoffs are epicentral (km). The
+    /// table's top is at depth ``datum`` (km below sea level; PyOcto's 0):
+    /// points above it have no travel times.
     #[staticmethod]
     #[pyo3(signature = (
         table, tolerance, *, association_cutoff_distance=None, location_cutoff_distance=None,
-        surface_p_velocity=5.3, surface_s_velocity=3.1
+        surface_p_velocity=5.3, surface_s_velocity=3.1, datum=0.0
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn table(
         table: &PyTable,
         tolerance: f64,
@@ -269,6 +272,7 @@ impl PyModel {
         location_cutoff_distance: Option<f64>,
         surface_p_velocity: f64,
         surface_s_velocity: f64,
+        datum: f64,
     ) -> PyResult<Self> {
         let m = TableModel {
             table: table.0.clone(),
@@ -277,6 +281,7 @@ impl PyModel {
             location_cutoff_distance: location_cutoff_distance.unwrap_or(NO_CUTOFF),
             surface_p_velocity,
             surface_s_velocity,
+            datum,
         }
         .checked()
         .map_err(value_error)?;
@@ -311,6 +316,16 @@ impl PyModel {
             VelocityModel::Homogeneous(_) => "homogeneous",
             VelocityModel::Table(_) => "table",
             VelocityModel::StationTables(_) => "station_tables",
+        }
+    }
+
+    /// The depth (km below sea level) of a table model's top, above which
+    /// it has no travel times; None for the other kinds.
+    #[getter]
+    fn datum(&self) -> Option<f64> {
+        match &self.0 {
+            VelocityModel::Table(m) => Some(m.datum),
+            _ => None,
         }
     }
 

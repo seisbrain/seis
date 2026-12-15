@@ -74,7 +74,8 @@ fuzz_target!(|data: &[u8]| {
             };
             let t = Arc::new(t);
             if k == 1 {
-                VelocityModel::Table(TableModel::new(t, b.f64(0.0, 3.0)))
+                let datum = b.f64(-3.0, 3.0);
+                VelocityModel::Table(TableModel { datum, ..TableModel::new(t, b.f64(0.0, 3.0)) })
             } else {
                 VelocityModel::StationTables(StationTables {
                     tables: vec![t; n_st],

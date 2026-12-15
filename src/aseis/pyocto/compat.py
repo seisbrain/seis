@@ -24,11 +24,21 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis.core import warnings as aw
 from aseis.core.geo import wrap_longitude
 from aseis.core.proj import Projection, as_projection
-from aseis.pyocto.core import _settings, merge_picks, resolve_model, run_df
+from aseis.pyocto.core import (
+    DEFAULTS,
+    _check_search_depths,
+    _settings,
+    merge_picks,
+    model_file,
+    resolve_model,
+    run_df,
+    table_extent,
+)
 
 #: Constructor arguments of :class:`OctoAssociator` that set association
 #: settings, with PyOcto 0.2.2's defaults.
@@ -288,7 +298,10 @@ class OctoAssociator:
     velocity_model : object
         The association model: a PyOcto-style model
         (`~~aseis.pyocto.VelocityModel0D`, ...) or anything
-        `aseis.pyocto.resolve_model()` takes.
+        `aseis.pyocto.resolve_model()` takes. The travel-time table of a 1D
+        velocity model (a Dataset, a DataFrame or a model file) is built to
+        cover the search volumes of all passes, with the margin of
+        `aseis.pyocto.associate_tables()`.
     time_before : float
         Overlap of consecutive time slices (s); at least the longest travel
         time through the network.
@@ -511,7 +524,8 @@ class OctoAssociator:
         ------
         ValueError
             If ``stations`` has no x, y and z columns (see
-            `transform_stations()`).
+            `transform_stations()`), or a pass searches above the top of a
+            table built from a 1D velocity model.
         KeyError
             If ``second_pass_overwrites`` names an unknown setting.
 
@@ -526,15 +540,18 @@ class OctoAssociator:
                 "present. The associator needs a local coordinate projection to run. "
                 "Use the transform_stations function to add it or add it manually."
             )
-        ids = stations["id"].astype(str).tolist()
-        assoc = resolve_model(self.velocity_model_association, ids)
-        loc = resolve_model(self.velocity_model_location, ids)
-        events, assignments = run_df(picks, stations, assoc, loc, self._settings())
+        passes = [self._settings()]
+        second = self.second_pass_overwrites
+        iterations = 0 if second is None else second.get("iterations", 1)
+        if iterations > 0:  # (PyOcto reads the overwrites only then)
+            passes.append(self._settings(second_pass=True))
+        assoc, loc = self._models(stations, passes)
+        events, assignments = run_df(picks, stations, assoc, loc, passes[0])
         picks_org = picks.copy(deep=False)
         picks_org["idx"] = np.arange(len(picks_org))
-        if self.second_pass_overwrites is not None:
-            settings = self._settings(second_pass=True)
-            for i in range(self.second_pass_overwrites.get("iterations", 1)):
+        if iterations > 0:
+            settings = passes[1]
+            for i in range(iterations):
                 rest = picks_org[~picks_org["idx"].isin(assignments["pick_idx"])]
                 events2, assignments2 = run_df(rest, stations, assoc, loc, settings)
                 if len(events2) == 0:
@@ -570,6 +587,44 @@ class OctoAssociator:
             return events, assignments.drop(columns="idx")
         # the same table: pick_idx is the row of picks
         return events, merge_picks(assignments, picks)
+
+    def _models(self, stations: pd.DataFrame, passes: list[dict]):
+        """The association and location models. A table built from a 1D
+        velocity model covers the search volumes of all ``passes`` (their
+        settings), which it must be able to serve (`_check_search_depths()`
+        of `aseis.pyocto.core`)."""
+        ids = stations["id"].astype(str).tolist()
+
+        def resolve(value, name: str):
+            model = model_file(value)
+            if not isinstance(model, xr.Dataset | pd.DataFrame):
+                return resolve_model(model, ids)
+            margin = 2 * float(DEFAULTS.value("padding", None))
+            extents = [
+                table_extent(
+                    stations["x"],
+                    stations["y"],
+                    s["xlim"],
+                    s["ylim"],
+                    s["zlim"],
+                    margin,
+                )
+                for s in passes
+            ]
+            out = resolve_model(
+                model,
+                ids,
+                xdist=max(e[0] for e in extents),
+                zdist=max(e[1] for e in extents),
+            )
+            for s in passes:
+                _check_search_depths(out, s["zlim"], stations["z"], name)
+            return out
+
+        assoc = resolve(self.velocity_model_association, "velocity model")
+        if self.velocity_model_location is self.velocity_model_association:
+            return assoc, assoc
+        return assoc, resolve(self.velocity_model_location, "location model")
 
     def associate_seisbench(self, picks, stations: pd.DataFrame):
         """

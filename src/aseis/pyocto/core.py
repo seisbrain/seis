@@ -34,7 +34,7 @@ from aseis.pyocto.models import (
     StationSpecificVelocityModel1D,
     TravelTimeModel,
     TravelTimeTable,
-    travel_time_table,
+    table_of,
 )
 
 #: Settings of the association, from the Rust binding, and of the
@@ -238,7 +238,11 @@ def resolve_model(
         directory of station tables (path); or a 1D aseis velocity model (a
         Dataset, `aseis.core.velocity.layered_model()`, or the path of a
         model file that `aseis.io.as_velocity_model()` reads) or a DataFrame
-        with depth, vp and vs, whose table is built.
+        with depth, vp and vs, whose table is built. A built table starts
+        at the model's top, or at sea level if the model starts below it;
+        the stations are moved to that depth (the table's ``datum``) at the
+        model's velocities there (a Dataset) or PyOcto's 5.3 and 3.1 km/s
+        (a DataFrame).
     station_ids : sequence of str, optional
         The stations, in station order, of a station-specific model.
     tolerance : float, optional
@@ -259,8 +263,8 @@ def resolve_model(
         Epicentral distance (km) a table built from a velocity model
         covers; required for one.
     zdist : float, optional
-        Depth (km) a table built from a velocity model covers; required
-        for one.
+        Depth (km below sea level) down to which a table built from a
+        velocity model reaches; required for one.
 
     Returns
     -------
@@ -301,17 +305,20 @@ def resolve_model(
             model = check_layered_model(model)
         if xdist is None or zdist is None:
             raise ValueError("a table from a velocity model needs xdist and zdist")
+        datum = min(_model_top(model), 0.0)
+        surface = {"datum": datum}
         if isinstance(model, xr.Dataset):
-            surface = {
-                "surface_p_velocity": float(velocity_at(model, 0.0, "P")),
-                "surface_s_velocity": float(velocity_at(model, 0.0, "S")),
+            surface |= {
+                "surface_p_velocity": float(velocity_at(model, datum, "P")),
+                "surface_s_velocity": float(velocity_at(model, datum, "S")),
             }
-        model = travel_time_table(
+        model = table_of(
             model,
-            delta=float(DEFAULTS.value("table_spacing", table_spacing)),
-            xdist=xdist,
-            zdist=zdist,
+            float(DEFAULTS.value("table_spacing", table_spacing)),
+            xdist,
+            zdist - datum,
             solver=DEFAULTS.value("solver", solver),
+            shift=-datum,
         )
     if isinstance(model, TravelTimeTable):
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
@@ -320,6 +327,69 @@ def resolve_model(
         "TravelTimeTable, a table file or directory, a 1D aseis velocity model "
         f"(xarray.Dataset) or a velocity DataFrame, not {type(model).__name__}"
     )
+
+
+def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
+    """The depth (km) of the top of a 1D Dataset or a PyOcto DataFrame
+    (its first row; ``table_of`` checks the columns)."""
+    depth = np.asarray(model["depth"], dtype=float) if "depth" in model else []
+    return float(depth[0]) if len(depth) else 0.0
+
+
+def _check_search_depths(
+    model: TravelTimeModel, zlim, station_z, name: str = "model"
+) -> None:
+    """
+    Refuse a search the travel times of a table model cannot serve.
+
+    A table model (``kind == "table"``) has no travel times above its top
+    (its ``datum``), and it moves every station vertically to its top: a
+    station below the top gets a negative correction, which is wrong (even
+    a negative travel time) for sources above the station. PyOcto accepts
+    that approximation below sea level (stations in boreholes), which is
+    kept; a search above sea level that reaches above such a station is
+    refused.
+
+    Parameters
+    ----------
+    model : TravelTimeModel
+        A resolved model; other kinds are not checked.
+    zlim : tuple of float
+        The search volume's depths (km below sea level).
+    station_z : array_like of float
+        The stations' depths (km below sea level).
+    name : str, default "model"
+        The model's name in the message.
+
+    Raises
+    ------
+    ValueError
+        If ``zlim[0]`` is above the table's top, or above sea level and
+        above a station that is below the table's top.
+    """
+    if model.kind != "table":
+        return
+    top, z0 = model.datum, float(zlim[0])
+    if z0 < top:
+        raise ValueError(
+            f"zlim[0] = {z0} km is above the top of the {name}'s travel-time table "
+            f"({top} km below sea level), which has no travel times from sources "
+            "above it: raise zlim[0], or give a velocity model that starts at or "
+            "above it (a table built from a 1D model starts at the model's top, or "
+            "at sea level)"
+        )
+    sz = np.asarray(station_z, dtype=float)
+    below = sz[(sz > top) & (z0 < np.minimum(sz, 0.0))]
+    if len(below):
+        deepest = float(below.max())
+        raise ValueError(
+            f"zlim[0] = {z0} km reaches above {len(below)} station(s) below the top "
+            f"of the {name}'s travel-time table ({top} km below sea level), the "
+            f"deepest at {deepest} km: one table moves the stations to its top, "
+            "which gives wrong travel times from sources above a station below it; "
+            f"set zlim[0] to at least {min(deepest, 0.0)} km, or give one table per "
+            "station (StationSpecificVelocityModel1D)"
+        )
 
 
 def table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]:
@@ -341,7 +411,8 @@ def table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]
         Distance from every station to the farthest corner of the search
         area, plus ``margin``.
     zdist : float
-        Depth of the bottom of the search volume, plus ``margin``.
+        Depth (below sea level) of the bottom of the search volume, plus
+        ``margin``.
     """
     sx, sy = np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
     dx = np.maximum(np.abs(sx - xlim[0]), np.abs(sx - xlim[1]))
@@ -531,7 +602,8 @@ def associate_tables(
     velocity_model : object
         The association model: anything `resolve_model()` takes.
     xlim, ylim, zlim : tuple of float
-        The search volume (km), as for `associate_arrays()`.
+        The search volume (km), as for `associate_arrays()`; zlim must not
+        reach above the top of a table model.
     time_before : float
         The overlap of the time slices (s), as for `associate_arrays()`.
     location_model : object, optional
@@ -554,7 +626,8 @@ def associate_tables(
     TypeError
         If ``params`` holds an unknown setting.
     ValueError
-        If a setting has a bad value.
+        If a setting has a bad value, or ``zlim`` reaches above the top of a
+        table model.
 
     See Also
     --------
@@ -575,11 +648,11 @@ def associate_tables(
         2 * float(DEFAULTS.value("padding", None)),
     )
     assoc = resolve_model(velocity_model, ids, xdist=xdist, zdist=zdist, **model_kw)
-    loc = (
-        None
-        if location_model is None
-        else resolve_model(location_model, ids, xdist=xdist, zdist=zdist, **model_kw)
-    )
+    _check_search_depths(assoc, zlim, stations["z"], "velocity model")
+    loc = None
+    if location_model is not None:
+        loc = resolve_model(location_model, ids, xdist=xdist, zdist=zdist, **model_kw)
+        _check_search_depths(loc, zlim, stations["z"], "location model")
 
     limits = {"xlim": xlim, "ylim": ylim, "zlim": zlim, "time_before": time_before}
     events, assignments = run_df(picks, stations, assoc, loc, limits | params)
@@ -691,12 +764,13 @@ def associate(
     velocity_model
         The association model: a 1D aseis model (a Dataset,
         `aseis.core.velocity.layered_model()`; a travel-time table is
-        built with aseis's eikonal ``solver``, ``table_spacing`` km, covering
-        the search volume; stations are moved to sea level at the model's
-        surface velocities), a ``(vp, vs)`` pair of velocities (km/s), a
-        PyOcto table file or directory of station tables, the path of a 1D
-        model file (`aseis.io.as_velocity_model()`: a CSV table, ...),
-        or anything `resolve_model()` takes.
+        built with aseis's eikonal ``solver``, ``table_spacing`` km, from
+        the model's top (or sea level, if the model starts below it) down
+        past the search volume; stations are moved to the table's top at
+        the model's velocities there), a ``(vp, vs)`` pair of velocities
+        (km/s), a PyOcto table file or directory of station tables, the
+        path of a 1D model file (`aseis.io.as_velocity_model()`: a CSV
+        table, ...), or anything `resolve_model()` takes.
     location_model
         The model that locates the events (default ``velocity_model``), of
         the same kinds.
@@ -705,8 +779,10 @@ def associate(
         Mercator projection centred on the picked stations
         (`station_projection()`).
     xlim, ylim, zlim
-        The search volume (km; zlim below sea level). xlim and ylim default
-        to the projected stations' extent plus ``padding`` km on each side.
+        The search volume (km; zlim below sea level, negative above it).
+        xlim and ylim default to the projected stations' extent plus
+        ``padding`` km on each side. zlim bounds the association's search
+        only: a locator run on the result can move events outside it.
     padding
         Margin (km) of the default xlim and ylim and of the travel-time
         tables beyond the search volume.
@@ -737,6 +813,15 @@ def associate(
     `aseis.hypodd.relocate()` take, and `aseis.core.to_obspy()` and
     `aseis.core.to_pydantic()` convert. Events are ordered by time.
     `associate_arrays()` gives the raw arrays.
+
+    Raises
+    ------
+    ValueError
+        If ``zlim`` reaches above the top of a travel-time table (a table
+        model has no travel times from sources above its top; one built
+        from a 1D model starts at the model's top or at sea level), or
+        above sea level and above a station that is below the table's top
+        (the table moves stations to its top).
     """
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
@@ -788,7 +873,10 @@ def associate(
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)
     zlim = tuple(DEFAULTS.value("zlim", zlim))
-    xdist, zdist = table_extent(sx, sy, xlim, ylim, zlim, 2 * pad)
+    # at least a node beyond the search volume: a table's last node is
+    # not reached by its interpolation
+    spacing = float(DEFAULTS.value("table_spacing", table_spacing))
+    xdist, zdist = table_extent(sx, sy, xlim, ylim, zlim, max(2 * pad, spacing))
 
     def resolve(m) -> TravelTimeModel:
         return resolve_model(
@@ -804,7 +892,11 @@ def associate(
         )
 
     assoc = resolve(velocity_model)
-    loc = assoc if location_model is None else resolve(location_model)
+    _check_search_depths(assoc, zlim, sz, "velocity model")
+    loc = assoc
+    if location_model is not None:
+        loc = resolve(location_model)
+        _check_search_depths(loc, zlim, sz, "location model")
     if time_before is None:
         time_before = _time_before(loc, sx, sy, sz, xlim, ylim, zlim)
         time_before += float(DEFAULTS.value("tolerance", tolerance))

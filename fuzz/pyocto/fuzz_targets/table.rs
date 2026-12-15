@@ -31,6 +31,7 @@ fuzz_target!(|data: &[u8]| {
     assert!(table.p_times().iter().all(|t| t.is_finite() && *t >= 0.0));
     let mut model = TableModel::new(Arc::new(table), b.f64(0.0, 3.0));
     model.surface_p_velocity = b.f64(0.5, 9.0);
+    model.datum = b.f64(-5.0, 5.0);
     let Ok(model) = VelocityModel::Table(model).checked(1) else { return };
     let st = [Station {
         x: b.f64(-50.0, 50.0),

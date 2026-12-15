@@ -66,9 +66,9 @@ pub struct Homogeneous {
 }
 
 /// A 1D model of a travel-time table (`VelocityModel1D`): times by
-/// epicentral distance and depth below the datum (z = 0), with stations
-/// moved to the datum by an elevation correction at the surface
-/// velocities.
+/// epicentral distance and depth below the datum (the table's top, at
+/// z = `datum`), with stations moved to the datum by an elevation
+/// correction at the surface velocities.
 #[derive(Clone, Debug)]
 pub struct TableModel {
     /// The travel-time table (shared, not copied).
@@ -85,6 +85,10 @@ pub struct TableModel {
     pub surface_p_velocity: f64,
     /// S velocity of the elevation correction (km/s).
     pub surface_s_velocity: f64,
+    /// Depth (km, positive down) of the table's top, where the stations
+    /// are put: the original's is 0 (sea level). Boxes above it are not
+    /// reached and points above it have no travel time (NaN).
+    pub datum: f64,
 }
 
 /// One travel-time table per station (`StationSpecificVelocityModel1D`):
@@ -375,11 +379,18 @@ impl TableModel {
             location_cutoff_distance: NO_CUTOFF,
             surface_p_velocity: 5.3,
             surface_s_velocity: 3.1,
+            datum: 0.0,
         }
     }
 
     /// The model, if its values are valid.
     pub fn checked(self) -> Result<Self> {
+        if !self.datum.is_finite() {
+            return Err(PyOctoError::Config(format!(
+                "datum must be finite, not {}",
+                self.datum
+            )));
+        }
         check_tolerance(self.tolerance)?;
         non_negative(
             "association_cutoff_distance",
@@ -391,6 +402,8 @@ impl TableModel {
         Ok(self)
     }
 
+    /// The table lookup of station `st`, whose depth is taken from the
+    /// datum (`st.z - 0.0` is `st.z`: the original's at datum 0).
     #[inline]
     fn lookup(&self, st: &Station) -> TableLookup<'_> {
         TableLookup {
@@ -398,10 +411,18 @@ impl TableModel {
             tolerance: self.tolerance,
             association_cutoff_distance: self.association_cutoff_distance,
             location_cutoff_distance: self.location_cutoff_distance,
-            depth: st.z,
+            depth: st.z - self.datum,
             surface_p_velocity: self.surface_p_velocity,
             surface_s_velocity: self.surface_s_velocity,
         }
+    }
+
+    /// Box `v` in the table's depth frame (exact at datum 0).
+    #[inline]
+    fn shifted(&self, v: &Volume) -> Volume {
+        let mut shifted = *v;
+        shifted.z = v.z - self.datum;
+        shifted
     }
 }
 
@@ -467,7 +488,7 @@ impl VelocityModel {
         let st = &stations[i];
         match self {
             Self::Homogeneous(m) => m.reach(v, phase, st),
-            Self::Table(m) => m.lookup(st).reach(v, phase, st.x, st.y),
+            Self::Table(m) => m.lookup(st).reach(&m.shifted(v), phase, st.x, st.y),
             Self::StationTables(m) => {
                 let (lookup, shifted) = m.lookup(i, v, st);
                 lookup.reach(&shifted, phase, st.x, st.y)
@@ -510,9 +531,10 @@ impl VelocityModel {
         let st = &stations[i];
         match self {
             Self::Homogeneous(m) => m.travel_time(v, phase, st),
-            Self::Table(m) => m
-                .lookup(st)
-                .travel_time(v, phase, st.x, st.y, st.residual(phase)),
+            Self::Table(m) => {
+                m.lookup(st)
+                    .travel_time(&m.shifted(v), phase, st.x, st.y, st.residual(phase))
+            }
             Self::StationTables(m) => {
                 let (lookup, shifted) = m.lookup(i, v, st);
                 lookup.travel_time(&shifted, phase, st.x, st.y, st.residual(phase))
@@ -553,7 +575,7 @@ impl VelocityModel {
                 }
             }
             Self::Table(m) => {
-                let cz = m.table.cell_z(v.z);
+                let cz = m.table.cell_z(v.z - m.datum);
                 parts.clear();
                 for &s in &set.stations {
                     let st = &stations[s as usize];
@@ -739,6 +761,40 @@ mod tests {
         assert!(!VelocityModel::Table(tm.clone()).contains(&v, 4.0, Phase::P, 0, &st));
         tm.association_cutoff_distance = 17.0;
         assert!(VelocityModel::Table(tm).contains(&v, 4.0, Phase::P, 0, &st));
+    }
+
+    #[test]
+    fn table_model_datum_shifts_sources_and_stations() {
+        // The table's top 2 km above sea level: a source 1 km above sea
+        // level is 1 km below the top, and a station 1.5 km above sea
+        // level 0.5 km below it (an elevation correction of -0.5 / 6 s).
+        let table = Arc::new(TravelTimeTable::homogeneous(6.0, 3.5, 1.0, 50, 30).unwrap());
+        let mut tm = TableModel::new(table, 0.5);
+        tm.surface_p_velocity = 6.0;
+        tm.surface_s_velocity = 3.5;
+        tm.datum = -2.0;
+        let st = [station(3.0, 4.0, -1.5)];
+        let model = VelocityModel::Table(tm.clone().checked().unwrap());
+        let v = Volume::new(0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let tt = model.travel_time(&v, Phase::P, 0, &st);
+        let want = 26f64.sqrt() / 6.0 - 0.5 / 6.0 + 0.5;
+        assert!((tt - want).abs() < 1e-9, "{tt} {want}");
+        // the location search's form gives the same times
+        let mut set = PickSet::default();
+        set.fill(&model, [(0, Phase::P), (0, Phase::S)].into_iter(), &st);
+        let (mut parts, mut out) = (Parts::new(), Vec::new());
+        model.travel_times(&v, &set, &mut parts, &st, &mut out);
+        assert_eq!(out[0], tt);
+        assert_eq!(out[1], model.travel_time(&v, Phase::S, 0, &st));
+        // above the table's top: no time, and boxes there are not reached
+        let up = Volume::new(0.0, 0.0, -2.5, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert!(model.travel_time(&up, Phase::P, 0, &st).is_nan());
+        let bx = Volume::new(0.0, 0.0, -1.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+        assert!(model.contains(&bx, tt, Phase::P, 0, &st));
+        let bx_up = Volume::new(0.0, 0.0, -3.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+        assert!(!model.contains(&bx_up, tt, Phase::P, 0, &st));
+        tm.datum = f64::NAN;
+        assert!(tm.checked().is_err());
     }
 
     #[test]

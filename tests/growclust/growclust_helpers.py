@@ -13,7 +13,9 @@ from hypothesis.extra.numpy import arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Origin
 
-from aseis.growclust import Projection, TravelTimeGrid, TravelTimeTables
+from aseis.core.grid import make_grid, station_label
+from aseis.core.proj import Projection
+from aseis.growclust import TravelTimeTables
 from aseis.testing import DEFAULT_MODEL
 
 COMMENT = re.compile(
@@ -113,19 +115,20 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     An ObsPy catalog (events in a 3 km cluster at 8 km depth, catalog
     errors up to 0.6 km), a station DataFrame, P and S differential times
     (t1 - t2) from the true field with correlations ``cc``, float32 P
-    volume grids of the field by ``("XX.Snn", "P")``, the projection and
-    the true projected positions.
+    ``TIME`` grids of the field (:mod:`aseis.core.grid`) by
+    ``("XX_Snn_--", "P")``, the projection and the true projected
+    positions.
     """
 
-    proj = Projection("tmerc", "WGS84", 36.0, -117.0, 20.0)
+    proj = Projection.from_proj("tmerc", "WGS84", 36.0, -117.0, 20.0)
     rng = np.random.default_rng(seed)
     ang = np.linspace(0, 2 * np.pi, n_stations, endpoint=False)
     rad = 15.0 + 10.0 * (np.arange(n_stations) % 3)
     sx, sy = rad * np.cos(ang), rad * np.sin(ang)
     true = rng.uniform(-1.5, 1.5, (n_events, 3)) + np.array([0.0, 0.0, 8.0])
     cat_xyz = true + rng.uniform(-0.6, 0.6, (n_events, 3))
-    lat, lon = proj.inverse(cat_xyz[:, 0].copy(), cat_xyz[:, 1].copy())
-    slat, slon = proj.inverse(sx, sy)
+    lat, lon = proj.to_latlon(cat_xyz[:, 0], cat_xyz[:, 1])
+    slat, slon = proj.to_latlon(sx, sy)
     catalog = Catalog()
     t0 = UTCDateTime(2020, 1, 1)
     for i in range(n_events):
@@ -186,11 +189,15 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     gz = 0.5 * np.arange(41)
     X, Y, Z = np.meshgrid(gx, gx, gz, indexing="ij")
     grids = {
-        (f"XX.{names[k]}", "P"): TravelTimeGrid(
-            data=true_time(X, Y, Z, sx[k], sy[k]).astype(np.float32),
+        (station_label("XX", names[k]), "P"): make_grid(
+            true_time(X, Y, Z, sx[k], sy[k]).astype(np.float32),
             origin=(-6.0, -6.0, 0.0),
             spacing=(0.25, 0.25, 0.5),
+            grid_type="TIME",
             projection=proj,
+            station=station_label("XX", names[k]),
+            source=(sx[k], sy[k], 0.0),
+            phase="P",
         )
         for k in range(n_stations)
     }

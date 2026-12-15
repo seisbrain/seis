@@ -3,7 +3,7 @@ title: "GrowClust"
 tbl-colwidths: [30, 12, 18, 40]
 ---
 
-GrowClust relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection` or 3D `grids` it runs GrowClust3D [@trugman2023].
+GrowClust relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection`, travel-time `grids` or a 3D velocity model it runs GrowClust3D [@trugman2023].
 
 **Original:** GrowClust 1.x and GrowClust3D.jl, Daniel Trugman and Peter Shearer, GPL-3 · **Not included:** the control file, output files and binary `xcordata` · [Differences](#differences-from-the-original)
 
@@ -43,6 +43,51 @@ One differential time per row (pair, station, phase):
 - Catalog times without `cc` count as fully correlated; `"cc"` rows with NaN `cc` are dropped.
 - Model depths are km below sea level; the datum is the stations' mean elevation (sea level with a projection).
 - Full signature: [`aseis.growclust.relocate`](../reference/growclust.relocate.qmd).
+
+## 3D velocity models
+
+GrowClust3D relocates in a map projection with travel times from 3D grids. The `synthetic3d` example's differential times come from a laterally varying model (5% slower in the west, 5% faster in the east). Pass the model as `velocity_model`: aseis computes P and S travel-time grids of it with NonLinLoc's method (`aseis.nonlinloc.travel_time_grids`) for the stations in use, in the model's frame.
+
+```{python}
+import numpy as np
+
+from aseis.core.proj import Projection
+
+ex3 = examples.load("synthetic3d")
+frame = Projection.from_string(ex3.model.attrs["projection"])
+
+
+def spread(catalog, res):
+    """RMS distance (m) of the clustered events from the truth, about
+    their centroid."""
+    on = res["events"]["cluster_size"] > 1
+    o = [e.preferred_origin() for e in catalog]
+    x, y = frame.to_xy(np.array([v.latitude for v in o]), np.array([v.longitude for v in o]))
+    tx, ty = frame.to_xy(ex3.truth["latitude"].values, ex3.truth["longitude"].values)
+    d = np.column_stack([x - tx, y - ty, [v.depth / 1000 for v in o] - ex3.truth["depth_km"]])[on]
+    return 1000 * np.sqrt(((d - d.mean(axis=0)) ** 2).sum(axis=1).mean())
+
+
+args = (ex3.catalog, ex3.inventory, ex3.differential_times)
+three_d, res3 = aseis.growclust.relocate(*args, ex3.model, return_arrays=True)
+one_d, res1 = aseis.growclust.relocate(*args, ex.model, return_arrays=True)
+print(f"3D model: {spread(three_d, res3):.0f} m, layered model: {spread(one_d, res1):.0f} m")
+```
+
+Travel-time grids from elsewhere go in as `grids`, keyed by station label and phase as `travel_time_grids` returns them (or read from NonLinLoc's Grid2Time files with `aseis.core.grid.read_grid`). Their projection is the relocation frame:
+
+```{python}
+from aseis.nonlinloc import travel_time_grids
+
+grids = travel_time_grids(ex3.inventory, ex3.model, angles=False)
+print(next(iter(grids)))
+same = aseis.growclust.relocate(*args, grids=grids)
+o, o3 = same[0].preferred_origin(), three_d[0].preferred_origin()
+print(o.latitude == o3.latitude and o.depth == o3.depth)
+```
+
+- A station takes the grids of its network and station: the one location there is, or its first channel's; a grid whose source is more than 1 m from its station warns (`GridSourceWarning`).
+- Projections compare exactly (`==`), and the grids' projections are read as NonLinLoc wrote them. `legacy_growclust=True` reads them as GrowClust3D does (PROJ's ellipsoids, PROJ's `aeqd` for NonLinLoc's spherical `AZIMUTHAL_EQUIDIST`; `SIMPLE` and `SDC` refused): 4 mm per 100 km apart with `WGS-84`, 4.1 m with `International`, up to 0.33% of the distance with `AZIMUTHAL_EQUIDIST` at 36°N (0.67% at the equator).
 
 ## From GrowClust files
 
@@ -89,7 +134,7 @@ os.chdir(home)
 - **Model datum:** the file's depths are below GrowClust's datum (the mean station elevation with station format 2, else sea level); `read_velocity_model` takes it and returns depths below sea level.
 - **Gradients:** GrowClust interpolates between model points; aseis uses thin constant layers (`gradient_step`).
 - **Ids:** event ids are the file's numbers, as text.
-- `read_nll_grid` reads NonLinLoc grids for GrowClust3D. All readers: [reference](../reference/index.qmd#growclust-files).
+- NonLinLoc's travel-time grid files are read with `aseis.core.grid.read_grid` (memory-mapped) for `grids=`. All readers: [reference](../reference/index.qmd#growclust-files).
 
 ## Configuration
 
@@ -103,12 +148,12 @@ os.chdir(home)
 | `n_bootstrap` | 0 | `nboot` | Bootstrap resamples for uncertainties (0: none). |
 | `seed` | 0 | `iseed` | Bootstrap random seed. |
 
-::: {.callout-note collapse="true" title="All 30 options"}
+::: {.callout-note collapse="true" title="All 31 options"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `velocity_model` | `None` | `fin_vzmdl` | 1D layered model; give this or `grids`. |
-| `grids` | `None` | `ttabsrc = nllgrid`, `fdir_ttab` | `("NET.STA", "P"/"S")` → grid; selects GrowClust3D. |
-| `projection` | `None` | `proj`, `lat0`, `lon0`, `rotANG` | `Projection`; selects GrowClust3D (default: the grids'). |
+| `velocity_model` | `None` | `fin_vzmdl` | 1D layered model, or a 3D model Dataset (GrowClust3D); give this or `grids`. |
+| `grids` | `None` | `ttabsrc = nllgrid`, `fdir_ttab` | `("NET_STA_LOC", "P"/"S")` → `TIME`/`TIME2D` grid; selects GrowClust3D. |
+| `projection` | `None` | `proj`, `lat0`, `lon0`, `rotANG` | `Projection` or its text; selects GrowClust3D (default: the grids' or 3D model's). |
 | `min_cc` | 0.6 | `rmin` | Smallest correlation of a good observation. |
 | `max_station_distance` | 80.0 | `delmax` | Largest station distance (km), good observation. |
 | `min_cc_keep` | 0.0 | `rmincut` | Smallest correlation to keep an observation. |
@@ -135,6 +180,7 @@ os.chdir(home)
 | `nbeststa` | 24 | `nbeststa` | GrowClust3D: best correlations averaged into pair similarity. |
 | `torgdifmax` | 10.0 | `torgdifmax` | GrowClust3D: largest origin-time correction (s) of a merge. |
 | `shallow` | `"flat"` | `shallowmode` | GrowClust3D, above the grid: `"flat"`, `"reflect"`, `"linear"`, `"throw"`. |
+| `legacy_growclust` | `False` | none | GrowClust3D: read grid projections as GrowClust3D does. |
 | `return_arrays` | `False` | none | Also return clusters, merges and bootstrap samples. |
 :::
 
@@ -146,7 +192,7 @@ Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; 
 - `quality.standard_error`: RMS residual (s); a comment gives the cluster, counts and P and S RMS.
 - `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s).
 - `relocate_tables(events_table(catalog), ...)`: one row per event.
-- Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`.
+- Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
 
 ## Differences from the original
 
@@ -155,6 +201,7 @@ Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; 
 - No array limits; where the original stops (e.g. origin-time correction > 50 s), `ValueError`.
 - `tdifmax` also drops large negative times, with a warning.
 - Datum: mean elevation of the stations used, not all listed; depths below sea level, not the datum.
+- GrowClust3D: NonLinLoc's `AZIMUTHAL_EQUIDIST`, `SIMPLE` and `SDC` grids work, with NonLinLoc's ellipsoids (`legacy_growclust=True` for GrowClust3D's reading); a 3D velocity model's grids are computed for you.
 - Full list, with GrowClust3D: [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-growclust/PORTING.md).
 
 ## References

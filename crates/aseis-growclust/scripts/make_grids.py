@@ -17,7 +17,7 @@ import sys
 import numpy as np
 from aseis._aseis.growclust import TravelTimeTables
 
-from aseis.growclust import Projection
+from aseis.core.proj import Projection
 
 ds = sys.argv[1]
 d = np.load(f"{ds}/data.npz")
@@ -25,8 +25,8 @@ jl = f"{ds}/jl"
 for sub in ("in", "grids", "out"):
     os.makedirs(f"{jl}/{sub}", exist_ok=True)
 lat0, lon0 = float(d["lat0"]), float(d["lon0"])
-proj = Projection("tmerc", "WGS84", lat0, lon0, 0.0)
-sx, sy = proj.forward(d["slat"], d["slon"])
+proj = Projection.from_proj("tmerc", "WGS84", lat0, lon0, 0.0)
+sx, sy = proj.to_xy(d["slat"], d["slon"])
 vz = np.loadtxt(f"{ds}/IN/vzmodel.txt")
 tabs = TravelTimeTables(
     vz[:, 0].copy(),
@@ -56,7 +56,7 @@ def tt(dist, z):
 
 
 # event region in projected km
-ex, ey = proj.forward(d["latitude"], d["longitude"])
+ex, ey = proj.to_xy(d["latitude"], d["longitude"])
 x0 = np.floor(min(ex.min(), -20) - 4)
 y0 = np.floor(min(ey.min(), -20) - 4)
 x1 = np.ceil(max(ex.max(), 20) + 4)

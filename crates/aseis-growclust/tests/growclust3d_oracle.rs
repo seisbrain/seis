@@ -157,7 +157,7 @@ impl Dataset {
     }
 
     fn station_xy(&self, k: usize) -> (f64, f64) {
-        projection().forward(self.sc.slat[k], self.sc.slon[k])
+        projection().to_xy(self.sc.slat[k], self.sc.slon[k])
     }
 }
 
@@ -315,8 +315,8 @@ fn compare(rows: &[Row], out: &Output, label: &str, misfits: bool) -> (f64, f64,
             r.size, e.cluster_size[q],
             "{label}: cluster size of event {q}"
         );
-        let (x1, y1) = p.forward(r.lat, r.lon);
-        let (x2, y2) = p.forward(e.lat[q], e.lon[q]);
+        let (x1, y1) = p.to_xy(r.lat, r.lon);
+        let (x2, y2) = p.to_xy(e.lat[q], e.lon[q]);
         dh = dh.max((x1 - x2).hypot(y1 - y2) * 1000.0);
         dz = dz.max((r.depth - e.depth[q]).abs() * 1000.0);
         dt = dt.max((r.seconds - e.time[q]).abs());

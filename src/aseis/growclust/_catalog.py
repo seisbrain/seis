@@ -9,10 +9,10 @@ preferred origins with :func:`aseis.core.tables.output_results`.
 from __future__ import annotations
 
 import time as _time
-from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis.core import tables as T
 from aseis.core.params import reject_unknown
@@ -21,9 +21,11 @@ from aseis.core.stations import StationsLike, channel_table
 from aseis.core.velocity import VelocityModel
 from aseis.growclust.core import (
     _KEYWORDS,
+    _PYTHON_KEYWORDS,
     _REPLACED,
     DEFAULTS,
     PROGRAM,
+    _check_model,
     _check_sizes,
     _config,
     relocate_tables,
@@ -135,9 +137,9 @@ def relocate(
     catalog,
     stations: StationsLike,
     differential_times: pd.DataFrame,
-    velocity_model: VelocityModel | None = None,
+    velocity_model: VelocityModel | xr.Dataset | None = None,
     *,
-    grids: Mapping | None = None,
+    grids=None,
     projection=None,
     min_cc: float | None = None,
     max_station_distance: float | None = None,
@@ -165,6 +167,7 @@ def relocate(
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
     shallow: str | None = None,
+    legacy_growclust: bool | None = None,
     output: str | None = None,
     inplace: bool = False,
     return_arrays: bool = False,
@@ -173,10 +176,10 @@ def relocate(
     """
     Relocate a catalog with GrowClust or GrowClust3D.
 
-    The algorithm is GrowClust (Trugman & Shearer, 2017) with a velocity
-    model, or GrowClust3D (Trugman et al., 2023) with a projection or
-    travel-time grids, both rewritten in Rust. For a plain events table use
-    :func:`aseis.growclust.relocate_tables`.
+    The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
+    model, or GrowClust3D (Trugman et al., 2023) with a projection,
+    travel-time grids or a 3D velocity model, both rewritten in Rust. For a
+    plain events table use :func:`aseis.growclust.relocate_tables`.
 
     Parameters
     ----------
@@ -186,12 +189,18 @@ def relocate(
         An ObsPy Inventory, or a station or channel table (elevations in m).
     differential_times : pandas.DataFrame
         The differential times of :func:`aseis.growclust.relocate_tables`.
-    velocity_model : VelocityModel, optional
-        Layered model (depths in km below sea level); give this or ``grids``.
-    grids : Mapping, optional
-        ``("NET.STA", "P" or "S")`` to travel-time grids; selects GrowClust3D.
-    projection : Projection, optional
-        The GrowClust3D frame; selects GrowClust3D.
+    velocity_model : VelocityModel or xarray.Dataset, optional
+        Layered model (depths in km below sea level), or a 3D model
+        (:func:`aseis.core.velocity.velocity_grid`; selects GrowClust3D);
+        give this or ``grids``.
+    grids : Mapping or iterable, optional
+        Travel-time grids (:mod:`aseis.core.grid`) keyed by ``(station
+        label, phase)``, labels ``NET_STA_LOC``, as
+        :func:`aseis.nonlinloc.travel_time_grids` returns them; selects
+        GrowClust3D.
+    projection : Projection or str, optional
+        The GrowClust3D frame; selects GrowClust3D (with grids or a 3D
+        model it defaults to theirs).
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
     max_station_distance : float, default 80.0
@@ -244,6 +253,9 @@ def relocate(
         GrowClust3D: largest origin-time correction (s) of a merge.
     shallow : str, default "flat"
         GrowClust3D: travel times above the grid top (see Notes).
+    legacy_growclust : bool, default False
+        GrowClust3D: read grid projections as GrowClust3D does (see
+        :func:`aseis.growclust.relocate_tables`).
     output : str, optional
         ``"pydantic"``, ``"obspy"`` or ``"tables"``; None: the kind of ``catalog``.
     inplace : bool, default False
@@ -328,13 +340,13 @@ def relocate(
             "aseis.growclust.relocate_tables"
         )
     output = T.check_output(output, source=catalog, inplace=inplace)
-    options = DEFAULTS.collect(locals(), _KEYWORDS)
+    options = DEFAULTS.collect(locals(), _KEYWORDS + _PYTHON_KEYWORDS)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     # Parameters and sizes are checked before anything is read or copied.
-    config = _config(
-        options, grids is not None or projection is not None, grids is not None
-    )
+    with_grids = grids is not None or isinstance(velocity_model, xr.Dataset)
+    config = _config(options, with_grids or projection is not None, with_grids)
+    _check_model(velocity_model, projection, legacy_growclust)
     _check_sizes(_n_events(catalog), None, len(differential_times), config)
 
     tic = _time.perf_counter()

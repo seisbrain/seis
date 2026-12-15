@@ -62,14 +62,25 @@ fuzz_target!(|data: &[u8]| {
             _ => ShallowMode::Error,
         },
     };
-    let Ok(mut proj) = Projection::from_names(
-        ["tmerc", "aeqd", "merc", "lcc"][b.below(4)],
-        "WGS84",
-        36.0,
-        lon0,
-        b.f64(-90.0, 90.0),
-        Some((35.0, 37.0)),
-    ) else {
+    // GrowClust3D's PROJ frames, or NonLinLoc's (the shared projection
+    // reads both).
+    let rot = b.f64(-90.0, 90.0);
+    let kind = b.below(7);
+    let proj = match kind {
+        0..4 => Projection::from_proj_names(
+            ["tmerc", "aeqd", "merc", "lcc"][kind],
+            "WGS84",
+            36.0,
+            lon0,
+            rot,
+            Some((35.0, 37.0)),
+        ),
+        _ => Projection::from_nll_trans(&format!(
+            "{} 36 {lon0} {rot}",
+            ["SIMPLE", "SDC", "AZIMUTHAL_EQUIDIST WGS-84"][kind - 4]
+        )),
+    };
+    let Ok(mut proj) = proj else {
         return;
     };
     if b.u8() > 200 {

@@ -70,6 +70,48 @@ fn reorder_pairs(x: &XcorData, perm: &[usize]) -> XcorData {
     out
 }
 
+/// Whether two event pairs of `x` have the same similarity (`rfactor`,
+/// the sum of the correlations of a pair's good observations), whose order
+/// in the clustering loop is then their order in the input (the unstable
+/// heapsort of `INDEXX`, as in the original). The synthetic correlations
+/// are multiples of 0.001 and every station is within `delmax`, so sums
+/// that differ do so by at least 0.001, and sums equal in thousandths are
+/// taken as tied (a superset of the exact ties).
+fn tied_similarity(x: &XcorData, rmin: f64) -> bool {
+    let mut sums = Vec::new();
+    let mut start = 0;
+    for k in 1..=x.dt.len() {
+        if k == x.dt.len() || (x.id1[k], x.id2[k]) != (x.id1[start], x.id2[start]) {
+            let s: f64 = (start..k)
+                .filter(|&r| x.rxcor[r] >= rmin)
+                .map(|r| x.rxcor[r])
+                .sum();
+            sums.push((s * 1e3).round() as i64);
+            start = k;
+        }
+    }
+    sums.sort_unstable();
+    sums.windows(2).any(|w| w[0] == w[1])
+}
+
+/// Tied similarities are taken in input order, as by the original's
+/// `INDEXX`: with seed 860 pairs (1014, 1028) and (1014, 1035) both sum
+/// to 17.994, and moving pairs changes which merges first (found by
+/// `pair_order_does_not_matter`, which excludes ties since).
+#[test]
+fn tied_similarities_follow_pair_order() {
+    let syn = synthetic(&small(860, 0.005));
+    let cfg = Config::default();
+    assert!(tied_similarity(&syn.xcor, cfg.rmin));
+    let d2 = reorder_pairs(&syn.xcor, &[251, 9705, 6313, 851])
+        .resolve(&syn.events, &syn.stations)
+        .unwrap();
+    let a = run(&syn.events, &syn, &syn.dts(), &cfg);
+    let b = run(&syn.events, &syn, &d2, &cfg);
+    assert_eq!(a.merges.event2[1..3], [4, 3]);
+    assert_eq!(b.merges.event2[1..3], [3, 4]);
+}
+
 /// With exact differential times (rounded to 0.1 ms) a cluster is
 /// relocated close to the true relative positions. The search is a greedy
 /// shrinking-box grid search started with both clusters at their common
@@ -111,24 +153,30 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
     /// The result does not depend on the order of the event pairs when
-    /// their similarity values are distinct (ties are broken by position,
-    /// as in the original's heapsort). Within a pair the observation order
-    /// is kept, so every sum is evaluated in the same order.
+    /// their similarity values are distinct; tied ones are taken in input
+    /// order, as by the original's heapsort (`tied_similarities_follow_pair_order`;
+    /// 15 of the seeds 0 to 999 have a tie, and are skipped). Within a pair
+    /// the observation order is kept, so each pair's sums are the same;
+    /// sums over several pairs (cluster centroids, residual statistics)
+    /// change order with the pairs and differ in the last bits: at most
+    /// 1.7e-18 over the 985 untied seeds with a fixed permutation each, so
+    /// 1e-12 bounds rounding and nothing else.
     #[test]
     fn pair_order_does_not_matter(seed in 0u64..1000, perm in proptest::collection::vec(0usize..10_000, 0..40)) {
         let syn = synthetic(&small(seed, 0.005));
+        let cfg = Config::default();
+        prop_assume!(!tied_similarity(&syn.xcor, cfg.rmin));
         let d = syn.dts();
         let x2 = reorder_pairs(&syn.xcor, &perm);
         let d2 = x2.resolve(&syn.events, &syn.stations).unwrap();
-        let cfg = Config::default();
         let a = run(&syn.events, &syn, &d, &cfg);
         let b = run(&syn.events, &syn, &d2, &cfg);
         prop_assert_eq!(&a.events.cluster, &b.events.cluster);
         for k in 0..a.events.lat.len() {
-            prop_assert!((a.events.lat[k] - b.events.lat[k]).abs() < 1e-9);
-            prop_assert!((a.events.lon[k] - b.events.lon[k]).abs() < 1e-9);
-            prop_assert!((a.events.depth[k] - b.events.depth[k]).abs() < 1e-9);
-            prop_assert!((a.events.rms[k] - b.events.rms[k]).abs() < 1e-9);
+            prop_assert!((a.events.lat[k] - b.events.lat[k]).abs() < 1e-12);
+            prop_assert!((a.events.lon[k] - b.events.lon[k]).abs() < 1e-12);
+            prop_assert!((a.events.depth[k] - b.events.depth[k]).abs() < 1e-12);
+            prop_assert!((a.events.rms[k] - b.events.rms[k]).abs() < 1e-12);
             prop_assert_eq!(a.events.n_dt_p[k], b.events.n_dt_p[k]);
         }
     }

@@ -16,7 +16,6 @@ use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs_by};
 use crate::error::{GrowClustError, Result};
 use crate::grid::{GridKind, ShallowMode, TravelTimeGrid, reflect};
 use crate::links::PairLists;
-use crate::projection::Projection;
 use crate::relocate::{Lookups, Scratch, box_search, misfit, zboxwid};
 use crate::run::{
     Bootstrap, Cancel, Clusters, Merges, Output, RelocatedEvents, Summary, check_pairs,
@@ -25,6 +24,7 @@ use crate::run::{
 use crate::stats::{mad, mean};
 use crate::velocity::{Phase, TableLookup, TravelTimeTables};
 use aseis_core::geo::wrap_dlon;
+use aseis_core::proj::{Projection, ProjectionKind};
 
 /// Fewest bootstrap resamples for which uncertainties are computed
 /// (`compute_bootstats` requires `nboot > 1`; the Fortran program 3).
@@ -659,6 +659,12 @@ pub(crate) fn relocate_3d_cancellable(
             "must be zero with GrowClust3D travel times (depths are used as given)",
         ));
     }
+    if projection.kind() == ProjectionKind::Identity {
+        return Err(GrowClustError::param(
+            "projection",
+            "NONE (x longitude, y latitude in degrees) is not a frame in km",
+        ));
+    }
     check_run_inputs(events, stations, dts, cfg)?;
     let nq = events.len();
     match model {
@@ -688,7 +694,7 @@ pub(crate) fn relocate_3d_cancellable(
 
     // Projected positions.
     let project = |lat: f64, lon: f64, name: &'static str, i: usize| {
-        let (x, y) = projection.forward(lat, lon);
+        let (x, y) = projection.to_xy(lat, lon);
         if x.is_finite() && y.is_finite() {
             Ok((x, y))
         } else {
@@ -749,7 +755,7 @@ pub(crate) fn relocate_3d_cancellable(
                 };
                 let grid = &g.grids[i];
                 if grid.kind == GridKind::Distance {
-                    let shape = grid_shape(grid);
+                    let shape = grid.values.shape();
                     let top = grid.origin[1] + grid.spacing[1] * (shape[1] - 1) as f64;
                     if pairs.obs.dist[k] > top {
                         return Err(GrowClustError::Inconsistent(format!(
@@ -798,7 +804,7 @@ pub(crate) fn relocate_3d_cancellable(
     // degrees of the event's catalog longitude.
     let geo: Vec<(f64, f64)> = (0..nq)
         .map(|e| {
-            let (lat, lon) = projection.inverse(main.x[e], main.y[e]);
+            let (lat, lon) = projection.to_latlon(main.x[e], main.y[e]);
             (lat, near(lon, events.lon[e]))
         })
         .collect();
@@ -824,7 +830,7 @@ pub(crate) fn relocate_3d_cancellable(
         .collect();
     let cgeo: Vec<(f64, f64)> = (0..nc)
         .map(|c| {
-            let (lat, lon) = projection.inverse(cm[c][0], cm[c][1]);
+            let (lat, lon) = projection.to_latlon(cm[c][0], cm[c][1]);
             (lat, near(lon, geo[first[c]].1))
         })
         .collect();
@@ -863,8 +869,8 @@ pub(crate) fn relocate_3d_cancellable(
         .merges
         .iter()
         .map(|(m, c1, c2)| {
-            let (lat1, lon1) = projection.inverse(c1[0], c1[1]);
-            let (lat2, lon2) = projection.inverse(c2[0], c2[1]);
+            let (lat1, lon1) = projection.to_latlon(c1[0], c1[1]);
+            let (lat2, lon2) = projection.to_latlon(c2[0], c2[1]);
             Merge {
                 dlat: lat2 - lat1,
                 dlon: wrap_dlon(lon2 - lon1),
@@ -895,17 +901,9 @@ fn near(lon: f64, reference: f64) -> f64 {
     reference + wrap_dlon(lon - reference)
 }
 
-fn grid_shape(g: &TravelTimeGrid) -> [usize; 3] {
-    let s = match g.values {
-        crate::grid::GridValues::F64(a) => a.shape().to_vec(),
-        crate::grid::GridValues::F32(a) => a.shape().to_vec(),
-    };
-    [s[0], s[1], s[2]]
-}
-
 /// Whether a position is inside a volume grid.
 fn inside(g: &TravelTimeGrid, x: f64, y: f64, z: f64) -> bool {
-    let n = grid_shape(g);
+    let n = g.values.shape();
     [x, y, z].iter().enumerate().all(|(d, &u)| {
         let lo = g.origin[d];
         let hi = lo + g.spacing[d] * (n[d] - 1) as f64;
@@ -963,7 +961,7 @@ fn bootstrap_stats(
     // Back to latitude and longitude (in the caller's convention).
     let geo = |east: f64, north: f64, e: usize| {
         let (x, y) = projection.rotate(east, north);
-        let (lat, lon) = projection.inverse(x, y);
+        let (lat, lon) = projection.to_latlon(x, y);
         (lat, near(lon, events.lon[e]))
     };
     b.lat
@@ -1009,7 +1007,7 @@ mod tests {
             ..cfg()
         };
         let tables = setup(&cfg);
-        let proj = Projection::from_names("tmerc", "WGS84", 36.0, -117.0, 0.0, None).unwrap();
+        let proj = Projection::from_proj_names("tmerc", "WGS84", 36.0, -117.0, 0.0, None).unwrap();
         let opts = GrowClust3DOptions::default();
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)

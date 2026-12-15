@@ -106,7 +106,8 @@ fn main() {
     // 3-D: the same tables, then homogeneous volume grids around the events.
     let lat0 = events.lat.mean().expect("events");
     let lon0 = events.lon.mean().expect("events");
-    let proj = Projection::from_names("tmerc", "WGS84", lat0, lon0, 0.0, None).expect("projection");
+    let proj =
+        Projection::from_proj_names("tmerc", "WGS84", lat0, lon0, 0.0, None).expect("projection");
     let cfg3 = Config {
         nboot: 0,
         datum: Datum::Zero,
@@ -130,7 +131,7 @@ fn main() {
         out.summary.n_relocated
     );
     let xy: Vec<(f64, f64)> = (0..events.len())
-        .map(|i| proj.forward(events.lat[i], events.lon[i]))
+        .map(|i| proj.to_xy(events.lat[i], events.lon[i]))
         .collect();
     let pad = 5.0;
     let x0 = xy.iter().map(|p| p.0).fold(f64::INFINITY, f64::min) - pad;
@@ -146,7 +147,7 @@ fn main() {
     );
     let arrays: Vec<Array3<f32>> = (0..stations.len())
         .map(|s| {
-            let (sx, sy) = proj.forward(stations.lat[s], stations.lon[s]);
+            let (sx, sy) = proj.to_xy(stations.lat[s], stations.lon[s]);
             Array3::from_shape_fn(shape, |(i, j, k)| {
                 let (x, y, z) = (x0 + i as f64 * h, y0 + j as f64 * h, k as f64 * h);
                 ((x - sx).hypot(y - sy).hypot(z) / 6.0) as f32

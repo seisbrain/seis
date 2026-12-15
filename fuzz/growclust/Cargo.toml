@@ -55,22 +55,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "projection"
-path = "fuzz_targets/projection.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "grid"
 path = "fuzz_targets/grid.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "nll_header"
-path = "fuzz_targets/nll_header.rs"
 test = false
 doc = false
 bench = false

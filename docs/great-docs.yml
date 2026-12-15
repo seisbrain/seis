@@ -171,8 +171,6 @@ reference:
         - growclust.catalog_differential_times
         - growclust.travel_time_tables
         - growclust.TravelTimeTables
-        - growclust.TravelTimeGrid
-        - growclust.read_nll_grid
     - subtitle: GrowClust files
       contents:
         - growclust.io.read_events

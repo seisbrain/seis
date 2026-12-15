@@ -6,6 +6,9 @@ relative relocation from differential times, computed by the Rust rewrite.
 differential times) and returns a result table; :func:`relocate` wraps it
 for catalogs (ObsPy, obsplus pydantic, or the shared event tables of
 :mod:`aseis.core.tables`); :func:`relocate_arrays` takes numpy arrays.
+GrowClust3D takes travel-time grids of :mod:`aseis.core.grid` (e.g. from
+:func:`aseis.nonlinloc.travel_time_grids`, in the frame of their
+:class:`aseis.core.proj.Projection`) or a 3D velocity model.
 :mod:`aseis.growclust.io` reads GrowClust's own input files into those
 tables. Table and catalog depths are in m; array depths and distances in
 km.
@@ -16,6 +19,7 @@ from aseis.growclust import io
 from aseis.growclust._catalog import events_table, origin_rows, relocate
 from aseis.growclust._warnings import (
     DifferentialTimeWarning,
+    GridSourceWarning,
     GrowClustWarning,
     MissingCorrelationWarning,
     MissingStationWarning,
@@ -28,11 +32,7 @@ from aseis.growclust.core import (
     DEFAULTS,
     LIMITS,
     RESULT_COLUMNS,
-    Projection,
-    TravelTimeGrid,
     TravelTimeTables,
-    as_travel_time_grid,
-    read_nll_grid,
     relocate_arrays,
     relocate_tables,
     table_grid,
@@ -44,22 +44,19 @@ __all__ = [
     "LIMITS",
     "RESULT_COLUMNS",
     "DifferentialTimeWarning",
+    "GridSourceWarning",
     "GrowClustWarning",
     "MissingCorrelationWarning",
     "MissingStationWarning",
-    "Projection",
     "TimeOutOfRangeWarning",
-    "TravelTimeGrid",
     "TravelTimeTables",
     "TravelTimeWarning",
     "UnknownEventWarning",
     "UnusableEventWarning",
-    "as_travel_time_grid",
     "catalog_differential_times",
     "events_table",
     "io",
     "origin_rows",
-    "read_nll_grid",
     "relocate",
     "relocate_arrays",
     "relocate_tables",

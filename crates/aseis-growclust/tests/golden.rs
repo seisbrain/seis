@@ -586,7 +586,7 @@ fn small_fixture_cases(out: &mut Vec<Case>) {
 }
 
 fn small_projection(ev: &aseis_growclust::Events<'_>) -> aseis_growclust::Projection {
-    aseis_growclust::Projection::from_names(
+    aseis_growclust::Projection::from_proj_names(
         "tmerc",
         "WGS84",
         ev.lat.mean().unwrap(),

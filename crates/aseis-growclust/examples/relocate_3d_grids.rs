@@ -9,10 +9,11 @@
 
 use std::time::Instant;
 
+use aseis_core::grid::GridHeader;
 use aseis_growclust::io::parse_velocity_model;
 use aseis_growclust::{
     Config, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids,
-    Stations, TravelTimeGrid, TravelTimeModel, TravelTimeTables, parse_nll_header, relocate_3d,
+    Stations, TravelTimeGrid, TravelTimeModel, TravelTimeTables, relocate_3d,
 };
 use ndarray::{Array3, ArrayView1};
 
@@ -80,7 +81,7 @@ fn main() -> Result<(), Fail> {
     } else {
         for r in &st {
             let stem = format!("{grid_dir}/model.P.{}.time", r[0]);
-            let head = parse_nll_header(&std::fs::read_to_string(format!("{stem}.hdr"))?, &stem)?;
+            let head = GridHeader::parse(&std::fs::read_to_string(format!("{stem}.hdr"))?)?;
             let bytes = std::fs::read(format!("{stem}.buf"))?;
             let v: Vec<f32> = bytes
                 .as_chunks::<4>()
@@ -88,10 +89,7 @@ fn main() -> Result<(), Fail> {
                 .iter()
                 .map(|&c| f32::from_le_bytes(c))
                 .collect();
-            arrays.push(Array3::from_shape_vec(
-                (head.n[0], head.n[1], head.n[2]),
-                v,
-            )?);
+            arrays.push(Array3::from_shape_vec(head.geometry.shape, v)?);
             heads.push(head);
         }
     }
@@ -102,8 +100,8 @@ fn main() -> Result<(), Fail> {
             .map(|(a, h)| TravelTimeGrid {
                 values: GridValues::F32(a.view()),
                 kind: GridKind::Volume,
-                origin: h.origin,
-                spacing: h.spacing,
+                origin: h.geometry.origin,
+                spacing: h.geometry.spacing,
                 scale: 1.0,
             })
             .collect(),
@@ -114,7 +112,7 @@ fn main() -> Result<(), Fail> {
         Some(t) => TravelTimeModel::Tables(t),
         None => TravelTimeModel::Grids(&grids),
     };
-    let proj = Projection::from_names("tmerc", "WGS84", lat0, lon0, 0.0, None)?;
+    let proj = Projection::from_proj_names("tmerc", "WGS84", lat0, lon0, 0.0, None)?;
     let v = ArrayView1::from;
     let t1 = Instant::now();
     let out = relocate_3d(

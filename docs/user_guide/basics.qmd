@@ -22,7 +22,7 @@ GrowClust also takes the differential times third; HypoDD makes its own unless g
 
 An ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel` and `depth`. Picks at unknown stations are left out with a `MissingStationWarning`.
 
-## Velocity models
+## Velocity models and grids
 
 `aseis.VelocityModel` is a 1D model of constant-velocity layers: tops in km below sea level, velocities in km/s.
 
@@ -34,7 +34,33 @@ model = VelocityModel.from_vp_vs_ratio(
 )
 ```
 
-Hypoinverse also takes its own `CrustModel`. A 3D model is an `xarray.Dataset` (`aseis.core.velocity.velocity_grid`): NonLinLoc takes one as `velocity_model`, GrowClust takes travel-time grids (`grids=`); HASH, Hypoinverse and HypoDD support 1D models only and raise `ValueError` for one, naming the alternative.
+Hypoinverse also takes its own `CrustModel`.
+
+Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in km and depth in km below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `VelocityModel.to_grid`); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.core.grid.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
+
+| Program | 1D model | 3D model | Travel-time grids |
+|---|---|---|---|
+| PyOcto | yes | no | no |
+| Hypoinverse | yes | no | no |
+| NonLinLoc | yes | yes | yes (`grids=`) |
+| GrowClust | yes | yes (GrowClust3D) | yes (`grids=`, GrowClust3D) |
+| HypoDD | yes | no | no |
+| HASH | yes | no | no |
+
+: Velocity models by program {tbl-colwidths="[25,20,25,30]"}
+
+The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. The `synthetic3d` example holds a 3D model and picks computed in it:
+
+```{python}
+import aseis.growclust
+from aseis import examples
+
+ex3 = examples.load("synthetic3d")
+print(dict(ex3.model.sizes), ex3.model.attrs["projection"])
+relocated = aseis.growclust.relocate(
+    ex3.catalog, ex3.inventory, ex3.differential_times, ex3.model
+)
+```
 
 ## Configuration
 

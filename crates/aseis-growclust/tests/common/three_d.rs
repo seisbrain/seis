@@ -22,7 +22,7 @@ pub const GRADIENT: f64 = 0.4;
 pub fn projection() -> Projection {
     Projection::new(
         ProjectionKind::TransverseMercator,
-        Ellipsoid::from_name("WGS84").unwrap(),
+        Some(Ellipsoid::proj("WGS84").unwrap()),
         36.0,
         -117.0,
         20.0,
@@ -119,7 +119,7 @@ impl Scenario {
         };
         for p in &true_xyz {
             // Catalog errors of up to 0.6 km in each direction.
-            let (lat, lon) = proj.inverse(
+            let (lat, lon) = proj.to_latlon(
                 p[0] + 1.2 * (rng.uniform() - 0.5),
                 p[1] + 1.2 * (rng.uniform() - 0.5),
             );
@@ -128,7 +128,7 @@ impl Scenario {
             s.depth.push(p[2] + 1.2 * (rng.uniform() - 0.5));
         }
         for st in &st_xy {
-            let (lat, lon) = proj.inverse(st[0], st[1]);
+            let (lat, lon) = proj.to_latlon(st[0], st[1]);
             s.slat.push(lat);
             s.slon.push(lon);
         }
@@ -218,7 +218,7 @@ impl Scenario {
         let p = &self.proj;
         (0..self.lat.len())
             .map(|i| {
-                let (x, y) = p.forward(self.lat[i], self.lon[i]);
+                let (x, y) = p.to_xy(self.lat[i], self.lon[i]);
                 [x, y, self.depth[i]]
             })
             .collect()
@@ -234,7 +234,7 @@ pub fn output_xyz_in(p: &Projection, out: &Output) -> Vec<[f64; 3]> {
     let e = &out.events;
     (0..e.lat.len())
         .map(|i| {
-            let (x, y) = p.forward(e.lat[i], e.lon[i]);
+            let (x, y) = p.to_xy(e.lat[i], e.lon[i]);
             [x, y, e.depth[i]]
         })
         .collect()

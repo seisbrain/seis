@@ -21,22 +21,18 @@
 use std::sync::Arc;
 
 use aseis_growclust::{
-    Config, Datum, DiffTimes, Ellipsoid, Events, GridKind, GridValues, GrowClust3DOptions, Norm,
-    Output, Projection, ProjectionKind, SampleType, ShallowMode, StationGrids, Stations,
-    TdifFormat, TravelTimeGrid, TravelTimeModel, TravelTimeTables, VelocityModel, VzModelType,
+    Config, Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Norm, Output,
+    SampleType, ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
+    TravelTimeTables, VelocityModel, VzModelType,
 };
-use numpy::ndarray::{Array2, ArrayView, ArrayView1, Dimension, aview1};
-use numpy::{
-    IntoPyArray, PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3,
-};
+use numpy::ndarray::{Array2, ArrayView, Dimension, aview1};
+use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
+use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
-use crate::common::{
-    Addresses, Columns, MAX_ROWS, columns, detach, functions, rows_checked, settings, value_error,
-    view,
-};
+use crate::common::{Addresses, Columns, columns, detach, functions, settings, value_error, view};
 
 /// ``ValueError("<name>: <why>")``.
 fn bad(name: &str, why: impl std::fmt::Display) -> PyErr {
@@ -236,221 +232,6 @@ impl PyTables {
     }
 }
 
-/// A map projection of GrowClust3D: ``kind`` is ``"tmerc"``, ``"aeqd"``,
-/// ``"merc"`` or ``"lcc"`` (with ``parallels=(lat1, lat2)``) on the named
-/// ``ellipsoid`` (``"WGS84"``, ``"GRS80"``, ``"clrk66"``, ... as in PROJ),
-/// about the origin (``latitude``, ``longitude``, degrees; for ``merc`` the
-/// latitude of true scale), followed by a rotation of the axes by
-/// ``rotation`` degrees. Coordinates are x (east) and y (north) in km.
-/// ``tmerc`` also takes the ``scale`` on the central meridian and a
-/// ``false_easting`` (km) added to x before the rotation; points more than
-/// about 150 degrees of arc from its central meridian are outside its
-/// domain and project to infinity, as in PROJ.
-#[pyclass(frozen, name = "Projection", module = "aseis._aseis.growclust")]
-struct PyProjection {
-    projection: Projection,
-    kind: String,
-    ellipsoid: String,
-    parallels: Option<(f64, f64)>,
-}
-
-#[pymethods]
-impl PyProjection {
-    #[new]
-    #[pyo3(signature = (
-        kind, ellipsoid, latitude, longitude, rotation=0.0, parallels=None, *,
-        scale=1.0, false_easting=0.0
-    ))]
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        kind: &str,
-        ellipsoid: &str,
-        latitude: f64,
-        longitude: f64,
-        rotation: f64,
-        parallels: Option<(f64, f64)>,
-        scale: f64,
-        false_easting: f64,
-    ) -> PyResult<Self> {
-        let mut projection =
-            Projection::from_names(kind, ellipsoid, latitude, longitude, rotation, parallels)
-                .map_err(value_error)?;
-        if scale != 1.0 || false_easting != 0.0 {
-            projection = projection
-                .with_scale_and_false_easting(scale, false_easting)
-                .map_err(value_error)?;
-        }
-        Ok(Self {
-            projection,
-            kind: kind.to_string(),
-            ellipsoid: ellipsoid.to_string(),
-            parallels: parallels.filter(|_| kind == "lcc"),
-        })
-    }
-
-    /// The projection of a NonLinLoc ``TRANSFORM`` (names as in grid
-    /// headers, e.g. ``"TRANS_MERC"`` and ``"WGS-84"``; ``false_easting``
-    /// in km). NonLinLoc's ``AZIMUTHAL_EQUIDIST`` (spherical, unlike PROJ's
-    /// ``aeqd``), ``SIMPLE`` and ``SDC`` have no equivalent here.
-    #[staticmethod]
-    #[pyo3(signature = (
-        projection, ellipsoid, latitude, longitude, rotation=0.0, parallels=None, *,
-        scale=1.0, false_easting=0.0
-    ))]
-    #[allow(clippy::too_many_arguments)]
-    fn from_nll(
-        projection: &str,
-        ellipsoid: &str,
-        latitude: f64,
-        longitude: f64,
-        rotation: f64,
-        parallels: Option<(f64, f64)>,
-        scale: f64,
-        false_easting: f64,
-    ) -> PyResult<Self> {
-        let kind = ProjectionKind::name_from_nll(projection).ok_or_else(|| {
-            let why = match projection {
-                "AZIMUTHAL_EQUIDIST" => {
-                    "is NonLinLoc's spherical azimuthal equidistant projection, which \
-                     differs from PROJ's ellipsoidal aeqd by about 0.3 % of the distance \
-                     from the origin; it is not supported until aseis has a shared \
-                     projection module"
-                }
-                "SIMPLE" | "SDC" => {
-                    "is a NonLinLoc flat-Earth transform with no PROJ equivalent; it is \
-                     not supported until aseis has a shared projection module"
-                }
-                _ => "has no GrowClust3D equivalent",
-            };
-            let workaround = if matches!(projection, "AZIMUTHAL_EQUIDIST" | "SIMPLE" | "SDC") {
-                ". A 2-D (TIME2D) grid, whose times depend only on the distance from \
-                 the station, can still be used: wrap its values as \
-                 TravelTimeGrid(data, origin, spacing, kind=\"distance\") without a \
-                 projection and give relocate an explicit projection=. 3-D (TIME) \
-                 grids in these frames cannot"
-            } else {
-                ""
-            };
-            bad("projection", format!("{projection:?} {why}{workaround}"))
-        })?;
-        let ell = Ellipsoid::name_from_nll(ellipsoid).ok_or_else(|| {
-            bad(
-                "ellipsoid",
-                format!("unknown NonLinLoc ellipsoid {ellipsoid:?}"),
-            )
-        })?;
-        Self::new(
-            kind,
-            ell,
-            latitude,
-            longitude,
-            rotation,
-            parallels,
-            scale,
-            false_easting,
-        )
-    }
-
-    /// Scale factor on the central meridian (``tmerc``; else 1).
-    #[getter]
-    fn scale(&self) -> f64 {
-        self.projection.scale_and_false_easting().0
-    }
-
-    /// False easting (km).
-    #[getter]
-    fn false_easting(&self) -> f64 {
-        self.projection.scale_and_false_easting().1
-    }
-
-    #[getter]
-    fn kind(&self) -> &str {
-        &self.kind
-    }
-
-    #[getter]
-    fn ellipsoid(&self) -> &str {
-        &self.ellipsoid
-    }
-
-    #[getter]
-    fn latitude(&self) -> f64 {
-        self.projection.origin().0
-    }
-
-    #[getter]
-    fn longitude(&self) -> f64 {
-        self.projection.origin().1
-    }
-
-    #[getter]
-    fn rotation(&self) -> f64 {
-        self.projection.origin().2
-    }
-
-    #[getter]
-    fn parallels(&self) -> Option<(f64, f64)> {
-        self.parallels
-    }
-
-    /// Project ``latitude`` and ``longitude`` (degrees) to ``(x, y)`` (km).
-    #[allow(clippy::type_complexity)]
-    fn forward<'py>(
-        &self,
-        py: Python<'py>,
-        latitude: PyReadonlyArray1<'py, f64>,
-        longitude: PyReadonlyArray1<'py, f64>,
-    ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-        let (a, b) = (view(&latitude, "latitude")?, view(&longitude, "longitude")?);
-        self.map(py, a, b, |u, v| self.projection.forward(u, v))
-    }
-
-    /// Inverse of :meth:`forward`: ``(latitude, longitude)`` (degrees) of
-    /// ``x`` and ``y`` (km).
-    #[allow(clippy::type_complexity)]
-    fn inverse<'py>(
-        &self,
-        py: Python<'py>,
-        x: PyReadonlyArray1<'py, f64>,
-        y: PyReadonlyArray1<'py, f64>,
-    ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-        let (a, b) = (view(&x, "x")?, view(&y, "y")?);
-        self.map(py, a, b, |u, v| self.projection.inverse(u, v))
-    }
-
-    fn __repr__(&self) -> String {
-        let (lat, lon, rot) = self.projection.origin();
-        let (k0, fe) = self.projection.scale_and_false_easting();
-        format!(
-            "Projection({:?}, {:?}, latitude={lat}, longitude={lon}, rotation={rot}, \
-             parallels={:?}, scale={k0}, false_easting={fe})",
-            self.kind, self.ellipsoid, self.parallels
-        )
-    }
-}
-
-impl PyProjection {
-    #[allow(clippy::type_complexity)]
-    /// `f` of each pair of `a` and `b` (the same length; at most
-    /// ``common.MAX_ROWS`` pairs when both are broadcast, any number
-    /// otherwise), without the GIL. Sequential: one point is cheap.
-    fn map<'py>(
-        &self,
-        py: Python<'py>,
-        a: ArrayView1<'_, f64>,
-        b: ArrayView1<'_, f64>,
-        f: impl Fn(f64, f64) -> (f64, f64) + Sync,
-    ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-        rows_checked(
-            &[("first coordinate", &a), ("second coordinate", &b)],
-            MAX_ROWS,
-        )?;
-        let (u, v): (Vec<f64>, Vec<f64>) =
-            py.detach(|| a.iter().zip(&b).map(|(&x, &y)| f(x, y)).unzip());
-        Ok((u.into_pyarray(py), v.into_pyarray(py)))
-    }
-}
-
 /// Parse a GrowClust event list (the text of ``fin_evlist``) in format
 /// ``fmt`` (``evlist_fmt``: 0 = evlist, 1 = phase-file event lines, 2 =
 /// GrowClust catalog, 3 = HypoInverse-like). ``path`` names the file in
@@ -541,43 +322,6 @@ fn parse_velocity_model<'py>(
         .put("vp", m.vp)?
         .put("vs", m.vs)?;
     Ok(out.into_dict())
-}
-
-/// Parse a NonLinLoc grid header (``*.hdr``). Returns a dict with ``n``
-/// (nx, ny, nz), ``origin`` and ``spacing`` (km), ``grid_type``,
-/// ``data_type``, ``station`` (None or ``(name, x, y, z)``, km) and
-/// ``transform`` (None or a dict with ``projection``, ``ellipsoid``,
-/// ``latitude``, ``longitude``, ``rotation``, ``parallels``, ``scale`` and
-/// ``false_easting`` in km).
-#[pyfunction]
-fn parse_nll_header<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let h = aseis_growclust::parse_nll_header(text, "<header>").map_err(value_error)?;
-    let d = PyDict::new(py);
-    d.set_item("n", (h.n[0], h.n[1], h.n[2]))?;
-    d.set_item("origin", (h.origin[0], h.origin[1], h.origin[2]))?;
-    d.set_item("spacing", (h.spacing[0], h.spacing[1], h.spacing[2]))?;
-    d.set_item("grid_type", h.grid_type)?;
-    d.set_item("data_type", h.data_type)?;
-    match h.station {
-        None => d.set_item("station", py.None())?,
-        Some((name, p)) => d.set_item("station", (name, p[0], p[1], p[2]))?,
-    }
-    match h.transform {
-        None => d.set_item("transform", py.None())?,
-        Some(t) => {
-            let td = PyDict::new(py);
-            td.set_item("projection", t.projection)?;
-            td.set_item("ellipsoid", t.ellipsoid)?;
-            td.set_item("latitude", t.lat0)?;
-            td.set_item("longitude", t.lon0)?;
-            td.set_item("rotation", t.rotation)?;
-            td.set_item("parallels", t.parallels)?;
-            td.set_item("scale", t.scale_factor)?;
-            td.set_item("false_easting", t.false_easting_km)?;
-            d.set_item("transform", td)?;
-        }
-    }
-    Ok(d)
 }
 
 fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py, PyDict>> {
@@ -894,7 +638,8 @@ fn grid_index(
 
 /// Relocate events with differential times by the GrowClust3D algorithm
 /// (Trugman et al., 2023): events and stations are projected with
-/// ``projection`` (a ``Projection``) and travel times come either from
+/// ``projection`` (an ``aseis._aseis.common.Projection``, the shared
+/// ``aseis.core.proj.Projection``) and travel times come either from
 /// ``tables`` (1-D, by epicentral distance) or from ``grids``.
 ///
 /// The event, station and differential-time arrays are those of
@@ -937,7 +682,7 @@ fn relocate_3d<'py>(
     phase: PyReadonlyArray1<'py, i64>,
     dt: PyReadonlyArray1<'py, f64>,
     rxcor: PyReadonlyArray1<'py, f64>,
-    projection: Bound<'py, PyProjection>,
+    projection: PyRef<'py, PyProjection>,
     tables: Option<Bound<'py, PyTables>>,
     grids: Option<Bound<'py, PyList>>,
     p_grid: Option<PyReadonlyArray1<'py, i64>>,
@@ -1015,7 +760,7 @@ fn relocate_3d<'py>(
         }
         _ => return Err(value_error("give either tables or grids")),
     };
-    let proj = &projection.get().projection;
+    let proj = &projection.inner;
     let out = detach(py, || {
         aseis_growclust::relocate_3d(&events, &stations, &dts, model, proj, &cfg, &opts)
     })?;
@@ -1033,9 +778,8 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTables>()?;
-    m.add_class::<PyProjection>()?;
     functions!(m;
-        relocate, relocate_3d, check_params, parse_nll_header, parse_event_list,
+        relocate, relocate_3d, check_params, parse_event_list,
         parse_station_list, parse_xcor, parse_velocity_model,
     );
     m.add("DEFAULTS", defaults(m.py())?)?;

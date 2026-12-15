@@ -256,7 +256,17 @@ impl GridHeader {
                 .strip_prefix("TRANS")
                 .filter(|r| r.starts_with([' ', '\t']))
             {
-                // GrowClust3D's TRANS form: the arguments of a TRANS statement
+                // GrowClust3D's `read_nll_head` reads `TRANS` as `TRANSFORM`
+                // (labelled fields); without labels, the arguments of a
+                // TRANS statement
+                Some(args)
+                    if matches!(
+                        args.split_whitespace().nth(1),
+                        Some("RefEllipsoid" | "LatOrig")
+                    ) =>
+                {
+                    Projection::from_nll_transform(&format!("TRANSFORM{args}"))?
+                }
                 Some(args) => Some(Projection::from_nll_trans(args)?)
                     .filter(|p| p.kind() != crate::proj::ProjectionKind::Identity),
                 None => Projection::from_nll_transform(t)?,

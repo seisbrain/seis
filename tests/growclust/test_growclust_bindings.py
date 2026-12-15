@@ -573,8 +573,6 @@ BROADCAST_CASES = {
         "model_depth=B, model_vp=B6, model_vs=B3)"
     ),
     "tables model": "g.TravelTimeTables(B, B6, B3, tt_dep1=5.0)",
-    "projection forward": "P.forward(B, B)",
-    "projection inverse": "P.inverse(B, B)",
     "relocate_3d p_grid": (
         "g.relocate_3d(e, e, e, e, s, s, s, i, i, i, i, f, f, projection=P, "
         "grids=[], p_grid=BM)"
@@ -604,6 +602,7 @@ import resource
 resource.setrlimit(resource.RLIMIT_AS, (3 * 2**30, 3 * 2**30))
 import numpy as np
 from aseis._aseis import growclust as g
+from aseis.core.proj import Projection
 N = 10**10
 B = np.broadcast_to(np.float64(0.5), (N,))
 BI = np.broadcast_to(np.int64(0), (N,))
@@ -611,7 +610,7 @@ BM = np.broadcast_to(np.int64(-1), (N,))
 B6 = np.broadcast_to(np.float64(6), (N,))
 B3 = np.broadcast_to(np.float64(3), (N,))
 e = np.zeros(2); s = np.zeros(1); i = np.zeros(0, np.int64); f = np.zeros(0)
-P = g.Projection("tmerc", "WGS84", 0.0, 0.0)
+P = Projection.from_proj("tmerc", "WGS84", 0.0, 0.0)
 T = g.TravelTimeTables(np.array([0., 10.]), np.array([6., 6.]), np.array([3.5, 3.5]))
 try:
     {call}

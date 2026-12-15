@@ -444,7 +444,7 @@ fn clusters_across_the_antimeridian() {
     let tmerc = |lat0: f64, lon0: f64| {
         aseis_growclust::Projection::new(
             aseis_growclust::ProjectionKind::TransverseMercator,
-            aseis_growclust::Ellipsoid::from_name("WGS84").unwrap(),
+            Some(aseis_growclust::Ellipsoid::proj("WGS84").unwrap()),
             lat0,
             lon0,
             20.0,
@@ -508,7 +508,8 @@ fn transverse_mercator_domain() {
     // 85 degrees from the central meridian on the equator is outside the
     // projection's domain (PROJ returns infinity): a typed error, not a
     // finite position on the wrong side of the globe.
-    let p = aseis_growclust::Projection::from_names("tmerc", "WGS84", 0.0, 0.0, 0.0, None).unwrap();
+    let p = aseis_growclust::Projection::from_proj_names("tmerc", "WGS84", 0.0, 0.0, 0.0, None)
+        .unwrap();
     let z = [0.0];
     let err = relocate_3d(
         &Events {
@@ -537,6 +538,35 @@ fn transverse_mercator_domain() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("outside the domain"), "{err}");
+    // NonLinLoc's NONE (degrees) is not a frame: a typed error.
+    let none = aseis_growclust::Projection::from_nll_trans("NONE").unwrap();
+    let err = relocate_3d(
+        &Events {
+            time: v(&z),
+            lat: v(&z),
+            lon: v(&z),
+            depth: v(&[5.0]),
+        },
+        &Stations {
+            lat: v(&[]),
+            lon: v(&[]),
+            elev: v(&[]),
+        },
+        &DiffTimes {
+            ev1: v(&[]),
+            ev2: v(&[]),
+            station: v(&[]),
+            phase: v(&[]),
+            dt: v(&[]),
+            rxcor: v(&[]),
+        },
+        TravelTimeModel::Grids(&StationGrids::default()),
+        &none,
+        &config(),
+        &GrowClust3DOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("NONE"), "{err}");
 }
 
 #[test]

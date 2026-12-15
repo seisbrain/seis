@@ -719,11 +719,13 @@ def test_every_keyword_reaches_rust(dataset, dts):
     """Each keyword arrives in the binding's resolved settings, for both
     algorithms; min_ray_parameter (used only to build the tables) changes
     the result instead."""
-    from aseis.growclust import DEFAULTS, Projection
+    from aseis.core.proj import Projection
+    from aseis.growclust import DEFAULTS
 
-    assert set(NON_DEFAULT) | {"min_ray_parameter"} == set(DEFAULTS)
+    # (legacy_growclust is read in Python: tests/growclust/test_growclust_3d.py)
+    assert set(NON_DEFAULT) | {"min_ray_parameter", "legacy_growclust"} == set(DEFAULTS)
     args = (dataset.catalog, dataset.inventory, dts, dataset.model)
-    proj = Projection("tmerc", "WGS84", 35.0, -117.0)
+    proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)
     three_d = {"maxlink", "nbeststa", "torgdifmax", "shallow"}
     _, base = relocate(*args, output="tables", return_arrays=True)
     # The datum is the stations' mean elevation, given to Rust in km.

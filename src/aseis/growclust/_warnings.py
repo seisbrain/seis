@@ -29,6 +29,15 @@ class TravelTimeWarning(GrowClustWarning):
     """Events lie outside the velocity model or travel-time grids."""
 
 
+class GridSourceWarning(GrowClustWarning):
+    """
+    A travel-time grid's source is more than 1 m from its station.
+
+    The grid (of another station, or computed in another frame) is used
+    anyway.
+    """
+
+
 class DifferentialTimeWarning(GrowClustWarning):
     """Differential times larger than ``tdifmax`` in magnitude are dropped."""
 
@@ -54,6 +63,7 @@ class MissingCorrelationWarning(GrowClustWarning, aw.MissingCorrelationWarning):
 
 __all__ = [
     "DifferentialTimeWarning",
+    "GridSourceWarning",
     "GrowClustWarning",
     "MissingCorrelationWarning",
     "MissingStationWarning",

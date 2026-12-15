@@ -10,7 +10,6 @@ import sys
 
 import numpy as np
 import pytest
-from aseis._aseis import growclust as _gc
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -88,15 +87,14 @@ def test_trans_merc_and_lambert_match_nonlinloc_c(trans, lat, lon, x, y, tol):
 
 
 @pytest.mark.parametrize("args", PROJ)
-def test_proj_kinds_match_the_growclust_binding(args):
+def test_proj_kinds(args):
+    # (bit identity with GrowClust's former projections: aseis-core's
+    # growclust_kinds_are_bit_identical and GrowClust's golden digests)
     p = Projection.from_proj(*args)
-    ref = _gc.Projection(*args)
     x, y = p.to_xy(LAT, LON)
-    rx, ry = ref.forward(LAT, LON)
-    assert _same(x, rx) and _same(y, ry)
     lat, lon = p.to_latlon(x, y)
-    rlat, rlon = ref.inverse(x, y)
-    assert _same(lat, rlat) and _same(lon, rlon)
+    np.testing.assert_allclose(lat, LAT, atol=1e-9)
+    np.testing.assert_allclose(lon, LON, atol=1e-9)
     assert p.kind == args[0] and p.ellipsoid == args[1]
     assert p.ellipsoid_table == "proj"
     assert p.parallels == args[5]
@@ -107,8 +105,14 @@ def test_transverse_mercator_scale_and_false_easting():
     p = Projection.from_proj(
         "tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500.0
     )
-    ref = _gc.Projection("tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500.0)
-    assert _same(p.to_xy(LAT, LON), ref.forward(LAT, LON))
+    # PROJ 9.5.1: +proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996 +x_0=500000
+    x, y = p.to_xy([36.5, 35.4], [-117.5, -116.2])
+    np.testing.assert_allclose(
+        x, [455.2222001952508, 572.6450758234498], atol=1e-9, rtol=0
+    )
+    np.testing.assert_allclose(
+        y, [55.57584742478494, -66.2516442119232], atol=1e-9, rtol=0
+    )
     assert (p.scale, p.false_easting) == (0.9996, 500.0)
     # NonLinLoc's TRANS_MERC with its own ellipsoid table
     nll = Projection.from_trans("TRANS_MERC WGS-84 36 -117 0 1 500000 0.9996")

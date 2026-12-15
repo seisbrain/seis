@@ -7,8 +7,13 @@
 //! as GrowClust3D's `Interpolations.jl` objects with `Line()` boundary
 //! conditions do (value plus gradient at the nearest grid point times the
 //! offset); above the top of the grid the [`ShallowMode`] applies.
+//!
+//! The values are the shared [`GridValues`] of `aseis_core::grid`, and
+//! NonLinLoc grid headers are read with `aseis_core::grid::GridHeader`;
+//! interpolation stays here, since GrowClust3D's extrapolation, shallow
+//! modes and scale differ from NonLinLoc's rules.
 
-use ndarray::ArrayView3;
+pub use aseis_core::grid::GridValues;
 
 use crate::error::{GrowClustError, Result};
 
@@ -59,33 +64,6 @@ impl ShallowMode {
                 ));
             }
         })
-    }
-}
-
-/// Grid values: borrowed f64 or f32 (as NonLinLoc stores them).
-#[derive(Clone, Copy, Debug)]
-pub enum GridValues<'a> {
-    /// Double precision.
-    F64(ArrayView3<'a, f64>),
-    /// Single precision.
-    F32(ArrayView3<'a, f32>),
-}
-
-impl GridValues<'_> {
-    fn shape(&self) -> [usize; 3] {
-        let s = match self {
-            Self::F64(a) => a.shape(),
-            Self::F32(a) => a.shape(),
-        };
-        [s[0], s[1], s[2]]
-    }
-
-    #[inline]
-    fn at(&self, i: usize, j: usize, k: usize) -> f64 {
-        match self {
-            Self::F64(a) => a[[i, j, k]],
-            Self::F32(a) => f64::from(a[[i, j, k]]),
-        }
     }
 }
 
@@ -277,7 +255,7 @@ impl TravelTimeGrid<'_> {
             }
             let v = self
                 .values
-                .at(a[0].i + bit(0), a[1].i + bit(1), a[2].i + bit(2));
+                .get([a[0].i + bit(0), a[1].i + bit(1), a[2].i + bit(2)]);
             let w = |d: usize| if bit(d) == 1 { a[d].t } else { 1.0 - a[d].t };
             let dw = |d: usize| if bit(d) == 1 { 1.0 } else { -1.0 };
             value += v * w(0) * w(1) * w(2);
@@ -343,153 +321,6 @@ impl TravelTimeGrid<'_> {
         }
         Some(value)
     }
-}
-
-/// A NonLinLoc grid header (`*.hdr`, `read_nll_head`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct NllHeader {
-    /// Number of nodes along x, y, z.
-    pub n: [usize; 3],
-    /// Position of the first node (km).
-    pub origin: [f64; 3],
-    /// Node spacing (km).
-    pub spacing: [f64; 3],
-    /// Grid type (`TIME`, `TIME2D`, ...).
-    pub grid_type: String,
-    /// Data type (`FLOAT`, `DOUBLE`).
-    pub data_type: String,
-    /// Station name and position (km), if given.
-    pub station: Option<(String, [f64; 3])>,
-    /// The `TRANSFORM` line, if given.
-    pub transform: Option<NllTransform>,
-}
-
-/// The `TRANSFORM` line of a NonLinLoc header.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NllTransform {
-    /// NonLinLoc projection name (`TRANS_MERC`, `LAMBERT`, `SIMPLE`, ...).
-    pub projection: String,
-    /// NonLinLoc ellipsoid name (`WGS-84`, ...), if the projection has one.
-    pub ellipsoid: Option<String>,
-    /// Origin latitude and longitude (degrees).
-    pub lat0: f64,
-    /// Origin longitude (degrees).
-    pub lon0: f64,
-    /// Rotation angle (degrees).
-    pub rotation: f64,
-    /// Standard parallels (`LAMBERT` only).
-    pub parallels: Option<(f64, f64)>,
-    /// False easting (km) added to x (`TRANS_MERC` with `UseFalseEasting
-    /// 1`; else 0).
-    pub false_easting_km: f64,
-    /// Scale factor on the central meridian (`TRANS_MERC` `ScaleFactor`;
-    /// else 1).
-    pub scale_factor: f64,
-}
-
-/// Parse a NonLinLoc grid header: the geometry line, then optionally a
-/// station line and a `TRANS`/`TRANSFORM` line (`NONE`, `SIMPLE`, `SDC`,
-/// `LAMBERT`, `TRANS_MERC`, `AZIMUTHAL_EQUIDIST`).
-pub fn parse_nll_header(text: &str, path: &str) -> Result<NllHeader> {
-    let bad = |ln: usize, why: &str| GrowClustError::parse(path, ln, why.to_string());
-    let mut head: Option<NllHeader> = None;
-    for (n, line) in text.lines().enumerate() {
-        let ln = n + 1;
-        let v: Vec<&str> = line.split_whitespace().collect();
-        if v.is_empty() {
-            continue;
-        }
-        let real = |k: usize, what: &str| -> Result<f64> {
-            v.get(k)
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| bad(ln, &format!("expected a number for {what}")))
-        };
-        // The number after the optional `key` (NonLinLoc's later TRANS_MERC
-        // fields), or `default` without it.
-        let keyed = |key: &str, default: f64| -> Result<f64> {
-            match v.iter().position(|w| *w == key) {
-                Some(k) => real(k + 1, key),
-                None => Ok(default),
-            }
-        };
-        let Some(h) = head.as_mut() else {
-            if v.len() < 11 {
-                return Err(bad(ln, "expected nx ny nz x0 y0 z0 dx dy dz type datatype"));
-            }
-            let int = |k: usize| -> Result<usize> {
-                v[k].parse::<usize>()
-                    .map_err(|_| bad(ln, "grid sizes must be non-negative integers"))
-            };
-            head = Some(NllHeader {
-                n: [int(0)?, int(1)?, int(2)?],
-                origin: [real(3, "x0")?, real(4, "y0")?, real(5, "z0")?],
-                spacing: [real(6, "dx")?, real(7, "dy")?, real(8, "dz")?],
-                grid_type: v[9].to_string(),
-                data_type: v[10].to_string(),
-                station: None,
-                transform: None,
-            });
-            continue;
-        };
-        if v[0] == "TRANS" || v[0] == "TRANSFORM" {
-            let proj = v.get(1).ok_or_else(|| bad(ln, "missing projection"))?;
-            let t = match *proj {
-                "NONE" => continue,
-                "SIMPLE" | "SDC" => NllTransform {
-                    projection: proj.to_string(),
-                    ellipsoid: None,
-                    lat0: real(3, "LatOrig")?,
-                    lon0: real(5, "LongOrig")?,
-                    rotation: real(7, "RotCW")?,
-                    parallels: None,
-                    false_easting_km: 0.0,
-                    scale_factor: 1.0,
-                },
-                "LAMBERT" => NllTransform {
-                    projection: proj.to_string(),
-                    ellipsoid: v.get(3).map(|s| s.to_string()),
-                    lat0: real(5, "LatOrig")?,
-                    lon0: real(7, "LongOrig")?,
-                    parallels: Some((real(9, "FirstStdParal")?, real(11, "SecondStdParal")?)),
-                    rotation: real(13, "RotCW")?,
-                    false_easting_km: 0.0,
-                    scale_factor: 1.0,
-                },
-                "TRANS_MERC" | "AZIMUTHAL_EQUIDIST" => {
-                    // NonLinLoc's defaults (GridLib.c): no false easting,
-                    // 500 km when enabled, scale 1.
-                    let use_fe = keyed("UseFalseEasting", 0.0)? != 0.0;
-                    NllTransform {
-                        projection: proj.to_string(),
-                        ellipsoid: v.get(3).map(|s| s.to_string()),
-                        lat0: real(5, "LatOrig")?,
-                        lon0: real(7, "LongOrig")?,
-                        rotation: real(9, "RotCW")?,
-                        parallels: None,
-                        false_easting_km: if use_fe {
-                            keyed("FalseEasting", 500_000.0)? / 1000.0
-                        } else {
-                            0.0
-                        },
-                        scale_factor: keyed("ScaleFactor", 1.0)?,
-                    }
-                }
-                other => return Err(bad(ln, &format!("unknown projection {other}"))),
-            };
-            h.transform = Some(t);
-        } else {
-            h.station = Some((
-                v[0].to_string(),
-                [
-                    real(1, "station x")?,
-                    real(2, "station y")?,
-                    real(3, "station z")?,
-                ],
-            ));
-        }
-    }
-    head.ok_or_else(|| bad(0, "empty header"))
 }
 
 #[cfg(test)]
@@ -767,58 +598,92 @@ mod tests {
         assert!(ShallowMode::from_name("up").is_err());
     }
 
+    /// NonLinLoc headers are read by the shared parser
+    /// (`aseis_core::grid::GridHeader`, which replaced this module's
+    /// `parse_nll_header`): what GrowClust3D needs of them, in NonLinLoc's
+    /// ellipsoid table, and GrowClust3D's own reading (PORTING.md,
+    /// deviations 40 and 41).
     #[test]
-    fn nll_headers() {
+    fn nll_headers_through_the_shared_parser() {
+        use aseis_core::grid::GridHeader;
+        use aseis_core::proj::{EllipsoidId, ProjectionKind};
+        let parse = |t: &str| GridHeader::parse(t).and_then(|h| Ok((h.projection()?, h)));
         let text = "1 101 41  0.0 0.0 -2.0  1.0 1.0 0.5 TIME2D FLOAT\n\
                     BAB -3.21 4.5 -1.2\n\
                     TRANSFORM  TRANS_MERC RefEllipsoid WGS-84  LatOrig 39.665  LongOrig -119.69  RotCW 0.0\n";
-        let h = parse_nll_header(text, "h").unwrap();
-        assert_eq!(h.n, [1, 101, 41]);
-        assert_eq!(h.origin, [0.0, 0.0, -2.0]);
+        let (p, h) = parse(text).unwrap();
+        assert_eq!(h.geometry.shape, [1, 101, 41]);
+        assert_eq!(h.geometry.origin, [0.0, 0.0, -2.0]);
         assert_eq!(h.grid_type, "TIME2D");
-        assert_eq!(h.station.as_ref().unwrap().0, "BAB");
-        let t = h.transform.unwrap();
-        assert_eq!((t.lat0, t.lon0, t.rotation), (39.665, -119.69, 0.0));
-        assert_eq!(t.ellipsoid.as_deref(), Some("WGS-84"));
-        let lam = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS LAMBERT RefEllipsoid Clarke-1880 LatOrig 30 LongOrig 10 FirstStdParal 20 SecondStdParal 40 RotCW 5\n";
-        let t = parse_nll_header(lam, "h").unwrap().transform.unwrap();
-        assert_eq!((t.parallels, t.rotation), (Some((20.0, 40.0)), 5.0));
-        let simple = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS SIMPLE LatOrig 30 LongOrig 10 RotCW 5\n";
+        assert_eq!(h.source.as_ref().unwrap().label, "BAB");
+        let p = p.unwrap();
+        assert_eq!((p.origin(), p.rotation()), ((39.665, -119.69), 0.0));
+        assert_eq!(p.ellipsoid().unwrap().id, EllipsoidId::Nll("WGS-84"));
+        // GrowClust3D's reading: PROJ's WGS84.
+        let legacy = p.growclust3d().unwrap();
+        assert_eq!(legacy.ellipsoid().unwrap().id, EllipsoidId::Proj("WGS84"));
+        // A TRANS line: labelled as GrowClust3D's `read_nll_head` reads
+        // it (as TRANSFORM), or positional as a TRANS statement; the same.
+        let lam = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS LAMBERT RefEllipsoid \
+                   Clarke-1880 LatOrig 30 LongOrig 10 FirstStdParal 20 SecondStdParal 40 RotCW 5\n";
+        let p = parse(lam).unwrap().0.unwrap();
+        let positional =
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS LAMBERT Clarke-1880 30 10 20 40 5\n";
+        assert_eq!(parse(positional).unwrap().0.unwrap(), p);
+        let transform = lam.replace("TRANS LAMBERT", "TRANSFORM  LAMBERT");
+        assert_eq!(parse(&transform).unwrap().0.unwrap(), p);
+        let simple_trans = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\n\
+                            TRANS SIMPLE LatOrig 30 LongOrig 10 RotCW 5\n";
         assert_eq!(
-            parse_nll_header(simple, "h")
-                .unwrap()
-                .transform
-                .unwrap()
-                .ellipsoid,
-            None
+            parse(simple_trans).unwrap().0.unwrap().kind(),
+            ProjectionKind::Simple
         );
-        assert_eq!((t.false_easting_km, t.scale_factor), (0.0, 1.0));
+        assert_eq!(
+            p.kind(),
+            ProjectionKind::LambertConformalConic {
+                lat1: 20.0,
+                lat2: 40.0
+            }
+        );
+        assert_eq!(p.rotation(), 5.0);
+        let simple = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\n\
+                      TRANSFORM  SIMPLE LatOrig 30 LongOrig 10 RotCW 5\n";
+        let p = parse(simple).unwrap().0.unwrap();
+        assert_eq!((p.kind(), p.ellipsoid()), (ProjectionKind::Simple, None));
+        assert!(p.growclust3d().is_err());
         // NonLinLoc's later TRANS_MERC fields (GridLib.c).
-        let utm = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANSFORM  TRANS_MERC RefEllipsoid WGS-84  \
-                   LatOrig 0.0  LongOrig -117.0  RotCW 0.0  UseFalseEasting 1  \
+        let utm = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANSFORM  TRANS_MERC RefEllipsoid \
+                   WGS-84  LatOrig 0.0  LongOrig -117.0  RotCW 0.0  UseFalseEasting 1  \
                    FalseEasting 500000  ScaleFactor 0.9996\n";
-        let t = parse_nll_header(utm, "h").unwrap().transform.unwrap();
-        assert_eq!((t.false_easting_km, t.scale_factor), (500.0, 0.9996));
-        let off = utm.replace("UseFalseEasting 1", "UseFalseEasting 0");
-        let t = parse_nll_header(&off, "h").unwrap().transform.unwrap();
-        assert_eq!((t.false_easting_km, t.scale_factor), (0.0, 0.9996));
-        let default = utm.replace("  FalseEasting 500000  ScaleFactor 0.9996", "");
-        let t = parse_nll_header(&default, "h").unwrap().transform.unwrap();
-        assert_eq!((t.false_easting_km, t.scale_factor), (500.0, 1.0));
-        assert!(parse_nll_header(&utm.replace("0.9996", "x"), "h").is_err());
-        let none = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS NONE\n";
-        assert_eq!(parse_nll_header(none, "h").unwrap().transform, None);
+        let fe = |t: &str| parse(t).unwrap().0.unwrap().scale_and_false_easting();
+        assert_eq!(fe(utm), (0.9996, 500.0));
+        assert_eq!(
+            fe(&utm.replace("UseFalseEasting 1", "UseFalseEasting 0")),
+            (0.9996, 0.0)
+        );
+        assert_eq!(
+            fe(&utm.replace("  FalseEasting 500000  ScaleFactor 0.9996", "")),
+            (1.0, 500.0)
+        );
+        // Ten fields: FLOAT (NonLinLoc's default).
+        let (p, h) = parse("2 2 2 0 0 0 1 1 1 VELOCITY\nTRANSFORM  NONE\n").unwrap();
+        assert_eq!(
+            (p, h.float_type),
+            (None, aseis_core::grid::FloatType::Float)
+        );
         for bad in [
             "",
-            "2 2 2 0 0 0 1 1 1 TIME\n",
-            "-2 2 2 0 0 0 1 1 1 TIME FLOAT\n",
-            "2 2 2 0 0 nan 1 1 1 TIME FLOAT\n",
-            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS\n",
-            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS MOLLWEIDE\n",
-            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS SIMPLE LatOrig x\n",
+            "-2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\n",
+            "2 2 2 0 0 nan 1 1 1 TIME FLOAT\nSTA 0 0 0\n",
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS\n",
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS MOLLWEIDE\n",
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS SIMPLE LatOrig x\n",
             "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 1 2\n",
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nTRANS NONE\n",
+            "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nCASCADING_GRID 2 4,8\n",
+            &utm.replace("0.9996", "x"),
         ] {
-            assert!(parse_nll_header(bad, "h").is_err(), "{bad:?}");
+            assert!(parse(bad).is_err(), "{bad:?}");
         }
     }
 }

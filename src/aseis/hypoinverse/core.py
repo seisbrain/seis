@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
@@ -13,7 +14,7 @@ from aseis.core import warnings as aw
 from aseis.core.checks import as_1d
 from aseis.core.params import Defaults, reject_unknown
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel, require_1d
+from aseis.core.velocity import require_1d
 from aseis.hypoinverse import _catalog
 from aseis.hypoinverse._catalog import (
     STATUS,
@@ -421,11 +422,11 @@ def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
         require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
     if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
         velocity_model = velocity_model[1]  # (name, model) from read_crh
-    if isinstance(velocity_model, VelocityModel):
+    if isinstance(velocity_model, xr.Dataset):
         if s_velocity_model is not None or vp_vs is not None or s_offset is not None:
             raise ValueError(
-                "a layered VelocityModel has its own S velocities; s_velocity_model, "
-                "vp_vs and s_offset apply to CrustModel models"
+                "a 1D velocity model (Dataset) has its own S velocities; "
+                "s_velocity_model, vp_vs and s_offset apply to CrustModel models"
             )
         p = layered_model(velocity_model, "P")
         # Built only when needed, so a model without usable S velocities
@@ -433,8 +434,9 @@ def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
         return p, {"s_model": layered_model(velocity_model, "S")} if has_s else {}
     if not isinstance(velocity_model, CrustModel):
         raise TypeError(
-            "velocity_model must be an aseis.core VelocityModel, an "
-            f"aseis.hypoinverse.CrustModel or a read_crh result, not "
+            "velocity_model must be a 1D velocity model (an xarray.Dataset, "
+            "aseis.core.velocity.layered_model), an aseis.hypoinverse.CrustModel "
+            f"or a read_crh result, not "
             f"{type(velocity_model).__name__}"
         )
     s = {"s_model": s_velocity_model, "vp_vs": vp_vs, "s_offset": s_offset}
@@ -444,7 +446,7 @@ def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel | CrustModel,
+    velocity_model: xr.Dataset | CrustModel,
     *,
     s_velocity_model: CrustModel | None = None,
     vp_vs: float | None = None,
@@ -501,8 +503,8 @@ def locate(
     stations : Inventory or DataFrame
         Coordinates of the picked channels (by channel, else the station's
         first channel).
-    velocity_model : VelocityModel or CrustModel
-        A layered :class:`aseis.core.velocity.VelocityModel`, whose top is
+    velocity_model : xarray.Dataset or CrustModel
+        A 1D model (:func:`aseis.core.velocity.layered_model`), whose top is
         the station datum (stations are placed on the model surface) and
         whose S velocities give S travel times; or a :data:`CrustModel`
         (CRH, CRT, CRL or CRV, or the ``(name, model)`` of ``read_crh``)

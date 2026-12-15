@@ -53,7 +53,7 @@ def _valid_files() -> list[bytes]:
     buf = io.BytesIO()
     aio.write_stations(stations(), buf, format="stationxml")
     out.append(buf.getvalue())
-    out.append(model_1d().to_dataframe().to_csv(index=False).encode())
+    out.append(model_1d().to_dataframe().reset_index().to_csv(index=False).encode())
     out.append(bytes(model_3d().to_netcdf(engine="scipy")))
     return out
 

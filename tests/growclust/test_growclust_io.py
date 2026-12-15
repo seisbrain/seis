@@ -13,7 +13,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from shared import requires_reference
 
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layer_nodes, layered_model
 from aseis.growclust import catalog_differential_times, io, relocate_tables
 from aseis.testing import make_synthetic_dataset
 
@@ -126,8 +126,8 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
     interfaces as repeated depths, the half-space to a bottom) reads back
     as the same layers."""
     model = make_synthetic_dataset(n_events=2, n_stations=3).model
-    depth, vp = model.nodes(60.0, "P")
-    _, vs = model.nodes(60.0, "S")
+    depth, vp = layer_nodes(model, 60.0, "P")
+    _, vs = layer_nodes(model, 60.0, "S")
     lines = [f"{d} {p} {s}" for d, p, s in zip(depth, vp, vs, strict=True)]
     path = write(tmp_path, "vzmodel.txt", "\n".join(lines) + "\n")
     back = io.read_velocity_model(path)
@@ -235,7 +235,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
             item.elevation = 1000.0
-    model = VelocityModel(
+    model = layered_model(
         depth=np.r_[1.5, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
     )
     dts = catalog_differential_times(ds.catalog)
@@ -255,7 +255,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         io.read_velocity_model(
             tmp_path / "vzmodel.txt",
             datum=datum,
-            vpvs_factor=float(model.vp_vs.mean()),
+            vpvs_factor=float((model.vp / model.vs).mean()),
         ),
         return_arrays=True,
     )

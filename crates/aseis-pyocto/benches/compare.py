@@ -77,10 +77,10 @@ MODEL_1D = {
 
 
 def _table(delta=1.0, xdist=1200.0, zdist=300.0):
-    from aseis.core.velocity import VelocityModel
+    from aseis.core import velocity
     from aseis.pyocto import travel_time_table
 
-    model = VelocityModel(**MODEL)
+    model = velocity.layered_model(**MODEL)
     return travel_time_table(model, delta=delta, xdist=xdist, zdist=zdist)
 
 

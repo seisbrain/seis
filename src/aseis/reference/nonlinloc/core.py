@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import xarray as xr
 from obspy import Catalog
 from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
@@ -24,7 +25,7 @@ from aseis.core.events import (
 )
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.stations import StationLookup, StationsLike
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import check_layered_model
 from aseis.core.workdir import working_directory
 
 PROGRAM = "nonlinloc"
@@ -59,9 +60,11 @@ def station_label(network: str, station: str, location: str) -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _layer_lines(model: VelocityModel, z_top: float) -> list[str]:
+def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
+    model = check_layered_model(model)
     lines = []
-    for i, (d, vp, vs) in enumerate(zip(model.depth, model.vp, model.vs, strict=True)):
+    columns = (model[n].values for n in ("depth", "vp", "vs"))
+    for i, (d, vp, vs) in enumerate(zip(*columns, strict=True)):
         depth = min(d, z_top) if i == 0 else d
         lines.append(f"LAYER {depth:.4f} {vp:.4f} 0.0 {vs:.4f} 0.0 2.7 0.0")
     return lines
@@ -99,7 +102,7 @@ def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
 
 def control_file(
     grid: Grid,
-    model: VelocityModel,
+    model: xr.Dataset,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
     *,
@@ -263,7 +266,7 @@ def read_hypocenters(loc_dir) -> list[tuple[int, str, str]]:
 def locate(
     catalog: Catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     grid_spacing: float = 0.5,
     search_spacing: float = 1.0,
@@ -296,8 +299,9 @@ def locate(
         Inventory or DataFrame with the coordinates of the picked channels.
         Station elevations and burial depths are honoured.
     velocity_model
-        Layered model with depths below sea level; its top layer is extended
-        up to the highest station.
+        1D model (:func:`aseis.core.velocity.layered_model`) with depths
+        below sea level; its top layer is extended up to the highest
+        station.
     grid_spacing
         Node spacing (km) of the velocity and travel-time grids.
     search_spacing

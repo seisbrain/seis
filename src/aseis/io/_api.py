@@ -9,7 +9,6 @@ import xarray as xr
 
 from aseis.core.params import reject_unknown
 from aseis.core.tables import EventTables
-from aseis.core.velocity import VelocityModel
 from aseis.io import _obspy, _registry
 from aseis.io._format import Format, FormatError
 from aseis.io._source import Source, is_path, open_source, suffix
@@ -165,16 +164,19 @@ def read_differential_times(
 
 def read_velocity_model(
     source=None, format=None, *, text=None, **options
-) -> VelocityModel | xr.Dataset:
+) -> xr.Dataset:
     """
-    Read a velocity model: a 1D :class:`aseis.core.VelocityModel` from a
-    table (``csv``, ``parquet``: one row per layer, ``depth`` of its top in
-    km, ``vp`` and ``vs`` in km/s), or a 3D model, an :class:`xarray.Dataset`
-    with ``vp`` (and ``vs``) grids (:func:`aseis.core.velocity.velocity_grid`),
-    from ``netcdf`` or ``zarr``, opened lazily (values load when first
-    used; the variables, dimensions and projection are checked on reading,
-    the values by :func:`aseis.core.velocity.check_velocity_grid`). Which
-    of the two depends on the file, never on a keyword.
+    Read a velocity model, an :class:`xarray.Dataset`
+    (:mod:`aseis.core.velocity`): a 1D model
+    (:func:`aseis.core.velocity.layered_model`) from a table (``csv``,
+    ``parquet``: one row per layer, ``depth`` of its top in km, ``vp`` and
+    ``vs`` in km/s), and whatever model a ``netcdf`` file or ``zarr`` store
+    holds: a 1D model, read and checked, or a 3D model with ``vp`` (and
+    ``vs``) grids (:func:`aseis.core.velocity.velocity_grid`), opened lazily
+    (values load when first used; the variables, dimensions and projection
+    are checked on reading, the values by
+    :func:`aseis.core.velocity.check_velocity_grid`). Whether it is 1D or
+    3D depends on the file, never on a keyword.
 
     ``source`` is a path, ``bytes`` or a file object (compressed or not),
     or literal text through ``text=``; ``format`` names the format
@@ -281,10 +283,11 @@ def write_differential_times(differential_times, path, format=None, **options) -
 
 def write_velocity_model(model, path, format=None, **options) -> None:
     """
-    Write a velocity model: a 1D :class:`aseis.core.VelocityModel` as
-    ``csv`` or ``parquet``, a 3D model (an :class:`xarray.Dataset` that
-    :func:`aseis.core.velocity.check_velocity_grid` accepts) as ``netcdf``
-    or ``zarr`` (a new store: ``FileExistsError`` if ``path`` exists).
+    Write a velocity model (an :class:`xarray.Dataset` that
+    :func:`aseis.core.velocity.check_velocity_model` accepts): a 1D model
+    as ``csv``, ``parquet``, ``netcdf`` or ``zarr``, a 3D model as
+    ``netcdf`` or ``zarr`` (a new store: ``FileExistsError`` if ``path``
+    exists).
 
     ``path`` is a path, written atomically (compressed by a ``.gz``,
     ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary

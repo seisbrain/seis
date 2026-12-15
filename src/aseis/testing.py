@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import (
     Event,
@@ -30,10 +30,14 @@ from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 from aseis.core._keys import id_string
 from aseis.core.geo import wrap_longitude
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import (
+    check_layered_model,
+    layered_model,
+    layered_model_from_vp_vs,
+)
 
 #: A simple crustal model used by default (each dataset gets its own copy).
-DEFAULT_MODEL = VelocityModel.from_vp_vs_ratio(
+DEFAULT_MODEL = layered_model_from_vp_vs(
     depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75, name="synth"
 )
 
@@ -44,7 +48,7 @@ class SyntheticDataset:
 
     catalog: Catalog
     inventory: Inventory
-    model: VelocityModel
+    model: xr.Dataset
     truth: pd.DataFrame
 
 
@@ -93,7 +97,7 @@ def radiation(
 def make_synthetic_dataset(
     n_events: int = 6,
     n_stations: int = 16,
-    model: VelocityModel | None = None,
+    model: xr.Dataset | None = None,
     center: tuple[float, float] = (40.0, -120.0),
     station_radius: float = 40.0,
     event_radius: float = 8.0,
@@ -119,7 +123,11 @@ def make_synthetic_dataset(
     ``model`` is its own, with its own arrays, so changing it changes
     neither the model given nor any other dataset.
     """
-    model = copy.deepcopy(model or DEFAULT_MODEL)
+    given = check_layered_model(DEFAULT_MODEL if model is None else model)
+    model = layered_model(
+        *(given[n].values.copy() for n in ("depth", "vp", "vs")),
+        name=given.attrs["name"],
+    )
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
     lat0, lon0 = center

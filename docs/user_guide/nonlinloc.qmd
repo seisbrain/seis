@@ -81,7 +81,7 @@ plt.show()
 
 ## 3D velocity models
 
-A 3D model is an xarray Dataset of `vp` and `vs` on cubic cells, in a map projection (`aseis.core.velocity.velocity_grid`, or `VelocityModel.to_grid` of a layered model). The `synthetic3d` example's picks come from such a model, 5% slower in the west and 5% faster in the east. Pass it as the velocity model: the travel-time grids are computed on its nodes and the search covers its volume.
+A 3D model is an xarray Dataset of `vp` and `vs` on cubic cells, in a map projection (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model). The `synthetic3d` example's picks come from such a model, 5% slower in the west and 5% faster in the east. Pass it as the velocity model: the travel-time grids are computed on its nodes and the search covers its volume.
 
 ```{python}
 ex3 = examples.load("synthetic3d")

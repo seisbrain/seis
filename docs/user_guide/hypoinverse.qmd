@@ -20,7 +20,7 @@ print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
-- **Model:** an `aseis.VelocityModel` (first layer top = station datum), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
+- **Model:** a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; first layer top = station datum), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); uncertainties map to weight codes 0-4 via `weight_thresholds`.
 - **Signature:** [`aseis.hypoinverse.locate`](../reference/hypoinverse.locate.qmd).
 

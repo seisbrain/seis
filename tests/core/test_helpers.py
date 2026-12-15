@@ -614,7 +614,10 @@ class TestGeo:
         second = testing.make_synthetic_dataset(n_events=1, n_stations=2)
         default_vp = testing.DEFAULT_MODEL.vp.copy()
         assert first.model is not testing.DEFAULT_MODEL
-        assert not np.shares_memory(first.model.vp, testing.DEFAULT_MODEL.vp)
+        for name in ("depth", "vp", "vs"):
+            assert not np.shares_memory(
+                first.model[name].values, testing.DEFAULT_MODEL[name].values
+            )
         first.model.vp[0] = 5.5
         first.model.vs[0] = 3.0
         assert second.model.vp[0] == default_vp[0] != 5.5

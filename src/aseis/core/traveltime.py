@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import xarray as xr
 
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import _velocities, _velocity_at, check_layered_model
 
 
 def _slabs(tops, vel, z_top, z_bottom):
@@ -23,7 +24,7 @@ def _slabs(tops, vel, z_top, z_bottom):
 
 
 def first_arrival(
-    model: VelocityModel,
+    model: xr.Dataset,
     source_depth: float,
     distance: float,
     wave: str = "P",
@@ -32,21 +33,23 @@ def first_arrival(
     """
     Return the first-arrival travel time (s) and takeoff angle (degrees).
 
-    Rays are traced through the constant-velocity layers of ``model`` from a
+    Rays are traced through the constant-velocity layers of ``model`` (a 1D
+    model, :func:`aseis.core.velocity.layered_model`) from a
     source at ``source_depth`` km to a receiver at ``receiver_depth`` km and
     epicentral ``distance`` km (flat earth). Direct waves and head waves
     along every faster interface below the source are considered. The
     takeoff angle follows QuakeML: degrees from the downward vertical, so
     upgoing rays have angles above 90.
     """
-    vel = model.vp if wave.upper() == "P" else model.vs
-    tops = model.depth
+    model = check_layered_model(model)
+    vel = _velocities(model, wave)
+    tops = model["depth"].values
     if receiver_depth < tops[0] or source_depth < tops[0]:
         raise ValueError("source and receiver must be inside the model")
     if source_depth < receiver_depth:
         raise ValueError("source must not be above the receiver")
     distance = float(abs(distance))
-    v_src = float(model.velocity_at(source_depth, wave))
+    v_src = float(_velocity_at(model, source_depth, wave))
     best_t, best_takeoff = math.inf, math.nan
 
     # Direct wave through the layers between receiver and source.

@@ -24,19 +24,22 @@ An ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `lon
 
 ## Velocity models and grids
 
-`aseis.VelocityModel` is a 1D model of constant-velocity layers: tops in km below sea level, velocities in km/s.
+A velocity model is an `xarray.Dataset` (`aseis.core.velocity`). A 1D model has `vp` and `vs` (km/s) on the single dim `depth`, the top of each constant-velocity layer in km below sea level; the last layer is the half-space.
 
 ```{python}
-import aseis
+from aseis.core import velocity
 
-model = aseis.VelocityModel.from_vp_vs_ratio(
+model = velocity.layered_model_from_vp_vs(
     depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
 )
+model.to_dataframe()
 ```
+
+It is plain xarray: `model.vp / model.vs` gives the Vp/Vs ratios, `model.sizes["depth"]` the number of layers, and `velocity.layered_model(depth, vp, vs)` makes one from its columns. A 3D model has the same variables on dims `(x, y, depth)`; along depth both read the same way, a value applying from its depth downward.
 
 Hypoinverse also takes its own `CrustModel`.
 
-Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in km and depth in km below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `VelocityModel.to_grid`); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.core.grid.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
+Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in km and depth in km below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.core.grid.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
 
 | Program | 1D model | 3D model | Travel-time grids |
 |---|---|---|---|

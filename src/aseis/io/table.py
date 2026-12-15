@@ -29,8 +29,9 @@ The columns of each kind:
   kept as given where present, ``travel_time_1``, ``travel_time_2`` and
   ``origin_time_correction`` (s).
 - 1D velocity models: ``depth`` (km, top of each layer), ``vp``, ``vs``
-  (km/s), one row per layer (:meth:`aseis.core.VelocityModel.to_dataframe`);
-  the model's ``name`` is not stored.
+  (km/s), one row per layer (``model.to_dataframe().reset_index()`` of a
+  :func:`aseis.core.velocity.layered_model`); the model's ``name`` is not
+  stored.
 """
 
 from __future__ import annotations
@@ -45,7 +46,11 @@ import pandas as pd
 from aseis._aseis import common as _common
 from aseis.core.relative import DT_COLUMNS, check_differential_times
 from aseis.core.stations import channel_table
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import (
+    check_layered_model,
+    layered_model_from_table,
+    require_1d,
+)
 from aseis.io._format import Format
 from aseis.io._source import PREFIX, Source, open_source, write_bytes, write_text
 
@@ -174,7 +179,7 @@ def to_kind(df: pd.DataFrame, kind: str, name: str):
             return channel_table(df)
         if kind == "differential_times":
             return _differential_times(df)
-        return VelocityModel.from_dataframe(df)
+        return layered_model_from_table(df)
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
 
@@ -185,12 +190,9 @@ def from_kind(data, kind: str) -> pd.DataFrame:
         return channel_table(data)
     if kind == "differential_times":
         return _differential_times(data)
-    if not isinstance(data, VelocityModel):
-        raise TypeError(
-            "a 1D velocity model is written from an aseis.core.VelocityModel, "
-            f"not {type(data).__name__} (write 3D models as netcdf or zarr)"
-        )
-    return data.to_dataframe()
+    require_1d(data, "a table", "write 3D models as netcdf or zarr")
+    model = check_layered_model(data)
+    return pd.DataFrame({n: model[n].values for n in ("depth", "vp", "vs")})
 
 
 def _sniff_csv(src: Source, kind: str | None) -> bool:

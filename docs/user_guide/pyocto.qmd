@@ -21,7 +21,7 @@ located = hypo.locate(cat, ds.inventory, ds.model)
 
 `picks` is a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`); P and S first arrivals are associated (`Pg`, `Sn` ... count), other picks are left out with a warning. The result is a catalog with one event per association: a preferred origin (PyOcto's location, method `pyocto`), the event's picks and their arrivals, ready for `aseis.hypoinverse.locate`, `aseis.nonlinloc.locate`, `aseis.growclust.relocate` or `aseis.hypodd.relocate`.
 
-`model` is a layered `VelocityModel` (a travel-time table is computed with aseis's 2D eikonal solver), a `(vp, vs)` pair of velocities, or a PyOcto table file. The search uses a transverse Mercator projection centred on the stations (`projection` to change it), the stations' extent plus `padding` km, and `zlim` km below sea level.
+`model` is a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; a travel-time table is computed with aseis's 2D eikonal solver), a `(vp, vs)` pair of velocities, or a PyOcto table file. The search uses a transverse Mercator projection centred on the stations (`projection` to change it), the stations' extent plus `padding` km, and `zlim` km below sea level.
 
 Scripts written for PyOcto run unchanged with `import aseis.pyocto as pyocto` in place of `import pyocto`: `OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` (with `create_model`, by aseis's eikonal solvers instead of pyrocko) and `StationSpecificVelocityModel1D` take PyOcto's arguments and return its DataFrames. Coordinate systems are aseis projections; pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted.
 

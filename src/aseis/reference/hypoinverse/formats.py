@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+import xarray as xr
 from obspy import UTCDateTime
 
 from aseis.core.fortran import implied, read_field, read_text
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import check_layered_model
 
 
 def _check_code(value: str, width: int, what: str) -> str:
@@ -72,11 +73,15 @@ def station_line(
     )
 
 
-def write_crh(path, model: VelocityModel, wave: str = "P") -> None:
-    """Write a Hypoinverse homogeneous-layer (CRH) crust model file."""
-    vel = model.vp if wave.upper() == "P" else model.vs
-    depth = model.depth - model.depth[0]  # the CRH model top must be 0
-    lines = [f"{model.name[:3]}{wave.upper()} {model.name}"[:30]]
+def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
+    """Write a Hypoinverse homogeneous-layer (CRH) crust model file of a 1D
+    model."""
+    model = check_layered_model(model)
+    vel = model["vp" if wave.upper() == "P" else "vs"].values
+    tops = model["depth"].values
+    depth = tops - tops[0]  # the CRH model top must be 0
+    name = str(model.attrs.get("name", "aseis"))
+    lines = [f"{name[:3]}{wave.upper()} {name}"[:30]]
     for v, d in zip(vel, depth, strict=True):
         if d >= 100 or v >= 100:
             raise ValueError("CRH layers must be shallower than 100 km")

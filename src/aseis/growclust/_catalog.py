@@ -18,7 +18,6 @@ from aseis.core import tables as T
 from aseis.core.params import reject_unknown
 from aseis.core.select import reference_origins
 from aseis.core.stations import StationsLike, channel_table
-from aseis.core.velocity import VelocityModel
 from aseis.growclust.core import (
     _KEYWORDS,
     _PYTHON_KEYWORDS,
@@ -28,6 +27,7 @@ from aseis.growclust.core import (
     _check_model,
     _check_sizes,
     _config,
+    _is_3d,
     relocate_tables,
 )
 
@@ -137,7 +137,7 @@ def relocate(
     catalog,
     stations: StationsLike,
     differential_times: pd.DataFrame,
-    velocity_model: VelocityModel | xr.Dataset | None = None,
+    velocity_model: xr.Dataset | None = None,
     *,
     grids=None,
     projection=None,
@@ -189,8 +189,9 @@ def relocate(
         An ObsPy Inventory, or a station or channel table (elevations in m).
     differential_times : pandas.DataFrame
         The differential times of :func:`aseis.growclust.relocate_tables`.
-    velocity_model : VelocityModel or xarray.Dataset, optional
-        Layered model (depths in km below sea level), or a 3D model
+    velocity_model : xarray.Dataset, optional
+        1D model (:func:`aseis.core.velocity.layered_model`, depths in km
+        below sea level), or a 3D model
         (:func:`aseis.core.velocity.velocity_grid`; selects GrowClust3D);
         give this or ``grids``.
     grids : Mapping or iterable, optional
@@ -344,7 +345,7 @@ def relocate(
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     # Parameters and sizes are checked before anything is read or copied.
-    with_grids = grids is not None or isinstance(velocity_model, xr.Dataset)
+    with_grids = grids is not None or _is_3d(velocity_model)
     config = _config(options, with_grids or projection is not None, with_grids)
     _check_model(velocity_model, projection, legacy_growclust)
     _check_sizes(_n_events(catalog), None, len(differential_times), config)

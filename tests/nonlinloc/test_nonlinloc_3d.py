@@ -22,7 +22,7 @@ from aseis import examples
 from aseis import nonlinloc as nll
 from aseis.core.grid import geometry, projection_of
 from aseis.core.proj import Projection
-from aseis.core.velocity import velocity_grid
+from aseis.core.velocity import layered_to_grid, velocity_grid
 from aseis.nonlinloc import core
 from aseis.nonlinloc.core import _velocity_model
 
@@ -56,15 +56,15 @@ def errors(catalog, truth, projection):
 @pytest.mark.parametrize("solver", ["plfd", "fmm"])
 def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids(solver):
     """A 1D model sampled onto the nodes of a 1D call's 3D grids
-    (``VelocityModel.to_grid``) gives those grids exactly: the 3D path
+    (``velocity.layered_to_grid``) gives those grids exactly: the 3D path
     converts each cell velocity as Vel2Grid does."""
     sta = stations()
     kw = dict(grid_spacing=0.5, max_depth=8.0, margin=4.0, solver=solver)
     one = nll.travel_time_grids(sta, MODEL, projection=PROJECTION, mode="3D", **kw)
     first = next(iter(one.values()))["time"]
     assert all(geometry(g["time"]) == geometry(first) for g in one.values())
-    model = MODEL.to_grid(
-        first["x"].values, first["y"].values, first["depth"].values, PROJECTION
+    model = layered_to_grid(
+        MODEL, first["x"].values, first["y"].values, first["depth"].values, PROJECTION
     )
     three = nll.travel_time_grids(sta, model, solver=solver)
     assert list(three) == list(one) and len(one) == 16

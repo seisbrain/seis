@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from obspy.geodetics import kilometers2degrees
 
 from aseis._aseis import pyocto as _po
@@ -19,12 +20,13 @@ from aseis.core.proj import Projection, as_projection
 from aseis.core.select import join_stations, phase_kind
 from aseis.core.stations import StationsLike
 from aseis.core.times import from_seconds, seconds_since, to_datetime64
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import check_layered_model, require_1d, velocity_at
 from aseis.pyocto._warnings import (
     MissingStationWarning,
     PickSkippedWarning,
 )
 from aseis.pyocto.models import (
+    _THREE_D_ALTERNATIVE,
     StationSpecificVelocityModel1D,
     TravelTimeModel,
     TravelTimeTable,
@@ -155,14 +157,15 @@ def resolve_model(
     ``StationSpecificVelocityModel1D``) for the stations ``station_ids``;
     a pair of P and S velocities (km/s, homogeneous); a
     :data:`TravelTimeTable`; a table file or a directory of station tables
-    (path); or a layered aseis ``VelocityModel`` or a DataFrame with depth,
+    (path); or a 1D aseis velocity model (a Dataset,
+    :func:`aseis.core.velocity.layered_model`) or a DataFrame with depth,
     vp and vs, whose table (``table_spacing`` km, ``solver``) covers
     ``xdist`` and ``zdist`` km. The other settings are those of
     :data:`DEFAULTS` (``None`` takes the default).
     """
     if isinstance(model, TravelTimeModel):
         return model
-    if hasattr(model, "to_model"):
+    if not isinstance(model, xr.Dataset) and hasattr(model, "to_model"):
         return model.to_model(station_ids)
     tol = float(DEFAULTS.value("tolerance", tolerance))
     cutoffs = {
@@ -179,13 +182,16 @@ def resolve_model(
             return StationSpecificVelocityModel1D(model, tol, cut).to_model(station_ids)
         model = TravelTimeTable.read(str(model))
     surface = {}
-    if isinstance(model, VelocityModel | pd.DataFrame):
+    if isinstance(model, xr.Dataset | pd.DataFrame):
+        if isinstance(model, xr.Dataset):
+            require_1d(model, "PyOcto", _THREE_D_ALTERNATIVE)
+            model = check_layered_model(model)
         if xdist is None or zdist is None:
             raise ValueError("a table from a velocity model needs xdist and zdist")
-        if isinstance(model, VelocityModel):
+        if isinstance(model, xr.Dataset):
             surface = {
-                "surface_p_velocity": float(model.velocity_at(0.0, "P")),
-                "surface_s_velocity": float(model.velocity_at(0.0, "S")),
+                "surface_p_velocity": float(velocity_at(model, 0.0, "P")),
+                "surface_s_velocity": float(velocity_at(model, 0.0, "S")),
             }
         model = travel_time_table(
             model,
@@ -198,8 +204,8 @@ def resolve_model(
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
         "model must be a TravelTimeModel, a PyOcto model, a (vp, vs) pair, a "
-        "TravelTimeTable, a table file or directory, an aseis VelocityModel or a "
-        f"velocity DataFrame, not {type(model).__name__}"
+        "TravelTimeTable, a table file or directory, a 1D aseis velocity model "
+        f"(xarray.Dataset) or a velocity DataFrame, not {type(model).__name__}"
     )
 
 
@@ -462,8 +468,8 @@ def associate(
         station's first channel); picks without coordinates are left out
         with a :class:`MissingStationWarning`.
     velocity_model
-        The association model: a layered aseis
-        :class:`~aseis.core.velocity.VelocityModel` (a travel-time table is
+        The association model: a 1D aseis model (a Dataset,
+        :func:`aseis.core.velocity.layered_model`; a travel-time table is
         built with aseis's eikonal ``solver``, ``table_spacing`` km, covering
         the search volume; stations are moved to sea level at the model's
         surface velocities), a ``(vp, vs)`` pair of velocities (km/s), a
@@ -490,8 +496,8 @@ def associate(
         For models given as velocities, tables or files (see
         :data:`DEFAULTS`).
     table_spacing, solver
-        Node spacing (km) of the travel-time tables built from a layered
-        :class:`~aseis.core.velocity.VelocityModel`, and the eikonal solver
+        Node spacing (km) of the travel-time tables built from a 1D
+        velocity model, and the eikonal solver
         that builds them (see :data:`DEFAULTS`).
     output
         ``"obspy"`` (default), ``"pydantic"`` or ``"tables"``.

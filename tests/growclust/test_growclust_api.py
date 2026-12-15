@@ -14,6 +14,7 @@ from shared import Unreadable
 
 from aseis.core import warnings as aw
 from aseis.core.stations import channel_table
+from aseis.core.velocity import layered_model, layered_model_from_vp_vs
 from aseis.growclust import (
     GrowClustWarning,
     MissingStationWarning,
@@ -351,10 +352,9 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
     Vp/Vs, not ``DEFAULTS["vpvs_factor"]`` (as DEFAULTS and the docstring
     say)."""
     import aseis.growclust.core as core
-    from aseis.core.velocity import VelocityModel
     from aseis.growclust import DEFAULTS
 
-    model = VelocityModel.from_vp_vs_ratio(
+    model = layered_model_from_vp_vs(
         depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=2.0
     )
 
@@ -393,22 +393,21 @@ def test_model_nodes_are_below_the_datum():
     the datum (km above sea level), the top layer extended up to it or
     the model cut off at it (before: the first depth was discarded, so
     the model's top always sat at the datum)."""
-    from aseis.core.velocity import VelocityModel
     from aseis.growclust.core import model_nodes
 
-    model = VelocityModel(depth=[0.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
+    model = layered_model(depth=[0.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
     depth, vp, vs = model_nodes(model, 5.0, datum=1.0)
     # Top layer from the datum (1 km up) to 4 km below sea level.
     assert depth.tolist()[:3] == [0.0, 5.0, 5.0]
     assert vp.tolist()[:3] == [5.0, 5.0, 6.0] and vs.tolist()[:3] == [3.0, 3.0, 3.5]
     # A model starting above the datum is cut off there.
-    high = VelocityModel(depth=[-2.0, -0.5, 4.0], vp=[3.0, 5.0, 6.0], vs=[2, 3, 3.5])
+    high = layered_model(depth=[-2.0, -0.5, 4.0], vp=[3.0, 5.0, 6.0], vs=[2, 3, 3.5])
     depth, vp, _ = model_nodes(high, 5.0, datum=1.0)
     assert depth.tolist()[:3] == [0.0, 0.5, 0.5] and vp.tolist()[:3] == [3.0, 3.0, 5.0]
     depth, vp, _ = model_nodes(high, 5.0, datum=0.0)
     assert depth.tolist()[:2] == [0.0, 4.0] and vp.tolist()[:2] == [5.0, 5.0]
     # A model whose top is at the datum is unchanged (only shifted).
-    low = VelocityModel(depth=[-1.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
+    low = layered_model(depth=[-1.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
     np.testing.assert_array_equal(
         model_nodes(low, 5.0, datum=1.0)[0], model_nodes(model, 5.0, 1.0)[0]
     )

@@ -9,6 +9,7 @@ from functools import cache
 import numpy as np
 from obspy.core.event import Arrival, Origin
 
+from aseis.core.velocity import layered_model
 from aseis.hypodd._catalog import catalog_picks, collect
 from aseis.testing import make_synthetic_dataset
 
@@ -172,9 +173,9 @@ def write_hypodd_files(
     io.write_hypodd_inp(
         directory / "hypoDD.inp",
         files,
-        model.depth + top_shift,
-        model.vp,
-        model.vs,
+        model.depth.values + top_shift,
+        model.vp.values,
+        model.vs.values,
         data=data,
         **params,
     )
@@ -185,7 +186,6 @@ def file_arrays(directory) -> dict:
     parameters of relocate_arrays, by the readers alone."""
     import pandas as pd
 
-    from aseis.core.velocity import VelocityModel
     from aseis.hypodd import io
 
     inp = io.read_hypodd_inp(directory / "hypoDD.inp")
@@ -211,7 +211,7 @@ def file_arrays(directory) -> dict:
         stations={
             k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
         },
-        velocity_model=VelocityModel(
+        velocity_model=layered_model(
             inp["model_top"], inp["model_vp"], inp["model_vs"]
         ),
         catalog_dt={
@@ -244,5 +244,10 @@ def relocate_in_file_frame(directory, kinds=("cc", "ct")) -> dict:
             del arrays[key]
     top = io.read_hypodd_inp(directory / "hypoDD.inp")["model_top"]
     return _hypodd.relocate(
-        arrays.pop("events"), arrays.pop("stations"), top, model.vp, model.vs, **arrays
+        arrays.pop("events"),
+        arrays.pop("stations"),
+        top,
+        model.vp.values,
+        model.vs.values,
+        **arrays,
     )["events"]

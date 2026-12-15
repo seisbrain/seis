@@ -19,7 +19,7 @@ import pandas as pd
 
 from aseis._aseis import hypodd as _hypodd
 from aseis.core import warnings as aw
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.hypodd._warnings import DataDroppedWarning
 
 PathLike = str | os.PathLike
@@ -570,7 +570,7 @@ def read_inputs(path: PathLike) -> dict:
                 "elevation": stations["elevation"],
             }
         ),
-        "velocity_model": VelocityModel(top, inp["model_vp"], inp["model_vs"]),
+        "velocity_model": layered_model(top, inp["model_vp"], inp["model_vs"]),
         "use_catalog": inp["data"] != "cc",
         **{k: inp[k] for k in INPUT_PARAMETERS},
     }

@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import Event, Origin, OriginUncertainty, QuantityError
 
@@ -20,7 +21,7 @@ from aseis.core.relative import (
     event_numbers,
     station_codes,
 )
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import check_layered_model, layer_nodes, layered_model
 from aseis.core.workdir import working_directory
 
 PROGRAM = "growclust"
@@ -184,22 +185,23 @@ def _max_distance_km(events, coords) -> float:
     return best
 
 
-def datum_model(velocity_model: VelocityModel, datum_km: float) -> VelocityModel:
+def datum_model(velocity_model: xr.Dataset, datum_km: float) -> xr.Dataset:
     """
     The part of a layered model (depths km below sea level) below the datum
     (km above sea level), starting at it: the layer the datum lies in
     starts at the datum, so a model starting below the datum has its top
     layer extended up to it, and layers above it are dropped.
     """
+    model = check_layered_model(velocity_model)
     top = -datum_km
-    tops = [float(d) for d in velocity_model.depth]
+    tops = [float(d) for d in model["depth"].values]
     # The last layer starting at or above the datum (the first if none).
     first = max([k for k, d in enumerate(tops) if d <= top], default=0)
-    return VelocityModel(
-        depth=np.array([top, *tops[first + 1 :]]),
-        vp=velocity_model.vp[first:],
-        vs=velocity_model.vs[first:],
-        name=velocity_model.name,
+    return layered_model(
+        np.array([top, *tops[first + 1 :]]),
+        model["vp"].values[first:],
+        model["vs"].values[first:],
+        name=model.attrs.get("name", "aseis"),
     )
 
 
@@ -208,7 +210,7 @@ def write_inputs(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
 ) -> tuple[dict[str, int], float, float]:
     """
     Write the event list, station list, cross-correlation data and velocity
@@ -301,11 +303,12 @@ def write_inputs(
     finite = [e for e in elevations if math.isfinite(e)]
     datum_km = sum(finite) / len(finite) / 1000.0 if finite else 0.0
     bottom = max(
-        max(depths, default=10.0) * 2 + 20.0, float(velocity_model.depth[-1]) + 10.0
+        max(depths, default=10.0) * 2 + 20.0,
+        float(velocity_model["depth"].values[-1]) + 10.0,
     )
     model = datum_model(velocity_model, datum_km)
-    depth, vp = model.nodes(bottom, "P")
-    _, vs = model.nodes(bottom, "S")
+    depth, vp = layer_nodes(model, bottom, "P")
+    _, vs = layer_nodes(model, bottom, "S")
     with open(os.path.join(workdir, "vzmodel.txt"), "w") as fh:
         for d, p, s in zip(depth + datum_km, vp, vs, strict=True):
             fh.write(f"{d:.4f} {p:.4f} {s:.4f}\n")
@@ -366,7 +369,7 @@ def relocate(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     min_cc: float | None = None,
     max_station_distance: float | None = None,
@@ -467,7 +470,8 @@ def relocate(
         _, max_depth, max_distance = write_inputs(
             wd, catalog, stations, differential_times, velocity_model
         )
-        vp_vs = float(velocity_model.vp_vs.mean())
+        model = check_layered_model(velocity_model)
+        vp_vs = float((model["vp"].values / model["vs"].values).mean())
         with open(os.path.join(wd, "growclust.inp"), "w") as fh:
             fh.write(control_file(max_depth, max_distance, vp_vs=vp_vs, **control))
         args = ["growclust.inp"]

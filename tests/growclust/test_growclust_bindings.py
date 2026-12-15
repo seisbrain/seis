@@ -17,6 +17,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from shared import run_with_threads
 
+from aseis.core.velocity import layer_nodes
 from aseis.growclust import TravelTimeTables, relocate_arrays
 from aseis.testing import DEFAULT_MODEL, assert_runs_on_aseis_pool
 
@@ -171,8 +172,8 @@ def test_strided_inputs_match_contiguous(data, tables):
 
 
 def test_model_and_tables_give_the_same_result(data, tables):
-    depth, vp = DEFAULT_MODEL.nodes(60.0, "P")
-    _, vs = DEFAULT_MODEL.nodes(60.0, "S")
+    depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, "P")
+    _, vs = layer_nodes(DEFAULT_MODEL, 60.0, "S")
     grid = dict(tt_dep1=30.0, tt_ddep=1.0, tt_del1=60.0, tt_ddel=2.0)
     a = run(data, tables, **grid)
     b = _gc.relocate(
@@ -297,8 +298,8 @@ def test_invalid_inputs(data, tables):
 
 
 def test_invalid_tables():
-    depth, vp = DEFAULT_MODEL.nodes(60.0, "P")
-    _, vs = DEFAULT_MODEL.nodes(60.0, "S")
+    depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, "P")
+    _, vs = layer_nodes(DEFAULT_MODEL, 60.0, "S")
     for kw in (
         dict(tt_ddep=0.0),
         dict(tt_ddel=-1.0),
@@ -652,10 +653,11 @@ POOL_CALLS = {
         "relocate_arrays(**a, tables=small_tables(), nboot=4)"
     ),
     "relocate model": (
+        "from aseis.core.velocity import layer_nodes\n"
         "from aseis.testing import DEFAULT_MODEL\n"
         "a, _ = cluster_arrays(n_events=10, seed=3)\n"
-        "depth, vp = DEFAULT_MODEL.nodes(60.0, 'P')\n"
-        "_, vs = DEFAULT_MODEL.nodes(60.0, 'S')\n"
+        "depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, 'P')\n"
+        "_, vs = layer_nodes(DEFAULT_MODEL, 60.0, 'S')\n"
         "relocate_arrays(**a, model_depth=depth, model_vp=vp, model_vs=vs, "
         "tt_dep1=30.0, tt_ddep=1.0, tt_del1=60.0, tt_ddel=2.0, nboot=4)"
     ),

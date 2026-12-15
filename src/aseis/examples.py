@@ -23,7 +23,7 @@ from obspy.geodetics import gps2dist_azimuth
 from aseis.core.grid import make_grid, station_label, travel_time
 from aseis.core.proj import Projection
 from aseis.core.relative import catalog_differential_times
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_to_grid
 from aseis.testing import (
     double_couple_tensor,
     make_synthetic_dataset,
@@ -46,10 +46,9 @@ class Example:
     inventory
         ObsPy inventory with the station coordinates.
     model
-        Velocity model the picks were computed in: a 1D
-        :class:`~aseis.core.velocity.VelocityModel`, or for
-        ``"synthetic3d"`` a 3D model Dataset
-        (:func:`aseis.core.velocity.velocity_grid`).
+        Velocity model the picks were computed in, a Dataset: 1D
+        (:func:`aseis.core.velocity.layered_model`), or for
+        ``"synthetic3d"`` 3D (:func:`aseis.core.velocity.velocity_grid`).
     differential_times
         Catalog differential times between event pairs, for GrowClust and
         HypoDD (:func:`aseis.core.relative.catalog_differential_times`).
@@ -60,7 +59,7 @@ class Example:
 
     catalog: Catalog
     inventory: Inventory
-    model: VelocityModel | xr.Dataset
+    model: xr.Dataset
     differential_times: pd.DataFrame
     truth: pd.DataFrame
 
@@ -88,7 +87,7 @@ def _synthetic3d() -> Example:
 
     data = make_synthetic_dataset(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
-    model = data.model.to_grid(_X, _X, _DEPTH, projection, spacing=1.0)
+    model = layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=1.0)
     # 10% faster toward the east, varying over about 30 km
     x = model["x"].values[:, None, None]
     for v in ("vp", "vs"):

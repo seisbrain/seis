@@ -30,6 +30,7 @@ from growclust_helpers import COMMENT
 from obspy import UTCDateTime
 from shared import requires_reference
 
+from aseis.core.velocity import layered_model
 from aseis.growclust import catalog_differential_times, relocate
 from aseis.reference.growclust import relocate as reference
 from aseis.testing import make_synthetic_dataset
@@ -266,7 +267,6 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     (both the wrapper's former ``depth - depth[0]`` and the port's former
     rule are that model).
     """
-    from aseis.core.velocity import VelocityModel
 
     inventory = dataset.inventory.copy()
     for sta in inventory[0]:
@@ -274,10 +274,10 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
             item.elevation = elevation
     base = dataset.model
     assert base.depth[0] == 0.0
-    model = VelocityModel(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
+    model = layered_model(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
     # The model the former rule used: its top at the datum.
     datum = elevation / 1000.0
-    former = VelocityModel(
+    former = layered_model(
         depth=model.depth - model.depth[0] - datum, vp=model.vp, vs=model.vs
     )
     assert top != -datum  # (otherwise the two rules agree)

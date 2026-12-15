@@ -39,7 +39,7 @@ from shared import requires_reference, slow
 import aseis.hypodd as hypodd
 from aseis.core.relative import DT_COLUMNS
 from aseis.core.stations import station_table
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.hypodd import io
 from aseis.reference import hypodd as reference
 from aseis.testing import make_synthetic_dataset
@@ -286,7 +286,7 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
     """Cross-correlation data, catalog data given as a table, and a model
     whose top is 1.5 km above sea level (stations below it are put on
     it)."""
-    model = VelocityModel(noisy.model.depth - 1.5, noisy.model.vp, noisy.model.vs)
+    model = layered_model(noisy.model.depth - 1.5, noisy.model.vp, noisy.model.vs)
     dt = hypodd.catalog_differential_times(
         noisy.catalog,
         noisy.inventory,
@@ -344,7 +344,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     borehole under a fast lid never gets the refracted path along the
     lid's base: the port does the same, and the residuals of one
     iteration agree."""
-    model = VelocityModel([0.0, 5.0], [8.0, 4.0], [4.6, 2.3])
+    model = layered_model([0.0, 5.0], [8.0, 4.0], [4.6, 2.3])
     dataset = make_synthetic_dataset(
         n_events=10,
         n_stations=12,

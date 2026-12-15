@@ -13,8 +13,9 @@ Shared helpers of the program interfaces.
   geodesic distances and azimuths.
 - :mod:`aseis.core.stations`, :mod:`aseis.core.velocity`,
   :mod:`aseis.core.relative`: station tables, velocity models and
-  differential times; :func:`~aseis.core.velocity.velocity_grid` makes 3D
-  velocity models.
+  differential times. Velocity models are xarray Datasets:
+  :func:`~aseis.core.velocity.layered_model` makes 1D models and
+  :func:`~aseis.core.velocity.velocity_grid` 3D ones.
 - :mod:`aseis.core.proj`: map projections (:class:`Projection`).
 - :mod:`aseis.core.grid`: evenly sampled grids as xarray DataArrays, and
   NonLinLoc grid files.
@@ -32,13 +33,11 @@ from aseis.core.programs import (
 )
 from aseis.core.stations import channel_table, station_table
 from aseis.core.tables import EventTables, from_tables, output_results, to_tables
-from aseis.core.velocity import VelocityModel
 
 __all__ = [
     "EventTables",
     "ProgramError",
     "ProgramNotFoundError",
-    "VelocityModel",
     "available_programs",
     "channel_table",
     "from_tables",

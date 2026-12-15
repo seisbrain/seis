@@ -12,9 +12,10 @@ the same kind by default, or the kind named by ``output`` (``"pydantic"``,
 indexing and iteration of an obsplus pydantic catalog.
 
 :mod:`aseis.core` holds what the programs share: event tables and their
-conversions, station tables, velocity models, times, warnings and parameter
-defaults. :mod:`aseis.testing` makes synthetic datasets with known truth.
-The original programs are not shipped; :mod:`aseis.reference` runs them,
+conversions, station tables, velocity models (:mod:`aseis.core.velocity`:
+xarray Datasets, 1D and 3D), times, warnings and parameter defaults.
+:mod:`aseis.testing` makes synthetic datasets with known truth. The
+original programs are not shipped; :mod:`aseis.reference` runs them,
 when built locally, as oracles for testing the rewrites.
 
 :mod:`aseis.waveform` runs ObsPy's trace processing in Rust; its
@@ -35,7 +36,6 @@ from aseis.core.programs import (
     available_programs,
     program_path,
 )
-from aseis.core.velocity import VelocityModel
 
 _WAVEFORM = ("Stream", "Trace", "read")
 _INVENTORY = ("Inventory", "read_inventory")
@@ -61,7 +61,6 @@ __all__ = [
     "ProgramNotFoundError",
     "Stream",
     "Trace",
-    "VelocityModel",
     "__version__",
     "available_programs",
     "program_path",

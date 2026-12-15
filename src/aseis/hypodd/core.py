@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from numpy.lib.array_utils import byte_bounds
 
 from aseis._aseis import hypodd as _hypodd
@@ -17,7 +18,7 @@ from aseis.core import warnings as aw
 from aseis.core.params import Defaults
 from aseis.core.relative import check_differential_times
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel, require_1d
+from aseis.core.velocity import check_layered_model, layered_model, require_1d
 from aseis.hypodd import io
 from aseis.hypodd._catalog import (
     SKIPPED,
@@ -214,7 +215,7 @@ def _iterations(iterations) -> np.ndarray | None:
 def relocate_arrays(
     events: dict,
     stations: dict,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     catalog_dt: dict | None = None,
     cross_dt: dict | None = None,
@@ -246,8 +247,9 @@ def relocate_arrays(
     stations : dict
         ``latitude``, ``longitude`` and ``elevation`` (m above the top of the model;
         stations below it are put on it).
-    velocity_model : VelocityModel
-        Layered model; its top is HypoDD's surface.
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`); its top is HypoDD's
+        surface.
     catalog_dt : dict, optional
         Catalog differential times (dt.ct): ``event_1``, ``event_2``, ``station`` (rows
         of those tables), ``travel_time_1``, ``travel_time_2`` (s), ``weight`` and
@@ -399,7 +401,7 @@ def _ray_shape(arrays: list[np.ndarray]) -> tuple[int, ...]:
 
 
 def travel_times(
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     phase,
     source_x,
     source_y,
@@ -413,8 +415,9 @@ def travel_times(
 
     Parameters
     ----------
-    velocity_model : VelocityModel
-        Layered model, layer tops in km below sea level.
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
+        sea level.
     phase : str or array_like
         "P" or "S", or an array of them (or of the codes 0 and 1).
     source_x : array_like
@@ -460,8 +463,7 @@ def travel_times(
     the top.
     """
     require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
-    if not isinstance(velocity_model, VelocityModel):
-        raise TypeError("velocity_model must be an aseis VelocityModel")
+    model = check_layered_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
     given = (source_x, source_y, source_z, receiver_x, receiver_y, receiver_z)
@@ -477,9 +479,9 @@ def travel_times(
     coords = [np.broadcast_to(c, shape).reshape(-1) for c in coords]
     ph = np.broadcast_to(ph, shape).reshape(-1)
     return _hypodd.travel_times(
-        np.ascontiguousarray(velocity_model.depth, dtype=np.float64),
-        np.ascontiguousarray(velocity_model.vp, dtype=np.float64),
-        np.ascontiguousarray(velocity_model.vs, dtype=np.float64),
+        model["depth"].values,
+        model["vp"].values,
+        model["vs"].values,
         ph,
         *coords,
     )
@@ -508,7 +510,7 @@ def _empty_stations() -> dict[str, np.ndarray]:
 def catalog_differential_times(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel | None = None,
+    velocity_model: xr.Dataset | None = None,
     *,
     min_weight: float | None = None,
     max_distance: float | None = None,
@@ -528,8 +530,9 @@ def catalog_differential_times(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : VelocityModel, optional
-        Only its top is used, as the datum of the depths; by default sea level.
+    velocity_model : xarray.Dataset, optional
+        A 1D model; only its top is used, as the datum of the depths; by default
+        sea level.
     min_weight : float, default 0
         Picks with a smaller (non-negative) weight are not used (MINWGHT).
     max_distance : float, default 500
@@ -605,7 +608,7 @@ def catalog_differential_times(
     }
     model = velocity_model
     if model is None:
-        model = VelocityModel(np.array([0.0]), np.array([6.0]), np.array([3.5]))
+        model = layered_model([0.0], [6.0], [3.5])
     model_columns(model)
     _hypodd.check_ph2dt_params(**options)
     inputs = collect(catalog, stations, model)
@@ -670,7 +673,7 @@ _KEYWORDS = (
 )
 
 
-def _check(opt: dict, velocity_model: VelocityModel) -> bool:
+def _check(opt: dict, velocity_model: xr.Dataset) -> bool:
     """
     Raise TypeError or ValueError for invalid parameters (calls of the
     programs without data and checks of the tables given), before the
@@ -891,7 +894,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
 def relocate_tables(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -925,8 +928,9 @@ def relocate_tables(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : VelocityModel
-        Layered model, layer tops in km below sea level; its top is HypoDD's surface.
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
+        sea level; its top is HypoDD's surface.
     catalog_dt : DataFrame, optional
         Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
         default made from the picks by ph2dt.
@@ -1012,8 +1016,8 @@ def relocate_tables(
     Raises
     ------
     TypeError
-        A keyword that the function does not take, or a ``velocity_model`` that is not a
-        :class:`aseis.core.velocity.VelocityModel`.
+        A keyword that the function does not take, or a ``velocity_model`` that is not
+        an :class:`xarray.Dataset`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as a
         negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
@@ -1100,7 +1104,7 @@ def relocate_tables(
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -1136,8 +1140,9 @@ def relocate(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : VelocityModel
-        Layered model, layer tops in km below sea level; its top is HypoDD's surface.
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
+        sea level; its top is HypoDD's surface.
     catalog_dt : DataFrame, optional
         Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
         default made from the picks by ph2dt.
@@ -1216,8 +1221,8 @@ def relocate(
     Raises
     ------
     TypeError
-        A keyword that the function does not take, or a ``velocity_model`` that is not a
-        :class:`aseis.core.velocity.VelocityModel`.
+        A keyword that the function does not take, or a ``velocity_model`` that is not
+        an :class:`xarray.Dataset`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as a
         negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than

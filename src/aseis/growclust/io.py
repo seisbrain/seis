@@ -19,9 +19,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis._aseis import growclust as _growclust
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 
 PathLike = str | os.PathLike
 
@@ -168,9 +169,10 @@ def read_velocity_model(
     datum: float = 0.0,
     vpvs_factor: float = 1.732,
     gradient_step: float = 0.25,
-) -> VelocityModel:
+) -> xr.Dataset:
     """
-    Read a GrowClust velocity model as an aseis layered model.
+    Read a GrowClust velocity model as a 1D aseis model
+    (:func:`aseis.core.velocity.layered_model`).
 
     Parameters
     ----------
@@ -186,7 +188,7 @@ def read_velocity_model(
 
     Returns
     -------
-    VelocityModel
+    xarray.Dataset
         Constant-velocity layers with depths in km below sea level (the
         file's depths minus ``datum``); the last point's velocities
         continue below it as the half-space.
@@ -249,10 +251,10 @@ def read_velocity_model(
         for k in range(1, len(tops))
         if (layer_vp[k], layer_vs[k]) != (layer_vp[k - 1], layer_vs[k - 1])
     ]
-    return VelocityModel(
-        depth=np.asarray(tops)[keep] - datum,
-        vp=np.asarray(layer_vp)[keep],
-        vs=np.asarray(layer_vs)[keep],
+    return layered_model(
+        np.asarray(tops)[keep] - datum,
+        np.asarray(layer_vp)[keep],
+        np.asarray(layer_vs)[keep],
     )
 
 

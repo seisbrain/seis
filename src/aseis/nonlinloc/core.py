@@ -15,7 +15,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypeGuard, cast
 
 import numpy as np
 import xarray as xr
@@ -38,7 +38,7 @@ from aseis.core.proj import Projection, as_projection
 from aseis.core.stations import StationsLike, channel_table
 from aseis.core.tables import stream_id as stream_id  # re-exported
 from aseis.core.times import epoch_seconds
-from aseis.core.velocity import VelocityModel, check_velocity_grid
+from aseis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
 from aseis.nonlinloc._catalog import collect, result_rows
 from aseis.nonlinloc._warnings import (
     DuplicatePickWarning,
@@ -166,17 +166,23 @@ def _solver(solver: str | None) -> str:
 # ------------------------------------------------------------- grids
 
 
-def _layers(model: VelocityModel, z_top: float) -> np.ndarray:
-    """``(n, 7)`` layer table; the first layer is extended up to ``z_top``."""
-    depth = model.depth.copy()
+def _is_3d(model) -> TypeGuard[xr.Dataset]:
+    """Whether ``model`` is a Dataset that is not a 1D model (a 3D model)."""
+    return isinstance(model, xr.Dataset) and not is_layered(model)
+
+
+def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
+    """``(n, 7)`` layer table (new) of a checked 1D model; the first layer is
+    extended up to ``z_top``."""
+    depth = model["depth"].values.copy()
     depth[0] = min(depth[0], z_top)
     n = len(depth)
     return np.column_stack(
         [
             depth,
-            model.vp,
+            model["vp"].values,
             np.zeros(n),
-            model.vs,
+            model["vs"].values,
             np.zeros(n),
             np.full(n, 2.7),
             np.zeros(n),
@@ -288,7 +294,7 @@ def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
 
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: VelocityModel | xr.Dataset,
+    velocity_model: xr.Dataset,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -320,9 +326,10 @@ def travel_time_grids(
         grid per network, station and location, labelled ``NET_STA_LOC``
         (:func:`aseis.core.grid.station_label`), at the first channel's
         coordinates (elevation and burial depth honoured).
-    velocity_model : VelocityModel or xarray.Dataset
-        Layered model, depths in km below sea level; the top layer is
-        extended up to the highest station. Or a 3D model grid
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`), depths in km
+        below sea level; the top layer is extended up to the highest
+        station. Or a 3D model grid
         (:func:`aseis.core.velocity.velocity_grid`, equal spacings on all
         axes): the grids are on its nodes and in its frame (see Notes).
     projection : Projection or str, optional
@@ -404,7 +411,7 @@ def travel_time_grids(
     and +depth. Each is converted to Grid2Time's slowness times length
     (``spacing / velocity``) and the times are computed on the model's
     nodes, so a 1D model sampled with
-    :meth:`aseis.core.velocity.VelocityModel.to_grid` on the nodes of a 1D
+    :func:`aseis.core.velocity.layered_to_grid` on the nodes of a 1D
     call's 3D grids gives those grids exactly. ``grid_spacing``,
     ``margin``, ``max_distance``, ``max_depth`` and ``top`` are refused
     with a 3D model, and so is ``mode="2D"``. A station outside the model
@@ -416,7 +423,7 @@ def travel_time_grids(
     few MB with ``"plfd"``. Finished grids are not counted; with
     ``directory`` they are not held in memory either.
     """
-    three_d = isinstance(velocity_model, xr.Dataset)
+    three_d = _is_3d(velocity_model)
     if three_d:
         given = [
             n
@@ -433,11 +440,8 @@ def travel_time_grids(
                 "nodes; leave these out"
             )
         mode = "3D" if mode is None else mode
-    elif not isinstance(velocity_model, VelocityModel):
-        raise ValueError(
-            "velocity_model is a VelocityModel or a 3D model grid "
-            f"(xarray.Dataset), not {type(velocity_model).__name__}"
-        )
+    else:
+        velocity_model = check_velocity_model(velocity_model)
     spacing = float(DEFAULTS.value("grid_spacing", grid_spacing))
     margin = float(DEFAULTS.value("margin", margin))
     max_depth = float(DEFAULTS.value("max_depth", max_depth))
@@ -489,9 +493,18 @@ def travel_time_grids(
         )
     xyz = np.column_stack([x, y, z])[np.isin(list(rows), lab)]
     if not three_d:
-        model = cast(VelocityModel, velocity_model)
         models, origin, spacings = _layer_inputs(
-            model, x, y, z, phases, spacing, margin, max_distance, max_depth, top, mode
+            velocity_model,
+            x,
+            y,
+            z,
+            phases,
+            spacing,
+            margin,
+            max_distance,
+            max_depth,
+            top,
+            mode,
         )
     res = _nll.grid2time(
         models,
@@ -533,7 +546,7 @@ def travel_time_grids(
 
 
 def _layer_inputs(
-    model: VelocityModel,
+    model: xr.Dataset,
     x,
     y,
     z,
@@ -1017,7 +1030,7 @@ def _known_phases(grids, phase_ids) -> set[str]:
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel | xr.Dataset | None = None,
+    velocity_model: xr.Dataset | None = None,
     *,
     grids=None,
     projection=None,
@@ -1079,8 +1092,9 @@ def locate(
         :func:`aseis.core.tables.to_tables` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
-    velocity_model : VelocityModel or xarray.Dataset, optional
-        Layered model (depths km below sea level), or a 3D model grid
+    velocity_model : xarray.Dataset, optional
+        1D model (:func:`aseis.core.velocity.layered_model`, depths km below
+        sea level), or a 3D model grid
         (:func:`aseis.core.velocity.velocity_grid`), if ``grids`` is None.
     grids : mapping or iterable of grids, optional
         Travel-time grids, as in :func:`locate_arrays`; their projection is
@@ -1230,13 +1244,15 @@ def locate(
         raise ValueError("give a velocity_model or grids")
     grids = None if grids is None else _grid_list(grids)
     model = None
-    if grids is None and isinstance(velocity_model, xr.Dataset):
+    if grids is None and _is_3d(velocity_model):
         if grid_spacing is not None or margin is not None:
             raise ValueError(
                 "grid_spacing and margin: a 3D velocity model fixes the grids and "
                 "the search volume (its nodes and bounds); leave them out"
             )
         model, *bounds, projection = _velocity_model(velocity_model, projection)
+    elif grids is None:
+        velocity_model = check_velocity_model(velocity_model)
     uncertainty = _positive(
         "pick_uncertainty", DEFAULTS.value("pick_uncertainty", pick_uncertainty)
     )
@@ -1317,6 +1333,7 @@ def locate(
         )
         grids = list(computed.values())
     elif grids is None:
+        assert is_layered(velocity_model)  # (checked above)
         # reach from each station to the far corners of the search grid,
         # and the top above every station: the grids of the picked stations
         # are those computed for all stations
@@ -1334,7 +1351,7 @@ def locate(
         )
         computed = travel_time_grids(
             stations,
-            cast(VelocityModel, velocity_model),
+            velocity_model,
             projection=projection,
             grid_spacing=grid_spacing,
             max_distance=1.05 * reach + 2 * grid_spacing,

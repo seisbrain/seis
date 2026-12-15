@@ -21,12 +21,13 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis.core import tables as T
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.relative import check_differential_times, event_numbers, station_codes
 from aseis.core.stations import StationsLike, station_table
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import check_layered_model
 from aseis.core.workdir import working_directory
 from aseis.hypodd import DEFAULTS
 
@@ -241,13 +242,15 @@ def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
     return "".join(f"{line}\n" for line in out), len(table)
 
 
-def _hypodd_inp(files: dict, model: VelocityModel, data: str, opt: dict) -> str:
+def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
     """hypoDD.inp in the version 2 format."""
     iterations = opt["iterations"]
     if iterations is None:
         iterations = DEFAULTS[f"iterations_{data}"]
     iterations = np.asarray(iterations, dtype=np.float64)
-    top = model.depth - model.depth[0]
+    model = check_layered_model(model)
+    depth, vp, vs = (model[n].values for n in ("depth", "vp", "vs"))
+    top = depth - depth[0]
     lines = ["hypoDD_2"]
     lines += [files.get(k) or "-" for k in ("cc", "ct", "event", "station")]
     lines += ["hypoDD.loc", "hypoDD.reloc", "hypoDD.sta", "hypoDD.res", "hypoDD.src"]
@@ -265,8 +268,8 @@ def _hypodd_inp(files: dict, model: VelocityModel, data: str, opt: dict) -> str:
         ),
         "1",
         " ".join(repr(float(v)) for v in top) + " -9",
-        " ".join(repr(float(v)) for v in model.vp) + " -9",
-        " ".join(repr(float(v)) for v in model.vp / model.vs) + " -9",
+        " ".join(repr(float(v)) for v in vp) + " -9",
+        " ".join(repr(float(v)) for v in vp / vs) + " -9",
         "0",
     ]
     return "".join(f"{line}\n" for line in lines)
@@ -356,7 +359,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -454,7 +457,7 @@ def relocate(
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
         "iterations": iterations,
     }
-    datum = float(velocity_model.depth[0])
+    datum = float(check_layered_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the
     # output (of the catalog's object kind) keeps the catalog's.
     tables = T.to_tables(catalog, read_picks=False)

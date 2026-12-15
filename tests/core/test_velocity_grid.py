@@ -9,12 +9,18 @@ from aseis._aseis import nonlinloc as _nll
 
 from aseis.core import grid as G
 from aseis.core.proj import Projection
-from aseis.core.velocity import VelocityModel, check_velocity_grid, velocity_grid
+from aseis.core.velocity import (
+    check_velocity_grid,
+    layered_model_from_vp_vs,
+    layered_to_grid,
+    velocity_at,
+    velocity_grid,
+)
 from aseis.nonlinloc.core import _layers
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 # interfaces off the nodes and on them
-MODEL = VelocityModel.from_vp_vs_ratio([0.0, 3.3, 12.7, 25.0], [4.5, 5.8, 6.3, 7.9])
+MODEL = layered_model_from_vp_vs([0.0, 3.3, 12.7, 25.0], [4.5, 5.8, 6.3, 7.9])
 
 
 @pytest.mark.parametrize("spacing", [0.7, 1.0, 0.25])
@@ -24,7 +30,7 @@ def test_to_grid_is_vel2grid(spacing):
     x = -3.0 + spacing * np.arange(5)
     y = 1.0 + spacing * np.arange(3)
     z = -1.0 + spacing * np.arange(int(30 / spacing))
-    ds = MODEL.to_grid(x, y, z, FRAME, spacing=spacing)
+    ds = layered_to_grid(MODEL, x, y, z, FRAME, spacing=spacing)
     origin, sp, shape = G.geometry(ds)
     assert sp == (spacing,) * 3 and shape == (5, 3, len(z))
     layers = _layers(MODEL, z[0])
@@ -47,22 +53,26 @@ def test_to_grid_is_vel2grid(spacing):
 
 
 def test_to_grid_infers_the_spacing():
-    ds = MODEL.to_grid(np.arange(3.0), np.arange(2.0), np.arange(0.0, 10.0, 2.0), FRAME)
+    ds = layered_to_grid(
+        MODEL, np.arange(3.0), np.arange(2.0), np.arange(0.0, 10.0, 2.0), FRAME
+    )
     assert G.geometry(ds)[1] == (1.0, 1.0, 2.0)
     with pytest.raises(ValueError, match="one node"):
-        MODEL.to_grid([0.0], [0.0, 1.0], [0.0, 1.0], FRAME)
-    one = MODEL.to_grid([0.0], [0.0], [5.0], FRAME, spacing=(1.0, 1.0, 2.0))
-    assert one["vp"].values[0, 0, 0] == MODEL.velocity_at(6.0)
+        layered_to_grid(MODEL, [0.0], [0.0, 1.0], [0.0, 1.0], FRAME)
+    one = layered_to_grid(MODEL, [0.0], [0.0], [5.0], FRAME, spacing=(1.0, 1.0, 2.0))
+    assert one["vp"].values[0, 0, 0] == velocity_at(MODEL, 6.0)
     with pytest.raises(ValueError, match="evenly"):
-        MODEL.to_grid([0.0, 1.0, 3.0], [0.0, 1.0], [0.0, 1.0], FRAME)
+        layered_to_grid(MODEL, [0.0, 1.0, 3.0], [0.0, 1.0], [0.0, 1.0], FRAME)
     with pytest.raises(ValueError, match="increase"):
-        MODEL.to_grid([1.0, 0.0], [0.0, 1.0], [0.0, 1.0], FRAME)
+        layered_to_grid(MODEL, [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], FRAME)
     with pytest.raises(ValueError, match="finite"):
-        MODEL.to_grid([0.0, np.nan], [0.0, 1.0], [0.0, 1.0], FRAME)
+        layered_to_grid(MODEL, [0.0, np.nan], [0.0, 1.0], [0.0, 1.0], FRAME)
     with pytest.raises(ValueError, match="three"):
-        MODEL.to_grid([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], FRAME, spacing=(1.0, 1.0))
+        layered_to_grid(
+            MODEL, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], FRAME, spacing=(1.0, 1.0)
+        )
     with pytest.raises(ValueError, match="projection"):
-        MODEL.to_grid([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], None)
+        layered_to_grid(MODEL, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], None)
 
 
 def test_velocity_grid():
@@ -90,7 +100,9 @@ def test_velocity_grid():
 
 
 def test_check_velocity_grid():
-    ds = MODEL.to_grid(np.arange(3.0), np.arange(2.0), np.arange(0.0, 10.0, 2.0), FRAME)
+    ds = layered_to_grid(
+        MODEL, np.arange(3.0), np.arange(2.0), np.arange(0.0, 10.0, 2.0), FRAME
+    )
     assert check_velocity_grid(ds) is ds
     with pytest.raises(ValueError, match="equal spacings"):
         check_velocity_grid(ds, cubic=True)
@@ -116,6 +128,8 @@ def test_check_velocity_grid():
     other = ds.assign(vs=ds["vs"].assign_attrs(spacing=(sp[0] * (1 + 1e-12), *sp[1:])))
     with pytest.raises(ValueError, match="same geometry"):
         check_velocity_grid(other)
-    cubic = MODEL.to_grid(np.arange(3.0), np.arange(2.0), np.arange(4.0), FRAME)
+    cubic = layered_to_grid(
+        MODEL, np.arange(3.0), np.arange(2.0), np.arange(4.0), FRAME
+    )
     assert check_velocity_grid(cubic, cubic=True) is cubic
     assert isinstance(cubic, xr.Dataset)

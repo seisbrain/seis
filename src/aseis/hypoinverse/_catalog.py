@@ -15,6 +15,7 @@ from typing import TypedDict
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from obspy.geodetics import kilometers2degrees
 
 from aseis._aseis import hypoinverse as _hyp
@@ -31,7 +32,7 @@ from aseis.core.select import (
 )
 from aseis.core.stations import StationsLike
 from aseis.core.times import epoch_seconds, to_datetime64
-from aseis.core.velocity import VelocityModel, require_1d
+from aseis.core.velocity import check_layered_model, require_1d
 from aseis.hypoinverse._warnings import (
     DuplicatePickWarning,
     LocationFailedWarning,
@@ -125,14 +126,14 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustModel:
+def layered_model(velocity_model: xr.Dataset, wave: str = "P") -> _hyp.CrustModel:
     """
     The P or S velocities of a layered model as a Hypoinverse CRH model.
 
     Parameters
     ----------
-    velocity_model : VelocityModel
-        A layered model.
+    velocity_model : xarray.Dataset
+        A 1D model (:func:`aseis.core.velocity.layered_model`).
     wave : str, default "P"
         ``"P"`` or ``"S"``.
 
@@ -148,14 +149,14 @@ def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustM
         For a 3D model: Hypoinverse supports 1D models only.
     """
     require_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
+    model = check_layered_model(velocity_model)
     wave = wave.upper()
     if wave not in ("P", "S"):
         raise ValueError(f"wave must be 'P' or 'S', got {wave!r}")
-    vel = velocity_model.vp if wave == "P" else velocity_model.vs
-    top = velocity_model.depth - velocity_model.depth[0]
+    depth = model["depth"].values
+    # the velocities as they are (float64, contiguous); the tops are new
     return _hyp.CrustModel.layered(
-        np.ascontiguousarray(vel, dtype=np.float64),
-        np.ascontiguousarray(top, dtype=np.float64),
+        model["vp" if wave == "P" else "vs"].values, depth - depth[0]
     )
 
 

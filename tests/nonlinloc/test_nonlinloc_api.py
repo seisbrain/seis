@@ -30,7 +30,7 @@ from aseis.core import grid as G
 from aseis.core import warnings as aw
 from aseis.core.params import Defaults
 from aseis.core.proj import Projection, as_projection
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.nonlinloc.core import _search_grid
 from aseis.testing import make_synthetic_dataset
 
@@ -211,7 +211,7 @@ def test_default_grids_ignore_which_stations_are_picked():
     for cha in high.channels:
         cha.elevation = 300.0
     # a fast layer above sea level that only grids reaching -2 km contain
-    model = VelocityModel(
+    model = layered_model(
         depth=np.array([-2.0, -1.0, 4.0]),
         vp=np.array([10.0, 2.0, 6.0]),
         vs=np.array([6.0, 1.0, 3.4]),
@@ -695,7 +695,7 @@ def test_travel_time_grids_options():
     p = G.projection_of(g)
     assert p.kind == "aeqd_sphere" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
-    with pytest.raises(ValueError, match="VelocityModel"):
+    with pytest.raises(TypeError, match=r"1D \(.*\) or 3D"):
         nll.travel_time_grids(sta, "model")
     # transverse Mercator: stations beyond its domain (85 degrees from the
     # central meridian on the equator) are refused

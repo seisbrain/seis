@@ -12,12 +12,10 @@ from obspy.geodetics import gps2dist_azimuth
 
 from aseis.core import grid as G
 from aseis.core.proj import Projection
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model_from_vp_vs
 from aseis.nonlinloc import travel_time_grids
 
-MODEL = VelocityModel.from_vp_vs_ratio(
-    depth=[0.0, 5.0, 20.0], vp=[5.0, 6.0, 6.8], vp_vs=1.75
-)
+MODEL = layered_model_from_vp_vs(depth=[0.0, 5.0, 20.0], vp=[5.0, 6.0, 6.8], vp_vs=1.75)
 PROJECTION = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 0.0")
 #: Search grid ``(shape, origin, spacing)`` around the stations (km).
 SEARCH = ([21, 21, 13], [-10.0, -10.0, -1.0], [1.0, 1.0, 1.0])

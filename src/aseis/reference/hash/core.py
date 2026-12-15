@@ -10,12 +10,13 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layer_nodes
 from aseis.core.workdir import working_directory
 from aseis.hash import DEFAULTS
 from aseis.hash._catalog import (
@@ -62,10 +63,11 @@ class Mechanism:
     quality: str
 
 
-def _velocity_file(path, model: VelocityModel) -> None:
-    bottom = max(200.0, float(model.depth[-1]) + 100.0)
-    depth, vel = model.nodes(bottom, "P")
-    depth = depth - model.depth[0]
+def _velocity_file(path, model: xr.Dataset) -> None:
+    tops = model["depth"].values
+    bottom = max(200.0, float(tops[-1]) + 100.0)
+    depth, vel = layer_nodes(model, bottom, "P")
+    depth = depth - tops[0]
     with open(path, "w") as fh:
         for d, v in zip(depth, vel, strict=True):
             fh.write(f"{d:.4f} {v:.4f}\n")
@@ -159,7 +161,7 @@ def read_output(path) -> tuple[list[Mechanism], pd.DataFrame, pd.DataFrame]:
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_models: VelocityModel | Sequence[VelocityModel] | None = None,
+    velocity_models: xr.Dataset | Sequence[xr.Dataset] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
     min_observations: int | None = None,
@@ -223,7 +225,7 @@ def focal_mechanisms(
             raise ValueError(f"give 1 to {MAX_VELOCITY_MODELS} velocity models")
         if stations is None:
             raise ValueError("stations are needed when velocity_models are given")
-        tops = {float(m.depth[0]) for m in model_list}
+        tops = {float(m["depth"].values[0]) for m in model_list}
         if len(tops) > 1:
             raise ValueError("HASH needs velocity models with the same surface depth")
         (top,) = tops
@@ -290,7 +292,7 @@ def _whole(name: str, value) -> int:
 
 def _run(
     inputs: Inputs,
-    model_list: list[VelocityModel],
+    model_list: list[xr.Dataset],
     top: float,
     use_amp: bool,
     *,

@@ -28,7 +28,7 @@ from hypothesis import strategies as st
 
 from aseis.core.grid import make_grid, read_grid, station_label, write_grid
 from aseis.core.proj import Projection
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.growclust import (
     DEFAULTS,
     GridSourceWarning,
@@ -85,7 +85,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
             vpvs_factor=VPVS,
             return_arrays=True,
         )
-    model = VelocityModel(depth=[0.0], vp=[VP], vs=[VP / VPVS])
+    model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
     cat1, res1 = relocate(
         data["catalog"],
         data["stations"],
@@ -228,7 +228,7 @@ def test_missing_grids_and_projection_checks(data):
         )
     # With a velocity model it applies, with or without a projection;
     # legacy_growclust (grids only) is refused there, False accepted.
-    model = VelocityModel(depth=[0.0], vp=[VP], vs=[VP / VPVS])
+    model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
     for proj in (None, data["projection"]):
         relocate(*args, model, projection=proj, min_ray_parameter=0.1)
         relocate(*args, model, projection=proj, legacy_growclust=False)

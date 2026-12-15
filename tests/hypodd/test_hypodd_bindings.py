@@ -18,12 +18,12 @@ from hypothesis import strategies as st
 from shared import SAMPLE_SEED, run_with_threads, slow
 
 import aseis.hypodd as hypodd
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.hypodd._catalog import model_columns
 from aseis.testing import assert_runs_on_aseis_pool
 
 PH2DT = dict(min_links=2, min_observations=4, max_distance=200.0)
-MODEL = VelocityModel([0.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
+MODEL = layered_model([0.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
 
 
 @pytest.fixture
@@ -119,6 +119,49 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
         _debug_input_addresses=True,
     )
     assert out["_input_addresses"]["events['time']"] == _data_address(strided["time"])
+
+
+def _recording(monkeypatch, name: str) -> dict:
+    """Replace ``_hypodd.<name>`` by a wrapper that records the data
+    addresses (as Rust reads them) of its model arrays, then calls it."""
+    seen = {}
+    real = getattr(_hypodd, name)
+
+    def wrapper(*args, **kwargs):
+        if name == "relocate":
+            top, vp, vs = args[2:5]
+        else:
+            top, vp, vs = args[:3]
+        seen.update(top=_data_address(top), vp=_data_address(vp), vs=_data_address(vs))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(_hypodd, name, wrapper)
+    return seen
+
+
+def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
+    """The model Dataset's own vp and vs buffers (and, for travel_times, its
+    depth) are the arrays Rust reads; relocate's layer tops below the datum
+    are a new array."""
+    inputs, _, _ = arrays
+    model = layered_model(
+        np.array([0.0, 4.0, 15.0]), np.array([5.0, 6.0, 6.6]), np.array([2.9, 3.5, 3.8])
+    )
+    own = {k: _data_address(model[k].values) for k in ("depth", "vp", "vs")}
+    seen = _recording(monkeypatch, "travel_times")
+    hypodd.travel_times(model, "P", 0.0, 0.0, 5.0, 10.0, 0.0, 0.0)
+    assert seen == {"top": own["depth"], "vp": own["vp"], "vs": own["vs"]}
+    seen = _recording(monkeypatch, "relocate")
+    out = hypodd.relocate_arrays(
+        inputs.events,
+        inputs.stations,
+        model,
+        catalog_dt=catalog_dt(arrays),
+        min_obs_ct=4,
+    )
+    assert (out["events"]["status"] == 0).all()
+    assert seen["vp"] == own["vp"] and seen["vs"] == own["vs"]
+    assert seen["top"] != own["depth"]
 
 
 def test_input_validation(arrays):
@@ -765,9 +808,9 @@ POOL_CODE = {
     + "h.relocate_arrays(i.events, i.stations, d.model, catalog_dt=ct,"
     " min_obs_ct=4, solver='lsqr')\n",
     "travel_times": "import numpy as np\n"
-    "from aseis.core.velocity import VelocityModel\n"
+    "from aseis.core.velocity import layered_model\n"
     "import aseis.hypodd as h\n"
-    "m = VelocityModel([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])\n"
+    "m = layered_model([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])\n"
     "h.travel_times(m, 'P', 0.0, 0.0, 2.0, np.linspace(0, 50, 1000), 0.0, 0.0)\n",
     "format_dt_ct": _POOL_SETUP
     + _POOL_DT

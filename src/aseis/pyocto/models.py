@@ -1,7 +1,8 @@
 """
 Velocity models of the associator: travel-time tables built from aseis
-velocity models, and PyOcto's model classes (``VelocityModel0D``,
-``VelocityModel1D``, ``StationSpecificVelocityModel1D``) with their
+1D velocity models (:func:`aseis.core.velocity.layered_model`), and
+PyOcto's model classes (``VelocityModel0D``, ``VelocityModel1D``,
+``StationSpecificVelocityModel1D``) with their
 ``create_model`` table builders, which use aseis's 2D eikonal solvers
 instead of pyrocko's and write PyOcto's binary table files.
 """
@@ -14,9 +15,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis._aseis import pyocto as _po
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import require_1d, velocity_at
 
 #: A 1D travel-time table (:class:`aseis._aseis.pyocto.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``delta`` km by epicentral
@@ -29,6 +31,10 @@ TravelTimeTable = _po.TravelTimeTable
 TravelTimeModel = _po.TravelTimeModel
 
 
+#: What to do instead of giving PyOcto a 3D velocity model.
+_THREE_D_ALTERNATIVE = "give a 1D model, a (vp, vs) pair or travel-time tables"
+
+
 def _shape(delta: float, xdist: float, zdist: float) -> tuple[int, int]:
     """Nodes of a table covering ``xdist`` x ``zdist`` km (as PyOcto)."""
     for name, v in (("delta", delta), ("xdist", xdist), ("zdist", zdist)):
@@ -38,7 +44,7 @@ def _shape(delta: float, xdist: float, zdist: float) -> tuple[int, int]:
 
 
 def travel_time_table(
-    model: VelocityModel | pd.DataFrame,
+    model: xr.Dataset | pd.DataFrame,
     *,
     delta: float = 1.0,
     xdist: float,
@@ -50,8 +56,8 @@ def travel_time_table(
     ``xdist`` and depths up to ``zdist`` (km below the datum, depth 0 of
     the model; the station is at the datum) on nodes spaced ``delta`` km,
     by the 2D eikonal ``solver`` (``"plfd"``, Podvin-Lecomte, or ``"fmm"``,
-    fast marching). ``model`` is a layered
-    :class:`~aseis.core.velocity.VelocityModel`, whose cells take the
+    fast marching). ``model`` is a 1D aseis model (a Dataset,
+    :func:`aseis.core.velocity.layered_model`), whose cells take the
     velocity at their centre, or a DataFrame with depth, vp and vs columns
     (velocities linear between rows, as PyOcto's ``create_model`` reads
     it). Times are stored in single precision by the solvers.
@@ -77,7 +83,7 @@ def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, zdist):
 
 
 def _cell_velocities(
-    model: pd.DataFrame | VelocityModel,
+    model: pd.DataFrame | xr.Dataset,
     delta: float,
     nz: int,
     zdist: float,
@@ -85,19 +91,20 @@ def _cell_velocities(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     P and S velocities of the ``nz - 1`` cells between the depth nodes of
-    a table whose depth ``z`` is model depth ``z - shift``. A layered aseis
-    model gives the velocity at each cell's centre. A PyOcto DataFrame
+    a table whose depth ``z`` is model depth ``z - shift``. A 1D aseis
+    model (Dataset) gives the velocity at each cell's centre. A PyOcto DataFrame
     (``depth``, ``vp``, ``vs``) gives node velocities as PyOcto's
     ``create_model`` samples it (:func:`_node_velocities`), and a cell
     takes the harmonic mean of its two nodes (their mean slowness).
     """
-    if isinstance(model, VelocityModel):
+    if isinstance(model, xr.Dataset):
+        require_1d(model, "PyOcto", _THREE_D_ALTERNATIVE)
         centres = (np.arange(nz - 1) + 0.5) * delta - shift
-        return model.velocity_at(centres, "P"), model.velocity_at(centres, "S")
+        return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
     if not isinstance(model, pd.DataFrame):
         raise TypeError(
-            "model must be a DataFrame with depth, vp and vs columns or an aseis.core "
-            f"VelocityModel, not {type(model).__name__}"
+            "model must be a DataFrame with depth, vp and vs columns or a 1D aseis "
+            f"velocity model (an xarray.Dataset), not {type(model).__name__}"
         )
     missing = {"depth", "vp", "vs"} - set(model.columns)
     if missing:
@@ -141,7 +148,7 @@ def _node_velocities(depth, values, delta: float, nz: int, zdist: float):
 
 
 def table_of(
-    model: pd.DataFrame | VelocityModel,
+    model: pd.DataFrame | xr.Dataset,
     delta: float,
     xdist: float,
     zdist: float,
@@ -151,8 +158,8 @@ def table_of(
     source: int = 0,
 ) -> TravelTimeTable:
     """
-    The travel-time table of ``model`` (a layered aseis ``VelocityModel`` or
-    a PyOcto DataFrame, see :func:`travel_time_table`) on nodes spaced
+    The travel-time table of ``model`` (a 1D aseis model, a Dataset, or a
+    PyOcto DataFrame, see :func:`travel_time_table`) on nodes spaced
     ``delta`` km up to ``xdist`` (epicentral) and ``zdist`` (depth) km, with
     model depth ``z - shift`` at table depth ``z`` and the station at depth
     node ``source``.
@@ -260,7 +267,7 @@ class VelocityModel1D:
 
     @staticmethod
     def create_model(
-        model: pd.DataFrame | VelocityModel,
+        model: pd.DataFrame | xr.Dataset,
         delta: float,
         xdist: float,
         zdist: float,
@@ -271,7 +278,7 @@ class VelocityModel1D:
         """
         Write the travel-time table of ``model`` to ``path``: a DataFrame
         with columns depth, vp and vs (velocities linear between rows, as
-        PyOcto reads it) or a layered aseis ``VelocityModel``, on nodes
+        PyOcto reads it) or a 1D aseis model (a Dataset), on nodes
         spaced ``delta`` km up to ``xdist`` (epicentral) and ``zdist``
         (depth) km. Times come from aseis's 2D eikonal ``solver``
         (``"plfd"`` or ``"fmm"``), not pyrocko's.
@@ -341,7 +348,7 @@ class StationSpecificVelocityModel1D:
 
     @staticmethod
     def create_model(
-        model: pd.DataFrame | VelocityModel,
+        model: pd.DataFrame | xr.Dataset,
         delta: float,
         xdist: float,
         zdist: float,

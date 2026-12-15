@@ -18,7 +18,7 @@ import aseis.hypodd as hypodd
 from aseis.core.relative import DT_COLUMNS
 from aseis.core.relative import catalog_differential_times as core_dt
 from aseis.core.stations import station_table
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model, layered_to_grid
 
 
 @pytest.fixture
@@ -187,7 +187,7 @@ def test_unknown_keywords_are_errors(dataset, function):
 def test_model_datum(dataset):
     """Moving the model, the events and the stations up by 1 km together
     moves the results by 1 km."""
-    up = VelocityModel(dataset.model.depth - 1.0, dataset.model.vp, dataset.model.vs)
+    up = layered_model(dataset.model.depth - 1.0, dataset.model.vp, dataset.model.vs)
     catalog = dataset.catalog.copy()
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
@@ -537,7 +537,7 @@ def test_parameters_reach_the_relocation(dataset):
 
 
 def test_travel_times():
-    model = VelocityModel([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])
+    model = layered_model([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])
     r = hypodd.travel_times(model, "P", 0.0, 0.0, 2.0, [0.0, 3.0], [0.0, 4.0], 0.0)
     np.testing.assert_allclose(r["time"], [2.0 / 5.0, np.hypot(5.0, 2.0) / 5.0])
     # Straight up: takeoff 180 degrees; the second ray leaves upward to the
@@ -648,11 +648,11 @@ def test_table_and_type_errors(dataset):
         hypodd.relocate_tables(obsplus.events_to_df(dataset.catalog), stations, m)
     with pytest.raises(TypeError):
         hypodd.relocate_tables(tables, [1], m)
-    with pytest.raises(TypeError, match="VelocityModel"):
+    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         hypodd.relocate_tables(tables, stations, "model")
-    with pytest.raises(TypeError, match="VelocityModel"):
+    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         hypodd.catalog_differential_times(tables, stations, "model")
-    with pytest.raises(TypeError, match="VelocityModel"):
+    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         hypodd.travel_times("model", "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="output must be one of"):
         hypodd.relocate(tables, stations, m, output="xml")
@@ -1291,8 +1291,12 @@ def test_max_distance_signs(dataset):
 @pytest.mark.parametrize("name", ["relocate", "relocate_tables"])
 def test_a_3d_velocity_model_is_refused(dataset, name):
     """HypoDD takes 1D models only and names the alternative."""
-    grid = dataset.model.to_grid(
-        [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    grid = layered_to_grid(
+        dataset.model,
+        [0.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 1.0],
+        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
     match = "HypoDD supports 1D velocity models only; .*aseis.growclust.relocate"
     with pytest.raises(ValueError, match=match):

@@ -1,10 +1,11 @@
 """
-NetCDF and zarr: grids and 3D velocity models as xarray objects
-(:mod:`aseis.core.grid`, :func:`aseis.core.velocity.velocity_grid`).
+NetCDF and zarr: grids and velocity models as xarray objects
+(:mod:`aseis.core.grid`, :mod:`aseis.core.velocity`).
 
 Reading is lazy: :func:`read_netcdf` and :func:`read_zarr` open the file
 with :func:`xarray.open_dataset` (no dask), and values are read when first
-used. Call ``.load()`` before passing a grid to a function that checks it
+used (a 1D velocity model, a few numbers, is read whole and checked
+when it is opened). Call ``.load()`` before passing a grid to a function that checks it
 (:func:`aseis.core.grid.check_grid` refuses lazy values), and ``.close()``
 (or use a ``with`` block) to release the file, which on Windows cannot be
 replaced or deleted while open.
@@ -33,7 +34,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 
-from aseis.core.velocity import check_velocity_grid
+from aseis.core.velocity import check_layered_model, check_velocity_model, is_layered
 from aseis.io._format import Format
 from aseis.io._source import (
     COMPRESSIONS,
@@ -202,9 +203,17 @@ def write_zarr(data, path) -> None:
 
 def _as_kind(ds: xr.Dataset, kind: str, name: str):
     """A grid file of one variable as its DataArray (as written), of
-    several as the Dataset; a velocity model always as the Dataset, after
-    the checks that need no values (they stay lazy; see
+    several as the Dataset; a velocity model always as the Dataset: a 1D
+    model read and checked (:func:`aseis.core.velocity.check_layered_model`),
+    a 3D one after the checks that need no values (they stay lazy; see
     :func:`aseis.core.velocity.check_velocity_grid` for the rest)."""
+    if kind == "velocity_model" and is_layered(ds):
+        with ds:
+            ds.load()
+        try:
+            return check_layered_model(ds)
+        except ValueError as e:
+            raise ValueError(f"{name}: not a 1D velocity model: {e}") from e
     if kind == "velocity_model":
         problem = _model_problem(ds)
         if problem:
@@ -219,8 +228,8 @@ def _as_kind(ds: xr.Dataset, kind: str, name: str):
 
 
 def _model_problem(ds: xr.Dataset) -> str:
-    """What makes ``ds`` no 3D velocity model, judged without its values
-    ("" if nothing)."""
+    """What makes ``ds`` (not on the dim depth alone) no 3D velocity model,
+    judged without its values ("" if nothing)."""
     names = set(map(str, ds.data_vars))
     if "vp" not in names or names - {"vp", "vs"}:
         return f"its variables are {sorted(names)}, not vp and an optional vs"
@@ -231,14 +240,10 @@ def _model_problem(ds: xr.Dataset) -> str:
     return ""
 
 
-def _check_kind(data, kind: str) -> None:
-    if kind == "velocity_model":
-        if not isinstance(data, xr.Dataset):
-            raise TypeError(
-                "a 3D velocity model is an xarray.Dataset with vp (and vs), not "
-                f"{type(data).__name__} (write 1D models as csv or parquet)"
-            )
-        check_velocity_grid(data)
+def _check_kind(data, kind: str):
+    """``data`` to write as ``kind``: a velocity model as checked (a 1D one
+    with its values float64)."""
+    return check_velocity_model(data) if kind == "velocity_model" else data
 
 
 def _read_netcdf(src: Source, kind: str, engine: str | None = None):
@@ -246,8 +251,7 @@ def _read_netcdf(src: Source, kind: str, engine: str | None = None):
 
 
 def _write_netcdf(data, dest, kind: str, engine: str | None = None) -> None:
-    _check_kind(data, kind)
-    write_netcdf(data, dest, engine=engine)
+    write_netcdf(_check_kind(data, kind), dest, engine=engine)
 
 
 def _read_zarr(src: Source, kind: str):
@@ -255,8 +259,7 @@ def _read_zarr(src: Source, kind: str):
 
 
 def _write_zarr(data, dest, kind: str) -> None:
-    _check_kind(data, kind)
-    write_zarr(data, dest)
+    write_zarr(_check_kind(data, kind), dest)
 
 
 def _sniff_zarr(src: Source, kind: str | None) -> bool:
@@ -274,7 +277,7 @@ FORMATS = (
     Format(
         name="netcdf",
         module="aseis.io.xarray",
-        description="NetCDF 3 or 4 (HDF5) grids and 3D velocity models",
+        description="NetCDF 3 or 4 (HDF5) grids and velocity models",
         reads=_KINDS,
         writes=_KINDS,
         read=_read_netcdf,
@@ -288,7 +291,7 @@ FORMATS = (
     Format(
         name="zarr",
         module="aseis.io.xarray",
-        description="zarr store (a directory) of grids and 3D velocity models",
+        description="zarr store (a directory) of grids and velocity models",
         reads=_KINDS,
         writes=_KINDS,
         read=_read_zarr,

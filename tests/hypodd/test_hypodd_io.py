@@ -20,6 +20,7 @@ from obspy import UTCDateTime
 from shared import require_reference
 
 import aseis.hypodd as hypodd
+from aseis.core.velocity import layered_model
 from aseis.hypodd import io
 
 
@@ -309,9 +310,8 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
 
 
 def _model():
-    from aseis.core.velocity import VelocityModel
 
-    return VelocityModel(
+    return layered_model(
         [0.0, 4.0, 15.0, 30.0],
         [5.0, 6.0, 6.6, 8.0],
         np.array([5.0, 6.0, 6.6, 8.0]) / 1.75,

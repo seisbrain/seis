@@ -15,8 +15,8 @@ from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 
 import aseis.hypoinverse as hp
+from aseis.core import velocity
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import VelocityModel
 from aseis.hypoinverse import (
     DEFAULTS,
     HYPOINVERSE_DEFAULTS,
@@ -515,7 +515,11 @@ def test_crust_models(dataset):
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),
-        dict(velocity_model=p, vp_vs=float(np.mean(dataset.model.vp_vs)), s_offset=0.0),
+        dict(
+            velocity_model=p,
+            vp_vs=float(np.mean(dataset.model.vp.values / dataset.model.vs.values)),
+            s_offset=0.0,
+        ),
     ]:
         origin = locate(cat, dataset.inventory, **kwargs)[0].preferred_origin()
         assert horizontal_km(origin, base) < 0.05
@@ -526,7 +530,7 @@ def test_crust_models(dataset):
         locate(cat, dataset.inventory, "model")
     # S velocities are only needed for S picks.
     m = dataset.model
-    slow = VelocityModel(m.depth, m.vp, np.full(len(m.vp), 0.0005))
+    slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.0005))
     p_only = cat.copy()
     p_only[0].picks = [p for p in p_only[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow)[0].preferred_origin()
@@ -582,8 +586,12 @@ def test_docstrings_document_every_parameter(name):
 @pytest.mark.parametrize("keyword", ["velocity_model", "s_velocity_model"])
 def test_a_3d_velocity_model_is_refused(dataset, keyword):
     """Hypoinverse takes 1D models only and names the alternative."""
-    grid = dataset.model.to_grid(
-        [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    grid = velocity.layered_to_grid(
+        dataset.model,
+        [0.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 1.0],
+        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
     models = {"velocity_model": dataset.model, keyword: grid}
     match = "Hypoinverse supports 1D velocity models only; .*aseis.nonlinloc.locate"

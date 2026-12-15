@@ -14,7 +14,7 @@ from growclust_helpers import VPVS, heterogeneous_dataset, relative_error
 from aseis import examples
 from aseis.core.grid import station_label, travel_time
 from aseis.core.proj import Projection
-from aseis.core.velocity import VelocityModel, velocity_grid
+from aseis.core.velocity import layered_model, layered_to_grid, velocity_grid
 from aseis.growclust import MissingStationWarning, relocate
 from aseis.nonlinloc import GridFailedWarning, travel_time_grids
 
@@ -112,7 +112,7 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
     err = relative_error(np.column_stack([x, y, depth]), truth)
     assert err < 0.06, err
     # The 1D model of the medium at the origin (x = 0).
-    one_d = VelocityModel(
+    one_d = layered_model(
         depth=DEPTH[2:], vp=5.5 + 0.05 * DEPTH[2:], vs=(5.5 + 0.05 * DEPTH[2:]) / VPVS
     )
     cat1 = relocate(data["catalog"], data["stations"], dts, one_d)
@@ -169,8 +169,8 @@ def test_a_three_d_velocity_model():
         cat3, res3 = relocate(*args, ex.model, return_arrays=True)
     cat1, res1 = relocate(*args, one_d, return_arrays=True)
     m = ex.model
-    sampled = one_d.to_grid(
-        m["x"].values, m["y"].values, m["depth"].values, projection, spacing=1.0
+    sampled = layered_to_grid(
+        one_d, m["x"].values, m["y"].values, m["depth"].values, projection, spacing=1.0
     )
     cats, ress = relocate(*args, sampled, return_arrays=True)
     assert res3["settings"]["datum"] == "zero" and "tables" in res3["timings"]

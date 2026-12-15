@@ -28,7 +28,7 @@ from aseis.core import warnings as aw
 from aseis.core.stations import channel_table
 from aseis.core.tables import EventTables, stream_id, to_tables
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model_from_vp_vs, layered_to_grid
 from aseis.hash import (
     DEFAULTS,
     STATUS,
@@ -155,7 +155,7 @@ def test_two_models_are_cycled_through_the_trials(dataset):
     still finds the mechanism. (Scaling every velocity would not do:
     takeoff angles depend only on velocity ratios.)
     """
-    slow = VelocityModel.from_vp_vs_ratio(
+    slow = layered_model_from_vp_vs(
         depth=[0.0, 3.0, 15.0, 30.0], vp=[4.8, 6.0, 6.8, 8.0], vp_vs=1.75
     )
     kw = dict(n_trials=10, seed=1)
@@ -971,8 +971,12 @@ def test_catalog_api_asks_for_no_acceptable_mechanisms(dataset, monkeypatch):
 @pytest.mark.parametrize("wrap", [lambda m: m, lambda m: [m]])
 def test_a_3d_velocity_model_is_refused(dataset, wrap):
     """HASH takes 1D models only and names the alternative."""
-    grid = dataset.model.to_grid(
-        [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    grid = layered_to_grid(
+        dataset.model,
+        [0.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 1.0],
+        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
     match = "HASH supports 1D velocity models only; .*aseis.nonlinloc.locate"
     with pytest.raises(ValueError, match=match):

@@ -241,7 +241,16 @@ reference:
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
-        - core.VelocityModel
+        - core.velocity.layered_model
+        - core.velocity.layered_model_from_vp_vs
+        - core.velocity.layered_model_from_table
+        - core.velocity.check_layered_model
+        - core.velocity.check_velocity_model
+        - core.velocity.is_layered
+        - core.velocity.require_1d
+        - core.velocity.velocity_at
+        - core.velocity.layer_nodes
+        - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables
         - core.from_tables

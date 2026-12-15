@@ -17,11 +17,11 @@ The program formats (HypoDD, Hypoinverse, GrowClust, NonLinLoc, HASH, PyOcto fil
 | events | `read_events` | `aseis.core.EventTables` | `write_events` |
 | picks | `read_picks` | the `picks` table of `read_events` | |
 | differential times | `read_differential_times` | the table of `aseis.core.relative.check_differential_times` | `write_differential_times` |
-| velocity models | `read_velocity_model` | a 1D `aseis.core.VelocityModel`, or a 3D `xarray.Dataset` of `vp` (and `vs`) grids | `write_velocity_model` |
+| velocity models | `read_velocity_model` | an `xarray.Dataset`: a 1D model (`aseis.core.velocity.layered_model`) or a 3D one of `vp` (and `vs`) grids | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 | inventories | `read_inventory` | `aseis.Inventory` (it is `aseis.read_inventory`) | |
 
-A function's return type never depends on a keyword. Where a kind has two types, the file decides: a table is a 1D model and a NetCDF or zarr file a 3D one; a grid file of one variable is a DataArray and one of several a Dataset. Writers return None.
+A function's return type never depends on a keyword. Velocity models are always Datasets: a table is a 1D model, and a NetCDF or zarr file holds a 1D or a 3D one. Where a kind has two types, the file decides: a grid file of one variable is a DataArray and one of several a Dataset. Writers return None.
 
 ## Formats
 
@@ -110,17 +110,17 @@ Every file is written atomically: a temporary file next to it is written and the
 
 ## Velocity models and grids
 
-A table of layers (`depth` of each layer's top in km, `vp` and `vs` in km/s) is a 1D model; a NetCDF or zarr file holds a 3D model:
+A table of layers (`depth` of each layer's top in km, `vp` and `vs` in km/s) is a 1D model; a NetCDF or zarr file holds a 1D or a 3D model:
 
 ```{python}
 from aseis.core import velocity
 
-model = velocity.VelocityModel([0.0, 5.0, 25.0], [5.5, 6.2, 8.0], [3.2, 3.6, 4.6])
+model = velocity.layered_model([0.0, 5.0, 25.0], [5.5, 6.2, 8.0], [3.2, 3.6, 4.6])
 aio.write_velocity_model(model, folder / "model.csv")
 print(aio.read_velocity_model(folder / "model.csv"))
 
-model_3d = model.to_grid(
-    [0.0, 10.0, 20.0], [0.0, 10.0], [0.0, 10.0, 20.0, 30.0], "SIMPLE 35.0 -117.0 0.0"
+model_3d = velocity.layered_to_grid(
+    model, [0.0, 10.0, 20.0], [0.0, 10.0], [0.0, 10.0, 20.0, 30.0], "SIMPLE 35.0 -117.0 0.0"
 )
 aio.write_velocity_model(model_3d, folder / "model.nc")
 with aio.read_velocity_model(folder / "model.nc") as lazy:

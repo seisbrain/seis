@@ -8,13 +8,13 @@ from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
 import numpy as np
+import xarray as xr
 from obspy import UTCDateTime
 
 from aseis.core import tables as T
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.stations import StationLookup, StationsLike
 from aseis.core.times import to_datetime64, to_utcdatetimes
-from aseis.core.velocity import VelocityModel
 from aseis.core.workdir import working_directory
 from aseis.hypoinverse import DEFAULTS, _catalog
 from aseis.reference.hypoinverse.formats import (
@@ -38,7 +38,7 @@ def write_inputs(
     workdir,
     inputs: _catalog.Inputs,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     trials_on_terminator: bool,
     fix_depth: bool,
@@ -176,7 +176,7 @@ def command_file(
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     *,
     trial_depth: float | None = None,
     fix_depth: bool | None = None,
@@ -207,9 +207,10 @@ def locate(
     stations
         Inventory or DataFrame with the coordinates of the picked channels.
     velocity_model
-        Layered model. Its top is taken as the station datum: Hypoinverse
-        homogeneous-layer (CRH) models place stations on the model surface,
-        and S travel times use the model's S velocities.
+        1D model (:func:`aseis.core.velocity.layered_model`). Its top is
+        taken as the station datum: Hypoinverse homogeneous-layer (CRH)
+        models place stations on the model surface, and S travel times use
+        the model's S velocities.
     trial_depth
         Trial depth in km below the model top (ZTR command), used for
         events without a catalog depth.

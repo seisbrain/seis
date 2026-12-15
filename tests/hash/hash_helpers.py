@@ -11,7 +11,7 @@ from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 
 from aseis.core.events import reference_origin
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import layered_model
 from aseis.testing import radiation
 
 
@@ -102,4 +102,4 @@ def true_origins(dataset):
 
 def shifted(model, km):
     """``model`` with every layer ``km`` deeper (negative: shallower)."""
-    return VelocityModel(model.depth + km, model.vp, model.vs, model.name)
+    return layered_model(model.depth + km, model.vp, model.vs, name=model.attrs["name"])

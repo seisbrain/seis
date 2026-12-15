@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from obspy.geodetics import degrees2kilometers
 
 from aseis._aseis import common
@@ -27,7 +28,7 @@ from aseis.core.select import (
     preferred_origins,
 )
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel, require_1d
+from aseis.core.velocity import check_layered_model, require_1d
 from aseis.hash._warnings import (
     MissingRayWarning,
     MissingStationWarning,
@@ -45,19 +46,19 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def models(velocity_models) -> list[VelocityModel]:
-    """The velocity models as a list (empty for None); 3D models refused."""
+def models(velocity_models) -> list[xr.Dataset]:
+    """The checked 1D velocity models as a list (empty for None); 3D models
+    refused."""
     if velocity_models is None:
         return []
-    require_1d(velocity_models, "HASH", THREE_D_ALTERNATIVE)
-    if isinstance(velocity_models, VelocityModel):
-        return [velocity_models]
+    if isinstance(velocity_models, xr.Dataset):
+        velocity_models = [velocity_models]
     out = list(velocity_models)
     if not out:
         raise ValueError("give at least one velocity model")
     for model in out:
         require_1d(model, "HASH", THREE_D_ALTERNATIVE)
-    return out
+    return [check_layered_model(model) for model in out]
 
 
 def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:

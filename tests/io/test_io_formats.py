@@ -27,7 +27,7 @@ from aseis.core.grid import check_grid
 from aseis.core.relative import check_differential_times
 from aseis.core.stations import channel_table
 from aseis.core.tables import to_tables
-from aseis.core.velocity import VelocityModel, check_velocity_grid
+from aseis.core.velocity import check_velocity_grid
 from aseis.io import _source, stationxml, table
 from aseis.io import grid as agrid
 from aseis.io import xarray as axr
@@ -60,14 +60,35 @@ def test_differential_times_round_trip(tmp_path, fmt):
     assert got["event_id_1"].tolist() == ["1", "smi:x/e1", "007"]
 
 
-@pytest.mark.parametrize("fmt", ["csv", "parquet"])
+@pytest.mark.parametrize(
+    "fmt", ["csv", "parquet", "nc", pytest.param("zarr", marks=needs_zarr)]
+)
 def test_1d_velocity_model_round_trip(tmp_path, fmt):
     path = tmp_path / f"model.{fmt}"
-    aio.write_velocity_model(model_1d(), path)
+    model = model_1d().assign_attrs(name="crust")
+    aio.write_velocity_model(model, path)
     got = aio.read_velocity_model(path)
-    assert isinstance(got, VelocityModel)
+    assert isinstance(got, xr.Dataset) and tuple(got.dims) == ("depth",)
     for name in ("depth", "vp", "vs"):
-        assert same_bits(getattr(got, name), getattr(model_1d(), name))
+        assert same_bits(got[name].values, model[name].values)
+    # a table does not store the name; NetCDF and zarr do
+    assert got.attrs["name"] == ("aseis" if fmt in ("csv", "parquet") else "crust")
+    if fmt in ("nc", "zarr"):  # read whole: the file is closed
+        assert isinstance(got["vp"].variable._data, np.ndarray)
+
+
+def test_1d_velocity_models_are_written_as_float64(tmp_path):
+    model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
+    aio.write_velocity_model(model, tmp_path / "m.nc")
+    with xr.open_dataset(tmp_path / "m.nc") as ds:
+        assert ds["vs"].dtype == np.float64 and ds.attrs["name"] == "aseis"
+
+
+def test_bad_1d_velocity_model_file(tmp_path):
+    bad = model_1d().assign(vp=model_1d().vs, vs=model_1d().vp)
+    axr.write_netcdf(bad, tmp_path / "bad.nc")
+    with pytest.raises(ValueError, match="not a 1D velocity model: vs must be"):
+        aio.read_velocity_model(tmp_path / "bad.nc")
 
 
 def test_csv_reads_every_column_as_text():
@@ -101,6 +122,8 @@ def test_table_writers_refuse_non_frames(tmp_path):
 
 
 def test_table_kind_errors(tmp_path):
+    with pytest.raises(ValueError, match="write 3D models as netcdf or zarr"):
+        aio.write_velocity_model(model_3d(), tmp_path / "m.csv")
     with pytest.raises(ValueError, match=r"needs columns \['vs'\]"):
         aio.read_velocity_model(text="depth,vp\n0,5\n", format="csv")
     with pytest.raises(ValueError, match="column 'vp'"):
@@ -111,7 +134,7 @@ def test_table_kind_errors(tmp_path):
         table.read_parquet(b"PAR1 but not parquet")
     with pytest.raises(ValueError, match="not a CSV table"):
         table.read_csv(text='a,b\n"unterminated')
-    with pytest.raises(TypeError, match="VelocityModel"):
+    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.csv")
 
 
@@ -206,8 +229,8 @@ def test_xarray_writer_errors(tmp_path):
         axr.write_netcdf([1.0], tmp_path / "m.nc")
     with pytest.raises(TypeError, match="written to a path"):
         axr.write_netcdf(model_3d(), io.BytesIO())
-    with pytest.raises(TypeError, match="1D models as csv"):
-        aio.write_velocity_model(model_1d(), tmp_path / "m.nc")
+    with pytest.raises(TypeError, match="velocity model is an xarray"):
+        aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.nc")
     with pytest.raises(ValueError, match="not a readable"):
         axr.read_netcdf(b"CDF\x01garbage")
     assert not list(tmp_path.iterdir())
@@ -217,8 +240,8 @@ def test_xarray_writer_errors(tmp_path):
 def test_zarr_module_errors(tmp_path):
     with pytest.raises(ValueError, match="a zarr store is a directory"):
         axr.read_zarr(b"zarr bytes")
-    with pytest.raises(TypeError, match="1D models as csv"):
-        aio.write_velocity_model(model_1d(), tmp_path / "m.zarr")
+    with pytest.raises(TypeError, match="velocity model is an xarray"):
+        aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.zarr")
     axr.write_zarr(time_grid(), tmp_path / "g.zarr")
     with axr.read_zarr(tmp_path / "g.zarr") as ds:
         assert list(ds.data_vars) == ["time"]

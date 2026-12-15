@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -36,7 +37,7 @@ from aseis.core.select import (
 )
 from aseis.core.stations import StationsLike, channel_table, first_channels
 from aseis.core.times import epoch_seconds
-from aseis.core.velocity import VelocityModel, require_1d
+from aseis.core.velocity import check_layered_model, require_1d
 from aseis.hypodd._warnings import (
     DataDroppedWarning,
     EventSkippedWarning,
@@ -101,18 +102,13 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def model_columns(model: VelocityModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Layer tops (km below the datum), vp and vs of a model; 3D models are
-    refused."""
+def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Layer tops (km below the datum, a new array), vp and vs (the model's
+    own arrays) of a 1D model; 3D models are refused."""
     require_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
-    if not isinstance(model, VelocityModel):
-        raise TypeError("velocity_model must be an aseis VelocityModel")
-    top = np.ascontiguousarray(model.depth - model.depth[0], dtype=np.float64)
-    return (
-        top,
-        np.ascontiguousarray(model.vp, dtype=np.float64),
-        np.ascontiguousarray(model.vs, dtype=np.float64),
-    )
+    model = check_layered_model(model)
+    depth = model["depth"].values
+    return depth - depth[0], model["vp"].values, model["vs"].values
 
 
 def _preferred_magnitudes(tables: T.EventTables) -> pd.Series:
@@ -198,7 +194,7 @@ def _station_rows(stations: StationsLike, datum: float):
 
 
 def collect(
-    catalog, stations: StationsLike, model: VelocityModel, read_picks: bool = True
+    catalog, stations: StationsLike, model: xr.Dataset, read_picks: bool = True
 ) -> Inputs:
     """
     The events of ``catalog`` (anything :func:`aseis.core.tables.to_tables`
@@ -208,7 +204,7 @@ def collect(
     Without ``read_picks`` the picks and arrivals are not read
     (:func:`catalog_picks` then finds none).
     """
-    datum = float(model.depth[0])
+    datum = float(model["depth"].values[0])
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)

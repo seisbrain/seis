@@ -6,6 +6,7 @@ import math
 import time as _time
 from collections.abc import Mapping
 from types import MappingProxyType
+from typing import TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -21,7 +22,13 @@ from aseis.core.proj import Projection, as_projection
 from aseis.core.relative import DT_COLUMNS, check_differential_times, dt_events
 from aseis.core.stations import StationsLike, channel_table, first_channels
 from aseis.core.times import checked_ns, epoch_seconds
-from aseis.core.velocity import VelocityModel, check_velocity_grid
+from aseis.core.velocity import (
+    check_layered_model,
+    check_velocity_model,
+    is_layered,
+    layer_nodes,
+    layered_model,
+)
 from aseis.growclust._warnings import (
     DifferentialTimeWarning,
     GridSourceWarning,
@@ -253,7 +260,7 @@ def _same_frame(frame: Projection, projection: Projection) -> bool:
         return False
 
 
-def model_nodes(velocity_model: VelocityModel, max_depth: float, datum: float = 0.0):
+def model_nodes(velocity_model: xr.Dataset, max_depth: float, datum: float = 0.0):
     """
     Depth, Vp and Vs points of a layered model as GrowClust reads them.
 
@@ -267,17 +274,16 @@ def model_nodes(velocity_model: VelocityModel, max_depth: float, datum: float = 
     whose top is below the datum has its top layer extended up to it; the
     part of a model above the datum is cut off.
     """
-    bottom = max(max_depth * 2 + 20.0, float(velocity_model.depth[-1]) + 10.0)
+    given = check_layered_model(velocity_model)
+    tops, vp, vs = (given[n].values for n in ("depth", "vp", "vs"))
+    bottom = max(max_depth * 2 + 20.0, float(tops[-1]) + 10.0)
     top = -float(datum)
     # The layer at the datum and those below it, the first from the datum.
-    first = max(int(np.searchsorted(velocity_model.depth, top, side="right")) - 1, 0)
-    model = VelocityModel(
-        depth=np.r_[top, velocity_model.depth[first + 1 :]],
-        vp=velocity_model.vp[first:],
-        vs=velocity_model.vs[first:],
-    )
-    depth, vp = model.nodes(bottom, "P")
-    _, vs = model.nodes(bottom, "S")
+    first = max(int(np.searchsorted(tops, top, side="right")) - 1, 0)
+    model = layered_model(np.r_[top, tops[first + 1 :]], vp[first:], vs[first:])
+    # (new arrays: the layers as piecewise-linear profiles)
+    depth, vp = layer_nodes(model, bottom, "P")
+    _, vs = layer_nodes(model, bottom, "S")
     return depth - top, vp, vs
 
 
@@ -311,7 +317,7 @@ def table_grid(max_depth: float, max_distance: float) -> dict[str, float]:
 
 
 def travel_time_tables(
-    velocity_model: VelocityModel,
+    velocity_model: xr.Dataset,
     max_depth: float,
     max_distance: float,
     *,
@@ -324,8 +330,9 @@ def travel_time_tables(
 
     Parameters
     ----------
-    velocity_model : VelocityModel
-        Layered model, depths in km below sea level.
+    velocity_model : xarray.Dataset
+        1D model (:func:`aseis.core.velocity.layered_model`), depths in km
+        below sea level.
     max_depth : float
         Deepest source (km below sea level); see :func:`table_grid`.
     max_distance : float
@@ -348,10 +355,11 @@ def travel_time_tables(
     The S ray-parameter cut is ``min_ray_parameter`` x ``vpvs_factor``,
     which defaults here to the model's mean Vp/Vs.
     """
-    depth, vp, vs = model_nodes(velocity_model, max_depth, datum)
+    model = check_layered_model(velocity_model)
+    depth, vp, vs = model_nodes(model, max_depth, datum)
     kwargs = {
         **table_grid(max_depth, max_distance),
-        "vpvs_factor": float(velocity_model.vp_vs.mean()),
+        "vpvs_factor": float((model["vp"].values / model["vs"].values).mean()),
         "rayparam_min": min_ray_parameter,
         **params,
     }
@@ -1018,12 +1026,21 @@ def _mean_elevation_km(arrays: dict) -> float:
     return float(arrays["station_elevation"][used].mean()) / 1000.0
 
 
+def _is_3d(model) -> TypeGuard[xr.Dataset]:
+    """Whether ``model`` is a Dataset that is not a 1D model (checked as a
+    3D model by :func:`_check_model`)."""
+    return isinstance(model, xr.Dataset) and not is_layered(model)
+
+
 def _check_model(model, projection, legacy) -> None:
-    """Check a 3D velocity model (cubic cells, for NonLinLoc's solvers) and
-    that a given ``projection`` is its frame, before any work."""
-    if not isinstance(model, xr.Dataset):
+    """Check a velocity model (a 3D one with cubic cells, for NonLinLoc's
+    solvers) and that a given ``projection`` is a 3D model's frame, before
+    any work."""
+    if model is None:
         return
-    check_velocity_grid(model, cubic=True)
+    check_velocity_model(model, cubic=True)
+    if is_layered(model):
+        return
     projection = _frame(projection)
     frame = _frame(G.projection_of(model))
     if projection is not None and frame is not None:
@@ -1062,7 +1079,7 @@ def relocate_tables(
     events: pd.DataFrame,
     stations: StationsLike,
     differential_times: pd.DataFrame,
-    velocity_model: VelocityModel | xr.Dataset | None = None,
+    velocity_model: xr.Dataset | None = None,
     *,
     grids=None,
     projection=None,
@@ -1116,11 +1133,12 @@ def relocate_tables(
         One row per event pair, station and phase: ``event_id_1``,
         ``event_id_2``, ``network``, ``station``, ``phase``, ``dt`` (travel
         time 1 minus travel time 2, s), ``cc`` and optionally ``kind``.
-    velocity_model : VelocityModel or xarray.Dataset, optional
-        Layered model (depths in km below sea level) for the travel-time
-        tables, or a 3D model (:func:`aseis.core.velocity.velocity_grid`),
-        whose travel-time grids :func:`aseis.nonlinloc.travel_time_grids`
-        computes (selects GrowClust3D); give this or ``grids``.
+    velocity_model : xarray.Dataset, optional
+        1D model (:func:`aseis.core.velocity.layered_model`, depths in km
+        below sea level) for the travel-time tables, or a 3D model
+        (:func:`aseis.core.velocity.velocity_grid`), whose travel-time
+        grids :func:`aseis.nonlinloc.travel_time_grids` computes (selects
+        GrowClust3D); give this or ``grids``.
     grids : Mapping or iterable, optional
         Travel-time grids (``TIME`` or ``TIME2D`` DataArrays of
         :mod:`aseis.core.grid`, or Datasets with a ``time`` variable, as
@@ -1329,7 +1347,7 @@ def relocate_tables(
         )
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
-    model_3d = isinstance(velocity_model, xr.Dataset)
+    model_3d = _is_3d(velocity_model)
     with_grids = grids is not None or model_3d
     config = _config(options, with_grids or projection is not None, with_grids)
     _check_model(velocity_model, projection, legacy_growclust)
@@ -1367,7 +1385,7 @@ def relocate_tables(
             **config,
         )
     else:
-        assert isinstance(velocity_model, VelocityModel)  # (checked above)
+        assert is_layered(velocity_model)  # (checked above)
         max_depth = float(arrays["depth"].max()) if len(rows) else 10.0
         table_kw = {} if vpvs_factor is None else {"vpvs_factor": vpvs_factor}
         # GrowClust's datum (its stations and model top) is the mean

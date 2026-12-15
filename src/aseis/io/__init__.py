@@ -8,8 +8,8 @@ Two layers:
   :func:`read_stations` (a channel table), :func:`read_events`
   (:class:`aseis.core.EventTables`), :func:`read_picks` (the picks
   table), :func:`read_differential_times` (the differential time table),
-  :func:`read_velocity_model` (a 1D :class:`aseis.core.VelocityModel` or a
-  3D :class:`xarray.Dataset`) and :func:`read_grid` (an
+  :func:`read_velocity_model` (an :class:`xarray.Dataset`, a 1D or a 3D
+  model) and :func:`read_grid` (an
   :class:`xarray.DataArray` or Dataset), with a ``write_<kind>`` for each
   but picks. :func:`read_inventory` is ``aseis.read_inventory``.
 - **Format modules** read and write each format losslessly:
@@ -19,7 +19,7 @@ Two layers:
 
 :func:`formats` lists the formats; :func:`detect_format` names the format
 of a file. A function's return type never depends on a keyword: where a
-kind has two types (velocity models, grids), the file decides.
+kind has two types (grids), the file decides.
 
 Sources. A reader's ``source`` is a path (``str`` or :class:`os.PathLike`;
 a ``str`` is always a path), ``bytes``, or a binary or text file object;

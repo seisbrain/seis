@@ -11,7 +11,7 @@ import xarray as xr
 
 from aseis.core.grid import make_grid
 from aseis.core.proj import Projection
-from aseis.core.velocity import VelocityModel, velocity_grid
+from aseis.core.velocity import layered_model, velocity_grid
 
 #: Whether the optional ``aseis[io]`` extra is installed.
 HAS_HDF5 = all(importlib.util.find_spec(m) for m in ("h5netcdf", "h5py"))
@@ -53,8 +53,8 @@ def differential_times() -> pd.DataFrame:
     )
 
 
-def model_1d() -> VelocityModel:
-    return VelocityModel([0.0, 5.5, 32.0], [5.8, 6.3, 8.1], [3.36, 3.6, 4.7])
+def model_1d() -> xr.Dataset:
+    return layered_model([0.0, 5.5, 32.0], [5.8, 6.3, 8.1], [3.36, 3.6, 4.7])
 
 
 def projection() -> Projection:

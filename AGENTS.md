@@ -47,7 +47,7 @@ Every program package has the same shape and the same names. A new program copie
 | Keywords | flat, keyword-only, default `None` (the binding fills the Rust default, exported read-only as `DEFAULTS`); the catch-all is `**params`; no `config=` dicts | `n_trials=None`, `DEFAULTS["n_trials"]` |
 | Gathering keywords | `DEFAULTS.collect(locals(), names)` (`aseis.core.params`), not hand-written dicts | |
 | Positional inputs | `catalog`, `stations` (anything `aseis.core.stations` reads), `velocity_model`, then program data (`differential_times`, `picks`) | `associate(picks, stations, velocity_model)` |
-| Velocity models | `velocity_model`: a 1D `aseis.core.VelocityModel`, or a 3D `xr.Dataset` (`aseis.core.velocity.velocity_grid`) where supported (NonLinLoc takes one; GrowClust takes travel-time grids of one through `grids=`). 1D-only programs (HASH, Hypoinverse, HypoDD) raise `ValueError("<program> supports 1D velocity models only; ...")` naming the alternative | |
+| Velocity models | `velocity_model`: an `xr.Dataset`, 1D (`vp` and `vs` on the dim `depth`, `aseis.core.velocity.layered_model`) or, where supported, 3D (dims `x`, `y`, `depth`, `aseis.core.velocity.velocity_grid`) (NonLinLoc takes one; GrowClust takes travel-time grids of one through `grids=`). 1D-only programs (HASH, Hypoinverse, HypoDD) raise `ValueError("<program> supports 1D velocity models only; ...")` naming the alternative (`aseis.core.velocity.require_1d`); a program checks a model at its boundary with `check_layered_model` or `check_velocity_model` | `velocity.layered_model([0.0, 4.0], [5.0, 6.0], [2.9, 3.5])` |
 | Units | No unit suffixes: the convention fixes them. Distances km; depths and elevations m in catalogs and event tables, km in arrays and velocity models; angles degrees (takeoff from the downward vertical, azimuth clockwise from north); velocities km/s; times `UTCDateTime`/`datetime64` in catalogs and tables, float seconds in arrays. Each docstring states the unit. | `max_station_distance`, not `max_station_distance_km`; `datum`, not `datum_km` |
 | Original names | A keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse `dxfix`, GrowClust `distmax` |
 | Legacy switches | `legacy_<original>: bool = None` (default off) reproduces the original where the rewrite fixes a bug | `legacy_hash_v12`, `legacy_hypoinverse141`, `legacy_obspy` |
@@ -64,7 +64,7 @@ Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts impo
 
 | Module | Import |
 |---|---|
-| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`, `VelocityModel`) | `import aseis`, then `aseis.read(...)` |
+| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`) | `import aseis`, then `aseis.read(...)` |
 | `aseis.hypoinverse` | `import aseis.hypoinverse as hypo` |
 | `aseis.nonlinloc` | `import aseis.nonlinloc as nll` |
 | `aseis.growclust` | `import aseis.growclust as grow` |

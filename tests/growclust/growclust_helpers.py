@@ -15,6 +15,7 @@ from obspy.core.event import Event, Origin
 
 from aseis.core.grid import make_grid, station_label
 from aseis.core.proj import Projection
+from aseis.core.velocity import layer_nodes
 from aseis.growclust import TravelTimeTables
 from aseis.testing import DEFAULT_MODEL
 
@@ -26,8 +27,8 @@ COMMENT = re.compile(
 
 def small_tables(**params) -> TravelTimeTables:
     """Tables of the default synthetic model for short distances."""
-    depth, vp = DEFAULT_MODEL.nodes(60.0, "P")
-    _, vs = DEFAULT_MODEL.nodes(60.0, "S")
+    depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, "P")
+    _, vs = layer_nodes(DEFAULT_MODEL, 60.0, "S")
     grid = dict(tt_dep1=30.0, tt_ddep=1.0, tt_del1=60.0, tt_ddel=2.0)
     return TravelTimeTables(depth, vp, vs, **{**grid, **params})
 

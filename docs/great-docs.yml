@@ -223,6 +223,8 @@ reference:
         - io.write_differential_times
         - io.write_velocity_model
         - io.write_grid
+        - io.as_velocity_model
+        - io.number_events
         - io.formats
         - io.detect_format
         - io.FormatError
@@ -245,6 +247,7 @@ reference:
         - core.velocity.layered_model
         - core.velocity.layered_model_from_vp_vs
         - core.velocity.layered_model_from_table
+        - core.velocity.layered_model_from_profile
         - core.velocity.check_layered_model
         - core.velocity.check_velocity_model
         - core.velocity.is_layered

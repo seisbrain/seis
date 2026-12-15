@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Any
@@ -16,19 +17,22 @@ from aseis.core import warnings as aw
 from aseis.core.checks import as_1d
 from aseis.core.params import Defaults
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import check_layered_model, layer_nodes, require_1d
+from aseis.core.velocity import layer_nodes
 from aseis.hash._catalog import (
-    THREE_D_ALTERNATIVE,
     check_sp_ratios,
     collect,
     mechanism_rows,
     models,
+    velocity_model,
 )
 from aseis.hash._warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
     MechanismFailedWarning,
 )
+
+#: A 1D velocity model or a file of one.
+ModelLike = xr.Dataset | str | os.PathLike
 
 TakeoffTable = _hash.TakeoffTable
 """
@@ -129,7 +133,7 @@ def kernel() -> str:
 
 
 def takeoff_table(
-    model: xr.Dataset,
+    model: xr.Dataset | str | os.PathLike,
     *,
     max_depth: float | None = None,
     max_distance: float | None = None,
@@ -147,9 +151,10 @@ def takeoff_table(
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : xarray.Dataset or path
         1D model (:func:`aseis.core.velocity.layered_model`) whose P
-        velocities the rays are traced in.
+        velocities the rays are traced in, or a file of one
+        (:func:`aseis.io.read_velocity_model`).
     max_depth : float, default 100
         Deepest source depth of the table (km below sea level).
     max_distance : float, default 300
@@ -172,8 +177,7 @@ def takeoff_table(
     Parameters left ``None`` take the ``table_*`` values of :data:`DEFAULTS`.
     A 3D model raises ``ValueError``: HASH supports 1D models only.
     """
-    require_1d(model, "HASH", THREE_D_ALTERNATIVE)
-    model = check_layered_model(model)
+    model = velocity_model(model)
     top = model["depth"].values
     deepest = DEFAULTS["table_max_depth"] if max_depth is None else max_depth
     bottom = max(200.0, float(top[-1]) + 100.0, float(deepest) + 100.0)
@@ -357,7 +361,7 @@ def focal_mechanisms_arrays(
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_models: xr.Dataset | Sequence[xr.Dataset] | None = None,
+    velocity_models: ModelLike | Sequence[ModelLike] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
     min_observations: int | None = None,
@@ -414,9 +418,10 @@ def focal_mechanisms(
     stations : Inventory or DataFrame, optional
         Station coordinates, needed with ``velocity_models`` (see
         :func:`aseis.core.stations.channel_table`).
-    velocity_models : xarray.Dataset or sequence of them, optional
-        1D models (:func:`aseis.core.velocity.layered_model`) to compute
-        takeoff angles in; without them the arrivals' rays are used. HASH
+    velocity_models : xarray.Dataset, path, or sequence of them, optional
+        1D models (:func:`aseis.core.velocity.layered_model`), or files of
+        them (:func:`aseis.io.read_velocity_model`), to compute takeoff
+        angles in; without them the arrivals' rays are used. HASH
         supports 1D models only: for a 3D model, locate with
         :func:`aseis.nonlinloc.locate` and pass the located catalog without
         velocity models.

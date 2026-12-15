@@ -39,6 +39,16 @@ It is plain xarray: `model.vp / model.vs` gives the Vp/Vs ratios, `model.sizes["
 
 Hypoinverse also takes its own `CrustModel`.
 
+Every program also takes a velocity model as a file path: a CSV or Parquet table of `depth`, `vp` and `vs`, a NetCDF or Zarr store (1D or 3D), or a program's own model file. The program reads it with `aseis.io.read_velocity_model`, which detects the format (see [File formats](io.qmd)), so a path gives the same result as the Dataset read from it:
+
+```python
+import aseis.hypoinverse as hypo
+import aseis.io as aio
+
+aio.write_velocity_model(model, "model.csv")
+hypo.locate(cat, inv, "model.csv")
+```
+
 Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in km and depth in km below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.core.grid.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
 
 | Program | 1D model | 3D model | Travel-time grids |

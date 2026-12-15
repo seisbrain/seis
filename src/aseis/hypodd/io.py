@@ -16,11 +16,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aseis._aseis import hypodd as _hypodd
 from aseis.core import warnings as aw
 from aseis.core.velocity import layered_model
 from aseis.hypodd._warnings import DataDroppedWarning
+from aseis.io._ids import integer_ids
 
 PathLike = str | os.PathLike
 
@@ -51,10 +53,18 @@ def _phase_codes(labels) -> np.ndarray:
 
 
 def _columns(frame: pd.DataFrame, names: dict[str, type]) -> dict[str, np.ndarray]:
+    """The columns ``names`` of ``frame`` as contiguous arrays of their
+    types; event ids (``np.int64``) must be integers or their decimal text
+    (:func:`aseis.io.number_events` numbers others)."""
     missing = [n for n in names if n not in frame.columns]
     if missing:
         raise ValueError(f"missing columns {missing}")
-    return {n: np.ascontiguousarray(frame[n].to_numpy(t)) for n, t in names.items()}
+    return {
+        n: integer_ids(frame[n], n)
+        if t is np.int64
+        else np.ascontiguousarray(frame[n].to_numpy(t))
+        for n, t in names.items()
+    }
 
 
 EVENT_FLOATS = (
@@ -221,7 +231,10 @@ def write_phase(path: PathLike, events: pd.DataFrame, picks: pd.DataFrame) -> No
     codes = sorted(set(picks["station"].astype(str)))
     code_row = {c: k for k, c in enumerate(codes)}
     try:
-        event = np.array([row[int(i)] for i in picks["event_id"]], dtype=np.int64)
+        event = np.array(
+            [row[int(i)] for i in integer_ids(picks["event_id"], "event_id")],
+            dtype=np.int64,
+        )
     except KeyError as e:
         raise ValueError(f"pick of unknown event id {e.args[0]}") from None
     cols = {
@@ -311,14 +324,13 @@ def read_dt_cc(
 
 
 def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
-    ids = np.unique(
-        np.concatenate([dt["id_1"].to_numpy(np.int64), dt["id_2"].to_numpy(np.int64)])
-    )
+    id_1, id_2 = integer_ids(dt["id_1"], "id_1"), integer_ids(dt["id_2"], "id_2")
+    ids = np.unique(np.concatenate([id_1, id_2]))
     codes = sorted(set(dt["station"].astype(str)))
     code_row = {c: k for k, c in enumerate(codes)}
     cols = {
-        "event_1": np.searchsorted(ids, dt["id_1"].to_numpy(np.int64)).astype(np.int64),
-        "event_2": np.searchsorted(ids, dt["id_2"].to_numpy(np.int64)).astype(np.int64),
+        "event_1": np.searchsorted(ids, id_1).astype(np.int64),
+        "event_2": np.searchsorted(ids, id_2).astype(np.int64),
         "station": np.array([code_row[str(c)] for c in dt["station"]], dtype=np.int64),
         "phase": _phase_codes(dt["phase"]),
     }
@@ -444,7 +456,7 @@ def write_hypodd_inp(
     if params.get("iterations") is not None:
         params["iterations"] = np.asarray(params["iterations"], dtype=np.float64)
     if params.get("event_ids") is not None:
-        params["event_ids"] = np.asarray(params["event_ids"], dtype=np.int64)
+        params["event_ids"] = integer_ids(params["event_ids"], "event_ids")
     _write(
         path,
         _hypodd.format_hypodd_inp(
@@ -456,6 +468,23 @@ def write_hypodd_inp(
             **params,
         ),
     )
+
+
+def velocity_model_of(inp: dict, name: str) -> xr.Dataset:
+    """
+    The 1D model of hypoDD.inp (:func:`read_hypodd_inp`'s ``inp``; ``name``
+    names the file in error messages), with the first layer top at 0, where
+    ``relocate_tables`` puts hypoDD's surface (see :func:`read_inputs`).
+    ``ValueError`` for another layer top at or above depth 0.
+    """
+    top = np.array(inp["model_top"], dtype=np.float64)
+    if len(top) > 1 and top[1] <= 0.0:
+        raise ValueError(
+            f"{name} has a layer top other than the first at or above depth 0 "
+            f"({top[1]} km), where relocate_tables puts hypoDD's surface"
+        )
+    top[0] = 0.0  # (hypoDD.inp has at least one layer)
+    return layered_model(top, inp["model_vp"], inp["model_vs"])
 
 
 #: The hypoDD.inp parameters that :func:`read_inputs` passes on, under the
@@ -540,13 +569,7 @@ def read_inputs(path: PathLike) -> dict:
             raise ValueError(f"{path} names no {key} file")
         return path.parent / name
 
-    top = np.array(inp["model_top"], dtype=np.float64)
-    if len(top) > 1 and top[1] <= 0.0:
-        raise ValueError(
-            f"{path} has a layer top other than the first at or above depth 0 "
-            f"({top[1]} km), where relocate_tables puts hypoDD's surface"
-        )
-    top[0] = 0.0
+    model = velocity_model_of(inp, str(path))
     events = read_events(file("events"))
     stations = read_stations(file("stations"))
     out: dict = {
@@ -570,7 +593,7 @@ def read_inputs(path: PathLike) -> dict:
                 "elevation": stations["elevation"],
             }
         ),
-        "velocity_model": layered_model(top, inp["model_vp"], inp["model_vs"]),
+        "velocity_model": model,
         "use_catalog": inp["data"] != "cc",
         **{k: inp[k] for k in INPUT_PARAMETERS},
     }
@@ -777,9 +800,7 @@ def write_res(path: PathLike, residuals: dict, ids, codes) -> None:
     """
     _write(
         path,
-        _hypodd.format_res(
-            residuals, np.asarray(ids, dtype=np.int64), [str(c) for c in codes]
-        ),
+        _hypodd.format_res(residuals, integer_ids(ids, "ids"), [str(c) for c in codes]),
     )
 
 

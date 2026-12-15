@@ -8,6 +8,7 @@ event tables are all accepted.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -15,6 +16,7 @@ import pandas as pd
 import xarray as xr
 from obspy.geodetics import degrees2kilometers
 
+import aseis.io as aio
 from aseis._aseis import common
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -46,19 +48,25 @@ THREE_D_ALTERNATIVE = (
 )
 
 
+def velocity_model(model) -> xr.Dataset:
+    """A 1D velocity model (a Dataset, or a path read with
+    :func:`aseis.io.as_velocity_model`), checked; 3D models refused."""
+    model = aio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
+    require_1d(model, "HASH", THREE_D_ALTERNATIVE)
+    return check_layered_model(model)
+
+
 def models(velocity_models) -> list[xr.Dataset]:
-    """The checked 1D velocity models as a list (empty for None); 3D models
-    refused."""
+    """The checked 1D velocity models as a list (empty for None); a model is
+    a Dataset or a path (:func:`velocity_model`)."""
     if velocity_models is None:
         return []
-    if isinstance(velocity_models, xr.Dataset):
+    if isinstance(velocity_models, xr.Dataset | str | os.PathLike):
         velocity_models = [velocity_models]
-    out = list(velocity_models)
+    out = [velocity_model(model) for model in velocity_models]
     if not out:
         raise ValueError("give at least one velocity model")
-    for model in out:
-        require_1d(model, "HASH", THREE_D_ALTERNATIVE)
-    return [check_layered_model(model) for model in out]
+    return out
 
 
 def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:

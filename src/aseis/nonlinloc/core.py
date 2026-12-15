@@ -12,6 +12,7 @@ z depth below sea level) and float seconds since 1970-01-01.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -20,6 +21,7 @@ from typing import Any, TypeGuard, cast
 import numpy as np
 import xarray as xr
 
+import aseis.io as aio
 from aseis._aseis import nonlinloc as _nll
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -296,7 +298,7 @@ def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
 
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -328,12 +330,15 @@ def travel_time_grids(
         grid per network, station and location, labelled ``NET_STA_LOC``
         (:func:`aseis.core.grid.station_label`), at the first channel's
         coordinates (elevation and burial depth honoured).
-    velocity_model : xarray.Dataset
+    velocity_model : xarray.Dataset, str or PathLike
         1D model (:func:`aseis.core.velocity.layered_model`), depths in km
         below sea level; the top layer is extended up to the highest
         station. Or a 3D model grid
         (:func:`aseis.core.velocity.velocity_grid`, equal spacings on all
-        axes): the grids are on its nodes and in its frame (see Notes).
+        axes): the grids are on its nodes and in its frame (see Notes). Or
+        the path of a model file, read with
+        :func:`aseis.io.as_velocity_model` (a control file's ``LAYER``
+        statements, NonLinLoc model grids, a CSV table, NetCDF, ...).
     projection : Projection or str, optional
         Map projection (:class:`aseis.core.proj.Projection` or its text) of
         the rectangular frame; by default azimuthal equidistant around the
@@ -443,7 +448,7 @@ def travel_time_grids(
 
 def travel_time_angle_grids(
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -516,6 +521,7 @@ def _travel_time_grids(
     solver,
 ):
     """:func:`travel_time_grids`, with angles :func:`travel_time_angle_grids`."""
+    velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     three_d = _is_3d(velocity_model)
     if three_d:
         given = [
@@ -1122,7 +1128,7 @@ def _known_phases(grids, phase_ids) -> set[str]:
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | None = None,
+    velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
     grids=None,
     projection=None,
@@ -1182,10 +1188,13 @@ def locate(
         :func:`aseis.core.tables.to_tables` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
-    velocity_model : xarray.Dataset, optional
+    velocity_model : xarray.Dataset, str or PathLike, optional
         1D model (:func:`aseis.core.velocity.layered_model`, depths km below
         sea level), or a 3D model grid
-        (:func:`aseis.core.velocity.velocity_grid`), if ``grids`` is None.
+        (:func:`aseis.core.velocity.velocity_grid`), if ``grids`` is None;
+        or the path of a model file, read with
+        :func:`aseis.io.as_velocity_model` (a control file's ``LAYER``
+        statements, NonLinLoc model grids, a CSV table, NetCDF, ...).
     grids : mapping or iterable of grids, optional
         Travel-time grids, as in :func:`locate_arrays`; their projection is
         used.
@@ -1321,6 +1330,7 @@ def locate(
     T.check_input(catalog, inplace=inplace)
     if grids is None and velocity_model is None:
         raise ValueError("give a velocity_model or grids")
+    velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     grids = None if grids is None else _grid_list(grids)
     model = None
     if grids is None and _is_3d(velocity_model):

@@ -48,12 +48,25 @@ or a binary file object (not NetCDF, zarr or grid files). Text is written as
 UTF-8 bytes with ``\\n`` line endings on every platform. Writers return
 None. ``format=`` defaults to the format the extension names.
 
+Programs. Every program's ``velocity_model`` takes a path as well as a
+Dataset, read by :func:`as_velocity_model` (with
+:func:`read_velocity_model`, its formats detected as above, without
+options: a model that needs one, such as a CRH file's Vp/Vs, is read
+with :func:`read_velocity_model` first). The program formats of velocity
+models (Hypoinverse CRH, GrowClust, NonLinLoc ``LAYER`` statements and
+model grids, hypoDD.inp) are read by each program's own parser.
+
+Event ids. Formats whose event ids are integers (HypoDD's and
+GrowClust's) never number events when written: :func:`number_events`
+numbers the events of tables first and returns the mapping.
+
 NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
 'aseis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
 """
 
 from aseis.inventory import read_inventory
 from aseis.io._api import (
+    as_velocity_model,
     detect_format,
     read_differential_times,
     read_events,
@@ -68,13 +81,16 @@ from aseis.io._api import (
     write_velocity_model,
 )
 from aseis.io._format import KINDS, FormatError
+from aseis.io._ids import number_events
 from aseis.io._registry import formats
 
 __all__ = [
     "KINDS",
     "FormatError",
+    "as_velocity_model",
     "detect_format",
     "formats",
+    "number_events",
     "read_differential_times",
     "read_events",
     "read_grid",

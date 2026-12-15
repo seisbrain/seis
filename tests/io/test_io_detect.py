@@ -177,7 +177,8 @@ def test_formats_table():
     assert df["name"].tolist() == [f.name for f in _registry.FORMATS]
     assert set(aio.formats("events")["name"]) == {"quakeml"}
     assert set(aio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
-    assert df["detect"].all()
+    # (hypoDD.inp only with format=: its model section is not a model file)
+    assert df.loc[~df["detect"], "name"].tolist() == ["hypodd.inp"]
     assert set(aio.KINDS) == {k for kinds in df["reads"] for k in kinds}
     with pytest.raises(ValueError, match="kind must be one of"):
         aio.formats("catalog")

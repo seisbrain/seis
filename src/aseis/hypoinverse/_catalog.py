@@ -9,6 +9,7 @@ event tables are all accepted.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
@@ -18,6 +19,7 @@ import pandas as pd
 import xarray as xr
 from obspy.geodetics import kilometers2degrees
 
+import aseis.io as aio
 from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -126,14 +128,17 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def layered_model(velocity_model: xr.Dataset, wave: str = "P") -> _hyp.CrustModel:
+def layered_model(
+    velocity_model: xr.Dataset | str | os.PathLike, wave: str = "P"
+) -> _hyp.CrustModel:
     """
     The P or S velocities of a layered model as a Hypoinverse CRH model.
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset
-        A 1D model (:func:`aseis.core.velocity.layered_model`).
+    velocity_model : xarray.Dataset or path
+        A 1D model (:func:`aseis.core.velocity.layered_model`), or a file of
+        one (:func:`aseis.io.read_velocity_model`).
     wave : str, default "P"
         ``"P"`` or ``"S"``.
 
@@ -148,6 +153,9 @@ def layered_model(velocity_model: xr.Dataset, wave: str = "P") -> _hyp.CrustMode
     ValueError
         For a 3D model: Hypoinverse supports 1D models only.
     """
+    velocity_model = aio.as_velocity_model(
+        velocity_model, program="Hypoinverse", only_1d=THREE_D_ALTERNATIVE
+    )
     require_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
     model = check_layered_model(velocity_model)
     wave = wave.upper()

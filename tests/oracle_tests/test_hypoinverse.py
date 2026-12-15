@@ -380,3 +380,26 @@ def test_reference_arrivals_keep_the_catalog_order(one_event):
     listed = [str(p.resource_id) for p in cat[0].picks]
     assert len(arrivals) == len(listed)
     assert arrivals == listed
+
+
+def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
+    """The CRH files the original read (its P and S models), given to
+    ``locate`` as paths, give the original's locations: the path reads the
+    same layers Hypoinverse does (two decimals; the S file's own tops),
+    within the tolerances of the archive's precision."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        theirs = reference(
+            dataset.catalog, dataset.inventory, dataset.model, workdir=tmp_path
+        )
+        ours = locate(
+            dataset.catalog,
+            dataset.inventory,
+            tmp_path / "aseis_p.crh",
+            s_velocity_model=tmp_path / "aseis_s.crh",
+        )
+    worst, flips, compared = compare(ours, theirs, TOLERANCE)
+    assert compared == 12 * 40
+    bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
+    assert not bad, (bad, worst)
+    assert flips <= 0.02 * compared, flips

@@ -154,6 +154,28 @@ def test_catalog_locations_match(run, located):
     ratios 1.11-1.33."""
     _, ref, _ = run
     solver, new, _ = located
+    check_locations(ref, new, solver)
+
+
+def test_control_file_matches_the_original_run_on_it(run):
+    """The control file the original ran on, given to ``locate`` as the
+    velocity model (its ``LAYER`` statements, constant layers: read without
+    loss), locates within the same caps as the model it was written from."""
+    ds, ref, wd = run
+    control = wd / "nll_P.in"
+    inputs = nll.control_inputs(control)
+    model = nll.locate(
+        ds.catalog,
+        ds.inventory,
+        control,
+        projection=inputs["projection"],
+        search_grid=inputs["locate"]["search_grid"],
+    )
+    check_locations(ref, model, "plfd")
+
+
+def check_locations(ref, new, solver: str) -> None:
+    """The checks of :func:`test_catalog_locations_match`."""
     for a, b in zip(ref, new, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.comments[0].text.startswith("NonLinLoc (aseis)")

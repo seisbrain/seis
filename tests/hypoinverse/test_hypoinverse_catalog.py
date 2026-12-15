@@ -228,7 +228,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(ValueError, match="own S velocities"):
         call(vp_vs=1.7)
     with pytest.raises(TypeError, match="velocity_model must be"):
-        locate(Unreadable(), dataset.inventory, "model")
+        locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(ValueError, match="inplace=True"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
 

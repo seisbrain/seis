@@ -9,6 +9,7 @@ instead of pyrocko's and write PyOcto's binary table files.
 
 from __future__ import annotations
 
+import os
 import struct
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import aseis.io as aio
 from aseis._aseis import pyocto as _po
 from aseis.core.velocity import require_1d, velocity_at
 
@@ -44,7 +46,7 @@ def _shape(delta: float, xdist: float, zdist: float) -> tuple[int, int]:
 
 
 def travel_time_table(
-    model: xr.Dataset | pd.DataFrame,
+    model: xr.Dataset | pd.DataFrame | str | os.PathLike,
     *,
     delta: float = 1.0,
     xdist: float,
@@ -60,8 +62,13 @@ def travel_time_table(
     :func:`aseis.core.velocity.layered_model`), whose cells take the
     velocity at their centre, or a DataFrame with depth, vp and vs columns
     (velocities linear between rows, as PyOcto's ``create_model`` reads
-    it). Times are stored in single precision by the solvers.
+    it), or a file of a 1D model (:func:`aseis.io.read_velocity_model`).
+    Times are stored in single precision by the solvers.
     """
+    if isinstance(model, str | os.PathLike):
+        model = aio.as_velocity_model(
+            model, program="PyOcto", only_1d=_THREE_D_ALTERNATIVE
+        )
     return table_of(model, delta, xdist, zdist, solver=solver)
 
 

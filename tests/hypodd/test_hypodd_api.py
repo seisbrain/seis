@@ -649,11 +649,11 @@ def test_table_and_type_errors(dataset):
     with pytest.raises(TypeError):
         hypodd.relocate_tables(tables, [1], m)
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
-        hypodd.relocate_tables(tables, stations, "model")
+        hypodd.relocate_tables(tables, stations, 1)
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
-        hypodd.catalog_differential_times(tables, stations, "model")
+        hypodd.catalog_differential_times(tables, stations, 1)
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
-        hypodd.travel_times("model", "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
+        hypodd.travel_times(1, "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="inplace=True modifies the input"):
         hypodd.relocate(tables.as_dict(), stations, m, inplace=True)
     with pytest.raises(ValueError, match="missing columns"):

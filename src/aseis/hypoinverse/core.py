@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 
+import aseis.io as aio
 from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -416,6 +418,31 @@ def _check_lines(pick_time, pick_line, skipped_event, skipped_line) -> None:
             raise ValueError(f"skipped_event has {a} elements but skipped_line has {b}")
 
 
+def _model_path(velocity_model, s_velocity_model, vp_vs):
+    """
+    ``(velocity_model, s_velocity_model, vp_vs)`` with a path
+    ``velocity_model`` read (:func:`aseis.io.as_velocity_model`), its CRH
+    options from ``vp_vs`` and ``s_velocity_model`` (the S CRH file), which
+    it takes; other models as given.
+    """
+    if isinstance(velocity_model, str | os.PathLike):
+        options = {"vp_vs": vp_vs, "s_source": s_velocity_model}
+        model = aio.as_velocity_model(
+            velocity_model,
+            program="Hypoinverse",
+            only_1d=_catalog.THREE_D_ALTERNATIVE,
+            **{k: v for k, v in options.items() if v is not None},
+        )
+        return model, None, None
+    if isinstance(s_velocity_model, str | os.PathLike):
+        raise ValueError(
+            "s_velocity_model is a path (an S CRH file) only with a path "
+            "velocity_model (the P CRH file); with a CrustModel, give a "
+            "CrustModel (aseis.hypoinverse.formats.read_crh)"
+        )
+    return velocity_model, s_velocity_model, vp_vs
+
+
 def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
     """The P model and the S model keywords of ``locate_arrays``."""
     for model in (velocity_model, s_velocity_model):
@@ -446,9 +473,9 @@ def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | CrustModel,
+    velocity_model: xr.Dataset | CrustModel | str | os.PathLike,
     *,
-    s_velocity_model: CrustModel | None = None,
+    s_velocity_model: CrustModel | str | os.PathLike | None = None,
     vp_vs: float | None = None,
     s_offset: float | None = None,
     use_catalog_trial: bool | None = None,
@@ -501,18 +528,25 @@ def locate(
     stations : Inventory or DataFrame
         Coordinates of the picked channels (by channel, else the station's
         first channel).
-    velocity_model : xarray.Dataset or CrustModel
+    velocity_model : xarray.Dataset, CrustModel, str or PathLike
         A 1D model (:func:`aseis.core.velocity.layered_model`), whose top is
         the station datum (stations are placed on the model surface) and
         whose S velocities give S travel times; or a :data:`CrustModel`
         (CRH, CRT, CRL or CRV, or the ``(name, model)`` of ``read_crh``)
-        for P. Hypoinverse supports 1D models only: a 3D model raises
+        for P; or the path of a 1D model file, read with
+        :func:`aseis.io.as_velocity_model` (a CSV table, a CRH file, ...): a
+        CRH file is the P layers, with ``vp_vs``{.gd-no-link} or
+        ``s_velocity_model`` (the S CRH file) for S, read into a 1D model.
+        Hypoinverse supports 1D models only: a 3D model raises
         ``ValueError`` (:func:`aseis.nonlinloc.locate` takes one).
-    s_velocity_model : CrustModel, optional
-        S model for a :data:`CrustModel` P model [SAL].
+    s_velocity_model : CrustModel, str or PathLike, optional
+        S model for a :data:`CrustModel` P model [SAL]; or, for the path of
+        a P CRH file, the path of the S CRH file.
     vp_vs : float, default 1.73
         S time = ``vp_vs``{.gd-no-link} times the P time plus ``s_offset``,
-        for a :data:`CrustModel` P model without ``s_velocity_model`` [POS].
+        for a :data:`CrustModel` P model without ``s_velocity_model`` [POS];
+        for the path of a P CRH file, the S velocities are P /
+        ``vp_vs``{.gd-no-link} (no default: give it or ``s_velocity_model``).
     s_offset : float, default 0.0
         Added to the S times computed from ``vp_vs``{.gd-no-link} (s) [PSM].
     use_catalog_trial : bool, default True
@@ -656,6 +690,9 @@ def locate(
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
     weight_codes(np.zeros(0), thresholds)  # checks the thresholds
+    velocity_model, s_velocity_model, vp_vs = _model_path(
+        velocity_model, s_velocity_model, vp_vs
+    )
     p_model, s_kw = _models(velocity_model, s_velocity_model, vp_vs, s_offset, False)
     # Bad settings and models fail before the catalog is read.
     _check(p_model, s_kw, _binding(settings))

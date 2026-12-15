@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import aseis.io as aio
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.relative import (
@@ -100,6 +101,13 @@ THREE_D_ALTERNATIVE = (
     "relocate with aseis.growclust.relocate and travel-time grids of the 3D "
     "model (grids=)"
 )
+
+
+def model_path(model):
+    """A velocity model given as a path, read
+    (:func:`aseis.io.as_velocity_model`; a 3D model refused); anything else
+    as given."""
+    return aio.as_velocity_model(model, program="HypoDD", only_1d=THREE_D_ALTERNATIVE)
 
 
 def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

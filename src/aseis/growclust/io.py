@@ -22,7 +22,7 @@ import pandas as pd
 import xarray as xr
 
 from aseis._aseis import growclust as _growclust
-from aseis.core.velocity import layered_model
+from aseis.core.velocity import layered_model, layered_model_from_profile
 
 PathLike = str | os.PathLike
 
@@ -212,50 +212,34 @@ def read_velocity_model(
     at the mean velocity of its depth range; points at different depths
     with the same velocities make one layer.
     """
-    d = _growclust.parse_velocity_model(_text(path), str(path))
+    return velocity_model_of(_text(path), str(path), datum, vpvs_factor, gradient_step)
+
+
+def velocity_model_of(
+    text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
+) -> xr.Dataset:
+    """:func:`read_velocity_model` of the file's ``text`` (``name`` names
+    it in error messages)."""
+    d = _growclust.parse_velocity_model(text, name)
     depth, vp, vs = d["depth"], d["vp"], d["vs"]
     if not gradient_step > 0:
         raise ValueError(f"gradient_step must be positive, got {gradient_step}")
     if not len(depth):
-        raise ValueError(f"{path}: the velocity model has no points")
+        raise ValueError(f"{name}: the velocity model has no points")
     if vpvs_factor < 0.01:  # GrowClust's default (Config::effective_vpvs)
         vpvs_factor = np.sqrt(3.0)
     vs = np.where(vs == 0.0, vp / vpvs_factor, vs)
     bad = ~np.isfinite(depth + vp + vs) | ~((vs > 0) & (vs < vp))
     if bad.any():
         raise ValueError(
-            f"{path}: velocity model point {int(np.argmax(bad)) + 1} must be "
+            f"{name}: velocity model point {int(np.argmax(bad)) + 1} must be "
             "finite with 0 < Vs < Vp"
         )
     if np.any(np.diff(depth) < 0):
-        raise ValueError(f"{path}: velocity model depths must not decrease")
-    tops, layer_vp, layer_vs = [], [], []
-    for k in range(len(depth) - 1):
-        z1, z2 = depth[k], depth[k + 1]
-        if z2 == z1:
-            continue  # an interface
-        n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
-        if vp[k] == vp[k + 1] and vs[k] == vs[k + 1]:
-            n = 1
-        # Mean velocity of each sublayer: the linear profile at its middle.
-        frac = (np.arange(n) + 0.5) / n
-        tops.extend(z1 + (z2 - z1) * np.arange(n) / n)
-        layer_vp.extend(vp[k] + (vp[k + 1] - vp[k]) * frac)
-        layer_vs.extend(vs[k] + (vs[k + 1] - vs[k]) * frac)
-    tops.append(depth[-1])  # the half-space
-    layer_vp.append(vp[-1])
-    layer_vs.append(vs[-1])
-    # Neighbouring layers with the same velocities are one layer.
-    keep = [0] + [
-        k
-        for k in range(1, len(tops))
-        if (layer_vp[k], layer_vs[k]) != (layer_vp[k - 1], layer_vs[k - 1])
-    ]
-    return layered_model(
-        np.asarray(tops)[keep] - datum,
-        np.asarray(layer_vp)[keep],
-        np.asarray(layer_vs)[keep],
-    )
+        raise ValueError(f"{name}: velocity model depths must not decrease")
+    model = layered_model_from_profile(depth, vp, vs, gradient_step=gradient_step)
+    # (the datum subtracted from the layer tops, as GrowClust's depths are)
+    return layered_model(model["depth"].values - datum, model["vp"], model["vs"])
 
 
 __all__ = [

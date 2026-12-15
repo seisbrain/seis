@@ -8,10 +8,13 @@ preferred origins with :func:`aseis.core.tables.output_results`.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pandas as pd
 import xarray as xr
 
+import aseis.io as aio
 from aseis.core import tables as T
 from aseis.core.params import reject_unknown
 from aseis.core.select import reference_origins
@@ -135,7 +138,7 @@ def relocate(
     catalog,
     stations: StationsLike,
     differential_times: pd.DataFrame,
-    velocity_model: xr.Dataset | None = None,
+    velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
     grids=None,
     projection=None,
@@ -188,8 +191,9 @@ def relocate(
     velocity_model : xarray.Dataset, optional
         1D model (:func:`aseis.core.velocity.layered_model`, depths in km
         below sea level), or a 3D model
-        (:func:`aseis.core.velocity.velocity_grid`; selects GrowClust3D);
-        give this or ``grids``.
+        (:func:`aseis.core.velocity.velocity_grid`; selects GrowClust3D),
+        or the path of a model file, read with
+        :func:`aseis.io.as_velocity_model`; give this or ``grids``.
     grids : Mapping or iterable, optional
         Travel-time grids (:mod:`aseis.core.grid`) keyed by ``(station
         label, phase)``, labels ``NET_STA_LOC``, as
@@ -327,6 +331,7 @@ def relocate(
     options = DEFAULTS.collect(locals(), _KEYWORDS + _PYTHON_KEYWORDS)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
+    velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")
     # Parameters and sizes are checked before anything is read or copied.
     with_grids = grids is not None or _is_3d(velocity_model)
     config = _config(options, with_grids or projection is not None, with_grids)

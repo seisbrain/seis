@@ -50,6 +50,7 @@ __all__ = [
     "is_layered",
     "layer_nodes",
     "layered_model",
+    "layered_model_from_profile",
     "layered_model_from_table",
     "layered_model_from_vp_vs",
     "layered_to_grid",
@@ -134,6 +135,64 @@ def layered_model_from_table(df: pd.DataFrame, *, name: str = "aseis") -> xr.Dat
         raise ValueError(f"velocity DataFrame is missing columns {sorted(missing)}")
     return layered_model(
         df["depth"].to_numpy(), df["vp"].to_numpy(), df["vs"].to_numpy(), name=name
+    )
+
+
+def layered_model_from_profile(
+    depth, vp, vs, *, gradient_step: float, name: str = "aseis"
+) -> xr.Dataset:
+    """
+    A :func:`layered_model` of a piecewise-linear profile: points
+    ``(depth, vp, vs)`` (km, km/s) with depths that do not decrease,
+    velocities linear between points at different depths, an interface
+    where two points share a depth, and the last point's velocities
+    continuing below it as the half-space.
+
+    A velocity gradient becomes layers of at most ``gradient_step`` km,
+    each at the velocity at its middle (the mean over the layer); two points
+    at different depths with the same velocities make one layer, and
+    neighbouring layers with the same velocities are merged. This is how
+    a GrowClust velocity model file (:func:`aseis.growclust.io.read_velocity_model`)
+    and a NonLinLoc ``LAYER`` model with gradients
+    (:func:`aseis.io.read_velocity_model`) become constant layers.
+    """
+    depth, vp, vs = (
+        _floats(np.atleast_1d(np.asarray(v)), n)
+        for v, n in zip((depth, vp, vs), ("depth", "vp", "vs"), strict=True)
+    )
+    if not gradient_step > 0:
+        raise ValueError(f"gradient_step must be positive, got {gradient_step}")
+    if not (len(depth) == len(vp) == len(vs)) or len(depth) == 0:
+        raise ValueError("depth, vp and vs must be non-empty and equally long")
+    if np.any(np.diff(depth) < 0):
+        raise ValueError("profile depths must not decrease")
+    tops, layer_vp, layer_vs = [], [], []
+    for k in range(len(depth) - 1):
+        z1, z2 = depth[k], depth[k + 1]
+        if z2 == z1:
+            continue  # an interface
+        n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
+        if vp[k] == vp[k + 1] and vs[k] == vs[k + 1]:
+            n = 1
+        # Mean velocity of each sublayer: the linear profile at its middle.
+        frac = (np.arange(n) + 0.5) / n
+        tops.extend(z1 + (z2 - z1) * np.arange(n) / n)
+        layer_vp.extend(vp[k] + (vp[k + 1] - vp[k]) * frac)
+        layer_vs.extend(vs[k] + (vs[k + 1] - vs[k]) * frac)
+    tops.append(depth[-1])  # the half-space
+    layer_vp.append(vp[-1])
+    layer_vs.append(vs[-1])
+    # Neighbouring layers with the same velocities are one layer.
+    keep = [0] + [
+        k
+        for k in range(1, len(tops))
+        if (layer_vp[k], layer_vs[k]) != (layer_vp[k - 1], layer_vs[k - 1])
+    ]
+    return layered_model(
+        np.asarray(tops)[keep],
+        np.asarray(layer_vp)[keep],
+        np.asarray(layer_vs)[keep],
+        name=name,
     )
 
 

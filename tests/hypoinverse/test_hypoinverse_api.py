@@ -527,7 +527,7 @@ def test_crust_models(dataset):
     with pytest.raises(ValueError, match="own S velocities"):
         locate(cat, dataset.inventory, dataset.model, vp_vs=1.7)
     with pytest.raises(TypeError, match="velocity_model must be"):
-        locate(cat, dataset.inventory, "model")
+        locate(cat, dataset.inventory, 1)
     # S velocities are only needed for S picks.
     m = dataset.model
     slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.0005))

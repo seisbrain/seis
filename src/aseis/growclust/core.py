@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TypeGuard
@@ -11,6 +12,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import aseis.io as aio
 from aseis._aseis import growclust as _growclust
 from aseis.core import grid as G
 from aseis.core import warnings as aw
@@ -316,7 +318,7 @@ def table_grid(max_depth: float, max_distance: float) -> dict[str, float]:
 
 
 def travel_time_tables(
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     max_depth: float,
     max_distance: float,
     *,
@@ -329,9 +331,10 @@ def travel_time_tables(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset
+    velocity_model : xarray.Dataset, str or PathLike
         1D model (:func:`aseis.core.velocity.layered_model`), depths in km
-        below sea level.
+        below sea level, or the path of a 1D model file
+        (:func:`aseis.io.as_velocity_model`).
     max_depth : float
         Deepest source (km below sea level); see :func:`table_grid`.
     max_distance : float
@@ -354,6 +357,7 @@ def travel_time_tables(
     The S ray-parameter cut is ``min_ray_parameter`` x ``vpvs_factor``,
     which defaults here to the model's mean Vp/Vs.
     """
+    velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")
     model = check_layered_model(velocity_model)
     depth, vp, vs = model_nodes(model, max_depth, datum)
     kwargs = {
@@ -1077,7 +1081,7 @@ def relocate_tables(
     events: pd.DataFrame,
     stations: StationsLike,
     differential_times: pd.DataFrame,
-    velocity_model: xr.Dataset | None = None,
+    velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
     grids=None,
     projection=None,
@@ -1135,7 +1139,8 @@ def relocate_tables(
         below sea level) for the travel-time tables, or a 3D model
         (:func:`aseis.core.velocity.velocity_grid`), whose travel-time
         grids :func:`aseis.nonlinloc.travel_time_grids` computes (selects
-        GrowClust3D); give this or ``grids``.
+        GrowClust3D); or the path of a model file, read with
+        :func:`aseis.io.as_velocity_model`; give this or ``grids``.
     grids : Mapping or iterable, optional
         Travel-time grids (``TIME`` or ``TIME2D`` DataArrays of
         :mod:`aseis.core.grid`, or Datasets with a ``time`` variable, as
@@ -1339,6 +1344,7 @@ def relocate_tables(
         )
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
+    velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")
     model_3d = _is_3d(velocity_model)
     with_grids = grids is not None or model_3d
     config = _config(options, with_grids or projection is not None, with_grids)

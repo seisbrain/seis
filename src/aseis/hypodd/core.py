@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Any
@@ -30,6 +31,7 @@ from aseis.hypodd._catalog import (
     differential_time_columns,
     dt_frame,
     model_columns,
+    model_path,
     results,
 )
 from aseis.hypodd._warnings import (
@@ -215,7 +217,7 @@ def _iterations(iterations) -> np.ndarray | None:
 def relocate_arrays(
     events: dict,
     stations: dict,
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     catalog_dt: dict | None = None,
     cross_dt: dict | None = None,
@@ -247,8 +249,9 @@ def relocate_arrays(
     stations : dict
         ``latitude``, ``longitude`` and ``elevation`` (m above the top of the model;
         stations below it are put on it).
-    velocity_model : xarray.Dataset
-        1D model (:func:`aseis.core.velocity.layered_model`); its top is HypoDD's
+    velocity_model : xarray.Dataset, str or PathLike
+        1D model (:func:`aseis.core.velocity.layered_model`), or the path of a 1D
+        model file (:func:`aseis.io.as_velocity_model`); its top is HypoDD's
         surface.
     catalog_dt : dict, optional
         Catalog differential times (dt.ct): ``event_1``, ``event_2``, ``station`` (rows
@@ -340,7 +343,7 @@ def relocate_arrays(
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
     ``m[i].as_py()`` one ``str``; a pyarrow scalar never equals a ``str``.
     """
-    top, vp, vs = model_columns(velocity_model)
+    top, vp, vs = model_columns(model_path(velocity_model))
     return _hypodd.relocate(
         events,
         stations,
@@ -401,7 +404,7 @@ def _ray_shape(arrays: list[np.ndarray]) -> tuple[int, ...]:
 
 
 def travel_times(
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     phase,
     source_x,
     source_y,
@@ -415,9 +418,9 @@ def travel_times(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset
+    velocity_model : xarray.Dataset, str or PathLike
         1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
-        sea level.
+        sea level, or the path of a 1D model file (:func:`aseis.io.as_velocity_model`).
     phase : str or array_like
         "P" or "S", or an array of them (or of the codes 0 and 1).
     source_x : array_like
@@ -462,6 +465,7 @@ def travel_times(
     never traces such paths, because it raises stations below the top of the model to
     the top.
     """
+    velocity_model = model_path(velocity_model)
     require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
     model = check_layered_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
@@ -510,7 +514,7 @@ def _empty_stations() -> dict[str, np.ndarray]:
 def catalog_differential_times(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | None = None,
+    velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
     min_weight: float | None = None,
     max_distance: float | None = None,
@@ -529,9 +533,10 @@ def catalog_differential_times(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, optional
-        A 1D model; only its top is used, as the datum of the depths; by default
-        sea level.
+    velocity_model : xarray.Dataset, str or PathLike, optional
+        A 1D model, or the path of a 1D model file
+        (:func:`aseis.io.as_velocity_model`); only its top is used, as the datum of
+        the depths; by default sea level.
     min_weight : float, default 0
         Picks with a smaller (non-negative) weight are not used (MINWGHT).
     max_distance : float, default 500
@@ -603,7 +608,7 @@ def catalog_differential_times(
         "min_observations": min_observations,
         "max_observations": max_observations,
     }
-    model = velocity_model
+    model = model_path(velocity_model)
     if model is None:
         model = layered_model([0.0], [6.0], [3.5])
     model_columns(model)
@@ -758,6 +763,7 @@ def _run(
     inputs and the table. The picks are read only for ph2dt, or when
     ``keep_picks`` (an output built from the tables)."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
+    velocity_model = model_path(velocity_model)
     use_catalog = _check(opt, velocity_model)
     ph2dt_picks = use_catalog and opt["catalog_dt"] is None
     inputs = collect(
@@ -889,7 +895,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
 def relocate_tables(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -922,9 +928,10 @@ def relocate_tables(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset
+    velocity_model : xarray.Dataset, str or PathLike
         1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
-        sea level; its top is HypoDD's surface.
+        sea level, or the path of a 1D model file
+        (:func:`aseis.io.as_velocity_model`); its top is HypoDD's surface.
     catalog_dt : DataFrame, optional
         Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
         default made from the picks by ph2dt.
@@ -1094,7 +1101,7 @@ def relocate_tables(
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -1128,9 +1135,10 @@ def relocate(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset
+    velocity_model : xarray.Dataset, str or PathLike
         1D model (:func:`aseis.core.velocity.layered_model`), layer tops in km below
-        sea level; its top is HypoDD's surface.
+        sea level, or the path of a 1D model file
+        (:func:`aseis.io.as_velocity_model`); its top is HypoDD's surface.
     catalog_dt : DataFrame, optional
         Catalog differential times (dt.ct), an :mod:`aseis.core.relative` table; by
         default made from the picks by ph2dt.

@@ -193,8 +193,8 @@ def locate(
     Locate the events of a catalog with Hypoinverse.
 
     The catalog is read, and the results written, by the same code as
-    :func:`aseis.hypoinverse.locate` (``aseis.hypoinverse._catalog``), and
-    the defaults are its :data:`aseis.hypoinverse.DEFAULTS`.
+    `aseis.hypoinverse.locate()` (``aseis.hypoinverse._catalog``), and
+    the defaults are its `aseis.hypoinverse.DEFAULTS`.
 
     Parameters
     ----------
@@ -206,7 +206,7 @@ def locate(
     stations
         Inventory or DataFrame with the coordinates of the picked channels.
     velocity_model
-        1D model (:func:`aseis.core.velocity.layered_model`). Its top is
+        1D model (`aseis.core.velocity.layered_model()`). Its top is
         taken as the station datum: Hypoinverse homogeneous-layer (CRH)
         models place stations on the model surface, and S travel times use
         the model's S velocities.
@@ -220,7 +220,7 @@ def locate(
         fix codes with trials from the archive headers (format 3).
     use_catalog_trial
         Start from each event's reference origin, as
-        :func:`aseis.hypoinverse.locate` describes (the depth converted to
+        `aseis.hypoinverse.locate()` describes (the depth converted to
         a model depth with the depth datum at the origin's epicenter);
         otherwise Hypoinverse starts below the earliest station.
     min_stations
@@ -240,7 +240,7 @@ def locate(
     timeout
         Seconds after which the run is aborted.
     inplace
-        As in :func:`aseis.hypoinverse.locate`.
+        As in `aseis.hypoinverse.locate()`.
 
     Returns
     -------
@@ -312,7 +312,7 @@ def locate(
 
 def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
     """
-    The origin and arrival rows (:func:`aseis.hypoinverse._catalog.results`)
+    The origin and arrival rows (`aseis.hypoinverse._catalog.results()`)
     of the archive events ``located`` (event row: archive event), their
     readings matched to the picks.
     """

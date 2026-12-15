@@ -1,7 +1,7 @@
 """
 Event numbers for formats whose event ids are integers (HypoDD's and
 GrowClust's files). Their writers never number events: they refuse an id
-that is not an integer (:func:`integer_ids`), and :func:`number_events`
+that is not an integer (`integer_ids()`), and `number_events()`
 numbers the events of tables first, returning the mapping so that results
 read back from the original programs can be joined to the text ids.
 """
@@ -53,19 +53,29 @@ def event_numbers(ids: Iterable[str], *, max_number: int = _MAX) -> dict[str, in
 
 def number_events(tables) -> tuple[EventTables, dict[str, int]]:
     """
-    Number the events of ``tables`` for a file format whose event ids are
-    integers (HypoDD's and GrowClust's): new event tables whose
-    ``event_id`` columns (in every table) hold the numbers as text, and the
-    mapping of each original id to its number, to join results read back
-    from such files to the original ids.
+    Number events for a file format whose event ids are integers.
 
-    An id that is the decimal text of an integer (``"123"``) keeps its
-    number; every other id (``"smi:local/event/1"``, ``"007"``) is numbered
-    after the largest kept, in order of first appearance (in the events
-    table, then the other tables). ``tables`` is anything
-    :func:`aseis.core.to_tables` reads (event tables, an ObsPy or obsplus
-    pydantic catalog); it is not changed. The writers of integer-id
-    formats never number events themselves: they refuse other ids.
+    HypoDD's and GrowClust's formats have integer event ids. An id that is
+    the decimal text of an integer (``"123"``) keeps its number; every other
+    id (``"smi:local/event/1"``, ``"007"``) is numbered after the largest
+    kept, in order of first appearance (in the events table, then the other
+    tables). The writers of integer-id formats never number events
+    themselves: they refuse other ids.
+
+    Parameters
+    ----------
+    tables : EventTables, Catalog or pydantic catalog
+        Anything `aseis.core.to_tables()` reads (event tables, an ObsPy or
+        obsplus pydantic catalog); it is not changed.
+
+    Returns
+    -------
+    numbered : EventTables
+        New event tables whose ``event_id`` columns (in every table) hold
+        the numbers as text.
+    mapping : dict of str to int
+        The number of each original id, to join results read back from
+        such files to the original ids.
 
     Examples
     --------
@@ -99,9 +109,9 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
 def integer_ids(values, what: str) -> np.ndarray:
     """
     Event ids to write to an integer-id format, as int64: integers, or the
-    decimal text of one (as :func:`number_events` writes them). ``ValueError``
+    decimal text of one (as `number_events()` writes them). ``ValueError``
     naming ``what`` (the column) for any other id, pointing to
-    :func:`number_events`; ids are never numbered or truncated here.
+    `number_events()`; ids are never numbered or truncated here.
     """
     series = pd.Series(values, copy=False)
     if series.dtype.kind == "i":

@@ -13,7 +13,7 @@ VERSION = "0.2.2"
 
 
 def load() -> ModuleType | None:
-    """The original ``pyocto`` module, None unless version :data:`VERSION`
+    """The original ``pyocto`` module, None unless version `VERSION`
     is installed."""
     try:
         if importlib.metadata.version("pyocto") != VERSION:
@@ -24,7 +24,7 @@ def load() -> ModuleType | None:
 
 
 def available() -> bool:
-    """Whether the original is installed (see :func:`load`)."""
+    """Whether the original is installed (see `load()`)."""
     return load() is not None
 
 
@@ -41,7 +41,7 @@ def associate(
     n_threads=n_threads, **config).associate(picks, stations)``.
 
     ``velocity_model`` is a model of the original module (from
-    :func:`load`), or ``("0d", p_velocity, s_velocity, tolerance[,
+    `load()`), or ``("0d", p_velocity, s_velocity, tolerance[,
     association_cutoff_distance])`` or ``("1d", path, tolerance[, ...])``
     for its ``VelocityModel0D`` and ``VelocityModel1D``.
     """

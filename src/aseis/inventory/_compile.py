@@ -1,4 +1,4 @@
-"""ObsPy responses as the columns of :mod:`aseis._aseis.response`, the
+"""ObsPy responses as the columns of `aseis._aseis.response`, the
 lookup of each trace's response, and the aggregated warnings."""
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _sampling_rate(response: Response, stage: Any) -> float:
 
 
 def _stage_columns(response: Response, stage: Any, cols: dict) -> None:
-    """Append one stage to ``cols`` (see :func:`compile_responses`)."""
+    """Append one stage to ``cols`` (see `compile_responses()`)."""
     coefficients: list[float] = []
     denominators: list[float] = []
     zeros: list[complex] = []
@@ -171,7 +171,7 @@ def compile_responses(
     start_stage: int | None = None,
     end_stage: int | None = None,
 ) -> dict:
-    """The columns :mod:`aseis._aseis.response` reads for ``responses``
+    """The columns `aseis._aseis.response` reads for ``responses``
     (ObsPy ``Response`` objects, not modified), with the stages from
     ``start_stage`` to ``end_stage`` (as ObsPy, which ignores the others).
     ``names`` name the responses in error messages."""
@@ -250,7 +250,7 @@ _OFFSETS = {
 
 
 def _concat(parts: list[dict]) -> dict:
-    """The columns of several :func:`compile_responses` results, in order."""
+    """The columns of several `compile_responses()` results, in order."""
     out: dict[str, Any] = {}
     for k in parts[0]:
         if k == "input_units":
@@ -272,7 +272,7 @@ def compile_any(
     start_stage: int | None = None,
     end_stage: int | None = None,
 ) -> dict:
-    """:func:`compile_responses` of ObsPy ``Response`` objects and of
+    """`compile_responses()` of ObsPy ``Response`` objects and of
     responses of aseis's lazy inventories (compiled from the document)."""
     from aseis.inventory._inventory import RustResponse
 
@@ -371,7 +371,7 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
     the distinct ``Response`` objects, the index of each trace's, and the
     ids of traces with several matches (the first wins). ``ValueError``
     names a trace without one; ``TypeError`` for an attached
-    ``stats.response`` of another type; :class:`Unrecognised` for an
+    ``stats.response`` of another type; `Unrecognised` for an
     inventory argument aseis does not handle."""
     responses: list = []
     seen: dict[int, int] = {}
@@ -425,7 +425,7 @@ def _listing(ids: Sequence[str]) -> str:
 
 
 def warn(kind: str, ids: Sequence[str], stacklevel: int) -> None:
-    """One :class:`ResponseWarning` of ``kind`` for ``ids`` (none for no
+    """One `ResponseWarning` of ``kind`` for ``ids`` (none for no
     ids), attributed ``stacklevel`` frames above the caller (1: the
     caller itself)."""
     if not len(ids):
@@ -454,7 +454,7 @@ def warn_diagnostics(
     res: dict, ids: Sequence[str], hide_mismatch: bool, stacklevel: int
 ) -> None:
     """The warnings of the diagnostics of the bindings' result ``res``
-    (one entry per id), as :func:`warn`."""
+    (one entry per id), as `warn()`."""
     keys = {
         "list": "list_extrapolated",
         "polynomial": "polynomial_offset",

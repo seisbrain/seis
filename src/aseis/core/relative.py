@@ -87,9 +87,9 @@ def check_differential_times(
 ) -> pd.DataFrame:
     """
     Validate a differential time table and normalize it to
-    :data:`DT_ALL_COLUMNS`: ids as text (:func:`aseis.core._keys.id_strings`,
+    `DT_ALL_COLUMNS`: ids as text (`aseis.core._keys.id_strings()`,
     so ObsPy and pydantic resource ids give their id), ``phase`` P or S
-    (:func:`aseis.core.select.phase_kind`: a first arrival, ``P``, ``Pg``,
+    (`aseis.core.select.phase_kind()`: a first arrival, ``P``, ``Pg``,
     ``Pn``...; ``pP``, ``PKP`` and other phases are a ``ValueError``),
     ``cc`` NaN when not given.
 
@@ -100,8 +100,8 @@ def check_differential_times(
     therefore reads as a catalog time; give ``kind`` to tell them apart.
 
     ``reads_cc`` is for callers that read ``cc`` (GrowClust's rxcor,
-    :func:`growclust_rxcor`): a table without a ``cc`` column then raises
-    one :class:`aseis.core.warnings.MissingCorrelationWarning`, since every
+    `growclust_rxcor()`): a table without a ``cc`` column then raises
+    one `aseis.core.warnings.MissingCorrelationWarning`, since every
     rxcor becomes 1.0 and ``min_cc`` selects nothing out (``weight`` is not
     read as a correlation).
     """
@@ -158,7 +158,7 @@ def _dt_kinds(kind: pd.Series | None, cc: pd.Series):
 
 
 class DtEvents(NamedTuple):
-    """The events of the rows of a differential time table (:func:`dt_events`)."""
+    """The events of the rows of a differential time table (`dt_events()`)."""
 
     #: Position of each row's ``event_id_1`` in the event ids, -1 if unknown.
     event_1: np.ndarray
@@ -178,8 +178,8 @@ def dt_events(dt: pd.DataFrame, event_ids) -> DtEvents:
     Unknown ids are not an error here: they give -1, rows with one are
     ``~known``, and ``unknown`` names them, for the program to leave those
     rows out with its own warning (as GrowClust and HypoDD do). Ids are
-    compared as text (:func:`aseis.core._keys.id_strings`, as
-    :func:`check_differential_times` gives them) on both sides, so event
+    compared as text (`aseis.core._keys.id_strings()`, as
+    `check_differential_times()` gives them) on both sides, so event
     number 1 matches ``"1"``, and ids that are equal as text are not unique.
     """
     events = pd.Index(id_strings(pd.Series(event_ids, dtype=object)))
@@ -198,7 +198,7 @@ def dt_events(dt: pd.DataFrame, event_ids) -> DtEvents:
 def _text_codes(column: pd.Series) -> tuple[np.ndarray, pd.Series]:
     """
     Codes of a column of ids into its distinct ids as text
-    (:func:`aseis.core._keys.id_strings`; the texts may repeat). A str or
+    (`aseis.core._keys.id_strings()`; the texts may repeat). A str or
     integer column is factorized first, so only its distinct values are
     converted; any other column (object, float) is converted first, since
     factorizing would merge values that differ as text (``1`` and ``1.0``,
@@ -222,19 +222,19 @@ def _located(t) -> pd.DataFrame:
 
 def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
     """
-    A differential time table (:data:`DT_ALL_COLUMNS`) of pairs of picks:
+    A differential time table (`DT_ALL_COLUMNS`) of pairs of picks:
     row ``i`` pairs pick ``pick_1[i]`` with pick ``pick_2[i]`` (positions in
     ``picks``, which has ``event_id``, ``network``, ``station`` and
-    ``phase``, e.g. from :func:`aseis.core.select.phase_picks`), at the
+    ``phase``, e.g. from `aseis.core.select.phase_picks()`), at the
     same station and phase. ``dt`` is ``travel_times[pick_1] -
     travel_times[pick_2]`` (seconds, one travel time per pick); ``weight``
     is given per row, or by default the mean of the absolute values of the
-    two picks' :func:`aseis.core.select.pick_weights` (from
+    two picks' `aseis.core.select.pick_weights()` (from
     ``time_weight``), (|w1| + |w2|) / 2, as HypoDD's ph2dt forms a pair's
     weight (a negative pick weight is its flag to select the reading, not
     a negative weight; OFR 01-113), so a default weight is never negative;
     ``cc`` is NaN and ``kind`` "ct". The table that
-    :func:`catalog_differential_times` returns, for programs with their
+    `catalog_differential_times()` returns, for programs with their
     own pair selection (e.g. HypoDD's ph2dt).
     """
     # (Empty lists are float arrays: no positions.)
@@ -289,7 +289,7 @@ def catalog_differential_times(
     Differential travel times between event pairs from catalog picks.
 
     For every pair of events whose reference origins
-    (:func:`aseis.core.select.preferred_origins`) are close enough, the
+    (`aseis.core.select.preferred_origins()`) are close enough, the
     travel-time differences of the P and S phases picked at the same
     station by both events. A travel time is the pick time minus the origin
     time, exact to the nanosecond before the conversion to float; the first
@@ -300,7 +300,7 @@ def catalog_differential_times(
     ----------
     catalog : Catalog or EventTables
         The events and their picks: anything
-        :func:`aseis.core.tables.to_tables` accepts.
+        `aseis.core.tables.to_tables()` accepts.
     max_separation : float, default 10.0
         Largest distance between the hypocentres of a pair (km, straight
         line on the 6371 km sphere; a missing depth counts as 0).
@@ -310,11 +310,11 @@ def catalog_differential_times(
     Returns
     -------
     pandas.DataFrame
-        One row per observation with the columns :data:`DT_ALL_COLUMNS`,
+        One row per observation with the columns `DT_ALL_COLUMNS`,
         ordered by the events' order, then network, station and phase.
         ``weight`` is the mean of the absolute values of the two picks'
         weights, (|w1| + |w2|) / 2 as in HypoDD's ph2dt (see
-        :func:`dt_table`), a pick's weight being its arrival's
+        `dt_table()`), a pick's weight being its arrival's
         ``time_weight`` where that is set and finite and 1.0 otherwise.
         Only the averaging was checked against ph2dt (which reads its
         per-pick weights from its input file); this is aseis's one catalog

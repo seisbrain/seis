@@ -1,13 +1,13 @@
 """
 The velocity model files of the programs, read as velocity models
-(:func:`aseis.io.read_velocity_model`) by each program's own parser.
+(`aseis.io.read_velocity_model()`) by each program's own parser.
 
 - ``hypoinverse.crh``: a Hypoinverse CRH file holds one wave's layers, so
   the 1D model needs ``vp_vs=`` (S = P / ``vp_vs``) or ``s_source=`` (a CRH
   file of the S layers; the model's layers are split at the tops of both).
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read as
-  :func:`aseis.growclust.io.read_velocity_model` reads them (gradients cut
+  `aseis.growclust.io.read_velocity_model()` reads them (gradients cut
   into layers of ``gradient_step`` km, depths from ``datum``).
 - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
   file (or of a file of them); velocity gradients need ``gradient_step=``
@@ -17,7 +17,7 @@ The velocity model files of the programs, read as velocity models
   present) ``<root>.S.mod`` (``.hdr`` and ``.buf``), as a 3D model in
   km/s; the source names either grid's file or root, or ``<root>``.
 - ``hypodd.inp``: the model section of hypoDD.inp, its first layer top
-  moved to 0 as :func:`aseis.hypodd.io.read_inputs` moves it; only with
+  moved to 0 as `aseis.hypodd.io.read_inputs()` moves it; only with
   ``format="hypodd.inp"``.
 
 The text formats are recognized by their own parsers on the first 64 KiB

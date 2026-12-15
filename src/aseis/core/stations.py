@@ -30,12 +30,27 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     """
     Return one row per channel with coordinates.
 
-    ``stations`` is an ObsPy Inventory or a DataFrame with network, station,
-    latitude, longitude and elevation (m) columns, and optionally location,
-    channel and depth. Inventory stations without channels contribute one
-    row with empty location and channel codes. A channel table (one this
-    function returned) is returned as is, without a copy, so functions that
-    take ``stations`` accept one built once for several calls.
+    Parameters
+    ----------
+    stations : obspy.Inventory or pandas.DataFrame
+        An ObsPy Inventory or a DataFrame with network, station, latitude,
+        longitude and elevation (m) columns, and optionally location, channel
+        and depth. Inventory stations without channels contribute one row with
+        empty location and channel codes. A channel table (one this function
+        returned) is returned as is, without a copy, so functions that take
+        ``stations`` accept one built once for several calls.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The columns of `CHANNEL_COLUMNS`: network, station, location, channel,
+        latitude, longitude, elevation (m) and depth (m, burial depth of the
+        sensor, 0 where missing), one row per channel.
+
+    Raises
+    ------
+    TypeError
+        If ``stations`` is neither an Inventory nor a DataFrame.
     """
     if is_channel_table(stations):
         return stations
@@ -95,7 +110,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
 
 def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
     """
-    Whether ``df`` is a channel table as :func:`channel_table` returns it:
+    Whether ``df`` is a channel table as `channel_table()` returns it:
     exactly its columns, text codes without missing values, float
     coordinates, no missing depth, one row per channel.
     """
@@ -122,6 +137,16 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
     Return one row per network and station.
 
     The coordinates are those of the first channel listed for the station.
+
+    Parameters
+    ----------
+    stations : obspy.Inventory or pandas.DataFrame
+        Anything `channel_table()` accepts.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns network, station, latitude, longitude and elevation (m).
     """
     out = first_channels(channel_table(stations))
     return out[
@@ -132,7 +157,7 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
 class StationLookup:
     """
     Find coordinates for a channel, falling back to station level (the rule
-    of :func:`aseis.core.select.join_stations`, one channel at a time).
+    of `aseis.core.select.join_stations()`, one channel at a time).
     """
 
     def __init__(self, stations: StationsLike):

@@ -1,10 +1,10 @@
 """
-FDSN StationXML: :func:`read_inventory` (``aseis.read_inventory``, Rust
+FDSN StationXML: `read_inventory()` (``aseis.read_inventory``, Rust
 reader into a lazy ObsPy-compatible inventory, ObsPy for everything else)
-and :func:`write_stationxml`.
+and `write_stationxml()`.
 
-:func:`aseis.io.read_stations` reads StationXML into a channel table
-(:func:`aseis.core.stations.channel_table`); ObsPy's other inventory formats
+`aseis.io.read_stations()` reads StationXML into a channel table
+(`aseis.core.stations.channel_table()`); ObsPy's other inventory formats
 (``SC3ML``, ``STATIONTXT``, ``RESP``, ...) are read when named with
 ``format=``.
 """
@@ -28,7 +28,7 @@ __all__ = ["read_inventory", "write_stationxml"]
 def inventory_of(stations) -> Inventory:
     """
     ``stations`` as an ObsPy Inventory: an Inventory as it is; a station or
-    channel table (:func:`aseis.core.stations.channel_table`) as networks
+    channel table (`aseis.core.stations.channel_table()`) as networks
     of stations of channels with the table's coordinates (a row with an
     empty channel code is a station without channels; a station's
     coordinates are its first row's).
@@ -77,18 +77,24 @@ def write_inventory(stations, path, format: str, **options) -> None:
 
 def write_stationxml(stations, path) -> None:
     """
-    Write ``stations`` (an ObsPy or aseis Inventory, or a station or channel
-    table) as FDSN StationXML to ``path`` (a path, written atomically and
-    compressed by a ``.gz``, ``.bz2``, ``.xz`` or ``.zst`` suffix, or a
-    binary file object). A table gives networks, stations and channels with
-    coordinates only.
+    Write stations as FDSN StationXML.
+
+    A table gives networks, stations and channels with coordinates only.
+
+    Parameters
+    ----------
+    stations : Inventory or DataFrame
+        An ObsPy or aseis Inventory, or a station or channel table.
+    path : str, os.PathLike or file object
+        A path, written atomically and compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix, or a binary file object.
     """
     write_inventory(stations, path, "STATIONXML")
 
 
 def read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
     """The channel table of an inventory file read by
-    :func:`read_inventory` (``format`` None: StationXML or detected by
+    `read_inventory()` (``format`` None: StationXML or detected by
     ObsPy)."""
     from aseis.io._obspy import on_disk
 

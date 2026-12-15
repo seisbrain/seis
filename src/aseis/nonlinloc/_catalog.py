@@ -1,6 +1,6 @@
 """
-The catalog side of :func:`aseis.nonlinloc.locate`: the picks of event
-tables (:mod:`aseis.core.tables`) in, origin and arrival rows of the
+The catalog side of `aseis.nonlinloc.locate()`: the picks of event
+tables (`aseis.core.tables`) in, origin and arrival rows of the
 results out. Catalogs are read and results returned through the shared
 event tables, so ObsPy and obsplus pydantic catalogs and event tables are
 all accepted.
@@ -34,7 +34,7 @@ KM_PER_DEG = math.pi * EARTH_RADIUS_KM / 180.0
 def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     """
     The usable P and S picks of the events of ``tables``
-    (:func:`aseis.core.select.phase_picks`), in event order and, within an
+    (`aseis.core.select.phase_picks()`), in event order and, within an
     event, in pick order, with ``event`` (row of ``tables.events``),
     ``label`` (the station's grid label) and ``error`` (s): the pick's
     uncertainty when finite and above 0, ``uncertainty`` when missing or
@@ -110,10 +110,10 @@ def result_rows(
     located: np.ndarray,
 ) -> dict[str, pd.DataFrame]:
     """
-    New ``origins`` and ``arrivals`` rows (:func:`aseis.core.tables.new_rows`)
+    New ``origins`` and ``arrivals`` rows (`aseis.core.tables.new_rows()`)
     of the ``located`` events of ``res``, the result of
-    :func:`aseis.nonlinloc.locate_arrays` for rows ``order`` of
-    ``tables.events`` and the picks of :func:`collect`.
+    `aseis.nonlinloc.locate_arrays()` for rows ``order`` of
+    ``tables.events`` and the picks of `collect()`.
     """
     ids = tables.events["event_id"].to_numpy(dtype=object)[order]
     rows = np.flatnonzero(located)

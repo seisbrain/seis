@@ -2,9 +2,9 @@
 NonLinLoc (Lomax) probabilistic, non-linear earthquake location, computed
 by the Rust rewrite: travel-time grids (Vel2Grid, Grid2Time with
 Podvin-Lecomte or fast-marching solvers), location (NLLoc oct-tree and grid
-search) and NonLinLoc file formats. See :func:`locate` for catalogs,
-:func:`locate_arrays` for plain arrays. Grids are xarray objects
-(:mod:`aseis.core.grid`) and projections :class:`aseis.core.proj.Projection`.
+search) and NonLinLoc file formats. See `locate()` for catalogs,
+`locate_arrays()` for plain arrays. Grids are xarray objects
+(`aseis.core.grid`) and projections `aseis.core.proj.Projection`.
 """
 
 from aseis.nonlinloc._files import (

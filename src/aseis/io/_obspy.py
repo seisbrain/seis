@@ -1,7 +1,7 @@
 """
 QuakeML and ObsPy's other event and inventory formats, read and written
-through ObsPy: events become :class:`aseis.core.EventTables`
-(:func:`aseis.core.to_tables`), inventories channel tables.
+through ObsPy: events become `aseis.core.EventTables`
+(`aseis.core.to_tables()`), inventories channel tables.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def read_events(src: Source, format: str | None = None, **options) -> EventTable
 
 
 def write_events(catalog, dest, format: str, **options) -> None:
-    """Write ``catalog`` (anything :func:`aseis.core.to_tables` reads) with
+    """Write ``catalog`` (anything `aseis.core.to_tables()` reads) with
     ObsPy's ``format`` writer to ``dest``."""
     catalog = to_obspy(catalog)
     write_bytes(dest, obspy_bytes(catalog, format, "events", options))

@@ -1,6 +1,6 @@
 """
 GrowClust (Trugman & Shearer) relative relocation from differential times.
-See :func:`relocate`.
+See `relocate()`.
 """
 
 from aseis.core.relative import catalog_differential_times

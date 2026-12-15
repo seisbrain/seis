@@ -1,18 +1,18 @@
 """
 NetCDF and zarr: grids and velocity models as xarray objects
-(:mod:`aseis.core.grid`, :mod:`aseis.core.velocity`).
+(`aseis.core.grid`, `aseis.core.velocity`).
 
-Reading is lazy: :func:`read_netcdf` and :func:`read_zarr` open the file
-with :func:`xarray.open_dataset` (no dask), and values are read when first
+Reading is lazy: `read_netcdf()` and `read_zarr()` open the file
+with `xarray.open_dataset()` (no dask), and values are read when first
 used (a 1D velocity model, a few numbers, is read whole and checked
 when it is opened). Call ``.load()`` before passing a grid to a function that checks it
-(:func:`aseis.core.grid.check_grid` refuses lazy values), and ``.close()``
+(`aseis.core.grid.check_grid()` refuses lazy values), and ``.close()``
 (or use a ``with`` block) to release the file, which on Windows cannot be
 replaced or deleted while open.
 
 The grid attrs that are tuples (``spacing``, ``source``) come back as
 tuples of floats (NetCDF stores them as arrays and zarr as lists), so a
-grid written and read back passes :func:`~aseis.core.grid.check_grid` as it
+grid written and read back passes `~~aseis.core.grid.check_grid()` as it
 did. Values are written without a fill value, so every bit pattern (NaN
 payloads of packed angle words included) reads back unchanged. A grid
 DataArray is stored as a file of one variable.
@@ -136,21 +136,57 @@ def _open_netcdf(src: Source, engine: str | None) -> xr.Dataset:
 
 def read_netcdf(source=None, *, engine: str | None = None) -> xr.Dataset:
     """
-    A NetCDF file (3, or 4 with the ``aseis[io]`` extra) from ``source`` (a
-    path, bytes or a file object, compressed or not) as a lazily loaded
-    Dataset with its attrs normalized (see the module docstring).
-    ``engine`` is passed to :func:`xarray.open_dataset`. ``ValueError`` if
-    it cannot be read.
+    Read a NetCDF file as a lazily loaded Dataset.
+
+    NetCDF 3 is always read; NetCDF 4 needs the ``aseis[io]`` extra.
+
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, bytes or a file object, compressed or not.
+    engine : str, optional
+        Passed to `xarray.open_dataset()`.
+
+    Returns
+    -------
+    xarray.Dataset
+        The file's contents, loaded lazily, with its attrs normalized (see the
+        module docstring).
+
+    Raises
+    ------
+    ValueError
+        If it cannot be read.
+    ImportError
+        For a NetCDF 4 (HDF5) file without ``engine`` when h5netcdf and h5py
+        (or netCDF4) are not installed.
     """
     return _open_netcdf(open_source(source), engine)
 
 
 def write_netcdf(data, path, *, engine: str | None = None) -> None:
     """
-    Write a grid (DataArray) or a Dataset to the NetCDF file ``path``,
-    atomically (a temporary file next to it, renamed over it). ``engine``
-    is passed to :meth:`xarray.Dataset.to_netcdf`; NetCDF 4 compresses
-    internally, so ``path`` takes no compression suffix.
+    Write a grid (DataArray) or a Dataset to a NetCDF file, atomically.
+
+    The file is written as a temporary file next to ``path`` and renamed over
+    it.
+
+    Parameters
+    ----------
+    data : xarray.DataArray or xarray.Dataset
+        The grid or Dataset to write.
+    path : str or os.PathLike
+        The NetCDF file. NetCDF 4 compresses internally, so ``path`` takes no
+        compression suffix.
+    engine : str, optional
+        Passed to `xarray.Dataset.to_netcdf()`.
+
+    Raises
+    ------
+    ValueError
+        If ``path`` has a compression suffix.
+    TypeError
+        If ``path`` is not a path, or ``data`` is not a DataArray or Dataset.
     """
     dest = require_path(path, "NetCDF")
     if dest.suffix.lower() in COMPRESSIONS:
@@ -177,19 +213,54 @@ def _open_zarr(src: Source) -> xr.Dataset:
 
 
 def read_zarr(path) -> xr.Dataset:
-    """A zarr store (a directory; needs the ``aseis[io]`` extra) as a lazily
-    loaded Dataset with its attrs normalized (see the module docstring)."""
+    """
+    Read a zarr store as a lazily loaded Dataset.
+
+    Needs the ``aseis[io]`` extra.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The zarr store, a directory.
+
+    Returns
+    -------
+    xarray.Dataset
+        The store's contents, loaded lazily, with its attrs normalized (see
+        the module docstring).
+
+    Raises
+    ------
+    ImportError
+        If the zarr package is not installed.
+    ValueError
+        If ``path`` is not a directory or cannot be read as a zarr store.
+    """
     return _open_zarr(open_source(path))
 
 
 def write_zarr(data, path) -> None:
     """
-    Write a grid (DataArray) or a Dataset as the new zarr store (directory)
-    ``path`` (needs the ``aseis[io]`` extra). The store is written next to
-    it and renamed into place when complete, so ``path`` is never a part of
-    one. ``FileExistsError`` if ``path`` exists: a directory cannot be
-    replaced in one step on every platform, and a store opened lazily
-    elsewhere would read the new chunks with its old metadata.
+    Write a grid (DataArray) or a Dataset as a new zarr store.
+
+    Needs the ``aseis[io]`` extra. The store is written next to ``path`` and
+    renamed into place when complete, so ``path`` is never a part of one.
+
+    Parameters
+    ----------
+    data : xarray.DataArray or xarray.Dataset
+        The grid or Dataset to write.
+    path : str or os.PathLike
+        The new zarr store (a directory).
+
+    Raises
+    ------
+    FileExistsError
+        If ``path`` exists: a directory cannot be replaced in one step on
+        every platform, and a store opened lazily elsewhere would read the
+        new chunks with its old metadata.
+    ImportError
+        If the zarr package is not installed.
     """
     _require_zarr()
     dest = require_path(path, "a zarr store")
@@ -204,9 +275,9 @@ def write_zarr(data, path) -> None:
 def _as_kind(ds: xr.Dataset, kind: str, name: str):
     """A grid file of one variable as its DataArray (as written), of
     several as the Dataset; a velocity model always as the Dataset: a 1D
-    model read and checked (:func:`aseis.core.velocity.check_layered_model`),
+    model read and checked (`aseis.core.velocity.check_layered_model()`),
     a 3D one after the checks that need no values (they stay lazy; see
-    :func:`aseis.core.velocity.check_velocity_grid` for the rest)."""
+    `aseis.core.velocity.check_velocity_grid()` for the rest)."""
     if kind == "velocity_model" and is_layered(ds):
         with ds:
             ds.load()

@@ -1,7 +1,7 @@
 """A lazy ObsPy ``Inventory`` read by aseis's StationXML reader (Rust).
 
-:func:`read_inventory` reads FDSN StationXML in Rust and returns an
-:class:`Inventory` (an ``obspy.Inventory`` subclass) that holds the parsed
+`read_inventory()` reads FDSN StationXML in Rust and returns an
+`Inventory` (an ``obspy.Inventory`` subclass) that holds the parsed
 document instead of ObsPy objects. ObsPy's objects are built, with ObsPy's
 own reader functions on the XML of each part, when they are first needed:
 any use of ``networks`` (iterating, indexing, ``write``, ``plot``,
@@ -21,7 +21,7 @@ makes new ones, as ObsPy's ``select`` makes shallow copies).
 
 Documents the reader does not read exactly as ObsPy would (other formats,
 encodings, values ObsPy warns about, see ``crates/aseis-stationxml``) are
-read by ObsPy, whose result is returned as an aseis :class:`Inventory`.
+read by ObsPy, whose result is returned as an aseis `Inventory`.
 """
 
 from __future__ import annotations
@@ -460,9 +460,13 @@ def _view(inv: Inventory) -> _View | None:
 
 
 class Inventory(obspy.Inventory):
-    """An ObsPy ``Inventory`` whose networks may not be built yet (see
-    :func:`read_inventory`). It is an ``obspy.Inventory`` in every
-    respect; built from networks, it is an ordinary one."""
+    """
+    An `obspy.Inventory` whose networks may not be built yet.
+
+    See `read_inventory()`. It is an `obspy.Inventory` in every respect; built
+    from networks, it is an ordinary one, and it takes the constructor
+    arguments of `obspy.Inventory`.
+    """
 
     @property
     def networks(self) -> list:
@@ -634,7 +638,7 @@ class Inventory(obspy.Inventory):
 
 
 def wrap(inv: obspy.Inventory) -> Inventory:
-    """``inv`` as an aseis :class:`Inventory` (sharing its networks)."""
+    """``inv`` as an aseis `Inventory` (sharing its networks)."""
     if isinstance(inv, Inventory):
         return inv
     new = Inventory.__new__(Inventory)
@@ -712,8 +716,8 @@ def _input(obj) -> tuple[bytes | None, Any]:
 def read_inventory(
     path_or_file_object=None, format=None, level="response", *args, **kwargs
 ) -> Inventory:
-    """Read an inventory as ``obspy.read_inventory`` does, returning an
-    aseis :class:`Inventory`.
+    """
+    Read an inventory as ``obspy.read_inventory`` does, as an aseis `Inventory`.
 
     FDSN StationXML (1.0 to 1.2, at the default ``level="response"``)
     from a file name, path, ``bytes`` or binary file object is read by
@@ -723,6 +727,29 @@ def read_inventory(
     compressed files, and the documents the Rust reader leaves to ObsPy)
     is read by ObsPy. The result equals ``obspy.read_inventory``'s; see
     the inventory guide for the few differences.
+
+    Parameters
+    ----------
+    path_or_file_object : str, pathlib.Path, bytes or file-like object, optional
+        A file name or URL (wildcards allowed), a path, ``bytes`` or an open
+        file object. Without it ObsPy's example inventory is returned.
+    format : str, optional
+        Format of the file (e.g. ``"STATIONXML"``); detected when not given.
+    level : str, default "response"
+        Level of detail to read: ``"response"``, ``"channel"``, ``"station"``
+        or ``"network"``. Lower levels can be much faster to read for some
+        formats (they are read by ObsPy).
+    *args
+        Passed on to ``obspy.read_inventory`` (the input is then read by
+        ObsPy).
+    **kwargs
+        Passed on to ``obspy.read_inventory`` and its format plugins (the
+        input is then read by ObsPy).
+
+    Returns
+    -------
+    Inventory
+        The inventory.
     """
     strict = kwargs.pop("_strict", False)
     data = fallback = None

@@ -1,7 +1,7 @@
 """
-Vectorized selections on event tables (:mod:`aseis.core.tables`): the
+Vectorized selections on event tables (`aseis.core.tables`): the
 reference origin of each event, first-arrival P and S phases
-(:data:`FIRST_ARRIVALS`), polarity codes, pick times
+(`FIRST_ARRIVALS`), polarity codes, pick times
 relative to a per-event reference, and picks joined to station coordinates.
 
 A typical pick input for a program::
@@ -49,7 +49,7 @@ def preferred_origins(tables) -> pd.DataFrame:
 
 def reference_origins(tables) -> pd.DataFrame:
     """
-    The reference origin (:func:`preferred_origins`) of each row of
+    The reference origin (`preferred_origins()`) of each row of
     ``tables.events``, in that order and with a default index: missing
     values (NaN, NaT) where an event has none, its ``event_id`` in every
     row, and a bool column ``found`` (whether the event has one).
@@ -80,7 +80,7 @@ FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
 def phase_kind(hints) -> np.ndarray:
     """
     ``"P"``, ``"S"`` or ``""`` for each phase hint: its kind in
-    :data:`FIRST_ARRIVALS` once stripped of surrounding whitespace, else
+    `FIRST_ARRIVALS` once stripped of surrounding whitespace, else
     "" (``pP``, ``PKP``, empty or missing hints...).
     """
     codes, kinds = phase_kind_codes(hints)
@@ -89,7 +89,7 @@ def phase_kind(hints) -> np.ndarray:
 
 def phase_kind_codes(hints) -> tuple[np.ndarray, np.ndarray]:
     """
-    :func:`phase_kind` factorized: ``(codes, kinds)`` with
+    `phase_kind()` factorized: ``(codes, kinds)`` with
     ``kinds[codes]`` the phase kind of each hint, worked out once per
     distinct hint (a missing hint has code -1, the last kind, "").
     """
@@ -121,7 +121,7 @@ _KINDS = np.array(["P", "S", ""], dtype=object)
 
 def _byte_tables() -> np.ndarray:
     """
-    :data:`FIRST_ARRIVALS` as codes into :data:`_KINDS` by a hint's length
+    `FIRST_ARRIVALS` as codes into `_KINDS` by a hint's length
     (0, 1, 2, or 3 for longer), first byte and last byte, flattened
     (``length << 16 | first << 8 | last``), or 3 where the hint starts or
     ends with a byte that may be stripped (ASCII whitespace as
@@ -145,9 +145,9 @@ _BYTE_CODES = _byte_tables()
 
 def _arrow_phase_codes(array) -> tuple[np.ndarray, np.ndarray]:
     """
-    :func:`phase_kind_codes` of a pyarrow string array from the bytes of
+    `phase_kind_codes()` of a pyarrow string array from the bytes of
     each string (no Python object per row): its length, first and last
-    byte give its code (:func:`_byte_tables`); only hints that start or
+    byte give its code (`_byte_tables()`); only hints that start or
     end with a byte that may be stripped take the general rule, once per
     distinct hint.
     """
@@ -229,10 +229,10 @@ def derived_uncertainty(uncertainty, lower, upper) -> np.ndarray:
 def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataFrame:
     """
     The picks of the given phases, with a ``phase`` column (P or S, by
-    :func:`phase_kind`: first arrivals only, so ``pP``, ``PKP`` and other
-    hints outside :data:`FIRST_ARRIVALS` are left out). A pick without a
+    `phase_kind()`: first arrivals only, so ``pP``, ``PKP`` and other
+    hints outside `FIRST_ARRIVALS` are left out). A pick without a
     phase hint takes the phase of an arrival of its event's reference
-    origin (:func:`preferred_origins`) that uses it, written into its
+    origin (`preferred_origins()`) that uses it, written into its
     ``phase_hint``; with ``arrivals`` that arrival's ``time_weight`` and
     ``arrival_id`` are joined too (NaN and "" without one). Picks without
     a station code are dropped.
@@ -241,7 +241,7 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     (``uncertainty``, ``lower_uncertainty``, ``upper_uncertainty``, NaN
     where missing), for a program that keeps its own rule; the column
     ``derived_uncertainty`` holds one value per pick by the shared rule
-    (:func:`derived_uncertainty`: the uncertainty, else the mean of both
+    (`derived_uncertainty()`: the uncertainty, else the mean of both
     bounds, else the one bound given, else NaN for missing; a negative or
     infinite value given stays visible as negative or infinite).
     """
@@ -288,7 +288,7 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
 
 def event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
     """
-    :func:`phase_picks` with ``event``, the row in ``tables.events`` of each
+    `phase_picks()` with ``event``, the row in ``tables.events`` of each
     pick's event, and ``listed``, the pick's position in the picks table:
     sorted by event, each event's picks in table order (a stable sort).
     """
@@ -313,7 +313,7 @@ def relative_seconds(rows: pd.DataFrame, reference, column: str = "time") -> np.
     Seconds of ``rows[column]`` after the reference time of each row's
     event (exact to the nanosecond before the conversion to float).
     ``reference`` maps event ids to times: a DataFrame indexed by event id
-    with a ``time`` column (e.g. :func:`preferred_origins`), or a Series.
+    with a ``time`` column (e.g. `preferred_origins()`), or a Series.
     Rows of events without a reference give NaN.
     """
     ref = reference["time"] if isinstance(reference, pd.DataFrame) else reference
@@ -330,7 +330,7 @@ NSLC = ("network", "station", "location", "channel")
 
 
 def seed_ids(rows: pd.DataFrame) -> pd.Series:
-    """``NET.STA.LOC.CHA`` of each row (with :data:`NSLC` columns)."""
+    """``NET.STA.LOC.CHA`` of each row (with `NSLC` columns)."""
     net, sta, loc, cha = (rows[c] for c in NSLC)
     return net + "." + sta + "." + loc + "." + cha
 
@@ -343,9 +343,9 @@ def join_stations(
     to station coordinates (latitude, longitude, elevation in m, depth in
     m): by channel, else by station (its first channel), so a station-level
     inventory serves picks of any channel. ``how="inner"`` drops rows
-    without coordinates (see :func:`missing_stations` to warn about them),
+    without coordinates (see `missing_stations()` to warn about them),
     ``"left"`` keeps them with NaN. ``stations`` may be a channel table
-    (:func:`aseis.core.stations.channel_table`), used as is: build it once
+    (`aseis.core.stations.channel_table()`), used as is: build it once
     for several joins.
     """
     if how not in ("inner", "left"):

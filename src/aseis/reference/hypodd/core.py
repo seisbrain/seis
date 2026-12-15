@@ -3,12 +3,12 @@
 The run files are built here from the catalog's ObsPy objects (events,
 reference origins, picks and their arrivals, magnitudes) and the station
 table, independently of the aseis.hypodd port and of the shared readers
-of :mod:`aseis.core.select`, so that the original programs check the
+of `aseis.core.select`, so that the original programs check the
 port's reading of the catalog as well as its algorithms. Shared are the
-defaults (:data:`aseis.hypodd.DEFAULTS`), so that both programs get the
+defaults (`aseis.hypodd.DEFAULTS`), so that both programs get the
 same parameters, the event and station numbering of
-:mod:`aseis.core.relative`, the checks of differential time tables, and
-:mod:`aseis.core.tables` for the output.
+`aseis.core.relative`, the checks of differential time tables, and
+`aseis.core.tables` for the output.
 """
 
 from __future__ import annotations
@@ -312,7 +312,7 @@ def _read_reloc(path) -> pd.DataFrame:
 
 
 def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
-    """New origins rows (:func:`aseis.core.tables.new_rows`) of the
+    """New origins rows (`aseis.core.tables.new_rows()`) of the
     relocated events (errors, 1.96 sigma, at 95% only from SVD)."""
     n = len(reloc)
 
@@ -384,7 +384,7 @@ def relocate(
 
     The catalog (an ObsPy or obsplus pydantic Catalog, the latter
     converted to ObsPy) is read from its objects as
-    :func:`aseis.hypodd.relocate` reads it, but by code of its own: the
+    `aseis.hypodd.relocate()` reads it, but by code of its own: the
     events with a complete reference origin (preferred, else last), each
     station at its first channel, and the first P and S pick per event,
     station and phase (a pick without a phase hint takes that of the last
@@ -393,11 +393,11 @@ def relocate(
     negative one (ph2dt's flag of a pick to use always) keeps its sign.
     The top of the velocity model
     is the datum of depths and station elevations. The parameters mean
-    the same, with the same defaults (:data:`aseis.hypodd.DEFAULTS`).
+    the same, with the same defaults (`aseis.hypodd.DEFAULTS`).
     Catalog differential times are made by ph2dt from the picks, unless
     ``catalog_dt`` gives them or ``use_catalog`` is False; waveform
     cross-correlation differential times can be added with ``cross_dt``.
-    Events are numbered by :func:`aseis.core.relative.event_numbers`.
+    Events are numbered by `aseis.core.relative.event_numbers()`.
 
     HypoDD is not bundled in aseis wheels because its license does not allow
     redistribution of modified code; build it locally with
@@ -413,16 +413,16 @@ def relocate(
         Layered model (constant velocity layers, depths of layer tops).
     catalog_dt, cross_dt
         Optional catalog and cross-correlation differential times
-        (:mod:`aseis.core.relative` tables). Catalog rows take their
+        (`aseis.core.relative` tables). Catalog rows take their
         travel_time_1 and travel_time_2 columns when given, else dt and 0.
     use_catalog, min_weight, max_distance, max_separation, max_neighbors,
     min_links, min_observations, max_observations, min_obs_cc, min_obs_ct,
     iterations, remove_airquakes
-        As in :func:`aseis.hypodd.relocate`; ``max_distance`` sets ph2dt's
+        As in `aseis.hypodd.relocate()`; ``max_distance`` sets ph2dt's
         MAXDIST and hypoDD's DIST, by default 500 and 150 km.
     solver
-        "svd" or "lsqr"; by default as :func:`aseis.hypodd.relocate`
-        chooses. SVD takes at most :data:`MAX_SVD_EVENTS` events.
+        "svd" or "lsqr"; by default as `aseis.hypodd.relocate()`
+        chooses. SVD takes at most `MAX_SVD_EVENTS` events.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
@@ -431,7 +431,7 @@ def relocate(
 
     Returns
     -------
-    The catalog (:func:`aseis.core.tables.output_results`, of the input's
+    The catalog (`aseis.core.tables.output_results()`, of the input's
     kind) in which every relocated event has a new preferred origin; the
     other events are unchanged.
     """

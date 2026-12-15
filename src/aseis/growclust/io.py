@@ -5,7 +5,7 @@ GrowClust's control file names an event list (``fin_evlist``), a station
 list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
 a velocity model (``fin_vzmdl``). The readers take the format codes the
 control file gives (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``) and
-return the tables :func:`aseis.growclust.relocate_tables` accepts as they
+return the tables `aseis.growclust.relocate_tables()` accepts as they
 are: depths in m below sea level in the events table, elevations in m,
 differential times as travel time 1 minus travel time 2, and event ids as
 text in both tables. The files are parsed by the Rust crate's readers, the
@@ -53,7 +53,7 @@ def read_events(path: PathLike, fmt: int) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per event, the events table of
-        :func:`aseis.growclust.relocate_tables`: ``event_id`` (the file's
+        `aseis.growclust.relocate_tables()`: ``event_id`` (the file's
         id as text), ``time`` (datetime64[us]), ``latitude``,
         ``longitude``, ``depth`` (m below sea level, as in the file) and
         ``magnitude``.
@@ -93,7 +93,7 @@ def read_stations(path: PathLike, fmt: int) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per station (the first of a repeated name), a station table
-        for :func:`aseis.growclust.relocate_tables`: ``network`` (empty, as
+        for `aseis.growclust.relocate_tables()`: ``network`` (empty, as
         GrowClust matches stations by name alone), ``station``,
         ``latitude``, ``longitude`` and ``elevation`` (m; 0 for formats 0
         and 1, which have none).
@@ -133,9 +133,9 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per observation, the differential times of
-        :func:`aseis.growclust.relocate_tables`: ``event_id_1``,
-        ``event_id_2`` (ids as text, as :func:`read_events` gives them),
-        ``network`` (empty, as :func:`read_stations` gives it),
+        `aseis.growclust.relocate_tables()`: ``event_id_1``,
+        ``event_id_2`` (ids as text, as `read_events()` gives them),
+        ``network`` (empty, as `read_stations()` gives it),
         ``station``, ``phase`` ("P" or "S"; a phase other than S is P, as in
         the original), ``dt`` (travel time 1 minus travel time 2, s), ``cc``
         (the file's rxcor) and ``kind`` ("cc").
@@ -172,7 +172,7 @@ def read_velocity_model(
 ) -> xr.Dataset:
     """
     Read a GrowClust velocity model as a 1D aseis model
-    (:func:`aseis.core.velocity.layered_model`).
+    (`aseis.core.velocity.layered_model()`).
 
     Parameters
     ----------
@@ -218,7 +218,7 @@ def read_velocity_model(
 def velocity_model_of(
     text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
 ) -> xr.Dataset:
-    """:func:`read_velocity_model` of the file's ``text`` (``name`` names
+    """`read_velocity_model()` of the file's ``text`` (``name`` names
     it in error messages)."""
     d = _growclust.parse_velocity_model(text, name)
     depth, vp, vs = d["depth"], d["vp"], d["vs"]

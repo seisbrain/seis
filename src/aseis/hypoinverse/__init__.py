@@ -1,8 +1,8 @@
 """
 Hypoinverse 1.41 (Klein, USGS) earthquake locations by the Rust rewrite.
 
-See :func:`locate` for ObsPy catalogs and :func:`locate_arrays` for plain
-arrays, with the settings and their defaults in :data:`DEFAULTS`. The
+See `locate()` for ObsPy catalogs and `locate_arrays()` for plain
+arrays, with the settings and their defaults in `DEFAULTS`. The
 readers and writers handle the original's station, delay, CRH and CRT
 model and Y2000 archive (phase) files as columns.
 """

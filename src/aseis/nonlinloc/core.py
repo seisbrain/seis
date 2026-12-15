@@ -86,21 +86,21 @@ not used, not refused) and ``max_events`` events of a call.
 
 STATUS = dict(_nll.STATUS)
 """
-Meaning of the ``status`` codes of :func:`locate_arrays` (0: located).
+Meaning of the ``status`` codes of `locate_arrays()` (0: located).
 
 The reason an event was not located is a separate code
-(:data:`REASONS`), as are those of dropped picks and ignored arrivals.
+(`REASONS`), as are those of dropped picks and ignored arrivals.
 """
 REASONS = dict(_nll.REASONS)
 """
-Meaning of the ``reason`` codes of :func:`locate_arrays`: why an event
+Meaning of the ``reason`` codes of `locate_arrays()`: why an event
 was not located (0: none). Reason codes, not a status.
 """
 DROP_REASONS = dict(_nll.DROP_REASONS)
-"""Meaning of the ``dropped_reason`` codes of :func:`locate_arrays`: why a pick
+"""Meaning of the ``dropped_reason`` codes of `locate_arrays()`: why a pick
 was dropped."""
 IGNORE_REASONS = dict(_nll.IGNORE_REASONS)
-"""Meaning of the ``arrival_ignored`` codes of :func:`locate_arrays`: why an
+"""Meaning of the ``arrival_ignored`` codes of `locate_arrays()`: why an
 arrival was not used (0: used)."""
 
 #: The location parameters of the binding (``**params``), which fills
@@ -237,7 +237,7 @@ def _time_grid(r: dict, mode, origin, spacing, projection, attrs):
 def _velocity_model(model, projection):
     """
     ``(model, origin, spacing, shape, frame)`` of a 3D velocity model: checked
-    (:func:`aseis.core.velocity.check_velocity_grid`) within the node
+    (`aseis.core.velocity.check_velocity_grid()`) within the node
     limit, every variable in the model's frame (which ``projection``, if
     given, must be), and cubic cells to rounding of the node coordinates,
     whose common spacing is returned for all three axes.
@@ -317,30 +317,30 @@ def travel_time_grids(
     Compute travel-time grids for each station and phase.
 
     This is NonLinLoc's Vel2Grid and Grid2Time (without take-off angles;
-    see :func:`travel_time_angle_grids`) in one call, for a 1D model
+    see `travel_time_angle_grids()`) in one call, for a 1D model
     or a 3D model grid. Two solvers compute the times (``solver``), neither
     reproducing Grid2Time's numbers exactly (see Notes). To reproduce NLLoc
     numbers, compute the grids with NonLinLoc's Grid2Time and read them
-    with :func:`aseis.core.grid.read_grid`.
+    with `aseis.core.grid.read_grid()`.
 
     Parameters
     ----------
     stations : Inventory or DataFrame
-        Station coordinates (see :func:`aseis.core.channel_table`); one
+        Station coordinates (see `aseis.core.channel_table()`); one
         grid per network, station and location, labelled ``NET_STA_LOC``
-        (:func:`aseis.core.grid.station_label`), at the first channel's
+        (`aseis.core.grid.station_label()`), at the first channel's
         coordinates (elevation and burial depth honoured).
     velocity_model : xarray.Dataset, str or PathLike
-        1D model (:func:`aseis.core.velocity.layered_model`), depths in km
+        1D model (`aseis.core.velocity.layered_model()`), depths in km
         below sea level; the top layer is extended up to the highest
         station. Or a 3D model grid
-        (:func:`aseis.core.velocity.velocity_grid`, equal spacings on all
+        (`aseis.core.velocity.velocity_grid()`, equal spacings on all
         axes): the grids are on its nodes and in its frame (see Notes). Or
         the path of a model file, read with
-        :func:`aseis.io.as_velocity_model` (a control file's ``LAYER``
+        `aseis.io.as_velocity_model()` (a control file's ``LAYER``
         statements, NonLinLoc model grids, a CSV table, NetCDF, ...).
     projection : Projection or str, optional
-        Map projection (:class:`aseis.core.proj.Projection` or its text) of
+        Map projection (`aseis.core.proj.Projection` or its text) of
         the rectangular frame; by default azimuthal equidistant around the
         mean station position, or the frame of a 3D model (any other is a
         ``ValueError``).
@@ -351,7 +351,7 @@ def travel_time_grids(
     margin : float, default 30.0
         Horizontal margin (km) around the stations; the grids cover the
         stations plus ``margin``, which holds the default search grid of
-        :func:`locate` (2D grids reach from each station to the far
+        `locate()` (2D grids reach from each station to the far
         corners of that box); 1D models only.
     max_distance : float, optional
         Reach (km) of 2D grids from each station, instead of ``margin``.
@@ -381,10 +381,10 @@ def travel_time_grids(
     -------
     dict
         ``{(label, phase): grid}``: a ``TIME2D`` or ``TIME`` grid
-        (:mod:`aseis.core.grid`) per station and phase with ``station``,
+        (`aseis.core.grid`) per station and phase with ``station``,
         ``source``, ``phase`` and ``projection`` attrs. Stations whose grid
         fails (e.g. below the grid, or outside a 3D model) are left out
-        with a :class:`GridFailedWarning`. :func:`travel_time_angle_grids`
+        with a `GridFailedWarning`. `travel_time_angle_grids()`
         also computes take-off angles.
 
     Notes
@@ -415,11 +415,11 @@ def travel_time_grids(
     and +depth. Each is converted to Grid2Time's slowness times length
     (``spacing / velocity``) and the times are computed on the model's
     nodes, so a 1D model sampled with
-    :func:`aseis.core.velocity.layered_to_grid` on the nodes of a 1D
+    `aseis.core.velocity.layered_to_grid()` on the nodes of a 1D
     call's 3D grids gives those grids exactly. ``grid_spacing``,
     ``margin``, ``max_distance``, ``max_depth`` and ``top`` are refused
     with a 3D model, and so is ``mode="2D"``. A station outside the model
-    fails with a :class:`GridFailedWarning`.
+    fails with a `GridFailedWarning`.
 
     ``max_memory`` counts each station running as 20 bytes per travel-time
     grid node plus 3.6 MB for the refined grid around the station in 3D
@@ -464,24 +464,78 @@ def travel_time_angle_grids(
     solver: str | None = None,
 ) -> dict[tuple[str, str], xr.Dataset]:
     """
-    Compute travel-time grids with take-off angles for each station and
-    phase.
+    Compute travel-time grids with take-off angles for each station and phase.
 
-    :func:`travel_time_grids` (it takes the same parameters) with Grid2Time's
+    `travel_time_grids()` (it takes the same parameters) with Grid2Time's
     take-off angles: each grid is a Dataset of the ``time`` grid and its
     packed ``angles`` (``ANGLE2D`` or ``ANGLE``; see
-    :func:`aseis.core.grid.unpack_angles` and
-    :func:`aseis.core.grid.travel_time_and_angles`), the grids
-    :func:`locate` reports take-off angles from. With ``directory``, the
-    ``.angle`` files are written next to the ``.time`` files.
+    `aseis.core.grid.unpack_angles()` and
+    `aseis.core.grid.travel_time_and_angles()`), the grids
+    `locate()` reports take-off angles from. With ``directory``, the
+    ``.angle`` files are written next to the ``.time`` files. See the Notes
+    of `travel_time_grids()` for the solvers, 3D models and ``max_memory``.
+
+    Parameters
+    ----------
+    stations : Inventory or DataFrame
+        Station coordinates (see `aseis.core.channel_table()`); one
+        grid per network, station and location, labelled ``NET_STA_LOC``
+        (`aseis.core.grid.station_label()`), at the first channel's
+        coordinates (elevation and burial depth honoured).
+    velocity_model : xarray.Dataset, str or PathLike
+        1D model (`aseis.core.velocity.layered_model()`), depths in km
+        below sea level; the top layer is extended up to the highest
+        station. Or a 3D model grid
+        (`aseis.core.velocity.velocity_grid()`, equal spacings on all
+        axes): the grids are on its nodes and in its frame. Or the path of
+        a model file, read with `aseis.io.as_velocity_model()` (a control
+        file's ``LAYER`` statements, NonLinLoc model grids, a CSV table,
+        NetCDF, ...).
+    projection : Projection or str, optional
+        Map projection (`aseis.core.proj.Projection` or its text) of
+        the rectangular frame; by default azimuthal equidistant around the
+        mean station position, or the frame of a 3D model (any other is a
+        ``ValueError``).
+    phases : sequence of str, default ("P", "S")
+        Phases to compute: ``"P"`` and/or ``"S"``.
+    grid_spacing : float, default 0.5
+        Node spacing (km); 1D models only.
+    margin : float, default 30.0
+        Horizontal margin (km) around the stations; the grids cover the
+        stations plus ``margin``, which holds the default search grid of
+        `locate()` (2D grids reach from each station to the far
+        corners of that box); 1D models only.
+    max_distance : float, optional
+        Reach (km) of 2D grids from each station, instead of ``margin``.
+    max_depth : float, default 40.0
+        Bottom of the grids (km below sea level); 1D models only.
+    top : float, optional
+        Top of the grids (km below sea level, negative above); the grids
+        always reach one node above the highest station, so a deeper
+        ``top`` has no effect; 1D models only.
+    mode : str, default "2D" ("3D" with a 3D model)
+        ``"2D"`` (distance-depth grids, enough for a 1D model) or ``"3D"``.
+    labels : sequence of str, optional
+        Compute the grids of these station labels only; they are still
+        sized, and the default projection centred, from all ``stations``.
+        A label not among ``stations`` raises ``ValueError``.
+    directory : str or Path, optional
+        Write each grid there as it is computed, as Grid2Time does
+        (``<directory>/aseis.<phase>.<label>.time`` and ``.angle``), and
+        return the grids memory-mapped from those files.
+    max_memory : int, default 2147483648
+        Bytes of working memory of the stations computed at the same time
+        (see `travel_time_grids()`); at least one station runs.
+    solver : str, default "plfd"
+        ``"plfd"`` (Podvin-Lecomte) or ``"fmm"`` (fast marching).
 
     Returns
     -------
     dict
         ``{(label, phase): grid}``: a Dataset of ``time`` and packed
         ``angles`` per station and phase, with the attrs of
-        :func:`travel_time_grids`' grids. Stations whose grid fails are
-        left out with a :class:`GridFailedWarning`.
+        `travel_time_grids()`' grids. Stations whose grid fails are
+        left out with a `GridFailedWarning`.
     """
     return _travel_time_grids(
         stations,
@@ -520,7 +574,7 @@ def _travel_time_grids(
     max_memory,
     solver,
 ):
-    """:func:`travel_time_grids`, with angles :func:`travel_time_angle_grids`."""
+    """`travel_time_grids()`, with angles `travel_time_angle_grids()`."""
     velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     three_d = _is_3d(velocity_model)
     if three_d:
@@ -843,9 +897,9 @@ def locate_arrays(
         Length events + 1: picks ``offsets[i]:offsets[i + 1]`` are event
         ``i``.
     grids : mapping or iterable of grids
-        Travel-time grids (:mod:`aseis.core.grid`), e.g. the result of
-        :func:`travel_time_grids` or grids read with
-        :func:`aseis.core.grid.read_grid`: ``TIME``/``TIME2D`` DataArrays
+        Travel-time grids (`aseis.core.grid`), e.g. the result of
+        `travel_time_grids()` or grids read with
+        `aseis.core.grid.read_grid()`: ``TIME``/``TIME2D`` DataArrays
         with ``station``, ``source`` and ``phase`` attrs, or Datasets of
         ``time`` and packed ``angles``; float32 or float64 values of any
         strides (e.g. memory-mapped) are used without copying.
@@ -860,7 +914,7 @@ def locate_arrays(
         absolute timing.
     stream : array_like of int, optional
         Random stream of each event (by default its position); see
-        :func:`stream_id`.
+        `stream_id()`.
     search : str, default "octree"
         ``"octree"`` or ``"grid"`` (``LOCSEARCH``).
     octree : tuple, default (10, 10, 5, 0.01, 20000, True)
@@ -900,7 +954,7 @@ def locate_arrays(
         ``LOCPHASEID`` ``(phase, [codes])`` pairs; by default P: ``P p Pn
         Pg``, S: ``S s Sn Sg``.
     projection : Projection or str, optional
-        Map projection (:class:`aseis.core.proj.Projection` or its text)
+        Map projection (`aseis.core.proj.Projection` or its text)
         from the rectangular frame to latitudes and longitudes, normally
         that of the grids; see Notes.
     delays : sequence of (str, str, float), default ()
@@ -915,7 +969,7 @@ def locate_arrays(
         Return the scatter samples.
     keep_pdf : bool, default False
         Return the pdf: oct-tree leaf cells, or every grid-search node in C
-        order of the search grid (see :func:`pdf_grid`).
+        order of the search grid (see `pdf_grid()`).
     legacy_nonlinloc : bool, default False
         Reproduce the original's defects: minimum-misfit grid-search node,
         station counts and distances, non-orthogonal QuakeML ellipsoid
@@ -925,8 +979,8 @@ def locate_arrays(
     Returns
     -------
     dict
-        Numpy columns. Per event: ``status`` (:data:`STATUS`), ``reason``
-        (:data:`REASONS`), ``failure_index`` (offending pick or -1),
+        Numpy columns. Per event: ``status`` (`STATUS`), ``reason``
+        (`REASONS`), ``failure_index`` (offending pick or -1),
         ``hypocenter`` (n, 3: x, y, z km), ``origin_time``, ``latitude``,
         ``longitude`` (NaN without ``projection``), ``prob_max`` (see
         Notes), ``misfit``, ``misfit_max``, ``rms``, ``used_phase_count``,
@@ -941,14 +995,14 @@ def locate_arrays(
         semi-major, semi-minor, semi-intermediate (km), plunge, azimuth,
         rotation (deg)) and ``search_info``. Per arrival:
         ``arrival_event``, ``arrival_pick`` (input row),
-        ``arrival_ignored`` (:data:`IGNORE_REASONS`),
+        ``arrival_ignored`` (`IGNORE_REASONS`),
         ``arrival_travel_time``, ``arrival_residual``, ``arrival_weight``,
         ``arrival_station_xyz``, ``arrival_distance`` (km),
         ``arrival_azimuth``, ``arrival_ray_azimuth``,
         ``arrival_takeoff_angle`` (deg from the downward vertical),
         ``arrival_ray_quality``, ``arrival_travel_time_error`` and
         ``arrival_delay``. Per dropped pick: ``dropped_event``,
-        ``dropped_pick`` and ``dropped_reason`` (:data:`DROP_REASONS`).
+        ``dropped_pick`` and ``dropped_reason`` (`DROP_REASONS`).
         Samples: ``scatter_event``, ``scatter`` (k, 3: x, y, z),
         ``scatter_ln_pdf`` (ln pdf, not normalized: only differences within
         an event mean something); ``pdf_event`` and ``pdf`` (k, 7: x, y, z,
@@ -1164,13 +1218,13 @@ def locate(
     """
     Locate the events of a catalog, as NLLoc does.
 
-    Travel times come from ``grids`` (e.g. :func:`travel_time_angle_grids`,
+    Travel times come from ``grids`` (e.g. `travel_time_angle_grids()`,
     whose take-off angles are those of grids computed here, or
-    :func:`travel_time_grids` without angles, or
-    :func:`aseis.core.grid.read_grid` of Grid2Time files, labelled
+    `travel_time_grids()` without angles, or
+    `aseis.core.grid.read_grid()` of Grid2Time files, labelled
     ``NET_STA_LOC``) or are computed from ``velocity_model`` for the picked
     stations (2D grids of a 1D model, 3D grids of a 3D model; see
-    :func:`travel_time_grids` for how their times compare with
+    `travel_time_grids()` for how their times compare with
     NonLinLoc's). Each event's P and S picks are located by oct-tree search
     on a grid covering all ``stations`` plus ``margin`` km (its nodes within
     ``margin`` of the stations' box), down to ``max_depth`` km, or with a 3D
@@ -1178,28 +1232,28 @@ def locate(
     projection and depths depend only on the stations and parameters, so
     an event gets the same location alone or with others (events outside
     the grid end on its boundary and are rejected). Parameters that are None
-    take their value from :data:`DEFAULTS`.
+    take their value from `DEFAULTS`.
 
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
         Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
         obsplus pydantic catalog or event, or event tables (anything
-        :func:`aseis.core.tables.to_tables` reads).
+        `aseis.core.tables.to_tables()` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
     velocity_model : xarray.Dataset, str or PathLike, optional
-        1D model (:func:`aseis.core.velocity.layered_model`, depths km below
+        1D model (`aseis.core.velocity.layered_model()`, depths km below
         sea level), or a 3D model grid
-        (:func:`aseis.core.velocity.velocity_grid`), if ``grids`` is None;
+        (`aseis.core.velocity.velocity_grid()`), if ``grids`` is None;
         or the path of a model file, read with
-        :func:`aseis.io.as_velocity_model` (a control file's ``LAYER``
+        `aseis.io.as_velocity_model()` (a control file's ``LAYER``
         statements, NonLinLoc model grids, a CSV table, NetCDF, ...).
     grids : mapping or iterable of grids, optional
-        Travel-time grids, as in :func:`locate_arrays`; their projection is
+        Travel-time grids, as in `locate_arrays()`; their projection is
         used.
     projection : Projection or str, optional
-        Map projection (:class:`aseis.core.proj.Projection` or its text); by
+        Map projection (`aseis.core.proj.Projection` or its text); by
         default that of the grids or of a 3D model, or azimuthal
         equidistant around ``stations``.
     search_grid : tuple, optional
@@ -1220,21 +1274,21 @@ def locate(
         Error (s) of picks without a time uncertainty.
     solver : str, default "plfd"
         Solver of computed travel-time grids, ``"plfd"`` or ``"fmm"`` (see
-        :func:`travel_time_grids`).
+        `travel_time_grids()`).
     search : str, default "octree"
-        ``"octree"`` or ``"grid"``, as in :func:`locate_arrays`.
+        ``"octree"`` or ``"grid"``, as in `locate_arrays()`.
     octree : tuple, default (10, 10, 5, 0.01, 20000, True)
-        Oct-tree parameters, as in :func:`locate_arrays`.
+        Oct-tree parameters, as in `locate_arrays()`.
     num_scatter : int, default 1000
-        Number of pdf samples, as in :func:`locate_arrays`.
+        Number of pdf samples, as in `locate_arrays()`.
     method : str, default "EDT_OT_WT"
-        Likelihood, as in :func:`locate_arrays`.
+        Likelihood, as in `locate_arrays()`.
     sigma_time : float, default 0.2
-        Travel-time error (s), as in :func:`locate_arrays`.
+        Travel-time error (s), as in `locate_arrays()`.
     correlation_length : float, default 0.0
-        Correlation length (km), as in :func:`locate_arrays`.
+        Correlation length (km), as in `locate_arrays()`.
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` parameters, as in :func:`locate_arrays`.
+        ``LOCGAU2`` parameters, as in `locate_arrays()`.
     min_phases : int, default 4
         Fewest phases to locate an event.
     max_phases : int, default 2000
@@ -1247,19 +1301,19 @@ def locate(
         Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
         off).
     duplicates : str, default "reject"
-        Repeated station-phase picks, as in :func:`locate_arrays`.
+        Repeated station-phase picks, as in `locate_arrays()`.
     angles : bool, default True
         Report take-off angles from the grids' angle grids.
     phase_ids : sequence of (str, list of str), optional
-        ``LOCPHASEID`` pairs, as in :func:`locate_arrays`.
+        ``LOCPHASEID`` pairs, as in `locate_arrays()`.
     delays : sequence of (str, str, float), default ()
-        ``LOCDELAY`` station corrections, as in :func:`locate_arrays`.
+        ``LOCDELAY`` station corrections, as in `locate_arrays()`.
     exclude : sequence of (str, str), default ()
-        ``LOCEXCLUDE`` arrivals to ignore, as in :func:`locate_arrays`.
+        ``LOCEXCLUDE`` arrivals to ignore, as in `locate_arrays()`.
     seed : int, default 0
         Random seed of the pdf samples (see Notes).
     legacy_nonlinloc : bool, default False
-        Reproduce the original's defects, as in :func:`locate_arrays`.
+        Reproduce the original's defects, as in `locate_arrays()`.
     inplace : bool, default False
         Add the origins to the events of ``catalog`` instead of to copies
         (not for a mapping of tables).
@@ -1275,7 +1329,7 @@ def locate(
         (residual, posterior weight, distance in degrees, azimuth, take-off
         angle from down, station correction); and comments with the search
         summary and the rectangular coordinates. Events not located keep
-        their origins. :func:`locate_arrays` gives the raw arrays (the pdf
+        their origins. `locate_arrays()` gives the raw arrays (the pdf
         samples of ``keep_scatter`` and the pdf of ``keep_pdf`` included).
         Results share unchanged objects with the input; deepcopy to edit
         them (every result event has its own lists, but picks, unchanged
@@ -1299,29 +1353,29 @@ def locate(
     -----
     With ``grids``, the automatic search grid starts no higher than the
     grids and ends at their bottom; its horizontal extent is not reduced,
-    so the grids must reach it (as those of :func:`travel_time_grids` with
+    so the grids must reach it (as those of `travel_time_grids()` with
     the same ``margin`` do, for any ``search_spacing``). Picks of smaller
     grids are dropped as ``grid_too_small`` with a
-    :class:`PickSkippedWarning`.
+    `PickSkippedWarning`.
 
     With a 3D model, the travel-time grids are on the model's nodes and in
-    its frame (:func:`travel_time_grids`), and the automatic search grid
+    its frame (`travel_time_grids()`), and the automatic search grid
     spans the model, from its first node to its last (to ``max_depth``)
     with ``search_spacing``. ``grid_spacing`` and ``margin`` are refused, a
     ``projection`` other than the model's, a ``max_depth`` or a
     ``search_grid`` outside the model raise ``ValueError``, and picks of
     stations outside the model are dropped (with a
-    :class:`GridFailedWarning` and a :class:`PickSkippedWarning`), as are
+    `GridFailedWarning` and a `PickSkippedWarning`), as are
     S picks when the model has no ``vs``.
 
-    The random stream of each event is :func:`aseis.core.tables.stream_ids`
+    The random stream of each event is `aseis.core.tables.stream_ids()`
     of its row of the event tables: of its resource id (a repeat shares
     the stream of the first), or of its content when it has none.
 
-    All warnings subclass :class:`NonLinLocWarning` and, where one exists,
-    the shared kind of :mod:`aseis.core.warnings`. Events that the event
+    All warnings subclass `NonLinLocWarning` and, where one exists,
+    the shared kind of `aseis.core.warnings`. Events that the event
     tables leave out are unchanged too, with the shared warnings of
-    :mod:`aseis.core.tables`.
+    `aseis.core.tables`.
     """
     reject_unknown("locate", extra, _REPLACED)
     # parameters first, so errors come before any work on the catalog
@@ -1498,7 +1552,7 @@ def locate(
 def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
     """
     Whether each event of ``result`` (event ids ``ids``) was located; one
-    :class:`LocationFailedWarning` lists the others, with the reason.
+    `LocationFailedWarning` lists the others, with the reason.
     """
     status = np.array([STATUS[int(v)] for v in result["status"]], dtype=object)
     located = status == "located"
@@ -1518,7 +1572,7 @@ def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.Da
     Parameters
     ----------
     result : dict
-        Result of :func:`locate_arrays` with ``search="grid"`` and
+        Result of `locate_arrays()` with ``search="grid"`` and
         ``keep_pdf=True``.
     event : int
         Event index in ``result``.
@@ -1530,7 +1584,7 @@ def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.Da
     Returns
     -------
     xarray.DataArray
-        A ``PROB_DENSITY`` grid (:mod:`aseis.core.grid`): ln pdf at each
+        A ``PROB_DENSITY`` grid (`aseis.core.grid`): ln pdf at each
         search node (NaN where a pick has no travel time).
 
     Raises

@@ -38,7 +38,7 @@ TakeoffTable = _hash.TakeoffTable
 """
 Takeoff angle table of a 1D P velocity model (HASH MK_TABLE).
 
-:func:`takeoff_table` builds one from a velocity model; the class itself
+`takeoff_table()` builds one from a velocity model; the class itself
 takes the profile as arrays:
 ``TakeoffTable(depth, velocity, *, min_depth=None, max_depth=None,
 depth_step=None, min_distance=None, max_distance=None, distance_step=None,
@@ -49,14 +49,14 @@ exponentially between them. The table covers source depths ``min_depth``
 (not above the first ``depth``) to ``max_depth`` (km below sea level) in
 ``depth_step`` steps and epicentral distances ``min_distance`` to
 ``max_distance`` (km) in ``distance_step`` steps, tracing ``n_rays`` rays;
-``None`` takes the ``table_*`` values of :data:`DEFAULTS`.
+``None`` takes the ``table_*`` values of `DEFAULTS`.
 
 The table's ``depths`` and ``distances`` (read-only, not copied) label the
 columns and rows of ``angles``, the takeoff angles in degrees from the
 downward vertical (QuakeML), NaN where no ray arrives.
 ``takeoff(distance, depth)`` interpolates them as HASH's GET_TTS and
 returns the angles and how each was found (0 none, 1 interpolated,
-2 extrapolated). Pass tables to :func:`focal_mechanisms_arrays`.
+2 extrapolated). Pass tables to `focal_mechanisms_arrays()`.
 """
 
 DEFAULTS = Defaults(_hash.DEFAULTS)
@@ -152,9 +152,9 @@ def takeoff_table(
     Parameters
     ----------
     model : xarray.Dataset or path
-        1D model (:func:`aseis.core.velocity.layered_model`) whose P
+        1D model (`aseis.core.velocity.layered_model()`) whose P
         velocities the rays are traced in, or a file of one
-        (:func:`aseis.io.read_velocity_model`).
+        (`aseis.io.read_velocity_model()`).
     max_depth : float, default 100
         Deepest source depth of the table (km below sea level).
     max_distance : float, default 300
@@ -174,7 +174,7 @@ def takeoff_table(
 
     Notes
     -----
-    Parameters left ``None`` take the ``table_*`` values of :data:`DEFAULTS`.
+    Parameters left ``None`` take the ``table_*`` values of `DEFAULTS`.
     A 3D model raises ``ValueError``: HASH supports 1D models only.
     """
     model = velocity_model(model)
@@ -262,7 +262,7 @@ def focal_mechanisms_arrays(
     takeoff_sigma : array_like of float, optional
         Takeoff angle standard deviation of each observation (degrees).
     tables : sequence of TakeoffTable, optional
-        Takeoff tables (:func:`takeoff_table`) to trace the rays in instead.
+        Takeoff tables (`takeoff_table()`) to trace the rays in instead.
     depth : array_like of float, optional
         Source depth of each event, with ``tables`` (km below sea level).
     depth_sigma : array_like of float, optional
@@ -310,7 +310,7 @@ def focal_mechanisms_arrays(
     Returns
     -------
     dict of str to numpy.ndarray
-        Columns per event (``status``, see :data:`STATUS`, ``quality``,
+        Columns per event (``status``, see `STATUS`, ``quality``,
         ``n_polarities``, ``n_sp_ratios``, ``azimuthal_gap``,
         ``takeoff_gap``, ``n_acceptable``, ``n_depth_above_table``,
         ``n_depth_below_table``, ``invalid_observation``), per solution
@@ -326,7 +326,7 @@ def focal_mechanisms_arrays(
 
     Notes
     -----
-    Parameters left ``None`` take the value of :data:`DEFAULTS`. Arrays of
+    Parameters left ``None`` take the value of `DEFAULTS`. Arrays of
     the right dtype (float64, int64, bool) are used without copying.
 
     ``legacy_hash_v12`` reproduces HASH v1.2's integer-truncated gaps, its
@@ -393,7 +393,7 @@ def focal_mechanisms(
     are not used. Rays come from one of two sources:
 
     * ``velocity_models`` given: takeoff angles are computed in these 1D
-      models (see :func:`takeoff_table`; cycled through the trials) while
+      models (see `takeoff_table()`; cycled through the trials) while
       the source depth is perturbed by its uncertainty, and azimuths and
       distances come from ``stations`` (by channel, else the station's
       first channel). This is HASH's own approach (hash_driver2). Origin
@@ -413,17 +413,17 @@ def focal_mechanisms(
     ----------
     catalog : Catalog or EventTables
         Located events: an ObsPy or obsplus pydantic ``Catalog`` or
-        ``Event``, or event tables (:class:`aseis.core.tables.EventTables`
+        ``Event``, or event tables (`aseis.core.tables.EventTables`
         or a mapping of table names to DataFrames).
     stations : Inventory or DataFrame, optional
         Station coordinates, needed with ``velocity_models`` (see
-        :func:`aseis.core.stations.channel_table`).
+        `aseis.core.stations.channel_table()`).
     velocity_models : xarray.Dataset, path, or sequence of them, optional
-        1D models (:func:`aseis.core.velocity.layered_model`), or files of
-        them (:func:`aseis.io.read_velocity_model`), to compute takeoff
+        1D models (`aseis.core.velocity.layered_model()`), or files of
+        them (`aseis.io.read_velocity_model()`), to compute takeoff
         angles in; without them the arrivals' rays are used. HASH
         supports 1D models only: for a 3D model, locate with
-        :func:`aseis.nonlinloc.locate` and pass the located catalog without
+        `aseis.nonlinloc.locate()` and pass the located catalog without
         velocity models.
     sp_ratios : DataFrame, optional
         S/P ratio table; when given, only impulsive polarities are used.
@@ -475,7 +475,7 @@ def focal_mechanisms(
         The catalog, of the kind of ``catalog``, with HASH focal mechanisms
         added: each event's solutions (the most likely one and its
         multiples), the most likely one as its preferred focal mechanism.
-        :func:`focal_mechanisms_arrays` gives the raw arrays.
+        `focal_mechanisms_arrays()` gives the raw arrays.
 
     Raises
     ------
@@ -506,9 +506,9 @@ def focal_mechanisms(
 
     Notes
     -----
-    Parameters left ``None`` take the value of :data:`DEFAULTS`. Parameters
+    Parameters left ``None`` take the value of `DEFAULTS`. Parameters
     are checked before the catalog is read. For ``inplace`` see
-    :func:`aseis.core.tables.check_input`.
+    `aseis.core.tables.check_input()`.
 
     Each event draws its random numbers from a stream derived from its
     resource id, so its result does not depend on the other events in the
@@ -527,16 +527,16 @@ def focal_mechanisms(
     grades differ from HASH v1.2's.
 
     Each kind of warning is one warning per call listing the event ids
-    (station codes for :class:`MissingStationWarning`), except that
-    :class:`RatioSkippedWarning` is one for each reason; all subclass
-    :class:`HashWarning`, and the skipped and clamped kinds also the shared
-    kinds of :mod:`aseis.core.warnings`. Rows that
-    :func:`aseis.core.tables.to_tables` leaves out (all but the first of
+    (station codes for `MissingStationWarning`), except that
+    `RatioSkippedWarning` is one for each reason; all subclass
+    `HashWarning`, and the skipped and clamped kinds also the shared
+    kinds of `aseis.core.warnings`. Rows that
+    `aseis.core.tables.to_tables()` leaves out (all but the first of
     objects repeating a resource id within an event, times out of range)
     are reported with the shared
-    :class:`aseis.core.warnings.DuplicateWarning` and
-    :class:`aseis.core.warnings.TimeOutOfRangeWarning`, which are not
-    :class:`HashWarning`.
+    `aseis.core.warnings.DuplicateWarning` and
+    `aseis.core.warnings.TimeOutOfRangeWarning`, which are not
+    `HashWarning`.
 
     Results share unchanged objects with the input; deepcopy to edit them:
     an object result has a shallow copy of every event, with its own lists,

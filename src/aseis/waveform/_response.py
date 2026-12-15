@@ -1,6 +1,6 @@
 """``remove_response`` and ``remove_sensitivity`` of many traces: the
 lookup of each trace's response, the polynomial paths (in Python, as
-ObsPy) and the calls into :mod:`aseis._aseis.response`."""
+ObsPy) and the calls into `aseis._aseis.response`."""
 
 from __future__ import annotations
 

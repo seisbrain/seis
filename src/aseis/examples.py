@@ -38,23 +38,23 @@ class Example:
     """
     An example dataset: everything the programs take.
 
-    Attributes
+    Parameters
     ----------
-    catalog
+    catalog : obspy.Catalog
         ObsPy catalog with P and S picks (P with polarities) and starting
         origins a few km from the true locations.
-    inventory
+    inventory : obspy.Inventory
         ObsPy inventory with the station coordinates.
-    model
+    model : xarray.Dataset
         Velocity model the picks were computed in, a Dataset: 1D
-        (:func:`aseis.core.velocity.layered_model`), or for
-        ``"synthetic3d"`` 3D (:func:`aseis.core.velocity.velocity_grid`).
-    differential_times
+        (`aseis.core.velocity.layered_model()`), or for
+        ``"synthetic3d"`` 3D (`aseis.core.velocity.velocity_grid()`).
+    differential_times : pandas.DataFrame
         Catalog differential times between event pairs, for GrowClust and
-        HypoDD (:func:`aseis.core.relative.catalog_differential_times`).
-    truth
-        The true event locations, origin times and mechanism, one row per
-        event.
+        HypoDD (`aseis.core.relative.catalog_differential_times()`).
+    truth : pandas.DataFrame
+        The true origins, one row per event: ``event_id``, ``time``,
+        ``latitude``, ``longitude`` and ``depth_km`` (km).
     """
 
     catalog: Catalog
@@ -172,20 +172,35 @@ def load(name: str = "synthetic") -> Example:
     """
     Load an example dataset.
 
-    ``"synthetic"`` (the default): 12 events near 40°N 120°W recorded at 16
-    stations, with exact first-arrival picks in a four-layer model and a
-    known double-couple mechanism (strike 30°, dip 60°, rake 90°).
-
-    ``"synthetic3d"``: the same events and stations with picks from a
-    laterally varying 3D model (the four-layer model, 5% slower in the west
-    and 5% faster in the east), which is the example's ``model``: a Dataset
-    with ``vp`` and ``vs`` on 1 km cells, x and y from -45 to 45 km in an
-    azimuthal equidistant frame centred on 40°N 120°W, depth -1 to 25 km.
-    Picks are first-arrival times from NonLinLoc's travel-time grids of
-    that model interpolated at the true hypocentres, and P polarities use
-    the grids' take-off angles.
-
     Each call returns new objects, so they can be changed freely.
+
+    Parameters
+    ----------
+    name : str, default "synthetic"
+        The dataset (see `names()`).
+
+        ``"synthetic"``: 12 events near 40°N 120°W recorded at 16 stations,
+        with exact first-arrival picks in a four-layer model and a known
+        double-couple mechanism (strike 30°, dip 60°, rake 90°).
+
+        ``"synthetic3d"``: the same events and stations with picks from a
+        laterally varying 3D model (the four-layer model, 5% slower in the
+        west and 5% faster in the east), which is the example's ``model``: a
+        Dataset with ``vp`` and ``vs`` on 1 km cells, x and y from -45 to
+        45 km in an azimuthal equidistant frame centred on 40°N 120°W, depth
+        -1 to 25 km. Picks are first-arrival times from NonLinLoc's
+        travel-time grids of that model interpolated at the true hypocentres,
+        and P polarities use the grids' take-off angles.
+
+    Returns
+    -------
+    Example
+        The dataset.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not an example dataset.
     """
     try:
         make = _DATASETS[name]

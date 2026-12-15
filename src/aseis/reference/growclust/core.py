@@ -135,7 +135,7 @@ def _station_rows(stations) -> pd.DataFrame:
     longitude, elevation (m), from the first channel (row) listed for it,
     or an Inventory station's own coordinates when it has no channel.
     Missing codes are "" and missing coordinates NaN. Read directly from
-    the Inventory or DataFrame, independently of :mod:`aseis.core.stations`,
+    the Inventory or DataFrame, independently of `aseis.core.stations`,
     which the rewrite uses.
     """
     rows = {}
@@ -215,7 +215,7 @@ def write_inputs(
     """
     Write the event list, station list, cross-correlation data and velocity
     model. Returns the event numbers by event id (as
-    :func:`aseis.core.relative.event_numbers` gives them), and the maximum
+    `aseis.core.relative.event_numbers()` gives them), and the maximum
     event depth and station distance (km) used to size the travel-time
     tables.
 
@@ -223,7 +223,7 @@ def write_inputs(
     depths below its datum, the mean elevation of the listed stations
     (station list format 2), so the model is written shifted to that datum:
     its top layer extended up to the datum, or the part above the datum
-    cut off (see :func:`datum_model`).
+    cut off (see `datum_model()`).
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times, reads_cc=True)
@@ -410,7 +410,7 @@ def relocate(
         datum, station list format 2) during relocation.
     differential_times
         Table with columns event_id_1, event_id_2 (event ids as
-        :func:`aseis.core.relative.event_numbers` names them), network,
+        `aseis.core.relative.event_numbers()` names them), network,
         station, phase (P/S), dt (travel time 1 minus travel time 2, s),
         weight (not read), and optionally cc, the cross-correlation
         coefficient that GrowClust reads as rxcor (as given; 1.0 where NaN
@@ -418,13 +418,13 @@ def relocate(
         "cc", inferred from cc where missing): a "cc" row with cc NaN is a
         failed correlation and is not written. Unlike the rewrite, no
         ``cc`` value is refused: the original reads what it is given. See
-        :func:`aseis.core.relative.catalog_differential_times`.
+        `aseis.core.relative.catalog_differential_times()`.
     velocity_model
         Layered model used to compute travel-time tables, depths in km
         below sea level as everywhere in aseis. It is written to GrowClust
         in depths below the datum, its top layer extended up to the datum
-        or the part above it cut off, as :func:`aseis.growclust.relocate`
-        does (:func:`datum_model`).
+        or the part above it cut off, as `aseis.growclust.relocate()`
+        does (`datum_model()`).
     min_cc, max_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance used for event-pair similarity, and the maximum RMS
@@ -446,9 +446,9 @@ def relocate(
     timeout
         Seconds after which the run is aborted.
 
-    None takes the default: :data:`DEFAULTS` for the control-file values,
+    None takes the default: `DEFAULTS` for the control-file values,
     the compiled value for the namelist ones (the rewrite's defaults,
-    :data:`aseis.growclust.DEFAULTS`, are the same).
+    `aseis.growclust.DEFAULTS`, are the same).
 
     Returns
     -------

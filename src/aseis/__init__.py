@@ -6,24 +6,24 @@ HASH, Hypoinverse, NonLinLoc, GrowClust and HypoDD are reimplemented in Rust
 ``aseis._aseis`` with zero-copy numpy (and Arrow) inputs, and wrapped by the
 subpackages ``aseis.hash``, ``aseis.hypoinverse``, ``aseis.nonlinloc``,
 ``aseis.growclust`` and ``aseis.hypodd``. Each takes an ObsPy or obsplus
-pydantic catalog, or event tables (:mod:`aseis.core.tables`), and returns
-the same kind; :func:`aseis.core.to_obspy`, :func:`aseis.core.to_pydantic`
-and :func:`aseis.core.to_tables` convert between them. Use
+pydantic catalog, or event tables (`aseis.core.tables`), and returns
+the same kind; `aseis.core.to_obspy()`, `aseis.core.to_pydantic()`
+and `aseis.core.to_tables()` convert between them. Use
 ``catalog.events`` for the length, indexing and iteration of an obsplus
 pydantic catalog.
 
-:mod:`aseis.core` holds what the programs share: event tables and their
-conversions, station tables, velocity models (:mod:`aseis.core.velocity`:
+`aseis.core` holds what the programs share: event tables and their
+conversions, station tables, velocity models (`aseis.core.velocity`:
 xarray Datasets, 1D and 3D), times, warnings and parameter defaults.
-:mod:`aseis.testing` makes synthetic datasets with known truth. The
-original programs are not shipped; :mod:`aseis.reference` runs them,
+`aseis.testing` makes synthetic datasets with known truth. The
+original programs are not shipped; `aseis.reference` runs them,
 when built locally, as oracles for testing the rewrites.
 
-:mod:`aseis.waveform` runs ObsPy's trace processing in Rust; its
-:class:`~aseis.waveform.Trace`, :class:`~aseis.waveform.Stream` and
-:func:`~aseis.waveform.read` are also ``aseis.Trace``, ``aseis.Stream`` and
-``aseis.read``; :mod:`aseis.inventory`'s :class:`~aseis.inventory.Inventory`
-and :func:`~aseis.inventory.read_inventory` are ``aseis.Inventory`` and
+`aseis.waveform` runs ObsPy's trace processing in Rust; its
+`~~aseis.waveform.Trace`, `~~aseis.waveform.Stream` and
+`~~aseis.waveform.read()` are also ``aseis.Trace``, ``aseis.Stream`` and
+``aseis.read``; `aseis.inventory`'s `~~aseis.inventory.Inventory`
+and `~~aseis.inventory.read_inventory()` are ``aseis.Inventory`` and
 ``aseis.read_inventory`` (imported on first use).
 """
 

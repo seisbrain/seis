@@ -1,9 +1,9 @@
 """
 Event collection, weight codes and result rows shared by
-:mod:`aseis.hypoinverse` and the reference wrapper
-:mod:`aseis.reference.hypoinverse`, so that both read a catalog and write
+`aseis.hypoinverse` and the reference wrapper
+`aseis.reference.hypoinverse`, so that both read a catalog and write
 their results the same way. Both work on the shared event tables
-(:mod:`aseis.core.tables`), so ObsPy and obsplus pydantic catalogs and
+(`aseis.core.tables`), so ObsPy and obsplus pydantic catalogs and
 event tables are all accepted.
 """
 
@@ -51,7 +51,7 @@ STATUS = {
     3: "travel time could not be computed",
     4: "invalid pick or trial",
 }
-"""Meaning of the ``status`` codes of :func:`aseis.hypoinverse.locate_arrays`."""
+"""Meaning of the ``status`` codes of `aseis.hypoinverse.locate_arrays()`."""
 
 PHASE_CODES = {"P": 0, "S": 1}
 
@@ -104,7 +104,7 @@ def pick_uncertainty(uncertainty, lower, upper) -> np.ndarray:
 
 def weight_code(uncertainty: float | None, thresholds: Sequence[float]) -> int:
     """
-    The weight code of one uncertainty, as :func:`weight_codes`.
+    The weight code of one uncertainty, as `weight_codes()`.
 
     Parameters
     ----------
@@ -137,8 +137,8 @@ def layered_model(
     Parameters
     ----------
     velocity_model : xarray.Dataset or path
-        A 1D model (:func:`aseis.core.velocity.layered_model`), or a file of
-        one (:func:`aseis.io.read_velocity_model`).
+        A 1D model (`aseis.core.velocity.layered_model()`), or a file of
+        one (`aseis.io.read_velocity_model()`).
     wave : str, default "P"
         ``"P"`` or ``"S"``.
 
@@ -200,15 +200,15 @@ class Inputs:
     ``event_id`` and the trial, NaN where not given: ``latitude`` and
     ``longitude`` (degrees), ``depth`` (km below sea level),
     ``origin_time`` (epoch s) and ``model_depth`` (km, see
-    :func:`trial_model_depths`). The ``picks`` of event ``i`` are rows
+    `trial_model_depths()`). The ``picks`` of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``, in the order of a Hypoinverse phase file
-    (see :func:`collect` and :meth:`card_starts`):
-    ``event`` (its row of ``events``), ``pick_id``, the channel (:data:`NSLC`),
+    (see `collect()` and `card_starts()`):
+    ``event`` (its row of ``events``), ``pick_id``, the channel (`NSLC`),
     ``phase`` (P or S), ``time`` (``datetime64[ns]``), ``seconds`` (epoch
     s), ``onset``, ``polarity``, ``code`` (the weight code), ``listed``
     (the pick's position in the catalog, which orders the arrivals) and
     ``station_row``, a row of ``stations``: the channels of the picks with
-    coordinates (:data:`NSLC`, ``latitude``, ``longitude``, ``elevation``
+    coordinates (`NSLC`, ``latitude``, ``longitude``, ``elevation``
     in m, and ``site``, shared by the channels of one network, station and
     location), in order of their first pick.
     """
@@ -275,7 +275,7 @@ class Inputs:
 
 def _channels(picks: pd.DataFrame, stations: StationsLike):
     """
-    The coordinates of the picks' channels (:func:`join_stations`: by
+    The coordinates of the picks' channels (`join_stations()`: by
     channel, else the station's first channel): whether each pick has
     them, its row in the table of channels with coordinates (in order of
     first pick), and that table.
@@ -331,15 +331,15 @@ def collect(
 ) -> Inputs:
     """
     The picks and trials of every event of ``catalog`` (anything
-    :func:`aseis.core.tables.to_tables` reads). Its P and S picks
-    (:func:`aseis.core.select.phase_picks`) are used, except picks on
+    `aseis.core.tables.to_tables()` reads). Its P and S picks
+    (`aseis.core.select.phase_picks()`) are used, except picks on
     channels without coordinates, picks without a time and second P or S
     picks of a channel, which are left out with one warning each. Each
     event's picks are ordered as the phase cards of a Hypoinverse phase
     file: one card per channel, in the order the channels first appear
     among the event's picks, with its P before its S. With
     ``use_catalog_trial`` the trial is the reference origin's epicenter,
-    depth and time (see :func:`_trials`); otherwise nothing is given and
+    depth and time (see `_trials()`); otherwise nothing is given and
     Hypoinverse's own rule applies.
     """
     tables = T.to_tables(catalog)
@@ -520,9 +520,9 @@ def _per_origin(origin: np.ndarray, n: int, mask=None, *keys) -> np.ndarray:
 
 def results(inputs: Inputs, solutions: dict, readings: dict) -> dict[str, pd.DataFrame]:
     """
-    New ``origins`` and ``arrivals`` rows (:func:`aseis.core.tables.new_rows`)
-    of the ``solutions`` (:data:`SOLUTION_COLUMNS`) and their
-    ``readings`` (:data:`READING_COLUMNS`): each origin (depth in m below
+    New ``origins`` and ``arrivals`` rows (`aseis.core.tables.new_rows()`)
+    of the ``solutions`` (`SOLUTION_COLUMNS`) and their
+    ``readings`` (`READING_COLUMNS`): each origin (depth in m below
     sea level, depth and horizontal uncertainties in m) becomes its
     event's preferred origin, with arrivals linked to the picks (residual,
     weight, distance in degrees, azimuth and takeoff angle), quality

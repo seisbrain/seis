@@ -1,6 +1,6 @@
 """
 Velocity models of the associator: travel-time tables built from aseis
-1D velocity models (:func:`aseis.core.velocity.layered_model`), and
+1D velocity models (`aseis.core.velocity.layered_model()`), and
 PyOcto's model classes (``VelocityModel0D``, ``VelocityModel1D``,
 ``StationSpecificVelocityModel1D``) with their
 ``create_model`` table builders, which use aseis's 2D eikonal solvers
@@ -54,16 +54,44 @@ def travel_time_table(
     solver: str = "plfd",
 ) -> TravelTimeTable:
     """
-    The travel-time table of a 1D model for epicentral distances up to
-    ``xdist`` and depths up to ``zdist`` (km below the datum, depth 0 of
-    the model; the station is at the datum) on nodes spaced ``delta`` km,
-    by the 2D eikonal ``solver`` (``"plfd"``, Podvin-Lecomte, or ``"fmm"``,
-    fast marching). ``model`` is a 1D aseis model (a Dataset,
-    :func:`aseis.core.velocity.layered_model`), whose cells take the
-    velocity at their centre, or a DataFrame with depth, vp and vs columns
-    (velocities linear between rows, as PyOcto's ``create_model`` reads
-    it), or a file of a 1D model (:func:`aseis.io.read_velocity_model`).
-    Times are stored in single precision by the solvers.
+    The travel-time table of a 1D model, computed by a 2D eikonal solver.
+
+    The table covers epicentral distances up to ``xdist`` and depths up to
+    ``zdist`` below the datum (depth 0 of the model); the station is at the
+    datum.
+
+    Parameters
+    ----------
+    model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
+        A 1D aseis model (a Dataset, `aseis.core.velocity.layered_model()`),
+        whose cells take the velocity at their centre, a DataFrame with
+        depth, vp and vs columns (velocities linear between rows, as
+        PyOcto's ``create_model`` reads it), or a file of a 1D model
+        (`aseis.io.read_velocity_model()`).
+    delta : float, default 1.0
+        Node spacing (km).
+    xdist : float
+        Largest epicentral distance of the table (km).
+    zdist : float
+        Largest depth of the table (km below the datum).
+    solver : str, default "plfd"
+        The 2D eikonal solver: ``"plfd"`` (Podvin-Lecomte) or ``"fmm"``
+        (fast marching).
+
+    Returns
+    -------
+    TravelTimeTable
+        P and S times on the nodes. Times are stored in single precision by
+        the solvers.
+
+    Raises
+    ------
+    ValueError
+        If ``delta``, ``xdist`` or ``zdist`` is not positive and finite, the
+        model (or the file's) is not 1D, or the DataFrame lacks a column or
+        has decreasing depths.
+    TypeError
+        If ``model`` is neither a Dataset, a DataFrame nor a path.
     """
     if isinstance(model, str | os.PathLike):
         model = aio.as_velocity_model(
@@ -101,7 +129,7 @@ def _cell_velocities(
     a table whose depth ``z`` is model depth ``z - shift``. A 1D aseis
     model (Dataset) gives the velocity at each cell's centre. A PyOcto DataFrame
     (``depth``, ``vp``, ``vs``) gives node velocities as PyOcto's
-    ``create_model`` samples it (:func:`_node_velocities`), and a cell
+    ``create_model`` samples it (`_node_velocities()`), and a cell
     takes the harmonic mean of its two nodes (their mean slowness).
     """
     if isinstance(model, xr.Dataset):
@@ -165,11 +193,30 @@ def table_of(
     source: int = 0,
 ) -> TravelTimeTable:
     """
-    The travel-time table of ``model`` (a 1D aseis model, a Dataset, or a
-    PyOcto DataFrame, see :func:`travel_time_table`) on nodes spaced
-    ``delta`` km up to ``xdist`` (epicentral) and ``zdist`` (depth) km, with
-    model depth ``z - shift`` at table depth ``z`` and the station at depth
-    node ``source``.
+    The travel-time table of a 1D model, with a depth shift and station node.
+
+    Parameters
+    ----------
+    model : pandas.DataFrame or xarray.Dataset
+        A 1D aseis model (a Dataset) or a PyOcto DataFrame, see
+        `travel_time_table()`.
+    delta : float
+        Node spacing (km).
+    xdist : float
+        Largest epicentral distance of the table (km).
+    zdist : float
+        Largest depth of the table (km).
+    solver : str, default "plfd"
+        The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
+    shift : float, default 0.0
+        Depth shift (km): model depth ``z - shift`` is at table depth ``z``.
+    source : int, default 0
+        The depth node of the station.
+
+    Returns
+    -------
+    TravelTimeTable
+        P and S times on the nodes.
     """
     nx, nz = _shape(delta, xdist, zdist)
     vp, vs = _cell_velocities(model, delta, nz, zdist, shift)
@@ -188,11 +235,17 @@ class VelocityModel0D:
     """
     A homogeneous velocity model (PyOcto's ``VelocityModel0D``).
 
-    :param p_velocity: P velocity (km/s)
-    :param s_velocity: S velocity (km/s)
-    :param tolerance: tolerance of the arrival windows (s)
-    :param association_cutoff_distance: only stations up to this distance
-        (km) take part in the octree search
+    Parameters
+    ----------
+    p_velocity : float
+        P velocity (km/s).
+    s_velocity : float
+        S velocity (km/s).
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this distance (km) take part in the octree
+        search; None for no cutoff.
     """
 
     def __init__(
@@ -208,7 +261,19 @@ class VelocityModel0D:
         self.association_cutoff_distance = association_cutoff_distance
 
     def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
-        """The model for the associator (``station_ids`` is not used)."""
+        """
+        The model for the associator.
+
+        Parameters
+        ----------
+        station_ids : sequence of str, optional
+            Not used.
+
+        Returns
+        -------
+        TravelTimeModel
+            A homogeneous model.
+        """
         return TravelTimeModel.homogeneous(
             float(self.p_velocity),
             float(self.s_velocity),
@@ -225,14 +290,19 @@ class VelocityModel1D:
     """
     A 1D model of a travel-time table (PyOcto's ``VelocityModel1D``).
 
-    :param path: a table file (``create_model``) or a :data:`TravelTimeTable`
-    :param tolerance: tolerance of the arrival windows (s)
-    :param association_cutoff_distance: only stations up to this
-        epicentral distance (km) take part in the octree search
-    :param surface_p_velocity: P velocity of the elevation correction
-        (km/s, default 5.3)
-    :param surface_s_velocity: S velocity of the elevation correction
-        (km/s, default 3.1)
+    Parameters
+    ----------
+    path : str, pathlib.Path or TravelTimeTable
+        A table file (``create_model``) or a `TravelTimeTable`.
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this epicentral distance (km) take part in the
+        octree search; None for no cutoff.
+    surface_p_velocity : float, optional
+        P velocity of the elevation correction (km/s, default 5.3).
+    surface_s_velocity : float, optional
+        S velocity of the elevation correction (km/s, default 3.1).
     """
 
     def __init__(
@@ -250,13 +320,32 @@ class VelocityModel1D:
         self.surface_s_velocity = surface_s_velocity
 
     def table(self) -> TravelTimeTable:
-        """The table (read from ``path`` unless it is one)."""
+        """
+        The travel-time table, read from ``path`` unless ``path`` is one.
+
+        Returns
+        -------
+        TravelTimeTable
+            The table of the model.
+        """
         if isinstance(self.path, TravelTimeTable):
             return self.path
         return TravelTimeTable.read(str(self.path))
 
     def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
-        """The model for the associator (``station_ids`` is not used)."""
+        """
+        The model for the associator.
+
+        Parameters
+        ----------
+        station_ids : sequence of str, optional
+            Not used.
+
+        Returns
+        -------
+        TravelTimeModel
+            A model of the travel-time table (`table()`).
+        """
         surface = {
             k: float(v)
             for k, v in (
@@ -283,12 +372,26 @@ class VelocityModel1D:
         solver: str = "plfd",
     ) -> None:
         """
-        Write the travel-time table of ``model`` to ``path``: a DataFrame
-        with columns depth, vp and vs (velocities linear between rows, as
-        PyOcto reads it) or a 1D aseis model (a Dataset), on nodes
-        spaced ``delta`` km up to ``xdist`` (epicentral) and ``zdist``
-        (depth) km. Times come from aseis's 2D eikonal ``solver``
-        (``"plfd"`` or ``"fmm"``), not pyrocko's.
+        Write the travel-time table of a 1D velocity model to a file.
+
+        Times come from aseis's 2D eikonal ``solver``, not pyrocko's.
+
+        Parameters
+        ----------
+        model : pandas.DataFrame or xarray.Dataset
+            A DataFrame with columns depth, vp and vs (velocities linear
+            between rows, as PyOcto reads it) or a 1D aseis model (a
+            Dataset).
+        delta : float
+            Node spacing (km).
+        xdist : float
+            Largest epicentral distance of the table (km).
+        zdist : float
+            Largest depth of the table (km).
+        path : str or pathlib.Path
+            The table file to write (PyOcto's binary format).
+        solver : str, default "plfd"
+            The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
         """
         table_of(model, delta, xdist, zdist, solver=solver).write(str(path))
 
@@ -297,15 +400,21 @@ class VelocityModel1D:
 
 class StationSpecificVelocityModel1D:
     """
-    One travel-time table per station (PyOcto's
-    ``StationSpecificVelocityModel1D``): a directory with ``<id>.pyocto``
-    for each station id and ``n_padding`` (a 4-byte integer, the nodes
-    above each station), as ``create_model`` writes it.
+    One travel-time table per station (PyOcto's ``StationSpecificVelocityModel1D``).
 
-    :param path: the directory
-    :param tolerance: tolerance of the arrival windows (s)
-    :param association_cutoff_distance: only stations up to this
-        epicentral distance (km) take part in the octree search
+    The tables are a directory with ``<id>.pyocto`` for each station id and
+    ``n_padding`` (a 4-byte integer, the nodes above each station), as
+    ``create_model`` writes it.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        The directory.
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this epicentral distance (km) take part in the
+        octree search; None for no cutoff.
     """
 
     def __init__(
@@ -319,7 +428,26 @@ class StationSpecificVelocityModel1D:
         self.association_cutoff_distance = association_cutoff_distance
 
     def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
-        """The model for the stations ``station_ids`` (in station order)."""
+        """
+        The model for the associator, with the tables of the given stations.
+
+        Parameters
+        ----------
+        station_ids : sequence of str
+            The station ids, in station order; required despite the default.
+
+        Returns
+        -------
+        TravelTimeModel
+            A model of one table per station.
+
+        Raises
+        ------
+        ValueError
+            If ``station_ids`` is None, ``path`` is not a directory, the
+            ``n_padding`` file is missing or invalid, or a station's table is
+            missing.
+        """
         if station_ids is None:
             raise ValueError("a station-specific model needs the station ids")
         path = Path(self.path)
@@ -366,12 +494,32 @@ class StationSpecificVelocityModel1D:
         solver: str = "plfd",
     ) -> None:
         """
-        Write a travel-time table for each station of ``station`` (columns
-        id and elevation, m above sea level) into the directory ``path``,
-        with the station ``ceil(z_padding_thickness / delta)`` nodes below
-        the table's top so that events above the station are covered, and
-        the ``n_padding`` file. ``model`` as for
-        :meth:`VelocityModel1D.create_model` (depths below sea level).
+        Write a travel-time table for each station into a directory.
+
+        Each station is ``ceil(z_padding_thickness / delta)`` nodes below
+        its table's top, so that events above the station are covered; that
+        number goes into the ``n_padding`` file of the directory.
+
+        Parameters
+        ----------
+        model : pandas.DataFrame or xarray.Dataset
+            As for `VelocityModel1D.create_model()` (depths below sea
+            level).
+        delta : float
+            Node spacing (km).
+        xdist : float
+            Largest epicentral distance of the tables (km).
+        zdist : float
+            Depth extent of each table below its padding, i.e. below the
+            station's node (km).
+        z_padding_thickness : float
+            Thickness (km) of the padding above each station.
+        station : pandas.DataFrame
+            The stations: columns id and elevation (m above sea level).
+        path : str or pathlib.Path
+            The directory, created if needed.
+        solver : str, default "plfd"
+            The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
         """
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)

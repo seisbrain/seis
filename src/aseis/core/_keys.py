@@ -33,7 +33,7 @@ def id_string(resource_id) -> str:
 def id_strings(values: pd.Series) -> pd.Series:
     """
     A column of ids as text: a str column as ``astype(str)`` gives it, any
-    other column through :func:`id_string` per value (``astype(str)`` of
+    other column through `id_string()` per value (``astype(str)`` of
     an obsplus pydantic id is its repr, ``"id='smi:...'"``).
     """
     if isinstance(values.dtype, pd.StringDtype) or (

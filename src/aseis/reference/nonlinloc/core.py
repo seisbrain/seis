@@ -299,7 +299,7 @@ def locate(
         Inventory or DataFrame with the coordinates of the picked channels.
         Station elevations and burial depths are honoured.
     velocity_model
-        1D model (:func:`aseis.core.velocity.layered_model`) with depths
+        1D model (`aseis.core.velocity.layered_model()`) with depths
         below sea level; its top layer is extended up to the highest
         station.
     grid_spacing

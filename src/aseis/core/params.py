@@ -16,7 +16,7 @@ module re-exports them read-only::
         _hash.focal_mechanisms(..., **params)
         depth = DEFAULTS.value("max_depth", max_depth)  # where Python needs it
 
-:class:`Defaults` is a ``dict`` that refuses changes: ``DEFAULTS.copy()``,
+`Defaults` is a ``dict`` that refuses changes: ``DEFAULTS.copy()``,
 ``dict(DEFAULTS)``, ``{**DEFAULTS}`` and ``DEFAULTS | {...}`` give plain
 dicts to edit, and ``json.dumps(DEFAULTS)`` works.
 """
@@ -31,7 +31,7 @@ import numpy as np
 
 def _frozen(value: Any) -> Any:
     """``value`` read-only: lists and tuples as tuples, mappings as
-    :class:`Defaults`, numpy arrays as read-only views, at every depth."""
+    `Defaults`, numpy arrays as read-only views, at every depth."""
     if isinstance(value, np.ndarray):
         view = value.view()
         view.flags.writeable = False

@@ -1,4 +1,4 @@
-"""The kind-level readers and writers of :mod:`aseis.io`."""
+"""The kind-level readers and writers of `aseis.io`."""
 
 from __future__ import annotations
 
@@ -83,65 +83,128 @@ def _write(kind: str, function: str, data, path, format, options: dict) -> None:
 
 def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataFrame:
     """
-    Read stations as a channel table (:func:`aseis.core.stations.channel_table`:
-    network, station, location, channel, latitude, longitude, elevation
-    and depth in m), which every program takes as ``stations``.
+    Read stations as a channel table, which every program takes as ``stations``.
 
     Formats: ``csv``, ``parquet`` and ``stationxml``, and ObsPy's inventory
     formats by name (``format="STATIONTXT"``, ...); content no aseis format
     recognizes is read by ObsPy if it can.
 
-    ``source`` is a path, ``bytes`` or a file object (compressed or not),
-    or literal text through ``text=``; ``format`` names the format
-    (:func:`aseis.io.formats`), detected from the extension and then the
-    content when omitted; ``options`` are the format's own keywords (see
-    :mod:`aseis.io`).
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not).
+    format : str, optional
+        The format's name (`aseis.io.formats()`); detected from the extension
+        and then the content when omitted.
+    text : str, optional
+        Literal text to read instead of ``source``.
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Returns
+    -------
+    DataFrame
+        A channel table (`aseis.core.stations.channel_table()`): network,
+        station, location, channel, latitude, longitude, elevation and depth
+        in m.
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected, and ObsPy did not
+        read the content either.
+    TypeError
+        For a keyword the format does not take.
 
     Examples
     --------
-    >>> import aseis.io as aio
-    >>> stations = aio.read_stations("stations.xml")  # doctest: +SKIP
+    ```python
+    import aseis.io as aio
+
+    stations = aio.read_stations("stations.xml")
+    ```
     """
     return _read("stations", "read_stations", source, format, text, options)
 
 
 def read_events(source=None, format=None, *, text=None, **options) -> EventTables:
     """
-    Read events as :class:`aseis.core.EventTables` (events, origins, picks,
-    arrivals, amplitudes, focal mechanisms, magnitudes), which every
-    program takes as its catalog. Events without an origin are kept.
+    Read events as event tables, which every program takes as its catalog.
+
+    Events without an origin are kept.
 
     Formats: ``quakeml``, and ObsPy's event formats by name
     (``format="NORDIC"``, ...); content no aseis format recognizes is read
     by ObsPy if it can. For an ObsPy or pydantic catalog, convert the
-    tables with :func:`aseis.core.to_obspy` or :func:`aseis.core.to_pydantic`.
+    tables with `aseis.core.to_obspy()` or `aseis.core.to_pydantic()`.
 
-    ``source`` is a path, ``bytes`` or a file object (compressed or not),
-    or literal text through ``text=``; ``format`` names the format
-    (:func:`aseis.io.formats`), detected from the extension and then the
-    content when omitted; ``options`` are the format's own keywords (see
-    :mod:`aseis.io`).
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not).
+    format : str, optional
+        The format's name (`aseis.io.formats()`); detected from the extension
+        and then the content when omitted.
+    text : str, optional
+        Literal text to read instead of ``source``.
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Returns
+    -------
+    EventTables
+        `aseis.core.EventTables` (events, origins, picks, arrivals,
+        amplitudes, focal mechanisms, magnitudes).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected, and ObsPy did not
+        read the content either.
+    TypeError
+        For a keyword the format does not take.
 
     Examples
     --------
-    >>> import aseis.io as aio
-    >>> tables = aio.read_events("catalog.xml")  # doctest: +SKIP
-    >>> tables.origins  # doctest: +SKIP
+    ```python
+    import aseis.io as aio
+
+    tables = aio.read_events("catalog.xml")
+    tables.origins
+    ```
     """
     return _read("events", "read_events", source, format, text, options)
 
 
 def read_picks(source=None, format=None, *, text=None, **options) -> pd.DataFrame:
     """
-    Read the picks of an event file: the ``picks`` table of
-    :func:`read_events`'s tables (the same formats), for programs that
-    take picks alone.
+    Read the picks of an event file, for programs that take picks alone.
 
-    ``source`` is a path, ``bytes`` or a file object (compressed or not),
-    or literal text through ``text=``; ``format`` names the format
-    (:func:`aseis.io.formats`), detected from the extension and then the
-    content when omitted; ``options`` are the format's own keywords (see
-    :mod:`aseis.io`).
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not).
+    format : str, optional
+        The format's name (`aseis.io.formats()`), one of the formats of
+        `read_events()`; detected from the extension and then the content
+        when omitted.
+    text : str, optional
+        Literal text to read instead of ``source``.
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Returns
+    -------
+    DataFrame
+        The ``picks`` table of `read_events()`'s tables.
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected, and ObsPy did not
+        read the content either.
+    TypeError
+        For a keyword the format does not take.
     """
     return _read("picks", "read_picks", source, format, text, options)
 
@@ -150,18 +213,36 @@ def read_differential_times(
     source=None, format=None, *, text=None, **options
 ) -> pd.DataFrame:
     """
-    Read differential times as the table of
-    :func:`aseis.core.relative.check_differential_times` (event ids as
-    text, network, station, phase P or S, dt in s, weight, cc, kind), which
-    the relative relocation programs take as ``differential_times``.
+    Read differential times as the table the relative relocation programs take.
 
-    Formats: ``csv`` and ``parquet``.
+    The programs take it as ``differential_times``. Formats: ``csv`` and
+    ``parquet``.
 
-    ``source`` is a path, ``bytes`` or a file object (compressed or not),
-    or literal text through ``text=``; ``format`` names the format
-    (:func:`aseis.io.formats`), detected from the extension and then the
-    content when omitted; ``options`` are the format's own keywords (see
-    :mod:`aseis.io`).
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not).
+    format : str, optional
+        The format's name (`aseis.io.formats()`); detected from the extension
+        and then the content when omitted.
+    text : str, optional
+        Literal text to read instead of ``source``.
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Returns
+    -------
+    DataFrame
+        The table of `aseis.core.relative.check_differential_times()`
+        (event ids as text, network, station, phase P or S, dt in s, weight,
+        cc, kind).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected.
+    TypeError
+        For a keyword the format does not take.
     """
     return _read(
         "differential_times", "read_differential_times", source, format, text, options
@@ -172,11 +253,13 @@ def read_velocity_model(
     source=None, format=None, *, text=None, **options
 ) -> xr.Dataset:
     """
-    Read a velocity model, an :class:`xarray.Dataset`
-    (:mod:`aseis.core.velocity`): a 1D model
-    (:func:`aseis.core.velocity.layered_model`) or a 3D model of ``vp``
-    (and ``vs``) grids (:func:`aseis.core.velocity.velocity_grid`). Whether
-    it is 1D or 3D depends on the file, never on a keyword.
+    Read a 1D or 3D velocity model as an `xarray.Dataset`.
+
+    The model (`aseis.core.velocity`) is a 1D model
+    (`aseis.core.velocity.layered_model()`) or a 3D model of ``vp`` (and
+    ``vs``) grids (`aseis.core.velocity.velocity_grid()`). Whether it is 1D
+    or 3D depends on the file, never on a keyword. A conversion that loses
+    information happens only with the option that asks for it.
 
     Formats (``format=``, else detected from the extension and then the
     content):
@@ -186,7 +269,7 @@ def read_velocity_model(
     - ``netcdf``, ``zarr``: whatever model the file holds: a 1D model, read
       and checked, or a 3D one opened lazily (values load when first used;
       the variables, dimensions and projection are checked on reading, the
-      values by :func:`aseis.core.velocity.check_velocity_grid`). Option
+      values by `aseis.core.velocity.check_velocity_grid()`). Option
       ``engine`` (NetCDF).
     - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
       ``vp_vs=`` (S velocities are P / ``vp_vs``) or ``s_source=`` (a CRH
@@ -195,7 +278,7 @@ def read_velocity_model(
     - ``hypoinverse.crt`` (``.crt``): a travel-time table, not a velocity
       model: ``ValueError``.
     - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, 1D, as
-      :func:`aseis.growclust.io.read_velocity_model` reads them (options
+      `aseis.growclust.io.read_velocity_model()` reads them (options
       ``datum``, ``vpvs_factor`` and ``gradient_step``, its defaults:
       gradients are cut into layers of 0.25 km).
     - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
@@ -207,21 +290,46 @@ def read_velocity_model(
       3D; ``source`` names either grid's ``.hdr``, ``.buf`` or root, or
       ``<root>``.
     - ``hypodd.inp``: the model of a hypoDD.inp file, 1D, with its first
-      layer top at 0 as :func:`aseis.hypodd.io.read_inputs` puts it; only
+      layer top at 0 as `aseis.hypodd.io.read_inputs()` puts it; only
       with ``format="hypodd.inp"``.
 
-    A conversion that loses information happens only with the option that
-    asks for it. ``source`` is a path, ``bytes`` or a file object
-    (compressed or not), or literal text through ``text=`` (NonLinLoc model
-    grids need a path); ``options`` are the format's own keywords
-    (``TypeError`` for others).
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not). NonLinLoc
+        model grids need a path.
+    format : str, optional
+        The format's name (`aseis.io.formats()`), one of those above;
+        detected from the extension and then the content when omitted.
+    text : str, optional
+        Literal text to read instead of ``source``.
+    **options
+        The format's own keywords, listed above (see `aseis.io`).
+
+    Returns
+    -------
+    xarray.Dataset
+        The 1D or 3D velocity model.
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected.
+    TypeError
+        For a keyword the format does not take.
+    ValueError
+        For a CRH file without ``vp_vs`` or ``s_source``, a CRT file, or
+        NonLinLoc velocity gradients without ``gradient_step``.
 
     Examples
     --------
-    >>> import aseis.io as aio
-    >>> model = aio.read_velocity_model("model.csv")  # doctest: +SKIP
-    >>> model_3d = aio.read_velocity_model("model.nc")  # doctest: +SKIP
-    >>> p_only = aio.read_velocity_model("model.crh", vp_vs=1.78)  # doctest: +SKIP
+    ```python
+    import aseis.io as aio
+
+    model = aio.read_velocity_model("model.csv")
+    model_3d = aio.read_velocity_model("model.nc")
+    p_only = aio.read_velocity_model("model.crh", vp_vs=1.78)
+    ```
     """
     return _read("velocity_model", "read_velocity_model", source, format, text, options)
 
@@ -250,19 +358,48 @@ def as_velocity_model[T](
 
 def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
     """
-    The velocity model a program is given: a path (``str`` or
-    :class:`os.PathLike`) read with :func:`read_velocity_model` (``format``
-    and ``options`` are its) and checked
-    (:func:`aseis.core.velocity.check_velocity_model`), its values loaded and
-    the file closed; anything else, a Dataset included, returned as given
-    (the same object, not copied: the program checks it).
+    The velocity model a program is given, read from a file if it is a path.
 
-    ``program`` names the program in messages. ``only_1d``, for a program
-    that supports 1D models only, says what to do with a 3D model instead:
-    a 3D model raises ``ValueError("<program> supports 1D velocity models
-    only; <only_1d>")`` (:func:`aseis.core.velocity.require_1d`), before
-    its values are read (a NetCDF or zarr file is opened lazily, NonLinLoc
-    model grids are not read at all).
+    A path is read with `read_velocity_model()` and checked
+    (`aseis.core.velocity.check_velocity_model()`), its values loaded and
+    the file closed; anything else, a Dataset included, is returned as
+    given (the same object, not copied: the program checks it).
+
+    Parameters
+    ----------
+    value : str, os.PathLike or object
+        The model: a path (``str`` or `os.PathLike`) of a model file, or
+        anything else, returned as given.
+    program : str
+        The program's name, used in messages.
+    only_1d : str, optional
+        For a program that supports 1D models only, what to do with a 3D
+        model instead: a 3D model raises ``ValueError("<program> supports 1D
+        velocity models only; <only_1d>")``
+        (`aseis.core.velocity.require_1d()`), before its values are read (a
+        NetCDF or zarr file is opened lazily, NonLinLoc model grids are not
+        read at all).
+    format : str, optional
+        The file's format, as for `read_velocity_model()`; a path only.
+    **options
+        The format's own keywords, as for `read_velocity_model()`; a path
+        only.
+
+    Returns
+    -------
+    xarray.Dataset or object
+        The checked model read from a path, else ``value`` itself.
+
+    Raises
+    ------
+    TypeError
+        If ``format`` or ``options`` are given with a value that is not a
+        path, or the format does not take an option.
+    ValueError
+        If ``only_1d`` is given and the model is 3D, or the model read is
+        not valid.
+    FormatError
+        If the file's format is unknown or cannot be detected.
 
     Examples
     --------
@@ -300,33 +437,78 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
 
 def read_grid(source, format=None, **options) -> xr.DataArray | xr.Dataset:
     """
-    Read a grid (:mod:`aseis.core.grid`): a DataArray, or a Dataset for a
-    file of several grids (a travel-time grid with its take-off angles, a
-    NetCDF file of several variables). Which of the two depends on the
-    file, never on a keyword.
+    Read a grid (`aseis.core.grid`) as a DataArray, or a Dataset of grids.
 
-    Formats: ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``;
-    ``source`` names either file or the root; options ``mmap`` and
-    ``phase``, see :func:`aseis.io.grid.read_grid`), ``netcdf`` (option
-    ``engine``) and ``zarr``, the last two opened lazily (see
-    :mod:`aseis.io.xarray`).
+    Which of the two depends on the file, never on a keyword.
+
+    Formats: ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``),
+    ``netcdf`` and ``zarr``, the last two opened lazily (see
+    `aseis.io.xarray`).
+
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object
+        The file; for ``nonlinloc.grid``, either file or the root.
+    format : str, optional
+        The format's name (`aseis.io.formats()`); detected from the extension
+        and then the content when omitted.
+    **options
+        The format's own keywords: ``mmap`` and ``phase`` for
+        ``nonlinloc.grid`` (see `aseis.io.grid.read_grid()`), ``engine`` for
+        ``netcdf``.
+
+    Returns
+    -------
+    xarray.DataArray or xarray.Dataset
+        A DataArray, or a Dataset for a file of several grids (a travel-time
+        grid with its take-off angles, a NetCDF file of several variables).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown or cannot be detected.
+    TypeError
+        For a keyword the format does not take.
     """
     return _read("grid", "read_grid", source, format, None, options)
 
 
 def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
     """
-    The name of the format of ``source`` (or ``text=``) for reading
-    ``kind`` (any kind when None), detected as the readers detect it: by
-    the file extension, then by the content. :class:`aseis.io.FormatError`
-    if no format, or several, are recognized. Content left to ObsPy is not
-    named here (the readers try ObsPy after this fails).
+    Name the format of a source, detected as the readers detect it.
+
+    Detection is by the file extension, then by the content. Content left to
+    ObsPy is not named here (the readers try ObsPy after this fails).
+
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, ``bytes`` or a file object (compressed or not).
+    kind : str, optional
+        The kind to read (one of `aseis.io.KINDS`); any kind when None.
+    text : str, optional
+        Literal text to look at instead of ``source``.
+
+    Returns
+    -------
+    str
+        The name of the format.
+
+    Raises
+    ------
+    FormatError
+        If no format, or several, are recognized.
+    ValueError
+        If ``kind`` is not one of `aseis.io.KINDS`.
 
     Examples
     --------
-    >>> import aseis.io as aio
-    >>> aio.detect_format(b"network,station,latitude,longitude,elevation\\n")
-    'csv'
+    ```python
+    import aseis.io as aio
+
+    aio.detect_format(b"network,station,latitude,longitude,elevation\\n")
+    # 'csv'
+    ```
     """
     _registry.check_kind(kind)
     return _registry.detect(_source(source, text), kind).name
@@ -337,44 +519,96 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
 
 def write_stations(stations, path, format=None, **options) -> None:
     """
-    Write stations (an ObsPy or aseis Inventory, or a station or channel
-    table) as ``csv``, ``parquet`` (the channel table) or ``stationxml``,
-    or as an ObsPy inventory format by name.
+    Write stations as a table, StationXML or an ObsPy inventory format.
 
-    ``path`` is a path, written atomically (compressed by a ``.gz``,
-    ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary
-    file object for text and Parquet formats; text is UTF-8 with ``\\n``
-    line endings on every platform. ``format`` names the format, taken
-    from the extension of ``path`` when omitted (see :mod:`aseis.io`).
+    The formats are ``csv``, ``parquet`` (the channel table) or
+    ``stationxml``, or an ObsPy inventory format by name.
+
+    Parameters
+    ----------
+    stations : Inventory or DataFrame
+        An ObsPy or aseis Inventory, or a station or channel table.
+    path : str, os.PathLike or file object
+        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
+        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
+        on every platform.
+    format : str, optional
+        The format's name; taken from the extension of ``path`` when omitted
+        (see `aseis.io`).
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown, does not write stations, or cannot be told
+        from the extension of ``path``.
+    TypeError
+        For a keyword the format does not take.
     """
     _write("stations", "write_stations", stations, path, format, options)
 
 
 def write_events(catalog, path, format=None, **options) -> None:
     """
-    Write events (event tables, an ObsPy or an obsplus pydantic catalog)
-    as ``quakeml``, or as an ObsPy event format by name.
+    Write events as QuakeML or an ObsPy event format.
 
-    ``path`` is a path, written atomically (compressed by a ``.gz``,
-    ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary
-    file object for text and Parquet formats; text is UTF-8 with ``\\n``
-    line endings on every platform. ``format`` names the format, taken
-    from the extension of ``path`` when omitted (see :mod:`aseis.io`).
+    The formats are ``quakeml``, or an ObsPy event format by name.
+
+    Parameters
+    ----------
+    catalog : EventTables or Catalog
+        Event tables, an ObsPy or an obsplus pydantic catalog.
+    path : str, os.PathLike or file object
+        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
+        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
+        on every platform.
+    format : str, optional
+        The format's name; taken from the extension of ``path`` when omitted
+        (see `aseis.io`).
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown, does not write events, or cannot be told
+        from the extension of ``path``.
+    TypeError
+        For a keyword the format does not take.
     """
     _write("events", "write_events", catalog, path, format, options)
 
 
 def write_differential_times(differential_times, path, format=None, **options) -> None:
     """
-    Write differential times (checked with
-    :func:`aseis.core.relative.check_differential_times`) as ``csv`` or
-    ``parquet``.
+    Write differential times as ``csv`` or ``parquet``.
 
-    ``path`` is a path, written atomically (compressed by a ``.gz``,
-    ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary
-    file object for text and Parquet formats; text is UTF-8 with ``\\n``
-    line endings on every platform. ``format`` names the format, taken
-    from the extension of ``path`` when omitted (see :mod:`aseis.io`).
+    Parameters
+    ----------
+    differential_times : DataFrame
+        Differential times, checked with
+        `aseis.core.relative.check_differential_times()`.
+    path : str, os.PathLike or file object
+        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
+        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
+        on every platform.
+    format : str, optional
+        The format's name; taken from the extension of ``path`` when omitted
+        (see `aseis.io`).
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown, does not write differential times, or cannot be told
+        from the extension of ``path``.
+    TypeError
+        For a keyword the format does not take.
     """
     _write(
         "differential_times",
@@ -388,32 +622,72 @@ def write_differential_times(differential_times, path, format=None, **options) -
 
 def write_velocity_model(model, path, format=None, **options) -> None:
     """
-    Write a velocity model (an :class:`xarray.Dataset` that
-    :func:`aseis.core.velocity.check_velocity_model` accepts): a 1D model
-    as ``csv``, ``parquet``, ``netcdf`` or ``zarr``, a 3D model as
-    ``netcdf`` or ``zarr`` (a new store: ``FileExistsError`` if ``path``
-    exists).
+    Write a 1D or 3D velocity model as a table, NetCDF or zarr.
 
-    ``path`` is a path, written atomically (compressed by a ``.gz``,
-    ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary
-    file object for text and Parquet formats; text is UTF-8 with ``\\n``
-    line endings on every platform. ``format`` names the format, taken
-    from the extension of ``path`` when omitted (see :mod:`aseis.io`).
+    A 1D model is written as ``csv``, ``parquet``, ``netcdf`` or ``zarr``, a
+    3D model as ``netcdf`` or ``zarr`` (a new store: ``FileExistsError`` if
+    ``path`` exists).
+
+    Parameters
+    ----------
+    model : xarray.Dataset
+        A velocity model that `aseis.core.velocity.check_velocity_model()`
+        accepts.
+    path : str, os.PathLike or file object
+        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
+        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
+        on every platform.
+    format : str, optional
+        The format's name; taken from the extension of ``path`` when omitted
+        (see `aseis.io`).
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown, does not write velocity models, or cannot be told
+        from the extension of ``path``.
+    TypeError
+        For a keyword the format does not take.
+    FileExistsError
+        If ``path`` exists and the format is ``zarr``.
     """
     _write("velocity_model", "write_velocity_model", model, path, format, options)
 
 
 def write_grid(grid, path, format=None, **options) -> None:
     """
-    Write a grid (DataArray) or a Dataset of grids as ``nonlinloc.grid``
-    (``<root>.hdr`` and ``<root>.buf``, each replaced atomically),
-    ``netcdf`` or ``zarr`` (a new store: ``FileExistsError`` if ``path``
-    exists).
+    Write a grid or a Dataset of grids as NonLinLoc grid files, NetCDF or zarr.
 
-    ``path`` is a path, written atomically (compressed by a ``.gz``,
-    ``.bz2``, ``.xz`` or ``.zst`` suffix for text formats), or a binary
-    file object for text and Parquet formats; text is UTF-8 with ``\\n``
-    line endings on every platform. ``format`` names the format, taken
-    from the extension of ``path`` when omitted (see :mod:`aseis.io`).
+    The formats are ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``,
+    each replaced atomically), ``netcdf`` or ``zarr`` (a new store:
+    ``FileExistsError`` if ``path`` exists).
+
+    Parameters
+    ----------
+    grid : xarray.DataArray or xarray.Dataset
+        A grid (DataArray) or a Dataset of grids.
+    path : str, os.PathLike or file object
+        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
+        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
+        on every platform.
+    format : str, optional
+        The format's name; taken from the extension of ``path`` when omitted
+        (see `aseis.io`).
+    **options
+        The format's own keywords (see `aseis.io`).
+
+    Raises
+    ------
+    FormatError
+        If the format is unknown, does not write grids, or cannot be told
+        from the extension of ``path``.
+    TypeError
+        For a keyword the format does not take.
+    FileExistsError
+        If ``path`` exists and the format is ``zarr``.
     """
     _write("grid", "write_grid", grid, path, format, options)

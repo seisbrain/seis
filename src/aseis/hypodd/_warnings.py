@@ -1,7 +1,7 @@
-"""The warnings of :mod:`aseis.hypodd` (HypoDD relocations).
+"""The warnings of `aseis.hypodd` (HypoDD relocations).
 
-Every class subclasses :class:`HypoddWarning`, and the shared kind of
-:mod:`aseis.core.warnings` it means, if any.
+Every class subclasses `HypoddWarning`, and the shared kind of
+`aseis.core.warnings` it means, if any.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from aseis.core import warnings as aw
 
 
 class HypoddWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.hypodd`."""
+    """Base class of the warnings of `aseis.hypodd`."""
 
 
 class EventSkippedWarning(HypoddWarning, aw.EventSkippedWarning):
@@ -31,7 +31,7 @@ class MissingStationWarning(HypoddWarning, aw.MissingStationWarning):
 class PickWeightChangeWarning(HypoddWarning, FutureWarning):
     """
     Shown once per session: pick weights now follow aseis's catalog rule
-    (:func:`aseis.core.select.pick_weights`), and some picks of the
+    (`aseis.core.select.pick_weights()`), and some picks of the
     catalog weigh otherwise than under the rule before (1 up to 0.05 s of
     pick uncertainty, then ``(0.05 / uncertainty)**2``; the
     ``reference_uncertainty`` keyword).

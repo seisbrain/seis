@@ -1,7 +1,7 @@
-"""The warnings of :mod:`aseis.nonlinloc` (NonLinLoc location).
+"""The warnings of `aseis.nonlinloc` (NonLinLoc location).
 
-Every class subclasses :class:`NonLinLocWarning`, and the shared kind of
-:mod:`aseis.core.warnings` it means, if any.
+Every class subclasses `NonLinLocWarning`, and the shared kind of
+`aseis.core.warnings` it means, if any.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from aseis.core import warnings as aw
 
 
 class NonLinLocWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.nonlinloc`."""
+    """Base class of the warnings of `aseis.nonlinloc`."""
 
 
 class LocationFailedWarning(NonLinLocWarning, aw.LocationFailedWarning):
@@ -28,8 +28,8 @@ class PickSkippedWarning(NonLinLocWarning, aw.PickSkippedWarning):
     The reasons are no time, an invalid uncertainty, or a drop by the
     location (``DROP_REASONS``: no grid, grid too small for the search
     grid...). Picks on channels without coordinates
-    (:class:`MissingStationWarning`) and duplicates
-    (:class:`DuplicatePickWarning`) are skipped picks too.
+    (`MissingStationWarning`) and duplicates
+    (`DuplicatePickWarning`) are skipped picks too.
     """
 
 

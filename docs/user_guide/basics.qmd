@@ -20,7 +20,7 @@ GrowClust also takes the differential times third; HypoDD makes its own unless g
 
 ## Stations
 
-An ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel` and `depth`. Picks at unknown stations are left out with a `MissingStationWarning`.
+An ObsPy inventory (`obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel` and `depth`. Picks at unknown stations are left out with a `MissingStationWarning`.
 
 ## Velocity models and grids
 

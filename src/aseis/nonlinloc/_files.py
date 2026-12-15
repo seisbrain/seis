@@ -39,7 +39,7 @@ def parse_control(path=None, *, text: str | None = None) -> list[tuple[str, dict
     """
     Read the statements of a NonLinLoc control file.
 
-    Statements listed in :data:`CONTROL_FIELDS` have named fields (``LAYER``
+    Statements listed in `CONTROL_FIELDS` have named fields (``LAYER``
     gives ``depth``, ``vp``, ``vp_grad``...); others a single ``text``
     field. Comments are left out.
 
@@ -60,12 +60,12 @@ def parse_control(path=None, *, text: str | None = None) -> list[tuple[str, dict
 
 def format_control(statements) -> str:
     """
-    Write control-file text, the inverse of :func:`parse_control`.
+    Write control-file text, the inverse of `parse_control()`.
 
     Parameters
     ----------
     statements : sequence of (str, dict)
-        ``(keyword, fields)`` statements, as :func:`parse_control` gives.
+        ``(keyword, fields)`` statements, as `parse_control()` gives.
 
     Returns
     -------
@@ -93,30 +93,32 @@ def control_inputs(path=None, *, text: str | None = None) -> dict:
         density, density gradient), ``model_grid`` (shape, origin, spacing,
         grid type; or None), ``mode`` and ``angles`` (``GTMODE``),
         ``station`` and ``station_xyz`` (``GTSRCE``, km), ``projection``
-        (``TRANS``, a :class:`aseis.core.proj.Projection`; the identity for
+        (``TRANS``, a `aseis.core.proj.Projection`; the identity for
         ``NONE`` or no ``TRANS``), ``qual2err`` (``LOCQUAL2ERR``), ``phase_ids``
         (``LOCPHASEID``) and ``locate``: keyword arguments of
-        :func:`locate_arrays` from the ``LOC*`` statements and ``TRANS``,
+        `locate_arrays()` from the ``LOC*`` statements and ``TRANS``,
         ``search_grid`` (``LOCGRID``) included, or None if ``LOCGRID`` or
         ``LOCSEARCH`` is missing.
 
     Examples
     --------
-    Locate the picks of an NLLOC_OBS file as NLLoc's control file says::
+    Locate the picks of an NLLOC_OBS file as NLLoc's control file says:
 
-        from glob import glob
+    ```python
+    from glob import glob
 
-        import aseis.nonlinloc as nll
-        from aseis.core import grid
+    import aseis.nonlinloc as nll
+    from aseis.core import grid
 
-        control = nll.control_inputs("nlloc.in")
-        picks = nll.obs_inputs(
-            "picks.obs",
-            qual2err=control["qual2err"],
-            phase_ids=control["phase_ids"],
-        )
-        grids = [grid.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
-        out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
+    control = nll.control_inputs("nlloc.in")
+    picks = nll.obs_inputs(
+        "picks.obs",
+        qual2err=control["qual2err"],
+        phase_ids=control["phase_ids"],
+    )
+    grids = [grid.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
+    out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
+    ```
     """
     out = _nll.control_inputs(_text(path, text))
     loc = out["locate"]
@@ -138,8 +140,8 @@ def parse_obs(
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
     into errors by ``qual2err``; a negative ``GAU`` error takes the class 0
     error for P phases and the class 1 error otherwise, where ``phase_ids``
-    decides which codes are P. :func:`obs_inputs` gives the columns that
-    :func:`locate_arrays` takes, and :func:`write_obs` writes these columns
+    decides which codes are P. `obs_inputs()` gives the columns that
+    `locate_arrays()` takes, and `write_obs()` writes these columns
     back.
 
     Parameters
@@ -172,9 +174,9 @@ def obs_inputs(
     path=None, *, text: str | None = None, qual2err=None, phase_ids=None
 ) -> dict:
     """
-    Read an NLLOC_OBS file as the pick arguments of :func:`locate_arrays`.
+    Read an NLLOC_OBS file as the pick arguments of `locate_arrays()`.
 
-    The picks are those of :func:`parse_obs`, as NLLoc uses them: a pick
+    The picks are those of `parse_obs()`, as NLLoc uses them: a pick
     with a ``BOX`` error has weight 0 (NLLoc ignores it). Pass the result
     straight on: ``locate_arrays(**obs_inputs(path), grids=grids, ...)``.
 
@@ -186,17 +188,17 @@ def obs_inputs(
         Observation text, instead of ``path``.
     qual2err : sequence of float, optional
         Error (s) of each quality class (``LOCQUAL2ERR``), as for
-        :func:`parse_obs`.
+        `parse_obs()`.
     phase_ids : sequence of (str, list of str), optional
         ``(phase, [codes])`` pairs (``LOCPHASEID``), as for
-        :func:`parse_obs`.
+        `parse_obs()`.
 
     Returns
     -------
     dict
         ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s
         since 1970), ``error`` (s), ``weight`` and ``offsets``: the
-        arguments of the same names of :func:`locate_arrays`.
+        arguments of the same names of `locate_arrays()`.
     """
     return _nll.obs_inputs(_text(path, text), qual2err=qual2err, phase_ids=phase_ids)
 
@@ -223,7 +225,7 @@ def write_obs(
     """
     Write picks as an NLLOC_OBS observation file.
 
-    The columns are those of :func:`parse_obs`, so ``write_obs(path,
+    The columns are those of `parse_obs()`, so ``write_obs(path,
     **parse_obs(other))`` copies a file, to the format's precision (0.1 ms
     and three significant digits of the error). Each event gets its
     ``PUBLIC_ID`` line (if it has one), its picks and a blank line.
@@ -234,7 +236,7 @@ def write_obs(
         File to write.
     station : sequence of str
         Station label of each pick (``NET_STA_LOC``, see
-        :func:`station_label`).
+        `station_label()`).
     phase : sequence of str
         Phase of each pick.
     time : array_like of float
@@ -328,7 +330,7 @@ def parse_hyp(path=None, *, text: str | None = None) -> list[dict]:
         as written in the file, e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``,
         ``"STATISTICS.ExpectX"``), ``text`` (tag -> rest of the line:
         ``SIGNATURE``, ``TRANSFORM``...), ``origin_time`` (s since 1970)
-        and ``phases``: the columns of :func:`parse_obs` plus
+        and ``phases``: the columns of `parse_obs()` plus
         ``travel_time``, ``residual``, ``weight`` (posterior),
         ``station_x``/``_y``/``_z``, ``distance``, ``azimuth``,
         ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
@@ -392,7 +394,7 @@ def parse_grid_header(path=None, *, text: str | None = None) -> dict:
     dict
         ``shape``, ``origin``, ``spacing`` (km), ``grid_type``,
         ``float_type`` (``FLOAT`` or ``DOUBLE``), ``source`` (label, x, y, z;
-        or None), ``projection`` (a :class:`aseis.core.proj.Projection`, or
+        or None), ``projection`` (a `aseis.core.proj.Projection`, or
         None for ``TRANSFORM NONE``) and ``transform`` (the ``TRANSFORM``
         line as written, or None).
 
@@ -415,7 +417,7 @@ def format_grid_header(
     transform=None,
 ) -> str:
     """
-    Write grid header text, the inverse of :func:`parse_grid_header`.
+    Write grid header text, the inverse of `parse_grid_header()`.
 
     Parameters
     ----------
@@ -426,7 +428,7 @@ def format_grid_header(
     spacing : sequence of float
         Node spacing (km) along x, y and z.
     grid_type : str
-        One of :data:`aseis.core.grid.GRID_TYPES`, e.g. ``"TIME2D"`` or
+        One of `aseis.core.grid.GRID_TYPES`, e.g. ``"TIME2D"`` or
         ``"PROB_DENSITY"``.
     float_type : str, default "FLOAT"
         ``"FLOAT"`` or ``"DOUBLE"``.
@@ -434,11 +436,11 @@ def format_grid_header(
         Source label and x, y, z (km); required by travel-time and angle
         grid types, refused by the others.
     projection : Projection or str, optional
-        A :class:`aseis.core.proj.Projection` NonLinLoc can express, or
+        A `aseis.core.proj.Projection` NonLinLoc can express, or
         its text (e.g. TRANS arguments ``"AZIMUTHAL_EQUIDIST WGS-84 40.0
         -120.0 0.0"``); ``TRANSFORM NONE`` if not given.
     transform : str, optional
-        A ``TRANSFORM`` line (as :func:`parse_grid_header` returns it), used
+        A ``TRANSFORM`` line (as `parse_grid_header()` returns it), used
         when ``projection`` is not given.
 
     Returns

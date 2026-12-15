@@ -1,10 +1,10 @@
 """Inventories and instrument responses in Rust.
 
-:func:`read_inventory` reads FDSN StationXML with a Rust reader into a
-lazy :class:`Inventory` (an ``obspy.Inventory`` whose ObsPy objects are
-built when first used; see :mod:`aseis.inventory._inventory`).
+`read_inventory()` reads FDSN StationXML with a Rust reader into a
+lazy `Inventory` (an ``obspy.Inventory`` whose ObsPy objects are
+built when first used; see `aseis.inventory._inventory`).
 
-:func:`response_spectrum` evaluates responses as ObsPy's
+`response_spectrum()` evaluates responses as ObsPy's
 ``Response.get_evalresp_response_for_frequencies`` (evalresp) does, many
 at once, each distinct stage once. ``aseis.Trace.remove_response`` and
 ``aseis.Stream.remove_response`` use the same code to remove responses
@@ -38,11 +38,26 @@ __all__ = [
 
 
 def fft_frequencies(t_samp: float, nfft: int) -> np.ndarray:
-    """The frequencies of a real FFT of ``nfft`` points at sample interval
-    ``t_samp``, exactly as ObsPy's ``Response.get_evalresp_response``
-    computes them (``np.linspace(0, 1 / (2 * t_samp), nfft // 2 + 1)``).
-    :func:`response_spectrum` recognises this grid and evaluates long FIR
-    filters on it with a chirp-z transform."""
+    """
+    The frequencies of a real FFT, as ObsPy's evalresp responses use them.
+
+    They are exactly those ObsPy's ``Response.get_evalresp_response``
+    computes (``np.linspace(0, 1 / (2 * t_samp), nfft // 2 + 1)``).
+    `response_spectrum()` recognises this grid and evaluates long FIR
+    filters on it with a chirp-z transform.
+
+    Parameters
+    ----------
+    t_samp : float
+        Sample interval (s).
+    nfft : int
+        Number of points of the FFT.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ``nfft // 2 + 1`` frequencies (Hz), float64.
+    """
     return np.linspace(0, 1 / (t_samp * 2.0), int(nfft // 2) + 1, dtype=np.float64)
 
 
@@ -56,16 +71,50 @@ def response_spectrum(
     hide_sensitivity_mismatch_warning: bool = False,
     legacy_obspy: bool = False,
 ) -> np.ndarray:
-    """The complex response at ``frequencies`` (Hz), as ObsPy's
-    ``Response.get_evalresp_response_for_frequencies``.
+    """
+    The complex response at given frequencies, as ObsPy's evalresp gives it.
 
-    ``response`` is an ObsPy ``Response`` (the result is one-dimensional)
-    or a sequence of them (one row per response). ``output`` is
-    ``"DISP"``, ``"VEL"``, ``"ACC"`` or ``"DEF"`` (the response's own
-    input units); ``start_stage`` and ``end_stage`` select stages by
-    sequence number. Conditions ObsPy and evalresp print or warn about
-    come as one :class:`ResponseWarning` per kind. ``legacy_obspy=True``
-    runs ObsPy's code. The responses are not modified.
+    It is the response ObsPy's ``Response.get_evalresp_response_for_frequencies``
+    gives. The responses are not modified.
+
+    Parameters
+    ----------
+    response : obspy.core.inventory.response.Response or sequence of them
+        An ObsPy ``Response`` (the result is one-dimensional) or a sequence of
+        them (one row per response).
+    frequencies : array_like
+        The frequencies (Hz), one-dimensional.
+    output : str, default "VEL"
+        ``"DISP"``, ``"VEL"``, ``"ACC"`` or ``"DEF"`` (the response's own
+        input units).
+    start_stage : int, optional
+        Sequence number of the first stage used (earlier stages are left out).
+    end_stage : int, optional
+        Sequence number of the last stage used (later stages are left out).
+    hide_sensitivity_mismatch_warning : bool, default False
+        Hide the warning that the computed and reported sensitivities do not
+        match.
+    legacy_obspy : bool, default False
+        Run ObsPy's code instead.
+
+    Returns
+    -------
+    numpy.ndarray
+        The complex128 response, one-dimensional for one ``Response``, else
+        one row per response.
+
+    Raises
+    ------
+    TypeError
+        If ``response`` is not a ``Response`` or a sequence of them.
+    ValueError
+        If ``frequencies`` is not one-dimensional or ``output`` is not a str.
+
+    Warns
+    -----
+    ResponseWarning
+        Conditions ObsPy and evalresp print or warn about come as one
+        `ResponseWarning` per kind.
     """
     single = isinstance(response, Response)
     responses = [response] if single else list(response)

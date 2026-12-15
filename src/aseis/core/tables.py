@@ -1,9 +1,9 @@
 """
 Columnar event tables: the internal representation of catalogs.
 
-Every catalog API converts its input once with :func:`to_tables`, reads
+Every catalog API converts its input once with `to_tables()`, reads
 columns from the tables (numpy views go to Rust), writes its results as
-new rows (:func:`new_rows`) and returns them with :func:`output_results`,
+new rows (`new_rows()`) and returns them with `output_results()`,
 which returns the kind of catalog it was given in every program::
 
     from aseis.core import tables as T
@@ -21,9 +21,9 @@ which returns the kind of catalog it was given in every program::
 
 Kinds: ObsPy (a ``Catalog`` or ``Event``), obsplus pydantic (a
 ``schema.Catalog``, or a ``schema.Event`` for one Event) or tables
-(:class:`EventTables`). A catalog API returns the kind it was given:
+(`EventTables`). A catalog API returns the kind it was given:
 ObsPy in, ObsPy out; pydantic in, pydantic out; tables in, tables out.
-:func:`to_obspy`, :func:`to_pydantic` and :func:`to_tables` convert
+`to_obspy()`, `to_pydantic()` and `to_tables()` convert
 between them. Released obsplus (0.3.5) gives its pydantic ``Catalog`` no
 sequence behaviour, so use ``catalog.events`` for its length, indexing
 and iteration (``len(cat.events)``, ``cat.events[0]``).
@@ -35,14 +35,14 @@ magnitudes, comments, ...), and so is the catalog with its events and
 comments, so appending to or removing from any output list never changes
 the input; the objects in those lists (picks, origins, ...) are the
 input's. With ``inplace`` the input itself is changed and returned.
-:func:`to_obspy` and :func:`to_pydantic` copy an input of the other
-object kind (:class:`aseis.core._objects.Converter`), so the result
+`to_obspy()` and `to_pydantic()` copy an input of the other
+object kind (`aseis.core._objects.Converter`), so the result
 shares nothing with it, and an ObsPy input loses in pydantic the fields
 obsplus cannot hold (see below); a tables input they build from the
 tables. A single input Event gives an Event, of either object kind.
 
 The tables hold every field of the obsplus pydantic schema except those in
-:data:`aseis.core.schema.UNREPRESENTED` (the catalog's own attributes, the
+`aseis.core.schema.UNREPRESENTED` (the catalog's own attributes, the
 ids and creation info of comments, and the derived ``seed_string``); those
 are lost only when objects are built from tables. ObsPy fields that
 obsplus cannot hold (e.g. nodal-plane and principal-axis errors) are lost
@@ -50,9 +50,9 @@ in the tables and in pydantic objects. Text that is empty or None becomes
 ``""`` in the tables and None in objects. Times are exact to the
 nanosecond in tables, from ObsPy and in ObsPy outputs, and rounded to the
 microsecond in pydantic objects (Python ``datetime``). Objects without a
-resource id get one (:func:`aseis.core._objects.child_ids`, never one a
+resource id get one (`aseis.core._objects.child_ids()`, never one a
 sibling has), which object outputs carry too; an event without one gets
-an id from its content (:func:`aseis.core._objects.content_digest`).
+an id from its content (`aseis.core._objects.content_digest()`).
 
 One bad object never aborts a catalog, and costs as little as it can:
 
@@ -69,7 +69,7 @@ One bad object never aborts a catalog, and costs as little as it can:
   the program needs it (``to_tables(..., need_origin=True)``, the
   default), or, for tables input, when arrivals name an origin the event
   does not have;
-- :func:`to_pydantic` leaves out events with an origin without a time
+- `to_pydantic()` leaves out events with an origin without a time
   (which obsplus requires), with one warning too.
 
 Objects left out of the tables stay in an object output (it is made from
@@ -106,16 +106,46 @@ PREFERRED = {
 
 class EventTables:
     """
-    Event data as one DataFrame per object type (see :mod:`aseis.core.schema`
-    for the columns). Construct it with :func:`to_tables`; the constructor
-    normalizes and validates the frames it is given (missing tables are
-    empty, missing columns take their missing value, dtypes are set,
+    Event data as one DataFrame per object type.
+
+    See `aseis.core.schema` for the columns. Construct it with `to_tables()`;
+    the constructor normalizes and validates the frames it is given (missing
+    tables are empty, missing columns take their missing value, dtypes are set,
     enumerations checked, links verified, bad events left out).
 
     ``unread`` names the tables that were not read (``to_tables(...,
-    read_picks=False)``: :data:`PICK_TABLES`), so that they are not taken
-    for empty ones: :func:`output_results` checks new rows of those
+    read_picks=False)``: `PICK_TABLES`), so that they are not taken
+    for empty ones: `output_results()` checks new rows of those
     tables against the source's objects instead.
+
+    Parameters
+    ----------
+    events : pandas.DataFrame, optional
+        The events table. An obsplus ``events_to_df`` style events table
+        (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
+        columns) also gives the origins and magnitudes when those tables are
+        not given.
+    origins : pandas.DataFrame, optional
+        The origins table.
+    picks : pandas.DataFrame, optional
+        The picks table.
+    arrivals : pandas.DataFrame, optional
+        The arrivals table. Arrivals without an ``event_id`` take the event of
+        their origin.
+    amplitudes : pandas.DataFrame, optional
+        The amplitudes table.
+    focal_mechanisms : pandas.DataFrame, optional
+        The focal mechanisms table.
+    magnitudes : pandas.DataFrame, optional
+        The magnitudes table.
+
+    Raises
+    ------
+    TypeError
+        If a table is not a DataFrame.
+    ValueError
+        If a column cannot take its schema dtype or an enumerated column holds
+        a value that is not allowed.
     """
 
     #: The names of the tables that were not read (empty, but not empty
@@ -430,18 +460,18 @@ def _finish(
     - a resource id repeated within an event's origins, picks, focal
       mechanisms or magnitudes (references to it would be ambiguous): the
       first row is kept, the others are left out
-      (:class:`DuplicateWarning`, naming event, table and id);
+      (`DuplicateWarning`, naming event, table and id);
     - a pick or origin time outside the ``datetime64[ns]`` range: that row
-      is left out (:class:`TimeOutOfRangeWarning`) with the arrivals of
+      is left out (`TimeOutOfRangeWarning`) with the arrivals of
       that origin or pick, and, with ``need_origin``, the whole event
-      (:class:`EventSkippedWarning`) when the origin is its reference
+      (`EventSkippedWarning`) when the origin is its reference
       origin (its preferred one, else its last); without, an event whose
       preferred origin is left out has no preferred origin;
     - arrivals of an origin that is not the event's (tables input only):
-      the event is left out (:class:`EventSkippedWarning`).
+      the event is left out (`EventSkippedWarning`).
 
     Other out-of-range times are already NaT; the same
-    :class:`TimeOutOfRangeWarning` names the events kept that have them.
+    `TimeOutOfRangeWarning` names the events kept that have them.
     ``bad`` maps table names to {column: mask of out-of-range rows}.
     ``arrival_origins`` (from the object reader) is the origins-table row
     of each arrival, so that the arrivals of a repeated origin leave with
@@ -657,9 +687,9 @@ def _check_new_ids(name: str, df: pd.DataFrame, existing: pd.DataFrame) -> None:
 
 def _check_unread(source, tables: EventTables, new: dict) -> None:
     """
-    New rows of tables that ``tables`` did not read (:attr:`EventTables.
-    unread`) checked against the source's objects, as
-    :func:`_check_new_links` checks them against read tables: only the
+    New rows of tables that ``tables`` did not read
+    (`EventTables.unread`) checked against the source's objects, as
+    `_check_new_links()` checks them against read tables: only the
     events that get such rows are read, with the ids the tables would
     have given their objects. A tables source has no objects, and its
     output (built from ``tables``) none of the unread rows to repeat.
@@ -734,37 +764,50 @@ PICK_TABLES = ("picks", "arrivals", "amplitudes")
 
 def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> EventTables:
     """
-    Event tables of ``obj``: :class:`EventTables` (returned as is), a mapping
-    of table names to DataFrames (normalized; e.g. ``{"events":
-    obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
-    an ``events_to_df``-style events table also gives the origins and
-    magnitudes), an obsplus pydantic Catalog or Event, or an ObsPy Catalog
-    or Event (read directly, without obsplus extractors; the input is
-    never modified).
+    Event tables of an ObsPy or pydantic catalog, or of a mapping of tables.
 
     Events that repeat an event id get unique ids in the tables (``x#2``,
-    see :data:`aseis.core.schema.EVENT_SCHEMA`); other ids may repeat across
+    see `aseis.core.schema.EVENT_SCHEMA`); other ids may repeat across
     events. Objects without an id get one. Objects (and, rarely, events)
     that cannot be used are left out, and times out of range stored as NaT,
     with warnings (see the module docstring).
 
-    ``need_origin`` (default True) is for programs that read the event's
-    reference origin (its preferred one, else its last): an event whose
-    reference origin time cannot be held is left out whole. A program that
-    never reads it (e.g. one that locates from the picks alone) passes
-    False: that origin is left out like any other (with a
-    ``TimeOutOfRangeWarning``), the event is kept, and its preferred origin
-    id is cleared if it named that origin.
+    Parameters
+    ----------
+    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+        `EventTables` (returned as is, whatever the options), a mapping of
+        table names to DataFrames (normalized; e.g. ``{"events":
+        obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
+        an ``events_to_df``-style events table also gives the origins and
+        magnitudes), an obsplus pydantic Catalog or Event, or an ObsPy Catalog
+        or Event (read directly, without obsplus extractors; the input is
+        never modified).
+    need_origin : bool, default True
+        For programs that read the event's reference origin (its preferred
+        one, else its last): an event whose reference origin time cannot be
+        held is left out whole. A program that never reads it (e.g. one that
+        locates from the picks alone) passes False: that origin is left out
+        like any other (with a ``TimeOutOfRangeWarning``), the event is kept,
+        and its preferred origin id is cleared if it named that origin.
+    read_picks : bool, default True
+        False is for programs that read no picks (e.g. ones that take their
+        data from differential time tables): the tables of `PICK_TABLES` are
+        left empty, unread (and so unchecked), which saves most of the time on
+        catalogs with picks. Everything else is read and checked as usual, and
+        the partial tables work with `output_results()` (the source's picks
+        stay in an object output) and `to_obspy()` and `to_pydantic()` (events
+        without picks).
 
-    ``read_picks=False`` is for programs that read no picks (e.g. ones
-    that take their data from differential time tables): the tables of
-    :data:`PICK_TABLES` are left empty, unread (and so unchecked), which
-    saves most of the time on catalogs with picks. Everything else is read
-    and checked as usual, and the partial tables work with
-    :func:`output_results` (the source's picks stay in an object output)
-    and :func:`to_obspy` and :func:`to_pydantic` (events without picks).
+    Returns
+    -------
+    EventTables
+        The tables of ``obj``.
 
-    An :class:`EventTables` input is returned as is whatever the options.
+    Raises
+    ------
+    TypeError
+        If ``obj`` is none of the accepted kinds, or a mapping names unknown
+        tables.
     """
     kind = object_kind(obj)
     if kind == "tables":
@@ -784,7 +827,7 @@ def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> Even
 def _read(
     obj, brief: bool = False, need_origin: bool = True, read_picks: bool = True
 ) -> EventTables:
-    """:func:`to_tables` of objects (``brief``: see ``_objects.read_events``)."""
+    """`to_tables()` of objects (``brief``: see ``_objects.read_events``)."""
     with _objects.paused_gc():  # many lists over a large heap of objects
         columns = _objects.read_events(events_of(obj), brief, read_picks)
         bad = {n: cols.pop(_objects.OUT_OF_RANGE, {}) for n, cols in columns.items()}
@@ -815,37 +858,66 @@ def _frame(columns: dict, name: str) -> pd.DataFrame:
 
 def to_obspy(obj):
     """
-    ``obj`` (anything :func:`to_tables` accepts) as an ObsPy ``Catalog``
-    (an ``Event`` for one Event), with every field ObsPy holds and without
-    validation. The result shares nothing with a pydantic input; of an
-    ObsPy input it is a shallow copy as :func:`output_results` makes it.
-    Event tables are built into objects: only what the tables hold is
-    built (see the module docstring).
+    An ObsPy catalog of any catalog input.
+
+    The result holds every field ObsPy holds and is made without validation.
+    It shares nothing with a pydantic input; of an ObsPy input it is a shallow
+    copy as `output_results()` makes it. Event tables are built into objects:
+    only what the tables hold is built (see the module docstring).
+
+    Parameters
+    ----------
+    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+        Anything `to_tables()` accepts.
+
+    Returns
+    -------
+    obspy.Catalog or obspy.core.event.Event
+        An ObsPy ``Catalog`` (an ``Event`` for one Event).
     """
     return _converted(obj, "obspy")
 
 
 def to_pydantic(obj):
     """
-    ``obj`` (anything :func:`to_tables` accepts) as an obsplus pydantic
-    ``Catalog`` (an ``Event`` for one Event), with every field obsplus
-    holds and without validation. Use it, not
-    ``obsplus.events.schema.Catalog.model_validate(obspy_catalog)``, to make
-    a pydantic catalog of an ObsPy one: obsplus's validators write into the
-    ObsPy input (``seed_string`` onto every ``WaveformStreamID``, with
+    An obsplus pydantic catalog of any catalog input.
+
+    The result holds every field obsplus holds and is made without validation.
+    Use it, not ``obsplus.events.schema.Catalog.model_validate(obspy_catalog)``,
+    to make a pydantic catalog of an ObsPy one: obsplus's validators write into
+    the ObsPy input (``seed_string`` onto every ``WaveformStreamID``, with
     ObsPy's ``Setting attribute "seed_string"`` warning) and reject valid
     QuakeML (None location codes, objects without ids). The result shares
     nothing with an ObsPy input; of a pydantic input it is a shallow copy
-    as :func:`output_results` makes it. Event tables are built into
+    as `output_results()` makes it. Event tables are built into
     objects: only what the tables hold is built (see the module
-    docstring). Events with an origin without a time are left out, with a
-    warning (one Event of that kind raises ``ValueError``).
+    docstring).
+
+    Parameters
+    ----------
+    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+        Anything `to_tables()` accepts.
+
+    Returns
+    -------
+    obsplus pydantic Catalog or Event
+        An obsplus pydantic ``Catalog`` (an ``Event`` for one Event).
+
+    Raises
+    ------
+    ValueError
+        If ``obj`` is one Event with an origin without a time.
+
+    Warns
+    -----
+    aseis.core.warnings.EventSkippedWarning
+        Events with an origin without a time are left out, with one warning.
     """
     return _converted(obj, "pydantic")
 
 
 def _converted(obj, kind: str):
-    """:func:`to_obspy` or :func:`to_pydantic` (``kind``) of ``obj``."""
+    """`to_obspy()` or `to_pydantic()` (``kind``) of ``obj``."""
     if object_kind(obj) == "tables":
         return _objects.build_catalog(to_tables(obj), kind)
     return _output(obj, EventTables._trusted({}), {}, kind, False)
@@ -853,10 +925,10 @@ def _converted(obj, kind: str):
 
 def check_input(source, *, inplace: bool = False) -> str:
     """
-    The kind of a catalog input (:func:`object_kind`), checked before any
-    work: ``TypeError`` for anything :func:`to_tables` does not read, and
+    The kind of a catalog input (`object_kind()`), checked before any
+    work: ``TypeError`` for anything `to_tables()` does not read, and
     ``ValueError`` for ``inplace=True`` with a mapping of tables, which
-    cannot be changed in place (pass :class:`EventTables`).
+    cannot be changed in place (pass `EventTables`).
     """
     kind = object_kind(source)
     if inplace and kind == "tables" and not isinstance(source, EventTables):
@@ -949,18 +1021,18 @@ def new_events(
     """
     Event tables of new events made by ``program`` (e.g. by an associator
     or a detector), one per row of ``origins`` (new rows, e.g. from
-    :func:`new_rows`, without event ids), which becomes the event's
+    `new_rows()`, without event ids), which becomes the event's
     preferred origin. Each event gets a new id and ``program``'s author,
     version and creation time.
 
     ``picks`` (a picks table, e.g. ``to_tables(...).picks``; its event ids
     are not read) are linked to the events by arrivals, one per row of
     ``arrival_origin`` (the origin row) and ``arrival_pick`` (the pick
-    row), with the further ``arrival_columns`` of :func:`new_rows` (e.g.
+    row), with the further ``arrival_columns`` of `new_rows()` (e.g.
     ``phase``, ``time_residual``). Each event gets a copy of each of its
     picks, which keeps the pick's resource id (picks without one get a new
-    one, the same in every event). Combine with :func:`attach`, or convert
-    with :func:`to_obspy` or :func:`to_pydantic`, for the output.
+    one, the same in every event). Combine with `attach()`, or convert
+    with `to_obspy()` or `to_pydantic()`, for the output.
     """
     if "event_id" in origins.columns and (origins["event_id"].fillna("") != "").any():
         raise ValueError("new events take origins without event ids")
@@ -1053,7 +1125,7 @@ def attach(
 ) -> EventTables:
     """
     ``tables`` with the rows of ``results`` (a mapping of table names to
-    new rows, e.g. from :func:`new_rows`) appended. In origins, focal
+    new rows, e.g. from `new_rows()`) appended. In origins, focal
     mechanisms and magnitudes the last new row of each event with
     ``preferred`` True (every row when the column is not given) becomes the
     event's preferred one; rows with ``preferred=False`` keep the old
@@ -1065,7 +1137,7 @@ def attach(
 
 
 def _attach(tables: EventTables, new: dict, inplace: bool) -> EventTables:
-    """:func:`attach` of results already through :func:`_normalize_results`."""
+    """`attach()` of results already through `_normalize_results()`."""
     known = pd.Index(tables.events["event_id"])
     known_set = set(known)
     for name, df in new.items():
@@ -1122,7 +1194,7 @@ def output_results(
     """
     The result of a catalog API: ``tables`` (from ``source``) with
     ``results`` attached, of the kind of ``source`` (see
-    :func:`check_input`).
+    `check_input()`).
 
     For an object input, results share unchanged objects with the input;
     deepcopy to edit them. The new objects are attached to shallow copies
@@ -1140,11 +1212,11 @@ def output_results(
 
 def _output(source, tables: EventTables, results, output: str, inplace: bool):
     """
-    :func:`output_results` as ``output`` (``"obspy"``, ``"pydantic"`` or
+    `output_results()` as ``output`` (``"obspy"``, ``"pydantic"`` or
     ``"tables"``): an object input of the other object kind is first
     copied into the output kind, so the output shares nothing with it (and
     an ObsPy input loses in pydantic the fields obsplus cannot hold). A
-    tables ``source`` gives tables (:func:`to_obspy` and :func:`to_pydantic`
+    tables ``source`` gives tables (`to_obspy()` and `to_pydantic()`
     build objects of tables themselves).
     """
     # The collector's passes over a large catalog would take most of the time.
@@ -1339,7 +1411,7 @@ def _parts(obj):
     ``(attribute, index, object)`` for each object nested in an ObsPy
     ``obj`` that may hold references (``index`` None for a nested
     attribute, else the position in a container): the one traversal that
-    walking, sharing and relinking all follow (see :func:`_plan`).
+    walking, sharing and relinking all follow (see `_plan()`).
     """
     _, nested, containers = _plan(type(obj))
     d = obj.__dict__
@@ -1438,7 +1510,7 @@ def _relinked(obj, lookup: dict, shared: set | None):
 
 def _shared_objects(events) -> set:
     """
-    The ``id()`` of the objects reachable (at any depth, by :func:`_parts`)
+    The ``id()`` of the objects reachable (at any depth, by `_parts()`)
     from the lists of more than one event.
     """
     seen, shared = set(), set()
@@ -1462,7 +1534,7 @@ def _shared_objects(events) -> set:
 def _relink(event, updates: dict, shared: set | None = None) -> None:
     """
     Make the output's references name the output's objects: where
-    ``updates`` (from :func:`aseis.core._objects.with_ids`) replace objects
+    ``updates`` (from `aseis.core._objects.with_ids()`) replace objects
     of the caller's ObsPy ``event`` by copies, every reference to an id of
     the event's objects that resolves to another object than the first
     with that id in the output (the one the tables keep) is bound to that
@@ -1493,7 +1565,7 @@ def _relink(event, updates: dict, shared: set | None = None) -> None:
 def _first_by_id(objs) -> dict:
     """
     {id: object} of ``objs``, the first of those that repeat an id: the one
-    the tables keep (see :func:`_finish`).
+    the tables keep (see `_finish()`).
     """
     out = {}
     for o in objs:
@@ -1566,12 +1638,12 @@ def _stream_key(event_id: str) -> str:
 
 def stream_ids(events) -> np.ndarray:
     """
-    :func:`stream_id` of each event (int64 array): of an events table, the
+    `stream_id()` of each event (int64 array): of an events table, the
     stream of each row's ``source_id``, so an event and its copy (``x`` and
     ``x#2``) share a stream. A row without a ``source_id`` takes its
     ``event_id``: for an event read without a resource id that is
     ``smi:local/aseis/event/<digest>`` of its content
-    (:func:`aseis.core._objects.content_digest`), so its stream does not
+    (`aseis.core._objects.content_digest()`), so its stream does not
     depend on its position either. The ``#n`` of a repeat is dropped from
     such content ids wherever they appear (also as the resource id an
     output gave the event). Of a sequence of ids, the stream of each.

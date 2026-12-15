@@ -1,11 +1,11 @@
 """
 HypoDD (Waldhauser & Ellsworth, 2000) double-difference relocation and the ph2dt
 selection of catalog differential times, computed by a clean-room Rust rewrite. See
-:func:`relocate` and :func:`catalog_differential_times` for ObsPy or obsplus pydantic
-catalogs (or the shared event tables of :mod:`aseis.core.tables`),
-:func:`relocate_tables` for a table of the new origins, :func:`relocate_arrays`,
-:func:`catalog_differential_times_arrays` and :func:`travel_times` for arrays, and
-:mod:`aseis.hypodd.io` for the HypoDD files.
+`relocate()` and `catalog_differential_times()` for ObsPy or obsplus pydantic
+catalogs (or the shared event tables of `aseis.core.tables`),
+`relocate_tables()` for a table of the new origins, `relocate_arrays()`,
+`catalog_differential_times_arrays()` and `travel_times()` for arrays, and
+`aseis.hypodd.io` for the HypoDD files.
 """
 
 from aseis.hypodd import io

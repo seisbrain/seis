@@ -1,9 +1,9 @@
 """
-Catalogs for :mod:`aseis.growclust`, on the shared event tables
-(:mod:`aseis.core.tables`): ObsPy and obsplus pydantic catalogs and event
-tables are read with :func:`aseis.core.tables.to_tables`, relocated with
-:func:`aseis.growclust.relocate_tables`, and the results returned as new
-preferred origins with :func:`aseis.core.tables.output_results`.
+Catalogs for `aseis.growclust`, on the shared event tables
+(`aseis.core.tables`): ObsPy and obsplus pydantic catalogs and event
+tables are read with `aseis.core.tables.to_tables()`, relocated with
+`aseis.growclust.relocate_tables()`, and the results returned as new
+preferred origins with `aseis.core.tables.output_results()`.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ from aseis.growclust.core import (
 
 def _events(tables: T.EventTables) -> pd.DataFrame:
     """
-    The events table of :func:`relocate_tables` from event tables: each
-    event's id and reference origin (:func:`aseis.core.select.preferred_origins`:
+    The events table of `relocate_tables()` from event tables: each
+    event's id and reference origin (`aseis.core.select.preferred_origins()`:
     the preferred origin, else the last), NaN or NaT where it has none.
     """
     ref = reference_origins(tables)
@@ -54,12 +54,12 @@ def _events(tables: T.EventTables) -> pd.DataFrame:
 
 def events_table(catalog) -> pd.DataFrame:
     """
-    Build the events table of :func:`aseis.growclust.relocate_tables` for a catalog.
+    Build the events table of `aseis.growclust.relocate_tables()` for a catalog.
 
     Parameters
     ----------
     catalog : Catalog, Event, EventTables or Mapping
-        Anything :func:`aseis.core.tables.to_tables` reads.
+        Anything `aseis.core.tables.to_tables()` reads.
 
     Returns
     -------
@@ -94,17 +94,17 @@ def _comment(row) -> str:
 
 def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
     """
-    Build new ``origins`` rows from a result table of :func:`relocate_tables`.
+    Build new ``origins`` rows from a result table of `relocate_tables()`.
 
     Parameters
     ----------
     table : pandas.DataFrame
-        A result table of :func:`aseis.growclust.relocate_tables`.
+        A result table of `aseis.growclust.relocate_tables()`.
 
     Returns
     -------
     pandas.DataFrame
-        One ``origins`` row (:func:`aseis.core.tables.new_rows`) per
+        One ``origins`` row (`aseis.core.tables.new_rows()`) per
         relocated row: the location (depth in m below sea level),
         ``depth_type`` "from location", the RMS residual as
         ``standard_error``, the bootstrap MAD uncertainties (horizontal and
@@ -178,7 +178,7 @@ def relocate(
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
     model, or GrowClust3D (Trugman et al., 2023) with a projection,
     travel-time grids or a 3D velocity model, both rewritten in Rust. For a
-    plain events table use :func:`aseis.growclust.relocate_tables`.
+    plain events table use `aseis.growclust.relocate_tables()`.
 
     Parameters
     ----------
@@ -187,17 +187,17 @@ def relocate(
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table (elevations in m).
     differential_times : pandas.DataFrame
-        The differential times of :func:`aseis.growclust.relocate_tables`.
-    velocity_model : xarray.Dataset, optional
-        1D model (:func:`aseis.core.velocity.layered_model`, depths in km
+        The differential times of `aseis.growclust.relocate_tables()`.
+    velocity_model : xarray.Dataset, str or PathLike, optional
+        1D model (`aseis.core.velocity.layered_model()`, depths in km
         below sea level), or a 3D model
-        (:func:`aseis.core.velocity.velocity_grid`; selects GrowClust3D),
+        (`aseis.core.velocity.velocity_grid()`; selects GrowClust3D),
         or the path of a model file, read with
-        :func:`aseis.io.as_velocity_model`; give this or ``grids``.
+        `aseis.io.as_velocity_model()`; give this or ``grids``.
     grids : Mapping or iterable, optional
-        Travel-time grids (:mod:`aseis.core.grid`) keyed by ``(station
+        Travel-time grids (`aseis.core.grid`) keyed by ``(station
         label, phase)``, labels ``NET_STA_LOC``, as
-        :func:`aseis.nonlinloc.travel_time_grids` returns them; selects
+        `aseis.nonlinloc.travel_time_grids()` returns them; selects
         GrowClust3D.
     projection : Projection or str, optional
         The GrowClust3D frame; selects GrowClust3D (with grids or a 3D
@@ -256,7 +256,7 @@ def relocate(
         GrowClust3D: travel times above the grid top (see Notes).
     legacy_growclust : bool, default False
         GrowClust3D: read grid projections as GrowClust3D does (see
-        :func:`aseis.growclust.relocate_tables`).
+        `aseis.growclust.relocate_tables()`).
     inplace : bool, default False
         Add the new origins to the events of ``catalog`` and return it.
 
@@ -277,19 +277,19 @@ def relocate(
         For a former keyword name (``rmin``, ``nboot``, ...), which the
         message replaces, and for a DataFrame as ``catalog``.
     ValueError
-        As :func:`aseis.growclust.relocate_tables`, and for ``inplace`` with
+        As `aseis.growclust.relocate_tables()`, and for ``inplace`` with
         a mapping of tables.
 
     Warns
     -----
     GrowClustWarning
-        As :func:`aseis.growclust.relocate_tables`.
+        As `aseis.growclust.relocate_tables()`.
     DuplicateWarning
         Objects that repeat a resource id within an event are used once.
     TimeOutOfRangeWarning
         Times outside ``datetime64[ns]`` of objects GrowClust does not use
         are dropped (the shared warning, not
-        :class:`aseis.growclust.TimeOutOfRangeWarning`, which is for
+        `aseis.growclust.TimeOutOfRangeWarning`, which is for
         relocated times).
     EventSkippedWarning
         Events that the tables leave out are unchanged.
@@ -297,19 +297,19 @@ def relocate(
     Notes
     -----
     Parameters and sizes are checked before the catalog is read. Options
-    given as None take the value in :data:`aseis.growclust.DEFAULTS`; see
-    :func:`aseis.growclust.relocate_tables` for the inputs and options.
+    given as None take the value in `aseis.growclust.DEFAULTS`; see
+    `aseis.growclust.relocate_tables()` for the inputs and options.
 
     The starting locations are the events' reference origins (the
     preferred one, else the last; depths in m below sea level); events
     without a time, latitude or longitude there are left out with an
-    :class:`aseis.growclust.UnusableEventWarning`. Events are named by the
+    `aseis.growclust.UnusableEventWarning`. Events are named by the
     tables' event ids (``x#2`` for the second event with id ``x``), as
-    :func:`aseis.core.relative.catalog_differential_times` names them.
+    `aseis.core.relative.catalog_differential_times()` names them.
 
-    Event tables in give event tables (:class:`aseis.core.tables.EventTables`)
+    Event tables in give event tables (`aseis.core.tables.EventTables`)
     with the new origins, not the result table of
-    :func:`aseis.growclust.relocate_tables`: the cluster, cluster size, pair
+    `aseis.growclust.relocate_tables()`: the cluster, cluster size, pair
     and differential-time counts and ``rms_p`` and ``rms_s`` of each event
     are in its new origin's comment. For the table call
     ``relocate_tables(events_table(catalog), ...)``.

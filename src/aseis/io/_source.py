@@ -1,8 +1,8 @@
 """
-The source layer of :mod:`aseis.io`: what every reader reads from and every
+The source layer of `aseis.io`: what every reader reads from and every
 writer writes to.
 
-Reading. A source is a path (``str`` or :class:`os.PathLike`; a ``str`` is
+Reading. A source is a path (``str`` or `os.PathLike`; a ``str`` is
 always a path, never content), ``bytes``, ``bytearray`` or ``memoryview``, or
 a binary or text file object (read from its position to its end; a text
 file object's own decoding applies), or literal text through ``text=``.
@@ -160,7 +160,7 @@ class Source:
         return self._data
 
     def prefix(self) -> bytes:
-        """At most :data:`PREFIX` bytes from the start (empty for a
+        """At most `PREFIX` bytes from the start (empty for a
         directory or a grid root, which are not files)."""
         if self._prefix is None:
             if self._data is not None:
@@ -191,7 +191,7 @@ class Source:
 
 def open_source(source=None, *, text: str | None = None) -> Source:
     """
-    The :class:`Source` of a reader's ``source`` or ``text=`` (exactly one
+    The `Source` of a reader's ``source`` or ``text=`` (exactly one
     of them). ``TypeError`` for any other kind of source, ``OSError`` for a
     path that cannot be read, ``ValueError`` for compressed content that is
     not a valid stream.
@@ -286,7 +286,7 @@ def _write_all(f, data: bytes) -> None:
 
 def write_text(dest, text: str) -> None:
     """Write ``text`` to ``dest`` as UTF-8, its ``\\n`` line endings as
-    they are (:func:`write_bytes`)."""
+    they are (`write_bytes()`)."""
     write_bytes(dest, text.encode("utf-8"))
 
 

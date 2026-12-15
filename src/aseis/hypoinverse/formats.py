@@ -237,7 +237,7 @@ def write_archive(columns: dict) -> str:
     Parameters
     ----------
     columns : dict
-        Columns as :func:`read_archive` returns them: per event
+        Columns as `read_archive()` returns them: per event
         ``header_*``, ``has_terminator`` and ``terminator_*``, and per
         station line ``phase_event`` (event row, non-decreasing),
         ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Every column
@@ -264,7 +264,7 @@ def read_dataset(
     Read Hypoinverse station, archive and delay files for locating.
 
     The picks are matched to the stations as Hypoinverse does, and the
-    result passes directly to :func:`aseis.hypoinverse.locate_arrays`:
+    result passes directly to `aseis.hypoinverse.locate_arrays()`:
     ``locate_arrays(**read_dataset(...), p_model=...)``.
 
     Parameters

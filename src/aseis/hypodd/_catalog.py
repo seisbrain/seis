@@ -1,6 +1,6 @@
 """
-Catalog reading and result rows of :mod:`aseis.hypodd`, on the shared
-event tables (:mod:`aseis.core.tables`): ObsPy and obsplus pydantic
+Catalog reading and result rows of `aseis.hypodd`, on the shared
+event tables (`aseis.core.tables`): ObsPy and obsplus pydantic
 catalogs and event tables are all accepted.
 
 HypoDD reads event depths, layer tops and station elevations in one
@@ -66,8 +66,8 @@ _weight_change_shown = False
 
 
 def _warn_weight_change(picks: pd.DataFrame, weight: np.ndarray) -> None:
-    """One :class:`PickWeightChangeWarning` per session, when a pick of
-    ``picks`` (:func:`aseis.core.select.phase_picks` rows) weighs
+    """One `PickWeightChangeWarning` per session, when a pick of
+    ``picks`` (`aseis.core.select.phase_picks()` rows) weighs
     ``weight`` but weighed otherwise under the rule before."""
     global _weight_change_shown
     if _weight_change_shown or not len(picks):
@@ -105,7 +105,7 @@ THREE_D_ALTERNATIVE = (
 
 def model_path(model):
     """A velocity model given as a path, read
-    (:func:`aseis.io.as_velocity_model`; a 3D model refused); anything else
+    (`aseis.io.as_velocity_model()`; a 3D model refused); anything else
     as given."""
     return aio.as_velocity_model(model, program="HypoDD", only_1d=THREE_D_ALTERNATIVE)
 
@@ -176,7 +176,7 @@ class Inputs:
 def _station_rows(stations: StationsLike, datum: float):
     """One row per network and station: the coordinates of its first
     channel (the station-level rule of
-    :func:`aseis.core.select.join_stations`; HypoDD has one position per
+    `aseis.core.select.join_stations()`; HypoDD has one position per
     station code)."""
     first = first_channels(channel_table(stations))
     keys = list(
@@ -205,12 +205,12 @@ def collect(
     catalog, stations: StationsLike, model: xr.Dataset, read_picks: bool = True
 ) -> Inputs:
     """
-    The events of ``catalog`` (anything :func:`aseis.core.tables.to_tables`
+    The events of ``catalog`` (anything `aseis.core.tables.to_tables()`
     reads) whose reference origin (preferred, else last) has a time,
     latitude, longitude and depth, and the stations, in HypoDD's terms;
-    the other events are skipped with an :class:`EventSkippedWarning`.
+    the other events are skipped with an `EventSkippedWarning`.
     Without ``read_picks`` the picks and arrivals are not read
-    (:func:`catalog_picks` then finds none).
+    (`catalog_picks()` then finds none).
     """
     datum = float(model["depth"].values[0])
     tables = T.to_tables(catalog, read_picks=read_picks)
@@ -282,13 +282,13 @@ def collect(
 
 def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """
-    The P and S picks (:func:`aseis.core.select.phase_picks`) of the
+    The P and S picks (`aseis.core.select.phase_picks()`) of the
     events of ``inputs``, the first per event, station and phase, as pick
     columns (time: travel time in s from the event's reference origin;
-    weight: :func:`aseis.core.select.pick_weights`), and their rows of
-    :func:`aseis.core.select.phase_picks`. Picks without a
+    weight: `aseis.core.select.pick_weights()`), and their rows of
+    `aseis.core.select.phase_picks()`. Picks without a
     time are left out, and picks at stations without coordinates with one
-    :class:`MissingStationWarning`. A :class:`PickWeightChangeWarning` is
+    `MissingStationWarning`. A `PickWeightChangeWarning` is
     shown once per session when weights differ from the rule before.
     """
     picks = phase_picks(inputs.tables, ("P", "S"))
@@ -418,8 +418,8 @@ def differential_time_columns(
     dt: pd.DataFrame, inputs: Inputs, kind: str
 ) -> tuple[dict[str, np.ndarray], Dropped]:
     """
-    Columns of a differential time table (:data:`aseis.core.relative.
-    DT_COLUMNS`; :func:`aseis.core.relative.check_differential_times`) for
+    Columns of a differential time table (`aseis.core.relative.DT_COLUMNS`;
+    `aseis.core.relative.check_differential_times()`) for
     HypoDD, ``kind`` 'ct' (catalog) or 'cc' (cross-correlation, origin
     time correction 0). ``dt`` and ``weight`` are used (``cc`` is not).
     Catalog rows get travel_time_1 = dt and travel_time_2 = 0, or the
@@ -477,9 +477,9 @@ def differential_time_columns(
 
 
 def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:
-    """The differential time table (:func:`aseis.core.relative.dt_table`)
+    """The differential time table (`aseis.core.relative.dt_table()`)
     of ph2dt's ``dt`` columns, whose ``pick_1`` and ``pick_2`` are rows of
-    ``picks`` (:func:`catalog_picks`) with ``travel_times``, and their
+    ``picks`` (`catalog_picks()`) with ``travel_times``, and their
     weights; with pick_id_1, pick_id_2, travel_time_1 and travel_time_2
     added."""
     p1, p2 = dt["pick_1"], dt["pick_2"]
@@ -507,8 +507,8 @@ def _comment(row) -> str:
 
 def results(frame: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """
-    New rows (:func:`aseis.core.tables.new_rows`) of a
-    :func:`aseis.hypodd.relocate_tables` table: an origin (depth in m below
+    New rows (`aseis.core.tables.new_rows()`) of a
+    `aseis.hypodd.relocate_tables()` table: an origin (depth in m below
     sea level; the errors, 1.96 sigma, as uncertainties at the 95%
     confidence level) that becomes the preferred origin of each relocated
     event, with a comment on its cluster and data, and a comment on each

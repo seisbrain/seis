@@ -1,11 +1,11 @@
 """
-PyOcto's interface, computed by the port: :class:`OctoAssociator` takes
+PyOcto's interface, computed by the port: `OctoAssociator` takes
 PyOcto 0.2.2's arguments and returns its ``(events, assignments)``
 DataFrames, so scripts written for PyOcto only need
 ``import aseis.pyocto as pyocto``.
 
 Differences: coordinate reference systems are aseis
-:class:`~aseis.core.proj.Projection` objects (``get_crs`` and ``from_area``
+`~~aseis.core.proj.Projection` objects (``get_crs`` and ``from_area``
 make transverse Mercator ones), and pyproj is not needed; a pyproj ``CRS``
 or a PROJ string of a transverse Mercator or UTM projection is converted.
 ``n_threads`` and ``node_log_interval`` are accepted and ignored (the
@@ -71,8 +71,16 @@ _EPSG_UTM = re.compile(r"^EPSG:(32[67])(\d\d)$", re.IGNORECASE)
 
 class LocalCRS:
     """
-    A projection to local x and y (km) with false easting and northing: an
-    aseis :class:`~aseis.core.proj.Projection` and offsets in km.
+    A projection to local x and y (km) with false easting and northing.
+
+    Parameters
+    ----------
+    projection : aseis.core.proj.Projection
+        The aseis `~~aseis.core.proj.Projection`.
+    x0 : float, default 0.0
+        False easting (km), added to x.
+    y0 : float, default 0.0
+        False northing (km), added to y.
     """
 
     def __init__(self, projection: Projection, x0: float = 0.0, y0: float = 0.0):
@@ -81,12 +89,43 @@ class LocalCRS:
         self.y0 = float(y0)
 
     def to_xy(self, latitude, longitude) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Project latitudes and longitudes to local x and y.
+
+        Parameters
+        ----------
+        latitude : array_like of float
+            Latitudes (degrees).
+        longitude : array_like of float
+            Longitudes (degrees).
+
+        Returns
+        -------
+        x, y : numpy.ndarray
+            Easting and northing (km), with the false easting and northing.
+        """
         x, y = self.projection.to_xy(
             np.asarray(latitude, dtype=float), np.asarray(longitude, dtype=float)
         )
         return np.asarray(x) + self.x0, np.asarray(y) + self.y0
 
     def to_latlon(self, x, y) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Convert local x and y back to latitudes and longitudes.
+
+        Parameters
+        ----------
+        x : array_like of float
+            Easting (km), with the false easting.
+        y : array_like of float
+            Northing (km), with the false northing.
+
+        Returns
+        -------
+        latitude, longitude : numpy.ndarray
+            Latitudes and longitudes (degrees; longitudes wrapped to
+            [-180, 180)).
+        """
         lat, lon = self.projection.to_latlon(
             np.asarray(x, dtype=float) - self.x0, np.asarray(y, dtype=float) - self.y0
         )
@@ -107,10 +146,29 @@ class LocalCRS:
 
 def as_crs(crs) -> LocalCRS | None:
     """
-    A :class:`LocalCRS` of ``crs``: one, an aseis ``Projection`` (or its
-    text), a PROJ string or dict of a ``tmerc`` or ``utm`` projection, an
-    ``EPSG:326xx``/``EPSG:327xx`` UTM code, or an object with ``to_dict()``
-    giving such a dict (a pyproj ``CRS``); None for None.
+    Convert a coordinate reference system to a `LocalCRS`.
+
+    Parameters
+    ----------
+    crs : LocalCRS, aseis.core.proj.Projection, str, dict or pyproj.CRS, optional
+        A `LocalCRS` (returned as is), an aseis ``Projection`` (or its
+        text), a PROJ string or dict of a ``tmerc`` or ``utm`` projection, an
+        ``EPSG:326xx``/``EPSG:327xx`` UTM code, or an object with
+        ``to_dict()`` giving such a dict (a pyproj ``CRS``).
+
+    Returns
+    -------
+    LocalCRS or None
+        The local projection; None for None.
+
+    Raises
+    ------
+    TypeError
+        If ``crs`` is of none of these kinds.
+    ValueError
+        If a PROJ string or dict (or a pyproj ``CRS``) is not a transverse
+        Mercator or UTM projection, its units are not m or km, or a UTM zone
+        is not 1 to 60.
     """
     if crs is None or isinstance(crs, LocalCRS):
         return crs
@@ -137,7 +195,7 @@ def as_crs(crs) -> LocalCRS | None:
 
 
 def _from_dict(params: dict) -> LocalCRS:
-    """A :class:`LocalCRS` of PROJ parameters (tmerc or utm)."""
+    """A `LocalCRS` of PROJ parameters (tmerc or utm)."""
     kind = params.get("proj")
     units = params.get("units", "m")
     if units not in ("m", "km"):
@@ -168,8 +226,29 @@ def _from_dict(params: dict) -> LocalCRS:
 
 def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS:
     """
-    A transverse Mercator projection (km, WGS84) centred in the middle of
-    the stations' latitude and longitude (PyOcto's ``get_crs``).
+    A transverse Mercator projection centred on the stations (PyOcto's ``get_crs``).
+
+    The projection (km, WGS84) is centred in the middle of the stations'
+    latitude and longitude.
+
+    Parameters
+    ----------
+    stations : pandas.DataFrame
+        The stations: latitude and longitude columns (degrees).
+    warning_limit_deg : float, default 15.0
+        Warn when the stations span more than this many degrees of latitude
+        or longitude.
+
+    Returns
+    -------
+    LocalCRS
+        The projection.
+
+    Warns
+    -----
+    PyOctoCompatWarning
+        If the stations span more than ``warning_limit_deg``, or span the
+        longitude discontinuity (the antimeridian).
     """
     lat = stations["latitude"].to_numpy(dtype=float)
     lon = stations["longitude"].to_numpy(dtype=float)
@@ -193,15 +272,91 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
 
 class OctoAssociator:
     """
-    PyOcto's associator, computed by the port. Takes PyOcto 0.2.2's
-    arguments (see its documentation; ``xlim``, ``ylim``, ``zlim`` in km,
-    ``time_before`` in s) plus ``legacy_pyocto`` (reproduce 0.2.2's results
-    exactly, see the crate's PORTING.md). ``velocity_model`` and
-    ``velocity_model_location`` are PyOcto-style models
-    (:class:`~aseis.pyocto.VelocityModel0D`, ...) or anything
-    :func:`aseis.pyocto.resolve_model` takes. ``crs`` is anything
-    :func:`as_crs` takes. ``n_threads`` and ``node_log_interval`` are
-    ignored.
+    PyOcto's associator, computed by the port.
+
+    Takes PyOcto 0.2.2's arguments (see its documentation for their
+    meanings) plus ``legacy_pyocto``.
+
+    Parameters
+    ----------
+    xlim : tuple of float
+        Search volume in x (km).
+    ylim : tuple of float
+        Search volume in y (km).
+    zlim : tuple of float
+        Search volume in depth (km, positive down).
+    velocity_model : object
+        The association model: a PyOcto-style model
+        (`~~aseis.pyocto.VelocityModel0D`, ...) or anything
+        `aseis.pyocto.resolve_model()` takes.
+    time_before : float
+        Overlap of consecutive time slices (s); at least the longest travel
+        time through the network.
+    min_node_size : float, default 10.0
+        Octree nodes no larger than this (km; a second counts as 5 km) start
+        the event creation.
+    min_node_size_location : float, default 1.5
+        Size (km) at which the location search stops.
+    pick_match_tolerance : float, default 1.5
+        Largest difference between a predicted and an observed arrival for
+        matching a pick to an event (s).
+    min_interevent_time : float, default 3.0
+        Events closer in time are merged, keeping the one with more picks
+        (s).
+    exponential_edt : bool, default False
+        Use the exponential (Gaussian) EDT loss for locations.
+    edt_pick_std : float, default 1.0
+        Standard deviation of the exponential EDT loss (s).
+    max_pick_overlap : int, default 4
+        Most picks two events may share; above it the smaller event is
+        removed.
+    n_picks : int, default 10
+        Fewest picks of an event.
+    n_p_picks : int, default 3
+        Fewest stations with a P pick.
+    n_s_picks : int, default 3
+        Fewest stations with an S pick.
+    n_p_and_s_picks : int, default 3
+        Fewest stations with both a P and an S pick.
+    refinement_iterations : int, default 3
+        Rounds of locating an event and matching picks to it.
+    time_slicing : float, default 1200.0
+        Length of a time slice (s).
+    node_log_interval : int, default 0
+        Ignored (PyOcto's logging interval).
+    queue_memory_protection_dfs_size : int, default 500000
+        Nodes beyond this many in the priority queue are searched depth
+        first.
+    location_split_depth : int, default 6
+        Levels each location step looks ahead.
+    location_split_return : int, default 4
+        Of those, the levels only sampled, not descended.
+    min_pick_fraction : float, default 0.25
+        Distance criterion, as in PyOcto: the stations active in the time
+        slice are ordered by distance from the node, and the picks of the
+        stations beyond the last place where at least this fraction of the
+        stations up to it have picks are dropped (a local shortfall closer in
+        drops nothing if the fraction recovers farther out); 0 turns it off.
+    second_pass_overwrites : dict, optional
+        Settings that replace those above in further passes over the picks
+        not yet associated (as in PyOcto); the key ``"iterations"`` is the
+        number of passes (default 1). The passes stop early, with a
+        warning, when one associates no events.
+    n_threads : int, optional
+        Ignored: the association runs on aseis's thread pool
+        (``RAYON_NUM_THREADS``).
+    velocity_model_location : object, optional
+        The location model (default ``velocity_model``), of the same kinds.
+    crs : object, optional
+        The local projection (km): anything `as_crs()` takes.
+    legacy_pyocto : bool, default False
+        Reproduce 0.2.2's results exactly, see the crate's PORTING.md.
+
+    Warns
+    -----
+    PyOctoCompatWarning
+        If a required pick count is lower than other counts imply, with the
+        effective count (as PyOcto logs it).
     """
 
     def __init__(
@@ -334,11 +489,36 @@ class OctoAssociator:
         self, picks: pd.DataFrame, stations: pd.DataFrame
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """
-        Associate PyOcto picks (station, phase, time) with PyOcto stations
-        (id, x, y, z, optional p_residual and s_residual), returning
-        PyOcto's ``(events, assignments)``: events (idx, time, x, y, z,
-        picks) and assignments (event_idx, pick_idx, residual and the
-        columns of the picks).
+        Associate a PyOcto pick table with a PyOcto station table.
+
+        Parameters
+        ----------
+        picks : pandas.DataFrame
+            PyOcto picks: columns station, phase and time.
+        stations : pandas.DataFrame
+            PyOcto stations: columns id, x, y, z and optionally p_residual
+            and s_residual.
+
+        Returns
+        -------
+        events : pandas.DataFrame
+            PyOcto's events: idx, time, x, y, z and picks.
+        assignments : pandas.DataFrame
+            PyOcto's assignments: event_idx, pick_idx, residual and the
+            columns of the picks.
+
+        Raises
+        ------
+        ValueError
+            If ``stations`` has no x, y and z columns (see
+            `transform_stations()`).
+        KeyError
+            If ``second_pass_overwrites`` names an unknown setting.
+
+        Warns
+        -----
+        PyOctoCompatWarning
+            If a second pass associates no more events.
         """
         if any(c not in stations.columns for c in "xyz"):
             raise ValueError(
@@ -392,8 +572,22 @@ class OctoAssociator:
         return events, merge_picks(assignments, picks)
 
     def associate_seisbench(self, picks, stations: pd.DataFrame):
-        """Associate a list of SeisBench picks (``trace_id``, ``peak_time``,
-        ``peak_value``, ``phase``)."""
+        """
+        Associate a list of SeisBench picks.
+
+        Parameters
+        ----------
+        picks : list of seisbench.util.Pick
+            SeisBench picks (``trace_id``, ``peak_time``, ``peak_value``,
+            ``phase``).
+        stations : pandas.DataFrame
+            PyOcto stations, as for `associate()`.
+
+        Returns
+        -------
+        events, assignments : pandas.DataFrame
+            As `associate()` returns them.
+        """
         df = pd.DataFrame(
             [
                 {
@@ -409,7 +603,23 @@ class OctoAssociator:
         return self.associate(df, stations)
 
     def associate_gamma(self, picks: pd.DataFrame, stations: pd.DataFrame):
-        """Associate picks and stations in GaMMA's format."""
+        """
+        Associate picks and stations in GaMMA's format.
+
+        Parameters
+        ----------
+        picks : pandas.DataFrame
+            GaMMA picks: columns timestamp (datetimes), type (the phase) and
+            id (the station).
+        stations : pandas.DataFrame
+            GaMMA stations: columns id, x(km), y(km) and z(km); z is
+            negated, as PyOcto does.
+
+        Returns
+        -------
+        events, assignments : pandas.DataFrame
+            As `associate()` returns them.
+        """
         picks = picks.rename(
             columns={"timestamp": "time", "type": "phase", "id": "station"}
         )
@@ -420,7 +630,29 @@ class OctoAssociator:
         return self.associate(picks, stations)
 
     def associate_real(self, pick_path: str | Path, station_path: str | Path):
-        """Associate the pick directory and station file of REAL."""
+        """
+        Associate the pick directory and station file of REAL.
+
+        Parameters
+        ----------
+        pick_path : str or pathlib.Path
+            REAL's pick directory: files ``NET.STA.PHASE.txt`` with columns
+            time, confidence and amplitude.
+        station_path : str or pathlib.Path
+            REAL's station file: columns longitude, latitude, network,
+            station, channel and elevation (km). The stations are projected
+            with ``crs`` (`transform_stations()`).
+
+        Returns
+        -------
+        events, assignments : pandas.DataFrame
+            As `associate()` returns them.
+
+        Raises
+        ------
+        ValueError
+            If the directory holds no pick files or ``crs`` is not set.
+        """
         picks = self._real_parse_picks(Path(pick_path))
         stations = self.transform_stations(
             self._real_parse_stations(Path(station_path))
@@ -469,8 +701,26 @@ class OctoAssociator:
         return pd.concat(picks)
 
     def inventory_to_df(self, inventory) -> pd.DataFrame:
-        """Stations of an ObsPy inventory (one row per location code and one
-        for the empty code), projected if ``crs`` is set."""
+        """
+        The stations of an ObsPy inventory as a PyOcto station table.
+
+        Parameters
+        ----------
+        inventory : obspy.Inventory
+            The inventory.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per location code and one for the empty code: id
+            (``NET.STA.LOC``), longitude, latitude and elevation (m),
+            projected with ``crs`` (`transform_stations()`).
+
+        Raises
+        ------
+        ValueError
+            If ``crs`` is not set.
+        """
         rows = []
         for network in inventory:
             for station in network:
@@ -499,8 +749,32 @@ class OctoAssociator:
         time_before: float,
         **kwargs,
     ) -> OctoAssociator:
-        """An associator for a latitude, longitude (degrees) and depth (km)
-        box, with :func:`get_crs`'s projection."""
+        """
+        An associator for a latitude, longitude and depth box.
+
+        The projection is `get_crs()`'s for the box's corners.
+
+        Parameters
+        ----------
+        lat : tuple of float
+            Minimum and maximum latitude (degrees).
+        lon : tuple of float
+            Minimum and maximum longitude (degrees); a maximum below the
+            minimum crosses the antimeridian.
+        zlim : tuple of float
+            Search volume in depth (km, positive down).
+        velocity_model : object
+            The association model, as for `OctoAssociator`.
+        time_before : float
+            Overlap of consecutive time slices (s).
+        **kwargs
+            The other arguments of `OctoAssociator` (not ``crs``).
+
+        Returns
+        -------
+        OctoAssociator
+            The associator, with ``crs`` set.
+        """
         crs = get_crs(pd.DataFrame({"latitude": list(lat), "longitude": list(lon)}))
         xlim, ylim = _bounds(crs, lat, lon)
         return cls(xlim, ylim, zlim, velocity_model, time_before, crs=crs, **kwargs)
@@ -511,8 +785,26 @@ class OctoAssociator:
         return self.crs
 
     def transform_stations(self, stations: pd.DataFrame) -> pd.DataFrame:
-        """Add x and y (km) and z (km below zero, from elevation in m) to
-        ``stations`` in place."""
+        """
+        Add projected coordinates to a station table, in place.
+
+        Parameters
+        ----------
+        stations : pandas.DataFrame
+            Stations with latitude, longitude (degrees) and optionally
+            elevation (m) columns.
+
+        Returns
+        -------
+        pandas.DataFrame
+            ``stations``, with x and y (km) and, given an elevation, z (km
+            below zero).
+
+        Raises
+        ------
+        ValueError
+            If ``crs`` is not set.
+        """
         crs = self._require_crs(
             "CRS is not set. Use 'associator.crs = associator.get_crs(stations)' to "
             "automatically set a CRS. Alternatively, set a CRS manually."
@@ -525,7 +817,26 @@ class OctoAssociator:
         return stations
 
     def transform_events(self, events: pd.DataFrame) -> pd.DataFrame:
-        """Add latitude, longitude and depth (km) to ``events`` in place."""
+        """
+        Add geographic coordinates to an event table, in place.
+
+        Parameters
+        ----------
+        events : pandas.DataFrame
+            Events with x, y and z (km) columns, as `associate()` returns
+            them.
+
+        Returns
+        -------
+        pandas.DataFrame
+            ``events``, with latitude, longitude (degrees) and depth (km);
+            an empty table unchanged.
+
+        Raises
+        ------
+        ValueError
+            If ``crs`` is not set.
+        """
         crs = self._require_crs(
             "CRS is not set. Most likely, the associator was not used to transform the "
             "station coordinates. Please manually transform the event coordinates."
@@ -542,7 +853,19 @@ class OctoAssociator:
     def to_nonlinloc(
         assignments: pd.DataFrame, path: str | Path, pick_std: float = 0.05
     ) -> None:
-        """Write the assignments as a NonLinLoc observation file."""
+        """
+        Write the assignments as a NonLinLoc observation file.
+
+        Parameters
+        ----------
+        assignments : pandas.DataFrame
+            Assignments as `associate()` returns them: columns event_idx,
+            station, phase and time (a datetime, or seconds since 1970 UTC).
+        path : str or pathlib.Path
+            The file to write.
+        pick_std : float, default 0.05
+            Gaussian uncertainty of the picks (s).
+        """
         with open(path, "w") as f:
             for event_idx, group in assignments.groupby("event_idx"):
                 f.write(f"PUBLIC_ID E{event_idx:08d}\n")

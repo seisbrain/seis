@@ -1,26 +1,26 @@
 """
 Shared helpers of the program interfaces.
 
-- :mod:`aseis.core.tables`: event tables (:class:`EventTables`), conversions
-  between them and ObsPy and obsplus pydantic catalogs (:func:`to_tables`,
-  :func:`to_obspy`, :func:`to_pydantic`), and result attachment.
-- :mod:`aseis.core.schema`: the table columns and their kinds.
-- :mod:`aseis.core.select`: preferred origins, P/S picks, polarity codes,
+- `aseis.core.tables`: event tables (`EventTables`), conversions
+  between them and ObsPy and obsplus pydantic catalogs (`to_tables()`,
+  `to_obspy()`, `to_pydantic()`), and result attachment.
+- `aseis.core.schema`: the table columns and their kinds.
+- `aseis.core.select`: preferred origins, P/S picks, polarity codes,
   relative times, picks joined to stations.
-- :mod:`aseis.core.times`: ``datetime64[ns]`` conversions.
-- :mod:`aseis.core.warnings`, :mod:`aseis.core.params`: shared warning
+- `aseis.core.times`: ``datetime64[ns]`` conversions.
+- `aseis.core.warnings`, `aseis.core.params`: shared warning
   kinds and parameter defaults.
-- :mod:`aseis.core.geo`: longitude wrapping, spherical distances and WGS84
+- `aseis.core.geo`: longitude wrapping, spherical distances and WGS84
   geodesic distances and azimuths.
-- :mod:`aseis.core.stations`, :mod:`aseis.core.velocity`,
-  :mod:`aseis.core.relative`: station tables, velocity models and
+- `aseis.core.stations`, `aseis.core.velocity`,
+  `aseis.core.relative`: station tables, velocity models and
   differential times. Velocity models are xarray Datasets:
-  :func:`~aseis.core.velocity.layered_model` makes 1D models and
-  :func:`~aseis.core.velocity.velocity_grid` 3D ones.
-- :mod:`aseis.core.proj`: map projections (:class:`Projection`).
-- :mod:`aseis.core.grid`: evenly sampled grids as xarray DataArrays, and
+  `~~aseis.core.velocity.layered_model()` makes 1D models and
+  `~~aseis.core.velocity.velocity_grid()` 3D ones.
+- `aseis.core.proj`: map projections (`Projection`).
+- `aseis.core.grid`: evenly sampled grids as xarray DataArrays, and
   NonLinLoc grid files.
-- :mod:`aseis.core.events`: ObsPy pick tables and result objects for the
+- `aseis.core.events`: ObsPy pick tables and result objects for the
   reference wrappers, made on the tables path.
 """
 

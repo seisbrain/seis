@@ -5,23 +5,23 @@ Two layers:
 
 - **Kind-level functions** return one type per kind of data, whatever the
   file format, so every program takes what any of them reads:
-  :func:`read_stations` (a channel table), :func:`read_events`
-  (:class:`aseis.core.EventTables`), :func:`read_picks` (the picks
-  table), :func:`read_differential_times` (the differential time table),
-  :func:`read_velocity_model` (an :class:`xarray.Dataset`, a 1D or a 3D
-  model) and :func:`read_grid` (an
-  :class:`xarray.DataArray` or Dataset), with a ``write_<kind>`` for each
-  but picks. :func:`read_inventory` is ``aseis.read_inventory``.
+  `read_stations()` (a channel table), `read_events()`
+  (`aseis.core.EventTables`), `read_picks()` (the picks
+  table), `read_differential_times()` (the differential time table),
+  `read_velocity_model()` (an `xarray.Dataset`, a 1D or a 3D
+  model) and `read_grid()` (an
+  `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each
+  but picks. `read_inventory()` is ``aseis.read_inventory``.
 - **Format modules** read and write each format losslessly:
-  :mod:`aseis.io.table` (CSV, Parquet), :mod:`aseis.io.xarray` (NetCDF,
-  zarr), :mod:`aseis.io.stationxml` and :mod:`aseis.io.grid` (NonLinLoc
+  `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF,
+  zarr), `aseis.io.stationxml` and `aseis.io.grid` (NonLinLoc
   grid files).
 
-:func:`formats` lists the formats; :func:`detect_format` names the format
+`formats()` lists the formats; `detect_format()` names the format
 of a file. A function's return type never depends on a keyword: where a
 kind has two types (grids), the file decides.
 
-Sources. A reader's ``source`` is a path (``str`` or :class:`os.PathLike`;
+Sources. A reader's ``source`` is a path (``str`` or `os.PathLike`;
 a ``str`` is always a path), ``bytes``, or a binary or text file object;
 literal text goes through ``text=``. gzip, bz2, xz and zstd content is
 recognized by its first bytes and decompressed. Text is decoded in Rust,
@@ -32,7 +32,7 @@ line endings all read as line ends (the locale's encoding is never used).
 Formats. ``format=`` takes a format's name or alias, case-insensitive. Without
 it, the format is the one the file's extension names (after a compression
 suffix), else the one whose own parser recognizes the start of the content;
-:class:`FormatError` (a ``ValueError``) if none or several do. For events,
+`FormatError` (a ``ValueError``) if none or several do. For events,
 picks and stations, ObsPy's formats are read and written by their names
 (``format="NORDIC"``) and content no aseis format recognizes is tried with
 ObsPy.
@@ -49,15 +49,15 @@ UTF-8 bytes with ``\\n`` line endings on every platform. Writers return
 None. ``format=`` defaults to the format the extension names.
 
 Programs. Every program's ``velocity_model`` takes a path as well as a
-Dataset, read by :func:`as_velocity_model` (with
-:func:`read_velocity_model`, its formats detected as above, without
+Dataset, read by `as_velocity_model()` (with
+`read_velocity_model()`, its formats detected as above, without
 options: a model that needs one, such as a CRH file's Vp/Vs, is read
-with :func:`read_velocity_model` first). The program formats of velocity
+with `read_velocity_model()` first). The program formats of velocity
 models (Hypoinverse CRH, GrowClust, NonLinLoc ``LAYER`` statements and
 model grids, hypoDD.inp) are read by each program's own parser.
 
 Event ids. Formats whose event ids are integers (HypoDD's and
-GrowClust's) never number events when written: :func:`number_events`
+GrowClust's) never number events when written: `number_events()`
 numbers the events of tables first and returns the mapping.
 
 NetCDF 4 (HDF5) and zarr need the optional extra ``pip install

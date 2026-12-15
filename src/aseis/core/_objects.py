@@ -7,16 +7,16 @@ keep their attributes in ``__dict__``, resource ids have ``.id``) and
 gathers one list per column, so no ObsPy property or setter runs per
 value. The builders make objects without validation (pydantic's
 ``model_construct``, ObsPy's ``__new__`` with the attributes ``__init__``
-would set); the table normalization in :mod:`aseis.core.tables` keeps the
-values valid (enumerations, types). :class:`Converter` copies objects of
+would set); the table normalization in `aseis.core.tables` keeps the
+values valid (enumerations, types). `Converter` copies objects of
 either kind into either kind the same way, never through obsplus's
 validators (which write into ObsPy inputs and reject valid QuakeML).
 
-An object without a resource id gets :func:`generated_id`, made from its
+An object without a resource id gets `generated_id()`, made from its
 parent's id and its position (made unique among its siblings by
-:func:`child_ids`), so every reading of the same objects gives the same
+`child_ids()`), so every reading of the same objects gives the same
 ids, and outputs can carry them. An event without one gets an id from its
-content (:func:`content_digest`), not its position.
+content (`content_digest()`), not its position.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def _nothing(values: list) -> bool:
 
 
 def _rids(values) -> list[str]:
-    """:func:`_rid` of each value."""
+    """`_rid()` of each value."""
     if _nothing(values):
         return [""] * len(values)
     return ["" if x is None else x.id for x in values]
@@ -73,7 +73,7 @@ def _text(x) -> str:
 
 
 def _texts(values) -> list[str]:
-    """:func:`_text` of each value (in one comprehension: no call per value)."""
+    """`_text()` of each value (in one comprehension: no call per value)."""
     if _nothing(values):
         return [""] * len(values)
     return ["" if x is None else x if type(x) is str else str(x) for x in values]
@@ -102,7 +102,7 @@ def _fields(objs, *attrs: str) -> list[list]:
 
 
 def _get(objs, attr) -> list:
-    """The attribute ``attr`` of each object (see :func:`_fields`)."""
+    """The attribute ``attr`` of each object (see `_fields()`)."""
     return _fields(objs, attr)[0]
 
 
@@ -130,7 +130,7 @@ def _models(values, column: str, parents: list) -> np.ndarray:
     """
     An ``objects`` column: per row a tuple of obsplus pydantic objects of
     the column's class, from lists, single objects or None, converted (or
-    copied) by :class:`Converter`, so the tables never share them with the
+    copied) by `Converter`, so the tables never share them with the
     input; ``parents`` are the ids of the objects holding them.
     """
     if not any(values):
@@ -229,7 +229,7 @@ CONTENT_KEY_PREFIX = "smi:local/aseis/event/"
 
 def _us(t) -> int | None:
     """Microseconds since 1970 of a time of either kind, rounded as
-    :func:`aseis.core.times.pydatetime` rounds (so both kinds agree)."""
+    `aseis.core.times.pydatetime()` rounds (so both kinds agree)."""
     ns = _scalar_ns(t)
     return None if ns is None else ns // 1000 + (ns % 1000 >= 500)
 
@@ -287,7 +287,7 @@ def event_keys(events) -> list[str]:
     where events repeat one (``cat + cat.copy()``): the second event with
     id ``x`` becomes ``x#2``, the third ``x#3`` (skipping ids in use). An
     event without an id gets ``smi:local/aseis/event/<content_digest>``
-    (:func:`content_digest`), which does not depend on its position.
+    (`content_digest()`), which does not depend on its position.
     """
     ids = [
         _rid(e.resource_id) or CONTENT_KEY_PREFIX + content_digest(e) for e in events
@@ -314,7 +314,7 @@ def generated_id(parent: str, kind: str, i: int) -> str:
     The resource id of the ``i``-th ``kind`` object (``"pick"``,
     ``"arrival"``, ...) of a parent (an event id of the tables, or the id
     of the object holding it) that has none: ``<parent>/<kind>/<i>``
-    (:func:`child_ids` makes it unique among its siblings).
+    (`child_ids()` makes it unique among its siblings).
     """
     return f"{parent}/{kind}/{i}"
 
@@ -322,11 +322,11 @@ def generated_id(parent: str, kind: str, i: int) -> str:
 def child_ids(objs, parent: str, kind: str, given=frozenset()) -> list[str]:
     """
     The resource id of each of a list of sibling objects (an event's picks,
-    an origin's arrivals, ...): its own, else :func:`generated_id`, or,
+    an origin's arrivals, ...): its own, else `generated_id()`, or,
     when a sibling already has that id, the generated id with ``#2``
     (``#3``, ...) appended. The reader, the converter and the output all
     use this, so they give the same ids. Objects whose ``id()`` is in
-    ``given`` count as without an id (see :func:`with_ids`).
+    ``given`` count as without an id (see `with_ids()`).
     """
     ids = ["" if id(o) in given else _rid(o.__dict__.get("resource_id")) for o in objs]
     if all(ids):
@@ -378,9 +378,9 @@ def read_events(
     ``OUT_OF_RANGE`` entry, when present, maps time columns to the rows
     whose times lie outside the ``datetime64[ns]`` range (stored as NaT);
     the arrivals' ``ORIGIN_ROW`` entry is the origins row of each arrival.
-    With ``brief``, pick columns that :func:`aseis.core.events.pick_table`
+    With ``brief``, pick columns that `aseis.core.events.pick_table()`
     does not use are left blank (an internal shortcut: the ids, and so the
-    checks of :func:`aseis.core.tables.to_tables`, are complete). Without
+    checks of `aseis.core.tables.to_tables()`, are complete). Without
     ``read_picks``, the picks, arrivals and amplitudes are left unread
     (empty columns).
     """
@@ -398,8 +398,8 @@ def read_events(
 
 def pick_columns(events: list, keys: list, brief: bool = False) -> dict[str, dict]:
     """
-    The picks, arrivals and amplitudes columns of :func:`read_events` for
-    ``events`` with event ids ``keys`` (their :func:`event_keys` in the
+    The picks, arrivals and amplitudes columns of `read_events()` for
+    ``events`` with event ids ``keys`` (their `event_keys()` in the
     whole list, so some of a list's events can be read alone).
     """
     return {
@@ -957,9 +957,9 @@ class Converter:
     going to ObsPy, where it is derived); pydantic waveform ids get
     ``seed_string`` from their codes. Times convert exactly to ObsPy and
     to the nearest microsecond to pydantic. An object without a resource
-    id gets :func:`generated_id` from the id of the object holding it, as
+    id gets `generated_id()` from the id of the object holding it, as
     the reader gives it. A pydantic origin needs a time
-    (:class:`MissingOriginTime`).
+    (`MissingOriginTime`).
     """
 
     def __init__(self, k):
@@ -986,7 +986,7 @@ class Converter:
         """
         ``x`` as the target kind; ``parent`` and ``i`` make its id when it
         has none (``rid`` overrides it; a list's items get theirs from
-        :func:`child_ids`). The ids made for its children start with its
+        `child_ids()`). The ids made for its children start with its
         id, or with ``key`` when given (an event's id in the tables, ``x#2``
         for a copy, as the reader makes them).
         """
@@ -1047,7 +1047,7 @@ def _snake(name: str) -> str:
 
 def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
     """
-    The events converted by :class:`Converter`, their keys, and the keys
+    The events converted by `Converter`, their keys, and the keys
     of the events left out because a pydantic origin lacks a time. An
     event keeps its id; one without gets its key.
     """
@@ -1128,7 +1128,7 @@ def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
     """
     ``updates`` plus a copy of every other list attribute of ``obj`` (an
     ObsPy or pydantic event or catalog: picks, origins, comments, events,
-    ...), so that a shallow copy made with them (:func:`updated`) shares
+    ...), so that a shallow copy made with them (`updated()`) shares
     the elements with ``obj`` but none of its lists.
     """
     updates = {} if updates is None else updates
@@ -1199,7 +1199,7 @@ def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dic
 def lacks_ids(event) -> bool:
     """
     Whether an object of ``event`` (or an arrival of its origins) has no
-    resource id, so that :func:`with_ids` gives it one: by copying it
+    resource id, so that `with_ids()` gives it one: by copying it
     (or, for arrivals, the origin holding them, which keeps its id), so
     that references to the objects of the event may need binding to the
     copies.
@@ -1259,7 +1259,7 @@ for _schema in SCHEMAS.values():
 def new_ids(prefix: str, n: int) -> list[str]:
     """
     ``n`` new resource ids ``smi:local/aseis/<prefix>/<uuid>``: the one id
-    minter of aseis (:func:`aseis.core.tables.new_ids` adds the program).
+    minter of aseis (`aseis.core.tables.new_ids()` adds the program).
     """
     return [f"smi:local/aseis/{prefix}/{uuid4()}" for _ in range(n)]
 

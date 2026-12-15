@@ -2,14 +2,14 @@
 GrowClust (Trugman & Shearer, 2017) and GrowClust3D (Trugman et al., 2023)
 relative relocation from differential times, computed by the Rust rewrite.
 
-:func:`relocate_tables` works on plain tables (events, stations,
-differential times) and returns a result table; :func:`relocate` wraps it
+`relocate_tables()` works on plain tables (events, stations,
+differential times) and returns a result table; `relocate()` wraps it
 for catalogs (ObsPy, obsplus pydantic, or the shared event tables of
-:mod:`aseis.core.tables`); :func:`relocate_arrays` takes numpy arrays.
-GrowClust3D takes travel-time grids of :mod:`aseis.core.grid` (e.g. from
-:func:`aseis.nonlinloc.travel_time_grids`, in the frame of their
-:class:`aseis.core.proj.Projection`) or a 3D velocity model.
-:mod:`aseis.growclust.io` reads GrowClust's own input files into those
+`aseis.core.tables`); `relocate_arrays()` takes numpy arrays.
+GrowClust3D takes travel-time grids of `aseis.core.grid` (e.g. from
+`aseis.nonlinloc.travel_time_grids()`, in the frame of their
+`aseis.core.proj.Projection`) or a 3D velocity model.
+`aseis.growclust.io` reads GrowClust's own input files into those
 tables. Table and catalog depths are in m; array depths and distances in
 km.
 """

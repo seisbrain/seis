@@ -38,6 +38,8 @@ io = [
   "zarr>=3",
 ]
 test = [
+  # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
+  "griffe>=2.1",
   "hypothesis>=6",
   "pytest>=8",
   "pytest-cov",

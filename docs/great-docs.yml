@@ -74,8 +74,6 @@ user_guide:
       - hypodd.qmd
       - hash.qmd
 
-# Sphinx roles in docstrings (:func:`x`) become code spans that link.
-api_reference_extension: gd_extension.py
 members_on_same_page: true
 
 reference:

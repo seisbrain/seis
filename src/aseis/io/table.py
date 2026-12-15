@@ -2,19 +2,19 @@
 CSV and Parquet tables: station tables, differential times and 1D velocity
 models.
 
-The kind readers (:func:`aseis.io.read_stations`,
-:func:`aseis.io.read_differential_times`,
-:func:`aseis.io.read_velocity_model`) convert a table to the kind's shared
+The kind readers (`aseis.io.read_stations()`,
+`aseis.io.read_differential_times()`,
+`aseis.io.read_velocity_model()`) convert a table to the kind's shared
 type; the functions here read and write the tables themselves, losslessly:
 
 - CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
   no index column; a missing number is an empty field. A field cannot
-  hold a carriage return (it would read back as a line end). :func:`read_csv`
+  hold a carriage return (it would read back as a line end). `read_csv()`
   returns every column as text (pandas ``str``) exactly as in the file, so
   codes such as location ``"00"`` and network ``"NA"`` stay text (pandas'
   own ``read_csv`` makes them ``0`` and NaN); the kind readers convert the
   numeric columns.
-- Parquet keeps the column types (:func:`read_parquet` returns them as
+- Parquet keeps the column types (`read_parquet()` returns them as
   stored).
 
 The columns of each kind:
@@ -22,15 +22,15 @@ The columns of each kind:
 - stations: ``network``, ``station``, ``latitude``, ``longitude``,
   ``elevation`` (m), optionally ``location``, ``channel`` and ``depth``
   (m, burial depth): a channel table
-  (:func:`aseis.core.stations.channel_table`).
+  (`aseis.core.stations.channel_table()`).
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``phase``, ``dt`` (s), ``weight``, optionally ``cc`` and
-  ``kind`` (:func:`aseis.core.relative.check_differential_times`), and
+  ``kind`` (`aseis.core.relative.check_differential_times()`), and
   kept as given where present, ``travel_time_1``, ``travel_time_2`` and
   ``origin_time_correction`` (s).
 - 1D velocity models: ``depth`` (km, top of each layer), ``vp``, ``vs``
   (km/s), one row per layer (``model.to_dataframe().reset_index()`` of a
-  :func:`aseis.core.velocity.layered_model`); the model's ``name`` is not
+  `aseis.core.velocity.layered_model()`); the model's ``name`` is not
   stored.
 """
 
@@ -94,20 +94,50 @@ def _csv(src: Source) -> pd.DataFrame:
 
 def read_csv(source=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    A CSV table (see the module docstring) from ``source`` (a path, bytes
-    or a file object, compressed or not) or ``text=``, every column as text
-    (pandas ``str``), exactly as written. ``ValueError`` if it is not a CSV
-    table.
+    Read a CSV table (see the module docstring), every column as text.
+
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, bytes or a file object, compressed or not.
+    text : str, optional
+        Literal text to read instead of ``source``.
+
+    Returns
+    -------
+    DataFrame
+        Every column as text (pandas ``str``), exactly as written.
+
+    Raises
+    ------
+    ValueError
+        If it is not a CSV table.
     """
     return _csv(open_source(source, text=text))
 
 
 def write_csv(table: pd.DataFrame, path) -> None:
     """
-    Write a DataFrame as CSV (see the module docstring) to ``path`` (a
-    path, written atomically and compressed by a ``.gz``, ``.bz2``, ``.xz``
-    or ``.zst`` suffix, or a binary file object). Numbers are written with
-    every digit (``repr``), so they read back exactly.
+    Write a DataFrame as CSV (see the module docstring).
+
+    Numbers are written with every digit (``repr``), so they read back
+    exactly.
+
+    Parameters
+    ----------
+    table : DataFrame
+        The table to write, without its index.
+    path : str, os.PathLike or file object
+        A path, written atomically and compressed by a ``.gz``, ``.bz2``,
+        ``.xz`` or ``.zst`` suffix, or a binary file object.
+
+    Raises
+    ------
+    TypeError
+        If ``table`` is not a DataFrame.
+    ValueError
+        If a field or column name holds a carriage return, which a CSV file
+        cannot keep (write Parquet instead).
     """
     if not isinstance(table, pd.DataFrame):
         raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
@@ -129,14 +159,43 @@ def _parquet(src: Source) -> pd.DataFrame:
 
 
 def read_parquet(source=None) -> pd.DataFrame:
-    """A Parquet table from ``source`` (a path, bytes or a file object),
-    its columns as stored. ``ValueError`` if it is not one."""
+    """
+    Read a Parquet table, its columns as stored.
+
+    Parameters
+    ----------
+    source : str, os.PathLike, bytes or file object, optional
+        A path, bytes or a file object.
+
+    Returns
+    -------
+    DataFrame
+        The table, its columns as stored.
+
+    Raises
+    ------
+    ValueError
+        If it is not a Parquet table.
+    """
     return _parquet(open_source(source))
 
 
 def write_parquet(table: pd.DataFrame, path) -> None:
-    """Write a DataFrame as Parquet (without its index) to ``path`` (a
-    path, written atomically, or a binary file object)."""
+    """
+    Write a DataFrame as Parquet, without its index.
+
+    Parameters
+    ----------
+    table : DataFrame
+        The table to write.
+    path : str, os.PathLike or file object
+        A path, written atomically, or a binary file object.
+
+    Raises
+    ------
+    TypeError
+        If ``table`` is not a DataFrame.
+    """
     if not isinstance(table, pd.DataFrame):
         raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
     buf = io.BytesIO()
@@ -185,7 +244,7 @@ def to_kind(df: pd.DataFrame, kind: str, name: str):
 
 
 def from_kind(data, kind: str) -> pd.DataFrame:
-    """The table of ``data`` of ``kind`` (the inverse of :func:`to_kind`)."""
+    """The table of ``data`` of ``kind`` (the inverse of `to_kind()`)."""
     if kind == "stations":
         return channel_table(data)
     if kind == "differential_times":

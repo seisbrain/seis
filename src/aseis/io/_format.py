@@ -1,4 +1,4 @@
-"""The format record of the :mod:`aseis.io` registry, its kinds and errors."""
+"""The format record of the `aseis.io` registry, its kinds and errors."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """
 Small geographic helpers shared by the Python layers: longitude wrapping,
 spherical distances, and WGS84 geodesic distances and azimuths
-(:func:`gps2dist_azimuth`, a vectorized ``obspy.geodetics.gps2dist_azimuth``).
+(`gps2dist_azimuth()`, a vectorized ``obspy.geodetics.gps2dist_azimuth``).
 """
 
 from __future__ import annotations

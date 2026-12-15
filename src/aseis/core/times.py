@@ -6,8 +6,8 @@ Precision. The event tables store times as ``datetime64[ns]`` (UTC). ObsPy
 ``UTCDateTime`` values convert exactly (they hold integer nanoseconds);
 Python ``datetime`` values, which the obsplus pydantic models hold, have
 microseconds. Rust takes times as float64 seconds, either since 1970
-(:func:`epoch_seconds`) or relative to a reference such as the origin
-time (:func:`seconds_since`). Integer nanoseconds become the float64
+(`epoch_seconds()`) or relative to a reference such as the origin
+time (`seconds_since()`). Integer nanoseconds become the float64
 seconds nearest to the exact value: beyond 2**53 ns (about 104 days)
 the whole seconds and the fraction are converted separately
 (``ns // 10**9 + (ns % 10**9) / 1e9``), since ``ns / 1e9`` would first
@@ -15,9 +15,9 @@ round ``ns`` itself to a float (to 256 ns for present-day dates) and
 lands one step off for about a quarter of present-day times.
 Seconds since 1970 still resolve only about 0.24 microseconds for
 present-day dates (the spacing of float64 near 1.7e9); differences
-formed in integer nanoseconds (:func:`seconds_since`) are exact to 1 ns
-up to about 104 days. Where a program needs more, :func:`epoch_ns`
-gives int64 nanoseconds and :func:`epoch_split` the whole seconds
+formed in integer nanoseconds (`seconds_since()`) are exact to 1 ns
+up to about 104 days. Where a program needs more, `epoch_ns()`
+gives int64 nanoseconds and `epoch_split()` the whole seconds
 (int64) and the fraction (float64, exact to well below 1 ns).
 
 Units are never assumed: pandas 3 gives ``datetime64[us]`` for ``datetime``
@@ -153,7 +153,7 @@ def to_datetime64(values) -> np.ndarray:
     UTC), ``UTCDateTime``, ``pd.Timestamp``, numbers (seconds since 1970),
     strings (ISO 8601), or None/NaN/NaT/``pd.NA``. A scalar gives a 0-d
     array. Times outside the range of ``datetime64[ns]`` (infinities
-    included) raise ``ValueError``; :func:`checked_ns` masks them instead.
+    included) raise ``ValueError``; `checked_ns()` masks them instead.
     """
     ns, bad = checked_ns(values)
     if bad.any():
@@ -165,7 +165,7 @@ def checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
     """
     Nanoseconds since 1970 of times (int64, ``-2**63`` for missing and for
     out-of-range values) and the mask of the out-of-range ones; accepts
-    what :func:`to_datetime64` accepts.
+    what `to_datetime64()` accepts.
     """
     if isinstance(values, pd.Series | pd.Index):
         values = _pandas_times(values)
@@ -371,7 +371,7 @@ def to_utcdatetimes(times) -> list:
 def pydatetime(ns: int) -> _dt.datetime:
     """
     The naive UTC ``datetime`` of integer nanoseconds since 1970, rounded
-    to the nearest microsecond as :func:`to_pydatetimes` rounds.
+    to the nearest microsecond as `to_pydatetimes()` rounds.
     """
     return _EPOCH + _dt.timedelta(microseconds=ns // 1000 + (ns % 1000 >= 500))
 

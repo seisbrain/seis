@@ -183,11 +183,11 @@ def focal_mechanisms(
     """
     Compute focal mechanisms of a catalog with the original HASH v1.2.
 
-    The catalog is read as :func:`aseis.hash.focal_mechanisms` reads it (the
+    The catalog is read as `aseis.hash.focal_mechanisms()` reads it (the
     same events, observations and warnings; any input kind, returned as
     the input's kind). The parameters it shares with
-    :func:`aseis.hash.focal_mechanisms` have the same names, meanings and
-    defaults (:data:`aseis.hash.DEFAULTS`); it has no ``max_mechanisms``,
+    `aseis.hash.focal_mechanisms()` have the same names, meanings and
+    defaults (`aseis.hash.DEFAULTS`); it has no ``max_mechanisms``,
     ``max_depth``, ``seed``, ``legacy_hash_v12`` or ``inplace``, and works
     within the limits compiled into HASH: up to 10 velocity models, which
     must share their surface depth; tables to 100 km below the models'

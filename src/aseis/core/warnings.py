@@ -19,28 +19,28 @@ A program warning subclasses a shared kind only when it means exactly
 that kind (so a filter on the kind catches what it names and nothing
 else); otherwise it subclasses only its program's base class. The kinds:
 
-- :class:`EventSkippedWarning`: whole events left out of a run (no usable
+- `EventSkippedWarning`: whole events left out of a run (no usable
   origin, too few picks). HASH, NonLinLoc and HypoDD ``EventSkippedWarning``;
   GrowClust ``UnusableEventWarning``.
-- :class:`LocationFailedWarning`: a location program ran on an event and
+- `LocationFailedWarning`: a location program ran on an event and
   found no location. Hypoinverse and NonLinLoc ``LocationFailedWarning``;
   HypoDD ``NotRelocatedWarning``. Not HASH's ``MechanismFailedWarning``
   (a mechanism is not a location): that subclasses only ``HashWarning``.
-- :class:`PickSkippedWarning`: single picks left out of a run, the rest of
+- `PickSkippedWarning`: single picks left out of a run, the rest of
   the event used (no time, out of the time window, invalid uncertainty).
   Hypoinverse and NonLinLoc ``PickSkippedWarning``.
-  :class:`DuplicatePickWarning` is its subclass for picks of one station
+  `DuplicatePickWarning` is its subclass for picks of one station
   and phase.
-- :class:`MissingStationWarning`: picks or data at stations without
+- `MissingStationWarning`: picks or data at stations without
   coordinates, left out. Hypoinverse, NonLinLoc and GrowClust
   ``MissingStationWarning``.
-- :class:`DuplicateWarning`: objects that repeat a resource id within an
-  event; :func:`aseis.core.tables.to_tables` keeps the first and leaves the
+- `DuplicateWarning`: objects that repeat a resource id within an
+  event; `aseis.core.tables.to_tables()` keeps the first and leaves the
   others out of the tables. Only the core emits it; programs do not
   subclass it.
-- :class:`DepthClampedWarning`: source depths moved to the edge of a model
+- `DepthClampedWarning`: source depths moved to the edge of a model
   or table. HASH ``DepthClampedWarning``.
-- :class:`TimeOutOfRangeWarning`, :class:`MissingCorrelationWarning`: core
+- `TimeOutOfRangeWarning`, `MissingCorrelationWarning`: core
   only.
 
 Warnings about a program's own conditions (GrowClust
@@ -117,7 +117,7 @@ class TimeOutOfRangeWarning(AseisWarning):
     on fields a program does not need (creation times and the like) stored
     as missing; a pick or origin time out of range leaves that pick or
     origin out of the tables (and an event whose reference origin it is,
-    with an :class:`EventSkippedWarning`).
+    with an `EventSkippedWarning`).
     """
 
 
@@ -155,7 +155,7 @@ def warn_events(
 ) -> bool:
     """
     Emit one warning of ``category`` about ``items`` (event ids, or other
-    things named by ``noun``; ``count`` as in :func:`warning_message`),
+    things named by ``noun``; ``count`` as in `warning_message()`),
     unless there are none. Returns whether a warning was emitted.
 
     The warning points at the first caller outside the aseis package,
@@ -176,7 +176,7 @@ def warn_events(
 def warn(category: type[Warning], message: str, *, stacklevel: int = 2) -> None:
     """
     Emit one warning of ``category`` pointing at the first caller outside
-    the aseis package (``stacklevel`` as in :func:`warn_events`).
+    the aseis package (``stacklevel`` as in `warn_events()`).
     """
     _warnings.warn(
         message, category, stacklevel=stacklevel, skip_file_prefixes=(_PACKAGE,)

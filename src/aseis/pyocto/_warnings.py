@@ -1,7 +1,7 @@
-"""The warnings of :mod:`aseis.pyocto` (PyOcto association).
+"""The warnings of `aseis.pyocto` (PyOcto association).
 
-Every class subclasses :class:`PyOctoWarning`, and the shared kind of
-:mod:`aseis.core.warnings` it means, if any.
+Every class subclasses `PyOctoWarning`, and the shared kind of
+`aseis.core.warnings` it means, if any.
 """
 
 from __future__ import annotations

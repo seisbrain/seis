@@ -1,8 +1,8 @@
 """
 Hypoinverse (Klein, USGS) earthquake location.
 
-Use :func:`locate` to locate the events of an ObsPy catalog; the format
-helpers in :mod:`aseis.hypoinverse.formats` read and write the station,
+Use `locate()` to locate the events of an ObsPy catalog; the format
+helpers in `aseis.hypoinverse.formats` read and write the station,
 crust model and Y2000 archive files.
 """
 

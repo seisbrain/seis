@@ -1,5 +1,5 @@
 """
-Column schemas of the event tables (:class:`aseis.core.tables.EventTables`).
+Column schemas of the event tables (`aseis.core.tables.EventTables`).
 
 Each table is a mapping of column name to kind, in column order. Names
 follow obsplus (``picks_to_df``, ``arrivals_to_df``, ``events_to_df``) where

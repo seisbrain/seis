@@ -129,7 +129,7 @@ impl RayInFrame {
 /// Predicted log10 S/P ratio from P and S amplitudes, with HASH's values
 /// for zero amplitudes.
 #[inline]
-pub(crate) fn sp_ratio(p_amp: f64, s_amp: f64) -> f64 {
+pub(crate) fn log_sp_ratio(p_amp: f64, s_amp: f64) -> f64 {
     if p_amp <= NODAL_TOLERANCE {
         SP_RATIO_P_NODAL
     } else if s_amp <= NODAL_TOLERANCE {
@@ -194,7 +194,7 @@ impl AmpTable {
             for p in 0..2 * NTAB {
                 let (sp, cp) = sincos_deg(p as i64);
                 let (p_amp, s_amp) = amplitudes(st, ct, sp, cp);
-                ratio[t * 2 * NTAB + p] = sp_ratio(p_amp, s_amp);
+                ratio[t * 2 * NTAB + p] = log_sp_ratio(p_amp, s_amp);
             }
         }
         Self {
@@ -319,11 +319,11 @@ mod tests {
         assert!(ray(0.4, FRAC_PI_2).amplitudes().0 < 1e-15);
         assert!((ray(FRAC_PI_2 / 2.0, 0.0).amplitudes().0 - 1.0).abs() < 1e-15);
         assert!((ray(0.0, 0.7).amplitudes().1 - 1.0).abs() < 1e-15);
-        assert_eq!(sp_ratio(0.0, 1.0), SP_RATIO_P_NODAL);
-        assert_eq!(sp_ratio(1e-13, 1.0), SP_RATIO_P_NODAL);
-        assert_eq!(sp_ratio(1.0, 0.0), SP_RATIO_S_NODAL);
-        assert!((sp_ratio(1.0, 1.0) - 4.9f64.log10()).abs() < 1e-15);
-        assert!(sp_ratio(1e-6, 1.0) > SP_RATIO_P_NODAL);
+        assert_eq!(log_sp_ratio(0.0, 1.0), SP_RATIO_P_NODAL);
+        assert_eq!(log_sp_ratio(1e-13, 1.0), SP_RATIO_P_NODAL);
+        assert_eq!(log_sp_ratio(1.0, 0.0), SP_RATIO_S_NODAL);
+        assert!((log_sp_ratio(1.0, 1.0) - 4.9f64.log10()).abs() < 1e-15);
+        assert!(log_sp_ratio(1e-6, 1.0) > SP_RATIO_P_NODAL);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
         for (t, a) in [(0.0, 0.0), (180.0, 0.0), (90.0, 0.0), (90.0, 90.0)] {
             let r = ray_in_frame(&ray_vector(t, a), &s, &b2, &n);
             let (p, sa) = r.amplitudes();
-            assert_eq!(sp_ratio(p, sa), SP_RATIO_P_NODAL, "{t} {a}");
+            assert_eq!(log_sp_ratio(p, sa), SP_RATIO_P_NODAL, "{t} {a}");
         }
     }
 
@@ -384,7 +384,7 @@ mod tests {
             if p_amp < 0.2 {
                 continue; // near a P nodal plane the 1-degree table is coarse
             }
-            let err = (table.lookup(&ray) - sp_ratio(p_amp, s_amp)).abs();
+            let err = (table.lookup(&ray) - log_sp_ratio(p_amp, s_amp)).abs();
             worst = worst.max(err);
             total += err;
             count += 1;

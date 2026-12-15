@@ -57,7 +57,7 @@ fuzz_target!(|data: &[u8]| {
         distance: distance.view(),
         polarity: polarity.view(),
         impulsive: impulsive.view(),
-        sp_ratio: if b.bool() { Some(sp.view()) } else { None },
+        log_sp_ratio: if b.bool() { Some(sp.view()) } else { None },
     };
     let events = Events {
         offsets: offsets.view(),

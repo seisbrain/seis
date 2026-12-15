@@ -153,9 +153,14 @@ def _read_vzmodel(
 
 def _vzmodel_points(text: str) -> None:
     """Detection only: lines of numbers alone (GrowClust reads the first three
-    of each line, so text such as a NonLinLoc grid header would read too)."""
+    of each line, so text such as a NonLinLoc grid header would read too),
+    at least three on every line, which tells a vzmodel from a HASH ``vz``
+    file (``hash.velocity``: depth and P velocity, two numbers a line)."""
     for line in text.splitlines():
-        for token in line.split():
+        tokens = line.split()
+        if tokens and len(tokens) < 3:
+            raise ValueError("fewer than three numbers")
+        for token in tokens:
             float(token)
     if not len(_growclust.parse_velocity_model(text, "")["depth"]):
         raise ValueError("no points")

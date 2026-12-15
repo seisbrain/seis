@@ -25,9 +25,24 @@ from aseis.io import FormatError, _obspy, _registry, table
 from aseis.io import grid as agrid
 from aseis.io import xarray as axr
 
+VENDOR = Path(__file__).parents[2] / "vendor"
+#: Program files of vendor/: (format, file, kind).
+VENDOR_SAMPLES = (
+    ("hash.fpfit_phase", "hash/north1.phase", "events"),
+    ("hash.scedc_phase", "hash/north2.phase", "events"),
+    ("hash.stations", "hash/scsn.stations", "stations"),
+    ("hash.stations_5char", "hash/scsn.stations_5char", "stations"),
+    *(
+        ("hash.velocity", f"hash/vz.{name}", "velocity_model")
+        for name in ("socal", "north", "lab1", "sgm1", "vb1")
+    ),
+    ("growclust.vzmodel", "growclust/EXAMPLE/IN/vzmodel.txt", "velocity_model"),
+    ("growclust.vzmodel", "growclust/EXAMPLE/TT/vzfine.txt", "velocity_model"),
+)
 
-def _samples(tmp_path, synthetic) -> dict:
-    """A file of each format, and the kind it holds."""
+
+def _samples(tmp_path, synthetic) -> list:
+    """A file of each format: (format, path, kind)."""
     out = {}
     for fmt in ("csv", "parquet"):
         aio.write_stations(stations(), tmp_path / f"s.{fmt}")
@@ -43,14 +58,15 @@ def _samples(tmp_path, synthetic) -> dict:
     out["stationxml"] = (tmp_path / "s.xml", "stations")
     aio.write_events(synthetic.catalog, tmp_path / "c.xml")
     out["quakeml"] = (tmp_path / "c.xml", "events")
-    return out
+    return [(name, path, kind) for name, (path, kind) in out.items()] + [
+        (name, VENDOR / file, kind) for name, file, kind in VENDOR_SAMPLES
+    ]
 
 
 def test_each_format_is_detected_by_extension_and_by_content(tmp_path, synthetic):
     """A confusion matrix: every sample is its own format and no other's,
     named or not."""
-    samples = _samples(tmp_path, synthetic)
-    for name, (path, kind) in samples.items():
+    for name, path, kind in _samples(tmp_path, synthetic):
         assert aio.detect_format(path) == name
         assert aio.detect_format(path, kind) == name
         if path.is_file() and path.suffix != "":
@@ -175,7 +191,11 @@ def test_formats_table():
         "description",
     ]
     assert df["name"].tolist() == [f.name for f in _registry.FORMATS]
-    assert set(aio.formats("events")["name"]) == {"quakeml"}
+    assert set(aio.formats("events")["name"]) == {
+        "quakeml",
+        "hash.fpfit_phase",
+        "hash.scedc_phase",
+    }
     assert set(aio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
     # (hypoDD.inp only with format=: its model section is not a model file)
     assert df.loc[~df["detect"], "name"].tolist() == ["hypodd.inp"]
@@ -268,3 +288,14 @@ def test_kind_types_of_grid_files(tmp_path):
         assert isinstance(m, xr.Dataset)
     with aio.read_grid(tmp_path / "vp.zarr") as g:
         assert isinstance(g, xr.DataArray) and g.name == "vp"
+
+
+def test_velocity_points_of_two_programs():
+    """A HASH vz file has two numbers a line (depth, vp), a GrowClust
+    vzmodel three or more (depth, vp, vs): the count tells them apart."""
+    two = b"0.0 4.7\n1.0 4.99\n2.0 5.28\n"
+    three = b"0.0 4.7 2.7\n1.0 4.99 2.88\n2.0 5.28 3.05\n"
+    assert aio.detect_format(two, "velocity_model") == "hash.velocity"
+    assert aio.detect_format(three, "velocity_model") == "growclust.vzmodel"
+    with pytest.raises(FormatError, match="no format of velocity_model"):
+        aio.detect_format(two[:-1] + b" 2.0\n0 1\n", "velocity_model")

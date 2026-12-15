@@ -170,7 +170,7 @@ pub(crate) fn amplitude_limits(fit: &[(usize, f64)], criteria: &AmplitudeCriteri
 ///
 /// Observations with ``polarity`` +1 or -1 are first motions; observations
 /// with ``polarity`` 0 are S/P amplitude ratios whose log10 value is in
-/// ``sp_ratio`` (ignored for first motions). Predicted ratios come from
+/// ``log_sp_ratio`` (ignored for first motions). Predicted ratios come from
 /// HASH's 1-degree lookup table. In each trial a rotation is acceptable
 /// when its polarity misfit count is at most
 /// ``max(max_misfits, min + extra_misfits)`` and its summed absolute log10
@@ -182,21 +182,21 @@ pub fn amplitude_search(
     azimuth: ArrayView2<f64>,
     takeoff: ArrayView2<f64>,
     polarity: ArrayView1<i64>,
-    sp_ratio: ArrayView1<f64>,
+    log_sp_ratio: ArrayView1<f64>,
     criteria: &AmplitudeCriteria,
 ) -> Result<Vec<usize>, HashError> {
     let n_obs = polarity.len();
     check_obs_count(n_obs)?;
-    check_len("sp_ratio", sp_ratio.len(), n_obs)?;
+    check_len("log_sp_ratio", log_sp_ratio.len(), n_obs)?;
     check_finite_params(&[
         ("max_sp_misfit", criteria.max_sp_misfit),
         ("extra_sp_misfit", criteria.extra_sp_misfit),
     ])?;
-    check_sp_observations(&polarity, &sp_ratio)?;
+    check_sp_observations(&polarity, &log_sp_ratio)?;
     let trials = trial_rays(&azimuth, &takeoff, n_obs)?;
     let mut good = vec![false; grid.len()];
     for rays in &trials {
-        let fit = amplitude_fits(grid, rays, &polarity, &sp_ratio);
+        let fit = amplitude_fits(grid, rays, &polarity, &log_sp_ratio);
         let (nmax, qmax) = amplitude_limits(&fit, criteria);
         good.par_iter_mut().zip(&fit).for_each(|(g, f)| {
             if f.0 <= nmax && f.1 <= qmax {

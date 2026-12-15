@@ -1,8 +1,8 @@
 """
-Event collection and focal mechanism rows shared by :mod:`aseis.hash` and
-the reference wrapper :mod:`aseis.reference.hash`, so both read a catalog
+Event collection and focal mechanism rows shared by `aseis.hash` and
+the reference wrapper `aseis.reference.hash`, so both read a catalog
 the same way. Both work on the shared event tables
-(:mod:`aseis.core.tables`), so ObsPy and obsplus pydantic catalogs and
+(`aseis.core.tables`), so ObsPy and obsplus pydantic catalogs and
 event tables are all accepted.
 """
 
@@ -50,7 +50,7 @@ THREE_D_ALTERNATIVE = (
 
 def velocity_model(model) -> xr.Dataset:
     """A 1D velocity model (a Dataset, or a path read with
-    :func:`aseis.io.as_velocity_model`), checked; 3D models refused."""
+    `aseis.io.as_velocity_model()`), checked; 3D models refused."""
     model = aio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
     require_1d(model, "HASH", THREE_D_ALTERNATIVE)
     return check_layered_model(model)
@@ -58,7 +58,7 @@ def velocity_model(model) -> xr.Dataset:
 
 def models(velocity_models) -> list[xr.Dataset]:
     """The checked 1D velocity models as a list (empty for None); a model is
-    a Dataset or a path (:func:`velocity_model`)."""
+    a Dataset or a path (`velocity_model()`)."""
     if velocity_models is None:
         return []
     if isinstance(velocity_models, xr.Dataset | str | os.PathLike):
@@ -78,7 +78,7 @@ def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:
     return sp_ratios
 
 
-#: Columns of :attr:`Inputs.observations`.
+#: Columns of `Inputs.observations`.
 OBSERVATION_COLUMNS = (
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical; NaN with tables
@@ -99,8 +99,8 @@ class Inputs:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (km below sea level), ``horizontal_error`` (km,
     0 when unknown), ``depth_error`` (km, NaN when unknown) and ``stream``
-    (the event's random stream, :func:`aseis.core.tables.stream_ids`).
-    ``observations`` (:data:`OBSERVATION_COLUMNS`) of event ``i`` are rows
+    (the event's random stream, `aseis.core.tables.stream_ids()`).
+    ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
     S/P ratios in the order of the ratio table.
     """
@@ -174,7 +174,7 @@ def _station_rays(
     """
     Azimuth and distance (km) from each row's event (``event`` position) to
     its station (``network``, ``station``, ``location``, ``channel``),
-    taking the coordinates as :func:`aseis.core.select.join_stations` does,
+    taking the coordinates as `aseis.core.select.join_stations()` does,
     and the ``NET.STA`` code of each row left out because its station has
     no coordinates.
     """
@@ -257,7 +257,7 @@ def _sp_rows(
     one catalog share it) is its ``event_id``. Ratios that are not positive
     numbers, and ratios of no event of ``catalog_events`` (the events
     table, skipped events included), are left out with a
-    :class:`RatioSkippedWarning` each.
+    `RatioSkippedWarning` each.
     """
     ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce")
     ok = (ratio > 0).to_numpy()
@@ -333,25 +333,25 @@ def collect(
     """
     Collect the polarity (and S/P ratio) observations of each event.
 
-    ``catalog`` is anything :func:`aseis.core.tables.to_tables` reads. Each
+    ``catalog`` is anything `aseis.core.tables.to_tables()` reads. Each
     event's reference origin (preferred, else last) must have a latitude,
     longitude and depth, and with ``bottom`` (km below sea level) be no
-    deeper; other events are listed in :attr:`Inputs.skipped` (``"<event
+    deeper; other events are listed in `Inputs.skipped` (``"<event
     id> (<reason>)"``). P picks with a positive or negative polarity become
     observations; the others are not used. With ``use_tables`` the azimuth
     and distance of an observation come from the station coordinates (by
     channel, else the station's first channel); observations at stations
-    without coordinates are left out with one :class:`MissingStationWarning`.
+    without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
     arrival for the pick (azimuth, takeoff angle, its uncertainty or
     ``takeoff_uncertainty``, and distance, 0 when missing); a pick without
     a usable arrival takes the ray of another P arrival at the same station
     (the first in pick order, whatever its polarity), and is left out if
-    there is none (one :class:`MissingRayWarning` for all such polarities
+    there is none (one `MissingRayWarning` for all such polarities
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
     sp_ratio) take the station's ray the same way; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
-    with one :class:`RatioSkippedWarning` for each kind.
+    with one `RatioSkippedWarning` for each kind.
     """
     tables = T.to_tables(catalog)
     events, skipped = _events(tables, bottom)
@@ -426,7 +426,7 @@ def collect(
     return Inputs(tables, events, observations, event_offsets, skipped)
 
 
-#: Columns of the solutions given to :func:`mechanism_rows`.
+#: Columns of the solutions given to `mechanism_rows()`.
 SOLUTION_COLUMNS = (
     "event",  # row of Inputs.events
     "solution",  # 1 for the preferred one
@@ -465,8 +465,8 @@ def _comment(s) -> str:
 
 def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
     """
-    New ``focal_mechanisms`` rows (:func:`aseis.core.tables.new_rows`) of
-    ``solutions`` (:data:`SOLUTION_COLUMNS`): nodal plane 1 is the
+    New ``focal_mechanisms`` rows (`aseis.core.tables.new_rows()`) of
+    ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
     event's preferred mechanism. Quality, probability, plane uncertainties,
     takeoff gap and the number of acceptable mechanisms go into a comment.

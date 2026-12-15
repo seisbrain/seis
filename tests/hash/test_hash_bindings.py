@@ -79,7 +79,7 @@ def test_inputs_reach_rust_without_copies(table):
     """The addresses Rust read are those of the caller's arrays, strided
     ones included, through the public array API."""
     ev = events(n_events=2, n_obs=12)
-    ev["sp_ratio"] = np.zeros(24)
+    ev["log_sp_ratio"] = np.zeros(24)
     ev["stream"] = np.array([5, 9], np.int64)
     for arrays in (ev, {k: strided(v) for k, v in ev.items()}):
         out = focal_mechanisms_arrays(**arrays, n_trials=2, _debug_input_addresses=True)
@@ -305,7 +305,7 @@ def build_inputs(d: Draws):
             p, s = radiation(tensor, kw["azimuth"][i], takeoff[i])
             kw["polarity"][i] = 0
             sp[i] = np.log10(max(s, 1e-3) / max(abs(p), 1e-3))
-        kw["sp_ratio"] = sp
+        kw["log_sp_ratio"] = sp
         kw["use_sp_ratios"] = d.boolean()
     if d.boolean():
         kw["stream"] = rng.integers(-(2**62), 2**62, n_events)
@@ -566,7 +566,7 @@ except ValueError as e:
 ev = events(n_events=6, n_obs=18, seed=5)
 n = len(ev["polarity"])
 ev["polarity"][::4] = 0
-ev["sp_ratio"] = np.linspace(-0.5, 1.5, n)
+ev["log_sp_ratio"] = np.linspace(-0.5, 1.5, n)
 digest = hashlib.sha256()
 try:
     for use_sp in (False, True):

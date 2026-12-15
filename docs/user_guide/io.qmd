@@ -5,9 +5,9 @@ title: "Files and formats"
 `aseis.io` reads and writes the data every program uses. It has two layers:
 
 - **Kind-level functions** return one type per kind of data, whatever the file format, so any program takes what any of them reads.
-- **Format modules** read and write each format losslessly: `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF, zarr), `aseis.io.stationxml` and `aseis.io.grid` (NonLinLoc grid files).
+- **Format modules** read and write each format losslessly: `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF, zarr), `aseis.io.stationxml`, `aseis.io.grid` (NonLinLoc grid files) and `aseis.io.hash` (HASH's input files, read only).
 
-The program formats (HypoDD, Hypoinverse, GrowClust, NonLinLoc, HASH, PyOcto files) move here next, one program at a time; until then each program's own file functions stay where they are. Their velocity models are already read here (see [Velocity models and grids](#velocity-models-and-grids)).
+The other program formats (HypoDD, Hypoinverse, GrowClust, NonLinLoc, PyOcto files) move here next, one program at a time; until then each program's own file functions stay where they are. Their velocity models are already read here (see [Velocity models and grids](#velocity-models-and-grids)).
 
 ## Kinds
 
@@ -41,11 +41,14 @@ aio.formats()[["name", "reads", "writes", "extensions"]]
 | `stationxml` | stations | FDSN StationXML, read in Rust |
 | `hypoinverse.crh` | 1D velocity models | a Hypoinverse CRH file of one wave's layers; the other wave from `vp_vs=` or a second CRH file (`s_source=`), else `ValueError` |
 | `hypoinverse.crt` | none | a travel-time table, not a model: reading it raises `ValueError` |
-| `growclust.vzmodel` | 1D velocity models | GrowClust's depth, vp, vs points, layered as GrowClust layers them (`datum=`, `vpvs_factor=`, `gradient_step=`, default 0.25 km) |
+| `growclust.vzmodel` | 1D velocity models | GrowClust's depth, vp, vs points (three numbers or more a line), layered as GrowClust layers them (`datum=`, `vpvs_factor=`, `gradient_step=`, default 0.25 km) |
 | `nonlinloc.layer` | 1D velocity models | the `LAYER` statements of a NonLinLoc control file; layers with gradients only with `gradient_step=` (km), which splits them into constant layers; densities are dropped; a file with other model statements (`SPHERE`, `VERTEX`, `INCLUDE`, ...) is refused: read its Vel2Grid model grids instead |
 | `nonlinloc.model` | 3D velocity models | NonLinLoc model grids `<root>.P.mod` and `<root>.S.mod` (each with its `.hdr`), any velocity or slowness grid type, named by `<root>` or either grid |
 | `hypodd.inp` | 1D velocity models | the layered model of a `hypoDD.inp` control file, only with `format="hypodd.inp"` (its first layer top is the surface) |
 | `quakeml` | events, picks | through ObsPy |
+| `hash.fpfit_phase`, `hash.scedc_phase` | events, picks | HASH phase files (`north1.phase` with rays as arrivals, `north2.phase`), read only; see [HASH](hash.qmd#hashs-example-files) |
+| `hash.stations`, `hash.stations_5char` | stations | HASH station lists (`scsn.stations`, `scsn.stations_5char`), read only |
+| `hash.velocity` | 1D velocity models | HASH velocity profiles (`vz.socal`; two numbers a line, depth and vp), read only, with `vp_vs=`: the points become layers at the mean of each interval; `aseis.io.hash.read_velocity` gives the points |
 
 ObsPy's event and inventory formats are read and written by their names (`format="NORDIC"`, `format="STATIONTXT"`, ...), and event or station content that no aseis format recognizes is tried with ObsPy's own detection. Names are case-insensitive and some have aliases (`nc` for `netcdf`, `nlloc_grid` for `nonlinloc.grid`).
 

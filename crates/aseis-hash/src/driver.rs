@@ -130,7 +130,7 @@ pub struct Observations<'a> {
     pub impulsive: ArrayView1<'a, bool>,
     /// log10 S/P amplitude ratio, read where ``polarity`` is 0. Needed
     /// when ``use_sp_ratios`` is set.
-    pub sp_ratio: Option<ArrayView1<'a, f64>>,
+    pub log_sp_ratio: Option<ArrayView1<'a, f64>>,
 }
 
 /// Grouping of observations into events. Event ``i`` owns observations
@@ -528,11 +528,11 @@ fn check_input(
     check_len("distance", obs.distance.len(), n)?;
     check_len("polarity", obs.polarity.len(), n)?;
     check_len("impulsive", obs.impulsive.len(), n)?;
-    match obs.sp_ratio {
-        Some(sp) => check_len("sp_ratio", sp.len(), n)?,
+    match obs.log_sp_ratio {
+        Some(sp) => check_len("log_sp_ratio", sp.len(), n)?,
         None if p.use_sp_ratios => {
             return Err(HashError::param(
-                "sp_ratio",
+                "log_sp_ratio",
                 "S/P ratios are needed when use_sp_ratios is set",
             ));
         }
@@ -795,7 +795,7 @@ fn run_event(
         if dist > p.max_distance {
             continue;
         }
-        let sp_bad = pol == 0 && obs.sp_ratio.is_some_and(|sp| !sp[i].is_finite());
+        let sp_bad = pol == 0 && obs.log_sp_ratio.is_some_and(|sp| !sp[i].is_finite());
         if !obs.azimuth[i].is_finite() || sp_bad {
             return invalid(Some(i));
         }
@@ -837,9 +837,9 @@ fn run_event(
     let npol = used.len();
     let polarity: Array1<i64> = used.iter().map(|&i| obs.polarity[i]).collect();
     let impulsive: Array1<bool> = used.iter().map(|&i| obs.impulsive[i]).collect();
-    let sp_ratio: Array1<f64> = used
+    let log_sp_ratio: Array1<f64> = used
         .iter()
-        .map(|&i| match obs.sp_ratio {
+        .map(|&i| match obs.log_sp_ratio {
             Some(sp) if obs.polarity[i] == 0 => sp[i],
             _ => 0.0,
         })
@@ -886,7 +886,14 @@ fn run_event(
 
     let (pc, ac) = search_criteria(n_pol, n_sp, p);
     let accepted = if p.use_sp_ratios {
-        amplitude_search(grid, az.t(), to.t(), polarity.view(), sp_ratio.view(), &ac)
+        amplitude_search(
+            grid,
+            az.t(),
+            to.t(),
+            polarity.view(),
+            log_sp_ratio.view(),
+            &ac,
+        )
     } else {
         polarity_search(grid, az.t(), to.t(), polarity.view(), impulsive.view(), &pc)
     }
@@ -923,7 +930,7 @@ fn run_event(
             first_to.view(),
             polarity.view(),
             impulsive.view(),
-            sp_ratio.view(),
+            log_sp_ratio.view(),
         ));
     }
     result
@@ -937,7 +944,7 @@ fn grade(
     takeoff: ArrayView1<f64>,
     polarity: ArrayView1<i64>,
     impulsive: ArrayView1<bool>,
-    sp_ratio: ArrayView1<f64>,
+    log_sp_ratio: ArrayView1<f64>,
 ) -> Mechanism {
     let mech = [sol.strike, sol.dip, sol.rake];
     let var_avg = (sol.rms_fault + sol.rms_aux) / 2.0;
@@ -947,7 +954,7 @@ fn grade(
             &azimuth,
             &takeoff,
             &polarity,
-            &sp_ratio,
+            &log_sp_ratio,
             mech,
             p.legacy_hash_v12,
         );
@@ -1061,11 +1068,11 @@ mod tests {
             takeoff.as_slice().unwrap(),
             mech,
         );
-        let mut sp_ratio = Array1::zeros(n);
+        let mut log_sp_ratio = Array1::zeros(n);
         for i in 0..n {
             if sp_every > 0 && (i % n_obs.max(1)).is_multiple_of(sp_every) {
                 polarity[i] = 0;
-                sp_ratio[i] = predicted_sp_ratio(takeoff[i], azimuth[i], mech);
+                log_sp_ratio[i] = predicted_sp_ratio(takeoff[i], azimuth[i], mech);
             }
         }
         Data {
@@ -1076,7 +1083,7 @@ mod tests {
             distance: Array1::from(dist),
             polarity,
             impulsive: (0..n).map(|i| i % 4 != 0).collect(),
-            sp_ratio,
+            log_sp_ratio,
             offsets: Array1::from(offsets),
             depth: Array1::from(depth),
             depth_sigma: Array1::from(depth_sigma),
@@ -1286,7 +1293,7 @@ mod tests {
                 6 => b.takeoff_sigma[i] = f64::MAX,
                 _ => {
                     b.polarity[i] = 0;
-                    b.sp_ratio[i] = f64::NAN;
+                    b.log_sp_ratio[i] = f64::NAN;
                 }
             }
             let p = HashParams {
@@ -1366,7 +1373,7 @@ mod tests {
             distance: d.distance.slice(s),
             polarity: d.polarity.slice(s),
             impulsive: d.impulsive.slice(s),
-            sp_ratio: None,
+            log_sp_ratio: None,
         };
         let rays = RaySource::Given {
             takeoff: d.takeoff.slice(s),
@@ -1411,7 +1418,7 @@ mod tests {
             distance: dist2.slice(st),
             polarity: pol2.slice(st),
             impulsive: imp2.slice(st),
-            sp_ratio: None,
+            log_sp_ratio: None,
         };
         let rays = RaySource::Given {
             takeoff: to2.slice(st),
@@ -1474,7 +1481,7 @@ mod tests {
         let r = d.run(&p).unwrap().event(0);
         let m = r.mechanisms[0];
         let pol: Array1<i64> = r.used.iter().map(|&i| d.polarity[i]).collect();
-        let sp: Array1<f64> = r.used.iter().map(|&i| d.sp_ratio[i]).collect();
+        let sp: Array1<f64> = r.used.iter().map(|&i| d.log_sp_ratio[i]).collect();
         let (az, to) = (
             Array1::from(r.azimuth.clone()),
             r.takeoff.iter().map(|t| 180.0 - t).collect::<Array1<f64>>(),
@@ -1536,7 +1543,7 @@ mod tests {
             distance: none.view(),
             polarity: pol.view(),
             impulsive: imp.view(),
-            sp_ratio: None,
+            log_sp_ratio: None,
         };
         let rays = RaySource::Given {
             takeoff: none.view(),
@@ -1638,7 +1645,7 @@ mod tests {
             ..ok.clone()
         };
         let mut no_sp = d.observations();
-        no_sp.sp_ratio = None;
+        no_sp.log_sp_ratio = None;
         assert!(focal_mechanisms(&no_sp, &d.events(), &d.given(), &sp).is_err());
         assert!(focal_mechanisms(&no_sp, &d.events(), &d.given(), &ok).is_ok());
         for edit in 0..13 {
@@ -1655,7 +1662,7 @@ mod tests {
                 7 => b.distance = Array1::zeros(3),
                 8 => b.polarity = Array1::zeros(3),
                 9 => b.impulsive = Array1::from_elem(3, true),
-                10 => b.sp_ratio = Array1::zeros(3),
+                10 => b.log_sp_ratio = Array1::zeros(3),
                 11 => b.offsets[1] = -1,
                 _ => b.azimuth = Array1::zeros(3),
             }

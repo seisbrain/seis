@@ -14,7 +14,7 @@ from __future__ import annotations
 import pandas as pd
 
 from aseis.core.params import reject_unknown
-from aseis.io import _models, _obspy, grid, stationxml, table, xarray
+from aseis.io import _models, _obspy, grid, hash, stationxml, table, xarray
 from aseis.io._format import KINDS, Format, FormatError
 from aseis.io._source import Source
 
@@ -26,6 +26,7 @@ FORMATS: tuple[Format, ...] = (
     *_models.FORMATS,
     *stationxml.FORMATS,
     *_obspy.FORMATS,
+    *hash.FORMATS,
 )
 
 _BY_NAME = {n: f for f in FORMATS for n in (f.name, *f.aliases)}

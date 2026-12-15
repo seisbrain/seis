@@ -1,7 +1,7 @@
 //! Misfit and coverage of a solution (HASH GET_MISF and GET_GAP in
 //! pol_subs.f, GET_MISF_AMP in fmamp_subs.f).
 
-use crate::amp::{polarity, ray_in_frame, sp_ratio};
+use crate::amp::{log_sp_ratio, polarity, ray_in_frame};
 use crate::error::{
     HashError, check_finite, check_finite_params, check_len, check_polarities,
     check_sp_observations,
@@ -48,7 +48,7 @@ pub fn predicted_polarity(takeoff: f64, azimuth: f64, mechanism: [f64; 3]) -> i6
 pub fn predicted_sp_ratio(takeoff: f64, azimuth: f64, mechanism: [f64; 3]) -> f64 {
     let (b1, b2, b3) = frame(mechanism);
     let (p, s) = ray_in_frame(&ray_vector(takeoff, azimuth), &b1, &b2, &b3).amplitudes();
-    sp_ratio(p, s)
+    log_sp_ratio(p, s)
 }
 
 /// Frame (slip, null axis, normal) used for the amplitude weights.
@@ -131,27 +131,27 @@ pub(crate) fn polarity_misfit_unchecked(
 /// ``legacy_hash_v12``; see PORTING.md).
 ///
 /// Observations with ``polarity`` +1 or -1 are first motions; those with
-/// ``polarity`` 0 are S/P ratios with value ``sp_ratio`` (log10). Other
+/// ``polarity`` 0 are S/P ratios with value ``log_sp_ratio`` (log10). Other
 /// polarity codes are rejected. With ``legacy_hash_v12`` the weights and
 /// predicted ratios come from the wrong mechanism, as in HASH v1.2.
 pub fn amplitude_misfit(
     azimuth: ArrayView1<f64>,
     takeoff: ArrayView1<f64>,
     polarity: ArrayView1<i64>,
-    sp_ratio: ArrayView1<f64>,
+    log_sp_ratio: ArrayView1<f64>,
     mechanism: [f64; 3],
     legacy_hash_v12: bool,
 ) -> Result<AmplitudeMisfit, HashError> {
     let n = polarity.len();
     check_angles(&azimuth, &takeoff, n)?;
-    check_len("sp_ratio", sp_ratio.len(), n)?;
+    check_len("log_sp_ratio", log_sp_ratio.len(), n)?;
     check_mechanism(mechanism)?;
-    check_sp_observations(&polarity, &sp_ratio)?;
+    check_sp_observations(&polarity, &log_sp_ratio)?;
     Ok(amplitude_misfit_unchecked(
         &azimuth,
         &takeoff,
         &polarity,
-        &sp_ratio,
+        &log_sp_ratio,
         mechanism,
         legacy_hash_v12,
     ))
@@ -218,7 +218,7 @@ fn kernel(
         let wt = p_amp.sqrt() * wo;
         match sp {
             Some(sp) if pol[i] == 0 => {
-                sp_sum += (sp[i] - sp_ratio(p_amp, s_amp)).abs();
+                sp_sum += (sp[i] - log_sp_ratio(p_amp, s_amp)).abs();
                 sp_count += 1.0;
             }
             _ => {

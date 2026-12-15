@@ -39,6 +39,7 @@ from aseis.hash import (
     MissingRayWarning,
     MissingStationWarning,
     RatioSkippedWarning,
+    focal_mechanism_inputs,
     focal_mechanisms,
     focal_mechanisms_arrays,
     takeoff_table,
@@ -663,15 +664,24 @@ def test_warnings(dataset):
     assert not out[0].focal_mechanisms
     assert out[1].focal_mechanisms
     assert not out[2].focal_mechanisms and not out[3].focal_mechanisms
-    # Gaps: E.
-    with pytest.warns(MechanismFailedWarning, match=r"\(E: azimuthal or takeoff"):
+    # Gaps: E, with the measured gaps and their limits.
+    with pytest.warns(MechanismFailedWarning, match=r"\(E: azimuthal or takeoff") as w:
         focal_mechanisms(
             dataset.catalog[:1],
             dataset.inventory,
             dataset.model,
-            max_azimuthal_gap=1.0,
+            max_azimuthal_gap=1.5,
             n_trials=1,
         )
+    inputs = focal_mechanism_inputs(
+        dataset.catalog[:1], dataset.inventory, dataset.model
+    )
+    gaps = focal_mechanisms_arrays(**inputs, max_azimuthal_gap=1.5, n_trials=1)
+    assert gaps["status"][0] == 2
+    assert str(w[0].message).endswith(
+        f"; azimuthal gap {gaps['azimuthal_gap'][0]:.1f} deg (max 1.5), "
+        f"takeoff gap {gaps['takeoff_gap'][0]:.1f} deg (max 60))"
+    )
 
 
 def test_routine_conditions_do_not_warn(dataset):
@@ -722,6 +732,7 @@ def test_defaults_come_from_rust():
     ("func", "prefix"),
     [
         (focal_mechanisms, ""),
+        (focal_mechanism_inputs, ""),
         (focal_mechanisms_arrays, ""),
         (takeoff_table, "table_"),
     ],

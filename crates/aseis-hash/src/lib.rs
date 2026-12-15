@@ -26,6 +26,9 @@
 //!   GET_MISF_AMP, GET_GAP).
 //! * [`table`]: takeoff angles from 1D velocity models (MK_TABLE, GET_TTS).
 //! * [`grid`]: the grid of trial mechanisms.
+//! * [`files`]: readers of HASH's own input files (phase cards,
+//!   amplitudes, S/P corrections, polarity reversals, stations, velocity
+//!   profiles).
 //!
 //! Angles are in degrees. Takeoff angles of [`driver::focal_mechanisms`]
 //! (input and output) are measured from the downward vertical, as in QuakeML
@@ -37,6 +40,7 @@
 mod amp;
 pub mod driver;
 pub mod error;
+pub mod files;
 pub mod grid;
 mod kernel;
 pub mod misfit;

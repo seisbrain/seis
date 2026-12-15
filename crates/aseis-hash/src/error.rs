@@ -37,6 +37,9 @@ pub enum HashError {
     /// fit kernel, or one this CPU cannot run.
     #[error("invalid ASEIS_HASH_KERNEL: {0}")]
     Kernel(String),
+    /// A line of a HASH input file ([`crate::files`]) cannot be read.
+    #[error("line {line}: {reason}")]
+    Format { line: usize, reason: String },
 }
 
 impl HashError {
@@ -101,16 +104,22 @@ pub(crate) fn check_polarities(polarity: &ArrayView1<i64>) -> Result<(), HashErr
 }
 
 /// Error unless every observation is a polarity (+1, -1) or a finite S/P
-/// ratio (polarity 0). ``sp_ratio`` must have the length of ``polarity``.
+/// ratio (polarity 0). ``log_sp_ratio`` must have the length of ``polarity``.
 pub(crate) fn check_sp_observations(
     polarity: &ArrayView1<i64>,
-    sp_ratio: &ArrayView1<f64>,
+    log_sp_ratio: &ArrayView1<f64>,
 ) -> Result<(), HashError> {
-    for (i, (&p, &sp)) in polarity.iter().zip(sp_ratio).enumerate() {
+    for (i, (&p, &sp)) in polarity.iter().zip(log_sp_ratio).enumerate() {
         match p {
             1 | -1 => {}
             0 if sp.is_finite() => {}
-            0 => return Err(HashError::value("sp_ratio", i, "S/P ratio is not finite")),
+            0 => {
+                return Err(HashError::value(
+                    "log_sp_ratio",
+                    i,
+                    "S/P ratio is not finite",
+                ));
+            }
             _ => return Err(HashError::value("polarity", i, "must be +1, -1 or 0")),
         }
     }

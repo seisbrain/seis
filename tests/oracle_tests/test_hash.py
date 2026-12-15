@@ -5,15 +5,18 @@ from __future__ import annotations
 import importlib
 import inspect
 import warnings
+from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from hash_helpers import add_arrivals, preferred, rotation, shifted, true_origins
 from obspy.core.event import OriginUncertainty
 from shared import requires_reference
 
 from aseis.core.params import Defaults
-from aseis.hash import DEFAULTS, focal_mechanisms
+from aseis.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
+from aseis.io import hash as hio
 from aseis.reference.hash import focal_mechanisms as reference
 from aseis.testing import make_synthetic_dataset
 
@@ -205,3 +208,61 @@ def test_depths_below_sea_level(dataset):
             velocity_models=[dataset.model, shifted(dataset.model, -2.0)],
             **kw,
         )
+
+
+def test_example1_from_the_files():
+    """HASH's example 1 (hash_driver1, example1.inp) from its input files,
+    read with aseis.io.hash, against the vendored example1.out: the
+    polarity counts exactly, and the preferred mechanisms within the
+    Monte-Carlo noise of the two random generators (as test_mc's tolerance:
+    median rotation at most 10 degrees, at most 2 of 24 events beyond 25)."""
+    vendor = Path(__file__).parents[2] / "vendor" / "hash"
+    events, picks = hio.read_fpfit_phase(vendor / "north1.phase")
+    picks = hio.apply_reversals(
+        picks, events, hio.read_reversals(vendor / "scsn.reverse")
+    )
+    polarity = picks["polarity"].map({"positive": 1, "negative": -1})
+    picks = picks.assign(polarity=polarity)[polarity.notna() & (picks["weight"] <= 1)]
+    counts = picks.groupby("event_id", sort=False).size()
+    counts = counts.reindex(events["event_id"], fill_value=0)
+    out = focal_mechanisms_arrays(
+        picks["azimuth"].to_numpy() % 360.0,
+        picks["distance_km"].to_numpy(),
+        picks["polarity"].to_numpy(np.int64),
+        (picks["onset"] == "impulsive").to_numpy(),
+        np.concatenate([[0], np.cumsum(counts.to_numpy())]),
+        takeoff=picks["takeoff"].to_numpy(),
+        # blank uncertainties: no perturbation, as in HASH
+        azimuth_sigma=picks["azimuth_uncertainty"].fillna(0.0).to_numpy(),
+        takeoff_sigma=picks["takeoff_uncertainty"].fillna(0.0).to_numpy(),
+        event_id=events["event_id"].to_numpy(),
+        # example1.inp; maxout is max_output (nmax0, 500, is max_mechanisms)
+        min_observations=8,
+        max_azimuthal_gap=90,
+        max_takeoff_gap=60,
+        grid_spacing=5,
+        n_trials=30,
+        max_output=300,
+        bad_fraction=0.1,
+        max_distance=120,
+        cutoff_angle=45,
+        min_multiple_probability=0.25,
+        legacy_hash_v12=True,
+    )
+    rows = [line.split() for line in (vendor / "example1.out").read_text().splitlines()]
+    ref = pd.DataFrame(
+        [(r[0], *map(float, r[21:24]), int(r[26])) for r in rows],
+        columns=["event_id", "strike", "dip", "rake", "n_polarities"],
+    ).drop_duplicates("event_id")
+    assert list(ref["event_id"]) == list(out["event_id"])
+    assert list(ref["n_polarities"]) == list(out["n_polarities"])
+    first = np.searchsorted(out["solution_event"], np.arange(len(ref)))
+    angles = [
+        rotation(
+            (r.strike, r.dip, r.rake),
+            (out["strike"][i], out["dip"][i], out["rake"][i]),
+        )
+        for r, i in zip(ref.itertuples(), first, strict=True)
+    ]
+    assert np.median(angles) <= 10.0, angles
+    assert sum(a > 25.0 for a in angles) <= 2, angles

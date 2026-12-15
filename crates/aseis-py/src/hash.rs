@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use aseis_hash::files::{self, PhaseFile, Stations};
 use aseis_hash::{
     Events, FocalMechanisms, HashParams, Lookup, Observations, RaySource, TableGrid, TakeoffTable,
 };
@@ -21,8 +22,8 @@ use rayon::prelude::*;
 
 use crate::common::settings::{Settings, apply, dump};
 use crate::common::{
-    Addresses, MAX_ROWS, columns, count, detach, functions, rows_checked, settings, value_error,
-    view,
+    Addresses, Columns, MAX_ROWS, columns, count, detach, functions, rows_checked, settings,
+    value_error, view,
 };
 
 /// HASH's takeoff angle (from the upward vertical) as QuakeML's (from the
@@ -200,7 +201,7 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// read it, for tests that check inputs are not copied.
 #[pyfunction]
 #[pyo3(signature = (
-    azimuth, distance, polarity, impulsive, offsets, *, sp_ratio=None, stream=None,
+    azimuth, distance, polarity, impulsive, offsets, *, log_sp_ratio=None, stream=None,
     takeoff=None, azimuth_sigma=None, takeoff_sigma=None,
     tables=None, depth=None, depth_sigma=None, _debug_input_addresses=false, **params
 ))]
@@ -212,7 +213,7 @@ fn focal_mechanisms<'py>(
     polarity: PyReadonlyArray1<'py, i64>,
     impulsive: PyReadonlyArray1<'py, bool>,
     offsets: PyReadonlyArray1<'py, i64>,
-    sp_ratio: Option<PyReadonlyArray1<'py, f64>>,
+    log_sp_ratio: Option<PyReadonlyArray1<'py, f64>>,
     stream: Option<PyReadonlyArray1<'py, i64>>,
     takeoff: Option<PyReadonlyArray1<'py, f64>>,
     azimuth_sigma: Option<PyReadonlyArray1<'py, f64>>,
@@ -230,7 +231,7 @@ fn focal_mechanisms<'py>(
         distance: a.view(&distance, "distance")?,
         polarity: a.view(&polarity, "polarity")?,
         impulsive: a.view(&impulsive, "impulsive")?,
-        sp_ratio: a.view_opt(&sp_ratio, "sp_ratio")?,
+        log_sp_ratio: a.view_opt(&log_sp_ratio, "log_sp_ratio")?,
     };
     let events = Events {
         offsets: a.view(&offsets, "offsets")?,
@@ -281,6 +282,119 @@ fn focal_mechanisms<'py>(
     Ok(out)
 }
 
+// ---------------------------------------------------------------- files
+//
+// Readers of HASH's own input files (``aseis_hash::files``): text in, a
+// dict of columns out (text columns as pyarrow strings, times as int64
+// nanoseconds since 1970). ``ValueError`` names the line of bad input.
+
+/// A phase file as a dict of ``events`` and ``cards`` columns; the cards
+/// have the ray columns of FPFIT files, or the network and channel of
+/// SCEDC ones.
+fn phase_dict<'py>(py: Python<'py>, p: PhaseFile, fpfit: bool) -> PyResult<Bound<'py, PyDict>> {
+    let e = p.events;
+    let events = columns!(py, e;
+        text event_id, time, latitude, longitude, depth, magnitude, horizontal_uncertainty,
+        vertical_uncertainty,
+    );
+    let c = p.cards;
+    let cards = columns!(py, c; event, text station, onset, polarity);
+    if fpfit {
+        columns!(into cards, c;
+            weight, distance, takeoff, azimuth, takeoff_uncertainty, azimuth_uncertainty,
+        );
+    } else {
+        columns!(into cards, c; text network, text channel);
+    }
+    let out = Columns::new(py);
+    out.put_value("events", events.into_dict())?
+        .put_value("cards", cards.into_dict())?;
+    Ok(out.into_dict())
+}
+
+/// hash_driver1's FPFIT-like phase file (``north1.phase``).
+#[pyfunction]
+fn parse_fpfit_phase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let p = py
+        .detach(|| files::parse_fpfit_phase(text))
+        .map_err(value_error)?;
+    phase_dict(py, p, true)
+}
+
+/// hash_driver2's SCEDC phase file (``north2.phase``).
+#[pyfunction]
+fn parse_scedc_phase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let p = py
+        .detach(|| files::parse_scedc_phase(text))
+        .map_err(value_error)?;
+    phase_dict(py, p, false)
+}
+
+/// hash_driver3's amplitude file (``north3.amp``).
+#[pyfunction]
+fn parse_amplitudes<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let a = py
+        .detach(|| files::parse_amplitudes(text))
+        .map_err(value_error)?;
+    let out = columns!(py, a;
+        text event_id, text station, text channel, text network, p_noise, s_noise,
+        p_amplitude, s_amplitude,
+    );
+    Ok(out.into_dict())
+}
+
+/// GET_COR's S/P ratio correction file (``north3.statcor``).
+#[pyfunction]
+fn parse_corrections<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let c = py
+        .detach(|| files::parse_corrections(text))
+        .map_err(value_error)?;
+    Ok(columns!(py, c; text station, text channel, text network, correction).into_dict())
+}
+
+/// CHECK_POL's polarity reversal file (``scsn.reverse``).
+#[pyfunction]
+fn parse_reversals<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let r = py
+        .detach(|| files::parse_reversals(text))
+        .map_err(value_error)?;
+    Ok(columns!(py, r; text station, start, end).into_dict())
+}
+
+fn stations_dict(py: Python<'_>, s: Stations) -> PyResult<Bound<'_, PyDict>> {
+    let out = columns!(py, s;
+        text network, text station, text channel, latitude, longitude, elevation,
+    );
+    Ok(out.into_dict())
+}
+
+/// GETSTAT_TRI's station list (``scsn.stations``).
+#[pyfunction]
+fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let s = py
+        .detach(|| files::parse_stations(text))
+        .map_err(value_error)?;
+    stations_dict(py, s)
+}
+
+/// GETSTAT_SCSN's station list (``scsn.stations_5char``).
+#[pyfunction]
+fn parse_stations_5char<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let s = py
+        .detach(|| files::parse_stations_5char(text))
+        .map_err(value_error)?;
+    stations_dict(py, s)
+}
+
+/// MK_TABLE's velocity file (``vz.socal``): ``depth`` (km), ``vp`` (km/s).
+#[pyfunction]
+fn parse_velocity<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let v = py
+        .detach(|| files::parse_velocity(text))
+        .map_err(value_error)?;
+    Ok(columns!(py, v; depth, vp).into_dict())
+}
+
 /// Name of the fit kernel build in use, ``"avx2"`` or ``"baseline"``
 /// (``aseis_hash::fit_kernel``). Raises ``ValueError`` if
 /// ``ASEIS_HASH_KERNEL`` is invalid.
@@ -315,6 +429,10 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTakeoffTable>()?;
     functions!(m; focal_mechanisms, check_params, kernel);
+    functions!(m;
+        parse_fpfit_phase, parse_scedc_phase, parse_amplitudes, parse_corrections,
+        parse_reversals, parse_stations, parse_stations_5char, parse_velocity,
+    );
     m.add("DEFAULTS", defaults(m.py())?)?;
     // The largest inputs of a call (``aseis.hash.LIMITS``).
     let limits = PyDict::new(m.py());

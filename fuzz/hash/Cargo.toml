@@ -46,3 +46,59 @@ path = "fuzz_targets/mech_prob.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "parse_fpfit_phase"
+path = "fuzz_targets/parse_fpfit_phase.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_scedc_phase"
+path = "fuzz_targets/parse_scedc_phase.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_amplitudes"
+path = "fuzz_targets/parse_amplitudes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_corrections"
+path = "fuzz_targets/parse_corrections.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_reversals"
+path = "fuzz_targets/parse_reversals.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_stations"
+path = "fuzz_targets/parse_stations.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_stations_5char"
+path = "fuzz_targets/parse_stations_5char.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_velocity"
+path = "fuzz_targets/parse_velocity.rs"
+test = false
+doc = false
+bench = false

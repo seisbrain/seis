@@ -439,7 +439,7 @@ impl Flat {
             distance: obs().map(|o| o.dist).collect(),
             polarity: obs().map(|o| o.pol).collect(),
             impulsive: obs().map(|o| o.qual == 0).collect(),
-            sp_ratio: obs().map(|o| o.spr).collect(),
+            log_sp_ratio: obs().map(|o| o.spr).collect(),
             offsets: Array1::from(offsets),
             depth: events.iter().map(|e| e.depth).collect(),
             depth_sigma: events.iter().map(|e| e.sez).collect(),
@@ -452,7 +452,7 @@ impl Flat {
         (
             r.used.iter().map(|&i| self.polarity[i]).collect(),
             r.used.iter().map(|&i| self.impulsive[i]).collect(),
-            r.used.iter().map(|&i| self.sp_ratio[i]).collect(),
+            r.used.iter().map(|&i| self.log_sp_ratio[i]).collect(),
         )
     }
 }

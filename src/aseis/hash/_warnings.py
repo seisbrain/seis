@@ -1,7 +1,7 @@
-"""The warnings of :mod:`aseis.hash` (HASH focal mechanisms).
+"""The warnings of `aseis.hash` (HASH focal mechanisms).
 
-Every class subclasses :class:`HashWarning`, and the shared kind of
-:mod:`aseis.core.warnings` it means, if any.
+Every class subclasses `HashWarning`, and the shared kind of
+`aseis.core.warnings` it means, if any.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from aseis.core import warnings as aw
 
 
 class HashWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.hash`."""
+    """Base class of the warnings of `aseis.hash`."""
 
 
 class EventSkippedWarning(HashWarning, aw.EventSkippedWarning):
@@ -21,7 +21,7 @@ class MechanismFailedWarning(HashWarning):
     """
     Events for which HASH found no mechanism (quality E or F).
 
-    Not a :class:`aseis.core.warnings.LocationFailedWarning`: the events'
+    Not a `aseis.core.warnings.LocationFailedWarning`: the events'
     locations are given, not computed.
     """
 

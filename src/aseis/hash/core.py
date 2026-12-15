@@ -19,6 +19,7 @@ from aseis.core.params import Defaults
 from aseis.core.stations import StationsLike
 from aseis.core.velocity import layer_nodes
 from aseis.hash._catalog import (
+    Inputs,
     check_sp_ratios,
     collect,
     mechanism_rows,
@@ -64,11 +65,11 @@ DEFAULTS = Defaults(_hash.DEFAULTS)
 Defaults of the parameters left ``None``, from the Rust binding.
 
 The functions of this module share it, each taking the keys it has: the
-search parameters of :func:`focal_mechanisms_arrays` (all but
-``max_output`` and ``use_sp_ratios`` also of :func:`focal_mechanisms`);
+search parameters of `focal_mechanisms_arrays()` (all but
+``max_output`` and ``use_sp_ratios`` also of `focal_mechanisms()`);
 ``azimuth_uncertainty``, ``takeoff_uncertainty`` and ``depth_uncertainty``
-of :func:`focal_mechanisms` only; the ``table_*`` keys of
-:func:`takeoff_table`.
+of `focal_mechanisms()` and `focal_mechanism_inputs()`; the
+``table_*`` keys of `takeoff_table()`.
 """
 
 #: Largest inputs of a call (more are a ValueError): ``max_events`` events
@@ -83,7 +84,7 @@ STATUS = {
     4: "invalid observation, source depth or depth uncertainty",
 }
 """
-Meaning of the ``status`` codes of :func:`focal_mechanisms_arrays`.
+Meaning of the ``status`` codes of `focal_mechanisms_arrays()`.
 
 Code 0 means a mechanism was found. The quality letter (E for code 2, F
 for the others) is in the ``quality`` column.
@@ -108,7 +109,7 @@ _ENGINE_KEYWORDS = (
     "seed",
     "legacy_hash_v12",
 )
-#: Those that :func:`focal_mechanisms` takes (it sets the other two).
+#: Those that `focal_mechanisms()` takes (it sets the other two).
 _CATALOG_KEYWORDS = tuple(
     k for k in _ENGINE_KEYWORDS if k not in ("max_output", "use_sp_ratios")
 )
@@ -211,8 +212,9 @@ def focal_mechanisms_arrays(
     tables: Sequence[TakeoffTable] | None = None,
     depth=None,
     depth_sigma=None,
-    sp_ratio=None,
+    log_sp_ratio=None,
     stream=None,
+    event_id=None,
     min_observations: int | None = None,
     max_azimuthal_gap: float | None = None,
     max_takeoff_gap: float | None = None,
@@ -268,11 +270,18 @@ def focal_mechanisms_arrays(
     depth_sigma : array_like of float, optional
         Source depth standard deviation of each event, with ``tables`` (km;
         0 or less means 1 km, as in HASH).
-    sp_ratio : array_like of float, optional
-        log10 S/P ratio, one per observation; read only where polarity is 0.
+    log_sp_ratio : array_like of float, optional
+        log10 of the S/P amplitude ratio, corrected for site effects, one
+        per observation; read only where polarity is 0. (The `sp_ratio`
+        column of the `sp_ratios` table of `focal_mechanisms()` is the
+        linear ratio.)
     stream : array_like of int, optional
         Random stream of each event (default: its index); the same stream
         gives the same result in any batch.
+    event_id : array_like, optional
+        A label of each event (any values, one per event), returned as the
+        `event_id` column of the per-event results;
+        `focal_mechanism_inputs()` gives the events' ids.
     min_observations : int, default 8
         Fewer usable observations (polarities, plus S/P ratios with
         ``use_sp_ratios``) give status 1.
@@ -311,6 +320,7 @@ def focal_mechanisms_arrays(
     -------
     dict of str to numpy.ndarray
         Columns per event (``status``, see `STATUS`, ``quality``,
+        ``event_id`` when given,
         ``n_polarities``, ``n_sp_ratios``, ``azimuthal_gap``,
         ``takeoff_gap``, ``n_acceptable``, ``n_depth_above_table``,
         ``n_depth_below_table``, ``invalid_observation``), per solution
@@ -336,26 +346,225 @@ def focal_mechanisms_arrays(
     differ from HASH v1.2 output (see the crate's PORTING.md); set it to
     compare with HASH v1.2 catalogs.
     """
+    offsets = as_1d(offsets, np.int64, "offsets")
+    labels = None if event_id is None else np.asarray(event_id)
+    n_events = 0 if offsets is None else len(offsets) - 1
+    if labels is not None and (labels.ndim != 1 or len(labels) != n_events):
+        raise ValueError(
+            f"event_id: one label per event is needed ({max(n_events, 0)}), "
+            f"got shape {labels.shape}"
+        )
     out = _hash.focal_mechanisms(
         as_1d(azimuth, np.float64, "azimuth"),
         as_1d(distance, np.float64, "distance"),
         as_1d(polarity, np.int64, "polarity"),
         as_1d(impulsive, np.bool_, "impulsive"),
-        as_1d(offsets, np.int64, "offsets"),
+        offsets,
         takeoff=as_1d(takeoff, np.float64, "takeoff"),
         azimuth_sigma=as_1d(azimuth_sigma, np.float64, "azimuth_sigma"),
         takeoff_sigma=as_1d(takeoff_sigma, np.float64, "takeoff_sigma"),
         tables=None if tables is None else list(tables),
         depth=as_1d(depth, np.float64, "depth"),
         depth_sigma=as_1d(depth_sigma, np.float64, "depth_sigma"),
-        sp_ratio=as_1d(sp_ratio, np.float64, "sp_ratio"),
+        log_sp_ratio=as_1d(log_sp_ratio, np.float64, "log_sp_ratio"),
         stream=as_1d(stream, np.int64, "stream"),
         **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
         _debug_input_addresses=_debug_input_addresses,
     )
     for key in ("quality", "solution_quality"):
         out[key] = out[key].view("S1").astype("U1")
+    if labels is not None:
+        out["event_id"] = labels
     return out
+
+
+def focal_mechanism_inputs(
+    catalog,
+    stations: StationsLike | None = None,
+    velocity_models: ModelLike | Sequence[ModelLike] | None = None,
+    *,
+    sp_ratios: pd.DataFrame | None = None,
+    max_distance: float | None = None,
+    azimuth_uncertainty: float | None = None,
+    takeoff_uncertainty: float | None = None,
+    depth_uncertainty: float | None = None,
+    max_depth: float | None = None,
+) -> dict[str, Any]:
+    """
+    The arrays `focal_mechanisms()` runs `focal_mechanisms_arrays()` on.
+
+    The arrays are returned as the keywords of `focal_mechanisms_arrays()`.
+    `focal_mechanisms_arrays(**inputs, ...)`, with the search parameters of
+    the `focal_mechanisms()` call (`max_distance` again among them), gives
+    the result `focal_mechanisms()` turns into focal mechanisms, as named
+    arrays: per event its `event_id`, `status`, `quality`, `azimuthal_gap`,
+    `takeoff_gap`, `n_acceptable`; per solution its `probability`, plane
+    uncertainties, `misfit_fraction`, `sp_misfit`,
+    `station_distribution_ratio` and `solution_quality`. Events are in
+    catalog order, as `focal_mechanisms()` reads and selects them (with the
+    same warnings for skipped events and observations).
+
+    Parameters
+    ----------
+    catalog : Catalog or EventTables
+        Located events, as for `focal_mechanisms()`.
+    stations : Inventory or DataFrame, optional
+        Station coordinates, needed with `velocity_models`.
+    velocity_models : xarray.Dataset, path, or sequence of them, optional
+        1D models, or files of them (`aseis.io.read_velocity_model()`), to
+        compute takeoff angles in; without them the arrivals' rays are used.
+    sp_ratios : DataFrame, optional
+        S/P ratio table (column `sp_ratio`, linear), as for
+        `focal_mechanisms()`.
+    max_distance : float, default 120
+        Largest source-station distance used (km); with velocity models,
+        the takeoff tables reach at least this far.
+    azimuth_uncertainty : float, default 5
+        Azimuth standard deviation without velocity models (degrees).
+    takeoff_uncertainty : float, default 10
+        Takeoff angle standard deviation without velocity models, unless the
+        arrival has one (degrees).
+    depth_uncertainty : float, default 1
+        Source depth standard deviation with velocity models, unless the
+        origin has one (km).
+    max_depth : float, default 100
+        Deepest source of the takeoff tables (km below sea level); deeper
+        events are skipped.
+
+    Returns
+    -------
+    dict
+        `azimuth`, `distance`, `polarity`, `impulsive`, `offsets`,
+        `log_sp_ratio` (log10 of the `sp_ratio` column of `sp_ratios`, 0
+        for polarities), `stream` (each event's random stream, from its
+        resource id), `event_id` (the events' ids) and `use_sp_ratios`
+        (whether `sp_ratios` were given), and the rays: `tables`, `depth`
+        and `depth_sigma` with velocity models, else `takeoff`,
+        `azimuth_sigma` and `takeoff_sigma`.
+
+    Raises
+    ------
+    ValueError
+        If a model, the S/P ratio table or `max_distance` is invalid, or
+        `velocity_models` are given without `stations`.
+
+    Examples
+    --------
+    >>> import aseis.hash as ahash
+    >>> from aseis import testing
+    >>> ds = testing.make_synthetic_dataset(n_events=2, seed=1)
+    >>> inputs = ahash.focal_mechanism_inputs(ds.catalog, ds.inventory, ds.model)
+    >>> out = ahash.focal_mechanisms_arrays(**inputs)
+    >>> len(out["event_id"]), len(out["quality"])
+    (2, 2)
+    """
+    return _gather(
+        catalog,
+        stations,
+        velocity_models,
+        DEFAULTS.collect(locals(), ("max_distance",)),
+        sp_ratios=sp_ratios,
+        max_distance=max_distance,
+        azimuth_uncertainty=azimuth_uncertainty,
+        takeoff_uncertainty=takeoff_uncertainty,
+        depth_uncertainty=depth_uncertainty,
+        max_depth=max_depth,
+    )[1]
+
+
+def _gather(
+    catalog,
+    stations,
+    velocity_models,
+    params: dict[str, Any],
+    *,
+    sp_ratios,
+    max_distance,
+    azimuth_uncertainty,
+    takeoff_uncertainty,
+    depth_uncertainty,
+    max_depth,
+) -> tuple[Inputs, dict[str, Any]]:
+    """
+    The events and observations of a catalog (`collect()`, with the
+    `EventSkippedWarning`) and the keywords of `focal_mechanisms_arrays()`
+    they make, for `focal_mechanisms()` and `focal_mechanism_inputs()`.
+
+    The models (Datasets or files), the S/P ratio table and the search
+    parameters ``params`` are checked first, before the catalog is read.
+    """
+    model_list = models(velocity_models)
+    if model_list and stations is None:
+        raise ValueError("stations are needed when velocity_models are given")
+    check_sp_ratios(sp_ratios)
+    # Parameter errors (and bad tables) fail before the catalog is read.
+    _hash.check_params(**params)
+    azimuth_uncertainty = float(
+        DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
+    )
+    takeoff_uncertainty = float(
+        DEFAULTS.value("takeoff_uncertainty", takeoff_uncertainty)
+    )
+    tables = []
+    if model_list:
+        default = DEFAULTS["table_max_distance"]
+        reach = (
+            None if max_distance is None or max_distance <= default else max_distance
+        )
+        tables = [
+            takeoff_table(m, max_depth=max_depth, max_distance=reach)
+            for m in model_list
+        ]
+    inputs = collect(
+        catalog,
+        stations,
+        bool(model_list),
+        sp_ratios=sp_ratios,
+        takeoff_uncertainty=takeoff_uncertainty,
+        bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
+    )
+    aw.warn_events(EventSkippedWarning, "skipped", inputs.skipped)
+    ev, obs = inputs.events, inputs.observations
+    arrays: dict[str, Any] = {
+        "azimuth": obs["azimuth"].to_numpy(dtype=np.float64),
+        "distance": obs["distance"].to_numpy(dtype=np.float64),
+        "polarity": obs["polarity"].to_numpy(dtype=np.int64),
+        "impulsive": obs["impulsive"].to_numpy(dtype=np.bool_),
+        "offsets": inputs.offsets,
+        "log_sp_ratio": obs["log_sp"].to_numpy(dtype=np.float64),
+        "stream": ev["stream"].to_numpy(dtype=np.int64),
+        "event_id": ev["event_id"].to_numpy(dtype=object),
+        "use_sp_ratios": sp_ratios is not None,
+    }
+    if tables:
+        sigma = float(DEFAULTS.value("depth_uncertainty", depth_uncertainty))
+        arrays["tables"] = tables
+        arrays["depth"] = ev["depth"].to_numpy(dtype=np.float64)
+        arrays["depth_sigma"] = ev["depth_error"].fillna(sigma).to_numpy(np.float64)
+    else:
+        arrays["takeoff"] = obs["takeoff"].to_numpy(dtype=np.float64)
+        arrays["azimuth_sigma"] = np.full(len(obs), azimuth_uncertainty)
+        arrays["takeoff_sigma"] = obs["takeoff_sigma"].to_numpy(dtype=np.float64)
+    return inputs, arrays
+
+
+def _failure(out: dict, i, params: dict) -> str:
+    """Event ``i`` of a result without a mechanism, its quality and why;
+    for a gap, the gaps and their limits (``params``, else the defaults)."""
+    code = int(out["status"][i])
+    text = f"{out['event_id'][i]} ({out['quality'][i]}: {STATUS[code]}"
+    if code == 2:
+        limit = {
+            k: float(DEFAULTS.value(k, params.get(k)))
+            for k in ("max_azimuthal_gap", "max_takeoff_gap")
+        }
+        text += (
+            f"; azimuthal gap {out['azimuthal_gap'][i]:.1f} deg "
+            f"(max {limit['max_azimuthal_gap']:g}), "
+            f"takeoff gap {out['takeoff_gap'][i]:.1f} deg "
+            f"(max {limit['max_takeoff_gap']:g})"
+        )
+    return text + ")"
 
 
 def focal_mechanisms(
@@ -490,7 +699,8 @@ def focal_mechanisms(
         (with velocity models) whose source is below the takeoff tables.
     MechanismFailedWarning
         For events without a mechanism (too few observations, large gaps or
-        no acceptable mechanism).
+        no acceptable mechanism); for a gap, with the event's azimuthal and
+        takeoff angle gaps and their limits.
     DepthClampedWarning
         For events whose perturbed depths went below the tables, which
         clamps them as in HASH.
@@ -551,88 +761,40 @@ def focal_mechanisms(
     <deg> deg; takeoff gap <deg> deg; acceptable mechanisms <n>; solution
     <k> of <n>"``, followed with S/P ratios by ``"; S/P ratios <n>, misfit
     <m>"`` (the number of ratios used and their mean absolute log10
-    misfit).
+    misfit). For these as numbers, run `focal_mechanisms_arrays()` on
+    `focal_mechanism_inputs()`, which gives every statistic as a named
+    array with the event ids.
     """
     T.check_input(catalog, inplace=inplace)
-    model_list = models(velocity_models)
-    if model_list and stations is None:
-        raise ValueError("stations are needed when velocity_models are given")
-    check_sp_ratios(sp_ratios)
     params: dict[str, Any] = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS) | {
-        "max_output": 0,
-        "use_sp_ratios": sp_ratios is not None,
+        "max_output": 0
     }
-    azimuth_uncertainty = float(
-        DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
-    )
-    takeoff_uncertainty = float(
-        DEFAULTS.value("takeoff_uncertainty", takeoff_uncertainty)
-    )
-    # Parameter errors (and bad tables) fail before the catalog is read.
-    _hash.check_params(**params)
-    tables = []
-    if model_list:
-        default = DEFAULTS["table_max_distance"]
-        reach = (
-            None if max_distance is None or max_distance <= default else max_distance
-        )
-        tables = [
-            takeoff_table(m, max_depth=max_depth, max_distance=reach)
-            for m in model_list
-        ]
-    inputs = collect(
+    inputs, arrays = _gather(
         catalog,
         stations,
-        bool(model_list),
+        velocity_models,
+        params,
         sp_ratios=sp_ratios,
+        max_distance=max_distance,
+        azimuth_uncertainty=azimuth_uncertainty,
         takeoff_uncertainty=takeoff_uncertainty,
-        bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
+        depth_uncertainty=depth_uncertainty,
+        max_depth=max_depth,
     )
-    aw.warn_events(
-        EventSkippedWarning,
-        "skipped",
-        inputs.skipped,
-    )
-    ev, obs = inputs.events, inputs.observations
-    rays: dict = {}
-    if tables:
-        sigma = float(DEFAULTS.value("depth_uncertainty", depth_uncertainty))
-        rays["tables"] = tables
-        rays["depth"] = ev["depth"].to_numpy(dtype=np.float64)
-        rays["depth_sigma"] = ev["depth_error"].fillna(sigma).to_numpy(np.float64)
-    else:
-        rays["takeoff"] = obs["takeoff"].to_numpy(dtype=np.float64)
-        rays["azimuth_sigma"] = np.full(len(obs), azimuth_uncertainty)
-        rays["takeoff_sigma"] = obs["takeoff_sigma"].to_numpy(dtype=np.float64)
     results = {}
-    if len(ev):
-        out = focal_mechanisms_arrays(
-            obs["azimuth"].to_numpy(dtype=np.float64),
-            obs["distance"].to_numpy(dtype=np.float64),
-            obs["polarity"].to_numpy(dtype=np.int64),
-            obs["impulsive"].to_numpy(dtype=np.bool_),
-            inputs.offsets,
-            sp_ratio=obs["log_sp"].to_numpy(dtype=np.float64),
-            stream=ev["stream"].to_numpy(dtype=np.int64),
-            **params,
-            **rays,
-        )
+    if len(inputs.events):
+        out = focal_mechanisms_arrays(**arrays, **params)
         results["focal_mechanisms"] = mechanism_rows(inputs, _solutions(out))
-        ids = ev["event_id"].to_numpy(dtype=object)
         aw.warn_events(
             MechanismFailedWarning,
             "without a mechanism",
-            [
-                f"{ids[i]} ({out['quality'][i]}: {STATUS[int(code)]})"
-                for i, code in enumerate(out["status"])
-                if code
-            ],
+            [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
         aw.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
             [
-                f"{ids[i]} ({n} trials)"
+                f"{out['event_id'][i]} ({n} trials)"
                 for i, n in enumerate(out["n_depth_below_table"])
                 if n
             ],
@@ -641,7 +803,7 @@ def focal_mechanisms(
 
 
 def _solutions(out: dict) -> pd.DataFrame:
-    """The solution columns of :func:`mechanism_rows` from the binding's output."""
+    """The solution columns of `mechanism_rows()` from the binding's output."""
     ev = out["solution_event"]
     n_events = len(out["status"])
     first = np.searchsorted(ev, np.arange(n_events))

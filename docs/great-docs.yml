@@ -207,6 +207,7 @@ reference:
       desc: First-motion and S/P amplitude ratio focal mechanisms.
       contents:
         - hash.focal_mechanisms
+        - hash.focal_mechanism_inputs
         - hash.focal_mechanisms_arrays
         - hash.takeoff_table
         - hash.TakeoffTable
@@ -242,6 +243,15 @@ reference:
         - io.stationxml.write_stationxml
         - io.grid.read_grid
         - io.grid.write_grid
+        - io.hash.read_fpfit_phase
+        - io.hash.read_scedc_phase
+        - io.hash.read_amplitudes
+        - io.hash.read_corrections
+        - io.hash.read_reversals
+        - io.hash.apply_reversals
+        - io.hash.read_stations
+        - io.hash.read_stations_5char
+        - io.hash.read_velocity
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

@@ -16,11 +16,12 @@ The original is HASH v1.2 by Jeanne L. Hardebeck and Peter M. Shearer (Fortran 7
 | `vel_subs.f`: MK_TABLE, GET_TTS, LAYERTRACE (method 3) | `table::TakeoffTable::new`, `TakeoffTable::takeoff`, `table::layer_trace` (private) |
 | `util_subs.f`: FPCOOR, TO_CAR, CROSS | `aseis_core::geom::{sdr_to_vectors, vectors_to_sdr, ray_vector, cross}` |
 | `aseis_driver.f` (= hash_driver1 rays, hash_driver2 tables and grading, hash_driver3 S/P ratios and grading) | `driver::focal_mechanisms` |
+| hash_driver1 and hash_driver2/3 phase file reading, hash_driver3 amplitude reading, GET_COR, CHECK_POL, GETSTAT_TRI and GETSTAT_SCSN file reading, MK_TABLE velocity file reading | `files::{parse_fpfit_phase, parse_scedc_phase, parse_amplitudes, parse_corrections, parse_reversals, parse_stations, parse_stations_5char, parse_velocity}`, bound as `aseis._aseis.hash.parse_*` and wrapped by `aseis.io.hash` (readers returning DataFrames; `apply_reversals` applies CHECK_POL's rule; phase, station and velocity files are registered with `aseis.io`) |
 | hash_driver1/2/3 input assembly (picks, station geometry, S/P ratios) | `aseis.hash._catalog` (Python, on the shared event tables of `aseis.core.tables`, so ObsPy and obsplus pydantic catalogs and event tables are all read; shared with `aseis.reference.hash`, so the rewrite and the oracle read a catalog identically), `aseis.hash.focal_mechanisms`, `aseis.hash.focal_mechanisms_arrays` and `aseis._aseis.hash` (bindings, on the helpers of `crates/aseis-py/src/common.rs`) |
 
 ## Out of scope
 
-- File formats and station handling of the sample drivers: phase and amplitude file readers, GETSTAT_TRI, CHECK_POL (polarity reversals), GET_COR (station S/P corrections), the output formats, and hash_driver4/hash_driver5 (5-character station list, SIMUL velocity models). The Python layer reads ObsPy catalogs and inventories instead and passes azimuths, distances, takeoff angles, polarities and corrected log10 S/P ratios, as `aseis.reference.hash` does for the oracle.
+- The station lookups of the sample drivers (GETSTAT_TRI's and GET_COR's matching of a pick to a station row, their binary searches), the output formats, hash_driver4's phase format (`north4.phase`) and 5-character CHECK_POL format, and hash_driver5 (SIMUL velocity models). The files are read (`files`), but the Python layer works on ObsPy catalogs, inventories and tables: it passes azimuths, distances, takeoff angles, polarities and corrected log10 S/P ratios, as `aseis.reference.hash` does for the oracle. `tests/hash/test_hash_files.py` restates the lookup rules in pandas to check the readers against `example3.out`.
 - LAYERTRACE interpolation methods 1 and 2: HASH only calls method 3 (exponential velocity within each layer).
 - RAN_NORM and the compiler's `rand`: replaced by `aseis_core::rng` (deviation 8).
 
@@ -59,6 +60,35 @@ Each entry gives the original location, the change, the reason and the tests tha
 15. **Depth clamping is reported.** With takeoff tables, trial depths outside the table are clamped to it as in `aseis_driver.f` (and hash_driver2), silently in the original. The rewrite counts the clamped trials of each event, above the table (the surface) in `FocalMechanisms::n_depth_above_table` and below it in `n_depth_below_table`. The Python catalog API skips events whose origin is below the tables (`EventSkippedWarning`) and warns (`DepthClampedWarning`) only about trials below the tables; clamping to the surface is routine and silent. Tests: `driver::tests::tables_and_amplitudes`, `tests/hash/test_hash_bindings.py::test_tables_source`, `tests/hash/test_hash_api.py::test_warnings`, `tests/hash/test_hash_api.py::test_routine_conditions_do_not_warn`.
 
 16. **Takeoff angles from the downward vertical at the interfaces.** HASH measures takeoff angles from the upward vertical. `driver::focal_mechanisms` takes and returns them from the downward vertical (QuakeML, as the rest of aseis), converting with `180 - t` when it reads given rays and when it writes `used_takeoff`; the ported modules (`search`, `misfit`, `table`) keep HASH's convention. The Python `TakeoffTable.angles` and `takeoff()` are converted in the binding. Since the two conventions mirror the vertical component of a ray, a mix-up would give plausible but wrong mechanisms, so the tests compare the table with `aseis.core.traveltime.first_arrival` (an independent ray tracer). Tests: `tests/hash/test_hash_api.py::test_takeoff_table`, `tests/hash/test_hash_api.py::test_legacy_flag_truncates_gaps` (used takeoff angles returned as given), `tests/oracle_tests/test_hash.py` (identical results to the oracle, which gets HASH's angles).
+
+17. **GET_COR reads the columns of its comment, not of its FORMAT statement (bug fix, in `files::parse_corrections`).** `station_subs.f` GET_COR documents and `north3.statcor` uses station 1-4, component 7-9, network 11-12 and correction 14-20 (`f7.4`), but its FORMAT `(a4,2x,a3,a2,1x,f7.4)` reads the network from 10-11 and the correction from 13-19, so `-0.3102` is read as `-0.310` (the network, read as ` X`, is not used in the match). The rewrite reads the documented columns, the four decimals of the file. Test: `files::tests::north3`, `tests/hash/test_hash_files.py::test_small_files_are_read_column_by_column`.
+
+18. **Blank measurements are NaN, not 0 (in `files`).** Fortran reads a blank numeric field as 0. Event and pick times and coordinates keep that rule (a blank second is 0), but a blank depth, magnitude, location uncertainty, distance, takeoff angle, azimuth or ray uncertainty, amplitude, noise or correction is NaN, so that a missing value is not taken for a measured 0. hash_driver1 perturbs no ray whose uncertainty is blank (0), and replaces a vertical location uncertainty of 0 with 1 km; `focal_mechanisms_arrays` takes the sigmas as given, so a caller replaces NaN with 0 as HASH does (`tests/oracle_tests/test_hash.py::test_example1_from_the_files`). Blank or 0 dates in a reversal file are open ends (NaT), as CHECK_POL's 0 and 99999999. Test: `files::tests::north1`, `files::tests::reversals`.
+
+19. **No fixed limits or sort order in the files.** GETSTAT_TRI reads at most 20000 stations, CHECK_POL and GET_COR at most 300 rows, and all three find a station by binary search, so an unsorted file silently misses stations. The readers keep every row in file order; `aseis.io.hash.apply_reversals` matches by station whatever the order. Bad input is a `HashError::Format` naming the line and columns (Python `ValueError`) instead of a Fortran run-time error. Tests: `files::tests::phase_layout`, `files::tests::readers_take_any_text`, the `parse_*` fuzz targets, `tests/hash/test_hash_files.py::test_fuzz_parsers`.
+
+## Reproducing the sample drivers
+
+The controls of `example1.inp` to `example3.inp`, as keywords of `focal_mechanisms_arrays` (driver 1 given rays, driver 2 tables, driver 3 tables and S/P ratios):
+
+| HASH control | ex. 1 | ex. 2 | ex. 3 | aseis keyword |
+|---|---|---|---|---|
+| `npolmin` | 8 | 8 | 8, not applied | `min_observations` (example 3: 0) |
+| `max_agap`, `max_pgap` | 90, 60 | 90, 60 | none | `max_azimuthal_gap`, `max_takeoff_gap` (example 3: 360 and 180) |
+| `dang` | 5 | 5 | 5 | `grid_spacing` |
+| `nmc` | 30 | 30 | 30 | `n_trials` |
+| `maxout` | 300 | 500 | 300 | `max_output` |
+| `nmax0` (`param.inc`) | 500 | 500 | 500 | `max_mechanisms` |
+| `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
+| `qbadfac` | | | 0.3 | `sp_noise` |
+| `delmax` | 120 | 120 | 120, not applied | `max_distance` (example 3: larger than every distance) |
+| `cangle` | 45 | 45 | 45 | `cutoff_angle` |
+| `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
+| `ratmin` | | | 3.0 | none: S/P ratios below it are left out when they are prepared |
+
+`maxout` is only the number of acceptable mechanisms the drivers write to `.out2`; FOCALMC and FOCALAMP_MC are called with `nmax0`, which bounds the mechanisms used for the solution (`max_mechanisms`). hash_driver3 reads `npolmin` and `delmax` but never applies them (it searches an event with any number of observations and compares no distance with `delmax`), and it does not call GET_GAP, so it has no gap test either; to reproduce `example3.out`, give `min_observations=0`, a `max_distance` larger than every station distance and gap limits of 360 and 180. Its S/P ratios are `log10(S / |P|) - correction`, kept when `|P| / P noise` and `S / S noise` are at least `ratmin`, the P amplitude is not 0 and the station has a correction: the `log_sp_ratio` of `focal_mechanisms_arrays`; the `sp_ratios` table of `focal_mechanisms` takes the linear ratio, `10 ** log_sp_ratio`. `tests/oracle_tests/test_hash.py::test_example1_from_the_files` reproduces example 1 from the files.
+
+The log10 input is named `log_sp_ratio` in `Observations`, the binding and `focal_mechanisms_arrays` (it was `sp_ratio` before 2026-12-15, the name of the linear column of the catalog layer's table); `aseis.hash.focal_mechanism_inputs` returns these keywords for a catalog, with the events' ids.
 
 ## Kept behaviour (fidelity decisions)
 

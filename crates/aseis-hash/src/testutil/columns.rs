@@ -21,7 +21,7 @@ pub struct Columns {
     pub distance: Array1<f64>,
     pub polarity: Array1<i64>,
     pub impulsive: Array1<bool>,
-    pub sp_ratio: Array1<f64>,
+    pub log_sp_ratio: Array1<f64>,
     pub offsets: Array1<i64>,
     pub depth: Array1<f64>,
     pub depth_sigma: Array1<f64>,
@@ -34,7 +34,7 @@ impl Columns {
             distance: self.distance.view(),
             polarity: self.polarity.view(),
             impulsive: self.impulsive.view(),
-            sp_ratio: Some(self.sp_ratio.view()),
+            log_sp_ratio: Some(self.log_sp_ratio.view()),
         }
     }
 

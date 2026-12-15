@@ -5,7 +5,7 @@ tbl-colwidths: [30, 9, 19, 42]
 
 `aseis.hash.focal_mechanisms` finds double-couple focal mechanisms from P polarities and optional S/P ratios, with uncertainties and quality grades [@hardebeck2002; @hardebeck2003].
 
-**Original:** HASH v1.2, Jeanne Hardebeck and Peter Shearer (USGS), public domain [@hardebeck2008hash] · **Not included:** the file input and output (`hash_driver`) · [Differences](#differences-from-the-original)
+**Original:** HASH v1.2, Jeanne Hardebeck and Peter Shearer (USGS), public domain [@hardebeck2008hash] · **Not included:** the output files (the sample drivers' input files are read by [`aseis.io.hash`](#hashs-example-files)) · [Differences](#differences-from-the-original)
 
 ## Example
 
@@ -77,7 +77,7 @@ plt.show()
 
 - **Rays:** traced in `velocity_models`; without them, each arrival's azimuth and takeoff angle (no `stations` needed).
 - **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a polarity; non-`impulsive` onsets get half weight.
-- **S/P ratios:** `sp_ratios`, a DataFrame of `event_id`, `network`, `station`, `sp_ratio` (linear, station-corrected).
+- **S/P ratios:** `sp_ratios`, a DataFrame of `event_id`, `network`, `station`, `sp_ratio` (linear, station-corrected; see [S/P ratios](#sp-ratios)).
 - **Signature:** [`aseis.hash.focal_mechanisms`](../reference/hash.focal_mechanisms.qmd).
 
 ## Configuration
@@ -122,6 +122,110 @@ plt.show()
 - **Comment:** grade (A–D), probability, plane uncertainties (°), takeoff gap, acceptable mechanisms, S/P count and misfit.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed in a `MechanismFailedWarning`.
 - **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`; all subclass `aseis.hash.HashWarning` ([warnings](basics.qmd#warnings)).
+
+## Inputs as numbers
+
+`focal_mechanisms` turns a catalog into arrays and runs `focal_mechanisms_arrays` on them. `focal_mechanism_inputs` returns those arrays, selected the same way and with the events' ids, so every statistic of the comment is also a named array:
+
+```{python}
+inputs = ahash.focal_mechanism_inputs(located, ex.inventory, ex.model)
+out = ahash.focal_mechanisms_arrays(**inputs)
+print(out["event_id"][0], out["quality"][0], out["probability"][0], out["takeoff_gap"][0])
+```
+
+Per event: `event_id`, `status` (see `aseis.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`; per solution (`solution_event`): the planes, `probability`, the plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio` and `solution_quality`. Pass the search options of the `focal_mechanisms` call to `focal_mechanisms_arrays`.
+
+## S/P ratios
+
+The two layers take S/P ratios in different units:
+
+| Layer | Input | Unit |
+|---|---|---|
+| `focal_mechanisms` | `sp_ratios` table, column `sp_ratio` | linear S/P amplitude ratio, station-corrected |
+| `focal_mechanisms_arrays` | `log_sp_ratio`, where `polarity` is 0 | log10 of the same ratio |
+
+hash_driver3 prepares them from P and S amplitudes and their noise: it keeps a station when the P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise` and `S / S noise`) are at least `ratmin` (3 in example 3), and the station has a correction `c` (log10), and it uses `log_sp_ratio = log10(S / |P|) - c`. For the catalog layer, give `sp_ratio = 10 ** log_sp_ratio`.
+
+## HASH's example files
+
+`aseis.io.hash` reads the input files of HASH's sample drivers into DataFrames. These cells use the files of the HASH distribution, vendored in the aseis repository:
+
+```{python}
+from pathlib import Path
+
+import aseis.io as aio
+from aseis.io import hash as hio
+
+files = Path(ahash.__file__).parents[3] / "vendor" / "hash"
+events, picks = hio.read_fpfit_phase(files / "north1.phase")
+print((files / "north1.phase").read_text().splitlines()[1])
+picks.iloc[0]
+```
+
+The card above is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight `0` (impulsive; 1 is emergent and HASH skips 2 to 4), distance 25.8 km (`f4.1` in columns 59-62, no decimal point so one implied decimal), takeoff angle 121° (from the downward vertical, as aseis takes it; HASH works with 180 − 121), azimuth 51°, and the uncertainties of the takeoff angle (10°) and azimuth (1°). The last 139 cards of the file leave the uncertainties blank: they are NaN here, and HASH reads 0, no perturbation.
+
+The polarity reversal file lists stations whose polarity was reversed on a range of days. `apply_reversals` swaps the polarities as HASH's CHECK_POL does, by station and the event's date:
+
+```{python}
+reversals = hio.read_reversals(files / "scsn.reverse")
+fixed = hio.apply_reversals(picks, events, reversals)
+print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
+```
+
+Example 1 (hash_driver1 with `example1.inp`) from these tables, compared with HASH's `example1.out`:
+
+```{python}
+import numpy as np
+from obspy.imaging.beachball import aux_plane
+
+polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
+use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
+counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
+out = ahash.focal_mechanisms_arrays(
+    use["azimuth"].to_numpy() % 360,
+    use["distance_km"].to_numpy(),
+    use["polarity"].to_numpy(np.int64),
+    (use["onset"] == "impulsive").to_numpy(),
+    np.concatenate([[0], np.cumsum(counts)]),
+    takeoff=use["takeoff"].to_numpy(),
+    azimuth_sigma=use["azimuth_uncertainty"].fillna(0).to_numpy(),
+    takeoff_sigma=use["takeoff_uncertainty"].fillna(0).to_numpy(),
+    event_id=events["event_id"].to_numpy(),
+    max_output=300,  # example1.inp's maxout
+    min_multiple_probability=0.25,
+    legacy_hash_v12=True,
+)
+hash_out = (files / "example1.out").read_text().splitlines()[0].split()
+print("HASH: ", hash_out[0], "/".join(hash_out[21:24]), "quality", hash_out[28])
+sdr = [out[k][0] for k in ("strike", "dip", "rake")]  # the first event's solution
+aux = aux_plane(*sdr)
+print("aseis:", out["event_id"][0], "/".join(f"{x:.0f}" for x in sdr), "quality", out["quality"][0])
+print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
+```
+
+Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events.
+
+The other files: `read_scedc_phase` (`north2.phase`, drivers 2 and 3), `read_amplitudes` (`north3.amp`), `read_corrections` (`north3.statcor`), `read_stations` and `read_stations_5char` (`scsn.stations`, `scsn.stations_5char`) and `read_velocity` (`vz.*`). The phase, station and velocity files are also kinds of `aseis.io` (`aio.read_events`, `aio.read_stations`, `aio.read_velocity_model(..., vp_vs=1.73)`); the columns are those of the drivers' Fortran FORMAT statements, which differ from the manual in places.
+
+### The examples' controls as keywords
+
+| HASH control | ex. 1 | ex. 2 | ex. 3 | Keyword |
+|---|---|---|---|---|
+| `npolmin` | 8 | 8 | 8 (unused) | `min_observations` (ex. 3: 0) |
+| `max_agap`, `max_pgap` | 90, 60 | 90, 60 | none | `max_azimuthal_gap`, `max_takeoff_gap` (ex. 3: 360, 180) |
+| `dang` | 5 | 5 | 5 | `grid_spacing` |
+| `nmc` | 30 | 30 | 30 | `n_trials` |
+| `maxout` | 300 | 500 | 300 | `max_output` (arrays layer only) |
+| `nmax0` (`param.inc`) | 500 | 500 | 500 | `max_mechanisms` |
+| `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
+| `qbadfac` | | | 0.3 | `sp_noise` |
+| `delmax` | 120 | 120 | 120 (unused) | `max_distance` (ex. 3: larger than every distance) |
+| `cangle` | 45 | 45 | 45 | `cutoff_angle` |
+| `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
+| `ratmin` | | | 3 | none: applied when [preparing S/P ratios](#sp-ratios) |
+| S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
+
+`maxout` is not `max_mechanisms`: HASH's drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file, which is `max_output`. Driver 3 reads `npolmin` and `delmax` but never applies them, and it has no gap test; to reproduce `example3.out`, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
 
 ## Differences from the original
 

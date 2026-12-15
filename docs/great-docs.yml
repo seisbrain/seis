@@ -44,6 +44,9 @@ hero:
   tagline: "Process waveforms, locate earthquakes and find focal mechanisms in Python."
   badges: false
 
+# Repository link as an icon (the widget's star and fork counts add little)
+repo_style: icon
+
 announcement:
   content: "**Experimental release.** Validate results before research use."
   url: https://seisbrain.github.io/aseis/user-guide/installation.html#validation-and-limits
@@ -54,6 +57,7 @@ quarto:
   format:
     html:
       css: [assets/aseis.css]
+      include-after-body: [assets/mobile-toc.html]
       toc-depth: 3
 
 user_guide:

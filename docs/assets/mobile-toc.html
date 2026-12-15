@@ -1,0 +1,29 @@
+<script>
+/* On phones, great-docs' floating "On this page" button (on-this-page.js)
+   sits over the text. Dock it at the right end of the secondary navbar (the
+   page-title bar, which stays on screen), or of the main navbar on pages
+   without one, and open its panel below that bar instead of above the
+   button. Runs on `load`, after great-docs has created the button on
+   DOMContentLoaded. */
+window.addEventListener("load", function () {
+  "use strict";
+  var btn = document.querySelector(".gd-otp-btn");
+  var bar = document.querySelector(".quarto-secondary-nav .container-fluid") ||
+    document.querySelector("#gd-navbar-widgets");
+  if (!btn || !bar) return;
+  bar.appendChild(btn);
+  document.body.classList.add("aseis-otp-docked");
+  btn.addEventListener("click", function () {
+    var panel = document.querySelector(".gd-otp-panel");
+    if (!panel) return;
+    var top = (bar.closest("nav") || bar).getBoundingClientRect().bottom + 6;
+    panel.style.setProperty("--aseis-otp-top", top + "px");
+    // The panel is no longer next to the button in the tab order: move focus
+    // into it (Escape returns focus to the button, in on-this-page.js)
+    if (btn.getAttribute("aria-expanded") === "true") {
+      var link = panel.querySelector("a");
+      if (link) link.focus();
+    }
+  });
+});
+</script>

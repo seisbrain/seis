@@ -20,6 +20,7 @@ from aseis.core.params import reject_unknown
 from aseis.core.select import reference_origins
 from aseis.core.stations import StationsLike, channel_table
 from aseis.growclust.core import (
+    _GRID_KEYWORDS,
     _KEYWORDS,
     _PYTHON_KEYWORDS,
     _REPLACED,
@@ -151,6 +152,12 @@ def relocate(
     p_only: bool | None = None,
     n_bootstrap: int | None = None,
     min_ray_parameter: float | None = None,
+    tt_dep0: float | None = None,
+    tt_dep1: float | None = None,
+    tt_ddep: float | None = None,
+    tt_del0: float | None = None,
+    tt_del1: float | None = None,
+    tt_ddel: float | None = None,
     distmax: float | None = None,
     distmax2: float | None = None,
     nclustshiftmin: int | None = None,
@@ -220,6 +227,15 @@ def relocate(
         Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
     min_ray_parameter : float, default 0.0
         Smallest P ray parameter (s/km) of a velocity model's tables.
+    tt_dep0, tt_dep1, tt_ddep : float, optional
+        Depths of the travel-time tables of a 1D velocity model (km below
+        the datum): first, last and spacing, which is also the velocity
+        model's interpolation step. None: `aseis.growclust.table_grid()`'s
+        (0, 1.5 x the deepest event + 10 km, at least 0.5 km).
+    tt_del0, tt_del1, tt_ddel : float, optional
+        Distances of the travel-time tables (km): first, last and spacing.
+        None: `aseis.growclust.table_grid()`'s (0, the farthest station
+        + 20 km, at least 1 km).
     distmax : float, default 8.0
         Largest distance (km) between two cluster centroids to try a merge.
     distmax2 : float, default 6.0
@@ -312,7 +328,8 @@ def relocate(
     `aseis.growclust.relocate_tables()`: the cluster, cluster size, pair
     and differential-time counts and ``rms_p`` and ``rms_s`` of each event
     are in its new origin's comment. For the table call
-    ``relocate_tables(events_table(catalog), ...)``.
+    ``relocate_tables(events_table(catalog), ...)``, whose
+    ``attrs["travel_time_grid"]`` also gives the 1D travel-time grid used.
 
     Without ``inplace``, ``catalog`` is not changed; an object result
     shares every unchanged object with ``catalog`` (the existing origins,
@@ -328,7 +345,7 @@ def relocate(
             "aseis.growclust.relocate_tables"
         )
     T.check_input(catalog, inplace=inplace)
-    options = DEFAULTS.collect(locals(), _KEYWORDS + _PYTHON_KEYWORDS)
+    options = DEFAULTS.collect(locals(), _KEYWORDS + _GRID_KEYWORDS + _PYTHON_KEYWORDS)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")

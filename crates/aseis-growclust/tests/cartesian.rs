@@ -348,7 +348,7 @@ fn input_checks() {
     let e = sc
         .run(TravelTimeModel::Tables(&t), &cfg, &opts)
         .unwrap_err();
-    assert!(e.to_string().contains("maximum distance"), "{e}");
+    assert!(e.to_string().contains("extend tt_del1"), "{e}");
     let shallow = Config {
         tt_dep1: 5.0,
         ..cfg.clone()
@@ -358,7 +358,7 @@ fn input_checks() {
     let e = sc
         .run(TravelTimeModel::Tables(&t), &cfg, &opts)
         .unwrap_err();
-    assert!(e.to_string().contains("maximum depth"), "{e}");
+    assert!(e.to_string().contains("extend tt_dep1"), "{e}");
 
     // No events at all.
     let empty: [f64; 0] = [];

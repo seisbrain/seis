@@ -1,5 +1,5 @@
 """
-Readers of GrowClust's input files.
+Readers of GrowClust's input and output files.
 
 GrowClust's control file names an event list (``fin_evlist``), a station
 list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
@@ -8,8 +8,10 @@ control file gives (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``) and
 return the tables `aseis.growclust.relocate_tables()` accepts as they
 are: depths in m below sea level in the events table, elevations in m,
 differential times as travel time 1 minus travel time 2, and event ids as
-text in both tables. The files are parsed by the Rust crate's readers, the
-ones its control-file driver uses.
+text in both tables. `read_catalog()` and `read_clusters()` read
+the relocated catalog (``fout_cat``) and cluster file (``fout_clust``) of a
+run, with the result table's column names. The files are parsed by the
+Rust crate's readers, the ones its control-file driver uses.
 """
 
 from __future__ import annotations
@@ -164,6 +166,160 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     )
 
 
+def _source(path: PathLike | None, text: str | None, name: str) -> tuple[str, str]:
+    """The text to parse and the name of its file in error messages, from
+    exactly one of ``path`` and ``text``."""
+    if path is not None and text is None:
+        return _text(path), str(path)
+    if path is None and text is not None:
+        return text, name
+    raise TypeError("give either path or text=")
+
+
+def _km_to_m(values: np.ndarray) -> np.ndarray:
+    return values * 1000.0
+
+
+def _mad(values: np.ndarray) -> np.ndarray:
+    """A MAD column as written, NaN for GrowClust's -1 (no bootstrap)."""
+    return np.where(values < 0.0, np.nan, values)
+
+
+def read_catalog(
+    path: PathLike | None = None, *, text: str | None = None
+) -> pd.DataFrame:
+    """
+    Read a GrowClust relocated catalog (``fout_cat``, e.g. ``out.growclust_cat``).
+
+    Parameters
+    ----------
+    path : str or PathLike, optional
+        The catalog file.
+    text : str, optional
+        Its text instead of a path.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per event of the run's event list, in file order, with the
+        names of `aseis.growclust.RESULT_COLUMNS` where they mean the
+        same: ``event_id`` (text), ``time`` (relocated origin time,
+        datetime64[us]), ``latitude``, ``longitude``, ``depth`` (m below sea
+        level), ``magnitude``, ``event_number`` (GrowClust's 1-based serial
+        number), ``cluster``, ``cluster_size`` (the file's ``nbranch``; 1
+        for an event left alone), ``relocated`` (``cluster_size`` > 1),
+        ``n_pairs``, ``n_dt_p``, ``n_dt_s`` (the event's pairs and P and S
+        differential times in its cluster's residuals), ``rms_p`` and
+        ``rms_s`` (s; GrowClust writes 0 where there are none),
+        ``horizontal_uncertainty`` and ``depth_uncertainty`` (m) and
+        ``time_uncertainty`` (s), the bootstrap MADs (NaN where GrowClust
+        writes -1, without bootstrap), and ``catalog_latitude``,
+        ``catalog_longitude`` and ``catalog_depth`` (m), the input location.
+
+    Raises
+    ------
+    TypeError
+        For both or neither of ``path`` and ``text``.
+    ValueError
+        For a line that cannot be read (the message names the line).
+
+    Notes
+    -----
+    `read_events()` with ``fmt=2`` reads the same file as an event list
+    (the starting locations of a new run).
+    """
+    source, name = _source(path, text, "<catalog>")
+    d = _growclust.parse_catalog(source, name)
+    size = d["cluster_size"]
+    return pd.DataFrame(
+        {
+            "event_id": pd.array(d["id"].astype(str), dtype="str"),
+            "time": _times(d["time"]),
+            "latitude": d["latitude"],
+            "longitude": d["longitude"],
+            "depth": _km_to_m(d["depth"]),
+            "magnitude": d["magnitude"],
+            "event_number": d["qid"],
+            "cluster": d["cluster"],
+            "cluster_size": size,
+            "relocated": size > 1,
+            "n_pairs": d["n_pairs"],
+            "n_dt_p": d["n_dt_p"],
+            "n_dt_s": d["n_dt_s"],
+            "rms_p": d["rms_p"],
+            "rms_s": d["rms_s"],
+            "horizontal_uncertainty": _km_to_m(_mad(d["mad_h"])),
+            "depth_uncertainty": _km_to_m(_mad(d["mad_z"])),
+            "time_uncertainty": _mad(d["mad_t"]),
+            "catalog_latitude": d["latitude_cat"],
+            "catalog_longitude": d["longitude_cat"],
+            "catalog_depth": _km_to_m(d["depth_cat"]),
+        }
+    )
+
+
+def read_clusters(
+    path: PathLike | None = None, *, text: str | None = None
+) -> pd.DataFrame:
+    """
+    Read a GrowClust cluster file (``fout_clust``, e.g. ``out.growclust_clust``).
+
+    Parameters
+    ----------
+    path : str or PathLike, optional
+        The cluster file.
+    text : str, optional
+        Its text instead of a path.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per event line, in file order (the clusters of at least
+        ``nbranch_min`` events): ``cluster``, ``cluster_size`` (its
+        header's), ``event_id`` (text), ``event_number`` (1-based serial
+        number), ``latitude``, ``longitude``, ``depth`` (m below sea
+        level), ``x``, ``y`` and ``z`` (km east, north and down of the
+        cluster's centroid), ``catalog_depth`` (m; GrowClust adds its
+        datum here with station list format 2, the rewrite does not), and
+        the centroid of its cluster, from the header:
+        ``cluster_latitude``, ``cluster_longitude``, ``cluster_depth`` (m
+        below sea level) and ``cluster_time_offset`` (s).
+
+    Raises
+    ------
+    TypeError
+        For both or neither of ``path`` and ``text``.
+    ValueError
+        For a line that cannot be read, or a header not followed by as
+        many event lines of its cluster as its size.
+    """
+    source, name = _source(path, text, "<clusters>")
+    d = _growclust.parse_clusters(source, name)
+    heads, members = d["clusters"], d["members"]
+    # (the parser checks that each header is followed by its events)
+    sizes = heads["size"]
+    head = np.repeat(np.arange(len(sizes)), sizes)
+    return pd.DataFrame(
+        {
+            "cluster": members["cluster"],
+            "cluster_size": sizes[head],
+            "event_id": pd.array(members["id"].astype(str), dtype="str"),
+            "event_number": members["qid"],
+            "latitude": members["latitude"],
+            "longitude": members["longitude"],
+            "depth": _km_to_m(members["depth"]),
+            "x": members["x"],
+            "y": members["y"],
+            "z": members["z"],
+            "catalog_depth": _km_to_m(members["depth_cat"]),
+            "cluster_latitude": heads["latitude"][head],
+            "cluster_longitude": heads["longitude"][head],
+            "cluster_depth": _km_to_m(heads["depth"][head]),
+            "cluster_time_offset": heads["time_offset"][head],
+        }
+    )
+
+
 def read_velocity_model(
     path: PathLike,
     datum: float = 0.0,
@@ -243,6 +399,8 @@ def velocity_model_of(
 
 
 __all__ = [
+    "read_catalog",
+    "read_clusters",
     "read_differential_times",
     "read_events",
     "read_stations",

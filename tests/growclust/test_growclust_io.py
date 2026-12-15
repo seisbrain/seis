@@ -205,3 +205,116 @@ def test_parsers_raise_value_error_or_succeed(text, fmt):
     for call in calls:
         with contextlib.suppress(ValueError):
             call()
+
+
+#: Lines of the EXAMPLE's out.growclust_cat (the second with bootstrap MADs
+#: put in) and out.growclust_clust: a cluster of two and one of one.
+CATALOG = """\
+2015  3 29  4 43 12.984   1252635  39.65270 -119.68200   8.012  0.21    1608       6       2     1     4     6  0.01  0.00  -1.000  -1.000  -1.000    39.65383 -119.68083   6.720
+2015  3 29  4 43 50.866   1252650  39.65280 -119.68200   8.088  0.47    1609       6       2     1     4     6  0.01  0.00   0.012   0.034   0.005    39.65167 -119.68317   9.380
+2013 10 28 10  4 12.836   1107342  39.67480 -119.69170   9.730  0.25     891       7       1     0     0     0  0.00  0.00  -1.000  -1.000  -1.000    39.67480 -119.69170   9.730
+"""  # noqa: E501
+CLUSTERS = """\
+       6       2  39.65275 -119.68200   8.050   0.000
+       6     1608   1252635  0.21 2015  3 29  4 43 12.984  39.65270 -119.68200   8.012    0.0000   -0.0055   -0.0382  -1.000  -1.000  -1.000    39.65383 -119.68083   6.720
+       6     1609   1252650  0.47 2015  3 29  4 43 50.866  39.65280 -119.68200   8.088    0.0000    0.0055    0.0382  -1.000  -1.000  -1.000    39.65167 -119.68317   9.380
+       7       1  39.67480 -119.69170   9.730   0.000
+       7      891   1107342  0.25 2013 10 28 10  4 12.836  39.67480 -119.69170   9.730    0.0000    0.0000    0.0000  -1.000  -1.000  -1.000    39.67480 -119.69170   9.730
+"""  # noqa: E501
+
+
+def test_read_catalog(tmp_path):
+    cat = io.read_catalog(write(tmp_path, "out.growclust_cat", CATALOG))
+    pd.testing.assert_frame_equal(cat, io.read_catalog(text=CATALOG))
+    assert list(cat["event_id"]) == ["1252635", "1252650", "1107342"]
+    assert cat["time"].iloc[0] == pd.Timestamp("2015-03-29T04:43:12.984")
+    np.testing.assert_allclose(cat["depth"], [8012.0, 8088.0, 9730.0])
+    np.testing.assert_array_equal(cat["event_number"], [1608, 1609, 891])
+    np.testing.assert_array_equal(cat["cluster"], [6, 6, 7])
+    np.testing.assert_array_equal(cat["cluster_size"], [2, 2, 1])
+    np.testing.assert_array_equal(cat["relocated"], [True, True, False])
+    for name, values in (("n_pairs", [1, 1, 0]), ("n_dt_p", [4, 4, 0])):
+        np.testing.assert_array_equal(cat[name], values)
+    np.testing.assert_array_equal(cat["n_dt_s"], [6, 6, 0])
+    np.testing.assert_allclose(cat["rms_p"], [0.01, 0.01, 0.0])
+    np.testing.assert_allclose(cat["rms_s"], [0.0, 0.0, 0.0])
+    # -1 (no bootstrap) reads as NaN; MADs in m (time in s).
+    np.testing.assert_allclose(cat["horizontal_uncertainty"], [np.nan, 12.0, np.nan])
+    np.testing.assert_allclose(cat["depth_uncertainty"], [np.nan, 34.0, np.nan])
+    np.testing.assert_allclose(cat["time_uncertainty"], [np.nan, 0.005, np.nan])
+    np.testing.assert_allclose(cat["catalog_latitude"], [39.65383, 39.65167, 39.6748])
+    np.testing.assert_allclose(cat["catalog_depth"], [6720.0, 9380.0, 9730.0])
+    # The same file read as an event list (evlist_fmt 2) has the same events.
+    events = io.read_events(tmp_path / "out.growclust_cat", 2)
+    pd.testing.assert_frame_equal(
+        events[["event_id", "time", "latitude", "longitude", "depth"]],
+        cat[["event_id", "time", "latitude", "longitude", "depth"]],
+    )
+
+
+def test_read_clusters(tmp_path):
+    cl = io.read_clusters(write(tmp_path, "out.growclust_clust", CLUSTERS))
+    pd.testing.assert_frame_equal(cl, io.read_clusters(text=CLUSTERS))
+    assert list(cl["event_id"]) == ["1252635", "1252650", "1107342"]
+    np.testing.assert_array_equal(cl["cluster"], [6, 6, 7])
+    np.testing.assert_array_equal(cl["cluster_size"], [2, 2, 1])
+    np.testing.assert_array_equal(cl["event_number"], [1608, 1609, 891])
+    np.testing.assert_allclose(cl["depth"], [8012.0, 8088.0, 9730.0])
+    np.testing.assert_allclose(cl["z"], [-0.0382, 0.0382, 0.0])
+    np.testing.assert_allclose(cl["catalog_depth"], [6720.0, 9380.0, 9730.0])
+    np.testing.assert_allclose(cl["cluster_latitude"], [39.65275, 39.65275, 39.6748])
+    np.testing.assert_allclose(cl["cluster_depth"], [8050.0, 8050.0, 9730.0])
+    np.testing.assert_array_equal(cl["cluster_time_offset"], [0.0, 0.0, 0.0])
+
+
+def test_output_reader_errors(tmp_path):
+    with pytest.raises(TypeError, match="either path or text"):
+        io.read_catalog()
+    with pytest.raises(TypeError, match="either path or text"):
+        io.read_clusters(tmp_path / "x", text=CLUSTERS)
+    with pytest.raises(
+        ValueError, match=r"out\.growclust_cat:1: line ends at column 10"
+    ):
+        io.read_catalog(write(tmp_path, "out.growclust_cat", "2015  3 29\n"))
+    lines = CLUSTERS.splitlines(keepends=True)
+    # a header whose size is not its number of event lines
+    with pytest.raises(ValueError, match="cluster 6 has 2 events but 1 event lines"):
+        io.read_clusters(text="".join(lines[:1] + lines[1:2] + lines[3:]))
+    # an event line under another cluster's header
+    swapped = lines[4].replace("       7      891", "       6      891")
+    with pytest.raises(ValueError, match=r"line of cluster 6 under .* cluster 7"):
+        io.read_clusters(text="".join([*lines[:4], swapped]))
+    # every header ahead of the event lines
+    with pytest.raises(ValueError, match="has 2 events but 0 event lines"):
+        io.read_clusters(text="".join([lines[0], lines[3], *lines[1:3], lines[4]]))
+    # a line cut off inside its last field (6.720 would read as 6.7)
+    cut = "".join([lines[0], lines[1].rstrip()[:-2] + "\n", *lines[2:]])
+    with pytest.raises(ValueError, match="before column 171"):
+        io.read_clusters(text=cut)
+
+
+def test_read_catalog_nan_magnitude():
+    # gfortran writes a missing (NaN) magnitude as NaN
+    first = CATALOG.splitlines()[0]
+    assert first[62:68] == "  0.21"
+    cat = io.read_catalog(text=first[:62] + "   NaN" + first[68:])
+    assert np.isnan(cat["magnitude"].iloc[0])
+
+
+def test_output_parsers_return_numpy_without_a_copy():
+    cat = _growclust.parse_catalog(CATALOG)
+    clusters = _growclust.parse_clusters(CLUSTERS)
+    for out in (cat, clusters["clusters"], clusters["members"]):
+        for name, value in out.items():
+            assert value.flags.owndata is False, name
+            assert value.base is not None, name
+
+
+@settings(max_examples=200, deadline=None)
+@given(text=TEXT, keep=st.integers(0, 5))
+def test_output_readers_raise_value_error_or_succeed(text, keep):
+    # random text, and the sample files cut and with random text added
+    for sample, read in ((CATALOG, io.read_catalog), (CLUSTERS, io.read_clusters)):
+        for t in (text, "".join(sample.splitlines(keepends=True)[:keep]) + text):
+            with contextlib.suppress(ValueError):
+                read(text=t)

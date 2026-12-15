@@ -428,13 +428,15 @@ pub(crate) fn check_table_extent(
     let del_max = tab.distance[tab.n_del() - 1];
     if max_dist > del_max {
         return Err(GrowClustError::Inconsistent(format!(
-            "station distance {max_dist:.3} km exceeds the table's maximum distance {del_max} km"
+            "station distance {max_dist:.3} km exceeds the travel-time table's last distance \
+             {del_max} km: extend tt_del1"
         )));
     }
     let dep_max = tab.depth[tab.n_dep() - 1];
     if max_dep > dep_max {
         return Err(GrowClustError::Inconsistent(format!(
-            "maximum event depth {max_dep} km is below the table's maximum depth {dep_max} km"
+            "event depth {max_dep} km (below the datum) exceeds the travel-time table's last \
+             depth {dep_max} km: extend tt_dep1"
         )));
     }
     Ok(())

@@ -111,12 +111,17 @@ impl Setting for ShallowMode {
 
 /// The configuration and, with `three_d`, the GrowClust3D options from the
 /// keyword parameters (None values skipped; another name is
-/// ``ValueError("<name>: unknown parameter")``), validated.
+/// ``ValueError("<name>: unknown parameter")``), validated. With `tables`,
+/// the grid parameters not given are the tables'.
 fn config(
     params: Option<&Bound<'_, PyDict>>,
     three_d: bool,
+    tables: Option<&Bound<'_, PyTables>>,
 ) -> PyResult<(Config, GrowClust3DOptions)> {
     let (mut c, mut o) = (Config::default(), GrowClust3DOptions::default());
+    if let Some(t) = tables {
+        t.get().1.set(&mut c);
+    }
     apply_with(
         params,
         skip_none(
@@ -130,14 +135,14 @@ fn config(
     Ok((c, o))
 }
 
-/// Check the parameters of :func:`relocate` (or, with ``three_d``, of
-/// :func:`relocate_3d`, which also takes the GrowClust3D options) without
+/// Check the parameters of `relocate()` (or, with ``three_d``, of
+/// `relocate_3d()`, which also takes the GrowClust3D options) without
 /// any data: ``ValueError`` for an unknown name or a bad value
 /// (``Config::validate`` and ``GrowClust3DOptions::validate``).
 #[pyfunction]
 #[pyo3(signature = (*, three_d=false, **params))]
 fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    config(params, three_d).map(drop)
+    config(params, three_d, None).map(drop)
 }
 
 /// Travel-time tables of a layered model (GrowClust VZFILLIN and DEPTABLE).
@@ -147,9 +152,58 @@ fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<(
 /// the model. The grid and ray-parameter cut come from the keyword
 /// parameters (``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``,
 /// ``tt_del1``, ``tt_ddel`` in km, ``rayparam_min``, ``vpvs_factor``,
-/// ``vzmodel_type``); other parameters are accepted and ignored.
+/// ``vzmodel_type``); other parameters are accepted and ignored. ``grid``
+/// gives the six grid parameters the tables were built with.
 #[pyclass(frozen, name = "TravelTimeTables", module = "aseis._aseis.growclust")]
-struct PyTables(Arc<TravelTimeTables>);
+struct PyTables(Arc<TravelTimeTables>, TableGrid);
+
+/// The grid parameters of a table build (``tt_dep0`` ... ``tt_ddel``, km),
+/// in the order of [`TableGrid::NAMES`].
+#[derive(Clone, Copy)]
+struct TableGrid([f64; 6]);
+
+impl TableGrid {
+    const NAMES: [&'static str; 6] = [
+        "tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel",
+    ];
+
+    fn of(c: &Config) -> Self {
+        Self([
+            c.tt_dep0, c.tt_dep1, c.tt_ddep, c.tt_del0, c.tt_del1, c.tt_ddel,
+        ])
+    }
+
+    /// Put the grid into `c`, whose grid fields the relocation does not
+    /// read, so that its resolved settings report the tables' grid.
+    fn set(&self, c: &mut Config) {
+        [
+            c.tt_dep0, c.tt_dep1, c.tt_ddep, c.tt_del0, c.tt_del1, c.tt_ddel,
+        ] = self.0;
+    }
+
+    /// ``ValueError`` for a grid parameter given in `params` (not None)
+    /// that differs from the tables' (`given`: the parameters as parsed).
+    fn check_given(&self, given: &Config, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let Some(params) = params else {
+            return Ok(());
+        };
+        let given = Self::of(given);
+        for (k, name) in Self::NAMES.iter().enumerate() {
+            let set = params.get_item(name)?.is_some_and(|v| !v.is_none());
+            if set && given.0[k] != self.0[k] {
+                return Err(bad(
+                    name,
+                    format!(
+                        "{:?} differs from the tables' {:?} (the tables fix the grid: build them \
+                         with the grid parameters instead)",
+                        given.0[k], self.0[k]
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Lend ``array`` (owned by ``owner``'s tables) to numpy, read-only.
 fn lend<'py, D: Dimension>(
@@ -178,14 +232,26 @@ impl PyTables {
         vs: PyReadonlyArray1<'_, f64>,
         params: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        let (cfg, _) = config(params, false)?;
+        let (cfg, _) = config(params, false, None)?;
         let model = VelocityModel {
             depth: view(&depth, "depth")?,
             vp: view(&vp, "vp")?,
             vs: view(&vs, "vs")?,
         };
         let t = detach(py, || TravelTimeTables::build(&model, &cfg))?.map_err(value_error)?;
-        Ok(Self(Arc::new(t)))
+        Ok(Self(Arc::new(t), TableGrid::of(&cfg)))
+    }
+
+    /// The grid parameters the tables were built with: a dict of
+    /// ``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1`` and
+    /// ``tt_ddel`` (km), as given (``depth`` and ``distance`` are the nodes).
+    #[getter]
+    fn grid<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for (name, value) in TableGrid::NAMES.iter().zip(self.1.0) {
+            d.set_item(name, value)?;
+        }
+        Ok(d)
     }
 
     /// Distances (km) of the table rows.
@@ -324,6 +390,91 @@ fn parse_velocity_model<'py>(
     Ok(out.into_dict())
 }
 
+/// Parse a GrowClust relocated catalog (the text of ``fout_cat``, e.g.
+/// ``out.growclust_cat``; fixed columns). Returns columns ``time`` (s since
+/// 1970), ``id``, ``latitude``, ``longitude``, ``depth`` (km, as written),
+/// ``magnitude``, ``qid`` (the event's 1-based serial number),
+/// ``cluster``, ``cluster_size`` (the file's ``nbranch``), ``n_pairs``,
+/// ``n_dt_p``, ``n_dt_s``, ``rms_p``, ``rms_s`` (s), ``mad_h``, ``mad_z``
+/// (km), ``mad_t`` (s), ``latitude_cat``, ``longitude_cat`` and
+/// ``depth_cat`` (the input catalog's location), all as written.
+#[pyfunction]
+#[pyo3(signature = (text, path = "<catalog>"))]
+fn parse_catalog<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
+    let c = py
+        .detach(|| aseis_growclust::io::parse_catalog(text, path))
+        .map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put("time", c.time)?
+        .put("id", c.id)?
+        .put("latitude", c.lat)?
+        .put("longitude", c.lon)?
+        .put("depth", c.depth)?
+        .put("magnitude", c.mag)?
+        .put("qid", c.qid)?
+        .put("cluster", c.cluster)?
+        .put("cluster_size", c.cluster_size)?
+        .put("n_pairs", c.n_pairs)?
+        .put("n_dt_p", c.n_dt_p)?
+        .put("n_dt_s", c.n_dt_s)?
+        .put("rms_p", c.rms_p)?
+        .put("rms_s", c.rms_s)?
+        .put("mad_h", c.mad_h)?
+        .put("mad_z", c.mad_z)?
+        .put("mad_t", c.mad_t)?
+        .put("latitude_cat", c.lat_cat)?
+        .put("longitude_cat", c.lon_cat)?
+        .put("depth_cat", c.depth_cat)?;
+    Ok(out.into_dict())
+}
+
+/// Parse a GrowClust cluster file (the text of ``fout_clust``, e.g.
+/// ``out.growclust_clust``). Returns a dict of two column dicts:
+/// ``clusters``, one row per header (``cluster``, ``size``, centroid
+/// ``latitude``, ``longitude``, ``depth`` (km) and ``time_offset`` (s)),
+/// and ``members``, one row per event line (``cluster``, ``qid``, ``id``,
+/// ``latitude``, ``longitude``, ``depth`` (km), ``x``, ``y``, ``z`` (km
+/// from the centroid) and ``depth_cat``), all as written.
+#[pyfunction]
+#[pyo3(signature = (text, path = "<clusters>"))]
+fn parse_clusters<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
+    let c = py
+        .detach(|| aseis_growclust::io::parse_clusters(text, path))
+        .map_err(value_error)?;
+    let heads = Columns::new(py);
+    let h = &c.clusters;
+    heads
+        .put("cluster", h.iter().map(|x| x.cluster).collect::<Vec<_>>())?
+        .put("size", h.iter().map(|x| x.size).collect::<Vec<_>>())?
+        .put("latitude", h.iter().map(|x| x.lat).collect::<Vec<_>>())?
+        .put("longitude", h.iter().map(|x| x.lon).collect::<Vec<_>>())?
+        .put("depth", h.iter().map(|x| x.depth).collect::<Vec<_>>())?
+        .put(
+            "time_offset",
+            h.iter().map(|x| x.time_offset).collect::<Vec<_>>(),
+        )?;
+    let members = Columns::new(py);
+    let m = &c.members;
+    members
+        .put("cluster", m.iter().map(|x| x.cluster).collect::<Vec<_>>())?
+        .put("qid", m.iter().map(|x| x.qid).collect::<Vec<_>>())?
+        .put("id", m.iter().map(|x| x.id).collect::<Vec<_>>())?
+        .put("latitude", m.iter().map(|x| x.lat).collect::<Vec<_>>())?
+        .put("longitude", m.iter().map(|x| x.lon).collect::<Vec<_>>())?
+        .put("depth", m.iter().map(|x| x.depth).collect::<Vec<_>>())?
+        .put("x", m.iter().map(|x| x.xyz[0]).collect::<Vec<_>>())?
+        .put("y", m.iter().map(|x| x.xyz[1]).collect::<Vec<_>>())?
+        .put("z", m.iter().map(|x| x.xyz[2]).collect::<Vec<_>>())?
+        .put(
+            "depth_cat",
+            m.iter().map(|x| x.depth_cat).collect::<Vec<_>>(),
+        )?;
+    let out = Columns::new(py);
+    out.put_value("clusters", heads.into_dict())?
+        .put_value("members", members.into_dict())?;
+    Ok(out.into_dict())
+}
+
 fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py, PyDict>> {
     let events = columns!(py, out.events;
         event_index, "latitude" => lat, "longitude" => lon, depth, time, time_offset,
@@ -448,15 +599,17 @@ impl<'py> Arrays<'py> {
 /// ``dt`` (s, t1 - t2 with the default ``tdif_fmt=12``) and ``rxcor``
 /// (the cross-correlation coefficient, which ``rmin``, ``rpsavgmin`` and
 /// ``rmincut`` select on). The travel-time tables come from ``tables``
-/// (a ``TravelTimeTables``) or are built from ``model_depth`` (km),
-/// ``model_vp`` and ``model_vs`` (km/s).
+/// (a ``TravelTimeTables``, whose grid is fixed: a grid parameter given
+/// with it must equal the tables' ``grid``) or are built from
+/// ``model_depth`` (km), ``model_vp`` and ``model_vs`` (km/s) on the grid
+/// of the parameters.
 ///
 /// Returns a dict with column dicts ``events`` (one row per input event;
 /// depths in km as the input), ``clusters``, ``merges``, a ``summary``
 /// dict, ``bootstrap`` (None, or resampled locations of shape
 /// ``(nboot, n_events)`` and per-event statistics), ``datum``,
 /// ``warnings`` and ``settings`` (every parameter as resolved, named as the
-/// keywords). Missing values are NaN. With ``_debug_input_addresses``,
+/// keywords; the grid parameters are those of the tables used). Missing values are NaN. With ``_debug_input_addresses``,
 /// also ``_input_addresses``: the data address of each input array as Rust
 /// read it.
 #[pyfunction]
@@ -489,7 +642,7 @@ fn relocate<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (cfg, _) = config(params, false)?;
+    let (mut cfg, _) = config(params, false, tables.as_ref())?;
     let arrays = Arrays {
         time,
         latitude,
@@ -514,6 +667,8 @@ fn relocate<'py>(
     let nq = events.len();
     let out = match (&tables, &model_depth, &model_vp, &model_vs) {
         (Some(t), None, None, None) => {
+            t.get().1.check_given(&cfg, params)?;
+            t.get().1.set(&mut cfg);
             let t = Arc::clone(&t.get().0);
             detach(py, || {
                 aseis_growclust::relocate_with_tables(&events, &stations, &dts, &t, &cfg)
@@ -643,7 +798,7 @@ fn grid_index(
 /// ``tables`` (1-D, by epicentral distance) or from ``grids``.
 ///
 /// The event, station and differential-time arrays are those of
-/// :func:`relocate` (depths in km below sea level; the grids define their
+/// `relocate()` (depths in km below sea level; the grids define their
 /// own vertical reference, so there is no datum). ``grids`` is a list of
 /// ``(values, kind, origin, spacing, scale)``: ``values`` a 3-D float64 or
 /// float32 array of travel times (s), read in place; ``kind``
@@ -655,9 +810,9 @@ fn grid_index(
 /// phase's grid scaled by ``vpvs_factor``). ``maxlink``, ``nbeststa``,
 /// ``torgdifmax`` (s) and ``shallow`` (``"flat"``, ``"reflect"``,
 /// ``"linear"`` or ``"throw"``) are the GrowClust3D options; other
-/// keyword parameters are those of :func:`relocate`.
+/// keyword parameters are those of `relocate()`.
 ///
-/// Returns the dict of :func:`relocate`. With ``_debug_input_addresses``,
+/// Returns the dict of `relocate()`. With ``_debug_input_addresses``,
 /// also ``_input_addresses`` (the grids as ``"grids[k]"``).
 #[pyfunction]
 #[pyo3(signature = (
@@ -690,7 +845,7 @@ fn relocate_3d<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (cfg, opts) = config(params, true)?;
+    let (mut cfg, opts) = config(params, true, tables.as_ref())?;
     let arrays = Arrays {
         time,
         latitude,
@@ -743,6 +898,8 @@ fn relocate_3d<'py>(
             if p_grid.is_some() || s_grid.is_some() {
                 return Err(value_error("p_grid and s_grid need grids"));
             }
+            t.get().1.check_given(&cfg, params)?;
+            t.get().1.set(&mut cfg);
             table_arc = Arc::clone(&t.get().0);
             TravelTimeModel::Tables(&table_arc)
         }
@@ -780,7 +937,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTables>()?;
     functions!(m;
         relocate, relocate_3d, check_params, parse_event_list,
-        parse_station_list, parse_xcor, parse_velocity_model,
+        parse_station_list, parse_xcor, parse_velocity_model, parse_catalog, parse_clusters,
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
     // The largest inputs of a call (``aseis.growclust.LIMITS``).

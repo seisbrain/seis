@@ -179,7 +179,7 @@ pub fn parse_catalog(text: &str, path: &str) -> Result<CatalogFile> {
             continue;
         }
         let ln = n + 1;
-        let v = Fields::new(line, &CAT_WIDTHS, path, ln);
+        let v = Fields::complete(line, &CAT_WIDTHS, path, ln)?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         let t = file_time(int(0)?, int(1)?, int(2)?, int(3)?, int(4)?, real(5)?);
@@ -337,35 +337,79 @@ const CLUST_EVENT: [usize; 23] = [
     8, 9, 10, 6, 5, 3, 3, 3, 3, 7, 10, 11, 8, 10, 10, 10, 8, 8, 8, 2, 10, 11, 8,
 ];
 
-/// Parse a cluster file (see [`format_clusters`]).
+/// Parse a cluster file (see [`format_clusters`]). Each header must be
+/// followed by as many event lines of its cluster as its size.
 pub fn parse_clusters(text: &str, path: &str) -> Result<ClusterFile> {
     let mut c = ClusterFile::default();
+    // The current header's cluster, size and event lines still expected.
+    let mut open: Option<(i64, i64)> = None;
+    let mut left = 0i64;
+    let unfinished = |ln: usize, (cluster, size): (i64, i64), left: i64| {
+        GrowClustError::parse(
+            path,
+            ln,
+            format!(
+                "cluster {cluster} has {size} events but {} event lines",
+                size - left
+            ),
+        )
+    };
+    let mut last_line = 0;
     for (n, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
         let ln = n + 1;
+        last_line = ln;
         let header = line.trim_end().len() <= CLUST_HEAD.iter().sum::<usize>();
-        let v = Fields::new(
+        let v = Fields::complete(
             line,
             if header { &CLUST_HEAD } else { &CLUST_EVENT },
             path,
             ln,
-        );
+        )?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         if header {
+            if let Some(h) = open.filter(|_| left > 0) {
+                return Err(unfinished(ln, h, left));
+            }
+            let (cluster, size) = (int(0)?, int(1)?);
+            if size < 0 {
+                return Err(GrowClustError::parse(path, ln, "negative cluster size"));
+            }
+            (open, left) = (Some((cluster, size)), size);
             c.clusters.push(ClusterHeader {
-                cluster: int(0)?,
-                size: int(1)?,
+                cluster,
+                size,
                 lat: real(2)?,
                 lon: real(3)?,
                 depth: real(4)?,
                 time_offset: real(5)?,
             });
         } else {
+            let cluster = int(0)?;
+            match open {
+                Some((current, _)) if left > 0 && cluster == current => left -= 1,
+                Some((current, _)) if left > 0 => {
+                    return Err(GrowClustError::parse(
+                        path,
+                        ln,
+                        format!(
+                            "event line of cluster {cluster} under the header of cluster {current}"
+                        ),
+                    ));
+                }
+                _ => {
+                    return Err(GrowClustError::parse(
+                        path,
+                        ln,
+                        "event line beyond its cluster's size, or before any header",
+                    ));
+                }
+            }
             c.members.push(ClusterMember {
-                cluster: int(0)?,
+                cluster,
                 qid: int(1)?,
                 id: int(2)?,
                 lat: real(10)?,
@@ -376,7 +420,10 @@ pub fn parse_clusters(text: &str, path: &str) -> Result<ClusterFile> {
             });
         }
     }
-    Ok(c)
+    match open {
+        Some(h) if left > 0 => Err(unfinished(last_line, h, left)),
+        _ => Ok(c),
+    }
 }
 
 /// Format the bootstrap file (`fout_boot`): `(i8, i6)` with `nq nboot`,
@@ -509,16 +556,36 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// The fields of a line that reaches the end of its last field: the
+    /// writers right-justify every value in its field, so a shorter line
+    /// is cut off (its missing columns would read as blanks, which Fortran
+    /// reads as zeros: a cut-off 6.720 would read as 6.7).
+    fn complete(line: &str, widths: &[usize], path: &'a str, ln: usize) -> Result<Self> {
+        let end = widths.iter().sum::<usize>();
+        let len = line.trim_end().len();
+        if len < end {
+            return Err(GrowClustError::parse(
+                path,
+                ln,
+                format!(
+                    "line ends at column {len}, before column {end}, the end of its last field"
+                ),
+            ));
+        }
+        Ok(Self::new(line, widths, path, ln))
+    }
+
     fn int(&self, k: usize) -> Result<i64> {
         fixed_int(&self.v[k]).ok_or_else(|| {
             GrowClustError::parse(self.path, self.line, format!("bad integer {:?}", self.v[k]))
         })
     }
 
-    /// A real field; asterisks (a value that did not fit) read as NaN.
+    /// A real field; asterisks (a value that did not fit) and gfortran's
+    /// NaN read as NaN.
     fn real(&self, k: usize) -> Result<f64> {
         let t = self.v[k].trim();
-        if !t.is_empty() && t.bytes().all(|c| c == b'*') {
+        if (!t.is_empty() && t.bytes().all(|c| c == b'*')) || t.eq_ignore_ascii_case("nan") {
             return Ok(f64::NAN);
         }
         fixed_real(&self.v[k], 0).ok_or_else(|| {
@@ -1023,6 +1090,20 @@ mod tests {
             parse_catalog(&bad, "cat"),
             Err(GrowClustError::Parse { .. })
         ));
+        // a line cut off inside its last field (whose missing columns
+        // would read as zeros)
+        let first = text.lines().next().unwrap();
+        assert_eq!(first.len(), 177);
+        let err = parse_catalog(&first[..176], "cat").unwrap_err().to_string();
+        assert!(
+            err.contains("line ends at column 176, before column 177"),
+            "{err}"
+        );
+        assert_eq!(parse_catalog(first, "cat").unwrap().id, [c.id[0]]);
+        // gfortran's NaN in a real field (a missing magnitude)
+        let nan = format!("{}   NaN{}", &first[..62], &first[68..]);
+        assert!(parse_catalog(&nan, "cat").unwrap().mag[0].is_nan());
+        assert!(parse_catalog("2015  3 29\n", "cat").is_err());
         let mut short = o.clone();
         short.events.se_t.pop();
         assert!(matches!(
@@ -1108,6 +1189,40 @@ mod tests {
         bad.clusters.lat.pop();
         assert!(format_clusters(&c, &bad, &cfg(1)).is_err());
         assert!(parse_clusters("       1       x\n", "cl").is_err());
+        // cut-off header and event lines
+        let text = format_clusters(&c, &o, &cfg(1)).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let (head, event) = (lines[0], lines[1]);
+        let size = parse_clusters(&text, "cl").unwrap().clusters[0].size as usize;
+        let first = lines[..=size].join("\n");
+        assert_eq!(parse_clusters(&first, "cl").unwrap().members.len(), size);
+        let cut = |k: usize| {
+            let mut l = lines[..=size].to_vec();
+            let short = &l[k][..l[k].len() - 1];
+            l[k] = short;
+            parse_clusters(&l.join("\n"), "cl").unwrap_err().to_string()
+        };
+        assert!(cut(0).contains("before column 53"), "{}", cut(0));
+        assert!(cut(1).contains("before column 171"), "{}", cut(1));
+        // headers out of place: one without its events, events before any
+        // header or beyond the header's size, under another cluster
+        let err = parse_clusters(head, "cl").unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("has {size} events but 0 event lines")),
+            "{err}"
+        );
+        let err = parse_clusters(&[head, head].join("\n"), "cl").unwrap_err();
+        assert!(err.to_string().contains("but 0 event lines"), "{err}");
+        let err = parse_clusters(event, "cl").unwrap_err().to_string();
+        assert!(err.contains("before any header"), "{err}");
+        let extra = [&lines[..=size], &[event]].concat().join("\n");
+        assert!(parse_clusters(&extra, "cl").is_err());
+        let other = format!("{:>8}{}", 99, &event[8..]);
+        let err = parse_clusters(&[head, &other].join("\n"), "cl").unwrap_err();
+        assert!(err.to_string().contains("of cluster 99 under"), "{err}");
+        let negative = format!("{}{:>8}{}", &head[..8], -1, &head[16..]);
+        let err = parse_clusters(&negative, "cl").unwrap_err();
+        assert!(err.to_string().contains("negative cluster size"), "{err}");
         let text = format_clusters(&c, &o, &cfg(1)).unwrap();
         let line = text.lines().nth(1).unwrap().replace("33", "xx");
         let line = line.replacen("11", "x1", 1);

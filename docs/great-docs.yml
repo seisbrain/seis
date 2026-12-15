@@ -170,6 +170,7 @@ reference:
         - growclust.relocate_arrays
         - growclust.catalog_differential_times
         - growclust.travel_time_tables
+        - growclust.table_grid
         - growclust.TravelTimeTables
     - subtitle: GrowClust files
       contents:
@@ -177,6 +178,8 @@ reference:
         - growclust.io.read_stations
         - growclust.io.read_differential_times
         - growclust.io.read_velocity_model
+        - growclust.io.read_catalog
+        - growclust.io.read_clusters
     - title: HypoDD
       desc: Double-difference relative relocation.
       contents:

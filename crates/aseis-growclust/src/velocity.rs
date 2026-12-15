@@ -22,6 +22,10 @@ const COLUMN_BUFFER: usize = 1 << 22;
 const MAX_FINE_POINTS: usize = 1_000_000;
 const MAX_RAY_DEPTH_NODES: usize = 50_000_000;
 const MAX_TABLE_NODES: usize = 100_000_000;
+/// Most layer crossings of one table's rays (rays x interpolated model
+/// points): a small table over a finely interpolated model (a tiny
+/// `tt_ddep`) would otherwise trace for hours.
+const MAX_RAY_LAYERS: usize = 1_000_000_000;
 
 /// Seismic phase of a differential time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,6 +417,17 @@ impl TravelTimeTable {
             return Err(GrowClustError::param(
                 "tt_dep*, tt_del*",
                 "travel-time table is too large",
+            ));
+        }
+        if fine.depth.len().saturating_mul(N_RAYS + 1) > MAX_RAY_LAYERS {
+            return Err(GrowClustError::param(
+                "tt_ddep",
+                format!(
+                    "the interpolated model has {} points, too many to trace {} rays                      through (at most {}): increase tt_ddep",
+                    fine.depth.len(),
+                    N_RAYS + 1,
+                    MAX_RAY_LAYERS / (N_RAYS + 1)
+                ),
             ));
         }
         Ok((ndep, ndel))
@@ -1219,6 +1234,18 @@ mod tests {
         assert!(grid(&fine, 0.0, dep, (0.0, 1.0, 2.0)).is_err());
         assert!(grid(&fine, 0.0, dep, (f64::INFINITY, 1.0, 2.0)).is_err());
         assert!(grid(&fine, 0.0, dep, (0.0, 1.0, 0.0)).is_err());
+        // a small table over a model interpolated too finely to trace
+        let tiny = (8.0, 8.0001, 0.0001);
+        let model = VelocityModel {
+            depth: ndarray::aview1(&[0.0, 40.0]),
+            vp: ndarray::aview1(&[5.0, 6.0]),
+            vs: ndarray::aview1(&[3.0, 3.5]),
+        };
+        let deep = interpolate_model(&model, 1.73, tiny.2, 40.0, VzModelType::Depth).unwrap();
+        let err = grid(&deep, 0.0, tiny, (0.0, 1.0, 1.0))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("400001 points, too many"), "{err}");
         // a model from a file of the original, with the tables of a config
         let t = TravelTimeTables::from_fine(fine.clone(), &Config::default()).unwrap();
         assert_eq!(t.fine_model, fine);

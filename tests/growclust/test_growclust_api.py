@@ -701,7 +701,9 @@ def test_every_keyword_reaches_rust(dataset, dts):
     from aseis.growclust import DEFAULTS
 
     # (legacy_growclust is read in Python: tests/growclust/test_growclust_3d.py)
-    assert set(NON_DEFAULT) | {"min_ray_parameter", "legacy_growclust"} == set(DEFAULTS)
+    # (the grid keywords reach the tables: test_grid_keywords_give_the_grid)
+    python_side = {"min_ray_parameter", "legacy_growclust", *GRID}
+    assert set(NON_DEFAULT) | python_side == set(DEFAULTS)
     args = (dataset.catalog, dataset.inventory, dts, dataset.model)
     proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)
     three_d = {"maxlink", "nbeststa", "torgdifmax", "shallow"}
@@ -731,6 +733,123 @@ def test_every_keyword_reaches_rust(dataset, dts):
     cut, full = built
     assert cut.p.shape == full.p.shape == (len(full.distance), len(full.depth))
     assert not np.array_equal(cut.p, full.p, equal_nan=True)
+
+
+#: The travel-time grid keywords.
+GRID = ("tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel")
+
+
+def test_grid_keywords_give_the_grid(dataset, dts):
+    """The grid keywords give the tables exactly that grid; each one given
+    replaces the automatic value, which None keeps, and the result table
+    reports the grid (attrs), which gives the same tables again."""
+    import aseis.growclust.core as core
+    from aseis.growclust import DEFAULTS, events_table, relocate_tables
+
+    assert all(DEFAULTS[k] is None for k in GRID)
+    args = (events_table(dataset.catalog), dataset.inventory, dts, dataset.model)
+    built = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(core, "travel_time_tables", _recording(core, built))
+        auto = relocate_tables(*args, **SHIFTS)
+        grid = dict(tt_dep0=0.0, tt_dep1=20.0, tt_ddep=1.0)
+        grid |= dict(tt_del0=0.0, tt_del1=60.0, tt_ddel=2.0)
+        given = relocate_tables(*args, **SHIFTS, **grid)
+        partial = relocate_tables(*args, **SHIFTS, tt_ddep=1.0, tt_ddel=None)
+        again = relocate_tables(*args, **SHIFTS, **given.attrs["travel_time_grid"])
+    # The automatic grid is table_grid's: its depths for the deepest event,
+    # its distances for (an upper bound of) the farthest station.
+    expected = auto.attrs["travel_time_grid"]
+    deepest = float(args[0]["depth"].max()) / 1000.0
+    dep = ("tt_dep0", "tt_dep1", "tt_ddep")
+    assert {k: expected[k] for k in dep} == {
+        k: table_grid(deepest, 0.0)[k] for k in dep
+    }
+    assert (expected["tt_del0"], expected["tt_ddel"]) == (0.0, 1.0)
+    assert expected["tt_del1"] > 20.0
+    np.testing.assert_array_equal(
+        built[0].depth, np.arange(0.0, expected["tt_dep1"] + 0.25, 0.5)
+    )
+    assert given.attrs["travel_time_grid"] == grid
+    np.testing.assert_array_equal(built[1].depth, np.arange(21.0))
+    np.testing.assert_array_equal(built[1].distance, np.arange(0.0, 61.0, 2.0))
+    assert partial.attrs["travel_time_grid"] == {**expected, "tt_ddep": 1.0}
+    pd.testing.assert_frame_equal(given, again)
+    np.testing.assert_array_equal(built[1].p, built[3].p)
+    # A different grid gives different tables, so different locations.
+    assert not np.array_equal(auto["depth"], given["depth"])
+
+
+@pytest.mark.parametrize(
+    ("grid", "match"),
+    [
+        ({"tt_ddep": 0.0}, "tt_ddep: the spacing must be positive"),
+        ({"tt_ddel": -2.0}, "tt_ddel: the spacing must be positive"),
+        ({"tt_dep0": -1.0}, "tt_dep0: must not be negative"),
+        ({"tt_del0": 5.0, "tt_del1": 5.0}, "tt_del1: must be beyond tt_del0"),
+        ({"tt_dep1": float("nan")}, "tt_dep1: must be finite"),
+        ({"tt_del1": "200"}, "tt_del1: must be a number"),
+        ({"tt_ddep": True}, "tt_ddep: must be a number"),
+        # the resolved grid, checked when the tables are built
+        ({"tt_dep1": 0.2}, "tt_dep0, tt_dep1, tt_ddep"),
+        # the extent, checked by the relocation, as the original does
+        ({"tt_del1": 5.0, "tt_ddel": 1.0}, "extend tt_del1"),
+        ({"tt_dep1": 3.0, "tt_ddep": 1.0}, "extend tt_dep1"),
+    ],
+)
+def test_bad_grids(dataset, dts, grid, match):
+    from aseis.growclust import events_table, relocate_tables
+
+    args = (events_table(dataset.catalog), dataset.inventory, dts, dataset.model)
+    with pytest.raises(ValueError, match=match):
+        relocate_tables(*args, **grid)
+    if match.endswith(("positive", "negative", "tt_del0", "finite", "number")):
+        # (checked before the catalog is read)
+        with pytest.raises(ValueError, match=match):
+            relocate(Unreadable(), dataset.inventory, dts, dataset.model, **grid)
+
+
+def test_grid_keywords_need_a_1d_model(dataset, dts):
+    import aseis.nonlinloc as nll
+    from aseis.growclust import events_table, relocate_tables
+
+    grids = nll.travel_time_grids(dataset.inventory, dataset.model)
+    events = events_table(dataset.catalog)
+    with pytest.raises(ValueError, match=r"tt_ddep.*not to grids"):
+        relocate_tables(events, dataset.inventory, dts, grids=grids, tt_ddep=1.0)
+    table = relocate_tables(events, dataset.inventory, dts, grids=grids)
+    assert table.attrs["travel_time_grid"] is None
+
+
+def test_relocate_arrays_reports_the_tables_grid():
+    """The settings of relocate_arrays report the grid of the tables used,
+    and a grid parameter that differs from it is refused (the tables fix
+    the grid); the original's iponly names p_only."""
+    data, _ = cluster_arrays()
+    tables = small_tables(tt_ddep=0.5)
+    assert tables.grid == {
+        "tt_dep0": 0.0,
+        "tt_dep1": 30.0,
+        "tt_ddep": 0.5,
+        "tt_del0": 0.0,
+        "tt_del1": 60.0,
+        "tt_ddel": 2.0,
+    }
+    out = relocate_arrays(**data, tables=tables)
+    assert {k: out["settings"][k] for k in GRID} == tables.grid
+    same = relocate_arrays(**data, tables=tables, tt_ddep=0.5, tt_dep1=None)
+    np.testing.assert_array_equal(same["events"]["depth"], out["events"]["depth"])
+    with pytest.raises(
+        ValueError, match=r"tt_ddep: 1\.0 differs from the tables' 0\.5"
+    ):
+        relocate_arrays(**data, tables=tables, tt_ddep=1.0)
+    with pytest.raises(TypeError, match="'iponly': use p_only"):
+        relocate_arrays(**data, tables=tables, iponly=1)
+    # a grid parameter given alone is checked with the tables' others, not
+    # the defaults (whose 0 to 26 km cannot have a 27 km spacing)
+    coarse = small_tables(tt_dep1=54.0, tt_ddep=27.0)
+    out = relocate_arrays(**data, tables=coarse, tt_ddep=27.0)
+    assert {k: out["settings"][k] for k in GRID} == coarse.grid
 
 
 def _recording(core, built):

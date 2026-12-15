@@ -67,3 +67,10 @@ path = "fuzz_targets/relocate_3d.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "output_rows"
+path = "fuzz_targets/output_rows.rs"
+test = false
+doc = false
+bench = false

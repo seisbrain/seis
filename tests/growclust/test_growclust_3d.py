@@ -166,6 +166,11 @@ def test_missing_grids_and_projection_checks(data):
         relocate(*args, grids=mixed)
     with pytest.raises(ValueError, match="need a projection"):
         relocate_arrays(*([np.zeros(0)] * 13), grids=[])
+    # the parameters of travel-time tables do not apply to grids
+    with pytest.raises(ValueError, match=r"\['tt_ddep'\] apply only to travel-time"):
+        relocate_arrays(
+            *([np.zeros(0)] * 13), grids=[], projection=data["projection"], tt_ddep=0.25
+        )
     with pytest.raises(ValueError, match="NONE"):
         relocate(*args, grids=bare, projection="NONE")
     # relocate_arrays compares the grids' frames too, taking a NonLinLoc

@@ -21,7 +21,10 @@ up to 10.5 m).
 
 from __future__ import annotations
 
+import gzip
+import shutil
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -30,10 +33,13 @@ from growclust_helpers import COMMENT, with_arrays
 from obspy import UTCDateTime
 from shared import requires_reference
 
+from aseis.core.programs import run_program
 from aseis.core.velocity import layered_model
 from aseis.growclust import catalog_differential_times, io, relocate, relocate_tables
 from aseis.reference.growclust import read_catalog
 from aseis.reference.growclust import relocate as reference
+from aseis.reference.growclust.core import DEFAULTS as CONTROL
+from aseis.reference.growclust.core import control_file, write_inputs
 from aseis.testing import make_synthetic_dataset
 
 pytestmark = requires_reference("growclust")
@@ -363,3 +369,124 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     ref_time += pd.to_timedelta(ref["second"], unit="s")
     lag = (rows["time"].to_numpy() - ref_time.to_numpy()) / np.timedelta64(1, "s")
     assert np.abs(lag).max() <= 0.002
+
+
+def test_grid_keywords_give_the_original_grid(tmp_path):
+    """
+    The original run on a travel-time grid that is not the automatic one
+    (depths every 2 km, distances every 3 km, the steps also of its model
+    interpolation), and the rewrite on its files read back with the same
+    grid keywords, agree as on the automatic grid (one printed digit:
+    1.5e-5 degrees, 2 m, 2 ms), while the automatic grid gives other
+    locations. The original's catalog is read with ``io.read_catalog``.
+    """
+    ds = make_synthetic_dataset(
+        n_events=16,
+        n_stations=20,
+        event_radius=2.5,
+        depth_range=(6.0, 10.0),
+        seed=21,
+    )
+    dts = catalog_differential_times(ds.catalog)
+    dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, max_depth, max_distance = write_inputs(
+            tmp_path, ds.catalog, ds.inventory, dts, ds.model
+        )
+    vpvs = float((ds.model.vp / ds.model.vs).mean())
+    grid = dict(tt_dep0=0.0, tt_dep1=24.0, tt_ddep=2.0, tt_del0=0.0)
+    grid |= dict(tt_del1=float(np.ceil(max_distance) + 15.0), tt_ddel=3.0)
+    lines = control_file(max_depth, max_distance, vp_vs=vpvs, **CONTROL).splitlines()
+    # (the control file's two grid lines, after the Vp/Vs line)
+    lines[12] = f"{grid['tt_dep0']} {grid['tt_dep1']} {grid['tt_ddep']}"
+    lines[13] = f"{grid['tt_del0']} {grid['tt_del1']} {grid['tt_ddel']}"
+    (tmp_path / "growclust.inp").write_text("\n".join(lines) + "\n")
+    run_program("growclust", ["growclust.inp"], cwd=tmp_path)
+    original = io.read_catalog(tmp_path / "out.growclust_cat")
+    # The original's tables are on that grid.
+    depths = np.loadtxt(tmp_path / "tt.pg", skiprows=2, max_rows=1)
+    np.testing.assert_allclose(depths, np.arange(0.0, 25.0, 2.0), atol=1e-6)
+
+    args = (
+        io.read_events(tmp_path / "evlist.txt", 1),
+        io.read_stations(tmp_path / "stlist.txt", 2),
+        io.read_differential_times(tmp_path / "xcordata.txt", 12),
+        io.read_velocity_model(tmp_path / "vzmodel.txt", vpvs_factor=vpvs),
+    )
+    table = relocate_tables(*args, **grid)
+    assert table.attrs["travel_time_grid"] == grid
+    relocated = original["relocated"].to_numpy()
+    assert relocated.sum() >= 8
+    np.testing.assert_array_equal(table["relocated"], relocated)
+    for name in ("cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
+        np.testing.assert_array_equal(table[name], original[name])
+    rows, ref = table[relocated], original[relocated]
+    for name, atol in (("latitude", 1.5e-5), ("longitude", 1.5e-5), ("depth", 2.0)):
+        np.testing.assert_allclose(rows[name], ref[name], atol=atol, rtol=0.0)
+    lag = (rows["time"] - ref["time"]).dt.total_seconds()
+    assert lag.abs().max() <= 0.002
+    automatic = relocate_tables(*args)
+    assert automatic.attrs["travel_time_grid"]["tt_ddep"] == 0.5
+    assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
+
+
+#: GrowClust's EXAMPLE (the Spanish Springs sequence, Trugman & Shearer,
+#: 2017) and its control file's settings as keywords.
+EXAMPLE = Path(__file__).resolve().parents[2] / "vendor/growclust/EXAMPLE"
+SSPRINGS = dict(
+    vpvs_factor=1.732,
+    min_ray_parameter=0.0,
+    tt_dep0=0.0,
+    tt_dep1=26.0,
+    tt_ddep=1.0,
+    tt_del0=0.0,
+    tt_del1=200.0,
+    tt_ddel=2.0,
+    min_cc=0.6,
+    max_station_distance=80.0,
+    max_rms=0.2,
+    min_pair_cc=0.0,
+    min_cc_keep=0.0,
+    min_good=0,
+    p_only=False,
+    n_bootstrap=0,
+)
+
+
+def test_example_from_files(tmp_path):
+    """
+    GrowClust's EXAMPLE read with ``aseis.growclust.io`` and relocated with
+    the keywords of its control file (``ssprings.inp``) matches its
+    published output, which the reference build reproduces byte for byte:
+    the same cluster of every event and the same counts, and the agreement
+    the guide states: 90 % of the 1616 events (singletons, unchanged,
+    included) within 16 m horizontally and 33 m vertically.
+    """
+    xcor = tmp_path / "xcordata.txt"
+    with gzip.open(EXAMPLE / "IN/xcordata.txt.gz") as src, xcor.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    table = relocate_tables(
+        io.read_events(EXAMPLE / "IN/evlist.txt", 1),
+        io.read_stations(EXAMPLE / "IN/stlist.txt", 1),
+        io.read_differential_times(xcor, 12),
+        io.read_velocity_model(EXAMPLE / "IN/vzmodel.txt", vpvs_factor=1.732),
+        **SSPRINGS,
+    )
+    original = io.read_catalog(EXAMPLE / "OUT/out.growclust_cat")
+    clusters = io.read_clusters(EXAMPLE / "OUT/out.growclust_clust")
+    assert len(clusters) == len(original) == len(table) == 1616
+    assert (original["relocated"].sum(), original["cluster_size"].max()) == (734, 717)
+    by_id = original.set_index("event_id").loc[clusters["event_id"]]
+    np.testing.assert_array_equal(by_id["cluster"], clusters["cluster"])
+    np.testing.assert_array_equal(by_id["cluster_size"], clusters["cluster_size"])
+    np.testing.assert_array_equal(by_id["depth"], clusters["depth"])
+    for name in ("cluster", "cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
+        np.testing.assert_array_equal(table[name], original[name])
+    dh = 111195.0 * np.hypot(
+        table["latitude"] - original["latitude"],
+        (table["longitude"] - original["longitude"]) * np.cos(np.radians(39.67)),
+    )
+    dz = (table["depth"] - original["depth"]).abs()
+    assert (dh <= 16.0).mean() >= 0.9
+    assert (dz <= 33.0).mean() >= 0.9

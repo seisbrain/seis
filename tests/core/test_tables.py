@@ -2773,3 +2773,15 @@ def test_inplace_relink_with_random_sharing(rnd):
             for old, new in zip(handles, now, strict=True):
                 if id(old) not in reused:
                     assert new is old
+
+
+def test_source_positions_of_tables_without_event_ids():
+    """A mapping whose ``events`` table is missing, or empty without an
+    ``event_id`` column, names no event: every position is -1."""
+    from aseis.core.tables import source_positions
+
+    ids = ["a", "b"]
+    for source in ({}, {"events": pd.DataFrame()}):
+        assert source_positions(source, ids).tolist() == [-1, -1]
+    events = pd.DataFrame({"event_id": ["b", "c"]})
+    assert source_positions({"events": events}, ids).tolist() == [-1, 0]

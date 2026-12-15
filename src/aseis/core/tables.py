@@ -745,7 +745,7 @@ def source_positions(source, event_ids) -> np.ndarray:
         return np.arange(len(event_ids), dtype=np.int64)
     if object_kind(source) == "tables":
         given = source.get("events")
-        if given is None:
+        if given is None or "event_id" not in given:
             return np.full(len(event_ids), -1, dtype=np.int64)
         ids = id_strings(given["event_id"].reset_index(drop=True))
     else:

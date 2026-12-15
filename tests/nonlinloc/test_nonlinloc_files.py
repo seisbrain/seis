@@ -18,7 +18,8 @@ import pytest
 from aseis._aseis import nonlinloc as _nll
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from nll_helpers import PROJECTION, SAMPLE_SEED, Draws, pick_arrays, small_grids
+from nll_helpers import PROJECTION, Draws, pick_arrays, small_grids
+from shared import SAMPLE_SEED
 
 from aseis import nonlinloc as nll
 
@@ -159,6 +160,9 @@ def test_control():
         nll.parse_control(text="LOCGAU x 0.0\n")
     with pytest.raises(ValueError):
         nll.format_control([("LOCGAU", {"nonsense": 1})])
+    # a negative seed reads back as given
+    neg = nll.control_inputs(text=CONTROL.replace("CONTROL 1 54321", "CONTROL 1 -1"))
+    assert neg["locate"]["seed"] == -1
     # without a search: no locate arguments
     assert nll.control_inputs(text="LAYER 0 5 0 3 0 2.7 0\n")["locate"] is None
     with pytest.raises(ValueError):

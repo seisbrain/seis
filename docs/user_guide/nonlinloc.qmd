@@ -323,6 +323,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth, take-off angle.
 - **Comments:** search summary (`prob_max`, Vp/Vs), hypocenter in km.
+- **Codes** of `return_arrays`: `status` (`aseis.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
 - **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning`.
 
 ## Differences from the original
@@ -330,7 +331,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, the default (Grid2Time's Podvin-Lecomte method [@podvin1991], 6-8 times as fast as `"fmm"` in 3D), or 1.4% with `"fmm"` (fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]; closer to exact solutions on most test models). For exact NLLoc numbers, load Grid2Time grids with `read_grid`.
 - **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
-- **No fixed array limits**; several undefined or looping cases are fixed.
+- **No fixed array limits**; sizes are capped in `aseis.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 km, 0.4 m at 1000 km) and has a domain; degenerate `LAMBERT` cones are refused.
 - **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).
 

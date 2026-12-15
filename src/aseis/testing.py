@@ -102,7 +102,6 @@ def make_synthetic_dataset(
     pick_noise: float = 0.0,
     seed: int = 42,
     start: UTCDateTime | None = None,
-    station_radius_km: float | None = None,
 ) -> SyntheticDataset:
     """
     Make events, stations and exact first-arrival picks in a layered model.
@@ -115,15 +114,11 @@ def make_synthetic_dataset(
     ``station_radius`` and ``event_radius`` (km) are the radii of the
     station ring and of the event cluster around ``center``;
     ``depth_range`` (km below sea level) bounds the event depths.
-    ``station_radius_km`` is the former name of ``station_radius``, kept
-    until the NonLinLoc tests move to the new name.
 
     ``model`` (default :data:`DEFAULT_MODEL`) is copied: each dataset's
     ``model`` is its own, with its own arrays, so changing it changes
     neither the model given nor any other dataset.
     """
-    if station_radius_km is not None:
-        station_radius = station_radius_km
     model = copy.deepcopy(model or DEFAULT_MODEL)
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)

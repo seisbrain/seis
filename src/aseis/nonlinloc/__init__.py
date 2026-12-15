@@ -7,7 +7,6 @@ search) and NonLinLoc file formats. See :func:`locate` for catalogs,
 (:mod:`aseis.core.grid`) and projections :class:`aseis.core.proj.Projection`.
 """
 
-from aseis.nonlinloc._catalog import locate
 from aseis.nonlinloc._files import (
     CONTROL_FIELDS,
     control_inputs,
@@ -22,12 +21,7 @@ from aseis.nonlinloc._files import (
     write_obs,
     write_scatter,
 )
-from aseis.nonlinloc.core import (
-    DEFAULTS,
-    DROP_REASONS,
-    IGNORE_REASONS,
-    REASONS,
-    STATUS,
+from aseis.nonlinloc._warnings import (
     DuplicatePickWarning,
     EventSkippedWarning,
     GridFailedWarning,
@@ -35,6 +29,15 @@ from aseis.nonlinloc.core import (
     MissingStationWarning,
     NonLinLocWarning,
     PickSkippedWarning,
+)
+from aseis.nonlinloc.core import (
+    DEFAULTS,
+    DROP_REASONS,
+    IGNORE_REASONS,
+    LIMITS,
+    REASONS,
+    STATUS,
+    locate,
     locate_arrays,
     pdf_grid,
     station_label,
@@ -47,6 +50,7 @@ __all__ = [
     "DEFAULTS",
     "DROP_REASONS",
     "IGNORE_REASONS",
+    "LIMITS",
     "REASONS",
     "STATUS",
     "DuplicatePickWarning",

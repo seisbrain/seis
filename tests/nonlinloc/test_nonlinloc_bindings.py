@@ -4,8 +4,6 @@ hypothesis fuzzing and thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
-import subprocess
 import sys
 from collections import Counter
 
@@ -15,14 +13,8 @@ from aseis._aseis import common as _common
 from aseis._aseis import nonlinloc as _nll
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from nll_helpers import (
-    SAMPLE_SEED,
-    SEARCH,
-    Draws,
-    is_mapped,
-    pick_arrays,
-    small_grids,
-)
+from nll_helpers import SEARCH, Draws, is_mapped, pick_arrays, small_grids
+from shared import SAMPLE_SEED, run_with_threads
 
 from aseis import nonlinloc as nll
 from aseis.core import grid as G
@@ -73,13 +65,15 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
             **p, grids=g, search_grid=SEARCH, _debug_input_addresses=True, **kw
         )
         a = out["_input_addresses"]
-        assert a["time"] == _nll._data_address(p["time"])
-        assert a["error"] == _nll._data_address(p["error"])
-        assert a["offsets"] == _nll._data_address(p["offsets"])
-        assert a["weight"] == _nll._data_address(kw["weight"])
-        assert a["stream"] == _nll._data_address(kw["stream"])
+        assert a["time"] == _common._data_address(p["time"])
+        assert a["error"] == _common._data_address(p["error"])
+        assert a["offsets"] == _common._data_address(p["offsets"])
+        assert a["weight"] == _common._data_address(kw["weight"])
+        assert a["stream"] == _common._data_address(kw["stream"])
         for i, x in enumerate(g.values()):
-            assert a[f"grid_times[{i}]"] == _nll._data_address(x["time"].values)
+            # float32 grids: numpy's data pointer (common's helper takes
+            # float64, int64 and bool)
+            assert a[f"grid_times[{i}]"] == x["time"].values.ctypes.data
             assert a[f"grid_angles[{i}]"] == x["angles"].values.ctypes.data
         assert list(out["status"]) == [0, 0, 0]
 
@@ -116,8 +110,8 @@ def test_grid2time_inputs_are_borrowed():
     )
     assert out[-1] == {
         "_input_addresses": {
-            "model[0]": _nll._data_address(model),
-            "station_xyz": _nll._data_address(xyz),
+            "model[0]": _common._data_address(model),
+            "station_xyz": _common._data_address(xyz),
         }
     }
     assert len(out) == 3 and out[0]["times"].shape == (1, 21, 15)
@@ -134,7 +128,7 @@ def test_grid2time_inputs_are_borrowed():
     )
     a = out[-1]["_input_addresses"]
     assert [a["model[0]"], a["model[1]"]] == [
-        _nll._data_address(m) for m in (model, s_model)
+        _common._data_address(m) for m in (model, s_model)
     ]
 
 
@@ -225,7 +219,7 @@ def test_misaligned_or_odd_strided_inputs_are_rejected(grids, picks):
     with pytest.raises(ValueError, match="ascontiguousarray"):
         _nll.model_grid(raw[:8].reshape(2, 2, 2), 1.0)
     with pytest.raises(ValueError, match="ascontiguousarray"):
-        _nll._data_address(rec["t"])
+        _common._data_address(rec["t"])
 
 
 def test_validation(grids, picks):
@@ -445,15 +439,12 @@ def test_low_level_grid_functions():
             _nll.model_grid(*bad)
     with pytest.raises(ValueError, match="grid type"):
         _nll.model_grid(np.full((2, 2, 2), 5.0), 1.0, grid_type="BANANA")
-    assert _nll._data_address(np.zeros((2, 2), np.float32)) > 0
-    assert _nll._data_address(np.zeros(3, np.int64)) > 0
-    with pytest.raises(ValueError):
-        _nll._data_address(np.zeros(3, np.int8))
 
 
 def test_defaults_and_control_kwargs():
     assert _nll.DEFAULTS["search"] == "octree" and _nll.DEFAULTS["min_phases"] == 4
-    assert _nll.DEFAULTS["limits"]["max_grid_nodes"] == 2**27
+    assert _nll.LIMITS["max_grid_nodes"] == nll.LIMITS["max_grid_nodes"] == 2**27
+    assert "limits" not in _nll.DEFAULTS
     kw = _nll.control_inputs(
         "LOCSEARCH OCT 4 4 2 0.1 100 50 0 1\n"
         "LOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
@@ -461,6 +452,52 @@ def test_defaults_and_control_kwargs():
     )["locate"]
     assert kw["octree"] == (4, 4, 2, 0.1, 100, True) and kw["num_scatter"] == 50
     assert kw["search_shape"] == [5, 5, 5]
+    # a grid search takes no octree, so its keywords leave it out
+    grid = _nll.control_inputs(
+        "LOCSEARCH GRID 50\nLOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
+        "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
+    )["locate"]
+    assert grid["search"] == "grid" and "octree" not in grid
+    _nll.check_params(**grid)
+    assert set(kw) - {"search_shape", "search_origin", "search_spacing"} == set(
+        _nll.DEFAULTS
+    ) - {"mode", "max_memory", "solver", "grid_type", "qual2err"}
+
+
+def test_check_params():
+    """The location parameters are checked without data, with the search
+    grid when it is given."""
+    _nll.check_params()
+    _nll.check_params(**{k: None for k in ("method", "octree", "gau2")})
+    _nll.check_params(gau2=False, duplicates="keep", phase_ids=[("P", ["P"])])
+    with pytest.raises(TypeError, match="unexpected keyword argument 'nonsense'"):
+        _nll.check_params(nonsense=1)
+    for kw, match in [
+        ({"method": "L1"}, "method: .*location method L1 not supported"),
+        ({"duplicates": "some"}, "duplicates must be 'reject'"),
+        ({"search": "random"}, "search must be 'octree' or 'grid'"),
+        ({"octree": [10, 10, 5, 0.01, 20000, True]}, "octree: expected a tuple"),
+        ({"octree": (10, 10, 5, 0.01, -1, True)}, "octree"),
+        ({"gau2": True}, "gau2: expected"),
+        ({"phase_ids": "P"}, "phase_ids: expected"),
+        ({"projection": "NONE"}, "projection: expected an aseis Projection"),
+        ({"delays": [("A", "P")]}, "delays: expected"),
+        ({"exclude": [("A",)]}, "exclude: expected"),
+        ({"seed": -1}, "seed"),
+        ({"sigma_time": -1.0}, "LOCGAU"),
+        ({"search": "grid", "octree": (4, 4, 2, 0.1, 100, True)}, "octree applies"),
+        ({"search_shape": [2, 2, 2]}, "all of search_shape"),
+        (
+            {
+                "search_shape": [1, 2, 2],
+                "search_origin": [0.0] * 3,
+                "search_spacing": [1.0] * 3,
+            },
+            ">= 2 nodes per axis",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            _nll.check_params(**kw)
 
 
 # ------------------------------------------------------------- fuzzing
@@ -692,7 +729,6 @@ def test_fuzzing_reached_the_success_path(grids, picks):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-sys.path.insert(0, {here!r})
 from nll_helpers import SEARCH, pick_arrays, small_grids
 from aseis import nonlinloc as nll
 grids = small_grids(mode="3D", grid_spacing=1.0)
@@ -703,6 +739,8 @@ out = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, keep_scatter=True,
                         octree=(4, 4, 2, 0.1, 400, True))
 grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
                          keep_pdf=True, method="GAU_ANALYTIC")
+for r in (out, grid):
+    r["search_info"] = r["search_info"].to_pylist()
 times = [g["time"].values for g in grids.values()]
 angles = [g["angles"].values for g in grids.values()]
 sys.stdout.buffer.write(pickle.dumps((out, grid, times, angles)))
@@ -711,26 +749,11 @@ sys.stdout.buffer.write(pickle.dumps((out, grid, times, angles)))
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT.format(here=here)],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(pickle.loads(proc.stdout))
-    one, four = results
-    for a, b in zip(one[:2], four[:2], strict=True):
-        assert a.keys() == b.keys()
-        for key in a:
-            np.testing.assert_array_equal(a[key], b[key], err_msg=key)
-    for a, b in zip(one[2] + one[3], four[2] + four[3], strict=True):
-        np.testing.assert_array_equal(a, b)
+    path = (here, os.path.dirname(here))  # nll_helpers and shared
+    (out, grid, _, _), _ = run_with_threads(SCRIPT, path=path)
     # the oct-tree draws about num_scatter samples per event
-    assert len(one[0]["scatter"]) > 12 * 15 and (one[0]["status"] == 0).all()
-    assert len(one[1]["pdf"]) == 12 * 21 * 21 * 13
+    assert len(out["scatter"]) > 12 * 15 and (out["status"] == 0).all()
+    assert len(grid["pdf"]) == 12 * 21 * 21 * 13
 
 
 def test_model_grids_are_bounded():
@@ -789,7 +812,7 @@ def test_model_grid_inputs_are_borrowed():
     base = np.full((4, 3, 6), 5.0)
     for v in (base, base[::-1, :, ::2], base.astype(np.float32)):
         out, addresses = _nll.model_grid(v, 0.5, _debug_input_addresses=True)
-        assert addresses == {"velocity": _nll._data_address(v)}
+        assert addresses == {"velocity": v.ctypes.data}
         np.testing.assert_array_equal(out, 0.5 / v.astype(np.float64))
 
 

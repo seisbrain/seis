@@ -23,6 +23,7 @@ from nll_helpers import (
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Pick, QuantityError, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
+from shared import Unreadable
 
 from aseis import nonlinloc as nll
 from aseis.core import grid as G
@@ -30,7 +31,7 @@ from aseis.core import warnings as aw
 from aseis.core.params import Defaults
 from aseis.core.proj import Projection, as_projection
 from aseis.core.velocity import VelocityModel
-from aseis.nonlinloc._catalog import _search_grid
+from aseis.nonlinloc.core import _search_grid
 from aseis.testing import make_synthetic_dataset
 
 
@@ -204,7 +205,7 @@ def test_default_grids_ignore_which_stations_are_picked():
     """The default grids' top and reach come from all stations: an event
     picked only at sea-level stations gets the same origin whether or not
     another event of the call has picks at an elevated station."""
-    ds = make_synthetic_dataset(n_events=2, n_stations=8, station_radius_km=5.0, seed=5)
+    ds = make_synthetic_dataset(n_events=2, n_stations=8, station_radius=5.0, seed=5)
     high = ds.inventory[0][0]
     high.elevation = 300.0
     for cha in high.channels:
@@ -292,18 +293,6 @@ def test_warnings_and_skipped_data(synthetic):
     assert len(out[-1].origins) == 0 and len(out[-3].origins) == 0
     assert res["event_index"].tolist() == [0, 1, 2, 3, 4, 5, 8]
     assert nll.STATUS[int(res["status"][-1])] == "not_located"
-
-
-def test_long_warning_lists_are_cut():
-    with pytest.warns(
-        nll.LocationFailedWarning, match="25 things failed: e0, .* and 5 more"
-    ):
-        nll.core._warn(
-            nll.LocationFailedWarning, "things failed", [f"e{i}" for i in range(25)]
-        )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        nll.core._warn(nll.LocationFailedWarning, "things failed", [])
 
 
 def test_nothing_to_locate(synthetic):
@@ -926,12 +915,13 @@ def test_invalid_arguments(synthetic):
         nll.locate(ds.catalog, ds.inventory, ds.model, nonsense=1)
     # keywords of aseis.reference.nonlinloc.locate name their replacement
     for old, new in [
-        ("margin_km", "'margin'"),
-        ("max_depth_km", "'max_depth'"),
-        ("octtree", "'octree"),
-        ("default_uncertainty", "'pick_uncertainty'"),
+        ("margin_km", "margin"),
+        ("max_depth_km", "max_depth"),
+        ("octtree", "octree"),
+        ("default_uncertainty", "pick_uncertainty"),
     ]:
-        with pytest.raises(TypeError, match=f"'{old}' is now {new}"):
+        match = f"unexpected keyword argument '{old}': {new}"
+        with pytest.raises(TypeError, match=match):
             nll.locate(ds.catalog, ds.inventory, ds.model, **{old: 1})
     # the 6th octree value is the stop flag (the old scatter count is refused)
     for bad in [(10, 10, 5, 0.01, 20000, 1), (10, 10, 5, 0.01, 20000, 1000), (1, 2)]:
@@ -1025,14 +1015,9 @@ def test_copy_or_inplace(synthetic):
     assert [len(e.origins) for e in cat] == [n + 1 for n, _ in before]
 
 
-def test_parameters_are_checked_before_the_catalog(synthetic, monkeypatch):
-    """Parameter errors come before any work on the catalog."""
-    from aseis.nonlinloc import _catalog
-
-    def boom(*args):
-        raise AssertionError("catalog touched")
-
-    monkeypatch.setattr(_catalog, "_collect", boom)
+def test_parameters_are_checked_before_the_catalog(synthetic):
+    """Parameter errors come before any work on the catalog (which fails
+    when read)."""
     ds = synthetic
     bad = [
         {"sigma_time": -1.0},
@@ -1048,7 +1033,7 @@ def test_parameters_are_checked_before_the_catalog(synthetic, monkeypatch):
     ]
     for kwargs in bad:
         with pytest.raises(ValueError):
-            nll.locate(ds.catalog, ds.inventory, ds.model, **kwargs)
+            nll.locate(Unreadable(), ds.inventory, ds.model, **kwargs)
     with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
         nll.locate(list(ds.catalog), ds.inventory, ds.model)
 

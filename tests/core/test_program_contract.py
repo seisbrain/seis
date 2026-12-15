@@ -114,12 +114,13 @@ _HYPODD = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200.0
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
+#: Coarse travel-time and search grids, for speed.
+_NONLINLOC = dict(grid_spacing=1.0, search_spacing=2.0)
 
 #: The pick table of ``associate`` is not a catalog.
 _PICK_TABLE = "associate takes a pick table, not a catalog"
 
-#: One row per catalog-taking program. (NonLinLoc is not here yet; pick
-#: takes streams.)
+#: One row per catalog-taking program. (pick takes streams.)
 PROGRAMS = {
     "hash": Program(
         package="aseis.hash",
@@ -143,6 +144,14 @@ PROGRAMS = {
         data=lambda: _catalog_data(n_events=12, seed=3),
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **_HYPODD, **kw),
         bad=(dict(solver="qr"), "solver"),
+        summary=origins,
+    ),
+    "nonlinloc": Program(
+        package="aseis.nonlinloc",
+        verb="locate",
+        data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **_NONLINLOC, **kw),
+        bad=(dict(method="L1"), "method"),
         summary=origins,
     ),
     "growclust": Program(

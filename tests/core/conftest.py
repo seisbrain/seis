@@ -7,12 +7,6 @@ import warnings
 import pytest
 from obspy import read_events
 
-# pytest keeps only the last ``conftest`` module imported (this one, in a
-# full run) under that name, so ``from conftest import requires_reference``
-# in tests/nonlinloc may find this file: the same re-export as
-# tests/conftest.py, which stays until tests/nonlinloc imports from shared.
-from shared import env_flag, require_reference, requires_reference  # noqa: F401
-
 from aseis.testing import make_synthetic_dataset
 
 

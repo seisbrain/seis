@@ -9,25 +9,21 @@ original Grid2Time on a 3D model is in ``tests/grids.rs``
 from __future__ import annotations
 
 import inspect
-import os
-import pickle
-import subprocess
-import sys
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from aseis._aseis import nonlinloc as _nll
 from nll_helpers import MODEL, PROJECTION, is_mapped, stations
+from shared import run_with_threads
 
 from aseis import examples
 from aseis import nonlinloc as nll
 from aseis.core.grid import geometry, projection_of
 from aseis.core.proj import Projection
 from aseis.core.velocity import velocity_grid
-from aseis.nonlinloc import _catalog
+from aseis.nonlinloc import core
 from aseis.nonlinloc.core import _velocity_model
 
 
@@ -107,15 +103,14 @@ def test_default_search_spans_the_model(ex, monkeypatch):
     ``search_spacing``, to ``max_depth``; the grids are on the model's nodes
     and in its frame."""
     seen = []
-    real = _catalog.locate_arrays
+    real = core.locate_arrays
 
     def spy(*args, **kw):
         a = inspect.signature(real).bind(*args, **kw).arguments
-        if a["station"]:  # not the parameter check
-            seen.append((a["grids"], a["search_grid"], a["projection"]))
+        seen.append((a["grids"], a["search_grid"], a["projection"]))
         return real(*args, **kw)
 
-    monkeypatch.setattr(_catalog, "locate_arrays", spy)
+    monkeypatch.setattr(core, "locate_arrays", spy)
     cat = fresh().catalog
     nll.locate(cat, ex.inventory, velocity_model=ex.model, search_spacing=2.0)
     nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20.5)
@@ -230,20 +225,19 @@ def test_cropped_mapped_grids_are_borrowed(ex, tmp_path, monkeypatch):
     times = [g["time"].values for g in cropped]
     assert all(is_mapped(t) and not t.flags.c_contiguous for t in times)
     addresses = []
-    real = _catalog.locate_arrays
+    real = core.locate_arrays
 
     def spy(*args, **kw):
         out = real(*args, **kw, _debug_input_addresses=True)
-        if len(args[0]):  # not the parameter check
-            addresses.append(out.pop("_input_addresses"))
+        addresses.append(out.pop("_input_addresses"))
         return out
 
-    monkeypatch.setattr(_catalog, "locate_arrays", spy)
+    monkeypatch.setattr(core, "locate_arrays", spy)
     search = ([41, 41, 20], [-20.0, -20.0, 0.0], [1.0] * 3)
     out = nll.locate(ex.catalog, ex.inventory, grids=cropped, search_grid=search)
     (a,) = addresses
     for i, t in enumerate(times):
-        assert a[f"grid_times[{i}]"] == _nll._data_address(t)
+        assert a[f"grid_times[{i}]"] == t.ctypes.data  # float32
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model["vp"]))
     assert epi.max() < 0.04 and depth.max() < 0.1
 
@@ -253,10 +247,12 @@ import pickle, sys, warnings
 import numpy as np
 from aseis import examples, nonlinloc as nll
 warnings.simplefilter("ignore")
+solver = {solver!r}
 ex = examples.load("synthetic3d")
-grids = nll.travel_time_grids(ex.inventory, ex.model, solver=sys.argv[1])
+grids = nll.travel_time_grids(ex.inventory, ex.model, solver=solver)
 _, arrays = nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model,
-                       solver=sys.argv[1], return_arrays=True, keep_scatter=True)
+                       solver=solver, return_arrays=True, keep_scatter=True)
+arrays["search_info"] = arrays["search_info"].to_pylist()
 times = [g["time"].values for g in grids.values()]
 angles = [g["angles"].values for g in grids.values()]
 sys.stdout.buffer.write(pickle.dumps((arrays, times, angles)))
@@ -265,23 +261,8 @@ sys.stdout.buffer.write(pickle.dumps((arrays, times, angles)))
 
 @pytest.mark.parametrize("solver", ["plfd", "fmm"])
 def test_thread_count_does_not_change_3d_results(solver):
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT, solver],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(pickle.loads(proc.stdout))
-    (a1, t1, g1), (a4, t4, g4) = results
-    assert a1.keys() == a4.keys()
-    for key in a1:
-        np.testing.assert_array_equal(a1[key], a4[key], err_msg=key)
-    for x, y in zip(t1 + g1, t4 + g4, strict=True):
-        np.testing.assert_array_equal(x, y)
-    assert len(t1) == 32 and (a1["status"] == 0).all()
+    (arrays, times, _), _ = run_with_threads(SCRIPT.format(solver=solver))
+    assert len(times) == 32 and (arrays["status"] == 0).all()
 
 
 def small_model(x0: float = 100.0, n: int = 4, spacing: float = 0.1):
@@ -314,13 +295,13 @@ def test_spacings_rounded_from_the_node_coordinates():
     g = grids["XX_A_--", "P"]["time"]
     assert g.shape == (4, 4, 4) and geometry(g)[1] == (sp[0],) * 3
     _, *bounds, _ = _velocity_model(model, None)
-    assert _catalog._model_search_grid(bounds, None, None, sp[0]) == (
+    assert core._model_search_grid(bounds, None, None, sp[0]) == (
         [4, 4, 4],
         bounds[0],
         [sp[0]] * 3,
     )
     # a search spacing that does not fit keeps the nodes inside
-    shape = _catalog._model_search_grid(bounds, None, None, 0.25)[0]
+    shape = core._model_search_grid(bounds, None, None, 0.25)[0]
     assert shape == [2, 2, 2]
 
 
@@ -382,4 +363,4 @@ def test_dataset_phases_select_grids():
     g = g.assign(time=g["time"].copy())
     del g["time"].attrs["phase"]
     g.attrs["phase"] = "Pb"
-    assert "Pb" in _catalog._known_phases([g], None)
+    assert "Pb" in core._known_phases([g], None)

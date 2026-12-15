@@ -15,6 +15,7 @@ import pytest
 from obsplus.events import schema
 from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
+from shared import Unreadable
 
 from aseis import nonlinloc as nll
 from aseis.core import tables as T
@@ -195,7 +196,7 @@ def test_inplace(synthetic, two):
     # before any work: the catalog is not read
     with pytest.raises(ValueError, match="inplace=True modifies the input"):
         nll.locate(
-            Catalog.__new__(Unreadable),
+            Unreadable(),
             ds.inventory,
             ds.model,
             output="tables",
@@ -203,20 +204,12 @@ def test_inplace(synthetic, two):
         )
 
 
-class Unreadable(Catalog):
-    """An ObsPy catalog whose events cannot be read."""
-
-    @property
-    def events(self):
-        raise AssertionError("catalog read")
-
-
 def test_parameters_fail_before_the_catalog_is_read(synthetic):
     """Parameter and output errors come before the catalog is read (the
     sentinel itself fails when read)."""
     ds = synthetic
-    cat = Catalog.__new__(Unreadable)
-    with pytest.raises(AssertionError, match="catalog read"):
+    cat = Unreadable()
+    with pytest.raises(AssertionError, match="was read"):
         nll.locate(cat, ds.inventory, ds.model, **KW)
     for kwargs in (
         {"pick_uncertainty": math.inf},
@@ -309,7 +302,8 @@ def test_defaults_are_read_only():
     with pytest.raises(TypeError):
         nll.DEFAULTS["pick_uncertainty"] = 1.0  # type: ignore[index]
     with pytest.raises(TypeError):
-        nll.DEFAULTS["limits"]["max_grid_nodes"] = 1  # type: ignore[index]
+        nll.LIMITS["max_grid_nodes"] = 1  # type: ignore[index]
+    assert "limits" not in nll.DEFAULTS
     phase_ids = nll.DEFAULTS["phase_ids"]
     assert isinstance(phase_ids, tuple)
     assert all(isinstance(codes, tuple) for _, codes in phase_ids)
@@ -417,6 +411,18 @@ def test_event_index_is_the_catalog_position(synthetic):
     out, res = quiet_locate(Catalog([bad, cat[1], cat[2]]), ds, return_arrays=True)
     assert res["event_index"].tolist() == [0, 1, 2]
     new_origin_times(out, res)
+
+
+def test_event_index_of_tables(synthetic, two):
+    """For tables input, a mapping of tables too, ``event_index`` is the row
+    of the events table of the normalized tables (a mapping without an
+    ``events`` table included)."""
+    ds = synthetic
+    tables = T.to_tables(two)
+    given = {name: getattr(tables, name) for name in ("picks", "origins", "arrivals")}
+    for source in (tables, dict(given, events=tables.events), given):
+        _, res = quiet_locate(source, ds, return_arrays=True)
+        assert res["event_index"].tolist() == [0, 1]
 
 
 def test_preferred_origin_of_another_event(synthetic, two):

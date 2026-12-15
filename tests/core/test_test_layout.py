@@ -26,14 +26,6 @@ SHARED_DIRECTORIES = {"core"}
 #: Other prefixes of helper modules, per directory.
 HELPER_PREFIXES = {"inventory": {"stationxml"}, "nonlinloc": {"nll"}}
 
-#: Files that break the rules for now. The NonLinLoc test modules are
-#: renamed on the NonLinLoc branch, which rewrites tests/nonlinloc.
-ALLOWED = {
-    "nonlinloc/test_files.py",
-    "nonlinloc/test_grid.py",
-    "nonlinloc/test_catalog_core.py",
-}
-
 
 def layout_problems(paths) -> list[str]:
     """The rule each of ``paths`` (relative to ``tests/``, POSIX) breaks."""
@@ -44,7 +36,7 @@ def layout_problems(paths) -> list[str]:
         if count > 1:
             problems.append(f"{count} modules named {name}")
     for path in paths:
-        if str(path) in ALLOWED or path.name == "conftest.py":
+        if path.name == "conftest.py":
             continue
         if len(path.parts) == 1:
             continue  # tests/shared.py, ...
@@ -84,11 +76,6 @@ def test_test_files_follow_the_naming_rules():
     assert layout_problems(files) == []
 
 
-def test_allowed_files_exist():
-    """An entry of :data:`ALLOWED` goes when its file is renamed."""
-    assert set(python_files()) >= ALLOWED
-
-
 @pytest.mark.parametrize(
     ("paths", "problem"),
     [
@@ -114,7 +101,6 @@ def test_rules_catch_bad_names(paths, problem):
         ["shared.py", "core/_rich.py", "core/test_tables.py"],
         ["hash/test_hash_api.py", "hash/hash_helpers.py"],
         ["inventory/stationxml_helpers.py", "nonlinloc/nll_helpers.py"],
-        sorted(ALLOWED),
     ],
 )
 def test_rules_accept_good_names(paths):

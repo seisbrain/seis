@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import numpy as np
@@ -32,12 +33,20 @@ from aseis.core.grid import (
     station_label,
     time_dataset,
 )
-from aseis.core.params import Defaults
+from aseis.core.params import Defaults, reject_unknown
 from aseis.core.proj import Projection, as_projection
 from aseis.core.stations import StationsLike, channel_table
+from aseis.core.tables import stream_id as stream_id  # re-exported
+from aseis.core.times import epoch_seconds
 from aseis.core.velocity import VelocityModel, check_velocity_grid
-
-PROGRAM = "nonlinloc"
+from aseis.nonlinloc._catalog import collect, result_rows
+from aseis.nonlinloc._warnings import (
+    DuplicatePickWarning,
+    EventSkippedWarning,
+    GridFailedWarning,
+    LocationFailedWarning,
+    PickSkippedWarning,
+)
 
 DEFAULTS = Defaults(
     {
@@ -63,86 +72,75 @@ parameters come from the Rust crate; the grid sizing and pick values
 ``pick_uncertainty``) are those of this Python layer.
 """
 
+LIMITS = MappingProxyType(dict(_nll.LIMITS))
+"""
+Largest inputs of a call (more are a ``ValueError``), read-only:
+``max_grid_nodes`` nodes of a travel-time or 3D model grid,
+``max_search_nodes`` nodes of a grid search, ``max_octree_nodes`` oct-tree
+cells, ``max_scatter`` scatter samples (``num_scatter``), ``max_phases``
+the largest ``max_phases`` (an event's arrivals beyond ``max_phases`` are
+not used, not refused) and ``max_events`` events of a call.
+"""
+
 STATUS = dict(_nll.STATUS)
-"""Names of the location status codes (``status`` column)."""
+"""
+Meaning of the ``status`` codes of :func:`locate_arrays` (0: located).
+
+The reason an event was not located is a separate code
+(:data:`REASONS`), as are those of dropped picks and ignored arrivals.
+"""
 REASONS = dict(_nll.REASONS)
-"""Names of the reasons an event was not located (``reason`` column)."""
+"""
+Meaning of the ``reason`` codes of :func:`locate_arrays`: why an event
+was not located (0: none). Reason codes, not a status.
+"""
 DROP_REASONS = dict(_nll.DROP_REASONS)
-"""Names of the reasons a pick was dropped (``dropped_reason`` column)."""
+"""Meaning of the ``dropped_reason`` codes of :func:`locate_arrays`: why a pick
+was dropped."""
 IGNORE_REASONS = dict(_nll.IGNORE_REASONS)
-"""Names of the reasons an arrival was not used (``arrival_ignored`` column)."""
+"""Meaning of the ``arrival_ignored`` codes of :func:`locate_arrays`: why an
+arrival was not used (0: used)."""
 
+#: The location parameters of the binding (``**params``), which fills
+#: their defaults.
+_ENGINE_KEYWORDS = (
+    "search",
+    "octree",
+    "num_scatter",
+    "method",
+    "sigma_time",
+    "correlation_length",
+    "gau2",
+    "min_phases",
+    "max_phases",
+    "min_s_phases",
+    "max_station_distance",
+    "min_station_distance",
+    "duplicates",
+    "use_prior_weights",
+    "angles",
+    "phase_ids",
+    "projection",
+    "delays",
+    "exclude",
+    "seed",
+    "keep_scatter",
+    "keep_pdf",
+    "legacy_nonlinloc",
+)
+#: Those that :func:`locate` passes on as they are (it sets the projection
+#: and uses every pick's weight).
+_CATALOG_KEYWORDS = tuple(
+    k for k in _ENGINE_KEYWORDS if k not in ("projection", "use_prior_weights")
+)
 
-class NonLinLocWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.nonlinloc`."""
-
-
-class LocationFailedWarning(NonLinLocWarning, aw.LocationFailedWarning):
-    """Events not located (rejected on the grid boundary, too few phases...)."""
-
-
-class EventSkippedWarning(NonLinLocWarning, aw.EventSkippedWarning):
-    """Events left out: no usable picks."""
-
-
-class PickSkippedWarning(NonLinLocWarning, aw.PickSkippedWarning):
-    """
-    Picks not used, with the reason.
-
-    The reasons are no time, an invalid uncertainty, or a drop by the
-    location (``DROP_REASONS``: no grid, grid too small for the search
-    grid...). Picks on channels without coordinates
-    (:class:`MissingStationWarning`) and duplicates
-    (:class:`DuplicatePickWarning`) are skipped picks too.
-    """
-
-
-class MissingStationWarning(PickSkippedWarning, aw.MissingStationWarning):
-    """Picks on channels without coordinates (left out)."""
-
-
-class DuplicatePickWarning(PickSkippedWarning, aw.DuplicatePickWarning):
-    """
-    Picks dropped by the location as duplicates.
-
-    A duplicate is another pick of the same station and phase
-    (``duplicates``).
-    """
-
-
-class GridFailedWarning(NonLinLocWarning):
-    """Stations whose travel-time grid could not be computed."""
-
-
-def _warn(category: type[NonLinLocWarning], what: str, items: Sequence[str]) -> None:
-    """
-    One warning of ``category``: ``"<n> <what>: a, b and <m> more"``,
-    counting every item (:func:`aseis.core.warnings.warn_events`).
-    """
-    noun, _, rest = what.partition(" ")
-    aw.warn_events(category, rest, items, noun=noun, count=len(items))
-
-
-def stream_id(resource_id) -> int:
-    """
-    Return the random stream of an event, from its resource id alone.
-
-    :func:`locate` draws an event's pdf samples from this stream (with
-    ``seed``), so they do not depend on the other events of a call. Give
-    it as ``stream`` to :func:`locate_arrays` to sample the same way.
-
-    Parameters
-    ----------
-    resource_id : str or ResourceIdentifier
-        The event's resource id (a str, or an ObsPy or pydantic
-        ``ResourceIdentifier``).
-
-    Returns
-    -------
-    int
-        The stream id (:func:`aseis.core.tables.stream_id`).
-    """
-    return T.stream_id(resource_id)
+#: Keywords of :func:`aseis.reference.nonlinloc.locate` and their names here.
+_REPLACED = {
+    "margin_km": "margin",
+    "max_depth_km": "max_depth",
+    "octtree": "octree (with num_scatter for the scatter count)",
+    "default_uncertainty": "pick_uncertainty",
+}
 
 
 def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
@@ -157,13 +155,9 @@ def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
     )
 
 
-def _default(name: str, value):
-    return DEFAULTS.value(name, value)
-
-
 def _solver(solver: str | None) -> str:
     """The travel-time solver, checked before any work."""
-    solver = _default("solver", solver)
+    solver = DEFAULTS.value("solver", solver)
     if solver not in ("fmm", "plfd"):
         raise ValueError(f"solver must be 'fmm' or 'plfd', got {solver!r}")
     return solver
@@ -238,7 +232,7 @@ def _velocity_model(model, projection):
     given, must be), and cubic cells to rounding of the node coordinates,
     whose common spacing is returned for all three axes.
     """
-    limit = DEFAULTS["limits"]["max_grid_nodes"]
+    limit = LIMITS["max_grid_nodes"]
     if isinstance(model, xr.Dataset) and any(
         v.size > limit for v in model.data_vars.values()
     ):
@@ -444,12 +438,12 @@ def travel_time_grids(
             "velocity_model is a VelocityModel or a 3D model grid "
             f"(xarray.Dataset), not {type(velocity_model).__name__}"
         )
-    spacing = float(_default("grid_spacing", grid_spacing))
-    margin = float(_default("margin", margin))
-    max_depth = float(_default("max_depth", max_depth))
-    mode = _default("mode", mode)
-    angles = _default("angles", angles)
-    max_memory = int(_default("max_memory", max_memory))
+    spacing = float(DEFAULTS.value("grid_spacing", grid_spacing))
+    margin = float(DEFAULTS.value("margin", margin))
+    max_depth = float(DEFAULTS.value("max_depth", max_depth))
+    mode = DEFAULTS.value("mode", mode)
+    angles = DEFAULTS.value("angles", angles)
+    max_memory = int(DEFAULTS.value("max_memory", max_memory))
     solver = _solver(solver)
     if max_memory < 0:
         raise ValueError(f"max_memory must be >= 0, got {max_memory}")
@@ -528,7 +522,13 @@ def travel_time_grids(
             continue
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
         out[label, phase] = _time_grid(r, mode, origin, spacings, projection, attrs)
-    _warn(GridFailedWarning, "travel-time grid(s) failed", failed)
+    aw.warn_events(
+        GridFailedWarning,
+        "failed",
+        failed,
+        noun="travel-time grid(s)",
+        count=len(failed),
+    )
     return out
 
 
@@ -650,6 +650,29 @@ def _grid_inputs(grids) -> dict:
         "grid_spacing": np.array(spacings, dtype=float).reshape(-1, 3),
         "grid_source": np.array(sources, dtype=float).reshape(-1, 3),
         "grid_angles": angles,
+    }
+
+
+def _check_octree(octree) -> None:
+    """``TypeError`` for an ``octree`` of the old form (with the scatter count)."""
+    if octree is not None and not (
+        len(octree) == 6 and isinstance(octree[5], bool | np.bool_)
+    ):
+        raise TypeError(
+            "octree is (nx, ny, nz, min_node_size, max_nodes, "
+            "stop_on_min_node_size) with a bool last; the scatter count is "
+            f"num_scatter, got {octree!r}"
+        )
+
+
+def _search_inputs(search_grid) -> dict:
+    """The ``search_*`` arguments of the binding of a ``(shape, origin,
+    spacing)`` search grid."""
+    shape, origin, spacing = search_grid
+    return {
+        "search_shape": [int(v) for v in shape],
+        "search_origin": [float(v) for v in origin],
+        "search_spacing": [float(v) for v in spacing],
     }
 
 
@@ -850,45 +873,8 @@ def locate_arrays(
     list and ``a[i].as_py()`` one ``str``; a pyarrow scalar never equals a
     ``str``.
     """
-    shape, origin, spacing = search_grid
     projection = as_projection(projection)
-    if octree is not None and not (
-        len(octree) == 6 and isinstance(octree[5], bool | np.bool_)
-    ):
-        raise TypeError(
-            "octree is (nx, ny, nz, min_node_size, max_nodes, "
-            "stop_on_min_node_size) with a bool last; the scatter count is "
-            f"num_scatter, got {octree!r}"
-        )
-    kwargs = {
-        "weight": None if weight is None else np.asarray(weight, dtype=np.float64),
-        "instrument": None if instrument is None else [str(s) for s in instrument],
-        "stream": None if stream is None else np.asarray(stream, dtype=np.int64),
-        "search": search,
-        "octree": octree,
-        "num_scatter": num_scatter,
-        "method": method,
-        "sigma_time": sigma_time,
-        "correlation_length": correlation_length,
-        "gau2": gau2,
-        "min_phases": min_phases,
-        "max_phases": max_phases,
-        "min_s_phases": min_s_phases,
-        "max_station_distance": max_station_distance,
-        "min_station_distance": min_station_distance,
-        "duplicates": duplicates,
-        "use_prior_weights": use_prior_weights,
-        "angles": angles,
-        "phase_ids": phase_ids,
-        "projection": projection,
-        "delays": delays,
-        "exclude": exclude,
-        "seed": seed,
-        "keep_scatter": keep_scatter,
-        "keep_pdf": keep_pdf,
-        "legacy_nonlinloc": legacy_nonlinloc,
-        "_debug_input_addresses": _debug_input_addresses,
-    }
+    _check_octree(octree)
     out = _nll.locate(
         [str(s) for s in station],
         [str(s) for s in phase],
@@ -896,10 +882,12 @@ def locate_arrays(
         np.asarray(error, dtype=np.float64),
         np.asarray(offsets, dtype=np.int64),
         **_grid_inputs(grids),
-        search_shape=[int(v) for v in shape],
-        search_origin=[float(v) for v in origin],
-        search_spacing=[float(v) for v in spacing],
-        **kwargs,
+        **_search_inputs(search_grid),
+        weight=None if weight is None else np.asarray(weight, dtype=np.float64),
+        instrument=None if instrument is None else [str(s) for s in instrument],
+        stream=None if stream is None else np.asarray(stream, dtype=np.int64),
+        _debug_input_addresses=_debug_input_addresses,
+        **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
     )
     if projection is None or projection.kind == "identity":
         # no map projection: NLLoc's TRANS NONE puts y and x there
@@ -909,6 +897,527 @@ def locate_arrays(
     out["scatter"] = samples[:, :3]
     out["scatter_ln_pdf"] = samples[:, 3]
     return out
+
+
+def _nodes_inside(lo: float, hi: float, spacing: float) -> int:
+    """Nodes ``lo + i * spacing`` from ``lo`` up to ``hi`` at most."""
+    n = math.floor((hi - lo) / spacing) + 1
+    if n > 1 and lo + (n - 1) * spacing > hi:  # rounded past hi
+        n -= 1
+    return n
+
+
+def _search_grid(xy_points, z_top, max_depth, margin, spacing):
+    """
+    The automatic search grid: horizontally, nodes from the stations' box
+    minus ``margin`` (as the reference wrapper's LOCGRID) and inside the
+    box plus ``margin``, so any grid covering that box (as those of
+    ``travel_time_grids`` with the same ``margin``) covers it whatever the
+    spacing; vertically, from ``z_top`` down to ``max_depth``.
+    """
+    origin, shape = [], []
+    for v in xy_points:
+        lo, hi = min(v) - margin, max(v) + margin
+        origin.append(lo)
+        shape.append(_nodes_inside(lo, hi, spacing))
+    nz = math.ceil((max_depth - z_top) / spacing - 1e-9) + 1
+    return [*shape, nz], [*origin, z_top], [spacing] * 3
+
+
+def _model_search_grid(bounds, search_grid, max_depth, spacing):
+    """
+    The search grid of a 3D model with node ``(origin, spacing, shape)``
+    ``bounds``: by default nodes from the model's first node to its last
+    (to ``max_depth``); a given ``search_grid`` or ``max_depth`` must lie
+    inside the model.
+    """
+    origin, sp, shape = bounds
+    hi = [o + (n - 1) * s for o, s, n in zip(origin, sp, shape, strict=True)]
+    model_hi = list(hi)
+    if max_depth is not None:
+        if not origin[2] < float(max_depth) <= hi[2]:
+            raise ValueError(
+                f"max_depth {max_depth} is outside the 3D velocity model "
+                f"(depth {origin[2]} to {hi[2]} km)"
+            )
+        hi[2] = float(max_depth)
+    if search_grid is None:
+        n = []
+        for lo, h, top in zip(origin, hi, model_hi, strict=True):
+            # a whole number of steps rounded below it keeps its last node
+            # while that node is inside the model (and the grids)
+            count = (h - lo) / spacing
+            k = round(count)
+            if abs(count - k) < 1e-9 and lo + k * spacing <= top:
+                n.append(k + 1)
+            else:
+                n.append(_nodes_inside(lo, h, spacing))
+        return n, list(origin), [spacing] * 3
+    g_shape, g_origin, g_sp = search_grid
+    for a, name in enumerate(("x", "y", "depth")):
+        lo = float(g_origin[a])
+        top = lo + (int(g_shape[a]) - 1) * float(g_sp[a])
+        if lo < origin[a] or top > hi[a]:
+            raise ValueError(
+                f"search_grid {name} {lo} to {top} km is outside the 3D velocity "
+                f"model ({origin[a]} to {hi[a]} km)"
+            )
+    return search_grid
+
+
+def _positive(name: str, value) -> float:
+    v = float(value)
+    if not (math.isfinite(v) and v > 0):
+        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
+    return v
+
+
+def _projection(grids, projection: Projection | None) -> Projection | None:
+    """
+    The map projection of a location: that of the grids, which must agree
+    with each other and with ``projection``. Catalogs need latitudes and
+    longitudes, so grids without one (``TRANSFORM NONE``) need
+    ``projection``, and ``NONE`` itself is refused.
+    """
+    if projection is not None and projection.kind == "identity":
+        raise ValueError("locating a catalog needs a map projection, not NONE")
+    if grids is None:
+        return projection
+    found = set()
+    for g in grids:
+        p = projection_of(g)
+        found.add("NONE" if p is None or p.kind == "identity" else p.to_string())
+    if len(found) > 1:
+        raise ValueError(
+            "the grids use different projections (NONE: no projection): "
+            f"{sorted(found)}"
+        )
+    (text,) = found or {"NONE"}
+    if text == "NONE":
+        if projection is None:
+            raise ValueError(
+                "the grids have no map projection (TRANSFORM NONE); give projection="
+            )
+        return projection
+    if projection is not None and projection.to_string() != text:
+        raise ValueError(
+            f"projection {projection.to_string()!r} is not that of the grids ({text!r})"
+        )
+    return Projection.from_string(text)
+
+
+def _known_phases(grids, phase_ids) -> set[str]:
+    """Phase codes NLLoc resolves: those of the grids and phase ids."""
+    ids = DEFAULTS["phase_ids"] if phase_ids is None else phase_ids
+    phases = {_grid_phase(g) for g in grids}
+    known = {p for p in phases if isinstance(p, str)}
+    return known | {c for p, codes in ids for c in (p, *codes)}
+
+
+def locate(
+    catalog,
+    stations: StationsLike,
+    velocity_model: VelocityModel | xr.Dataset | None = None,
+    *,
+    grids=None,
+    projection=None,
+    search_grid=None,
+    grid_spacing: float | None = None,
+    search_spacing: float | None = None,
+    margin: float | None = None,
+    max_depth: float | None = None,
+    pick_uncertainty: float | None = None,
+    solver: str | None = None,
+    search: str | None = None,
+    octree=None,
+    num_scatter: int | None = None,
+    method: str | None = None,
+    sigma_time: float | None = None,
+    correlation_length: float | None = None,
+    gau2=None,
+    min_phases: int | None = None,
+    max_phases: int | None = None,
+    min_s_phases: int | None = None,
+    max_station_distance: float | None = None,
+    min_station_distance: float | None = None,
+    duplicates: str | None = None,
+    angles: bool | None = None,
+    phase_ids=None,
+    delays=None,
+    exclude=None,
+    seed: int | None = None,
+    keep_scatter: bool | None = None,
+    keep_pdf: bool | None = None,
+    legacy_nonlinloc: bool | None = None,
+    output: str | None = None,
+    inplace: bool = False,
+    return_arrays: bool = False,
+    **extra,
+):
+    """
+    Locate the events of a catalog, as NLLoc does.
+
+    Travel times come from ``grids`` (e.g. :func:`travel_time_grids` or
+    :func:`aseis.core.grid.read_grid` of Grid2Time files, labelled
+    ``NET_STA_LOC``) or are computed from ``velocity_model`` for the picked
+    stations (2D grids of a 1D model, 3D grids of a 3D model; see
+    :func:`travel_time_grids` for how their times compare with
+    NonLinLoc's). Each event's P and S picks are located by oct-tree search
+    on a grid covering all ``stations`` plus ``margin`` km (its nodes within
+    ``margin`` of the stations' box), down to ``max_depth`` km, or with a 3D
+    model on the model's own volume (see Notes). The search grid,
+    projection and depths depend only on the stations and parameters, so
+    an event gets the same location alone or with others (events outside
+    the grid end on its boundary and are rejected). Parameters that are None
+    take their value from :data:`DEFAULTS`.
+
+    Parameters
+    ----------
+    catalog : Catalog, Event or EventTables
+        Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
+        obsplus pydantic catalog or event, or event tables (anything
+        :func:`aseis.core.tables.to_tables` reads).
+    stations : Inventory or DataFrame
+        Coordinates of the picked channels.
+    velocity_model : VelocityModel or xarray.Dataset, optional
+        Layered model (depths km below sea level), or a 3D model grid
+        (:func:`aseis.core.velocity.velocity_grid`), if ``grids`` is None.
+    grids : mapping or iterable of grids, optional
+        Travel-time grids, as in :func:`locate_arrays`; their projection is
+        used.
+    projection : Projection or str, optional
+        Map projection (:class:`aseis.core.proj.Projection` or its text); by
+        default that of the grids or of a 3D model, or azimuthal
+        equidistant around ``stations``.
+    search_grid : tuple, optional
+        ``(shape, origin, spacing)`` of the search grid (km, depth below
+        sea level), instead of the automatic one.
+    grid_spacing : float, default 0.5
+        Node spacing (km) of travel-time grids computed from a 1D model.
+    search_spacing : float, default 1.0
+        Node spacing (km) of the automatic search grid.
+    margin : float, default 30.0
+        Horizontal margin (km) of the automatic search grid around the
+        stations; not with a 3D model.
+    max_depth : float, default 40.0
+        Bottom (km below sea level) of the automatic search grid; with
+        ``grids``, by default the bottom of the shallowest grid, with a 3D
+        model that of the model (see Notes).
+    pick_uncertainty : float, default 0.05
+        Error (s) of picks without a time uncertainty.
+    solver : str, default "plfd"
+        Solver of computed travel-time grids, ``"plfd"`` or ``"fmm"`` (see
+        :func:`travel_time_grids`).
+    search : str, default "octree"
+        ``"octree"`` or ``"grid"``, as in :func:`locate_arrays`.
+    octree : tuple, default (10, 10, 5, 0.01, 20000, True)
+        Oct-tree parameters, as in :func:`locate_arrays`.
+    num_scatter : int, default 1000
+        Number of pdf samples, as in :func:`locate_arrays`.
+    method : str, default "EDT_OT_WT"
+        Likelihood, as in :func:`locate_arrays`.
+    sigma_time : float, default 0.2
+        Travel-time error (s), as in :func:`locate_arrays`.
+    correlation_length : float, default 0.0
+        Correlation length (km), as in :func:`locate_arrays`.
+    gau2 : tuple or bool, default (0.02, 0.05, 2.0)
+        ``LOCGAU2`` parameters, as in :func:`locate_arrays`.
+    min_phases : int, default 4
+        Fewest phases to locate an event.
+    max_phases : int, default 2000
+        Most phases used.
+    min_s_phases : int, default 0
+        Fewest S phases to locate an event.
+    max_station_distance : float, default 9999.0
+        Ignore stations farther from the search grid centre (km).
+    min_station_distance : float, default -1.0
+        Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
+        off).
+    duplicates : str, default "reject"
+        Repeated station-phase picks, as in :func:`locate_arrays`.
+    angles : bool, default True
+        Report take-off angles from the grids' angle grids.
+    phase_ids : sequence of (str, list of str), optional
+        ``LOCPHASEID`` pairs, as in :func:`locate_arrays`.
+    delays : sequence of (str, str, float), default ()
+        ``LOCDELAY`` station corrections, as in :func:`locate_arrays`.
+    exclude : sequence of (str, str), default ()
+        ``LOCEXCLUDE`` arrivals to ignore, as in :func:`locate_arrays`.
+    seed : int, default 0
+        Random seed of the pdf samples (see Notes).
+    keep_scatter : bool, default False
+        Return the pdf samples (with ``return_arrays``).
+    keep_pdf : bool, default False
+        Return the pdf (with ``return_arrays``).
+    legacy_nonlinloc : bool, default False
+        Reproduce the original's defects, as in :func:`locate_arrays`.
+    output : str, optional
+        ``"obspy"``, ``"pydantic"`` or ``"tables"``; by default the kind of
+        ``catalog`` (:func:`aseis.core.tables.check_output`).
+    inplace : bool, default False
+        Add the origins to the events of ``catalog`` instead of to copies
+        (needs ``output`` of the input's kind).
+    return_arrays : bool, default False
+        Also return the result of :func:`locate_arrays` (pdf, scatter...).
+
+    Returns
+    -------
+    Catalog or EventTables, or tuple
+        The catalog, as ``output``, in which each located event has a new
+        preferred origin: time, latitude, longitude and depth (m) of the
+        maximum-likelihood point; errors from the covariance; the 68%
+        confidence ellipsoid (m); quality (phase and station counts, RMS,
+        gaps, distances in degrees); arrivals linked to the picks
+        (residual, posterior weight, distance in degrees, azimuth, take-off
+        angle from down, station correction); and comments with the search
+        summary and the rectangular coordinates. Events not located keep
+        their origins. With ``return_arrays``, ``(catalog, arrays)``:
+        ``arrays["event_index"]`` maps result rows to the events' positions
+        in ``catalog`` (rows of its events table for tables input), also
+        when the event tables leave an event out. Results share unchanged
+        objects with the input; deepcopy to edit them (every output event
+        has its own lists, but picks, unchanged origins and other children
+        are the input's objects).
+
+    Warns
+    -----
+    LocationFailedWarning
+        One warning listing the events not located.
+    PickSkippedWarning
+        One per reason, listing the picks left out (no time, an infinite or
+        negative uncertainty, or dropped by the location).
+    MissingStationWarning
+        Picks on channels without coordinates.
+    DuplicatePickWarning
+        Picks dropped as duplicates.
+    EventSkippedWarning
+        Events without usable picks.
+
+    Notes
+    -----
+    With ``grids``, the automatic search grid starts no higher than the
+    grids and ends at their bottom; its horizontal extent is not reduced,
+    so the grids must reach it (as those of :func:`travel_time_grids` with
+    the same ``margin`` do, for any ``search_spacing``). Picks of smaller
+    grids are dropped as ``grid_too_small`` with a
+    :class:`PickSkippedWarning`.
+
+    With a 3D model, the travel-time grids are on the model's nodes and in
+    its frame (:func:`travel_time_grids`), and the automatic search grid
+    spans the model, from its first node to its last (to ``max_depth``)
+    with ``search_spacing``. ``grid_spacing`` and ``margin`` are refused, a
+    ``projection`` other than the model's, a ``max_depth`` or a
+    ``search_grid`` outside the model raise ``ValueError``, and picks of
+    stations outside the model are dropped (with a
+    :class:`GridFailedWarning` and a :class:`PickSkippedWarning`), as are
+    S picks when the model has no ``vs``.
+
+    The random stream of each event is :func:`aseis.core.tables.stream_ids`
+    of its row of the event tables: of its resource id (a repeat shares
+    the stream of the first), or of its content when it has none.
+
+    All warnings subclass :class:`NonLinLocWarning` and, where one exists,
+    the shared kind of :mod:`aseis.core.warnings`. Events that the event
+    tables leave out are unchanged too, with the shared warnings of
+    :mod:`aseis.core.tables`.
+    """
+    reject_unknown("locate", extra, _REPLACED)
+    # parameters first, so errors come before any work on the catalog
+    params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
+    _check_octree(octree)
+    output = T.check_output(output, source=catalog, inplace=inplace)
+    if grids is None and velocity_model is None:
+        raise ValueError("give a velocity_model or grids")
+    grids = None if grids is None else _grid_list(grids)
+    model = None
+    if grids is None and isinstance(velocity_model, xr.Dataset):
+        if grid_spacing is not None or margin is not None:
+            raise ValueError(
+                "grid_spacing and margin: a 3D velocity model fixes the grids and "
+                "the search volume (its nodes and bounds); leave them out"
+            )
+        model, *bounds, projection = _velocity_model(velocity_model, projection)
+    uncertainty = _positive(
+        "pick_uncertainty", DEFAULTS.value("pick_uncertainty", pick_uncertainty)
+    )
+    spacing = _positive(
+        "search_spacing", DEFAULTS.value("search_spacing", search_spacing)
+    )
+    grid_spacing = _positive(
+        "grid_spacing", DEFAULTS.value("grid_spacing", grid_spacing)
+    )
+    margin = float(DEFAULTS.value("margin", margin))
+    if not (math.isfinite(margin) and margin >= 0):
+        raise ValueError(f"margin must be finite and >= 0, got {margin!r}")
+    solver = _solver(solver)
+    if max_depth is not None and not math.isfinite(float(max_depth)):
+        raise ValueError(f"max_depth must be finite, got {max_depth!r}")
+    projection = _projection(grids, as_projection(projection))
+    if model is not None:
+        search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
+    _nll.check_params(
+        **({} if search_grid is None else _search_inputs(search_grid)), **params
+    )
+
+    # NonLinLoc reads picks (and the phases of the reference origin's
+    # arrivals), so an unreadable origin leaves out only that origin
+    tables = T.to_tables(catalog, need_origin=False)
+    ev = tables.events
+    picks = collect(tables, stations, uncertainty)
+    order = np.unique(picks["event"].to_numpy(dtype=np.int64))
+    skipped = (
+        ev["event_id"]
+        .to_numpy(dtype=object)[np.setdiff1d(np.arange(len(ev)), order)]
+        .tolist()
+    )
+    aw.warn_events(
+        EventSkippedWarning,
+        "without usable picks skipped",
+        skipped,
+        count=len(skipped),
+    )
+    if not len(order):
+        out = T.output_results(catalog, tables, {}, output=output, inplace=inplace)
+        return (out, None) if return_arrays else out
+
+    # The projection, search grid and depths come from the stations and
+    # the parameters only, so an event's location does not depend on the
+    # other events of the call (convention 12).
+    every = _station_rows(stations)
+    lat = np.array([v[0] for v in every.values()])
+    lon = np.array([v[1] for v in every.values()])
+    if projection is None:
+        projection = _centre_projection(lat, lon)
+    lab = list(dict.fromkeys(picks["label"]))
+    ax, ay = projection.to_xy(lat, lon)
+    az = np.array([v[2] for v in every.values()])
+    if search_grid is None:
+        if max_depth is None:
+            max_depth = (
+                DEFAULTS["max_depth"]
+                if grids is None
+                else min(
+                    o[-1] + (n[-1] - 1) * s[-1] for o, s, n in map(geometry, grids)
+                )
+            )
+        bottom = float(max_depth)
+        z_top = math.floor(az.min() / spacing) * spacing - spacing
+        if grids is not None:
+            # inside the grids: NLLoc rejects grids the search grid leaves
+            z_top = max([z_top, *(geometry(g)[0][-1] for g in grids)])
+            bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
+        search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing)
+    shape, origin, sp = search_grid
+    if model is not None:
+        # the phases the model has velocities of; picks of the others have
+        # no grid
+        phases = [p for p in ("P", "S") if _MODEL_VARIABLE[p] in model.data_vars]
+        computed = travel_time_grids(
+            stations, model, phases=phases, labels=lab, solver=solver
+        )
+        grids = list(computed.values())
+    elif grids is None:
+        # reach from each station to the far corners of the search grid,
+        # and the top above every station: the grids of the picked stations
+        # are those computed for all stations
+        cx = [origin[0], origin[0] + (shape[0] - 1) * sp[0]]
+        cy = [origin[1], origin[1] + (shape[1] - 1) * sp[1]]
+        reach = max(
+            math.hypot(a - x, b - y)
+            for x, y in zip(ax, ay, strict=True)
+            for a in cx
+            for b in cy
+        )
+        bottom = origin[2] + (shape[2] - 1) * sp[2]
+        top = min(
+            origin[2], math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
+        )
+        computed = travel_time_grids(
+            stations,
+            cast(VelocityModel, velocity_model),
+            projection=projection,
+            grid_spacing=grid_spacing,
+            max_distance=1.05 * reach + 2 * grid_spacing,
+            max_depth=bottom + grid_spacing,
+            top=top,
+            mode="2D",
+            labels=lab,
+            solver=solver,
+        )
+        grids = list(computed.values())
+
+    known = _known_phases(grids, phase_ids)
+    # the pick's own phase code (Pn, Pg...) selects grids, phase ids,
+    # delays and exclusions, unless only its P/S is known
+    hint = picks["phase_hint"].astype(str).str.strip().to_numpy(dtype=object)
+    phase = np.where(
+        np.isin(hint, list(known)), hint, picks["phase"].to_numpy(dtype=object)
+    )
+    event = picks["event"].to_numpy(dtype=np.int64)
+    offsets = np.append(np.searchsorted(event, order), len(picks))
+    stream = T.stream_ids(ev)[order]
+    result = locate_arrays(
+        picks["label"].tolist(),
+        phase.tolist(),
+        epoch_seconds(picks["time"].to_numpy()),
+        picks["error"].to_numpy(dtype=np.float64),
+        offsets.astype(np.int64),
+        grids,
+        search_grid,
+        stream=stream,
+        projection=projection,
+        **params,
+    )
+    result["event_index"] = _positions(catalog, ev["event_id"])[order]
+    dropped = [
+        (int(k), DROP_REASONS[int(r)])
+        for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
+    ]
+    ids = picks["resource_id"].to_numpy(dtype=object)
+    repeated = [str(ids[k]) for k, r in dropped if r == "duplicate"]
+    aw.warn_events(
+        DuplicatePickWarning,
+        "dropped as duplicates",
+        repeated,
+        noun="pick(s)",
+        count=len(repeated),
+    )
+    unused = [f"{ids[k]} ({r})" for k, r in dropped if r != "duplicate"]
+    aw.warn_events(
+        PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
+    )
+    located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
+    results = result_rows(tables, picks, order, result, projection, located)
+    out = T.output_results(catalog, tables, results, output=output, inplace=inplace)
+    return (out, result) if return_arrays else out
+
+
+def _positions(catalog, event_ids) -> np.ndarray:
+    """
+    The position of each event of the tables of ``catalog`` (``event_ids``):
+    its row of the normalized events table for tables input (a mapping of
+    tables too), else its position in the catalog
+    (:func:`aseis.core.tables.source_positions`).
+    """
+    if T.object_kind(catalog) == "tables":
+        return np.arange(len(event_ids), dtype=np.int64)
+    return T.source_positions(catalog, event_ids)
+
+
+def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
+    """
+    Whether each event of ``result`` (event ids ``ids``) was located; one
+    :class:`LocationFailedWarning` lists the others, with the reason.
+    """
+    status = np.array([STATUS[int(v)] for v in result["status"]], dtype=object)
+    located = status == "located"
+    failed = []
+    for k in np.flatnonzero(~located):
+        reason = REASONS[int(result["reason"][k])]
+        why = status[k] if reason == "none" else f"{status[k]}, {reason}"
+        failed.append(f"{ids[k]} ({why})")
+    aw.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
+    return located
 
 
 def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.DataArray:

@@ -5,7 +5,9 @@
 # - coverage: Python and Rust line coverage with floors.
 # - wheels: an sdist and one abi3 wheel (cp314-abi3) per platform, each
 #   installed (not the source tree) and tested on Python 3.15 only, to
-#   save CI time. Python 3.14 runs in the lint and coverage jobs (the io
+#   save CI time. The macOS arm64 wheel is cross-compiled on the Intel
+#   runner and only checked to be arm64: arm64 runners are too often not
+#   acquired. Python 3.14 runs in the lint and coverage jobs (the io
 #   extra's h5py and numcodecs publish no 3.15 wheels yet).
 #   Free-threaded Pythons (3.14t, 3.15t) are not built: abi3 does not cover
 #   them.
@@ -196,7 +198,9 @@ jobs:
           - { platform: linux-x86_64, runner: ubuntu-24.04, target: x86_64, manylinux: auto }
           - { platform: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64, manylinux: auto }
           - { platform: musllinux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2 }
-          - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, manylinux: "off" }
+          # Cross-compiled on the Intel runner: arm64 macOS runners are often
+          # not acquired. The arm64 wheel is built but not tested in CI.
+          - { platform: macos-arm64, runner: macos-15-intel, target: aarch64-apple-darwin, manylinux: "off" }
           - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, manylinux: "off" }
           - { platform: windows-x86_64, runner: windows-2025, target: x64, manylinux: "off" }
     steps:
@@ -221,6 +225,18 @@ jobs:
               *) echo "::error::$w is not tagged cp314-abi3"; exit 1 ;;
             esac
           done
+      # Nothing runs the cross-compiled macOS arm64 wheel, so at least check
+      # that its extension module is arm64.
+      - name: Check the macOS arm64 wheel's architecture
+        if: matrix.platform == 'macos-arm64'
+        shell: bash
+        run: |
+          mkdir -p /tmp/wheel && unzip -q -o dist/*.whl -d /tmp/wheel
+          for so in /tmp/wheel/aseis/*.so; do
+            archs=$(lipo -archs "$so")
+            echo "$so: $archs"
+            [ "$archs" = arm64 ] || { echo "::error::$so is $archs, not arm64"; exit 1; }
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.platform }}
@@ -236,11 +252,11 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.15"]
-        platform: [linux-x86_64, linux-aarch64, macos-arm64, macos-x86_64, windows-x86_64]
+        # No macos-arm64: its runners are too often not acquired (see build).
+        platform: [linux-x86_64, linux-aarch64, macos-x86_64, windows-x86_64]
         include:
           - { platform: linux-x86_64, runner: ubuntu-24.04, golden_exact: "1" }
           - { platform: linux-aarch64, runner: ubuntu-24.04-arm, golden_exact: "" }
-          - { platform: macos-arm64, runner: macos-15, golden_exact: "" }
           - { platform: macos-x86_64, runner: macos-15-intel, golden_exact: "" }
           - { platform: windows-x86_64, runner: windows-2025, golden_exact: "" }
     env:

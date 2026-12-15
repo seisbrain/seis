@@ -12,13 +12,13 @@ tbl-colwidths: [30, 9, 19, 42]
 Locate first. The example events share one mechanism, strike/dip/rake 30/60/90 (auxiliary plane 210/30/90):
 
 ```{python}
-import aseis.hash
-import aseis.hypoinverse
+import aseis.hash as ahash
+import aseis.hypoinverse as hypo
 from aseis import examples
 
 ex = examples.load()
-located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
-cat = aseis.hash.focal_mechanisms(located, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+cat = ahash.focal_mechanisms(located, ex.inventory, ex.model)
 fm = cat[0].preferred_focal_mechanism()
 p = fm.nodal_planes.nodal_plane_1
 print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")

@@ -37,11 +37,12 @@ print("input unchanged:", st[0].stats.get("processing") is None)
 
 ```{python}
 import obspy
-from aseis.waveform import from_obspy, to_obspy
+
+import aseis.waveform as wf
 
 plain = obspy.read()
-st = from_obspy(plain)          # shares the data arrays
-back = to_obspy(st)             # plain ObsPy objects, same arrays
+st = wf.from_obspy(plain)       # shares the data arrays
+back = wf.to_obspy(st)          # plain ObsPy objects, same arrays
 print(st[0].data is plain[0].data, back[0].data is plain[0].data)
 ```
 

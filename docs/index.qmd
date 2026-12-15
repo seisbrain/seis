@@ -51,22 +51,22 @@ Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 `examples.load()` gives 12 synthetic events at 16 stations, starting about 3 km off, with the truth in `ex.truth`. `dt` holds differential times (travel-time differences of event pairs at shared stations).
 
 ```{python}
-import aseis.growclust
-import aseis.hash
-import aseis.hypodd
-import aseis.hypoinverse
-import aseis.nonlinloc
+import aseis.growclust as grow
+import aseis.hash as ahash
+import aseis.hypodd as hdd
+import aseis.hypoinverse as hypo
+import aseis.nonlinloc as nll
 from aseis import examples
 
 ex = examples.load()
 cat, inv, model = ex.catalog, ex.inventory, ex.model
 dt = ex.differential_times
 
-located = aseis.hypoinverse.locate(cat, inv, model)
-probabilistic = aseis.nonlinloc.locate(cat, inv, model)
-clustered = aseis.growclust.relocate(located, inv, dt, model)
-relocated = aseis.hypodd.relocate(located, inv, model, catalog_dt=dt)
-mechanisms = aseis.hash.focal_mechanisms(located, inv, model)
+located = hypo.locate(cat, inv, model)
+probabilistic = nll.locate(cat, inv, model)
+clustered = grow.relocate(located, inv, dt, model)
+relocated = hdd.relocate(located, inv, model, catalog_dt=dt)
+mechanisms = ahash.focal_mechanisms(located, inv, model)
 ```
 
 Median distance from the true hypocenters (exact synthetic picks, not a benchmark):
@@ -76,14 +76,15 @@ Median distance from the true hypocenters (exact synthetic picks, not a benchmar
 #| code-summary: "Error code"
 import numpy as np
 import pandas as pd
-from aseis.core import to_tables
+
+from aseis import core
 
 truth = ex.truth.set_index("event_id")
 
 
 def median_error(catalog):
     """Median distance (m) of the preferred origins from the truth."""
-    o = to_tables(catalog).origins.query("preferred").set_index("event_id")
+    o = core.to_tables(catalog).origins.query("preferred").set_index("event_id")
     t = truth.loc[o.index]
     m_per_degree = 111_195
     east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude))

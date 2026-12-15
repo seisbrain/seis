@@ -105,9 +105,9 @@ print(f"RMS {o1.quality.standard_error * 1000:.0f} ms")
 #| fig-alt: "Two maps of the P velocity at 10 km depth: the whole model with the stations and events, and a close-up of the true epicenters with those located in the 3D model (on them) and in the layered model (about 1 km east)."
 import numpy as np
 
-from aseis.core.proj import Projection
+from aseis.core import proj
 
-frame = Projection.from_string(ex3.model.attrs["projection"])
+frame = proj.Projection.from_string(ex3.model.attrs["projection"])
 
 
 def east_north(lat, lon):
@@ -193,7 +193,7 @@ nll.write_obs(
 # The search grid of aseis.nonlinloc.locate with these grids: 1 km nodes
 # from the stations' box minus 30 km to within the box plus 30 km, and from
 # the grids' top to within their bottom.
-from aseis.core.grid import geometry, projection_of
+from aseis.core import grid
 
 first = next(iter(grids.values()))
 xs = [g.attrs["source"][0] for g in grids.values()]
@@ -201,11 +201,11 @@ ys = [g.attrs["source"][1] for g in grids.values()]
 x0, y0 = min(xs) - 30, min(ys) - 30
 nx = int(max(xs) + 30 - x0) + 1
 ny = int(max(ys) + 30 - y0) + 1
-(_, z0), (_, dz), (_, n) = geometry(first)
+(_, z0), (_, dz), (_, n) = grid.geometry(first)
 nz = int((n - 1) * dz) + 1
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321
-TRANS {projection_of(first).trans}
+TRANS {grid.projection_of(first).trans}
 LOCFILES ./picks.obs NLLOC_OBS ./time/aseis ./loc/aseis
 LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1
 LOCGRID {nx} {ny} {nz} {x0} {y0} {z0} 1.0 1.0 1.0 PROB_DENSITY SAVE
@@ -222,7 +222,7 @@ LOCANGLES ANGLES_YES 5
 ```{python}
 from glob import glob
 
-from aseis.core.grid import read_grid
+from aseis.core import grid
 
 control = nll.control_inputs("nlloc.in")
 picks = nll.obs_inputs(
@@ -230,7 +230,7 @@ picks = nll.obs_inputs(
     qual2err=control["qual2err"],
     phase_ids=control["phase_ids"],
 )
-grids = [read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
+grids = [grid.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
 out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(
     f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",

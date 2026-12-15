@@ -10,6 +10,7 @@ title: "Inventories and instrument responses"
 
 ```{python}
 import obspy
+
 import aseis
 
 st = aseis.read()                 # ObsPy's example stream, as an aseis Stream
@@ -45,11 +46,12 @@ The inventory holds the parsed document. ObsPy's `Network`, `Station` and `Chann
 
 ```{python}
 import numpy as np
-from aseis.inventory import fft_frequencies, response_spectrum
+
+import aseis.inventory as ainv
 
 response = inv.get_response("BW.RJOB..EHZ", obspy.UTCDateTime(2009, 8, 24))
-f = fft_frequencies(t_samp=0.01, nfft=1024)
-h = response_spectrum(response, f, output="VEL")
+f = ainv.fft_frequencies(t_samp=0.01, nfft=1024)
+h = ainv.response_spectrum(response, f, output="VEL")
 print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 ```
 

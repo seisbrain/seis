@@ -10,11 +10,11 @@ tbl-colwidths: [30, 12, 16, 42]
 ## Example
 
 ```{python}
-import aseis.hypoinverse
+import aseis.hypoinverse as hypo
 from aseis import examples
 
 ex = examples.load()
-located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 o, t = located[0].preferred_origin(), ex.truth.iloc[0]
 print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
@@ -39,11 +39,11 @@ os.chdir("data/hypoinverse")
 from pathlib import Path
 
 read = lambda name: Path(name).read_text()
-data = aseis.hypoinverse.read_dataset(
+data = hypo.read_dataset(
     read("testone.sta"), read("testone.phs"), delays=read("testone.del")
 )
-_, crh = aseis.hypoinverse.read_crh(read("gey.crh"))
-out = aseis.hypoinverse.locate_arrays(
+_, crh = hypo.read_crh(read("gey.crh"))
+out = hypo.locate_arrays(
     **data,
     p_model=crh,
     vp_vs=1.78,  # the commands POS, RMS, DIS, DI1 and WET

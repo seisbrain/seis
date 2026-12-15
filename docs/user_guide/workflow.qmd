@@ -32,24 +32,25 @@ Picks → associate → locate → relocate → focal mechanisms, all in pandas 
 # Plain DataFrames made from the example dataset stand in for your own.
 import warnings
 
-from aseis import examples
-from aseis.core import station_table, to_tables
+from aseis import core, examples
 
 ex = examples.load()
-picks = to_tables(ex.catalog).picks[
+picks = core.to_tables(ex.catalog).picks[
     ["event_id", "network", "station", "phase_hint", "time", "polarity", "onset"]
 ].copy()
 picks["event_id"] = picks["event_id"].str.replace("smi:local/synthetic/event/", "ev")
-stations = station_table(ex.inventory)
+stations = core.station_table(ex.inventory)
 ```
 
 ```{python}
 import pandas as pd
-from aseis import VelocityModel
+
+import aseis
+from aseis import core
 
 events = pd.DataFrame({"event_id": picks["event_id"].unique()})
 tables = {"events": events, "picks": picks}
-model = VelocityModel.from_vp_vs_ratio(
+model = aseis.VelocityModel.from_vp_vs_ratio(
     depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
 )
 picks.head(3)
@@ -62,9 +63,9 @@ picks.head(3)
 ## 2. Locate
 
 ```{python}
-import aseis.hypoinverse
+import aseis.hypoinverse as hypo
 
-located = aseis.hypoinverse.locate(
+located = hypo.locate(
     tables, stations, model, use_catalog_trial=False, output="tables"
 )
 ```
@@ -76,20 +77,20 @@ located = aseis.hypoinverse.locate(
 GrowClust needs differential times: make them from the picks, or add your own cross-correlation times ([columns](growclust.qmd#example)).
 
 ```{python}
-import aseis.growclust
+import aseis.growclust as grow
 
-dt = aseis.growclust.catalog_differential_times(located)
-relocated = aseis.growclust.relocate(located, stations, dt, model)
+dt = grow.catalog_differential_times(located)
+relocated = grow.relocate(located, stations, dt, model)
 ```
 
-HypoDD instead: `aseis.hypodd.relocate(located, stations, model)`.
+HypoDD instead: `hdd.relocate(located, stations, model)` (`import aseis.hypodd as hdd`).
 
 ## 4. Focal mechanisms
 
 ```{python}
-import aseis.hash
+import aseis.hash as ahash
 
-result = aseis.hash.focal_mechanisms(relocated, stations, model)
+result = ahash.focal_mechanisms(relocated, stations, model)
 ```
 
 ## Results
@@ -105,4 +106,4 @@ result.focal_mechanisms[
 ].round().head(3)
 ```
 
-`from_tables(result, "obspy")` gives an ObsPy catalog, for example to write QuakeML.
+`core.from_tables(result, "obspy")` gives an ObsPy catalog, for example to write QuakeML.

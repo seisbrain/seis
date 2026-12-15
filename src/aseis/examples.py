@@ -3,11 +3,11 @@ Example datasets for trying out the programs.
 
 Every program page of the documentation starts from one of these::
 
-    import aseis.hypoinverse
+    import aseis.hypoinverse as hypo
     from aseis import examples
 
     ex = examples.load()
-    located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 """
 
 from __future__ import annotations

@@ -27,9 +27,9 @@ An ObsPy `Inventory`, or a DataFrame with `network`, `station`, `latitude`, `lon
 `aseis.VelocityModel` is a 1D model of constant-velocity layers: tops in km below sea level, velocities in km/s.
 
 ```{python}
-from aseis import VelocityModel
+import aseis
 
-model = VelocityModel.from_vp_vs_ratio(
+model = aseis.VelocityModel.from_vp_vs_ratio(
     depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
 )
 ```
@@ -52,12 +52,12 @@ Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Pr
 The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. The `synthetic3d` example holds a 3D model and picks computed in it:
 
 ```{python}
-import aseis.growclust
+import aseis.growclust as grow
 from aseis import examples
 
 ex3 = examples.load("synthetic3d")
 print(dict(ex3.model.sizes), ex3.model.attrs["projection"])
-relocated = aseis.growclust.relocate(
+relocated = grow.relocate(
     ex3.catalog, ex3.inventory, ex3.differential_times, ex3.model
 )
 ```
@@ -67,7 +67,9 @@ relocated = aseis.growclust.relocate(
 Keyword arguments, no control files. Each program page maps every option to the original's parameter.
 
 ```python
-aseis.hypoinverse.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
+import aseis.hypoinverse as hypo
+
+hypo.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
 ```
 
 `None` takes the program's default from its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
@@ -95,19 +97,18 @@ The input catalog is not changed. The result shares unchanged objects (picks, ea
 Catalogs are converted once into pandas tables (events, origins, picks, arrivals, focal mechanisms, ...), the quickest way to see every result:
 
 ```{python}
-import aseis.hypoinverse
-from aseis import examples
-from aseis.core import from_tables, to_tables
+import aseis.hypoinverse as hypo
+from aseis import core, examples
 
 ex = examples.load()
-tables = aseis.hypoinverse.locate(
-    to_tables(ex.catalog), ex.inventory, ex.model
+tables = hypo.locate(
+    core.to_tables(ex.catalog), ex.inventory, ex.model
 )
 origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```
 
-Pass tables between programs, then `from_tables(tables, "obspy")` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
+Pass tables between programs, then `core.from_tables(tables, "obspy")` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
 
 ## Warnings
 

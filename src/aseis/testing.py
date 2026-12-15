@@ -281,7 +281,7 @@ print(json.dumps([before, thread_census()]))
 def assert_runs_on_aseis_pool(
     code: str, *, threads: int = 2, env: dict | None = None, timeout: float = 300
 ) -> dict[str, int]:
-    """
+    r"""
     Linux only: run ``code`` (Python source calling aseis) in a new Python
     process with ``RAYON_NUM_THREADS=threads`` and assert that its parallel
     work ran on aseis's pool, not rayon's global one: afterwards the
@@ -292,11 +292,13 @@ def assert_runs_on_aseis_pool(
 
     A program test passes the calls of its entry points::
 
-        assert_runs_on_aseis_pool(
-            "from aseis.testing import make_synthetic_dataset\n"
-            "import aseis.hash as h\n"
-            "d = make_synthetic_dataset()\n"
-            "h.focal_mechanisms(d.catalog, d.inventory, d.model)\n",
+        from aseis import testing
+
+        testing.assert_runs_on_aseis_pool(
+            "import aseis.hash as ahash\n"
+            "from aseis import testing\n"
+            "d = testing.make_synthetic_dataset()\n"
+            "ahash.focal_mechanisms(d.catalog, d.inventory, d.model)\n",
             threads=3,
         )
 

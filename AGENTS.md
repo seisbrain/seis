@@ -58,6 +58,31 @@ Every program package has the same shape and the same names. A new program copie
 | Binding | `crates/aseis-py/src/<prog>.rs`: one `common::settings!` list (gives `apply`, `dump` and `DEFAULTS`), `check_params`, inputs read through `common::Table` or views, outputs through `common::Columns`/`columns!`, work in `common::detach` | `hash.rs` |
 | I/O (Wave 3, R13) | `aseis.<prog>.io.read_<file>(path=None, *, text=None)` and `write_<file>`; until then the readers keep their present forms | |
 
+## Imports in docs and examples
+
+Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts import every aseis module the same way, with the same alias everywhere, and call through it (`hypo.locate(...)`), never `from aseis.<program> import ...` or `aseis.<program>.<function>(...)`. Prose that names a module or function keeps the full name (`aseis.hypoinverse.locate`). Library code, tests and hidden setup chunks in the docs (`#| echo: false`, which readers never see) may import as they need.
+
+| Module | Import |
+|---|---|
+| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`, `VelocityModel`) | `import aseis`, then `aseis.read(...)` |
+| `aseis.hypoinverse` | `import aseis.hypoinverse as hypo` |
+| `aseis.nonlinloc` | `import aseis.nonlinloc as nll` |
+| `aseis.growclust` | `import aseis.growclust as grow` |
+| `aseis.hypodd` | `import aseis.hypodd as hdd` |
+| `aseis.hash` | `import aseis.hash as ahash` |
+| `aseis.pyocto` | `import aseis.pyocto as octo` |
+| `aseis.pick` | `import aseis.pick as apick` |
+| `aseis.waveform` | `import aseis.waveform as wf` |
+| `aseis.inventory` | `import aseis.inventory as ainv` |
+| `aseis.io` | `import aseis.io as aio` |
+| `aseis.core`, `aseis.examples`, `aseis.testing` | `from aseis import core, examples, testing`, then `core.to_tables(...)`, `examples.load()` |
+| `aseis.core` submodules | by module name: `from aseis.core import grid, proj, velocity`, then `proj.Projection(...)` |
+| a program's file readers | through the alias: `grow.io.read_events(...)`, `hdd.io.read_inputs(...)` |
+| ObsPy | `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`) |
+| numpy, pandas, xarray, matplotlib.pyplot | `np`, `pd`, `xr`, `plt` |
+
+An alias is the module name or the community's short name; where that name is taken (the builtin `hash`, the stdlib `io`, the variables `pick` and `inv`), it gets an `a` prefix, as `aw` is `aseis.core.warnings`. Do not name variables after these aliases or the imported core submodules. A new module adds its alias here first. (Existing PyOcto scripts may still `import aseis.pyocto as pyocto` to run unchanged; aseis's own docs use `octo`.)
+
 ## Bindings and zero copy
 
 - Take arrays as `PyReadonlyArray1/2<T>` and use `.as_array()` views; do not convert to `Vec` on the way in.

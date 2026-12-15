@@ -29,11 +29,11 @@ Python 3.14 or newer. The wheels are self-contained: no compiler or original bin
 ## Example
 
 ```python
-import aseis.hypoinverse
+import aseis.hypoinverse as hypo
 from aseis import examples
 
 ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
-located = aseis.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 depth = located[0].preferred_origin().depth / 1000
 print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
 ```

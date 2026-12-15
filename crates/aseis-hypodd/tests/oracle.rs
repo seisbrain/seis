@@ -7,7 +7,7 @@
 //! `build/` in the workspace.
 //!
 //! Without them the tests print why and pass, unless
-//! `ASEIS_REQUIRE_REFERENCE` is set (and not `0`): then they fail. The
+//! `ASEIS_ORACLE` is set (and not `0`): then they fail. The
 //! example 2 and 3 tests are `#[ignore]`d because they are slow in debug
 //! builds; the integration pass runs them with `cargo test --release --
 //! --include-ignored`.

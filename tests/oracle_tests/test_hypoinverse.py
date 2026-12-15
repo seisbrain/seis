@@ -25,6 +25,8 @@ from aseis.hypoinverse import locate
 from aseis.reference.hypoinverse import locate as reference
 from aseis.testing import make_synthetic_dataset
 
+pytestmark = requires_reference("hyp2000")
+
 TOLERANCE = dict(
     horizontal=0.05,  # km
     depth=0.1,  # km
@@ -130,36 +132,36 @@ CASES = {
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
 }
 
-_RUNS: dict = {}
-
 
 @pytest.fixture(scope="module")
-def oracle():
-    """The original's results, run once per dataset and case."""
+def oracle(dataset):
+    """The original's results on ``dataset``, run once per case. The cache
+    lives as long as the dataset: one keyed by ``id(dataset)`` outlived
+    it, and the noisy dataset, allocated where the exact one had been,
+    got the exact one's results (whose pick ids it does not have)."""
+    runs = {}
 
-    def run(dataset, case):
-        key = (id(dataset), case)
-        if key not in _RUNS:
+    def run(case):
+        if case not in runs:
             options, elevation = CASES[case]
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
-                _RUNS[key] = reference(
+                runs[case] = reference(
                     dataset.catalog,
                     elevated(dataset, elevation),
                     dataset.model,
                     **options,
                 )
-        return _RUNS[key]
+        return runs[case]
 
     return run
 
 
-@requires_reference("hyp2000")
 @pytest.mark.parametrize("case", list(CASES))
 @pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
 def test_matches_reference(dataset, oracle, case, legacy):
     options, elevation = CASES[case]
-    theirs = oracle(dataset, case)
+    theirs = oracle(case)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ours = locate(
@@ -234,7 +236,6 @@ def located_both(cat, dataset, stations=None, **kw):
     return solution(ours), solution(theirs)
 
 
-@requires_reference("hyp2000")
 def test_reference_minute_is_the_first_cards(one_event):
     # S000's picks (P on HHZ, S on HHE: two cards) 900 s late: listed last,
     # the window anchored on the first card leaves them out and the event
@@ -255,7 +256,6 @@ def test_reference_minute_is_the_first_cards(one_event):
     assert results[0] is not None and results[1] is None
 
 
-@requires_reference("hyp2000")
 def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
     # S013 and S014 have the same, earliest, P time: the trial starts below
     # the one listed last. Without iterations the location is the trial's.
@@ -281,7 +281,6 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
     assert moved > 0.3, moved
 
 
-@requires_reference("hyp2000")
 @pytest.mark.parametrize(
     "late", [900.0, 1100.0, "999.99", "1000.00"], ids=lambda x: f"late{x}"
 )
@@ -328,7 +327,6 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     assert len(arrivals[0]) == len(picks) - (not on_card)
 
 
-@requires_reference("hyp2000")
 def test_datum_matches_the_reference(one_event):
     # The depth datum at the same location, computed by each program: the
     # mean elevation of the five closest sites. One channel per site at
@@ -372,7 +370,6 @@ def test_datum_matches_the_reference(one_event):
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
 
 
-@requires_reference("hyp2000")
 def test_reference_arrivals_keep_the_catalog_order(one_event):
     # hyp2000 writes its phase lines in its own order; the wrapper's
     # arrivals follow the catalog's picks, as the port's do.

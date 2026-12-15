@@ -1,7 +1,7 @@
 """
 Differential tests against the original PyOcto (``pyocto==0.2.2`` from
-PyPI, see :mod:`aseis.reference.pyocto`); they skip when it is not
-installed. Legacy mode (``legacy_pyocto=True``) must reproduce the
+PyPI, see :mod:`aseis.reference.pyocto`); they run with ``pytest
+--oracle``. Legacy mode (``legacy_pyocto=True``) must reproduce the
 original bit for bit; the default mode differs only where the cache of
 tried pick groups mattered (PORTING.md, deviation 1), which these inputs
 do not reach.
@@ -21,13 +21,12 @@ import numpy as np
 import pandas as pd
 import pytest
 from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
+from shared import requires_reference
 
 import aseis.pyocto as po
 from aseis.reference import pyocto as ref
 
-pytestmark = pytest.mark.skipif(
-    not ref.available(), reason=f"pyocto=={ref.VERSION} is not installed"
-)
+pytestmark = requires_reference("pyocto")
 
 SDIST = os.environ.get("ASEIS_PYOCTO_SDIST", "")
 DATA = Path(SDIST) / "tests" / "data"

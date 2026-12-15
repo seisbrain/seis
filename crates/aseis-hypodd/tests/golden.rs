@@ -20,7 +20,7 @@
 //!   ``ASEIS_HYPODD_GOLDEN_DIR``, else `build/reference/golden/hypodd/` of
 //!   the workspace (ignored by git), and written there by
 //!   ``ASEIS_GOLDEN_PRINT``. When they are missing, a note says the
-//!   example pins were skipped (with ``ASEIS_REQUIRE_REFERENCE`` it is an
+//!   example pins were skipped (with ``ASEIS_ORACLE`` it is an
 //!   error instead: the examples are there, so their pins must be too): the example cases then check only that
 //!   one thread gives the same as four (their digests are compared, but a
 //!   mismatch fails only with ``ASEIS_GOLDEN_EXACT``), and the oracle
@@ -397,7 +397,7 @@ fn read_fixture(path: &Path) -> String {
 
 /// What to say of the missing pins at `path` of example case `name`: a
 /// note (`Ok`), or an error (`Err`) when the reference is `required`
-/// (``ASEIS_REQUIRE_REFERENCE``), since the examples are then present but
+/// (``ASEIS_ORACLE``), since the examples are then present but
 /// their pins are not.
 fn missing_pins(name: &str, path: &Path, required: bool) -> Result<String, String> {
     let fix = format!(
@@ -407,7 +407,7 @@ fn missing_pins(name: &str, path: &Path, required: bool) -> Result<String, Strin
     );
     if required {
         return Err(format!(
-            "{name}: the example pins {} are missing and ASEIS_REQUIRE_REFERENCE is \
+            "{name}: the example pins {} are missing and ASEIS_ORACLE is \
              set; {fix}",
             path.display()
         ));
@@ -425,7 +425,7 @@ fn missing_example_pins_fail_when_the_reference_is_required() {
     let note = missing_pins("example", path, false).unwrap();
     assert!(note.contains("pins skipped") && note.contains("ASEIS_GOLDEN_PRINT=1"));
     let error = missing_pins("example", path, true).unwrap_err();
-    assert!(error.contains("ASEIS_REQUIRE_REFERENCE"), "{error}");
+    assert!(error.contains("ASEIS_ORACLE"), "{error}");
     assert!(error.contains("ASEIS_GOLDEN_PRINT=1") && error.contains("/nowhere"));
 }
 

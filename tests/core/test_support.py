@@ -19,10 +19,10 @@ from _timing import best_time
 from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
-from shared import env_flag, requires_reference
+from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import aseis
-from aseis.core import events, programs, relative, select, traveltime, velocity
+from aseis.core import events, relative, select, traveltime, velocity
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.velocity import (
@@ -621,56 +621,11 @@ class TestMakeObjects:
         assert origin < 2 * bare_origin, (origin, bare_origin)
 
 
-def _ph2dt_weights(tmp_path, weights: list[list[float]]) -> dict:
-    """
-    The dt.ct weight that HypoDD's ph2dt (run as a black box) writes for
-    each station of two events whose P picks have the given weights.
-    """
-    stations = [f"ST{k}" for k in range(len(weights[0]))]
-    (tmp_path / "station.dat").write_text(
-        "".join(f"{s} {35 + 0.01 * k} -117.0\n" for k, s in enumerate(stations))
-    )
-    lines = []
-    for e, ws in enumerate(weights, start=1):
-        lines.append(f"# 2020 1 1 0 0 {10 * e}.0 35.0 -117.0 5.0 1.0 0 0 0 {e}")
-        lines += [
-            f"{s} {1 + 0.1 * k + 0.01 * e:.4f} {w} P"
-            for k, (s, w) in enumerate(zip(stations, ws, strict=True))
-        ]
-    (tmp_path / "phase.dat").write_text("\n".join(lines) + "\n")
-    (tmp_path / "ph2dt.inp").write_text("station.dat\nphase.dat\n0 500 10 10 1 1 100\n")
-    programs.run_program("ph2dt", ["ph2dt.inp"], cwd=tmp_path)
-    out = {}
-    for line in (tmp_path / "dt.ct").read_text().splitlines():
-        parts = line.split()
-        if parts and parts[0] != "#":
-            out[parts[0]] = float(parts[3])
-    return out
-
-
 class TestDifferentialTimeWeights:
-    WEIGHTS = ([1.0, 0.5, 1.0, 0.8, 0.3, 0.0], [1.0, 0.5, 0.5, 0.2, 0.6, 1.0])
+    WEIGHTS = PICK_WEIGHTS
 
     def _catalog(self):
-        t0 = UTCDateTime(2020, 1, 1)
-        out = []
-        for e, ws in enumerate(self.WEIGHTS, start=1):
-            origin = ev.Origin(
-                time=t0 + 10 * e, latitude=35.0, longitude=-117.0, depth=5000.0
-            )
-            picks = []
-            for k, w in enumerate(ws):
-                pick = ev.Pick(
-                    time=origin.time + 1 + 0.1 * k + 0.01 * e,
-                    waveform_id=ev.WaveformStreamID("XX", f"ST{k}"),
-                    phase_hint="P",
-                )
-                picks.append(pick)
-                origin.arrivals.append(
-                    ev.Arrival(pick_id=pick.resource_id, phase="P", time_weight=w)
-                )
-            out.append(ev.Event(picks=picks, origins=[origin]))
-        return ev.Catalog(events=out)
+        return weighted_picks_catalog(self.WEIGHTS)
 
     def test_mean_of_pick_weights(self):
         dt = relative.catalog_differential_times(self._catalog())
@@ -694,15 +649,6 @@ class TestDifferentialTimeWeights:
         del cat[1].origins[0].arrivals[:]
         dt = relative.catalog_differential_times(cat)
         assert dt["weight"].tolist() == pytest.approx([0.5 * (a + 1.0) for a in first])
-
-    @requires_reference("ph2dt")
-    def test_agrees_with_ph2dt(self, tmp_path):
-        theirs = _ph2dt_weights(tmp_path, self.WEIGHTS)
-        dt = relative.catalog_differential_times(self._catalog())
-        ours = dict(zip(dt["station"], dt["weight"], strict=True))
-        assert ours.keys() == theirs.keys()
-        for station, weight in theirs.items():
-            assert ours[station] == pytest.approx(weight, abs=5e-5), station
 
 
 class TestGrowClustInputs:

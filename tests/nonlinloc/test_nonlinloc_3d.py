@@ -3,7 +3,7 @@ NonLinLoc with 3D velocity models: ``travel_time_grids`` and ``locate``
 with a model grid (:func:`aseis.core.velocity.velocity_grid`). The
 original Grid2Time on a 3D model is in ``tests/grids.rs``
 (``laterally_varying_model_matches_original``); NLLoc on 3D grids in
-``test_nonlinloc_reference.py``.
+``tests/oracle_tests/test_nonlinloc.py``.
 """
 
 from __future__ import annotations

@@ -1,7 +1,6 @@
 """
-Differential tests against the originals: ObsPy's ``obspy.signal.trigger``
-(always available) and FilterPicker 1.1.0 (PyPI ``filterpicker``, skipped
-when it is not installed).
+Differential tests against ObsPy's ``obspy.signal.trigger`` (always
+available; FilterPicker 1.1.0 is compared in ``tests/oracle_tests``).
 
 Tolerances: the STA/LTA functions run the same float64 operations as
 ObsPy's C in the same order (classic and recursive are bit-identical here;
@@ -14,9 +13,6 @@ one sample.
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 import numpy as np
 import pytest
 from obspy.signal import trigger as obspy_trigger
@@ -24,14 +20,6 @@ from pick_helpers import RATE, onset_signal, three_component, wavelet
 
 import aseis.pick as ap
 import aseis.reference.pick as ref
-
-needs_filterpicker = pytest.mark.skipif(
-    not ref.have_filterpicker110(), reason="filterpicker 1.1.0 is not installed"
-)
-
-#: The ``tests`` directory of a copy of the original repository, whose data
-#: are not committed here: set ``ASEIS_FILTERPICKER_TESTS`` to use them.
-FILTERPICKER_TESTS = Path(os.environ.get("ASEIS_FILTERPICKER_TESTS", "/nonexistent"))
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -189,86 +177,6 @@ def test_ar_aic_legacy_matches_obspy():
         assert abs(legacy["p"][0] - round(tp * RATE)) <= 1
         assert abs(legacy["s"][0] - round(ts * RATE)) <= 1
         assert abs(fixed["p"][0] - p) <= 30 and abs(fixed["s"][0] - s) <= 100
-
-
-def _fp_case(seed: int):
-    rng = np.random.default_rng(seed)
-    n = 5000
-    x = rng.normal(size=n)
-    for at in (1500 + 700 * seed, 3800):
-        x += wavelet(n, at, rng.uniform(5, 50), rng.uniform(2, 15))
-    return x
-
-
-@needs_filterpicker
-@pytest.mark.parametrize("seed", range(3))
-@pytest.mark.parametrize(
-    "config",
-    [
-        dict(),
-        dict(filter_window=1.0, long_window=2.0, up_window=0.1),
-        dict(trigger_threshold=6.0, pick_threshold=4.0),
-        dict(period_ratio=3),
-    ],
-)
-def test_filterpicker_legacy_matches_filterpicker110(seed, config):
-    x = _fp_case(seed)
-    theirs, cf = ref.filterpicker110(x, RATE, **config)
-    ours = ap.filterpicker_arrays(x, RATE, legacy_filterpicker110=True, **config)
-    from aseis._aseis import pick as _pick
-
-    mine = _pick.filterpicker(
-        [x],
-        np.array([RATE]),
-        legacy_filterpicker110=True,
-        characteristic=True,
-        **config,
-    )["characteristic"][0]
-    np.testing.assert_allclose(mine, cf, rtol=1e-12, atol=1e-12)
-    assert len(theirs["index"]) > 0
-    np.testing.assert_array_equal(ours["index"], theirs["index"])
-    np.testing.assert_allclose(ours["uncertainty"], theirs["uncertainty"], rtol=1e-12)
-    np.testing.assert_array_equal(ours["band"], theirs["band"])
-
-
-@needs_filterpicker
-@pytest.mark.skipif(
-    not FILTERPICKER_TESTS.is_dir(), reason="no copy of the original's test data"
-)
-@pytest.mark.parametrize(
-    ("name", "dt", "thresholds", "times", "bands"),
-    [
-        ("fg_sac.npa", 0.008, (20, 10), [24.304], [2]),
-        ("fg_op.npa", 0.01, (10, 10), [4.7, 4.93], [5, 2]),
-    ],
-)
-def test_filterpicker_original_test_data(name, dt, thresholds, times, bands):
-    """The original's own tests (local only: their data are not committed)."""
-    y = np.loadtxt(FILTERPICKER_TESTS / name)
-    config = dict(
-        filter_window=1.6,
-        long_window=3.2,
-        up_window=0.16,
-        trigger_threshold=thresholds[0],
-        pick_threshold=thresholds[1],
-    )
-    ours = ap.filterpicker_arrays(y, 1 / dt, legacy_filterpicker110=True, **config)
-    np.testing.assert_allclose(ours["index"] * dt, times, atol=1e-9)
-    assert (ours["band"] + 1).tolist() == bands
-    theirs, _ = ref.filterpicker110(y, 1 / dt, **config)
-    np.testing.assert_array_equal(ours["index"], theirs["index"])
-
-
-def test_reference_characteristic_filterpicker():
-    if not ref.have_filterpicker110():
-        pytest.skip("filterpicker 1.1.0 is not installed")
-    x = _fp_case(0)
-    ours = ap.characteristic(
-        x, "filterpicker", sampling_rate=RATE, legacy_filterpicker110=True
-    )
-    np.testing.assert_allclose(
-        ours, ref.characteristic(x, RATE, "filterpicker"), rtol=1e-12, atol=1e-12
-    )
 
 
 def test_baer_time_is_obspys_one_based_sample_converted():

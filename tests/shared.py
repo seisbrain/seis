@@ -9,21 +9,26 @@ hypothesis.
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
 import pickle
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from obspy import UTCDateTime
+from obspy.core import event as ev
 from obspy.core.event import Catalog
 
-from aseis.core.programs import available_programs
+from aseis.core.programs import PROGRAMS, available_programs
+from aseis.reference.pyocto import VERSION as PYOCTO_VERSION
 
 # --------------------------------------------------------------------------
-# environment switches and markers
+# environment switches, oracles and markers
 # --------------------------------------------------------------------------
 
 _OFF = ("", "0", "false", "no", "off")
@@ -32,8 +37,8 @@ _ON = ("1", "true", "yes", "on")
 
 def env_flag(name: str) -> bool:
     """
-    Whether the environment switch ``name`` (``ASEIS_REQUIRE_REFERENCE``,
-    ``ASEIS_SLOW_TESTS``, ...) is on. One rule for every switch, the same
+    Whether the environment switch ``name`` (``ASEIS_SLOW_TESTS``,
+    ``ASEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
     as ``aseis_core::env::flag`` in Rust: off when unset, empty, ``0``,
     ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
     (case-insensitive, surrounding ASCII whitespace ignored); any other value
@@ -50,31 +55,79 @@ def env_flag(name: str) -> bool:
     )
 
 
-def require_reference() -> bool:
-    """Whether a missing reference oracle must fail instead of skip."""
-    return env_flag("ASEIS_REQUIRE_REFERENCE")
+#: Whether pytest runs with ``--oracle`` (set by ``tests/conftest.py``).
+ORACLE = False
+
+#: The pip packages that are oracles, with the version the tests compare with.
+ORACLE_PACKAGES = {"pyocto": PYOCTO_VERSION, "filterpicker": "1.1.0"}
+
+#: The HypoDD example data (``hypodd_examples``) is an oracle too.
+HYPODD_EXAMPLES = "hypodd_examples"
 
 
-def requires_reference(*programs: str):
-    """Skip a test unless the named original (reference) programs are built.
+def requires_reference(*names: str):
+    """Mark a test that compares with the named oracles: reference programs
+    (:data:`aseis.core.programs.PROGRAMS`, built by
+    ``scripts/build_reference.sh`` and found through ``ASEIS_BIN_DIR``),
+    :data:`ORACLE_PACKAGES` or :data:`HYPODD_EXAMPLES`.
 
-    With ``ASEIS_REQUIRE_REFERENCE`` on (:func:`env_flag`) a missing program
-    fails at collection instead, so a CI job that is meant to compare
-    against the originals cannot pass vacuously.
+    Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
+    them unless pytest runs with ``--oracle``, and then refuses to run when
+    an oracle they name is missing (:func:`missing_oracles`).
     """
-    required = require_reference()  # (read first: a bad value always fails)
-    have = set(available_programs())
-    missing = [p for p in programs if p not in have]
-    if missing and required:
-        raise RuntimeError(
-            "ASEIS_REQUIRE_REFERENCE is set but reference programs are "
-            f"missing: {missing}"
+    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES}
+    unknown = sorted(set(names) - known)
+    assert names and not unknown, f"unknown oracles: {unknown}"
+    return pytest.mark.oracle(*names)
+
+
+def hypodd_examples() -> Path | None:
+    """The HypoDD example data: ``ASEIS_HYPODD_EXAMPLES``, else the
+    examples of the HypoDD build next to a directory of ``ASEIS_BIN_DIR``
+    (``build/reference/aseis/bin``)."""
+    candidates = []
+    if os.environ.get("ASEIS_HYPODD_EXAMPLES"):
+        candidates.append(Path(os.environ["ASEIS_HYPODD_EXAMPLES"]))
+    for directory in os.environ.get("ASEIS_BIN_DIR", "").split(os.pathsep):
+        if directory:
+            root = Path(directory).resolve().parent.parent
+            candidates.append(root / "cmake/_deps/hypodd_upstream-src/examples")
+    return next((c for c in candidates if (c / "example1").is_dir()), None)
+
+
+def _package_version(name: str) -> str | None:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def missing_oracles(names) -> list[str]:
+    """For each of the oracles ``names`` that is missing, what is missing
+    and how to get it."""
+    problems = []
+    have = available_programs()
+    programs = sorted({n for n in names if n in PROGRAMS} - set(have))
+    if programs:
+        problems.append(
+            f"reference programs {programs} are not in ASEIS_BIN_DIR="
+            f"{os.environ.get('ASEIS_BIN_DIR', '(unset)')}: build them with "
+            "scripts/build_reference.sh and set ASEIS_BIN_DIR to the directory "
+            "it prints"
         )
-    return pytest.mark.skipif(
-        bool(missing),
-        reason=f"reference programs not built: {missing} "
-        "(run scripts/build_reference.sh and set ASEIS_BIN_DIR)",
-    )
+    for name, version in ORACLE_PACKAGES.items():
+        if name in names and _package_version(name) != version:
+            problems.append(
+                f"{name}=={version} is not installed (found "
+                f"{_package_version(name) or 'none'}): pip install {name}=={version}"
+            )
+    if HYPODD_EXAMPLES in names and hypodd_examples() is None:
+        problems.append(
+            "the HypoDD example data is missing: set ASEIS_HYPODD_EXAMPLES to its "
+            "examples directory (the one holding example1), or build HypoDD with "
+            "scripts/build_reference.sh and set ASEIS_BIN_DIR"
+        )
+    return problems
 
 
 #: Marks tests that take minutes or gigabytes; they run with
@@ -241,3 +294,32 @@ class Unreadable(Catalog):
 
     def __iter__(self):
         raise AssertionError("the catalog was read")
+
+
+#: The P-pick weights of two events at the stations ST0 to ST5, for the
+#: weight rule of differential times (:func:`weighted_picks_catalog`).
+PICK_WEIGHTS = ([1.0, 0.5, 1.0, 0.8, 0.3, 0.0], [1.0, 0.5, 0.5, 0.2, 0.6, 1.0])
+
+
+def weighted_picks_catalog(weights=PICK_WEIGHTS) -> Catalog:
+    """One event per row of ``weights``, with a P pick at each station
+    ``ST<k>`` whose arrival has the weight ``weights[e][k]``."""
+    t0 = UTCDateTime(2020, 1, 1)
+    out = []
+    for e, ws in enumerate(weights, start=1):
+        origin = ev.Origin(
+            time=t0 + 10 * e, latitude=35.0, longitude=-117.0, depth=5000.0
+        )
+        picks = []
+        for k, w in enumerate(ws):
+            pick = ev.Pick(
+                time=origin.time + 1 + 0.1 * k + 0.01 * e,
+                waveform_id=ev.WaveformStreamID("XX", f"ST{k}"),
+                phase_hint="P",
+            )
+            picks.append(pick)
+            origin.arrivals.append(
+                ev.Arrival(pick_id=pick.resource_id, phase="P", time_weight=w)
+            )
+        out.append(ev.Event(picks=picks, origins=[origin]))
+    return Catalog(events=out)

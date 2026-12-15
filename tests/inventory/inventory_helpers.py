@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 import obspy
 import pytest
+import shared
 from obspy import UTCDateTime, read_inventory
 from obspy.core.inventory import Channel, Inventory, Network, Station
 from obspy.core.inventory.response import (
@@ -24,7 +25,6 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
     ResponseStage,
 )
-from shared import require_reference
 
 OBSPY = os.path.dirname(obspy.__file__)
 
@@ -54,12 +54,13 @@ def obspy_data(*parts: str) -> str:
 
 
 def _require_data() -> None:
-    """Skip without ObsPy's test data (fail under
-    ``ASEIS_REQUIRE_REFERENCE``)."""
+    """Skip without ObsPy's test data; fail instead under ``pytest
+    --oracle``, which requires every oracle."""
     if not corpus_files():
-        if require_reference():
-            raise RuntimeError(
-                "ASEIS_REQUIRE_REFERENCE is set but ObsPy's test data is missing"
+        if shared.ORACLE:
+            pytest.fail(
+                f"--oracle: ObsPy's test data is missing from {OBSPY}: install "
+                "ObsPy with its tests (pip install obspy)"
             )
         pytest.skip("ObsPy's test data is not installed")
 

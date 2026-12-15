@@ -1,5 +1,5 @@
 //! On/off switches read from the environment by the tests and benchmarks
-//! (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`,
+//! (`ASEIS_ORACLE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`,
 //! `ASEIS_GOLDEN_PRINT`, ...). One rule for every switch, the same as
 //! `tests/shared.py::env_flag` on the Python side:
 //!

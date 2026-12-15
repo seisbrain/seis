@@ -1,6 +1,6 @@
 //! Shared helpers of the differential tests against the original NonLinLoc
 //! programs in `$ASEIS_BIN_DIR`. Tests skip (pass trivially, printing the
-//! reason) when the binaries are missing, unless `ASEIS_REQUIRE_REFERENCE`
+//! reason) when the binaries are missing, unless `ASEIS_ORACLE`
 //! on ([`aseis_core::env::flag`]) makes that a failure.
 
 #![allow(dead_code)]
@@ -19,9 +19,9 @@ pub fn measuring() -> bool {
 }
 
 /// Skip with `reason`, or fail if the reference is required
-/// (`ASEIS_REQUIRE_REFERENCE` on).
+/// (`ASEIS_ORACLE` on).
 pub fn skip<T>(reason: &str) -> Option<T> {
-    if flag("ASEIS_REQUIRE_REFERENCE") {
+    if flag("ASEIS_ORACLE") {
         panic!("reference required but missing: {reason}");
     }
     eprintln!("skipping: {reason}");

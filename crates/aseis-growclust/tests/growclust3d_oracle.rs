@@ -8,7 +8,7 @@
 //! `ASEIS_GROWCLUST3D_PROJECT`, and the Julia binary with `ASEIS_JULIA`).
 //! The tests are slow (Julia compiles for about a minute per case) and run
 //! only with `ASEIS_SLOW_TESTS=1`; they then skip when Julia or the project
-//! is missing, and fail instead under `ASEIS_REQUIRE_REFERENCE`.
+//! is missing, and fail instead under `ASEIS_ORACLE`.
 //!
 //! Tolerances. GrowClust3D computes residuals in single precision (Float32
 //! differential times, travel times and residuals) and writes latitudes

@@ -31,7 +31,8 @@ from obspy import UTCDateTime
 from shared import requires_reference
 
 from aseis.core.velocity import layered_model
-from aseis.growclust import catalog_differential_times, relocate
+from aseis.growclust import catalog_differential_times, io, relocate, relocate_tables
+from aseis.reference.growclust import read_catalog
 from aseis.reference.growclust import relocate as reference
 from aseis.testing import make_synthetic_dataset
 
@@ -290,3 +291,75 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     assert assert_same(ref, new, LOOSE) >= 8
     with pytest.raises(AssertionError):
         assert_same(old, new, LOOSE)
+
+
+def test_reference_files_relocate_as_the_original(tmp_path):
+    """
+    The files the reference wrapper writes for the original, read back with
+    ``aseis.growclust.io``, relocate as the original does with them. The
+    stations stand at 1000 m and the model's top is 1.5 km below sea level,
+    so the datum (station list format 2) shifts the model's depths and the
+    top layer is extended up to it. Both read the same numbers, so the
+    tolerances are those of the ``TIGHT`` cases above, one printed digit
+    (1.5e-5 degrees, 2 m, 2 ms; observed below 0.5 m and 0.5 ms).
+    """
+    ds = make_synthetic_dataset(
+        n_events=16,
+        n_stations=20,
+        event_radius=2.5,
+        depth_range=(6.0, 10.0),
+        seed=21,
+    )
+    inventory = ds.inventory.copy()
+    for sta in inventory[0]:
+        for item in (sta, *sta.channels):
+            item.elevation = 1000.0
+    model = layered_model(
+        depth=np.r_[1.5, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
+    )
+    dts = catalog_differential_times(ds.catalog)
+    dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        reference(ds.catalog, inventory, dts, model, workdir=tmp_path)
+    original = read_catalog(tmp_path / "out.growclust_cat")
+
+    stations = io.read_stations(tmp_path / "stlist.txt", 2)
+    datum = stations["elevation"].mean() / 1000.0
+    assert datum == 1.0
+    table, results = relocate_tables(
+        io.read_events(tmp_path / "evlist.txt", 1),
+        stations,
+        io.read_differential_times(tmp_path / "xcordata.txt", 12),
+        io.read_velocity_model(
+            tmp_path / "vzmodel.txt",
+            datum=datum,
+            vpvs_factor=float((model.vp / model.vs).mean()),
+        ),
+        return_arrays=True,
+    )
+    assert results["datum"] == pytest.approx(datum)
+    assert list(table["event_id"]) == [str(n) for n in original["evid"]]
+    relocated = original["n_branch"].to_numpy() > 1
+    np.testing.assert_array_equal(table["relocated"], relocated)
+    assert relocated.sum() >= 8
+    for mine, theirs in (
+        ("cluster_size", "n_branch"),
+        ("n_pairs", "n_pairs"),
+        ("n_dt_p", "n_diff_p"),
+        ("n_dt_s", "n_diff_s"),
+    ):
+        np.testing.assert_array_equal(
+            table[mine].to_numpy()[relocated], original[theirs].to_numpy()[relocated]
+        )
+    rows, ref = table[relocated], original[relocated]
+    close = dict(rtol=0.0)
+    np.testing.assert_allclose(rows["latitude"], ref["latitude"], atol=1.5e-5, **close)
+    np.testing.assert_allclose(
+        rows["longitude"], ref["longitude"], atol=1.5e-5, **close
+    )
+    np.testing.assert_allclose(rows["depth"], ref["depth"] * 1000.0, atol=2.0, **close)
+    ref_time = pd.to_datetime(ref[["year", "month", "day", "hour", "minute"]])
+    ref_time += pd.to_timedelta(ref["second"], unit="s")
+    lag = (rows["time"].to_numpy() - ref_time.to_numpy()) / np.timedelta64(1, "s")
+    assert np.abs(lag).max() <= 0.002

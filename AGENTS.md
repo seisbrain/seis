@@ -22,12 +22,12 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 - `src/aseis/core/`: shared Python helpers (pick tables, station lookup, velocity models, differential times).
 - `src/aseis/testing.py`: synthetic datasets with known truth (`make_synthetic_dataset`).
 - `src/aseis/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
-- `tests/<prog>/`: Python tests. `fuzz/<prog>/`: a cargo-fuzz crate per program.
+- `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/aseis/bin`. Never shipped in wheels.
 
 ## Rules for program work
 
-- Stay inside your program's paths: `crates/aseis-<prog>/`, `crates/aseis-py/src/<prog>.rs`, `src/aseis/<prog>/`, `tests/<prog>/`, `fuzz/<prog>/`. You may add dependencies to your own crate's `Cargo.toml`. Do not edit shared files (root `Cargo.toml`, `crates/aseis-core`, `crates/aseis-py/src/lib.rs`, `crates/aseis-py/Cargo.toml`, `pyproject.toml`, `src/aseis/core/`, `src/aseis/testing.py`, `src/aseis/reference/`, `AGENTS.md`); describe needed shared changes in your report instead.
+- Stay inside your program's paths: `crates/aseis-<prog>/`, `crates/aseis-py/src/<prog>.rs`, `src/aseis/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py`, `fuzz/<prog>/`. You may add dependencies to your own crate's `Cargo.toml`. Do not edit shared files (root `Cargo.toml`, `crates/aseis-core`, `crates/aseis-py/src/lib.rs`, `crates/aseis-py/Cargo.toml`, `pyproject.toml`, `src/aseis/core/`, `src/aseis/testing.py`, `src/aseis/reference/`, `AGENTS.md`); describe needed shared changes in your report instead.
 - Do not commit, push, or add AI attribution anywhere.
 - Port the algorithm, not the accidents. Use f64 throughout. Where the rewrite deliberately differs from the original (bug fixes, NaN guards, removed fixed array limits, different RNG), record each difference in `crates/aseis-<prog>/PORTING.md` with the original location (file and routine), the reason, and the test that demonstrates it. Everything else must match the original within stated tolerances.
 - Remove fixed array limits; validate inputs and return typed errors (`thiserror`) instead of panicking. Never panic across the FFI boundary on user input.
@@ -96,7 +96,7 @@ An alias is the module name or the community's short name; where that name is ta
 Every program needs:
 
 1. Rust unit tests and proptest properties in its crate.
-2. Differential tests against the original program on the same inputs: the bundled example datasets in `vendor/<prog>` plus synthetic data from `aseis.testing`. They skip when the reference binaries are missing. State tolerances explicitly and justify them (e.g. single versus double precision).
+2. Differential tests against the original program on the same inputs: the bundled example datasets in `vendor/<prog>` plus synthetic data from `aseis.testing`. State tolerances explicitly and justify them (e.g. single versus double precision). Python tests that need an original (a reference binary, the HypoDD examples, or the PyPI `pyocto` or `filterpicker` packages) live in `tests/oracle_tests/test_<prog>.py`, one file per program, marked with `shared.requires_reference(...)`; helpers stay in `tests/<prog>/`. Comparisons with ObsPy are not oracle tests: ObsPy is always installed, so they stay in `tests/<prog>/`.
 3. Python tests in `tests/<prog>/`: the ObsPy API against synthetic truth, hypothesis-based fuzzing of the bindings (random shapes, NaN/inf, empty inputs; must raise `ValueError` or succeed, never crash), zero-copy checks, and thread-count determinism.
 4. A cargo-fuzz crate in `fuzz/<prog>/` with targets for every parser and numeric entry point. Run each target for at least 5 minutes without a crash, and report the commands and the results.
 5. Coverage: at least 90% line coverage for `crates/aseis-<prog>` (`cargo llvm-cov -p aseis-<prog>`) and for `src/aseis/<prog>` (`pytest --cov=src/aseis/<prog>`). Report the numbers.
@@ -108,21 +108,25 @@ aseis needs Python 3.14 or newer. The conda env provides gfortran and cmake for 
 ```bash
 export PATH=~/mambaforge/envs/aseis/bin:$PATH          # gfortran, cmake (reference builds)
 export ASEIS_BIN_DIR=/home/derrick/Gits/aseis/build/reference/aseis/bin   # reference binaries
-export ASEIS_REQUIRE_REFERENCE=1                        # fail, not skip, when a reference binary is missing
 export ASEIS_HYPODD_GOLDEN_DIR=/home/derrick/Gits/aseis/build/reference/golden/hypodd  # example pins, never committed
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis
+VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0   # the PyPI oracles
 cargo test -p aseis-<prog>
 cargo clippy -p aseis-<prog> --all-targets -- -D warnings
 cargo fmt --all --check
 cargo llvm-cov -p aseis-<prog> --summary-only
 .venv/bin/python -m pytest tests/<prog> --cov=src/aseis/<prog>
+.venv/bin/python -m pytest tests --oracle                # with the oracle tests (needs ASEIS_BIN_DIR)
+ASEIS_ORACLE=1 cargo test -p aseis-<prog> --release      # Rust differential tests: fail, not skip, on a missing oracle
 ruff check src tests && ruff format --check src tests
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 
 Optional test switches: `ASEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linux x86_64 only), `ASEIS_SLOW_TESTS=1` runs the slow tests.
 
-Every on/off switch (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers. A reference test skips when its oracle is missing and fails instead when `ASEIS_REQUIRE_REFERENCE` is on.
+Every on/off switch (`ASEIS_ORACLE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
+
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `ASEIS_BIN_DIR`, the HypoDD examples (`ASEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `ASEIS_BIN_DIR`), or `pyocto==0.2.2` or `filterpicker==1.1.0` not installed. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `ASEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

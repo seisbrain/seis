@@ -19,15 +19,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The oracle binary, or ``None`` when ``ASEIS_BIN_DIR`` is unset or does
 /// not hold ``hash_aseis`` (the latter with a note). With
-/// ``ASEIS_REQUIRE_REFERENCE`` on ([`aseis_core::env::flag`]) a missing
+/// ``ASEIS_ORACLE`` on ([`aseis_core::env::flag`]) a missing
 /// oracle is a test failure.
 pub fn oracle() -> Option<PathBuf> {
-    let required = aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE");
+    let required = aseis_core::env::flag("ASEIS_ORACLE");
     let Some(dir) = std::env::var_os("ASEIS_BIN_DIR") else {
-        assert!(
-            !required,
-            "ASEIS_REQUIRE_REFERENCE is on but ASEIS_BIN_DIR is not set"
-        );
+        assert!(!required, "ASEIS_ORACLE is on but ASEIS_BIN_DIR is not set");
         return None;
     };
     let bin = Path::new(&dir).join("hash_aseis");
@@ -36,7 +33,7 @@ pub fn oracle() -> Option<PathBuf> {
     } else {
         assert!(
             !required,
-            "ASEIS_REQUIRE_REFERENCE is on but {} is missing",
+            "ASEIS_ORACLE is on but {} is missing",
             bin.display()
         );
         eprintln!("skipping: {} not found", bin.display());

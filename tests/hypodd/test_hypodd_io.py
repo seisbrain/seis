@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,7 +15,6 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
-from shared import require_reference
 
 import aseis.hypodd as hypodd
 from aseis.core.velocity import layered_model
@@ -27,102 +24,6 @@ from aseis.hypodd import io
 @pytest.fixture
 def arrays():
     return synthetic_arrays()
-
-
-def examples() -> Path | None:
-    """The HypoDD example data (data only), if available."""
-    candidates = []
-    if os.environ.get("ASEIS_HYPODD_EXAMPLES"):
-        candidates.append(Path(os.environ["ASEIS_HYPODD_EXAMPLES"]))
-    if os.environ.get("ASEIS_BIN_DIR"):
-        candidates.append(
-            Path(os.environ["ASEIS_BIN_DIR"]).resolve().parents[1]
-            / "cmake/_deps/hypodd_upstream-src/examples"
-        )
-    for c in candidates:
-        if (c / "example1").is_dir():
-            return c
-    if require_reference():
-        raise RuntimeError(
-            "ASEIS_REQUIRE_REFERENCE is on but the HypoDD examples are missing"
-        )
-    return None
-
-
-EXAMPLES = examples()
-needs_examples = pytest.mark.skipif(
-    EXAMPLES is None, reason="HypoDD example data not found (set ASEIS_HYPODD_EXAMPLES)"
-)
-
-
-@needs_examples
-def test_read_the_example_files(tmp_path):
-    ex = EXAMPLES / "example1"
-    stations = io.read_stations(ex / "station.dat")
-    assert len(stations) > 10 and stations["code"].str.len().max() <= 7
-    events = io.read_events(ex / "event.dat")
-    assert len(events) > 10 and events["id"].is_unique
-    phase_events, picks = io.read_phase(ex / "El16.pha", stations)
-    assert set(picks["phase"]) <= {"P", "S"} and len(picks) > 100
-    assert picks["event_id"].isin(phase_events["id"]).all()
-    ct = io.read_dt_ct(ex / "dt.ct", events, stations)
-    cc = io.read_dt_cc(ex / "dt.cc", events, stations)
-    assert len(ct) > 1000 and len(cc) > 1000
-    assert ct["id_1"].isin(events["id"]).all()
-    assert not cc["origin_time_correction"].isna().all()
-    inp = io.read_hypodd_inp(ex / "hypoDD.inp")
-    assert inp["data"] == "both" and inp["solver"] == "svd"
-    assert inp["files"]["dt_cc"] == "dt.cc" and inp["iterations"].shape == (5, 10)
-    p2 = io.read_ph2dt_inp(ex / "ph2dt.inp")
-    assert p2["station_file"] == "station.dat" and p2["max_separation"] > 0
-    reloc = io.read_reloc(ex / "hypoDD.reloc")
-    loc = io.read_reloc(ex / "hypoDD.loc")
-    assert len(reloc) and len(loc) and reloc["cluster"].min() >= 1
-    res = io.read_res(ex / "hypoDD.res")
-    assert set(res["kind"]) <= {1, 2, 3, 4} and len(res) > 100
-    sta = io.read_sta(ex / "hypoDD.sta")
-    assert sta["station"].isin(stations["code"]).all()
-    # Round trips through the writers.
-    for name, read, write, args in (
-        ("s.dat", io.read_stations, io.write_stations, (stations,)),
-        ("e.dat", io.read_events, io.write_events, (events,)),
-    ):
-        write(tmp_path / name, *args)
-        again = read(tmp_path / name)
-        pd.testing.assert_frame_equal(
-            again, args[0], check_exact=False, atol=1e-5, rtol=0
-        )
-    io.write_phase(tmp_path / "p.dat", phase_events, picks)
-    e2, p2_ = io.read_phase(tmp_path / "p.dat", stations)
-    pd.testing.assert_frame_equal(p2_, picks, check_exact=False, atol=1e-6, rtol=0)
-    np.testing.assert_array_equal(e2["id"], phase_events["id"])
-    io.write_dt_ct(tmp_path / "dt.ct", ct)
-    again = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
-    pd.testing.assert_frame_equal(again, ct, check_exact=False, atol=1e-6, rtol=0)
-    io.write_dt_cc(tmp_path / "dt.cc", cc)
-    again = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
-    pd.testing.assert_frame_equal(again, cc, check_exact=False, atol=1e-6, rtol=0)
-    io.write_hypodd_inp(
-        tmp_path / "h.inp",
-        inp.pop("files"),
-        inp.pop("model_top"),
-        inp.pop("model_vp"),
-        inp.pop("model_vs"),
-        **inp,
-    )
-    again = io.read_hypodd_inp(tmp_path / "h.inp")
-    np.testing.assert_allclose(
-        again["iterations"], io.read_hypodd_inp(ex / "hypoDD.inp")["iterations"]
-    )
-    io.write_ph2dt_inp(
-        tmp_path / "p.inp",
-        "station.dat",
-        "phase.dat",
-        max_separation=p2["max_separation"],
-    )
-    assert (
-        io.read_ph2dt_inp(tmp_path / "p.inp")["max_separation"] == p2["max_separation"]
-    )
 
 
 #: Small input files written from the format descriptions of the user

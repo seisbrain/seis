@@ -100,7 +100,7 @@ def test_output_kinds_agree(dataset):
 def test_tables_with_events_interleaved(dataset):
     # Each event's picks go to the engine as phase cards in the order the
     # event lists its channels (as Hypoinverse reads a phase file; within
-    # an event the order matters, see tests/hypoinverse/test_hypoinverse_reference.py).
+    # an event the order matters, see tests/oracle_tests/test_hypoinverse.py).
     # Tables may interleave the picks of several events: any interleaving
     # that keeps each event's own order gives the same results, bit for bit.
     tables = T.to_tables(dataset.catalog)

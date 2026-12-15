@@ -2,7 +2,7 @@
 //! synthetic data. The Rust runs of the 30-event cases are always checked
 //! against the synthetic truth; the comparison with the original needs
 //! `ASEIS_BIN_DIR` and is skipped without it (a failure with
-//! `ASEIS_REQUIRE_REFERENCE=1`). The 10,000-event cases run only with
+//! `ASEIS_ORACLE=1`). The 10,000-event cases run only with
 //! `ASEIS_SLOW_TESTS` set and the oracle ([`run_large`]).
 
 mod common;
@@ -65,7 +65,7 @@ const LARGE: usize = 10_000;
 /// Whether to run a large case: only with `ASEIS_SLOW_TESTS` set (to
 /// anything but empty or `0`), and only with the oracle, since a large case
 /// exists for the comparison. A missing oracle then skips the case, or
-/// fails it with `ASEIS_REQUIRE_REFERENCE` ([`common::oracle_binary`]).
+/// fails it with `ASEIS_ORACLE` ([`common::oracle_binary`]).
 fn run_large(name: &str) -> bool {
     if !aseis_core::env::flag("ASEIS_SLOW_TESTS") {
         eprintln!("skipping {name}: set ASEIS_SLOW_TESTS=1 to run it");

@@ -10,7 +10,7 @@ Everything runs in f64. Windows given in seconds become samples by rounding (`DE
 - AR-AIC truncates, as `arpicker.c` does.
 - FilterPicker uses `round_ties_even(t / Δt + 0.00111)`, as `FilterPicker._sec2sample` does.
 
-The originals are the differential oracles in `tests/pick/test_pick_reference.py`. ObsPy always runs there; FilterPicker 1.1.0 runs when it is installed. Tolerances are stated at the top of that file.
+The originals are the differential oracles: ObsPy in `tests/pick/test_pick_reference.py`, which always runs, and FilterPicker 1.1.0 in `tests/oracle_tests/test_pick.py`, which runs with `pytest --oracle`. Tolerances are stated at the top of each file.
 
 `legacy_filterpicker110=True` reproduces FilterPicker 1.1.0. `legacy_obspy=True` reproduces ObsPy's AR-AIC. The other ObsPy deviations below only fix crashes, NaN or undefined behaviour, or change a convention, so they have no switch.
 

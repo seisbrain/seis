@@ -1,13 +1,13 @@
 //! Helpers shared by the integration tests: finding the reference
 //! binaries and the HypoDD example data, and skipping (or, with
-//! `ASEIS_REQUIRE_REFERENCE`, failing) when they are missing.
+//! `ASEIS_ORACLE`, failing) when they are missing.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
-/// Whether `ASEIS_REQUIRE_REFERENCE` is on ([`aseis_core::env::flag`]).
+/// Whether `ASEIS_ORACLE` is on ([`aseis_core::env::flag`]).
 pub fn require_reference() -> bool {
-    aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE")
+    aseis_core::env::flag("ASEIS_ORACLE")
 }
 
 /// `v`, or None after printing why the test is skipped; panics instead
@@ -16,7 +16,7 @@ pub fn available<T>(v: Option<T>, what: &str) -> Option<T> {
     if v.is_none() {
         assert!(
             !require_reference(),
-            "{what} not available and ASEIS_REQUIRE_REFERENCE is on"
+            "{what} not available and ASEIS_ORACLE is on"
         );
         eprintln!("skipping: {what} not available (set ASEIS_BIN_DIR / ASEIS_HYPODD_EXAMPLES)");
     }

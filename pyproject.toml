@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "aseis"
 version = "0.1.0"
-description = "Agentic Seismic Environment Including Skills"
+description = "Agentic Seismic Environment Including Skills: earthquake picking, association, location, relocation and focal mechanisms in Python"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"

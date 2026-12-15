@@ -34,10 +34,17 @@ from hypodd_helpers import (
 )
 from obspy import UTCDateTime
 from obspy.geodetics import gps2dist_azimuth
-from shared import requires_reference, slow
+from shared import (
+    PICK_WEIGHTS,
+    hypodd_examples,
+    requires_reference,
+    slow,
+    weighted_picks_catalog,
+)
 
 import aseis.hypodd as hypodd
-from aseis.core.relative import DT_COLUMNS
+from aseis.core.programs import run_program
+from aseis.core.relative import DT_COLUMNS, catalog_differential_times
 from aseis.core.stations import station_table
 from aseis.core.velocity import layered_model
 from aseis.hypodd import io
@@ -683,3 +690,111 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         assert diff.max() <= 3, column
     for kind in ("cc", "ct"):
         assert (reloc[f"n_{kind}_p"].sum() > 0) == (kind in kinds)
+
+
+@requires_reference("hypodd_examples")
+def test_read_the_example_files(tmp_path):
+    ex = hypodd_examples() / "example1"
+    stations = io.read_stations(ex / "station.dat")
+    assert len(stations) > 10 and stations["code"].str.len().max() <= 7
+    events = io.read_events(ex / "event.dat")
+    assert len(events) > 10 and events["id"].is_unique
+    phase_events, picks = io.read_phase(ex / "El16.pha", stations)
+    assert set(picks["phase"]) <= {"P", "S"} and len(picks) > 100
+    assert picks["event_id"].isin(phase_events["id"]).all()
+    ct = io.read_dt_ct(ex / "dt.ct", events, stations)
+    cc = io.read_dt_cc(ex / "dt.cc", events, stations)
+    assert len(ct) > 1000 and len(cc) > 1000
+    assert ct["id_1"].isin(events["id"]).all()
+    assert not cc["origin_time_correction"].isna().all()
+    inp = io.read_hypodd_inp(ex / "hypoDD.inp")
+    assert inp["data"] == "both" and inp["solver"] == "svd"
+    assert inp["files"]["dt_cc"] == "dt.cc" and inp["iterations"].shape == (5, 10)
+    p2 = io.read_ph2dt_inp(ex / "ph2dt.inp")
+    assert p2["station_file"] == "station.dat" and p2["max_separation"] > 0
+    reloc = io.read_reloc(ex / "hypoDD.reloc")
+    loc = io.read_reloc(ex / "hypoDD.loc")
+    assert len(reloc) and len(loc) and reloc["cluster"].min() >= 1
+    res = io.read_res(ex / "hypoDD.res")
+    assert set(res["kind"]) <= {1, 2, 3, 4} and len(res) > 100
+    sta = io.read_sta(ex / "hypoDD.sta")
+    assert sta["station"].isin(stations["code"]).all()
+    # Round trips through the writers.
+    for name, read, write, args in (
+        ("s.dat", io.read_stations, io.write_stations, (stations,)),
+        ("e.dat", io.read_events, io.write_events, (events,)),
+    ):
+        write(tmp_path / name, *args)
+        again = read(tmp_path / name)
+        pd.testing.assert_frame_equal(
+            again, args[0], check_exact=False, atol=1e-5, rtol=0
+        )
+    io.write_phase(tmp_path / "p.dat", phase_events, picks)
+    e2, p2_ = io.read_phase(tmp_path / "p.dat", stations)
+    pd.testing.assert_frame_equal(p2_, picks, check_exact=False, atol=1e-6, rtol=0)
+    np.testing.assert_array_equal(e2["id"], phase_events["id"])
+    io.write_dt_ct(tmp_path / "dt.ct", ct)
+    again = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
+    pd.testing.assert_frame_equal(again, ct, check_exact=False, atol=1e-6, rtol=0)
+    io.write_dt_cc(tmp_path / "dt.cc", cc)
+    again = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
+    pd.testing.assert_frame_equal(again, cc, check_exact=False, atol=1e-6, rtol=0)
+    io.write_hypodd_inp(
+        tmp_path / "h.inp",
+        inp.pop("files"),
+        inp.pop("model_top"),
+        inp.pop("model_vp"),
+        inp.pop("model_vs"),
+        **inp,
+    )
+    again = io.read_hypodd_inp(tmp_path / "h.inp")
+    np.testing.assert_allclose(
+        again["iterations"], io.read_hypodd_inp(ex / "hypoDD.inp")["iterations"]
+    )
+    io.write_ph2dt_inp(
+        tmp_path / "p.inp",
+        "station.dat",
+        "phase.dat",
+        max_separation=p2["max_separation"],
+    )
+    assert (
+        io.read_ph2dt_inp(tmp_path / "p.inp")["max_separation"] == p2["max_separation"]
+    )
+
+
+def _ph2dt_weights(tmp_path, weights: list[list[float]]) -> dict:
+    """
+    The dt.ct weight that HypoDD's ph2dt (run as a black box) writes for
+    each station of two events whose P picks have the given weights.
+    """
+    stations = [f"ST{k}" for k in range(len(weights[0]))]
+    (tmp_path / "station.dat").write_text(
+        "".join(f"{s} {35 + 0.01 * k} -117.0\n" for k, s in enumerate(stations))
+    )
+    lines = []
+    for e, ws in enumerate(weights, start=1):
+        lines.append(f"# 2020 1 1 0 0 {10 * e}.0 35.0 -117.0 5.0 1.0 0 0 0 {e}")
+        lines += [
+            f"{s} {1 + 0.1 * k + 0.01 * e:.4f} {w} P"
+            for k, (s, w) in enumerate(zip(stations, ws, strict=True))
+        ]
+    (tmp_path / "phase.dat").write_text("\n".join(lines) + "\n")
+    (tmp_path / "ph2dt.inp").write_text("station.dat\nphase.dat\n0 500 10 10 1 1 100\n")
+    run_program("ph2dt", ["ph2dt.inp"], cwd=tmp_path)
+    out = {}
+    for line in (tmp_path / "dt.ct").read_text().splitlines():
+        parts = line.split()
+        if parts and parts[0] != "#":
+            out[parts[0]] = float(parts[3])
+    return out
+
+
+def test_weights_agree_with_ph2dt(tmp_path):
+    """The differential-time weight rule (``tests/core/test_support.py``,
+    ``TestDifferentialTimeWeights``) gives ph2dt's dt.ct weights."""
+    theirs = _ph2dt_weights(tmp_path, PICK_WEIGHTS)
+    dt = catalog_differential_times(weighted_picks_catalog(PICK_WEIGHTS))
+    ours = dict(zip(dt["station"], dt["weight"], strict=True))
+    assert ours.keys() == theirs.keys()
+    for station, weight in theirs.items():
+        assert ours[station] == pytest.approx(weight, abs=5e-5), station

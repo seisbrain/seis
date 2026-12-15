@@ -53,8 +53,7 @@ PAIRS = {
 
 @pytest.fixture(scope="module")
 def pairs():
-    if not corpus_files():
-        pytest.skip("ObsPy's test data is not installed")
+    _require_data()
     out = {}
     for name, (wf, xml) in PAIRS.items():
         inv = read_inventory(obspy_data(xml)) if xml else read_inventory()
@@ -415,8 +414,7 @@ def test_inplace():
 
 
 def test_polynomial_responses_like_obspy():
-    if not corpus_files():
-        pytest.skip("ObsPy's test data is not installed")
+    _require_data()
     inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
     st = polynomial_stream()
     for output in ("VEL", "DEF"):

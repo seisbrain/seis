@@ -21,16 +21,13 @@ pub fn read(path: &Path) -> String {
 }
 
 /// The `hyp2000` binary, or `None` (with a note) when `ASEIS_BIN_DIR` is
-/// unset or does not hold it. With `ASEIS_REQUIRE_REFERENCE` on
+/// unset or does not hold it. With `ASEIS_ORACLE` on
 /// ([`aseis_core::env::flag`], the rule of `tests/shared.py::env_flag`)
 /// a missing oracle is a failure.
 pub fn oracle_binary() -> Option<PathBuf> {
-    let required = aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE");
+    let required = aseis_core::env::flag("ASEIS_ORACLE");
     let Some(dir) = std::env::var_os("ASEIS_BIN_DIR") else {
-        assert!(
-            !required,
-            "ASEIS_REQUIRE_REFERENCE is on but ASEIS_BIN_DIR is not set"
-        );
+        assert!(!required, "ASEIS_ORACLE is on but ASEIS_BIN_DIR is not set");
         eprintln!("skipping the oracle comparison: ASEIS_BIN_DIR is not set");
         return None;
     };
@@ -40,7 +37,7 @@ pub fn oracle_binary() -> Option<PathBuf> {
     } else {
         assert!(
             !required,
-            "ASEIS_REQUIRE_REFERENCE is on but {} is missing",
+            "ASEIS_ORACLE is on but {} is missing",
             bin.display()
         );
         eprintln!(

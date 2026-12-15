@@ -4,7 +4,7 @@
 //! Tests that need an oracle (the reference binary, the EXAMPLE data or a
 //! Fortran compiler for the double-precision build) skip with a printed
 //! reason when it is missing, and fail instead when
-//! `ASEIS_REQUIRE_REFERENCE` is on ([`aseis_core::env::flag`]).
+//! `ASEIS_ORACLE` is on ([`aseis_core::env::flag`]).
 #![allow(dead_code)]
 
 pub mod three_d;
@@ -33,7 +33,7 @@ pub fn fixture() -> PathBuf {
 
 /// True when missing oracles must fail the tests.
 pub fn reference_required() -> bool {
-    aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE")
+    aseis_core::env::flag("ASEIS_ORACLE")
 }
 
 /// True when slow tests (Julia oracle runs) are enabled by
@@ -44,7 +44,7 @@ pub fn slow_tests() -> bool {
 
 /// `None` (printing why) unless slow tests are enabled; checked before the
 /// oracle, so a disabled slow test skips even under
-/// `ASEIS_REQUIRE_REFERENCE`.
+/// `ASEIS_ORACLE`.
 pub fn skip_unless_slow() -> Option<()> {
     if slow_tests() {
         Some(())
@@ -54,12 +54,9 @@ pub fn skip_unless_slow() -> Option<()> {
     }
 }
 
-/// Skip (printing `why`), or fail if `ASEIS_REQUIRE_REFERENCE` is on.
+/// Skip (printing `why`), or fail if `ASEIS_ORACLE` is on.
 pub fn skip<T>(why: &str) -> Option<T> {
-    assert!(
-        !reference_required(),
-        "ASEIS_REQUIRE_REFERENCE is on but {why}"
-    );
+    assert!(!reference_required(), "ASEIS_ORACLE is on but {why}");
     eprintln!("skipping: {why}");
     None
 }

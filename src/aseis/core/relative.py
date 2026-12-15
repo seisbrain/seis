@@ -280,21 +280,32 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
     )
 
 
-def catalog_differential_times(
+class PickPairs(NamedTuple):
+    """
+    Pairs of picks of nearby events at one station and phase
+    (`pick_pairs()`).
+    """
+
+    #: The P and S picks of the located events
+    #: (`aseis.core.select.phase_picks()`, default index).
+    picks: pd.DataFrame
+    #: Travel time of each pick (s): pick time minus origin time.
+    travel_times: np.ndarray
+    #: Position in ``picks`` of each pair's pick of event 1.
+    pick_1: np.ndarray
+    #: Position in ``picks`` of each pair's pick of event 2.
+    pick_2: np.ndarray
+
+
+def pick_pairs(
     catalog,
     max_separation: float = 10.0,
     min_links: int = 1,
-) -> pd.DataFrame:
+) -> PickPairs:
     """
-    Differential travel times between event pairs from catalog picks.
-
-    For every pair of events whose reference origins
-    (`aseis.core.select.preferred_origins()`) are close enough, the
-    travel-time differences of the P and S phases picked at the same
-    station by both events. A travel time is the pick time minus the origin
-    time, exact to the nanosecond before the conversion to float; the first
-    pick of a station and phase in an event counts. This is the catalog
-    counterpart of waveform cross-correlation differential times.
+    The pairs of picks of `catalog_differential_times()`, which turns them
+    into differential times; waveform cross-correlation
+    (`aseis.waveform.correlation_differential_times()`) measures them.
 
     Parameters
     ----------
@@ -305,25 +316,20 @@ def catalog_differential_times(
         Largest distance between the hypocentres of a pair (km, straight
         line on the 6371 km sphere; a missing depth counts as 0).
     min_links : int, default 1
-        Pairs with fewer observations are dropped.
+        Pairs with fewer picks in common are dropped.
 
     Returns
     -------
-    pandas.DataFrame
-        One row per observation with the columns `DT_ALL_COLUMNS`,
-        ordered by the events' order, then network, station and phase.
-        ``weight`` is the mean of the absolute values of the two picks'
-        weights, (|w1| + |w2|) / 2 as in HypoDD's ph2dt (see
-        `dt_table()`), a pick's weight being its arrival's
-        ``time_weight`` where that is set and finite and 1.0 otherwise.
-        Only the averaging was checked against ph2dt (which reads its
-        per-pick weights from its input file); this is aseis's one catalog
-        weight rule. ``cc`` is NaN and ``kind`` is ``"ct"``.
+    PickPairs
+        The picks, their travel times and the positions of the two picks
+        of each pair (int64), ordered by the events' order, then network,
+        station and phase; event 1 comes first in the catalog.
     """
     t = tables.to_tables(catalog)
     origins = _located(t)
     picks = select.phase_picks(t)
-    empty = dt_table(picks.iloc[:0], [], [], [])
+    none = np.zeros(0, np.int64)
+    empty = PickPairs(picks.iloc[:0].reset_index(drop=True), np.zeros(0), none, none)
     if len(origins) < 2:
         return empty
     picks = picks[isin(picks["event_id"], set(origins.index))]
@@ -356,7 +362,56 @@ def catalog_differential_times(
     links = links[counts >= min_links].sort_values(
         ["event", "event_2", "network", "station", "phase"]
     )
-    return dt_table(picks, travel, links["row"].to_numpy(), links["row_2"].to_numpy())
+    return PickPairs(
+        picks,
+        travel,
+        links["row"].to_numpy(dtype=np.int64),
+        links["row_2"].to_numpy(dtype=np.int64),
+    )
+
+
+def catalog_differential_times(
+    catalog,
+    max_separation: float = 10.0,
+    min_links: int = 1,
+) -> pd.DataFrame:
+    """
+    Differential travel times between event pairs from catalog picks.
+
+    For every pair of events whose reference origins
+    (`aseis.core.select.preferred_origins()`) are close enough, the
+    travel-time differences of the P and S phases picked at the same
+    station by both events (`pick_pairs()`). A travel time is the pick
+    time minus the origin time, exact to the nanosecond before the
+    conversion to float; the first pick of a station and phase in an event
+    counts. `aseis.waveform.correlation_differential_times()` measures the
+    same pairs by waveform cross-correlation.
+
+    Parameters
+    ----------
+    catalog : Catalog or EventTables
+        The events and their picks: anything
+        `aseis.core.tables.to_tables()` accepts.
+    max_separation : float, default 10.0
+        Largest distance between the hypocentres of a pair (km, straight
+        line on the 6371 km sphere; a missing depth counts as 0).
+    min_links : int, default 1
+        Pairs with fewer observations are dropped.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per observation with the columns `DT_ALL_COLUMNS`,
+        ordered by the events' order, then network, station and phase.
+        ``weight`` is the mean of the absolute values of the two picks'
+        weights, (|w1| + |w2|) / 2 as in HypoDD's ph2dt (see
+        `dt_table()`), a pick's weight being its arrival's
+        ``time_weight`` where that is set and finite and 1.0 otherwise.
+        Only the averaging was checked against ph2dt (which reads its
+        per-pick weights from its input file); this is aseis's one catalog
+        weight rule. ``cc`` is NaN and ``kind`` is ``"ct"``.
+    """
+    return dt_table(*pick_pairs(catalog, max_separation, min_links))
 
 
 def event_numbers(catalog) -> dict[str, int]:
@@ -397,6 +452,7 @@ __all__ = [
     "DT_COLUMNS",
     "DT_KINDS",
     "DtEvents",
+    "PickPairs",
     "catalog_differential_times",
     "check_differential_times",
     "dt_events",
@@ -404,5 +460,6 @@ __all__ = [
     "event_numbers",
     "growclust_rxcor",
     "max_station_distance",
+    "pick_pairs",
     "station_codes",
 ]

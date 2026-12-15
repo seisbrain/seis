@@ -13,6 +13,7 @@ members = [
   "crates/aseis-response",
   "crates/aseis-stationxml",
   "crates/aseis-waveform",
+  "crates/aseis-xcorr",
 ]
 exclude = ["fuzz"]
 

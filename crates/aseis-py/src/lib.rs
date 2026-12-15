@@ -25,6 +25,7 @@ mod pyocto;
 mod response;
 mod stationxml;
 mod waveform;
+mod xcorr;
 
 fn add_submodule(
     parent: &Bound<'_, PyModule>,
@@ -56,5 +57,6 @@ fn _aseis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "response", response::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;
     add_submodule(m, "waveform", waveform::register)?;
+    add_submodule(m, "xcorr", xcorr::register)?;
     Ok(())
 }

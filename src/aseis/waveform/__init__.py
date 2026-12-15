@@ -11,8 +11,36 @@ else (reading, writing, plotting, ...) is ObsPy's.
 
 `read()` wraps `obspy.read()`; `from_obspy()` and
 `to_obspy()` convert without copying data.
+
+`correlation_differential_times()` measures the differential times of a
+catalog's pick pairs by waveform cross-correlation (HypoDD's dt.cc,
+GrowClust's xcordata), in Rust; `correlation_differential_times_arrays()`
+is its form for numpy arrays.
 """
 
 from aseis.waveform._core import Stream, Trace, from_obspy, read, to_obspy
+from aseis.waveform._warnings import MissingWaveformWarning, WaveformWarning
+from aseis.waveform._xcorr import (
+    CHANNELS,
+    CORRELATION_LIMITS,
+    CORRELATION_STATUS,
+    DEFAULTS,
+    correlation_differential_times,
+    correlation_differential_times_arrays,
+)
 
-__all__ = ["Stream", "Trace", "from_obspy", "read", "to_obspy"]
+__all__ = [
+    "CHANNELS",
+    "CORRELATION_LIMITS",
+    "CORRELATION_STATUS",
+    "DEFAULTS",
+    "MissingWaveformWarning",
+    "Stream",
+    "Trace",
+    "WaveformWarning",
+    "correlation_differential_times",
+    "correlation_differential_times_arrays",
+    "from_obspy",
+    "read",
+    "to_obspy",
+]

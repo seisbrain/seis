@@ -1,0 +1,34 @@
+[package]
+name = "aseis-xcorr-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-xcorr = { path = "../../crates/aseis-xcorr" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "measure"
+path = "fuzz_targets/measure.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "correlate"
+path = "fuzz_targets/correlate.rs"
+test = false
+doc = false
+bench = false

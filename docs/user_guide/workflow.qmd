@@ -76,7 +76,7 @@ Tables in give tables out: `EventTables`, which every program takes. [NonLinLoc]
 
 ## 3. Relocate
 
-GrowClust needs differential times: make them from the picks, or add your own cross-correlation times ([columns](growclust.qmd#example)).
+GrowClust needs differential times: make them from the picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#example)).
 
 ```{python}
 import aseis.growclust as grow

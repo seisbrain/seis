@@ -192,7 +192,7 @@ Used only when differential times come from picks (no `catalog_dt`); otherwise i
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `catalog_dt` | made by ph2dt | dt.ct | Catalog differential times (`aseis.core.relative` table, dt in s). |
-| `cross_dt` | none | dt.cc | Cross-correlation differential times, same format. |
+| `cross_dt` | none | dt.cc | Cross-correlation differential times, same format ([measured on waveforms](waveform.qmd#cross-correlation-differential-times)). |
 | `use_catalog` | `True` | IDAT | `False` uses `cross_dt` alone. |
 | `phases` | `"PS"` | IPHA | `"P"`, `"S"` or `"PS"`. |
 | `max_distance` | 150 km | DIST | Largest station distance (km) from the centroid; negative is none. Also sets MAXDIST when ph2dt runs. |

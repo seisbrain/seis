@@ -213,6 +213,7 @@ dependencies = [
  "aseis-response",
  "aseis-stationxml",
  "aseis-waveform",
+ "aseis-xcorr",
  "ndarray",
  "numpy",
  "pyo3",
@@ -262,6 +263,19 @@ dependencies = [
  "approx",
  "proptest",
  "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "aseis-xcorr"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "aseis-waveform",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
  "thiserror",
 ]
 

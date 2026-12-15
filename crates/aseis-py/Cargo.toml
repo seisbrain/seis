@@ -23,6 +23,7 @@ aseis-pyocto = { path = "../aseis-pyocto" }
 aseis-response = { path = "../aseis-response" }
 aseis-stationxml = { path = "../aseis-stationxml" }
 aseis-waveform = { path = "../aseis-waveform" }
+aseis-xcorr = { path = "../aseis-xcorr" }
 arrow-array = { version = "60.1", features = ["ffi"] }
 arrow-buffer = "60.1"
 arrow-data = { version = "60.1", features = ["ffi"] }

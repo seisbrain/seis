@@ -10,14 +10,12 @@
 //! number of threads. Outputs are Rust vectors moved into numpy. Unknown
 //! parameters raise ``TypeError``, other invalid input ``ValueError``.
 
-use std::borrow::Cow;
-
 use aseis_pick::error::samples;
 use aseis_pick::{
     ArParams, BaerParams, Characteristic, FilterPickerParams, PickError, defaults, par_traces,
 };
+use numpy::IntoPyArray;
 use numpy::ndarray::{Array2, Ix1};
-use numpy::{IntoPyArray, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rayon::prelude::*;
@@ -25,90 +23,10 @@ use rayon::prelude::*;
 use crate::common::settings::{
     Setting, Settings, apply, apply_with, dump, skip_none, unexpected_keyword,
 };
+use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, array_arg, columns, detach, functions, limit, settings,
-    value_error,
+    Addresses, Columns, MAX_ROWS, array_arg, columns, detach, functions, settings, value_error,
 };
-
-/// The traces and their rates, borrowed.
-struct Traces<'py> {
-    arrays: Vec<PyReadonlyArray1<'py, f64>>,
-    rates: Vec<f64>,
-}
-
-impl<'py> Traces<'py> {
-    /// Read `traces` (a sequence of arrays) and `sampling_rate` (an array
-    /// of one rate per trace).
-    fn new(
-        traces: &Bound<'py, PyAny>,
-        sampling_rate: &Bound<'py, PyAny>,
-        name: &str,
-    ) -> PyResult<Self> {
-        let arrays = arrays(traces, name)?;
-        let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
-        let rates = crate::common::view(&rates, "sampling_rate")?.to_vec();
-        if rates.len() != arrays.len() {
-            return Err(value_error(format!(
-                "sampling_rate has {} values but there are {} traces",
-                rates.len(),
-                arrays.len()
-            )));
-        }
-        Ok(Self { arrays, rates })
-    }
-
-    /// The data of each trace (borrowed when contiguous), recording their
-    /// addresses as ``<name>[i]``.
-    fn data(&self, a: &mut Addresses, name: &str) -> PyResult<Vec<Cow<'_, [f64]>>> {
-        slices(&self.arrays, a, name)
-    }
-}
-
-/// A sequence of 1-D float64 arrays.
-fn arrays<'py>(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Vec<PyReadonlyArray1<'py, f64>>> {
-    if obj.is_instance_of::<pyo3::types::PyString>() {
-        return Err(value_error(format!(
-            "{name} must be a sequence of 1-D float64 arrays"
-        )));
-    }
-    let items = obj
-        .try_iter()
-        .map_err(|_| value_error(format!("{name} must be a sequence of 1-D float64 arrays")))?;
-    let mut out = Vec::new();
-    for (i, item) in items.enumerate() {
-        out.push(array_arg::<f64, Ix1>(&item?, &format!("{name}[{i}]"))?);
-    }
-    limit(&format!("the number of {name}"), out.len(), MAX_ROWS)?;
-    Ok(out)
-}
-
-/// Each array's data: borrowed when contiguous, else copied (at most
-/// ``MAX_ROWS`` samples, so a broadcast array cannot claim terabytes).
-fn slices<'a>(
-    arrays: &'a [PyReadonlyArray1<'_, f64>],
-    a: &mut Addresses,
-    name: &str,
-) -> PyResult<Vec<Cow<'a, [f64]>>> {
-    arrays
-        .iter()
-        .enumerate()
-        .map(|(i, arr)| {
-            let label = format!("{name}[{i}]");
-            let v = a.view(arr, &label)?;
-            match v.to_slice() {
-                Some(s) => Ok(Cow::Borrowed(s)),
-                None => {
-                    limit(
-                        &format!("the samples of strided {label}"),
-                        v.len(),
-                        MAX_ROWS,
-                    )?;
-                    Ok(Cow::Owned(v.to_vec()))
-                }
-            }
-        })
-        .collect()
-}
 
 /// Windows (s) of the classic, recursive and delayed STA/LTA.
 struct StaLta {

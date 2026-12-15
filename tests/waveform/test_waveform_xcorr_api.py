@@ -1,0 +1,432 @@
+"""`aseis.waveform.correlation_differential_times` and its array form:
+synthetic truth, ObsPy's cross-correlation functions as the oracle, the
+relocation programs' inputs, and dt.cc files."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from obspy.signal.cross_correlation import (
+    correlate_template,
+    xcorr_max,
+    xcorr_pick_correction,
+)
+from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
+
+import aseis.growclust as grow
+import aseis.hypodd as hdd
+import aseis.waveform as wf
+from aseis.core.relative import (
+    DT_ALL_COLUMNS,
+    catalog_differential_times,
+    check_differential_times,
+    pick_pairs,
+)
+
+KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
+
+
+def arrays(a, b, i1=300.0, i2=300.0, **kw):
+    return wf.correlation_differential_times_arrays(
+        [a, b], RATE, [0], [i1], [1], [i2], **kw
+    )
+
+
+# ----------------------------------------------------------------- truth
+
+
+@pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.0, 0.0999])
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize(("noise", "samples"), [(0.0, 0.005), (0.05, 0.2)])
+def test_known_shift_of_noisy_copies(shift, filtered, noise, samples):
+    """A wavelet and a delayed copy: the delay to 0.005 sample without
+    noise, 0.2 sample with noise at 5 % of the peak in both."""
+    a, b = shifted_pair(shift, noise=noise, seed=7)
+    kw = {"freqmin": 1.0, "freqmax": 15.0} if filtered else {}
+    out = arrays(a, b, pre=0.5, post=0.8, max_lag=0.2, **kw)
+    assert out["status"].tolist() == [0]
+    assert abs(out["lag"][0] - shift) < samples / RATE
+    assert 0.9 < out["cc"][0] <= 1.0
+    # dt: the travel-time difference less the lag.
+    out = arrays(a, b, pre=0.5, post=0.8, travel_time_1=[4.0], travel_time_2=[3.5])
+    np.testing.assert_allclose(out["dt"], 0.5 - out["lag"], rtol=0, atol=1e-12)
+
+
+def test_subsample_picks_enter_the_lag():
+    """The same arrival picked at fractional samples: dt does not change."""
+    a, b = shifted_pair(0.031, noise=0.0)
+    base = arrays(a, b)
+    for frac in (0.25, 0.5, -0.4):
+        moved = arrays(a, b, i2=300.0 + frac)
+        assert moved["lag"][0] == pytest.approx(base["lag"][0] - frac / RATE, abs=1e-9)
+
+
+def test_cosine_interpolation_beats_the_parabola():
+    """At 4 samples per period a parabola pulls towards whole samples; the
+    cosine does not (the reason for the choice)."""
+    freq = RATE / 4
+    t = np.arange(600) / RATE
+    errors = []
+    for shift in np.linspace(-0.4, 0.4, 9) / RATE:
+        a = np.exp(-(((t - 3.0) * 4.0) ** 2)) * np.cos(2 * np.pi * freq * (t - 3.0))
+        tb = t - 3.0 - shift
+        b = np.exp(-((tb * 4.0) ** 2)) * np.cos(2 * np.pi * freq * tb)
+        out = arrays(a, b, pre=0.5, post=0.5, max_lag=0.05)
+        errors.append(abs(out["lag"][0] - shift) * RATE)
+        cc = correlate_template(b[245:356], a[250:351], normalize="full")
+        k = int(np.argmax(cc))
+        ym, y0, yp = cc[k - 1 : k + 2]
+        vertex = 0.5 * (ym - yp) / (ym - 2 * y0 + yp)
+        if abs(shift) * RATE > 0.15:
+            assert abs(k - 5 + vertex - shift * RATE) > 3 * errors[-1]
+    assert max(errors) < 0.02
+
+
+def test_synthetic_catalog_dt_is_the_true_travel_time_difference():
+    noisy, st, exact, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
+    out = wf.correlation_differential_times(noisy, st)
+    truth = catalog_differential_times(exact)
+    assert list(out.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert len(out) == len(truth) > 50
+    m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
+    assert np.abs(m["dt"] - m["dt_true"]).max() < 1e-4  # (0.01 sample)
+    noisy_ct = catalog_differential_times(noisy).merge(truth, on=KEYS)
+    assert np.abs(noisy_ct["dt_x"] - noisy_ct["dt_y"]).max() > 0.05
+    assert (out["kind"] == "cc").all() and (out["cc"] > 0.999).all()
+    np.testing.assert_array_equal(out["weight"], out["cc"] ** 2)
+    assert set(out.loc[out["phase"] == "S", "n_components"]) == {2}
+    assert set(out.loc[out["phase"] == "P", "n_components"]) == {1}
+    # Rows in the order of the catalog differential times.
+    order = catalog_differential_times(noisy)[KEYS]
+    pd.testing.assert_frame_equal(out[KEYS], order)
+    check_differential_times(out)
+
+
+def test_synthetic_catalog_with_noise_and_filters():
+    noisy, st, exact, _ = dataset_with_waveforms(noise=0.05)
+    truth = catalog_differential_times(exact)
+    for kw in ({}, {"freqmin": 1.0, "freqmax": 10.0}, {"combine": "best"}):
+        out = wf.correlation_differential_times(noisy, st, **kw)
+        m = out.merge(truth, on=KEYS, suffixes=("", "_true"))
+        assert len(m) == len(truth)
+        assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005, kw
+
+
+def test_pair_selection_and_channels():
+    noisy, st, *_ = dataset_with_waveforms(n_events=4, noise=0.0)
+    links = pick_pairs(noisy, max_separation=6.0, min_links=3)
+    out = wf.correlation_differential_times(noisy, st, max_separation=6.0, min_links=3)
+    assert len(out) == len(links.pick_1)
+    # S on the vertical only (no S wavelet there: noise-free zeros, flat).
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
+    assert set(p_only["phase"]) == {"P"}
+    with pytest.warns(wf.MissingWaveformWarning, match="without a trace"):
+        no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
+    assert set(no_p["phase"]) == {"S"}
+    best = wf.correlation_differential_times(noisy, st, combine="best")
+    assert set(best["n_components"]) == {1, 2}
+    for bad, match in (
+        ({"Pg": "Z"}, "phases are P and S"),
+        ({"S": ["N"]}, "must be a str"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            wf.correlation_differential_times(noisy, st, channels=bad)
+
+
+def test_traces_are_matched_by_location_band_and_time():
+    noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
+    full = wf.correlation_differential_times(noisy, st)
+    # Another band of the same station and an extra location: ignored.
+    other = st.copy()
+    for tr in other:
+        tr.stats.channel = "BH" + tr.stats.channel[-1]
+        tr.data = tr.data[::-1].copy()
+    pd.testing.assert_frame_equal(
+        wf.correlation_differential_times(noisy, st + other), full
+    )
+    # Overlapping snippets first in the stream, holding the picks but too
+    # short for the windows: the trace in which the pick is farthest from
+    # its ends wins.
+    snippets = obspy.Stream()
+    for ev in noisy:
+        for pick in ev.picks:
+            letters = "Z" if pick.phase_hint == "P" else "NE"
+            for tr in st.select(station=pick.waveform_id.station_code):
+                inside = tr.stats.starttime < pick.time < tr.stats.endtime
+                if tr.stats.channel[-1] in letters and inside:
+                    snippets += tr.slice(pick.time - 0.3, pick.time + 0.2)
+    pd.testing.assert_frame_equal(
+        wf.correlation_differential_times(noisy, snippets + st), full
+    )
+    # Picks with a location: only that location's traces.
+    located = noisy.copy()
+    for ev in located:
+        for pick in ev.picks:
+            pick.waveform_id.location_code = "00"
+    with pytest.warns(wf.MissingWaveformWarning, match="without a trace"):
+        assert len(wf.correlation_differential_times(located, st)) == 0
+    for tr in st:
+        tr.stats.location = "00"
+    assert len(wf.correlation_differential_times(located, st)) == len(full)
+    # Picks without a channel code: any band.
+    for ev in located:
+        for pick in ev.picks:
+            pick.waveform_id.channel_code = ""
+    assert len(wf.correlation_differential_times(located, st)) == len(full)
+
+
+def test_missing_and_partial_waveforms():
+    noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
+    full = wf.correlation_differential_times(noisy, st)
+    # Gappy traces are split; a pick in a gap has no trace.
+    gappy = st.copy()
+    for tr in gappy:
+        tr.data = np.ma.masked_array(tr.data, mask=np.zeros(len(tr.data), bool))
+        tr.data.mask[:100] = True
+    assert len(wf.correlation_differential_times(noisy, gappy)) == len(full)
+    # Short traces: windows outside them.
+    short = st.copy().trim(endtime=st[0].stats.starttime + 1)
+    with pytest.warns(wf.MissingWaveformWarning, match="not measured") as rec:
+        assert len(wf.correlation_differential_times(noisy, short)) == 0
+    assert len(rec) == 1
+    # One trace with NaN, another resampled: counted by reason.
+    odd = st.copy()
+    odd[0].data[:] = np.nan
+    odd[1].stats.sampling_rate = 50.0
+    with pytest.warns(wf.MissingWaveformWarning) as rec:
+        part = wf.correlation_differential_times(noisy, odd)
+    assert "non-finite" in str(rec[0].message)
+    assert 0 < len(part) < len(full)
+    # No pairs at all, a lone Trace.
+    one = noisy.copy()
+    one.events = one.events[:1]
+    empty = wf.correlation_differential_times(one, st[0])
+    assert list(empty.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert len(empty) == 0
+
+
+def test_negative_peaks_and_failures_left_out_quietly():
+    noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
+    flipped = st.copy()
+    first = min(tr.stats.starttime for tr in st)
+    for tr in flipped:
+        if tr.stats.starttime == first:
+            tr.data = -tr.data
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        positive = wf.correlation_differential_times(noisy, flipped, max_lag=0.05)
+        both = wf.correlation_differential_times(
+            noisy, flipped, max_lag=0.05, allow_negative=True
+        )
+    assert len(both) > len(positive)
+    assert (both["cc"] < -0.99).any()
+    np.testing.assert_array_equal(both["weight"], both["cc"] ** 2)
+
+
+def test_parameters_are_checked_before_the_catalog():
+    with pytest.raises(ValueError, match="max_lag must be"):
+        wf.correlation_differential_times(None, [], max_lag=-1.0)
+    with pytest.raises(ValueError, match="combine must be one of"):
+        wf.correlation_differential_times(None, [], combine="max")
+    with pytest.raises(ValueError, match="freqmin"):
+        wf.correlation_differential_times_arrays(
+            [[0.0]], 1.0, [0], [0], [0], [0], freqmin=2.0, freqmax=1.0
+        )
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        wf.correlation_differential_times(None, [], window=1.0)
+    assert wf.DEFAULTS["combine"] == "mean" and wf.DEFAULTS["zerophase"] is True
+    assert wf.DEFAULTS["channels"] == {"P": "Z", "S": "NE12"}
+    assert wf.CORRELATION_STATUS[0] == "measured"
+    assert wf.CORRELATION_LIMITS["max_rows"] > 0
+    with pytest.raises(TypeError):
+        wf.DEFAULTS["pre"] = 1.0  # type: ignore[index]
+
+
+def test_arrays_accept_two_dimensional_data_and_components():
+    a, b = shifted_pair(0.02, noise=0.0)
+    out = wf.correlation_differential_times_arrays(
+        np.stack([a, b]),
+        np.array([RATE, RATE]),
+        [[0, -1]],
+        [[300.0, 0]],
+        [[1, 1]],
+        [[300.0, 0]],
+    )
+    assert out["status"].tolist() == [0] and out["n_components"].tolist() == [1]
+    # Two picks on one trace within the search: the window would find
+    # itself (status 8); far enough apart, they are measured.
+    one = wf.correlation_differential_times_arrays(a, RATE, [0], [300.0], [0], [310.0])
+    assert one["status"].tolist() == [8] and np.isnan(one["lag"][0])
+    assert wf.CORRELATION_STATUS[8].startswith("both windows on the same samples")
+    two = wf.correlation_differential_times_arrays(
+        np.concatenate([a, a]), RATE, [0], [300.0], [0], [900.0]
+    )
+    assert two["status"].tolist() == [0]
+    assert two["lag"][0] == pytest.approx(0.0, abs=1e-4 / RATE)
+    # Masked samples (an ObsPy trace with gaps) count as missing data.
+    masked = np.ma.masked_array(b, mask=np.zeros(b.size, bool))
+    masked.mask[290:320] = True
+    out = wf.correlation_differential_times_arrays(
+        [a, masked], RATE, [0], [300.0], [1], [300.0]
+    )
+    assert out["status"].tolist() == [4]
+    masked.mask[:] = False
+    out = wf.correlation_differential_times_arrays(
+        [a, masked], RATE, [0], [300.0], [1], [300.0]
+    )
+    assert out["status"].tolist() == [0]
+    with pytest.raises(ValueError, match="1-D or 2-D"):
+        wf.correlation_differential_times_arrays(
+            np.zeros((1, 1, 1)), RATE, [0], [0], [0], [0]
+        )
+
+
+# -------------------------------------------------------------- ObsPy oracle
+
+
+@pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.077])
+@pytest.mark.parametrize("noise", [0.0, 0.05])
+def test_obspy_correlate_template_and_xcorr_max(shift, noise):
+    """The same windows through ObsPy: the coefficients of
+    ``correlate_template(normalize="full")`` with the same cosine fit give
+    our lag and cc to 1e-9 (both double precision); ``xcorr_max`` gives
+    the same whole-sample peak."""
+    pre, post, max_lag = 0.5, 0.8, 0.2
+    nb, na, lags = round(pre * RATE), round(post * RATE), round(max_lag * RATE)
+    a, b = shifted_pair(shift, noise=noise, seed=1)
+    out = arrays(a, b, pre=pre, post=post, max_lag=max_lag)
+    cc = correlate_template(
+        b[300 - nb - lags : 300 + na + lags + 1],
+        a[300 - nb : 300 + na + 1],
+        mode="valid",
+        normalize="full",
+        demean=True,
+    )
+    shift_max, value_max = xcorr_max(cc, abs_max=False)
+    k = int(np.argmax(cc))
+    assert k - lags == shift_max
+    ym, y0, yp = cc[k - 1 : k + 2]
+    w = np.arccos((ym + yp) / (2 * y0))
+    p = np.arctan2(ym - yp, 2 * y0 * np.sin(w))
+    assert out["lag"][0] == pytest.approx((k - lags - p / w) / RATE, abs=1e-9)
+    assert out["cc"][0] == pytest.approx(y0 / np.cos(p), abs=1e-9)
+    assert out["cc"][0] >= value_max - 1e-12
+    assert round(out["lag"][0] * RATE) == shift_max
+
+
+@pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.077])
+@pytest.mark.parametrize("noise", [0.0, 0.05])
+def test_obspy_xcorr_pick_correction(shift, noise):
+    """``xcorr_pick_correction`` on the same picks: the same sign (its
+    correction to pick 2 is our lag) within 0.2 sample. It correlates
+    longer, zero-padded windows (``normalize="naive"``) and fits a
+    parabola over the convex part of the peak, so its coefficient is lower,
+    by at most 0.05 here."""
+    pre, post, max_lag = 0.5, 0.8, 0.2
+    a, b = shifted_pair(shift, noise=noise, seed=1)
+    out = arrays(a, b, pre=pre, post=post, max_lag=max_lag)
+    t0 = obspy.UTCDateTime(0)
+    traces = [
+        obspy.Trace(x.copy(), header={"sampling_rate": RATE, "starttime": t0})
+        for x in (a, b)
+    ]
+    pick = t0 + 300 / RATE
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dt, coeff = xcorr_pick_correction(
+            pick, traces[0], pick, traces[1], pre, post, 2 * max_lag
+        )
+    assert abs(out["lag"][0] - dt) < 0.2 / RATE
+    assert 0 <= out["cc"][0] - coeff < 0.05
+
+
+# ------------------------------------------- relocation programs and dt.cc
+
+
+@pytest.fixture(scope="module")
+def measured():
+    noisy, st, _, inv = dataset_with_waveforms(n_events=6, n_stations=10)
+    return noisy, inv, wf.correlation_differential_times(noisy, st)
+
+
+def test_growclust_and_hypodd_take_the_table(measured):
+    from aseis.testing import DEFAULT_MODEL
+
+    catalog, inv, dt = measured
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = grow.relocate(catalog, inv, dt, DEFAULT_MODEL, n_bootstrap=0)
+        assert len(out) == len(catalog)
+        both = pd.concat([catalog_differential_times(catalog), dt], ignore_index=True)
+        grow.relocate(catalog, inv, both, DEFAULT_MODEL, n_bootstrap=0)
+        relocated = hdd.relocate(
+            catalog, inv, DEFAULT_MODEL, cross_dt=dt, use_catalog=False
+        )
+    assert len(relocated) == len(catalog)
+
+
+def _dt_cc_table(dt, third, otc=0.0, dt_values=None):
+    numbers = {
+        e: k + 1
+        for k, e in enumerate(sorted(set(dt["event_id_1"]) | set(dt["event_id_2"])))
+    }
+    return numbers, pd.DataFrame(
+        {
+            "id_1": dt["event_id_1"].map(numbers),
+            "id_2": dt["event_id_2"].map(numbers),
+            "station": dt["station"],
+            "dt": dt["dt"] if dt_values is None else dt_values,
+            "weight": dt[third],
+            "phase": dt["phase"],
+            "origin_time_correction": otc,
+        }
+    )
+
+
+def test_dt_cc_round_trip(measured, tmp_path):
+    """dt.cc written with OTC 0 and DT the travel-time difference reads back
+    as written by both programs' readers: hypoDD uses DT - OTC, and
+    GrowClust (tdif_fmt 12) reads DT as travel time 1 minus travel time 2,
+    ignores the OTC and reads the third column as rxcor (so its file
+    takes ``cc`` there, HypoDD's ``weight``)."""
+    catalog, _, dt = measured
+    numbers, table = _dt_cc_table(dt, "weight")
+    path = tmp_path / "dt.cc"
+    hdd.io.write_dt_cc(path, table)
+    assert path.read_text().splitlines()[0].endswith(" 0.000000")
+    events = pd.DataFrame({"id": sorted(numbers.values())})
+    stations = pd.DataFrame({"code": sorted(set(dt["station"]))})
+    back = hdd.io.read_dt_cc(path, events, stations)
+    np.testing.assert_allclose(
+        back["dt"] - back["origin_time_correction"], dt["dt"], rtol=0, atol=5e-7
+    )
+    np.testing.assert_allclose(back["weight"], dt["weight"], rtol=0, atol=5e-5)
+    _, table = _dt_cc_table(dt, "cc")
+    hdd.io.write_dt_cc(path, table)
+    gc = grow.io.read_differential_times(path, 12)
+    np.testing.assert_allclose(gc["dt"], dt["dt"], rtol=0, atol=5e-7)
+    np.testing.assert_allclose(gc["cc"], dt["cc"], rtol=0, atol=5e-5)
+    # The other convention, DT the arrival-time difference with OTC the
+    # origin-time difference, is the same to hypoDD but not to GrowClust,
+    # which ignores the OTC: hence OTC 0.
+    origins = {
+        e.resource_id.id: (e.preferred_origin() or e.origins[-1]).time for e in catalog
+    }
+    otc = [
+        origins[a] - origins[b]
+        for a, b in zip(dt["event_id_1"], dt["event_id_2"], strict=True)
+    ]
+    _, table = _dt_cc_table(dt, "weight", otc=otc, dt_values=dt["dt"] + otc)
+    hdd.io.write_dt_cc(path, table)
+    back = hdd.io.read_dt_cc(path, events, stations)
+    np.testing.assert_allclose(
+        back["dt"] - back["origin_time_correction"], dt["dt"], rtol=0, atol=2e-6
+    )
+    gc = grow.io.read_differential_times(path, 12)
+    assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0

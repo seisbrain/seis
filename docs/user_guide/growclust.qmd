@@ -39,7 +39,7 @@ One differential time per row (pair, station, phase):
 
 : Differential-time columns {tbl-colwidths="[32,8,60]"}
 
-- `catalog_differential_times(catalog)` makes catalog times from picks; concatenate cross-correlation times to add them.
+- `catalog_differential_times(catalog)` makes catalog times from picks; concatenate cross-correlation times to add them (`aseis.waveform.correlation_differential_times` measures them on waveforms: [Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)).
 - Catalog times without `cc` count as fully correlated; `"cc"` rows with NaN `cc` are dropped.
 - Model depths are km below sea level; the datum is the stations' mean elevation (sea level with a projection).
 - Full signature: [`aseis.growclust.relocate`](../reference/growclust.relocate.qmd).

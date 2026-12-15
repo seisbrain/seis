@@ -1,0 +1,247 @@
+"""The ``aseis._aseis.xcorr`` binding: zero copy, validation, fuzzing and
+thread-count determinism."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+import pytest
+from aseis._aseis import xcorr as _xcorr
+from aseis._aseis.common import _data_address
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from shared import run_with_threads
+from waveform_helpers import RATE, shifted_pair
+
+import aseis.waveform as wf
+from aseis.testing import assert_runs_on_aseis_pool
+
+A, B = shifted_pair(0.013, noise=0.05)
+T1 = np.array([[0, 1], [1, -1]], dtype=np.int64)
+I1 = np.array([[300.0, 300.0], [300.0, 0.0]])
+T2 = np.array([[1, 0], [0, 0]], dtype=np.int64)
+I2 = np.array([[300.4, 300.0], [299.0, 0.0]])
+TT = np.array([1.0, 2.0])
+COLUMNS = ["lag", "dt", "cc", "status", "n_components", "component"]
+
+
+def test_inputs_are_not_copied():
+    out = wf.correlation_differential_times_arrays(
+        [A, B],
+        RATE,
+        T1,
+        I1,
+        T2,
+        I2,
+        travel_time_1=TT,
+        travel_time_2=TT,
+        _debug_input_addresses=True,
+    )
+    expected = {
+        "traces[0]": A,
+        "traces[1]": B,
+        "trace_1": T1,
+        "index_1": I1,
+        "trace_2": T2,
+        "index_2": I2,
+        "travel_time_1": TT,
+        "travel_time_2": TT,
+    }
+    assert out["_input_addresses"] == {k: _data_address(v) for k, v in expected.items()}
+    plain = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+    assert "_input_addresses" not in plain
+    # A 1-D row array is read as one column, still without a copy.
+    one = _xcorr.measure(
+        [A, B],
+        np.array([RATE, RATE]),
+        T1[:, 0].copy(),
+        I1[:, 0].copy(),
+        T2[:, 0].copy(),
+        I2[:, 0].copy(),
+        _debug_input_addresses=True,
+    )
+    assert set(one["_input_addresses"]) >= {"trace_1", "index_2"}
+
+
+def test_outputs_are_moved():
+    out = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+    assert sorted(out) == sorted(COLUMNS)
+    for key in COLUMNS:
+        assert out[key].flags.owndata is False and out[key].base is not None, key
+    assert out["status"].tolist() == [0, 0]
+    assert out["n_components"].tolist() == [2, 1]
+    assert out["dt"].dtype == np.float64 and out["status"].dtype == np.int64
+
+
+def test_binding_errors():
+    r = np.array([RATE, RATE])
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        _xcorr.check_params(window=1)
+    with pytest.raises(ValueError, match="pre: expected a number"):
+        _xcorr.check_params(pre="x")
+    with pytest.raises(ValueError, match="combine: expected a str"):
+        _xcorr.check_params(combine=1)
+    with pytest.raises(ValueError, match="combine: combine must be one of"):
+        _xcorr.check_params(combine="max")
+    _xcorr.check_params(pre=None, combine="best")
+    with pytest.raises(ValueError, match="trace_1 must be 1-D or 2-D"):
+        _xcorr.measure([A, B], r, np.zeros((1, 1, 1), np.int64), I1, T2, I2)
+    with pytest.raises(ValueError, match="trace_1"):
+        _xcorr.measure([A, B], r, T1.astype(np.float64), I1, T2, I2)
+    with pytest.raises(ValueError, match="index_2 has shape"):
+        _xcorr.measure([A, B], r, T1, I1, T2, I2[:1])
+    with pytest.raises(ValueError, match="sequence of 1-D float64"):
+        _xcorr.measure("ab", r, T1, I1, T2, I2)
+    with pytest.raises(ValueError, match="sampling_rate has 1 values"):
+        _xcorr.measure([A, B], r[:1], T1, I1, T2, I2)
+    with pytest.raises(ValueError, match=r"travel_time_2\[1\] is inf"):
+        _xcorr.measure([A, B], r, T1, I1, T2, I2, travel_time_2=np.array([1.0, np.inf]))
+    with pytest.raises(ValueError, match="travel_time_1 has 1 values"):
+        _xcorr.measure([A, B], r, T1, I1, T2, I2, travel_time_1=TT[:1])
+    assert {k: v for k, v in wf.DEFAULTS.items() if k != "channels"} == _xcorr.DEFAULTS
+    assert sorted(_xcorr.LIMITS) == ["max_rows", "max_samples"]
+
+
+def test_strided_and_converted_inputs():
+    """Strided traces are copied, non-float64 ones converted; same results."""
+    base = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+    wide = np.zeros((2, 2 * len(A)))
+    wide[0, ::2], wide[1, ::2] = A, B
+    strided = _xcorr.measure(
+        [wide[0, ::2], wide[1, ::2]], np.array([RATE, RATE]), T1, I1, T2, I2
+    )
+    as_float32 = wf.correlation_differential_times_arrays(
+        [A.astype(np.float32), B.astype(np.float32)], RATE, T1, I1, T2, I2
+    )
+    for key in COLUMNS:
+        np.testing.assert_array_equal(strided[key], base[key])
+    np.testing.assert_allclose(as_float32["lag"], base["lag"], atol=1e-6)
+
+
+finite = st.floats(-1e6, 1e6, allow_nan=False)
+values = st.one_of(finite, st.just(np.nan), st.just(np.inf), st.just(-np.inf))
+
+
+@st.composite
+def calls(draw):
+    """Valid calls (two shifted wavelets) perturbed in one aspect, or random
+    inputs."""
+    if draw(st.booleans()):
+        n_tr = draw(st.integers(0, 3))
+        traces = [
+            np.array(draw(st.lists(values, max_size=60)), dtype=np.float64)
+            for _ in range(n_tr)
+        ]
+        rate = draw(st.one_of(st.floats(0.1, 500.0), st.just(0.0), st.just(np.nan)))
+        shape = (draw(st.integers(0, 4)), draw(st.integers(0, 3)))
+        ints = st.integers(-2, 3)
+        size = shape[0] * shape[1]
+
+        def array(elements, dtype):
+            drawn = draw(st.lists(elements, min_size=size, max_size=size))
+            return np.array(drawn, dtype).reshape(shape)
+
+        t1, t2 = array(ints, np.int64), array(ints, np.int64)
+        i1, i2 = array(values, np.float64), array(values, np.float64)
+        return traces, np.full(n_tr, rate), t1, i1, t2, i2, {}, False
+    shift = draw(st.floats(-0.1, 0.1))
+    a, b = shifted_pair(shift, noise=0.05, seed=draw(st.integers(0, 50)))
+    i2 = 300.0 + draw(st.floats(-3.0, 3.0))
+    kw = {
+        "pre": draw(st.floats(0.0, 1.0)),
+        "post": draw(st.floats(0.1, 1.0)),
+        "max_lag": draw(st.floats(0.0, 0.3)),
+        "combine": draw(st.sampled_from(["mean", "best"])),
+        "allow_negative": draw(st.booleans()),
+    }
+    if draw(st.booleans()):
+        kw["freqmin"] = draw(st.floats(0.5, 2.0))
+        kw["freqmax"] = draw(st.floats(5.0, 60.0))
+    if draw(st.booleans()):
+        b = b.copy()
+        b[draw(st.integers(0, len(b) - 1))] = draw(values)
+    rows = (np.array([[0]]), np.array([[300.0]]), np.array([[1]]), np.array([[i2]]))
+    return [a, b], np.array([RATE, RATE]), *rows, kw, True
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(calls())
+def test_fuzz_never_crashes(call):
+    traces, rates, t1, i1, t2, i2, kw, _ = call
+    try:
+        out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
+    except ValueError:
+        return
+    n = t1.shape[0]
+    assert all(len(out[k]) == n for k in COLUMNS)
+    ok = out["status"] == 0
+    assert np.isfinite(out["lag"][ok]).all() and (np.abs(out["cc"][ok]) <= 1).all()
+    assert np.isnan(out["cc"][~ok]).all()
+    assert set(out["status"].tolist()) <= set(wf.CORRELATION_STATUS)
+
+
+_MEASURED: list[int] = []
+
+
+@settings(max_examples=200, deadline=None, derandomize=True)
+@given(calls())
+def _reach(call):
+    traces, rates, t1, i1, t2, i2, kw, valid = call
+    if valid:
+        out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
+        _MEASURED.append(int(out["status"][0] == 0))
+
+
+def test_fuzz_reaches_measurements():
+    """The valid branch of the strategy measures most of the time
+    (derandomized, so the fraction is fixed)."""
+    _MEASURED.clear()
+    _reach()
+    assert len(_MEASURED) > 50
+    assert sum(_MEASURED) / len(_MEASURED) > 0.3
+
+
+SCRIPT = """
+import pickle, sys
+import numpy as np
+from waveform_helpers import shifted_pair
+from aseis._aseis import xcorr as x
+traces = []
+for k in range(16):
+    traces.extend(shifted_pair(0.003 * k, noise=0.1, seed=k, n=1200, at=6.0))
+n = 400
+rng = np.random.default_rng(0)
+t1 = rng.integers(0, 32, size=(n, 2))
+t2 = rng.integers(0, 32, size=(n, 2))
+i1 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
+i2 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
+rates = np.full(32, 100.0)
+# (the second call's windows, 591 samples at 81 lags, take the FFT)
+out = [x.measure(traces, rates, t1, i1, t2, i2, freqmin=1.0, freqmax=20.0),
+       x.measure(traces, rates, t1, i1, t2, i2, pre=3.0, post=2.9, max_lag=0.4,
+                 combine="best")]
+sys.stdout.buffer.write(pickle.dumps(out))
+"""
+
+
+def test_thread_count_does_not_change_results():
+    here = os.path.dirname(os.path.abspath(__file__))
+    one, _ = run_with_threads(SCRIPT, path=[here])
+    assert (one[0]["status"] == 0).sum() > 100
+    assert (one[1]["status"] == 0).sum() > 100
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
+def test_runs_on_the_aseis_pool():
+    assert_runs_on_aseis_pool(
+        "import numpy as np\n"
+        "import aseis.waveform as wf\n"
+        "x = np.random.default_rng(0).normal(size=(8, 3000))\n"
+        "t = np.arange(8)\n"
+        "wf.correlation_differential_times_arrays(\n"
+        "    x, 100.0, t, np.full(8, 1500.0), t[::-1].copy(), np.full(8, 1500.0),\n"
+        "    freqmin=1.0)\n",
+        threads=3,
+    )

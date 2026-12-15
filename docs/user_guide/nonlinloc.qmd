@@ -166,7 +166,7 @@ plt.show()
 
 ## From NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`:
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`; the control file reads its `GTSRCE` stations with `INCLUDE`:
 
 ```{python}
 #| echo: false
@@ -193,6 +193,14 @@ for event in ex.catalog:
         time.append(p.time.timestamp)
         error.append(p.time_errors.uncertainty)
     offsets.append(len(station))
+Path("stations.in").write_text(
+    "".join(
+        f"GTSRCE {nll.station_label(n.code, s.code)} LATLON "
+        f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"
+        for n in ex.inventory
+        for s in n
+    )
+)
 nll.write_obs(
     "picks.obs",
     station,
@@ -220,6 +228,7 @@ nz = int((n - 1) * dz) + 1
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321
 TRANS {grid.projection_of(first).trans}
+INCLUDE stations.in  # GTSRCE statements
 LOCFILES ./picks.obs NLLOC_OBS ./time/aseis ./loc/aseis
 LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1
 LOCGRID {nx} {ny} {nz} {x0} {y0} {z0} 1.0 1.0 1.0 PROB_DENSITY SAVE
@@ -252,6 +261,38 @@ print(
 )
 ```
 
+The control file is read as NLLoc reads it:
+
+- **Comments:** a line or a trailing word starting with `#` (`LOCSIG` and `LOCCOM` keep theirs). Other text after a statement's values is an error.
+- **`INCLUDE <file>`** is replaced by the file's statements. A relative path is relative to `root=`, by default the current directory (NLLoc's working directory); text (`control_inputs(text=...)`) with a relative `INCLUDE` needs `root=`. A missing file raises `FileNotFoundError`.
+- **`LOCMETH` Vp/Vs ratio:** a positive ratio becomes `control["locate"]["vp_vs_ratio"]`: S travel times are then the P grids' times times the ratio, so P grids suffice (as with `GTFILES ... P`). As in NLLoc, an S pick with a used P pick of its station takes that P grid even when an S grid exists.
+
+`locate_arrays` warns once per call about the picks it dropped, counted by reason and phase (`PickSkippedWarning`, for example `68 pick(s) dropped by the location: no_grid (S 68)`); `dropped_pick` and `dropped_reason` list them.
+
+Stations of `GTSRCE ... LATLON` statements make a station table for `travel_time_grids` and `locate`: labels split into network, station and location (`--` is no location), depth and elevation from km to m:
+
+```{python}
+import pandas as pd
+
+rows = [
+    fields
+    for keyword, fields in nll.parse_control("nlloc.in")
+    if keyword == "GTSRCE" and fields["type"] == "LATLON"
+]
+network, station, location = zip(*(r["label"].split("_") for r in rows))
+latitude, longitude, depth, elevation = zip(*(r["coordinates"] for r in rows))
+stations = pd.DataFrame({
+    "network": network,
+    "station": station,
+    "location": [code.replace("--", "") for code in location],
+    "latitude": latitude,
+    "longitude": longitude,
+    "elevation": [1000 * e for e in elevation],
+    "depth": [1000 * d for d in depth],
+})
+stations.head(3)
+```
+
 ```{python}
 #| echo: false
 os.chdir(home)
@@ -274,7 +315,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
 | `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
 
-::: {.callout-note collapse="true" title="All 29 options of locate"}
+::: {.callout-note collapse="true" title="All 30 options of locate"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset, if no `grids`. |
@@ -297,6 +338,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `min_phases` | 4 | `LOCMETH` `minNumberPhases` | Fewest phases to locate. |
 | `max_phases` | 2000 | `LOCMETH` `maxNumberPhases` | Most phases used. |
 | `min_s_phases` | 0 | `LOCMETH` `minNumberSphases` | Fewest S phases to locate. |
+| `vp_vs_ratio` | None | `LOCMETH` `VpVsRatio` | S times from the P grids times this ratio (computed grids: P only); None uses S grids. |
 | `max_station_distance` | 9999.0 | `LOCMETH` `maxDistStaGrid` | Drop stations farther from the grid center (km). |
 | `min_station_distance` | -1.0 | `LOCMETH` `minDistStaGrid` | Drop stations nearer (km; ≤ 0 is off). |
 | `duplicates` | `"reject"` | `LOCMETH` `iRejectDuplicateArrivals` | `"reject"`, `"same_time"` or `"keep"`. |
@@ -319,7 +361,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `phases` | `("P", "S")` | `VGTYPE` | Phases to compute. |
 | `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing (km); 1D models. |
 | `margin` | 30.0 | `VGGRID` extent | Margin around stations (km); 1D models. |
-| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km); 1D models. |
+| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km): nodes up to the first at or beyond it (400 km at 1 km spacing: 401 nodes, as `VGGRID 2 401`); 1D models. |
 | `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km); 1D models. |
 | `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level); 1D models. |
 | `mode` | `"2D"` (`"3D"` with a 3D model) | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
@@ -343,6 +385,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, the default (Grid2Time's Podvin-Lecomte method [@podvin1991], 6-8 times as fast as `"fmm"` in 3D), or 1.4% with `"fmm"` (fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]; closer to exact solutions on most test models). For exact NLLoc numbers, load Grid2Time grids with `read_grid`.
 - **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
+- **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits**; sizes are capped in `aseis.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 km, 0.4 m at 1000 km) and has a domain; degenerate `LAMBERT` cones are refused.
 - **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).

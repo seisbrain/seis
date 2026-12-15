@@ -35,27 +35,58 @@ def _text(path, text) -> str:
     return Path(path).read_text()
 
 
-def parse_control(path=None, *, text: str | None = None) -> list[tuple[str, dict]]:
+def _root(path, root) -> str | None:
+    """
+    The directory of relative ``INCLUDE`` files: ``root``, else NLLoc's
+    working directory (the current one) for a file, else none (text).
+    """
+    if root is not None:
+        if not isinstance(root, str | Path):
+            raise TypeError(f"root must be a str or Path, got {type(root).__name__}")
+        return str(root)
+    return None if path is None else str(Path.cwd())
+
+
+def parse_control(
+    path=None, *, text: str | None = None, root=None
+) -> list[tuple[str, dict]]:
     """
     Read the statements of a NonLinLoc control file.
 
     Statements listed in `CONTROL_FIELDS` have named fields (``LAYER``
     gives ``depth``, ``vp``, ``vp_grad``...); others a single ``text``
-    field. Comments are left out.
+    field. Comments are left out: lines starting with ``#``, and the rest
+    of a statement from a word starting with ``#`` (free text, such as
+    ``LOCCOM``, keeps it). ``INCLUDE <file>`` is replaced by the statements
+    of that file, as NLLoc reads it.
 
     Parameters
     ----------
     path : str or Path, optional
-        Control file; give ``path`` or ``text``.
+        Control file; give `path` or `text`.
     text : str, optional
-        Control-file text, instead of ``path``.
+        Control-file text, instead of `path`.
+    root : str or Path, optional
+        Directory that relative `INCLUDE` paths are relative to. By default
+        the current directory for `path`, as NLLoc opens them relative to
+        its working directory; `text` with a relative `INCLUDE` needs it.
 
     Returns
     -------
     list of (str, dict)
-        ``(keyword, fields)`` of each statement, in file order.
+        `(keyword, fields)` of each statement, in file order.
+
+    Raises
+    ------
+    FileNotFoundError
+        An `INCLUDE` file is missing (other read errors raise their
+        `OSError`).
+    ValueError
+        A statement does not parse, or a relative `INCLUDE` in `text` has
+        no `root`.
     """
-    return [(k, dict(v)) for k, v in _nll.parse_control(_text(path, text))]
+    text = _text(path, text)
+    return [(k, dict(v)) for k, v in _nll.parse_control(text, root=_root(path, root))]
 
 
 def format_control(statements) -> str:
@@ -75,9 +106,12 @@ def format_control(statements) -> str:
     return _nll.format_control([(k, dict(v)) for k, v in statements])
 
 
-def control_inputs(path=None, *, text: str | None = None) -> dict:
+def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     """
     Read a control file as arguments of this package's functions.
+
+    Comments and `INCLUDE` statements are read as `parse_control()` reads
+    them.
 
     Parameters
     ----------
@@ -85,6 +119,10 @@ def control_inputs(path=None, *, text: str | None = None) -> dict:
         Control file; give ``path`` or ``text``.
     text : str, optional
         Control-file text, instead of ``path``.
+    root : str or Path, optional
+        Directory of relative `INCLUDE` paths, as in `parse_control()` (by
+        default the current directory for `path`, NLLoc's working
+        directory).
 
     Returns
     -------
@@ -97,8 +135,17 @@ def control_inputs(path=None, *, text: str | None = None) -> dict:
         ``NONE`` or no ``TRANS``), ``qual2err`` (``LOCQUAL2ERR``), ``phase_ids``
         (``LOCPHASEID``) and ``locate``: keyword arguments of
         `locate_arrays()` from the ``LOC*`` statements and ``TRANS``,
-        ``search_grid`` (``LOCGRID``) included, or None if ``LOCGRID`` or
+        ``search_grid`` (``LOCGRID``), ``vp_vs_ratio`` (a positive
+        ``LOCMETH`` Vp/Vs ratio, else None) and ``phase_ids`` (empty without
+        ``LOCPHASEID``, as in NLLoc) included, or None if ``LOCGRID`` or
         ``LOCSEARCH`` is missing.
+
+    Raises
+    ------
+    FileNotFoundError
+        An ``INCLUDE`` file is missing.
+    ValueError
+        A statement does not parse or has a bad value.
 
     Examples
     --------
@@ -120,7 +167,7 @@ def control_inputs(path=None, *, text: str | None = None) -> dict:
     out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
     ```
     """
-    out = _nll.control_inputs(_text(path, text))
+    out = _nll.control_inputs(_text(path, text), root=_root(path, root))
     loc = out["locate"]
     if loc is not None:
         loc["search_grid"] = (

@@ -1059,3 +1059,129 @@ def test_networks_across_the_antimeridian():
             )
             < 0.1
         )
+
+
+def test_s_times_from_p_grids_with_vp_vs_ratio(synthetic):
+    """``vp_vs_ratio`` (NLLoc's ``LOCMETH`` ``VpVsRatio``): S picks take the
+    P grids' times times the ratio, and the P take-off angles; without it,
+    S picks without S grids are dropped, with a warning counting them."""
+    grids = small_grids()
+    p_only = {k: g for k, g in grids.items() if k[1] == "P"}
+    truth = (2.0, -1.5, 6.0)
+    picks = pick_arrays(grids, [truth], [500.0])
+    with pytest.warns(nll.PickSkippedWarning, match=r"8 pick\(s\).*no_grid \(S 8\)"):
+        off = nll.locate_arrays(**picks, grids=p_only, search_grid=SEARCH)
+    assert list(off["status"]) == [0] and len(off["dropped_pick"]) == 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        on = nll.locate_arrays(
+            **picks, grids=p_only, search_grid=SEARCH, vp_vs_ratio=1.75
+        )
+    assert len(on["dropped_pick"]) == 0 and on["used_phase_count"][0] == 16
+    phase = np.array(picks["phase"])[on["arrival_pick"]]
+    station = np.array(picks["station"])[on["arrival_pick"]]
+    for label in set(station):
+        p = (station == label) & (phase == "P")
+        s = (station == label) & (phase == "S")
+        assert on["arrival_travel_time"][s] == on["arrival_travel_time"][p] * 1.75
+        for key in ("arrival_takeoff_angle", "arrival_ray_azimuth"):
+            assert on[key][s] == on[key][p]
+    # the model's vp/vs is 1.75: the location with its S grids
+    both = nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
+    np.testing.assert_allclose(on["hypocenter"], both["hypocenter"], atol=0.01)
+    assert on["rms"][0] == pytest.approx(both["rms"][0], rel=1e-3)
+    assert nll.DEFAULTS["vp_vs_ratio"] is None
+    for bad in (0.0, -1.0, math.nan, "x"):
+        with pytest.raises(ValueError, match="vp_vs_ratio"):
+            nll.locate_arrays(
+                **picks, grids=p_only, search_grid=SEARCH, vp_vs_ratio=bad
+            )
+
+
+def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
+    """``locate`` with ``vp_vs_ratio`` computes P grids only, as a control
+    file with ``GTFILES ... P`` and a positive ``VpVsRatio``; the model's
+    own ratio locates as its S grids do."""
+    ratio = float(synthetic.model["vp"][0] / synthetic.model["vs"][0])
+    _, res = with_arrays(
+        nll.locate,
+        synthetic.catalog,
+        synthetic.inventory,
+        synthetic.model,
+        vp_vs_ratio=ratio,
+    )
+    assert res is not None and len(res["dropped_pick"]) == 0
+    _, plain = with_arrays(
+        nll.locate, synthetic.catalog, synthetic.inventory, synthetic.model
+    )
+    assert plain is not None
+    np.testing.assert_allclose(res["hypocenter"], plain["hypocenter"], atol=0.3)
+    seen = []
+    real = nll.core._locate
+
+    def spy(*args, **kw):
+        seen.extend(nll.core._grid_phase(g) for g in args[5])
+        return real(*args, **kw)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nll.core, "_locate", spy)
+        nll.locate(
+            synthetic.catalog, synthetic.inventory, synthetic.model, vp_vs_ratio=1.7
+        )
+    assert set(seen) == {"P"}
+
+
+def test_dropped_pick_warnings_of_locate_arrays():
+    """One warning per kind and call, counting the dropped picks by reason
+    and phase; duplicates have their own kind."""
+    grids = small_grids()
+    picks = pick_arrays(grids, [(2.0, -1.5, 6.0)], [500.0])
+    n = len(picks["station"])
+    picks["station"] = [*picks["station"], picks["station"][0], *["NONE"] * 3]
+    # a Series not indexed from 0: phases are read by position
+    phases = [*picks["phase"], picks["phase"][0], "P", "$", ""]
+    picks["phase"] = pd.Series(phases, index=range(100, 100 + n + 4))
+    picks["time"] = np.append(picks["time"], [500.0, 501.0, 502.0, 503.0])
+    picks["error"] = np.append(picks["error"], [0.05] * 4)
+    picks["offsets"] = np.array([0, n + 4])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
+    messages = {type(w.message): str(w.message) for w in caught}
+    assert len(caught) == 2
+    assert messages[nll.DuplicatePickWarning] == (
+        "1 pick(s) dropped by the location: duplicate (P 1)"
+    )
+    assert messages[nll.PickSkippedWarning] == (
+        "3 pick(s) dropped by the location: no_grid (P 1, '' 1), dollar_phase ($ 1)"
+    )
+
+
+def test_max_distance_is_the_last_distance_node():
+    """An explicit ``max_distance`` gives distance nodes up to the first at or
+    beyond it (NLLoc's ``VGGRID 2 ny`` with ``ny = max_distance / spacing +
+    1``); the automatic reach keeps one node beyond the stations' box."""
+    for spacing, reach, last in (
+        (1.0, 40.0, 40.0),
+        (0.5, 10.25, 10.5),
+        (0.1, 0.3, 0.3),
+        # at least two nodes
+        (1.0, 1e-10, 1.0),
+    ):
+        grids = nll.travel_time_grids(
+            stations(),
+            MODEL,
+            projection=PROJECTION,
+            phases=["P"],
+            grid_spacing=spacing,
+            max_distance=reach,
+            max_depth=5.0,
+        )
+        g = next(iter(grids.values()))
+        assert float(g.distance[-1]) == pytest.approx(last, abs=1e-9)
+        assert g.sizes["distance"] == round(last / spacing) + 1
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError, match="max_distance"):
+            nll.travel_time_grids(
+                stations(), MODEL, projection=PROJECTION, max_distance=bad
+            )

@@ -1,6 +1,7 @@
 #![no_main]
-//! The location driver with arbitrary picks, offsets and parameters on
-//! fixed small grids: a result or an error, never a panic.
+//! The location driver with arbitrary picks, offsets and parameters
+//! (`vp_vs_ratio` included) on fixed small grids, with or without the S
+//! grids: a result or an error, never a panic.
 
 #[path = "common.rs"]
 mod common;
@@ -157,7 +158,15 @@ fuzz_target!(|data: &[u8]| {
     c.keep_pdf = b.bool();
     c.legacy_nonlinloc = b.bool();
     c.max_dist_sta_grid = b.f64(0.0, 100.0);
-    let views: Vec<_> = grids().iter().map(TimeGrid::view).collect();
+    // S times from P grids (an invalid ratio is an error), with or
+    // without S grids
+    c.vp_vs_ratio = b.bool().then(|| b.f64(-1.0, 3.0));
+    let p_only = b.bool();
+    let views: Vec<_> = grids()
+        .iter()
+        .filter(|g| !p_only || g.phase == "P")
+        .map(TimeGrid::view)
+        .collect();
     if let Ok(out) = locate_events(&picks, &events, &views, &c) {
         assert_eq!(out.len(), offsets.len() - 1);
         let _ = aseis_nonlinloc::Locations::from_events(&out, c.legacy_nonlinloc);

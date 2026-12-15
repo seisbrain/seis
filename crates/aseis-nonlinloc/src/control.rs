@@ -3,9 +3,22 @@
 //! built from them.
 //!
 //! Every non-comment line is kept, in order. Statements in
-//! [`SCHEMAS`] are parsed into typed fields; other statements (and lines
-//! that do not parse) keep their text as a single `text` field and are
-//! written back unchanged.
+//! [`SCHEMAS`] are parsed into typed fields; other statements keep their
+//! text as a single `text` field and are written back unchanged.
+//!
+//! Comments: a line whose first word starts with `#` is a comment, as in
+//! NLLoc, and so is the rest of a statement line from a word starting with
+//! `#` (NLLoc reads a statement's values with `sscanf` and never looks at
+//! the text after them). Free text (`LOCSIG`, `LOCCOM` and statements
+//! without a schema) is kept whole, as NLLoc keeps it. Other text after a
+//! statement's values is refused (NLLoc ignores it), as it usually means a
+//! misplaced value.
+//!
+//! `INCLUDE <file>` reads the statements of another file in its place
+//! ([`Control::parse_with_includes`], [`Control::parse_including`]); NLLoc
+//! opens the file relative to its working directory.
+
+use std::path::Path;
 
 use crate::GridGeometry;
 use crate::Projection;
@@ -83,6 +96,7 @@ pub const SCHEMAS: &[(&str, &[(&str, Kind)])] = &[
         "CONTROL",
         &[("message_flag", Kind::Int), ("random_seed", Kind::Int)],
     ),
+    ("INCLUDE", &[("file", Kind::Str)]),
     ("TRANS", &[("type", Kind::Str), ("params", Kind::Words)]),
     ("VGOUT", &[("root", Kind::Str)]),
     ("VGTYPE", &[("wave", Kind::Str)]),
@@ -184,6 +198,7 @@ pub const SCHEMAS: &[(&str, &[(&str, Kind)])] = &[
             ("phase", Kind::Str),
             ("num_readings", Kind::Int),
             ("delay", Kind::Float),
+            ("std_dev", Kind::Float),
         ],
     ),
     ("LOCEXCLUDE", &[("label", Kind::Str), ("phase", Kind::Str)]),
@@ -278,7 +293,9 @@ fn finite(t: &str) -> Option<f64> {
     t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Parse one statement line (without comment handling).
+/// Parse one statement line. The values end at the first word starting
+/// with `#` (a trailing comment), except in free text (`Kind::Text`
+/// fields and statements without a schema), which is kept whole.
 pub fn parse_statement(line: &str, lineno: usize) -> Result<Statement> {
     let line = line.trim();
     let (kw, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -289,7 +306,10 @@ pub fn parse_statement(line: &str, lineno: usize) -> Result<Statement> {
             fields: vec![("text".into(), Value::Str(rest.to_string()))],
         });
     };
-    let tok: Vec<&str> = rest.split_whitespace().collect();
+    let tok: Vec<&str> = rest
+        .split_whitespace()
+        .take_while(|t| !t.starts_with('#'))
+        .collect();
     let mut fields = Vec::new();
     let mut i = 0;
     for &(name, kind) in schema.iter() {
@@ -323,7 +343,10 @@ pub fn parse_statement(line: &str, lineno: usize) -> Result<Statement> {
         fields.push((name.to_string(), v));
     }
     if i < tok.len() {
-        return parse_err(lineno, format!("{kw}: too many values in {line:?}"));
+        return parse_err(
+            lineno,
+            format!("{kw}: too many values in {line:?} (start a trailing comment with #)"),
+        );
     }
     Ok(Statement {
         keyword: kw.to_string(),
@@ -340,17 +363,81 @@ pub struct Control {
 
 impl Control {
     /// Parse control-file text. Lines starting with `#` and blank lines
-    /// are skipped.
+    /// are skipped; an `INCLUDE` statement is kept as it is (see
+    /// [`Self::parse_with_includes`]).
     pub fn parse(text: &str) -> Result<Self> {
+        let statements = lines(text)
+            .map(|(i, t)| parse_statement(t, i))
+            .collect::<Result<_>>()?;
+        Ok(Self { statements })
+    }
+
+    /// Parse control-file text, reading the statements of each `INCLUDE`
+    /// file in place of the statement, as NLLoc does. `read` gives the text
+    /// of the file an `INCLUDE` names. An error in an included file names
+    /// the file and its line. An `INCLUDE` inside an included file is
+    /// refused: NLLoc keeps one saved file pointer and loses the rest of
+    /// the outer file after a nested include.
+    pub fn parse_with_includes(
+        text: &str,
+        mut read: impl FnMut(&str) -> Result<String>,
+    ) -> Result<Self> {
         let mut statements = Vec::new();
-        for (i, line) in text.lines().enumerate() {
-            let t = line.trim();
-            if t.is_empty() || t.starts_with('#') {
+        for (i, t) in lines(text) {
+            let s = parse_statement(t, i)?;
+            if s.keyword != "INCLUDE" {
+                statements.push(s);
                 continue;
             }
-            statements.push(parse_statement(t, i + 1)?);
+            let file = match s.get("file") {
+                Some(Value::Str(f)) => f.clone(),
+                _ => return parse_err(i, "INCLUDE: missing file name"),
+            };
+            let included = read(&file)?;
+            for (j, t) in lines(&included) {
+                let s = parse_statement(t, j).map_err(|e| match e {
+                    NllError::Parse { line, message } => NllError::Parse {
+                        line,
+                        message: format!("in INCLUDE file {file}: {message}"),
+                    },
+                    e => e,
+                })?;
+                if s.keyword == "INCLUDE" {
+                    return parse_err(
+                        j,
+                        format!("in INCLUDE file {file}: nested INCLUDE is not supported"),
+                    );
+                }
+                statements.push(s);
+            }
         }
         Ok(Self { statements })
+    }
+
+    /// [`Self::parse_with_includes`], reading `INCLUDE` files from disk:
+    /// a relative path is relative to `root` (NLLoc's working directory);
+    /// without `root` only absolute paths can be included. A file that
+    /// cannot be read is an I/O error naming it.
+    pub fn parse_including(text: &str, root: Option<&Path>) -> Result<Self> {
+        Self::parse_with_includes(text, |file| {
+            let path = Path::new(file);
+            let path = match root {
+                _ if path.is_absolute() => path.to_path_buf(),
+                Some(root) => root.join(path),
+                None => {
+                    return Err(NllError::InvalidParameter(format!(
+                        "INCLUDE {file}: a relative path needs the directory it is \
+                         relative to (NLLoc's working directory)"
+                    )));
+                }
+            };
+            std::fs::read_to_string(&path).map_err(|e| {
+                NllError::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("INCLUDE {}: {e}", path.display()),
+                ))
+            })
+        })
     }
 
     /// Control-file text, one statement per line.
@@ -446,18 +533,17 @@ impl Control {
             .collect()
     }
 
-    /// `LOCPHASEID` statements (the standard P and S ids if none).
+    /// `LOCPHASEID` statements; none without them, as in NLLoc (a phase is
+    /// then only itself: `Sn` is not an S phase).
     pub fn phase_ids(&self) -> PhaseIds {
         let mut ids = PhaseIds::new();
-        let mut any = false;
         for s in self.all("LOCPHASEID") {
             if let (Ok(p), Some(Value::Words(w))) = (s.word("phase"), s.get("codes")) {
                 let w: Vec<&str> = w.iter().map(String::as_str).collect();
                 ids.add(p, &w);
-                any = true;
             }
         }
-        if any { ids } else { PhaseIds::standard() }
+        ids
     }
 
     /// `LOCQUAL2ERR` errors, if given.
@@ -544,6 +630,10 @@ impl Control {
         if let Some(v) = m.int("min_num_s_phases").ok().and_then(nonneg) {
             c.min_num_s_arrivals = v;
         }
+        if let Ok(v) = m.num("vp_vs_ratio") {
+            // NLLoc: a positive ratio times the P grids for S; else off
+            c.vp_vs_ratio = (v > 0.0).then_some(v);
+        }
         if let Ok(v) = m.num("min_dist_sta_grid") {
             c.min_dist_sta_grid = v;
         }
@@ -581,6 +671,15 @@ impl Control {
         c.validate()?;
         Ok(c)
     }
+}
+
+/// The statement lines of control text: `(line number, trimmed line)`,
+/// without blank lines and comment lines.
+fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim()))
+        .filter(|(_, t)| !t.is_empty() && !t.starts_with('#'))
 }
 
 fn grid(s: &Statement) -> Result<GridGeometry> {
@@ -688,7 +787,8 @@ LOCTOPO_SURFACE topo.grd 1
         assert!(c.time_mode().is_err());
         assert!(c.locate_config().is_err());
         assert_eq!(c.projection().unwrap(), Projection::identity());
-        assert!(c.phase_ids().is("Pn", "P"));
+        // no LOCPHASEID: no ids, as in NLLoc (Pn is not P)
+        assert!(c.phase_ids().entries().is_empty() && !c.phase_ids().is("Pn", "P"));
         assert!(c.qual2err().is_none());
         let base =
             "LOCGRID 11 11 11 0 0 0 1 1 1 PROB_DENSITY SAVE\nLOCMETH GAU_ANALYTIC\nLOCGAU 0.1 0\n";
@@ -719,6 +819,138 @@ LOCTOPO_SURFACE topo.grd 1
         assert_eq!(fmt_f(1e300), "1e300");
         assert_eq!(fmt_f(-2.5e-7), "-2.5e-7");
         assert_eq!(fmt_f(f64::NAN), "NaN");
+    }
+
+    /// Trailing `#` comments end a statement's values, as NLLoc's
+    /// `sscanf` reads stop before them; free text keeps them; other extra
+    /// values are refused.
+    #[test]
+    fn trailing_comments() {
+        let c = Control::parse(
+            "VGGRID 2 401 106 0.0 0.0 -5.0 1.0 1.0 1.0 SLOW_LEN # 400 km\n\
+             GTFILES ./model/layer ./time/layer P\t # P only\n\
+             LOCPHASEID S S s #Sn\n\
+             GTSRCE A LATLON 61.2 -149.9 0 0.03 #comment\n\
+             LOCSIG NLL # signature\n\
+             LOCTOPO_SURFACE topo.grd 1 # kept\n\
+             LOCMETH EDT_OT_WT 9999.0 4 -1 -1 1.68 6 -1.0 1 # Vp/Vs\n",
+        )
+        .unwrap();
+        let (g, t) = c.model_grid().unwrap();
+        assert_eq!((g.shape, t.as_str()), ([2, 401, 106], "SLOW_LEN"));
+        assert_eq!(c.last("GTFILES").unwrap().get("swap_bytes"), None);
+        assert_eq!(
+            c.last("LOCPHASEID").unwrap().get("codes"),
+            Some(&Value::Words(vec!["S".into(), "s".into()]))
+        );
+        assert_eq!(c.stations().unwrap().len(), 1);
+        let text = |k: &str| c.last(k).unwrap().get("text").cloned();
+        assert_eq!(text("LOCSIG"), Some(Value::Str("NLL # signature".into())));
+        assert_eq!(
+            text("LOCTOPO_SURFACE"),
+            Some(Value::Str("topo.grd 1 # kept".into()))
+        );
+        assert_eq!(Control::parse(&c.text()).unwrap(), c);
+        let e = Control::parse("LOCGAU 0.2 0.0 extra")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("too many values") && e.contains('#'), "{e}");
+    }
+
+    /// `LOCMETH` `VpVsRatio`: positive turns S-from-P times on.
+    #[test]
+    fn vp_vs_ratio() {
+        let base =
+            "LOCGRID 11 11 11 0 0 0 1 1 1 PROB_DENSITY SAVE\nLOCSEARCH GRID 10\nLOCGAU 0.1 0\n";
+        let ratio = |r: &str| {
+            Control::parse(&format!("{base}LOCMETH EDT 9999 4 -1 -1 {r} 6\n"))
+                .unwrap()
+                .locate_config()
+                .unwrap()
+                .vp_vs_ratio
+        };
+        assert_eq!(ratio("1.68"), Some(1.68));
+        assert_eq!(ratio("-1"), None);
+        assert_eq!(ratio("0"), None);
+        let c = Control::parse(&format!("{base}LOCMETH EDT 9999 4\n")).unwrap();
+        assert_eq!(c.locate_config().unwrap().vp_vs_ratio, None);
+    }
+
+    /// `INCLUDE` reads a file's statements in its place.
+    #[test]
+    fn includes() {
+        let files = |name: &str| -> Result<String> {
+            match name {
+                "sta.txt" => Ok("# stations\nGTSRCE A XYZ 1 2 0 0\nGTSRCE B XYZ 3 4 0 0\n".into()),
+                "bad.txt" => Ok("\nLAYER 1 x\n".into()),
+                "nested.txt" => Ok("INCLUDE sta.txt\n".into()),
+                // NLLoc's station corrections (`*.stat_totcorr`)
+                "delays.txt" => Ok(
+                    "#Total Phase Corrections\n#  ID Phase Nres TotCorr StdDev\n\
+                                    LOCDELAY A P 3 0.25 0.05\nLOCDELAY B S 1 -0.1 -1.000000\n"
+                        .into(),
+                ),
+                _ => Err(NllError::InvalidParameter(format!("no {name}"))),
+            }
+        };
+        let c = Control::parse_with_includes(
+            "CONTROL 1 2\nINCLUDE sta.txt # stations\nGTSRCE C XYZ 5 6 0 0\n",
+            files,
+        )
+        .unwrap();
+        let labels: Vec<String> = c.stations().unwrap().into_iter().map(|s| s.label).collect();
+        assert_eq!(labels, ["A", "B", "C"]);
+        assert_eq!(c.statements[0].keyword, "CONTROL");
+        let base = "LOCGRID 11 11 11 0 0 0 1 1 1 PROB_DENSITY SAVE\nLOCSEARCH GRID 10\n\
+                    LOCMETH EDT\nLOCGAU 0.1 0\nINCLUDE delays.txt\n";
+        let delays = Control::parse_with_includes(base, files)
+            .unwrap()
+            .locate_config()
+            .unwrap()
+            .delays;
+        let got: Vec<_> = delays
+            .iter()
+            .map(|d| (d.station.as_str(), d.delay))
+            .collect();
+        assert_eq!(got, [("A", 0.25), ("B", -0.1)]);
+        // kept as a statement without expansion
+        let raw = Control::parse("INCLUDE sta.txt\n").unwrap();
+        assert_eq!(
+            raw.statements[0].get("file"),
+            Some(&Value::Str("sta.txt".into()))
+        );
+        let err = |text: &str| {
+            Control::parse_with_includes(text, files)
+                .unwrap_err()
+                .to_string()
+        };
+        let e = err("INCLUDE bad.txt\n");
+        assert!(e.contains("line 2") && e.contains("bad.txt"), "{e}");
+        assert!(err("INCLUDE nested.txt\n").contains("nested INCLUDE"));
+        assert!(err("INCLUDE\n").contains("missing file name"));
+        assert!(err("INCLUDE gone.txt\n").contains("no gone.txt"));
+        assert!(err("LAYER 1 x\n").contains("line 1"));
+        // from disk: relative to the root, or absolute
+        let dir = std::env::temp_dir().join(format!("aseis-nll-include-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("obs")).unwrap();
+        std::fs::write(dir.join("obs/sta.txt"), files("sta.txt").unwrap()).unwrap();
+        let text = "INCLUDE obs/sta.txt\n";
+        let c = Control::parse_including(text, Some(&dir)).unwrap();
+        assert_eq!(c.stations().unwrap().len(), 2);
+        let abs = format!("INCLUDE {}\n", dir.join("obs/sta.txt").display());
+        assert_eq!(Control::parse_including(&abs, None).unwrap(), c);
+        let e = Control::parse_including(text, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("relative path"), "{e}");
+        match Control::parse_including("INCLUDE gone.txt\n", Some(&dir)) {
+            Err(NllError::Io(e)) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+                assert!(e.to_string().contains("gone.txt"));
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `TRANS LAMBERT` and `TRANS_MERC` (the shared projection): a

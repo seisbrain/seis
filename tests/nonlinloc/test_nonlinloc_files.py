@@ -174,6 +174,91 @@ def test_control():
         )
 
 
+def test_control_trailing_comments():
+    """A word starting with ``#`` ends a statement's values, as NLLoc reads
+    them (NonLinLoc's own sample control file has such comments); free text
+    keeps it, and other extra values are refused."""
+    text = (
+        "VGGRID  2 401 106  0.0 0.0 -5.0  1.0 1.0 1.0  SLOW_LEN # 400 km\n"
+        "GTFILES  ./model/layer  ./time/layer P\t  # P travel times\n"
+        "LOCCOM a comment # kept\n"
+    )
+    inputs = nll.control_inputs(text=text)
+    assert inputs["model_grid"] == (
+        [2, 401, 106],
+        [0.0, 0.0, -5.0],
+        [1.0] * 3,
+        "SLOW_LEN",
+    )
+    d = dict(nll.parse_control(text=text))
+    assert d["GTFILES"] == {
+        "model_root": "./model/layer",
+        "time_root": "./time/layer",
+        "wave": "P",
+    }
+    assert d["LOCCOM"] == {"text": "a comment # kept"}
+    with pytest.raises(ValueError, match=r"too many values.*#"):
+        nll.parse_control(text="LOCGAU 0.2 0.0 extra\n")
+
+
+def test_control_vp_vs_ratio_reaches_locate():
+    """A positive ``LOCMETH`` Vp/Vs ratio is the ``vp_vs_ratio`` of
+    ``control_inputs(...)["locate"]``; a negative one is None."""
+    text = (
+        "LOCSEARCH OCT 10 10 4 0.01 20000 5000 0 1\n"
+        "LOCGRID 201 201 106 -100 -100 -5 1 1 1 PROB_DENSITY SAVE\n"
+        "LOCGAU 0.2 0\n"
+        "LOCMETH EDT_OT_WT 9999 4 -1 -1 1.68 6 -1 1\n"
+    )
+    on = nll.control_inputs(text=text)["locate"]
+    off = nll.control_inputs(text=text.replace("1.68", "-1"))["locate"]
+    assert on["vp_vs_ratio"] == 1.68 and off["vp_vs_ratio"] is None
+    assert {k: v for k, v in on.items() if k != "vp_vs_ratio"} == {
+        k: v for k, v in off.items() if k != "vp_vs_ratio"
+    }
+
+
+def test_control_includes(tmp_path, monkeypatch):
+    """``INCLUDE`` reads a file's statements in its place, relative to
+    ``root`` (by default the current directory, NLLoc's working directory,
+    for a file); text with a relative include needs ``root``; a missing
+    file raises ``FileNotFoundError``."""
+    (tmp_path / "obs").mkdir()
+    (tmp_path / "run").mkdir()
+    (tmp_path / "obs" / "sta.txt").write_text(
+        "#GTSRCE  label  type  lat  lon  z_srce  elev\n"
+        "GTSRCE  NP_8040_D0  LATLON  61.21349  -149.89328  0  0.028\n"
+        "GTSRCE  AK_RC01_--  LATLON  61.088902  -149.738998  0  0.39\n"
+    )
+    text = (
+        "TRANS LAMBERT Clarke-1880 61.0 -150.0 60.0 62.0 0.0\n"
+        "INCLUDE obs/sta.txt\t\t# stations\n"
+        "GTSRCE  AT_PMR_--  LATLON  61.592201  -149.130798  0  0.1\n"
+    )
+    control = tmp_path / "run" / "nll.in"
+    control.write_text(text)
+    labels = ["NP_8040_D0", "AK_RC01_--", "AT_PMR_--"]
+    assert nll.control_inputs(control, root=tmp_path)["station"] == labels
+    assert nll.control_inputs(text=text, root=str(tmp_path))["station"] == labels
+    keywords = [k for k, _ in nll.parse_control(text=text, root=tmp_path)]
+    assert keywords == ["TRANS", "GTSRCE", "GTSRCE", "GTSRCE"]
+    monkeypatch.chdir(tmp_path)
+    assert nll.control_inputs(control)["station"] == labels
+    absolute = text.replace("obs/sta.txt", str(tmp_path / "obs" / "sta.txt"))
+    assert nll.control_inputs(text=absolute)["station"] == labels
+    with pytest.raises(ValueError, match=r"INCLUDE obs/sta\.txt: a relative path"):
+        nll.control_inputs(text=text)
+    with pytest.raises(ValueError, match="relative path"):
+        nll.parse_control(text=text)
+    with pytest.raises(FileNotFoundError, match=r"gone\.txt"):
+        nll.control_inputs(text="INCLUDE gone.txt\n", root=tmp_path)
+    monkeypatch.chdir(tmp_path / "run")
+    with pytest.raises(FileNotFoundError, match=r"sta\.txt"):
+        nll.control_inputs(control)
+    with pytest.raises(TypeError, match="root"):
+        nll.control_inputs(control, root=1)
+
+
 def test_control_inputs_pass_to_locate_arrays():
     """The documented round trip: ``control_inputs(...)["locate"]`` goes
     straight into ``locate_arrays`` (``LOCGRID`` as ``search_grid``,

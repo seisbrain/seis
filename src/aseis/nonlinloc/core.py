@@ -116,6 +116,7 @@ _ENGINE_KEYWORDS = (
     "min_phases",
     "max_phases",
     "min_s_phases",
+    "vp_vs_ratio",
     "max_station_distance",
     "min_station_distance",
     "duplicates",
@@ -352,9 +353,12 @@ def travel_time_grids(
         Horizontal margin (km) around the stations; the grids cover the
         stations plus ``margin``, which holds the default search grid of
         `locate()` (2D grids reach from each station to the far
-        corners of that box); 1D models only.
+        corners of that box, plus one node); 1D models only.
     max_distance : float, optional
-        Reach (km) of 2D grids from each station, instead of ``margin``.
+        Reach (km) of 2D grids from each station, instead of ``margin``:
+        distance nodes 0, `grid_spacing`, ... up to the first at or beyond
+        `max_distance`, so `max_distance=400` with `grid_spacing=1` gives
+        401 nodes, as NLLoc's `VGGRID 2 401 ... 1.0 1.0 1.0`.
     max_depth : float, default 40.0
         Bottom of the grids (km below sea level); 1D models only.
     top : float, optional
@@ -719,16 +723,23 @@ def _layer_inputs(
         if max_distance is None:
             # from each station to the corners of the stations' box plus
             # margin, which holds locate's automatic search grid for any
-            # search spacing
+            # search spacing, plus one node
             cx = np.array([x.min() - margin, x.max() + margin])
             cy = np.array([y.min() - margin, y.max() + margin])
-            max_distance = float(
-                np.hypot(
-                    x[:, None, None] - cx[None, :, None],
-                    y[:, None, None] - cy[None, None, :],
-                ).max()
-            )
-        ny = math.ceil(float(max_distance) / spacing) + 2
+            reach = np.hypot(
+                x[:, None, None] - cx[None, :, None],
+                y[:, None, None] - cy[None, None, :],
+            ).max()
+            ny = math.ceil(float(reach) / spacing) + 2
+        else:
+            reach = float(max_distance)
+            if not (math.isfinite(reach) and reach > 0):
+                raise ValueError(
+                    f"max_distance must be finite and > 0, got {max_distance!r}"
+                )
+            # nodes up to the first at or beyond max_distance (rounded so
+            # that a multiple of the spacing is the last node), at least two
+            ny = max(math.ceil(round(reach / spacing, 9)), 1) + 1
         shape = [2, ny, nz]
         origin = [0.0, 0.0, z_top]
     else:
@@ -863,6 +874,7 @@ def locate_arrays(
     min_phases: int | None = None,
     max_phases: int | None = None,
     min_s_phases: int | None = None,
+    vp_vs_ratio: float | None = None,
     max_station_distance: float | None = None,
     min_station_distance: float | None = None,
     duplicates: str | None = None,
@@ -937,6 +949,10 @@ def locate_arrays(
         Most phases used (``LOCMETH``).
     min_s_phases : int, default 0
         Fewest S phases to locate an event (``LOCMETH``).
+    vp_vs_ratio : float, optional
+        S travel times from the P grids: the P time times this ratio, as
+        NLLoc's positive `LOCMETH` `VpVsRatio` (see Notes). None (the
+        default) gives S picks their S grids.
     max_station_distance : float, default 9999.0
         Ignore stations farther from the search grid centre (km;
         ``LOCMETH``).
@@ -1010,6 +1026,15 @@ def locate_arrays(
         NaN (events not located, arrivals without travel time or take-off
         angles, ``vp_vs`` without S-P pairs).
 
+    Warns
+    -----
+    PickSkippedWarning
+        One warning per call counting the picks the location dropped, by
+        reason (`DROP_REASONS`) and phase, e.g. `"60 pick(s) dropped by the
+        location: no_grid (S 55, P 5)"`; the rows are in `dropped_pick`.
+    DuplicatePickWarning
+        The same for picks dropped as duplicates.
+
     Notes
     -----
     ``num_scatter``: as in NLLoc, each oct-tree leaf or grid node gets its
@@ -1019,6 +1044,14 @@ def locate_arrays(
 
     ``search_grid`` coverage: a 2D grid must reach the search grid's far
     corners from its station, and its top and bottom.
+
+    `vp_vs_ratio`: as in NLLoc, an S pick (an S phase of `phase_ids`) takes
+    the travel times of the grid of its station's first earlier P pick,
+    times the ratio, when that pick is used; otherwise those of its own S
+    grid, and without one those of the station's `"P"` grid times the
+    ratio. With S grids for every station, the ratio thus applies only to
+    S picks with a used P pick. Take-off angles come from the grid used,
+    so an S pick on a P grid gets the P ray's angles.
 
     ``projection``: without one (None or ``"NONE"``, the identity) the
     location is in the rectangular frame only: ``latitude``, ``longitude``
@@ -1040,6 +1073,75 @@ def locate_arrays(
     """
     projection = as_projection(projection)
     _check_octree(octree)
+    # one pass over the phases, read again by position for the warnings
+    phase = list(phase)
+    out = _locate(
+        station,
+        phase,
+        time,
+        error,
+        offsets,
+        grids,
+        search_grid,
+        weight=weight,
+        instrument=instrument,
+        stream=stream,
+        _debug_input_addresses=_debug_input_addresses,
+        **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
+    )
+    _warn_dropped(out, phase)
+    return out
+
+
+def _warn_dropped(out: dict, phase) -> None:
+    """
+    The warnings of `locate_arrays` about the picks the location dropped:
+    one `DuplicatePickWarning` and one `PickSkippedWarning` (the other
+    reasons), each counting the picks by reason and phase.
+    """
+    picks, reasons = out["dropped_pick"], out["dropped_reason"]
+    duplicate = np.array(
+        [DROP_REASONS[int(r)] == "duplicate" for r in reasons], dtype=bool
+    )
+    for category, keep in (
+        (DuplicatePickWarning, duplicate),
+        (PickSkippedWarning, ~duplicate),
+    ):
+        counts: dict[str, dict[str, int]] = {}
+        for k, r in zip(picks[keep], reasons[keep], strict=True):
+            by_phase = counts.setdefault(DROP_REASONS[int(r)], {})
+            code = str(phase[k]) or "''"  # an empty phase, readable
+            by_phase[code] = by_phase.get(code, 0) + 1
+        items = [
+            f"{reason} ({', '.join(f'{p} {n}' for p, n in by_phase.items())})"
+            for reason, by_phase in counts.items()
+        ]
+        aw.warn_events(
+            category,
+            "dropped by the location",
+            items,
+            noun="pick(s)",
+            count=int(keep.sum()),
+        )
+
+
+def _locate(
+    station,
+    phase,
+    time,
+    error,
+    offsets,
+    grids,
+    search_grid,
+    *,
+    weight,
+    instrument,
+    stream,
+    _debug_input_addresses: bool = False,
+    **params,
+) -> dict:
+    """`locate_arrays` without its warnings (`locate` gives its own)."""
+    projection = params.get("projection")
     out = _nll.locate(
         [str(s) for s in station],
         [str(s) for s in phase],
@@ -1052,7 +1154,7 @@ def locate_arrays(
         instrument=None if instrument is None else [str(s) for s in instrument],
         stream=None if stream is None else np.asarray(stream, dtype=np.int64),
         _debug_input_addresses=_debug_input_addresses,
-        **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
+        **params,
     )
     if projection is None or projection.kind == "identity":
         # no map projection: NLLoc's TRANS NONE puts y and x there
@@ -1203,6 +1305,7 @@ def locate(
     min_phases: int | None = None,
     max_phases: int | None = None,
     min_s_phases: int | None = None,
+    vp_vs_ratio: float | None = None,
     max_station_distance: float | None = None,
     min_station_distance: float | None = None,
     duplicates: str | None = None,
@@ -1295,6 +1398,10 @@ def locate(
         Most phases used.
     min_s_phases : int, default 0
         Fewest S phases to locate an event.
+    vp_vs_ratio : float, optional
+        S travel times from the P grids times this ratio (NLLoc's `LOCMETH`
+        `VpVsRatio`), as in `locate_arrays()`; computed grids are then P
+        grids only.
     max_station_distance : float, default 9999.0
         Ignore stations farther from the search grid centre (km).
     min_station_distance : float, default -1.0
@@ -1466,10 +1573,12 @@ def locate(
             bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
         search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing)
     shape, origin, sp = search_grid
+    # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
+    wanted = ("P",) if vp_vs_ratio is not None else ("P", "S")
     if model is not None:
         # the phases the model has velocities of; picks of the others have
         # no grid
-        phases = [p for p in ("P", "S") if _MODEL_VARIABLE[p] in model.data_vars]
+        phases = [p for p in wanted if _MODEL_VARIABLE[p] in model.data_vars]
         computed = travel_time_angle_grids(
             stations, model, phases=phases, labels=lab, solver=solver
         )
@@ -1495,6 +1604,7 @@ def locate(
             stations,
             velocity_model,
             projection=projection,
+            phases=wanted,
             grid_spacing=grid_spacing,
             max_distance=1.05 * reach + 2 * grid_spacing,
             max_depth=bottom + grid_spacing,
@@ -1515,7 +1625,7 @@ def locate(
     event = picks["event"].to_numpy(dtype=np.int64)
     offsets = np.append(np.searchsorted(event, order), len(picks))
     stream = T.stream_ids(ev)[order]
-    result = locate_arrays(
+    result = _locate(
         picks["label"].tolist(),
         phase.tolist(),
         epoch_seconds(picks["time"].to_numpy()),
@@ -1523,6 +1633,8 @@ def locate(
         offsets.astype(np.int64),
         grids,
         search_grid,
+        weight=None,
+        instrument=None,
         stream=stream,
         projection=projection,
         **params,

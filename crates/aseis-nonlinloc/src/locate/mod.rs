@@ -258,6 +258,13 @@ pub struct LocateConfig {
     pub max_num_arrivals: usize,
     /// Minimum number of S arrivals to locate.
     pub min_num_s_arrivals: usize,
+    /// `LOCMETH` `VpVsRatio`: S travel times are the P grids' times this
+    /// many times, as NLLoc computes them (`None`, NLLoc's ratio <= 0:
+    /// S picks need S grids). An S pick takes the P grid of the first
+    /// earlier P pick of its station when that pick is used, else its own
+    /// grid, else the station's P grid; take-off angles come from the P
+    /// grid it uses.
+    pub vp_vs_ratio: Option<f64>,
     /// Duplicate pick handling.
     pub duplicates: DuplicatePolicy,
     /// Use the a priori weights of the picks.
@@ -316,6 +323,7 @@ impl LocateConfig {
             min_num_arrivals: 0,
             max_num_arrivals: MAX_ARRIVALS,
             min_num_s_arrivals: 0,
+            vp_vs_ratio: None,
             duplicates: DuplicatePolicy::RejectAll,
             use_prior_weights: true,
             angles: true,
@@ -340,6 +348,12 @@ impl LocateConfig {
             && !(g.fraction >= 0.0 && g.min >= 0.0 && g.max >= g.min && g.max.is_finite())
         {
             return invalid("LOCGAU2 needs fraction >= 0 and 0 <= min <= max (finite)");
+        }
+        if self
+            .vp_vs_ratio
+            .is_some_and(|r| !(r > 0.0 && r.is_finite()))
+        {
+            return invalid("vp_vs_ratio must be finite and > 0 (None: S grids)");
         }
         if self.max_dist_sta_grid.is_nan() || self.min_dist_sta_grid.is_nan() {
             return invalid("station distance limits must not be NaN");
@@ -867,6 +881,11 @@ struct Work {
     obs_time: f64,
     abs_time: bool,
     grid: usize,
+    /// Factor of the grid's travel times: the Vp/Vs ratio for an S pick
+    /// on a P grid, else 1 (NLLoc's `tfact`).
+    tfact: f64,
+    /// An S pick on its companion's P grid (NLLoc's `n_companion >= 0`).
+    companion: bool,
     ignored: IgnoreReason,
     delay: f64,
     pred: f64,
@@ -1020,6 +1039,10 @@ fn locate_event(
         .fold(f64::INFINITY, f64::min);
     read.sort_by(|&a, &b| p.time[a].total_cmp(&p.time[b]));
     let mut work: Vec<Work> = Vec::new();
+    // every pick checked so far, dropped ones included: (station, P phase,
+    // grid if used), the arrivals NLLoc's `IsSameArrival` searches for the
+    // companion of an S pick
+    let mut checked: Vec<(&str, bool, Option<usize>)> = Vec::new();
     let mut n_loc = 0usize;
     let mut n_s = 0usize;
     for i in read {
@@ -1030,18 +1053,41 @@ fn locate_event(
         let phase = raw.strip_prefix('*').unwrap_or(raw);
         let mapped = ids.eval(phase);
         let station = p.station[i].as_str();
-        let grid = sh
-            .index
-            .get(&(station, phase))
-            .or_else(|| sh.index.get(&(station, mapped.as_str())))
-            .copied();
+        let is_p = ids.is(raw, "P");
+        // VpVsRatio > 0: an S pick takes the P grid of its companion (the
+        // first earlier P pick of the station, if used), else its own
+        // grid, else the station's P grid
+        let ratio = cfg.vp_vs_ratio.filter(|_| ids.is(phase, "S"));
+        let companion = ratio.and_then(|_| {
+            checked
+                .iter()
+                .find(|c| c.0 == station && c.1)
+                .and_then(|c| c.2)
+        });
+        let own = || {
+            sh.index
+                .get(&(station, phase))
+                .or_else(|| sh.index.get(&(station, mapped.as_str())))
+                .copied()
+        };
+        let has_companion = companion.is_some() && ratio.is_some();
+        let (grid, tfact) = match (companion, ratio) {
+            (Some(g), Some(r)) => (Some(g), r),
+            (_, Some(r)) => match own() {
+                Some(g) => (Some(g), 1.0),
+                None => (sh.index.get(&(station, "P")).copied(), r),
+            },
+            _ => (own(), 1.0),
+        };
         let Some(grid) = grid else {
             dropped.push((i, DropReason::NoGrid));
+            checked.push((station, is_p, None));
             continue;
         };
         let check = sh.checks[grid];
         if check == GridCheck::Reject {
             dropped.push((i, DropReason::GridTooSmall));
+            checked.push((station, is_p, None));
             continue;
         }
         let abs_time = !p.instrument(i).starts_with('*');
@@ -1062,15 +1108,22 @@ fn locate_event(
             n_loc += 1;
             n_s += usize::from(ids.is(raw, "S"));
         }
+        checked.push((
+            station,
+            is_p,
+            (ignored == IgnoreReason::Used).then_some(grid),
+        ));
         let delay = station_delay(cfg, station, raw, &mapped);
         work.push(Work {
             pick: i,
-            is_p: ids.is(raw, "P"),
+            is_p,
             is_s: ids.is(raw, "S"),
             error: p.error[i],
             obs_time: p.time[i] - t_ref - delay,
             abs_time,
             grid,
+            tfact,
+            companion: has_companion,
             ignored,
             delay,
             pred: f64::NAN,
@@ -1103,6 +1156,23 @@ fn locate_event(
     }
     // SortArrivalsIgnore (stable): used arrivals first, in time order.
     work.sort_by_key(|w| !w.used());
+    if cfg.vp_vs_ratio.is_some() {
+        // NLLoc resolves the companions again once the arrivals are sorted
+        // (used first, by time with the station delays subtracted): the
+        // first P pick of the station in that order
+        let mut order: Vec<usize> = (0..work.len()).collect();
+        order[..n_loc].sort_by(|&a, &b| work[a].obs_time.total_cmp(&work[b].obs_time));
+        for k in 0..work.len() {
+            if work[k].companion {
+                let station = &p.station[work[k].pick];
+                let first = order
+                    .iter()
+                    .find(|&&j| j != k && work[j].is_p && p.station[work[j].pick] == *station);
+                // the companion found when the pick was read is among them
+                work[k].grid = work[*first.expect("companion arrival")].grid;
+            }
+        }
+    }
     let used = &work[..n_loc];
     let data = ArrivalData {
         obs: used.iter().map(|w| w.obs_time).collect(),
@@ -1178,9 +1248,11 @@ impl Ctx<'_, '_> {
     fn travel_times(&mut self, p: [f64; 3]) -> usize {
         let mut n_rej = 0;
         for i in 0..self.n_loc {
-            let t = self.grids[self.work[i].grid]
+            let w = &self.work[i];
+            // tfact is 1 but for S picks on P grids (`vp_vs_ratio`)
+            let t = self.grids[w.grid]
                 .travel_time(p[0], p[1], p[2])
-                .unwrap_or(-1.0e30);
+                .map_or(-1.0e30, |t| t * w.tfact);
             if t < 0.0 {
                 n_rej += 1;
             }
@@ -1487,7 +1559,7 @@ impl Ctx<'_, '_> {
             w.pred = if w.pred_best > 0.0 {
                 w.pred_best
             } else {
-                g.travel_time(x, y, z).unwrap_or(0.0)
+                g.travel_time(x, y, z).map_or(0.0, |t| t * w.tfact)
             };
             if self.cfg.angles {
                 // Without an angle grid, outside it or at its edge (null

@@ -693,6 +693,174 @@ fn vp_vs_ratio() {
     assert!((loc.vp_vs - 6.0 / 3.5).abs() < 0.02, "{}", loc.vp_vs);
 }
 
+/// `vp_vs_ratio` (`LOCMETH` `VpVsRatio`, NLLoc's `tfact`): an S pick takes
+/// the P times of its station times the ratio, and the P take-off angles,
+/// from the grid of its used P companion first, then its own S grid, then
+/// the station's P grid.
+#[test]
+fn s_times_from_p_grids() {
+    let g = grids(TimeGridMode::Grid2D);
+    let ratio = 6.0 / 3.5;
+    let p_only: Vec<TimeGrid> = g.iter().filter(|g| g.phase == "P").cloned().collect();
+    // S grids 10% slow: used only where an S pick has no used P companion
+    let slow: Vec<TimeGrid> = g
+        .iter()
+        .map(|g| match g.phase.as_str() {
+            "S" => TimeGrid {
+                times: g.times.mapv(|t| t * 1.1),
+                ..g.clone()
+            },
+            _ => g.clone(),
+        })
+        .collect();
+    let arr = synthetic(g, [1.0, -2.0, 5.0], 20.0, 0);
+    let phase = |a: &LocatedArrival| arr[a.pick].phase.as_str();
+    let station = |a: &LocatedArrival| arr[a.pick].station.as_str();
+    let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::EdtOtWt);
+    // off: no S grids, every S pick dropped
+    let off = locate_one(&arr, &p_only, &cfg);
+    assert_eq!(off.dropped.len(), 5);
+    assert!(off.dropped.iter().all(|d| d.1 == DropReason::NoGrid));
+    cfg.vp_vs_ratio = Some(ratio);
+    let on = locate_one(&arr, &p_only, &cfg);
+    assert!(on.dropped.is_empty() && on.nphs == 10);
+    let p_of = |loc: &EventLocation, sta: &str| {
+        loc.arrivals
+            .iter()
+            .find(|a| station(a) == sta && phase(a) == "P")
+            .cloned()
+            .unwrap()
+    };
+    for a in on.arrivals.iter().filter(|a| phase(a) == "S") {
+        let p = p_of(&on, station(a));
+        assert_eq!(a.travel_time, p.travel_time * ratio);
+        assert_eq!((a.ray_dip, a.ray_azimuth), (p.ray_dip, p.ray_azimuth));
+        assert!(a.ray_dip.is_finite());
+    }
+    // the ratio of the model: the true hypocentre's node
+    assert_eq!(on.hypocenter, [1.0, -2.0, 5.0]);
+    // with used P companions the S grids are not read
+    let with_s = locate_one(&arr, &slow, &cfg);
+    assert_eq!(with_s.hypocenter, on.hypocenter);
+    let times = |l: &EventLocation| l.arrivals.iter().map(|a| a.travel_time).collect::<Vec<_>>();
+    assert_eq!(times(&with_s), times(&on));
+    // without one (station A's P excluded): its own S grid, else the
+    // station's P grid times the ratio
+    cfg.exclude = vec![Exclude {
+        station: "A".into(),
+        phase: "P".into(),
+    }];
+    for (grids, slow_s) in [(&slow, true), (&p_only, false)] {
+        let loc = locate_one(&arr, grids, &cfg);
+        let s = loc
+            .arrivals
+            .iter()
+            .find(|a| station(a) == "A" && phase(a) == "S")
+            .unwrap();
+        let [x, y, z] = loc.hypocenter;
+        let at = |ph: &str| {
+            let k = grids
+                .iter()
+                .position(|g| g.station.label == "A" && g.phase == ph)
+                .unwrap();
+            grids[k].view().travel_time(x, y, z).unwrap()
+        };
+        let want = if slow_s { at("S") } else { at("P") * ratio };
+        assert_eq!(s.travel_time, want);
+        assert_eq!(s.ignored, IgnoreReason::Used);
+    }
+    // the companion is the station's first P pick: an earlier P pick of
+    // zero weight (not used) leaves the S pick without one
+    let mut first = arr.clone();
+    let mut px = first[0].clone();
+    assert_eq!((px.station.as_str(), px.phase.as_str()), ("A", "P"));
+    px.phase = "Px".into();
+    px.second -= 0.5;
+    px.prior_weight = 0.0;
+    first.push(px);
+    cfg.exclude.clear();
+    cfg.phase_ids.add("P", &["Px"]);
+    let loc = locate_one(&first, &slow, &cfg);
+    assert!(loc.dropped.is_empty());
+    let s = loc
+        .arrivals
+        .iter()
+        .find(|a| first[a.pick].station == "A" && first[a.pick].phase == "S")
+        .unwrap();
+    let [x, y, z] = loc.hypocenter;
+    let own = slow
+        .iter()
+        .find(|g| g.station.label == "A" && g.phase == "S")
+        .unwrap();
+    assert_eq!(s.travel_time, own.view().travel_time(x, y, z).unwrap());
+    // the companion is resolved again in the order of the corrected times:
+    // a later Pg pick whose delay puts it first gives its own P grid
+    let mut pg = arr.clone();
+    let mut a_pg = pg[0].clone();
+    a_pg.phase = "Pg".into();
+    a_pg.second += 0.1;
+    pg.push(a_pg);
+    let mut pg_grids = slow.clone();
+    let mut grid_pg = pg_grids
+        .iter()
+        .find(|g| g.station.label == "A" && g.phase == "P")
+        .unwrap()
+        .clone();
+    grid_pg.phase = "Pg".into();
+    grid_pg.times.mapv_inplace(|t| t * 1.2);
+    pg_grids.push(grid_pg.clone());
+    let s_time = |loc: &EventLocation| {
+        loc.arrivals
+            .iter()
+            .find(|a| pg[a.pick].station == "A" && pg[a.pick].phase == "S")
+            .unwrap()
+            .travel_time
+    };
+    let grid_p = pg_grids
+        .iter()
+        .find(|g| g.station.label == "A" && g.phase == "P")
+        .unwrap();
+    for (delay, grid) in [(0.0, grid_p), (0.2, &grid_pg)] {
+        cfg.delays = vec![StationDelay {
+            station: "A".into(),
+            phase: "Pg".into(),
+            delay,
+        }];
+        let loc = locate_one(&pg, &pg_grids, &cfg);
+        assert_eq!(loc.nphs, 11);
+        let [x, y, z] = loc.hypocenter;
+        assert_eq!(
+            s_time(&loc),
+            grid.view().travel_time(x, y, z).unwrap() * ratio
+        );
+    }
+    cfg.delays.clear();
+    // an ignored *S pick keeps its station's P grid (NLLoc's second pass
+    // can leave it on another station's)
+    let mut star = arr.clone();
+    let k = star
+        .iter()
+        .position(|a| a.station == "A" && a.phase == "S")
+        .unwrap();
+    star[k].phase = "*S".into();
+    let loc = locate_one(&star, &p_only, &cfg);
+    let s = loc.arrivals.iter().find(|a| a.pick == k).unwrap();
+    assert_eq!(s.ignored, IgnoreReason::ZeroWeight);
+    let [x, y, z] = loc.hypocenter;
+    let a_p = p_only
+        .iter()
+        .find(|g| g.station.label == "A" && g.phase == "P")
+        .unwrap();
+    assert_eq!(
+        s.travel_time,
+        a_p.view().travel_time(x, y, z).unwrap() * ratio
+    );
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        cfg.vp_vs_ratio = Some(bad);
+        assert!(cfg.validate().is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn code_names() {
     for (i, (s, _)) in Status::NAMES.iter().enumerate() {

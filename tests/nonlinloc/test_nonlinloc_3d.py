@@ -106,14 +106,14 @@ def test_default_search_spans_the_model(ex, monkeypatch):
     ``search_spacing``, to ``max_depth``; the grids are on the model's nodes
     and in its frame."""
     seen = []
-    real = core.locate_arrays
+    real = core._locate
 
     def spy(*args, **kw):
         a = inspect.signature(real).bind(*args, **kw).arguments
-        seen.append((a["grids"], a["search_grid"], a["projection"]))
+        seen.append((a["grids"], a["search_grid"], a["params"]["projection"]))
         return real(*args, **kw)
 
-    monkeypatch.setattr(core, "locate_arrays", spy)
+    monkeypatch.setattr(core, "_locate", spy)
     cat = fresh().catalog
     nll.locate(cat, ex.inventory, velocity_model=ex.model, search_spacing=2.0)
     nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20.5)
@@ -225,14 +225,14 @@ def test_cropped_mapped_grids_are_borrowed(ex, tmp_path, monkeypatch):
     times = [g["time"].values for g in cropped]
     assert all(is_mapped(t) and not t.flags.c_contiguous for t in times)
     addresses = []
-    real = core.locate_arrays
+    real = core._locate
 
     def spy(*args, **kw):
         out = real(*args, **kw, _debug_input_addresses=True)
         addresses.append(out.pop("_input_addresses"))
         return out
 
-    monkeypatch.setattr(core, "locate_arrays", spy)
+    monkeypatch.setattr(core, "_locate", spy)
     search = ([41, 41, 20], [-20.0, -20.0, 0.0], [1.0] * 3)
     out = nll.locate(ex.catalog, ex.inventory, grids=cropped, search_grid=search)
     (a,) = addresses

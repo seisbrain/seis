@@ -698,3 +698,110 @@ def test_nlloc_on_3d_grids(tmp_path):
         assert o.longitude == pytest.approx(v["GEOGRAPHIC.Long"], abs=1e-5)
         assert o.depth / 1000.0 == pytest.approx(v["GEOGRAPHIC.Depth"], abs=1e-3)
         assert o.time.timestamp == pytest.approx(hyps[row + 1]["origin_time"], abs=2e-3)
+
+
+@pytest.mark.parametrize("phases", ["P", "PS"])
+def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
+    """``LOCMETH`` with a positive ``VpVsRatio`` (1.70, not the model's
+    1.75): the original NLLoc and ``locate_arrays`` with ``vp_vs_ratio`` on
+    the reference run's grids and oct-tree search, with observations
+    without station S000's P picks, find the same maximum-likelihood points
+    (the same oct-tree subdivision) and predict the same travel times (to
+    the 0.1 ms of the hyp files).
+
+    With P grids only, every S time is the P time times the ratio; with S
+    grids too, an S pick with a used P pick of its station still takes the
+    P grid times the ratio, and S000's S picks (no P pick) take their S
+    grids."""
+    from aseis.core.programs import run_program
+
+    _, _, wd = run
+    ratio = 1.70
+    for sub in ("time", "loc"):
+        (tmp_path / sub).mkdir()
+    for path in (wd / "time").glob("layer.*"):
+        if path.name.split(".")[1] in phases:
+            (tmp_path / "time" / path.name).symlink_to(path)
+    obs = nll.parse_obs(wd / "aseis.obs")
+    event = np.repeat(np.arange(len(obs["public_id"])), np.diff(obs["offsets"]))
+    keep = ~(
+        (np.array(obs["station"]) == "XX_S000_--") & (np.array(obs["phase"]) == "P")
+    )
+    columns = {
+        k: [v for v, kept in zip(obs[k], keep, strict=True) if kept]
+        if isinstance(obs[k], list)
+        else obs[k][keep]
+        for k in obs
+        if k not in ("offsets", "public_id")
+    }
+    offsets = np.searchsorted(event[keep], np.arange(len(obs["public_id"]) + 1))
+    nll.write_obs(
+        tmp_path / "aseis.obs", **columns, offsets=offsets, public_id=obs["public_id"]
+    )
+    text = "\n".join(
+        f"LOCMETH EDT_OT_WT 9999.0 4 -1 -1 {ratio} 6 -1.0 1  # S from P"
+        if line.startswith("LOCMETH")
+        else line
+        for line in (wd / "nll_P.in").read_text().splitlines()
+        if not line.startswith(("GT", "VG", "LAYER"))
+    )
+    (tmp_path / "nll.in").write_text(text + "\n")
+    run_program("NLLoc", ["nll.in"], cwd=tmp_path)
+    hyps = {}
+    for path in (tmp_path / "loc").glob("aseis.*.grid0.loc.hyp"):
+        if ".sum." not in path.name:
+            (h,) = nll.parse_hyp(path)
+            hyps[h["text"]["PUBLIC_ID"]] = h
+    assert sorted(hyps) == sorted(obs["public_id"])
+    inputs = nll.control_inputs(tmp_path / "nll.in")
+    assert inputs["locate"]["vp_vs_ratio"] == ratio
+    picks = nll.obs_inputs(
+        tmp_path / "aseis.obs",
+        qual2err=inputs["qual2err"],
+        phase_ids=inputs["phase_ids"],
+    )
+    grids = [G.read_grid(p) for p in sorted((tmp_path / "time").glob("*.time.hdr"))]
+    res = nll.locate_arrays(**picks, grids=grids, **inputs["locate"])
+    assert list(res["status"]) == [0] * len(hyps)
+    p_grid = {
+        g["time"].attrs["station"]: g for g in grids if nll.core._grid_phase(g) == "P"
+    }
+    s_grid = {
+        g["time"].attrs["station"]: g for g in grids if nll.core._grid_phase(g) == "S"
+    }
+    on_s_grid = 0
+    for row, public_id in enumerate(obs["public_id"]):
+        h = hyps[public_id]
+        v = h["values"]
+        assert h["status"] == "LOCATED"
+        np.testing.assert_allclose(
+            res["hypocenter"][row],
+            [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]],
+            atol=1e-3,
+        )
+        assert res["origin_time"][row] == pytest.approx(h["origin_time"], abs=1e-3)
+        assert res["rms"][row] == pytest.approx(v["QUALITY.RMS"], rel=1e-3, abs=1e-4)
+        assert res["used_phase_count"][row] == v["QUALITY.Nphs"] == 31
+        ph = h["phases"]
+        sel = res["arrival_event"] == row
+        keys = [
+            (picks["station"][k], picks["phase"][k]) for k in res["arrival_pick"][sel]
+        ]
+        order = [keys.index(k) for k in zip(ph["station"], ph["phase"], strict=True)]
+        tt = res["arrival_travel_time"][sel][order]
+        np.testing.assert_allclose(tt, ph["travel_time"], atol=2e-4)
+        # take-off angles of the grid used (the P ray's on a P grid)
+        dip = res["arrival_takeoff_angle"][sel][order]
+        assert np.all(np.isfinite(dip))
+        np.testing.assert_allclose(dip, ph["takeoff_angle"], atol=0.11)
+        x, y, z = res["hypocenter"][row]
+        for (station, phase), t in zip(np.array(keys)[order], tt, strict=True):
+            if phase != "S":
+                continue
+            if station == "XX_S000_--" and phases == "PS":
+                want = float(G.travel_time(s_grid[station], x, y, z))
+                on_s_grid += 1
+            else:
+                want = ratio * float(G.travel_time(p_grid[station], x, y, z))
+            assert t == pytest.approx(want, rel=1e-6)
+    assert on_s_grid == (len(hyps) if phases == "PS" else 0)

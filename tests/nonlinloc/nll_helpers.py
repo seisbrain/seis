@@ -104,10 +104,11 @@ class Draws(shared.Draws):
 
 
 def with_arrays(call, *args, **kwargs):
-    """``call(*args, **kwargs)`` and the arrays of its :func:`locate_arrays`
-    call (None without one), which it does not return; ``keep_scatter`` and
-    ``keep_pdf``, which only the arrays hold, go to that call."""
+    """``call(*args, **kwargs)`` and the arrays of its ``_locate`` call
+    (:func:`locate_arrays` without its warnings; None without one), which it
+    does not return; ``keep_scatter`` and ``keep_pdf``, which only the
+    arrays hold, go to that call."""
     also = {k: kwargs.pop(k) for k in ("keep_scatter", "keep_pdf") if k in kwargs}
     return shared.spy_arrays(
-        "aseis.nonlinloc.core.locate_arrays", call, *args, also=also, **kwargs
+        "aseis.nonlinloc.core._locate", call, *args, also=also, **kwargs
     )

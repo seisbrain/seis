@@ -28,6 +28,8 @@ use aseis_nonlinloc::{
     Projection, Search, Station, StationDelay, TimeGridMode, TimeGridOptions, TravelTimeGrid,
     WaveType,
 };
+use std::path::PathBuf;
+
 use numpy::ndarray::{Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
@@ -616,6 +618,7 @@ settings! { Params {
     "min_phases" => config.min_num_arrivals,
     "max_phases" => config.max_num_arrivals,
     "min_s_phases" => config.min_num_s_arrivals,
+    "vp_vs_ratio" => config.vp_vs_ratio,
     "max_station_distance" => config.max_dist_sta_grid,
     "min_station_distance" => config.min_dist_sta_grid,
     "duplicates" => config.duplicates,
@@ -1193,12 +1196,30 @@ fn value_py<'py>(py: Python<'py>, v: &Value) -> PyResult<Bound<'py, PyAny>> {
     })
 }
 
+/// Control-file text parsed with its ``INCLUDE`` files read in place, a
+/// relative one from ``root``; an unreadable include file raises the
+/// ``OSError`` of its kind (``FileNotFoundError``...), other errors
+/// ``ValueError``.
+fn read_control(py: Python<'_>, text: &str, root: Option<PathBuf>) -> PyResult<Control> {
+    py.detach(|| Control::parse_including(text, root.as_deref()))
+        .map_err(|e| match e {
+            NllError::Io(e) => PyErr::from(e),
+            e => value_error(e),
+        })
+}
+
 /// Parse control-file text: a list of ``(keyword, fields)`` in file order
-/// (comments dropped). Known statements have named fields (see
-/// ``CONTROL_FIELDS``); others a single ``text`` field.
+/// (comments dropped, ``INCLUDE`` files read in place, relative to
+/// ``root``). Known statements have named fields (see ``CONTROL_FIELDS``);
+/// others a single ``text`` field.
 #[pyfunction]
-fn parse_control<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
-    let c = Control::parse(text).map_err(value_error)?;
+#[pyo3(signature = (text, *, root=None))]
+fn parse_control<'py>(
+    py: Python<'py>,
+    text: &str,
+    root: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyList>> {
+    let c = read_control(py, text, root)?;
     let out = PyList::empty(py);
     for s in &c.statements {
         let d = PyDict::new(py);
@@ -1265,10 +1286,16 @@ fn format_control(statements: Vec<(String, Bound<'_, PyDict>)>) -> PyResult<Stri
 /// and ``angles`` (GTMODE) or None, ``stations`` (labels, ``(n, 3)`` km),
 /// ``projection`` (TRANS arguments), ``qual2err``, ``phase_ids`` and
 /// ``locate`` (keyword arguments of ``locate``, or None without the LOC
-/// statements it needs).
+/// statements it needs). ``INCLUDE`` files are read as ``parse_control``
+/// reads them.
 #[pyfunction]
-fn control_inputs<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let c = Control::parse(text).map_err(value_error)?;
+#[pyo3(signature = (text, *, root=None))]
+fn control_inputs<'py>(
+    py: Python<'py>,
+    text: &str,
+    root: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let c = read_control(py, text, root)?;
     let d = PyDict::new(py);
     let layers = c.layers().map_err(value_error)?;
     let rows: Vec<[f64; 7]> = layers

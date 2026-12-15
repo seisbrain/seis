@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from aseis.core import tables as T
+from aseis.core import warnings as aw
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.stations import StationsLike
 from aseis.core.velocity import VelocityModel
@@ -19,15 +20,13 @@ from aseis.core.workdir import working_directory
 from aseis.hash import DEFAULTS
 from aseis.hash._catalog import (
     SOLUTION_COLUMNS,
-    EventSkippedWarning,
     Inputs,
-    MechanismFailedWarning,
     check_sp_ratios,
     collect,
     mechanism_rows,
     models,
-    warn,
 )
+from aseis.hash._warnings import EventSkippedWarning, MechanismFailedWarning
 
 #: Limits compiled into hash_aseis (see vendor/hash/*.inc).
 MAX_VELOCITY_MODELS = 10
@@ -236,7 +235,11 @@ def focal_mechanisms(
         takeoff_uncertainty=takeoff_uncertainty,
         bottom=top + MAX_TABLE_DEPTH_KM if model_list else None,
     )
-    warn(EventSkippedWarning, "skipped", inputs.skipped)
+    aw.warn_events(
+        EventSkippedWarning,
+        "skipped",
+        inputs.skipped,
+    )
     counts = np.diff(inputs.offsets)
     if (counts > MAX_OBSERVATIONS).any():
         big = inputs.events["event_id"].iloc[int(np.argmax(counts > MAX_OBSERVATIONS))]
@@ -265,7 +268,7 @@ def focal_mechanisms(
         ).rename(columns={"index": "event"})
         results["focal_mechanisms"] = mechanism_rows(inputs, good)
         ids = inputs.events["event_id"].to_numpy(dtype=object)
-        warn(
+        aw.warn_events(
             MechanismFailedWarning,
             "without a mechanism",
             [

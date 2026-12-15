@@ -15,10 +15,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from _timing import best_time
-from conftest import env_flag, requires_reference
 from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from shared import env_flag, requires_reference
 
 import aseis
 from aseis.core import events, programs, relative, select, traveltime
@@ -28,12 +28,15 @@ from aseis.core.velocity import VelocityModel
 
 
 class TestEvents:
-    def test_pick_table(self, synthetic):
-        table = events.pick_table(synthetic.catalog)
+    def test_pick_table(self, small_synthetic):
+        table = events.pick_table(small_synthetic.catalog)
         assert list(table.columns) == events.PICK_COLUMNS
-        assert len(table) == sum(len(e.picks) for e in synthetic.catalog.events)
+        assert len(table) == sum(len(e.picks) for e in small_synthetic.catalog.events)
         assert set(table["phase"]) == {"P", "S"}
-        assert len(events.pick_table(synthetic.catalog.events[0], phases=("S",))) == 6
+        assert (
+            len(events.pick_table(small_synthetic.catalog.events[0], phases=("S",)))
+            == 6
+        )
 
     def test_pick_table_arrivals_and_errors(self):
         pick = ev.Pick(
@@ -177,24 +180,24 @@ class TestRelative:
         with pytest.raises(ValueError, match="P or S"):
             relative.check_differential_times(dt.assign(phase="L"))
 
-    def test_depth_phases_are_not_first_arrivals(self, synthetic):
+    def test_depth_phases_are_not_first_arrivals(self, small_synthetic):
         # A pP pick is left out wherever picks are read for the programs:
         # phase_picks (HASH, Hypoinverse, NonLinLoc, HypoDD), pick_table and
         # catalog differential times (GrowClust, HypoDD).
-        cat = synthetic.catalog.copy()
+        cat = small_synthetic.catalog.copy()
         pick = cat.events[0].picks[0]
         assert pick.phase_hint == "P"
         before = (
             len(select.phase_picks(T.to_tables(cat))),
             len(events.pick_table(cat)),
-            relative.catalog_differential_times(cat, max_separation_km=1000.0),
+            relative.catalog_differential_times(cat, max_separation=1000.0),
         )
         pick.phase_hint = "pP"
         picks = select.phase_picks(T.to_tables(cat))
         assert len(picks) == before[0] - 1
         assert pick.resource_id.id not in set(picks["resource_id"])
         assert len(events.pick_table(cat)) == before[1] - 1
-        dt = relative.catalog_differential_times(cat, max_separation_km=1000.0)
+        dt = relative.catalog_differential_times(cat, max_separation=1000.0)
         station = pick.waveform_id.station_code
         lost = (
             (before[2]["event_id_1"] == cat.events[0].resource_id.id)
@@ -205,9 +208,9 @@ class TestRelative:
             lost.sum() == len(cat.events) - 1 and len(dt) == len(before[2]) - lost.sum()
         )
 
-    def test_catalog_differential_times(self, synthetic):
-        cat = synthetic.catalog
-        dt = relative.catalog_differential_times(cat, max_separation_km=1000.0)
+    def test_catalog_differential_times(self, small_synthetic):
+        cat = small_synthetic.catalog
+        dt = relative.catalog_differential_times(cat, max_separation=1000.0)
         assert list(dt.columns) == relative.DT_ALL_COLUMNS
         n_pairs = len(cat.events) * (len(cat.events) - 1) // 2
         assert len(dt) == n_pairs * 12
@@ -246,7 +249,7 @@ class TestRelative:
         dup.time += 5.0
         e[2].picks.append(dup)
         e[3].origins, e[3].preferred_origin_id = [], None
-        got = relative.catalog_differential_times(cat, max_separation_km=15.0)
+        got = relative.catalog_differential_times(cat, max_separation=15.0)
         assert len(got) and got["cc"].isna().all()
         assert set(got["weight"]) == {1.0, 0.75}
         expected = _brute_force_dt(cat, 15.0)
@@ -256,11 +259,13 @@ class TestRelative:
         np.testing.assert_allclose(got["dt"], [r[5] for r in expected], atol=1e-6)
         np.testing.assert_allclose(got["weight"], [r[6] for r in expected])
 
-    def test_numbers_and_distance(self, synthetic):
-        cat = synthetic.catalog
+    def test_numbers_and_distance(self, small_synthetic):
+        cat = small_synthetic.catalog
         numbers = relative.event_numbers(cat)
         assert list(numbers.values()) == list(range(1, len(cat.events) + 1))
-        coords = {s.code: (s.latitude, s.longitude) for s in synthetic.inventory[0]}
+        coords = {
+            s.code: (s.latitude, s.longitude) for s in small_synthetic.inventory[0]
+        }
         far = relative.max_station_distance(cat, coords)
         assert 0 < far < 200
         empty = cat.copy()
@@ -371,10 +376,10 @@ def _travel(event, origin):
 
 
 class TestPickTableGuarantees:
-    def test_rows_in_catalog_order(self, synthetic):
+    def test_rows_in_catalog_order(self, small_synthetic):
         # Hypoinverse relies on it: event_index never decreases and is never
         # -1, also with repeated event ids and an event left out.
-        cat = synthetic.catalog.copy()
+        cat = small_synthetic.catalog.copy()
         bad = cat.events[1]
         # A reference origin time out of range: the event is left out.
         bad.origins[0].time = UTCDateTime(2500, 1, 1)
@@ -390,8 +395,8 @@ class TestPickTableGuarantees:
                 p for p in ids if p in set(rows["pick_id"])
             ]
 
-    def test_repeated_pick_keeps_the_event(self, synthetic):
-        cat = synthetic.catalog.copy()
+    def test_repeated_pick_keeps_the_event(self, small_synthetic):
+        cat = small_synthetic.catalog.copy()
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
         with pytest.warns(aw.DuplicateWarning, match=re.escape(bad.resource_id.id)):
@@ -627,13 +632,19 @@ class TestGrowClustInputs:
             relative.check_differential_times(self._table())  # (not read)
             relative.check_differential_times(self._table().iloc[:0], reads_cc=True)
 
-    def test_growclust_reference_warns(self, synthetic, tmp_path):
+    def test_growclust_reference_warns(self, small_synthetic, tmp_path):
         from aseis.reference.growclust.core import write_inputs
 
-        dt = relative.catalog_differential_times(synthetic.catalog).drop(columns="cc")
+        dt = relative.catalog_differential_times(small_synthetic.catalog).drop(
+            columns="cc"
+        )
         with pytest.warns(aw.MissingCorrelationWarning, match="no cc column"):
             write_inputs(
-                tmp_path, synthetic.catalog, synthetic.inventory, dt, synthetic.model
+                tmp_path,
+                small_synthetic.catalog,
+                small_synthetic.inventory,
+                dt,
+                small_synthetic.model,
             )
 
     def test_ids_as_text(self):
@@ -653,11 +664,11 @@ class TestGrowClustInputs:
         out = relative.check_differential_times(dt)
         assert list(out.columns) == relative.DT_ALL_COLUMNS and out["cc"].isna().all()
 
-    def test_event_numbers_name_copies(self, synthetic):
-        cat = synthetic.catalog + synthetic.catalog.copy()
+    def test_event_numbers_name_copies(self, small_synthetic):
+        cat = small_synthetic.catalog + small_synthetic.catalog.copy()
         numbers = relative.event_numbers(cat)
         first = cat[0].resource_id.id
-        n = len(synthetic.catalog)
+        n = len(small_synthetic.catalog)
         assert numbers[first] == 1 and numbers[f"{first}#2"] == n + 1
         dt = relative.catalog_differential_times(cat)
         assert set(dt["event_id_1"]) | set(dt["event_id_2"]) <= set(numbers)

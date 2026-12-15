@@ -18,8 +18,8 @@ import warnings
 
 import pandas as pd
 import pytest
-from conftest import requires_reference
 from obspy.geodetics import gps2dist_azimuth
+from shared import requires_reference
 
 from aseis.hypoinverse import locate
 from aseis.reference.hypoinverse import locate as reference
@@ -45,7 +45,7 @@ def dataset(request):
     return make_synthetic_dataset(
         n_events=12,
         n_stations=20,
-        station_radius_km=60.0,
+        station_radius=60.0,
         pick_noise=request.param,
         seed=7,
     )

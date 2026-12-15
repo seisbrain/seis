@@ -193,8 +193,8 @@ class TestNeverAbort:
         assert len(out.events[2].origins) == 2
         assert out.events[2].picks == plain.picks  # the output keeps the objects
 
-    def test_repeated_magnitude_id_keeps_its_event(self, synthetic):
-        cat = synthetic.catalog.copy()
+    def test_repeated_magnitude_id_keeps_its_event(self, small_synthetic):
+        cat = small_synthetic.catalog.copy()
         bad = cat.events[2]
         mag = ev.Magnitude(mag=1.0)
         bad.magnitudes = [mag, mag]  # no program reads magnitudes
@@ -211,8 +211,8 @@ class TestNeverAbort:
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
 
-    def test_far_time_on_an_unused_pick(self, synthetic):
-        cat = synthetic.catalog.copy()
+    def test_far_time_on_an_unused_pick(self, small_synthetic):
+        cat = small_synthetic.catalog.copy()
         event = cat.events[1]
         far = ev.Pick(
             time=UTCDateTime(1600, 1, 1),
@@ -272,8 +272,8 @@ class TestNeverAbort:
 class TestConvert:
     """``T.convert``: kinds into kinds, without obsplus's validators."""
 
-    def test_obspy_and_pydantic_without_warnings(self, synthetic):
-        cat = synthetic.catalog.copy()
+    def test_obspy_and_pydantic_without_warnings(self, small_synthetic):
+        cat = small_synthetic.catalog.copy()
         names = _attribute_names(cat)
         with warnings.catch_warnings():
             warnings.simplefilter("error")  # (no 'Setting attribute "seed_string"')
@@ -292,8 +292,8 @@ class TestConvert:
         assert same.events[0].picks is not cat.events[0].picks
         assert same.events[0].picks[0] is cat.events[0].picks[0]
 
-    def test_events_and_tables(self, synthetic):
-        event = synthetic.catalog.events[0]
+    def test_events_and_tables(self, small_synthetic):
+        event = small_synthetic.catalog.events[0]
         one = T.convert(event, "pydantic")
         assert isinstance(one, sc.Event) and len(one.picks) == len(event.picks)
         t = T.convert(event, "tables")
@@ -404,10 +404,10 @@ class TestQuakeML:
 
 
 class TestStreams:
-    def test_copies_share_a_stream(self, synthetic):
-        cat = synthetic.catalog + synthetic.catalog.copy()
+    def test_copies_share_a_stream(self, small_synthetic):
+        cat = small_synthetic.catalog + small_synthetic.catalog.copy()
         t = T.to_tables(cat)
-        n = len(synthetic.catalog)
+        n = len(small_synthetic.catalog)
         streams = T.stream_ids(t.events)
         assert t.events["event_id"].iloc[n].endswith("#2")
         np.testing.assert_array_equal(streams[:n], streams[n:])

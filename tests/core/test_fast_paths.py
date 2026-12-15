@@ -465,11 +465,11 @@ class TestDtKinds:
         with pytest.raises(ValueError, match="kind must be one of"):
             relative.check_differential_times(self._table(kind=["ct", bad, "cc"]))
 
-    def test_catalog_tables_are_ct(self, synthetic):
-        dt = relative.catalog_differential_times(synthetic.catalog)
+    def test_catalog_tables_are_ct(self, small_synthetic):
+        dt = relative.catalog_differential_times(small_synthetic.catalog)
         assert len(dt) and set(dt["kind"]) == {"ct"}
         assert list(dt.columns) == relative.DT_ALL_COLUMNS
-        empty = relative.catalog_differential_times(synthetic.catalog[:1])
+        empty = relative.catalog_differential_times(small_synthetic.catalog[:1])
         assert list(empty.columns) == relative.DT_ALL_COLUMNS and not len(empty)
         assert relative.check_differential_times(dt)["kind"].tolist() == list(
             dt["kind"]

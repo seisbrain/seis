@@ -15,13 +15,14 @@ import numpy as np
 import pandas as pd
 
 from aseis.core import tables as T
-from aseis.core._keys import id_strings
-from aseis.core._objects import event_keys
-from aseis.core.select import preferred_origins
+from aseis.core.params import reject_unknown
+from aseis.core.select import reference_origins
 from aseis.core.stations import StationsLike, channel_table
 from aseis.core.velocity import VelocityModel
 from aseis.growclust.core import (
     _KEYWORDS,
+    _REPLACED,
+    DEFAULTS,
     PROGRAM,
     _check_sizes,
     _config,
@@ -35,25 +36,13 @@ def _events(tables: T.EventTables) -> pd.DataFrame:
     event's id and reference origin (:func:`aseis.core.select.preferred_origins`:
     the preferred origin, else the last), NaN or NaT where it has none.
     """
-    ev = tables.events
-    ref = preferred_origins(tables)
-    pos = pd.Index(ref.index).get_indexer(ev["event_id"])
-    given = pos >= 0
-
-    def column(values, missing):
-        values = np.asarray(values)
-        out = np.full(len(ev), missing, dtype=values.dtype)
-        out[given] = values[pos[given]]
-        return out
-
+    ref = reference_origins(tables)
     return pd.DataFrame(
         {
-            "event_id": ev["event_id"].to_numpy(dtype=object),
-            "time": column(
-                ref["time"].to_numpy("datetime64[ns]"), np.datetime64("NaT", "ns")
-            ),
+            "event_id": ref["event_id"].to_numpy(dtype=object),
+            "time": ref["time"].to_numpy("datetime64[ns]"),
             **{
-                c: column(ref[c].to_numpy(np.float64), np.nan)
+                c: ref[c].to_numpy(np.float64)
                 for c in ("latitude", "longitude", "depth")
             },
         }
@@ -80,30 +69,6 @@ def events_table(catalog) -> pd.DataFrame:
         without one).
     """
     return _events(T.to_tables(catalog, read_picks=False))
-
-
-def _positions(catalog, event_ids) -> np.ndarray:
-    """
-    The position in ``catalog`` of each event of its tables (``event_ids``),
-    which leave out events they cannot read: for objects, the event whose
-    table id (:func:`aseis.core._objects.event_keys`) it is; for a mapping
-    of tables, the row of its ``events`` table with that id (their ids are
-    unique), -1 for an event that only other tables name; for
-    :class:`aseis.core.tables.EventTables`, the row itself (returned as
-    given, nothing is left out).
-    """
-    if isinstance(catalog, T.EventTables):
-        return np.arange(len(event_ids), dtype=np.int64)
-    if T.object_kind(catalog) == "tables":
-        given = catalog.get("events")
-        if given is None:
-            return np.full(len(event_ids), -1, dtype=np.int64)
-        keys = id_strings(given["event_id"].reset_index(drop=True))
-    else:
-        keys = event_keys(T.events_of(catalog))
-    pos = pd.Index(keys).get_indexer(event_ids).astype(np.int64)
-    assert T.object_kind(catalog) == "tables" or (pos >= 0).all()
-    return pos
 
 
 def _n_events(catalog) -> int:
@@ -175,7 +140,7 @@ def relocate(
     grids: Mapping | None = None,
     projection=None,
     min_cc: float | None = None,
-    max_station_distance_km: float | None = None,
+    max_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -202,8 +167,8 @@ def relocate(
     shallow: str | None = None,
     output: str | None = None,
     inplace: bool = False,
-    return_results: bool = False,
-    **replaced,
+    return_arrays: bool = False,
+    **extra,
 ):
     """
     Relocate a catalog with GrowClust or GrowClust3D.
@@ -229,7 +194,7 @@ def relocate(
         The GrowClust3D frame; selects GrowClust3D.
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
-    max_station_distance_km : float, default 80.0
+    max_station_distance : float, default 80.0
         Largest station distance (km) of a good observation (``delmax``).
     max_rms : float, default 0.2
         Largest RMS residual (s) of a cluster merge (``rmsmax``).
@@ -283,7 +248,7 @@ def relocate(
         ``"pydantic"``, ``"obspy"`` or ``"tables"``; None: the kind of ``catalog``.
     inplace : bool, default False
         Add the new origins to the events of ``catalog`` and return it.
-    return_results : bool, default False
+    return_arrays : bool, default False
         Also return the engine's result dictionary.
 
     Returns
@@ -296,9 +261,9 @@ def relocate(
         ``quality.standard_error`` and, with enough bootstrap resamples,
         the MAD uncertainties (horizontal in ``origin_uncertainty``, depth
         and time errors). Other events keep their origins. With
-        ``return_results``, the tuple ``(catalog, results)``: the binding's
+        ``return_arrays``, the tuple ``(catalog, results)``: the binding's
         dict (see :func:`aseis.growclust.relocate_arrays`; depths in km)
-        with ``catalog_index`` (the position in ``catalog`` of the event of
+        with ``event_index`` (the position in ``catalog`` of the event of
         each result row: for a mapping of tables, the row of its ``events``
         table, -1 for an event only other tables name; events the tables
         leave out have none) and ``timings`` (seconds: ``catalog`` (reading
@@ -345,7 +310,7 @@ def relocate(
     result table of :func:`aseis.growclust.relocate_tables`: the cluster,
     cluster size, pair and differential-time counts and ``rms_p`` and
     ``rms_s`` of each event are in its new origin's comment, and per result
-    row in ``results["events"]`` with ``return_results``. For the table
+    row in ``results["events"]`` with ``return_arrays``. For the table
     call ``relocate_tables(events_table(catalog), ...)``.
 
     Without ``inplace``, ``catalog`` is not changed; an object output of the
@@ -354,9 +319,8 @@ def relocate(
     avoided. Deep-copy the result to edit those objects. Every output event
     has its own lists.
     """
-    if replaced:
-        # The former names and the binding's names name their replacement.
-        _config(replaced, True)
+    # The original's and the binding's names name their replacement.
+    reject_unknown("relocate", extra, _REPLACED)
     if isinstance(catalog, pd.DataFrame):
         raise TypeError(
             "catalog must be a Catalog, Event or event tables; for an events "
@@ -364,7 +328,7 @@ def relocate(
             "aseis.growclust.relocate_tables"
         )
     output = T.check_output(output, source=catalog, inplace=inplace)
-    options = {k: v for k, v in locals().items() if k in _KEYWORDS}
+    options = DEFAULTS.collect(locals(), _KEYWORDS)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     # Parameters and sizes are checked before anything is read or copied.
@@ -385,11 +349,11 @@ def relocate(
         velocity_model,
         grids=grids,
         projection=projection,
-        return_results=True,
+        return_arrays=True,
         **options,
     )
-    results["catalog_index"] = _positions(catalog, events["event_id"])[
-        results["catalog_index"]
+    results["event_index"] = T.source_positions(catalog, events["event_id"])[
+        results["event_index"]
     ]
     timings = results["timings"]
     timings["catalog"] = convert
@@ -398,7 +362,7 @@ def relocate(
         catalog, tables, {"origins": origin_rows(table)}, output=output, inplace=inplace
     )
     timings["output"] = _time.perf_counter() - tic
-    return (out, results) if return_results else out
+    return (out, results) if return_arrays else out
 
 
 __all__ = ["events_table", "origin_rows", "relocate"]

@@ -21,76 +21,42 @@ from aseis.core.checks import require_columns
 from aseis.core.geo import gps2dist_azimuth
 from aseis.core.select import (
     join_stations,
+    offsets,
     phase_picks,
     polarity_codes,
     preferred_origins,
 )
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import VelocityModel, require_1d
+from aseis.hash._warnings import (
+    MissingRayWarning,
+    MissingStationWarning,
+    RatioSkippedWarning,
+)
 
 PROGRAM = "hash"
 
 
-class HashWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.hash`."""
-
-
-class EventSkippedWarning(HashWarning, aw.EventSkippedWarning):
-    """Events left out: no usable origin, or a source below the tables."""
-
-
-class MechanismFailedWarning(HashWarning):
-    """
-    Events for which HASH found no mechanism (quality E or F).
-
-    Not a :class:`aseis.core.warnings.LocationFailedWarning`: the events'
-    locations are given, not computed.
-    """
-
-
-class DepthClampedWarning(HashWarning, aw.DepthClampedWarning):
-    """Perturbed source depths below the takeoff tables, clamped to them."""
-
-
-class MissingStationWarning(HashWarning, aw.MissingStationWarning):
-    """
-    Polarities and S/P ratios at stations without coordinates in
-    ``stations`` (with velocity models), left out.
-    """
-
-
-class RatioSkippedWarning(HashWarning):
-    """
-    S/P ratios left out: not positive numbers, or of no event in the
-    catalog (one warning for each).
-    """
-
-
-class MissingRayWarning(HashWarning):
-    """
-    Polarities and S/P ratios left out (without velocity models) because
-    no arrival of their event's reference origin gives a ray at their
-    station.
-    """
-
-
-def warn(category: type[HashWarning], what: str, items, **kw) -> None:
-    """
-    One warning of ``category`` about ``items`` (event ids and details;
-    ``kw`` as in :func:`aseis.core.warnings.warn_events`).
-    """
-    aw.warn_events(category, what, items, **kw)
+#: What to do instead of giving HASH a 3D velocity model.
+THREE_D_ALTERNATIVE = (
+    "locate with aseis.nonlinloc.locate, which takes the 3D velocity_model and "
+    "gives take-off angles, then pass the located catalog without "
+    "velocity_models (HASH then uses the take-off angles of its arrivals)"
+)
 
 
 def models(velocity_models) -> list[VelocityModel]:
-    """The velocity models as a list (empty for None)."""
+    """The velocity models as a list (empty for None); 3D models refused."""
     if velocity_models is None:
         return []
+    require_1d(velocity_models, "HASH", THREE_D_ALTERNATIVE)
     if isinstance(velocity_models, VelocityModel):
         return [velocity_models]
     out = list(velocity_models)
     if not out:
         raise ValueError("give at least one velocity model")
+    for model in out:
+        require_1d(model, "HASH", THREE_D_ALTERNATIVE)
     return out
 
 
@@ -287,7 +253,7 @@ def _sp_rows(
     ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce")
     ok = (ratio > 0).to_numpy()
     bad = sp_ratios[~ok]
-    warn(
+    aw.warn_events(
         RatioSkippedWarning,
         "not positive numbers left out",
         [
@@ -311,7 +277,7 @@ def _sp_rows(
     )
     unknown = ok & ~pd.Index(key).isin(known[known != ""])
     stray = sp_ratios[unknown]
-    warn(
+    aw.warn_events(
         RatioSkippedWarning,
         "of no event in the catalog left out",
         [
@@ -396,7 +362,7 @@ def collect(
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
-        warn(
+        aw.warn_events(
             MissingStationWarning,
             "at stations without coordinates left out",
             lost,
@@ -421,7 +387,7 @@ def collect(
             for r in rayless
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
-        warn(
+        aw.warn_events(
             MissingRayWarning,
             "without an arrival ray at their station left out",
             lost,
@@ -435,8 +401,7 @@ def collect(
     obs = pd.concat([p[columns] for p in parts], ignore_index=True)
     order = np.lexsort((obs["_kind"].to_numpy(), obs["event"].to_numpy()))
     obs = obs.iloc[order].reset_index(drop=True)
-    counts = np.bincount(obs["event"].to_numpy(dtype=np.int64), minlength=len(events))
-    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+    event_offsets = offsets(obs["event"].to_numpy(), len(events))
     observations = pd.DataFrame(
         {
             "azimuth": obs["azimuth"].to_numpy(dtype=np.float64),
@@ -449,7 +414,7 @@ def collect(
             "pick_id": obs["pick_id"].to_numpy(dtype=object),
         }
     )
-    return Inputs(tables, events, observations, offsets, skipped)
+    return Inputs(tables, events, observations, event_offsets, skipped)
 
 
 #: Columns of the solutions given to :func:`mechanism_rows`.
@@ -528,14 +493,9 @@ def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
 __all__ = [
     "OBSERVATION_COLUMNS",
     "SOLUTION_COLUMNS",
-    "DepthClampedWarning",
-    "EventSkippedWarning",
-    "HashWarning",
     "Inputs",
-    "MechanismFailedWarning",
     "check_sp_ratios",
     "collect",
     "mechanism_rows",
     "models",
-    "warn",
 ]

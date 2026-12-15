@@ -21,6 +21,7 @@ from obsplus.events import schema as sc
 from obspy import Catalog
 from obspy.core.event import Event, Origin
 from obspy.geodetics import gps2dist_azimuth
+from shared import Unreadable
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -30,7 +31,7 @@ from aseis.core.traveltime import first_arrival
 from aseis.core.velocity import VelocityModel
 from aseis.hash import (
     DEFAULTS,
-    FAILURES,
+    STATUS,
     DepthClampedWarning,
     EventSkippedWarning,
     HashWarning,
@@ -39,7 +40,7 @@ from aseis.hash import (
     MissingStationWarning,
     RatioSkippedWarning,
     focal_mechanisms,
-    focal_mechanisms_from_arrays,
+    focal_mechanisms_arrays,
     takeoff_table,
 )
 from aseis.hash._catalog import collect
@@ -201,7 +202,7 @@ def test_far_stations_and_depth_errors_in_metres():
     Arrival distances are in degrees and converted to km before
     ``max_distance``; origin depth uncertainties are in metres.
     """
-    ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius_km=240.0))
+    ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius=240.0))
     origin = ds.catalog[0].preferred_origin()
     within = sum(
         gps2dist_azimuth(origin.latitude, origin.longitude, s.latitude, s.longitude)[0]
@@ -379,8 +380,8 @@ def test_emergent_polarities_weigh_half():
     impulsive = np.ones(n, bool)
     emergent = impulsive.copy()
     emergent[0] = False
-    a = focal_mechanisms_from_arrays(impulsive=impulsive, **kw)
-    b = focal_mechanisms_from_arrays(impulsive=emergent, **kw)
+    a = focal_mechanisms_arrays(impulsive=impulsive, **kw)
+    b = focal_mechanisms_arrays(impulsive=emergent, **kw)
     assert (a["strike"][0], a["dip"][0], a["rake"][0]) == (
         b["strike"][0],
         b["dip"][0],
@@ -488,13 +489,13 @@ def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals, value):
     """An infinite uncertainty is invalid: quality F and a warning."""
     cat = with_arrivals.catalog.copy()[:2]
     cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
-    invalid = rf"{cat[0].resource_id} \(F: {FAILURES[4]}\)"
+    invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(MechanismFailedWarning, match=invalid):
         out = focal_mechanisms(cat, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
     cat = dataset.catalog.copy()[:2]
     cat[0].preferred_origin().depth_errors.uncertainty = value
-    invalid = rf"{cat[0].resource_id} \(F: {FAILURES[4]}\)"
+    invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(MechanismFailedWarning, match=invalid):
         out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
@@ -660,7 +661,7 @@ def test_warnings(dataset):
     assert f"{ids[3]} (origin without latitude, longitude or depth)" in skipped
     assert f"{cat[5].resource_id} (no origin)" in skipped
     failed = one_warning(record, MechanismFailedWarning)
-    assert failed == f"1 event(s) without a mechanism: {ids[0]} (F: {FAILURES[1]})"
+    assert failed == f"1 event(s) without a mechanism: {ids[0]} (F: {STATUS[1]})"
     clamped = one_warning(record, DepthClampedWarning)
     assert clamped.startswith(
         f"1 event(s) with trial depths below the takeoff tables: {ids[1]} ("
@@ -702,7 +703,7 @@ def test_long_warning_lists_are_cut():
 
 
 def test_defaults_come_from_rust():
-    for func in (focal_mechanisms, focal_mechanisms_from_arrays):
+    for func in (focal_mechanisms, focal_mechanisms_arrays):
         sig = inspect.signature(func)
         for name in DEFAULTS:
             if name in sig.parameters:
@@ -713,7 +714,7 @@ def test_defaults_come_from_rust():
     # Same names in both layers (the catalog has no max_output: it keeps
     # only the solutions).
     catalog_names = set(inspect.signature(focal_mechanisms).parameters)
-    array_names = set(inspect.signature(focal_mechanisms_from_arrays).parameters)
+    array_names = set(inspect.signature(focal_mechanisms_arrays).parameters)
     hash_names = {k for k in DEFAULTS if not k.startswith(("table_", "max_"))}
     # The catalog's ray uncertainties fill the arrays' per-observation ones.
     catalog_only = {"azimuth_uncertainty", "takeoff_uncertainty", "depth_uncertainty"}
@@ -727,7 +728,7 @@ def test_defaults_come_from_rust():
     ("func", "prefix"),
     [
         (focal_mechanisms, ""),
-        (focal_mechanisms_from_arrays, ""),
+        (focal_mechanisms_arrays, ""),
         (takeoff_table, "table_"),
     ],
 )
@@ -758,28 +759,6 @@ def test_invalid_arguments(dataset):
     ]:
         with pytest.raises(ValueError, match=match):
             focal_mechanisms(*model, **kw)
-
-
-class Unreadable(Catalog):
-    """A catalog that fails when its events are read, in any way."""
-
-    @property
-    def events(self):
-        raise AssertionError("the catalog was read")
-
-    @events.setter
-    def events(self, value):
-        pass
-
-    def __iter__(self):
-        raise AssertionError("the catalog was read")
-
-
-def test_unreadable_fails_when_read():
-    with pytest.raises(AssertionError, match="was read"):
-        to_tables(Unreadable())
-    with pytest.raises(AssertionError, match="was read"):
-        list(Unreadable())
 
 
 @pytest.mark.parametrize("inplace", [False, True])
@@ -893,14 +872,14 @@ def legacy_gap_event():
 
 
 def test_legacy_flag_truncates_gaps():
-    fixed = focal_mechanisms_from_arrays(**legacy_gap_event())
-    legacy = focal_mechanisms_from_arrays(**legacy_gap_event(), legacy_hash_v12=True)
+    fixed = focal_mechanisms_arrays(**legacy_gap_event())
+    legacy = focal_mechanisms_arrays(**legacy_gap_event(), legacy_hash_v12=True)
     assert fixed["azimuthal_gap"][0] == pytest.approx(90.5)
     assert legacy["azimuthal_gap"][0] == 90.0
-    assert fixed["failure"][0] == 2
+    assert fixed["status"][0] == 2
     assert fixed["quality"].dtype == np.dtype("U1")
     assert fixed["quality"][0] == "E"
-    assert legacy["failure"][0] == 0
+    assert legacy["status"][0] == 0
     assert legacy["solution_quality"].dtype == np.dtype("U1")
     assert legacy["solution_quality"][0] in "ABCD"
     assert legacy["quality"][0] == legacy["solution_quality"][0]
@@ -982,7 +961,19 @@ def test_catalog_api_asks_for_no_acceptable_mechanisms(dataset, monkeypatch):
         return out
 
     real = core._hash.focal_mechanisms
-    monkeypatch.setattr(core, "_hash", type("H", (), {"focal_mechanisms": spy}))
+    binding = {"focal_mechanisms": spy, "check_params": core._hash.check_params}
+    monkeypatch.setattr(core, "_hash", type("H", (), binding))
     focal_mechanisms(dataset.catalog[:1], dataset.inventory, dataset.model, n_trials=2)
-    # The parameter check (no events), then the event.
-    assert seen == [(0, 0, 0), (1, 0, 0)]
+    # One call, of the event (parameters are checked by check_params).
+    assert seen == [(1, 0, 0)]
+
+
+@pytest.mark.parametrize("wrap", [lambda m: m, lambda m: [m]])
+def test_a_3d_velocity_model_is_refused(dataset, wrap):
+    """HASH takes 1D models only and names the alternative."""
+    grid = dataset.model.to_grid(
+        [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    )
+    match = "HASH supports 1D velocity models only; .*aseis.nonlinloc.locate"
+    with pytest.raises(ValueError, match=match):
+        focal_mechanisms(dataset.catalog, dataset.inventory, wrap(grid))

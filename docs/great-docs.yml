@@ -117,7 +117,7 @@ reference:
       desc: Phase association by octree space-time partitioning.
       contents:
         - pyocto.associate
-        - pyocto.associate_df
+        - pyocto.associate_tables
         - pyocto.associate_arrays
         - pyocto.resolve_model
         - pyocto.travel_time_table
@@ -183,10 +183,10 @@ reference:
       desc: Double-difference relative relocation.
       contents:
         - hypodd.relocate
-        - hypodd.relocate_df
+        - hypodd.relocate_tables
         - hypodd.relocate_arrays
         - hypodd.catalog_differential_times
-        - hypodd.ph2dt
+        - hypodd.catalog_differential_times_arrays
         - hypodd.travel_times
     - subtitle: HypoDD files
       contents:
@@ -206,7 +206,7 @@ reference:
       desc: First-motion and S/P amplitude ratio focal mechanisms.
       contents:
         - hash.focal_mechanisms
-        - hash.focal_mechanisms_from_arrays
+        - hash.focal_mechanisms_arrays
         - hash.takeoff_table
         - hash.TakeoffTable
     - title: Shared tables and models

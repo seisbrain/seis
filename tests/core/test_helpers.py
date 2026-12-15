@@ -19,7 +19,7 @@ from obspy.core.inventory import Inventory, Network, Station
 from aseis.core import checks, geo, select, times
 from aseis.core import tables as T
 from aseis.core import warnings as aw
-from aseis.core.params import Defaults
+from aseis.core.params import Defaults, reject_unknown
 
 
 class TestSelect:
@@ -51,8 +51,8 @@ class TestSelect:
         codes = select.polarity_codes(["positive", "negative", "undecidable", "", None])
         assert codes.tolist() == [1, -1, 0, 0, 0] and codes.dtype == np.int8
 
-    def test_phase_picks(self, synthetic):
-        t = T.to_tables(synthetic.catalog)
+    def test_phase_picks(self, small_synthetic):
+        t = T.to_tables(small_synthetic.catalog)
         picks = select.phase_picks(t)
         assert len(picks) == len(t.picks)
         assert set(picks["phase"]) == {"P", "S"}
@@ -76,11 +76,11 @@ class TestSelect:
         bare = select.phase_picks(T.to_tables(event), arrivals=False)
         assert "time_weight" not in bare
 
-    def test_relative_seconds(self, synthetic):
-        t = T.to_tables(synthetic.catalog)
+    def test_relative_seconds(self, small_synthetic):
+        t = T.to_tables(small_synthetic.catalog)
         origins = select.preferred_origins(t)
         rel = select.relative_seconds(t.picks, origins)
-        first = synthetic.catalog.events[0]
+        first = small_synthetic.catalog.events[0]
         expected = first.picks[0].time - first.preferred_origin().time
         # ObsPy rounds differences to its precision (microseconds).
         assert rel[0] == pytest.approx(expected, abs=1e-6)
@@ -89,15 +89,15 @@ class TestSelect:
         none = select.relative_seconds(t.picks, series.iloc[:0])
         assert np.isnan(none).all()
 
-    def test_join_stations(self, synthetic):
-        t = T.to_tables(synthetic.catalog)
-        joined = select.join_stations(t.picks, synthetic.inventory)
+    def test_join_stations(self, small_synthetic):
+        t = T.to_tables(small_synthetic.catalog)
+        joined = select.join_stations(t.picks, small_synthetic.inventory)
         assert len(joined) == len(t.picks)
         assert (
             joined[["latitude", "longitude", "elevation", "depth"]].notna().all().all()
         )
         # Station-level inventory: coordinates by station.
-        inv = synthetic.inventory.select(station="S000").copy()
+        inv = small_synthetic.inventory.select(station="S000").copy()
         for sta in inv[0]:
             sta.channels = []
         joined = select.join_stations(t.picks, inv)
@@ -110,17 +110,71 @@ class TestSelect:
         with pytest.raises(ValueError, match="how must be"):
             select.join_stations(t.picks, inv, how="outer")
 
-    def test_join_prebuilt_channel_table(self, synthetic, monkeypatch):
+    def test_join_prebuilt_channel_table(self, small_synthetic, monkeypatch):
         from aseis.core import stations
 
-        t = T.to_tables(synthetic.catalog)
-        chan = stations.channel_table(synthetic.inventory)
-        want = select.join_stations(t.picks, synthetic.inventory)
+        t = T.to_tables(small_synthetic.catalog)
+        chan = stations.channel_table(small_synthetic.inventory)
+        want = select.join_stations(t.picks, small_synthetic.inventory)
         # A channel table is used as is: no Inventory walk, no copy.
         monkeypatch.setattr(stations, "Inventory", type(None))
         assert stations.channel_table(chan) is chan
         pd.testing.assert_frame_equal(select.join_stations(t.picks, chan), want)
         assert select.missing_stations(t.picks, chan) == []
+
+    def test_reference_origins(self):
+        """One row per events-table row, in its order; missing values and
+        ``found`` False for an event without an origin."""
+        origins = pd.DataFrame(
+            {
+                "event_id": ["b", "a", "a"],
+                "resource_id": ["b1", "a1", "a2"],
+                "time": pd.to_datetime(["2024-01-02", "2024-01-01", "2024-01-03"]),
+                "latitude": [2.0, 1.0, 3.0],
+            }
+        )
+        events = pd.DataFrame(
+            {"event_id": ["a", "c", "b"], "preferred_origin_id": ["a1", "", ""]}
+        )
+        t = T.to_tables({"events": events, "origins": origins})
+        ref = select.reference_origins(t)
+        assert ref.index.tolist() == [0, 1, 2]
+        assert ref["event_id"].tolist() == ["a", "c", "b"]
+        assert ref["found"].tolist() == [True, False, True]
+        assert ref["resource_id"].iloc[[0, 2]].tolist() == ["a1", "b1"]
+        np.testing.assert_array_equal(ref["latitude"], [1.0, np.nan, 2.0])
+        assert pd.isna(ref["time"].iloc[1]) and not pd.isna(ref["time"].iloc[0])
+        bare = select.reference_origins(T.to_tables({"events": events}))
+        assert bare["event_id"].tolist() == ["a", "c", "b"]
+        assert not bare["found"].any() and bare["latitude"].isna().all()
+
+    def test_event_picks_and_offsets(self, small_synthetic):
+        """Picks sorted by event row, each event's in table order, with
+        their table position; offsets of the grouped rows."""
+        t = T.to_tables(small_synthetic.catalog)
+        reversed_picks = t.picks.iloc[::-1].reset_index(drop=True)
+        t = T.EventTables(**{**t.as_dict(), "picks": reversed_picks})
+        picks = select.event_picks(t, ("P",))
+        assert (np.diff(picks["event"].to_numpy()) >= 0).all()
+        assert (picks["phase"] == "P").all() and "time_weight" not in picks
+        for _, group in picks.groupby("event"):
+            assert (np.diff(group["listed"].to_numpy()) > 0).all()
+        row = pd.Index(t.events["event_id"]).get_indexer(picks["event_id"])
+        np.testing.assert_array_equal(picks["event"], row)
+        off = select.offsets(picks["event"], len(t.events))
+        assert off.dtype == np.int64 and off[0] == 0 and off[-1] == len(picks)
+        np.testing.assert_array_equal(
+            np.diff(off), np.bincount(row, minlength=len(t.events))
+        )
+        np.testing.assert_array_equal(select.offsets([], 2), [0, 0, 0])
+        assert "time_weight" in select.event_picks(t, arrivals=True)
+
+    def test_seed_ids(self):
+        rows = pd.DataFrame(
+            {"network": ["XX"], "station": ["A"], "location": [""], "channel": ["HHZ"]}
+        )
+        assert select.seed_ids(rows).tolist() == ["XX.A..HHZ"]
+        assert select.NSLC == ("network", "station", "location", "channel")
 
 
 class TestStations:
@@ -447,12 +501,40 @@ class TestDefaults:
         d = Defaults({"a": 1, "b": 2.0})
         assert dict(d) == {"a": 1, "b": 2.0} and len(d) == 2 and "a" in d
         assert d.value("a", None) == 1 and d.value("a", 5) == 5
-        assert d.given(a=None, b=3.0) == {"b": 3.0}
         assert "Defaults(" in repr(d)
         with pytest.raises(TypeError, match="unknown parameter"):
-            d.given(c=1)
-        with pytest.raises(TypeError, match="unknown parameter"):
             d.value("c", 1)
+
+    def test_collect(self):
+        """The given (not None) values of a scope, of the named defaults
+        or of all of them; an unknown name or one missing from the scope
+        is a programming error."""
+        d = Defaults({"a": 1, "b": 2.0, "c": 3})
+
+        def f(a=None, b=None, c=None, other=4):
+            return d.collect(locals()), d.collect(locals(), ("a", "b"))
+
+        assert f(b=3.0, c=5, other=1) == ({"b": 3.0, "c": 5}, {"b": 3.0})
+        assert f() == ({}, {})
+        with pytest.raises(TypeError, match="unknown parameter"):
+            d.collect({"x": 1}, ("x",))
+        with pytest.raises(KeyError):
+            d.collect({"a": 1})
+
+    def test_reject_unknown(self):
+        """Python's own message for an unexpected keyword, with the
+        replacement of a former name."""
+        reject_unknown("f", {})
+        reject_unknown("f", {}, {"old": "use new"})
+        with pytest.raises(
+            TypeError, match=r"^f\(\) got an unexpected keyword argument 'x'$"
+        ):
+            reject_unknown("f", {"x": 1, "y": 2}, {"y": "never reached"})
+        with pytest.raises(
+            TypeError,
+            match=r"^f\(\) got an unexpected keyword argument 'old': use new$",
+        ):
+            reject_unknown("f", {"old": 1}, {"old": "use new"})
 
     def test_dict_idioms(self):
         """A dict: copies and ``|`` are plain dicts, JSON and pickle work."""

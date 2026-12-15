@@ -14,12 +14,16 @@ from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.checks import as_1d, require_columns
 from aseis.core.geo import gps2dist_azimuth, wrap_longitude
-from aseis.core.params import Defaults
+from aseis.core.params import Defaults, reject_unknown
 from aseis.core.proj import Projection, as_projection
 from aseis.core.select import join_stations, phase_kind
 from aseis.core.stations import StationsLike
 from aseis.core.times import from_seconds, seconds_since, to_datetime64
 from aseis.core.velocity import VelocityModel
+from aseis.pyocto._warnings import (
+    MissingStationWarning,
+    PickSkippedWarning,
+)
 from aseis.pyocto.models import (
     StationSpecificVelocityModel1D,
     TravelTimeModel,
@@ -53,25 +57,11 @@ DEFAULTS = Defaults(
 _SETTINGS = frozenset(_po.DEFAULTS)
 
 
-class PyOctoWarning(aw.AseisWarning):
-    """Base class of the PyOcto port's warnings."""
-
-
-class MissingStationWarning(PyOctoWarning, aw.MissingStationWarning):
-    """Picks at stations without coordinates are left out."""
-
-
-class PickSkippedWarning(PyOctoWarning, aw.PickSkippedWarning):
-    """Picks that are not P or S (or have no time) are left out."""
-
-
-def _settings(settings: Mapping) -> dict:
-    """The association settings of ``settings`` that are not None;
+def _settings(params: Mapping, function: str) -> dict:
+    """The association settings of ``params`` that are not None;
     ``TypeError`` for unknown names."""
-    unknown = sorted(set(settings) - _SETTINGS)
-    if unknown:
-        raise TypeError(f"unknown setting(s) {unknown}; known: {sorted(_SETTINGS)}")
-    return {k: v for k, v in settings.items() if v is not None}
+    reject_unknown(function, {k: v for k, v in params.items() if k not in _SETTINGS})
+    return {k: v for k, v in params.items() if v is not None}
 
 
 def associate_arrays(
@@ -91,7 +81,7 @@ def associate_arrays(
     station_p_residual=None,
     station_s_residual=None,
     _debug_input_addresses: bool | None = None,
-    **settings,
+    **params,
 ) -> dict[str, np.ndarray]:
     """
     Associate picks into events from arrays.
@@ -107,8 +97,8 @@ def associate_arrays(
     (s, at least the longest travel time through the network) is the
     overlap of the time slices.
 
-    Settings (``None`` takes the value of :data:`DEFAULTS`; PyOcto's names
-    and meanings): ``time_slicing``, ``min_node_size``,
+    ``params`` are the association settings (``None`` takes the value of
+    :data:`DEFAULTS`; PyOcto's names and meanings): ``time_slicing``, ``min_node_size``,
     ``min_node_size_location``, ``pick_match_tolerance``,
     ``min_interevent_time``, ``exponential_edt``, ``edt_pick_std``,
     ``max_pick_overlap``, ``n_picks``, ``n_p_picks``, ``n_s_picks``,
@@ -143,7 +133,7 @@ def associate_arrays(
         station_p_residual=as_1d(station_p_residual, f, "station_p_residual"),
         station_s_residual=as_1d(station_s_residual, f, "station_s_residual"),
         **extra,
-        **_settings(settings),
+        **_settings(params, "associate_arrays"),
     )
 
 
@@ -290,11 +280,13 @@ def run_df(
     model: TravelTimeModel,
     location_model: TravelTimeModel | None,
     settings: Mapping,
+    arrays: dict | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     PyOcto's events and bare assignments (event_idx, pick_idx: the row of
     ``picks``, residual) of PyOcto tables, with resolved models;
-    ``settings`` are those of :func:`associate_arrays` with the limits.
+    ``settings`` are those of :func:`associate_arrays` with the limits;
+    ``arrays``, a dict, receives the arrays :func:`associate_arrays` returned.
     """
     require_columns(stations, ("id", "x", "y", "z"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
@@ -318,6 +310,8 @@ def run_df(
         **residuals,
         **settings,
     )
+    if arrays is not None:
+        arrays.update(out)
     return _frames(out)
 
 
@@ -331,18 +325,19 @@ _MODEL_SETTINGS = (
 )
 
 
-def associate_df(
+def associate_tables(
     picks: pd.DataFrame,
     stations: pd.DataFrame,
-    model,
+    velocity_model,
     *,
     xlim: tuple[float, float],
     ylim: tuple[float, float],
     zlim: tuple[float, float],
     time_before: float,
     location_model=None,
-    **settings,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return_arrays: bool = False,
+    **params,
+):
     """
     Associate a PyOcto pick table with a PyOcto station table, returning
     PyOcto's ``(events, assignments)``.
@@ -352,18 +347,22 @@ def associate_df(
     are carried into the assignments. ``stations`` has id, x, y, z (km; z
     is minus the elevation in km) and optionally p_residual and s_residual
     (s; NaN is 0). Picks at unknown stations or of other phases are left
-    out with a warning. ``model`` and ``location_model`` (default
-    ``model``) are anything :func:`resolve_model` takes, which also takes
-    ``tolerance``, the cutoffs, ``table_spacing`` and ``solver`` from the
-    settings; the other arguments and settings are those of
+    out with a warning. ``velocity_model`` (the association model) and
+    ``location_model`` (default ``velocity_model``) are anything
+    :func:`resolve_model` takes, which also takes
+    ``tolerance``, the cutoffs, ``table_spacing`` and ``solver`` from
+    ``params``; the other arguments and ``params`` are those of
     :func:`associate_arrays`.
 
     Returns ``events`` (idx, time, x, y, z, picks: the number of picks) and
     ``assignments`` (event_idx, pick_idx: the row of ``picks``, residual,
-    and the columns of ``picks``).
+    and the columns of ``picks``); with ``return_arrays``,
+    ``((events, assignments), arrays)``, ``arrays`` being what
+    :func:`associate_arrays` returned.
     """
-    model_kw = {k: settings.pop(k) for k in _MODEL_SETTINGS if k in settings}
-    _settings(settings)
+    model_kw = {k: params.pop(k) for k in _MODEL_SETTINGS if k in params}
+    # Bad values fail before the picks are read.
+    _po.check_params(**_settings(params, "associate_tables"))
     require_columns(stations, ("id", "x", "y", "z"), "stations")
     ids = stations["id"].astype(str).tolist()
     xdist, zdist = table_extent(
@@ -374,7 +373,7 @@ def associate_df(
         zlim,
         2 * float(DEFAULTS.value("padding", None)),
     )
-    assoc = resolve_model(model, ids, xdist=xdist, zdist=zdist, **model_kw)
+    assoc = resolve_model(velocity_model, ids, xdist=xdist, zdist=zdist, **model_kw)
     loc = (
         None
         if location_model is None
@@ -382,8 +381,10 @@ def associate_df(
     )
 
     limits = {"xlim": xlim, "ylim": ylim, "zlim": zlim, "time_before": time_before}
-    events, assignments = run_df(picks, stations, assoc, loc, limits | settings)
-    return events, merge_picks(assignments, picks)
+    arrays: dict = {}
+    events, assignments = run_df(picks, stations, assoc, loc, limits | params, arrays)
+    tables = events, merge_picks(assignments, picks)
+    return (tables, arrays) if return_arrays else tables
 
 
 def merge_picks(assignments: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
@@ -419,8 +420,8 @@ def _station_keys(picks: pd.DataFrame) -> pd.Series:
 
 def associate(
     picks: pd.DataFrame,
-    inventory: StationsLike,
-    model,
+    stations: StationsLike,
+    velocity_model,
     *,
     location_model=None,
     projection: Projection | str | None = None,
@@ -435,7 +436,8 @@ def associate(
     table_spacing: float | None = None,
     solver: str | None = None,
     output: str = "obspy",
-    **settings,
+    return_arrays: bool = False,
+    **params,
 ):
     """
     Associate unassociated picks into events with the PyOcto port.
@@ -452,22 +454,24 @@ def associate(
         P and S picks (by :func:`aseis.core.select.phase_kind`: ``Pg``, ``Sn``
         ... count) are associated; others are left out with a
         :class:`PickSkippedWarning`.
-    inventory
+    stations
         An ObsPy Inventory or a station DataFrame
         (:func:`aseis.core.stations.channel_table`). A station of the
         associator is a network, station and location code, at the
         coordinates of its first picked channel (by channel, else the
         station's first channel); picks without coordinates are left out
         with a :class:`MissingStationWarning`.
-    model
+    velocity_model
         The association model: a layered aseis
         :class:`~aseis.core.velocity.VelocityModel` (a travel-time table is
         built with aseis's eikonal ``solver``, ``table_spacing`` km, covering
         the search volume; stations are moved to sea level at the model's
         surface velocities), a ``(vp, vs)`` pair of velocities (km/s), a
         PyOcto table file or directory of station tables, or anything
-        :func:`resolve_model` takes. ``location_model`` (default ``model``)
-        locates the events.
+        :func:`resolve_model` takes.
+    location_model
+        The model that locates the events (default ``velocity_model``), of
+        the same kinds.
     projection
         The map projection (km) of the search; default a transverse
         Mercator projection centred on the picked stations
@@ -475,6 +479,9 @@ def associate(
     xlim, ylim, zlim
         The search volume (km; zlim below sea level). xlim and ylim default
         to the projected stations' extent plus ``padding`` km on each side.
+    padding
+        Margin (km) of the default xlim and ylim and of the travel-time
+        tables beyond the search volume.
     time_before
         Overlap of the time slices (s); default the longest travel time of
         the location model from the search volume to a station, plus the
@@ -482,9 +489,16 @@ def associate(
     tolerance, association_cutoff_distance, location_cutoff_distance
         For models given as velocities, tables or files (see
         :data:`DEFAULTS`).
+    table_spacing, solver
+        Node spacing (km) of the travel-time tables built from a layered
+        :class:`~aseis.core.velocity.VelocityModel`, and the eikonal solver
+        that builds them (see :data:`DEFAULTS`).
     output
         ``"obspy"`` (default), ``"pydantic"`` or ``"tables"``.
-    **settings
+    return_arrays
+        Also return the dict of arrays of :func:`associate_arrays` (None
+        when no pick has a station with coordinates).
+    **params
         The association settings of :func:`associate_arrays` (PyOcto's
         names; ``None`` takes the value of :data:`DEFAULTS`).
 
@@ -496,10 +510,12 @@ def associate(
     event's picks and their arrivals (time residual, epicentral distance in
     degrees and azimuth). It is what :func:`aseis.hypoinverse.locate`,
     :func:`aseis.nonlinloc.locate`, :func:`aseis.growclust.relocate` and
-    :func:`aseis.hypodd.relocate` take. Events are ordered by time.
+    :func:`aseis.hypodd.relocate` take. Events are ordered by time. With
+    ``return_arrays``, the tuple ``(catalog, arrays)``.
     """
     output = T.check_output(output)
-    _settings(settings)
+    # Bad values fail before the picks are read.
+    _po.check_params(**_settings(params, "associate"))
     require_columns(
         picks,
         ("network", "station", "location", "channel", "phase_hint", "time"),
@@ -518,7 +534,7 @@ def associate(
         noun="pick(s)",
         count=int((~ok).sum()),
     )
-    joined = join_stations(picks, inventory, how="left")
+    joined = join_stations(picks, stations, how="left")
     has_coords = joined["latitude"].notna().to_numpy()
     aw.warn_events(
         MissingStationWarning,
@@ -531,7 +547,8 @@ def associate(
     first = joined[use].assign(key=keys[use]).drop_duplicates("key")
     ids = first["key"].tolist()
     if len(ids) == 0:
-        return T.from_tables(T.EventTables(), output)
+        empty = T.from_tables(T.EventTables(), output)
+        return (empty, None) if return_arrays else empty
     projection = as_projection(projection) or station_projection(
         first["latitude"], first["longitude"]
     )
@@ -562,7 +579,7 @@ def associate(
             zdist=zdist,
         )
 
-    assoc = resolve(model)
+    assoc = resolve(velocity_model)
     loc = assoc if location_model is None else resolve(location_model)
     if time_before is None:
         time_before = _time_before(loc, sx, sy, sz, xlim, ylim, zlim)
@@ -585,10 +602,11 @@ def associate(
         ylim=ylim,
         zlim=zlim,
         time_before=time_before,
-        **settings,
+        **params,
     )
     tables = _tables(out, picks, ns, reference, projection, kind, joined, station)
-    return T.from_tables(tables, output)
+    result = T.from_tables(tables, output)
+    return (result, out) if return_arrays else result
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, zlim) -> float:

@@ -22,7 +22,7 @@ pub fn read(path: &Path) -> String {
 
 /// The `hyp2000` binary, or `None` (with a note) when `ASEIS_BIN_DIR` is
 /// unset or does not hold it. With `ASEIS_REQUIRE_REFERENCE` on
-/// ([`aseis_core::env::flag`], the rule of `tests/conftest.py::env_flag`)
+/// ([`aseis_core::env::flag`], the rule of `tests/shared.py::env_flag`)
 /// a missing oracle is a failure.
 pub fn oracle_binary() -> Option<PathBuf> {
     let required = aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE");

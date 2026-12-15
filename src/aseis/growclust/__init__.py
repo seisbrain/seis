@@ -14,20 +14,23 @@ km.
 from aseis.core.relative import catalog_differential_times
 from aseis.growclust import io
 from aseis.growclust._catalog import events_table, origin_rows, relocate
-from aseis.growclust.core import (
-    DEFAULTS,
-    RESULT_COLUMNS,
+from aseis.growclust._warnings import (
     DifferentialTimeWarning,
     GrowClustWarning,
     MissingCorrelationWarning,
     MissingStationWarning,
-    Projection,
     TimeOutOfRangeWarning,
-    TravelTimeGrid,
-    TravelTimeTables,
     TravelTimeWarning,
     UnknownEventWarning,
     UnusableEventWarning,
+)
+from aseis.growclust.core import (
+    DEFAULTS,
+    LIMITS,
+    RESULT_COLUMNS,
+    Projection,
+    TravelTimeGrid,
+    TravelTimeTables,
     as_travel_time_grid,
     read_nll_grid,
     relocate_arrays,
@@ -38,6 +41,7 @@ from aseis.growclust.core import (
 
 __all__ = [
     "DEFAULTS",
+    "LIMITS",
     "RESULT_COLUMNS",
     "DifferentialTimeWarning",
     "GrowClustWarning",

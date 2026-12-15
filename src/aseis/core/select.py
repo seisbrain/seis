@@ -47,6 +47,22 @@ def preferred_origins(tables) -> pd.DataFrame:
     return out.set_index("event_id", drop=False)
 
 
+def reference_origins(tables) -> pd.DataFrame:
+    """
+    The reference origin (:func:`preferred_origins`) of each row of
+    ``tables.events``, in that order and with a default index: missing
+    values (NaN, NaT) where an event has none, its ``event_id`` in every
+    row, and a bool column ``found`` (whether the event has one).
+    """
+    ids = tables.events["event_id"]
+    ref = preferred_origins(tables)
+    pos = pd.Index(ref.index).get_indexer(ids)
+    out = ref.reindex(pd.Index(ids)).reset_index(drop=True)
+    out["event_id"] = ids.to_numpy()
+    out["found"] = pos >= 0
+    return out
+
+
 #: The phase hints (stripped of surrounding whitespace) that count as a
 #: first arrival, and their kind: the bare letter in either case (``P``,
 #: ``p``, ``S``, ``s``), and the capital letter with a crustal-path suffix
@@ -270,6 +286,28 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     return out.reset_index(drop=True)
 
 
+def event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
+    """
+    :func:`phase_picks` with ``event``, the row in ``tables.events`` of each
+    pick's event, and ``listed``, the pick's position in the picks table:
+    sorted by event, each event's picks in table order (a stable sort).
+    """
+    picks = phase_picks(tables, phases, arrivals=arrivals)
+    picks["event"] = pd.Index(tables.events["event_id"]).get_indexer(picks["event_id"])
+    picks = picks.assign(listed=np.arange(len(picks)))
+    return picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
+
+
+def offsets(event, n_events: int) -> np.ndarray:
+    """
+    The int64 offsets of rows grouped by event: rows of event ``i`` are
+    ``offsets[i]:offsets[i + 1]`` when ``event`` (each row's event, 0 to
+    ``n_events - 1``) is sorted.
+    """
+    counts = np.bincount(np.asarray(event, dtype=np.int64), minlength=n_events)
+    return np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+
+
 def relative_seconds(rows: pd.DataFrame, reference, column: str = "time") -> np.ndarray:
     """
     Seconds of ``rows[column]`` after the reference time of each row's
@@ -285,6 +323,16 @@ def relative_seconds(rows: pd.DataFrame, reference, column: str = "time") -> np.
     )
     ref_times = times[pos]  # -1 (no reference) picks the NaT appended last
     return seconds_since(rows[column].to_numpy(), ref_times)
+
+
+#: The channel columns of picks and stations.
+NSLC = ("network", "station", "location", "channel")
+
+
+def seed_ids(rows: pd.DataFrame) -> pd.Series:
+    """``NET.STA.LOC.CHA`` of each row (with :data:`NSLC` columns)."""
+    net, sta, loc, cha = (rows[c] for c in NSLC)
+    return net + "." + sta + "." + loc + "." + cha
 
 
 def join_stations(
@@ -330,15 +378,20 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
 
 __all__ = [
     "FIRST_ARRIVALS",
+    "NSLC",
     "POLARITY_CODES",
     "derived_uncertainty",
+    "event_picks",
     "join_stations",
     "missing_stations",
+    "offsets",
     "phase_kind",
     "phase_kind_codes",
     "phase_picks",
     "pick_weights",
     "polarity_codes",
     "preferred_origins",
+    "reference_origins",
     "relative_seconds",
+    "seed_ids",
 ]

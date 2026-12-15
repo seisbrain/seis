@@ -8,43 +8,21 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+import shared
 from _timing import best_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from shared import SAMPLE_SEED
 
 from aseis.core import schema
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 
 
-class Draws:
-    """
-    The choices of the fuzz case builder: from hypothesis (``draw``) for the
-    robustness property, or from a seeded numpy ``rng`` for the statistics
-    test, whose sample must not depend on hypothesis's example sequence
-    (which mixes in constants from local modules, so it differs between an
-    editable install and a wheel, and with the modules imported).
-    """
-
-    def __init__(self, draw=None, rng=None):
-        self.draw, self.rng = draw, rng
-
-    def integer(self, lo: int, hi: int) -> int:
-        if self.draw is not None:
-            return self.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi, endpoint=True))
-
-    def choice(self, items):
-        if self.draw is not None:
-            return self.draw(st.sampled_from(items))
-        return items[int(self.rng.integers(len(items)))]
-
-    def real(self, lo: float, hi: float) -> float:
-        if self.draw is not None:
-            return self.draw(st.floats(lo, hi))
-        return float(self.rng.uniform(lo, hi))
+class Draws(shared.Draws):
+    """:class:`shared.Draws` with odd floats and text."""
 
     def odd_float(self) -> float:
         """Any float but an infinity: NaN, signed zeros, extremes..."""
@@ -134,10 +112,6 @@ def _round_trip(frame, output) -> bool:
 @given(pick_frames(), st.sampled_from(["pydantic", "obspy"]))
 def test_fuzz_converters(frame, output):
     _round_trip(frame, output)
-
-
-#: The seed of the statistics test's sample.
-SAMPLE_SEED = 20261214
 
 
 def test_fuzz_reaches_times():

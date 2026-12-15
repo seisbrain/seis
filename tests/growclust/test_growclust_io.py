@@ -9,9 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from aseis._aseis import growclust as _growclust
-from conftest import requires_reference
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from shared import requires_reference
 
 from aseis.core.velocity import VelocityModel
 from aseis.growclust import catalog_differential_times, io, relocate_tables
@@ -101,14 +101,14 @@ def test_read_differential_times(tmp_path):
 
 def test_read_velocity_model(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    model = io.read_velocity_model(path, gradient_step_km=0.5)
+    model = io.read_velocity_model(path, gradient_step=0.5)
     # 0-1 km constant, 1-2 km a gradient in two layers of their mean
     # velocities, then the half-space; a Vs of 0 is Vp / vpvs_factor.
     np.testing.assert_allclose(model.depth, [0.0, 1.0, 1.5, 2.0])
     np.testing.assert_allclose(model.vp, [3.0, 4.75, 5.25, 6.0])
     np.testing.assert_allclose(model.vs, [3.0 / 1.732, 2.625, 2.875, 3.5])
     # Depths below the datum become depths below sea level.
-    shifted = io.read_velocity_model(path, datum_km=1.25, vpvs_factor=2.0)
+    shifted = io.read_velocity_model(path, datum=1.25, vpvs_factor=2.0)
     np.testing.assert_allclose(shifted.depth[:2], [-1.25, -0.25])
     assert shifted.vs[0] == 1.5
     # A factor below 0.01 is GrowClust's sqrt(3); one above is used as is.
@@ -158,8 +158,8 @@ def test_bad_velocity_models(tmp_path, text, match):
 def test_bad_gradient_step(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
     for step in (0.0, -1.0, float("nan")):
-        with pytest.raises(ValueError, match="gradient_step_km"):
-            io.read_velocity_model(path, gradient_step_km=step)
+        with pytest.raises(ValueError, match="gradient_step"):
+            io.read_velocity_model(path, gradient_step=step)
 
 
 @pytest.mark.parametrize(
@@ -227,8 +227,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     ds = make_synthetic_dataset(
         n_events=16,
         n_stations=20,
-        event_radius_km=2.5,
-        depth_range_km=(6.0, 10.0),
+        event_radius=2.5,
+        depth_range=(6.0, 10.0),
         seed=21,
     )
     inventory = ds.inventory.copy()
@@ -246,20 +246,20 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     original = read_catalog(tmp_path / "out.growclust_cat")
 
     stations = io.read_stations(tmp_path / "stlist.txt", 2)
-    datum_km = stations["elevation"].mean() / 1000.0
-    assert datum_km == 1.0
+    datum = stations["elevation"].mean() / 1000.0
+    assert datum == 1.0
     table, results = relocate_tables(
         io.read_events(tmp_path / "evlist.txt", 1),
         stations,
         io.read_differential_times(tmp_path / "xcordata.txt", 12),
         io.read_velocity_model(
             tmp_path / "vzmodel.txt",
-            datum_km=datum_km,
+            datum=datum,
             vpvs_factor=float(model.vp_vs.mean()),
         ),
-        return_results=True,
+        return_arrays=True,
     )
-    assert results["datum_km"] == pytest.approx(datum_km)
+    assert results["datum"] == pytest.approx(datum)
     assert list(table["event_id"]) == [str(n) for n in original["evid"]]
     relocated = original["n_branch"].to_numpy() > 1
     np.testing.assert_array_equal(table["relocated"], relocated)

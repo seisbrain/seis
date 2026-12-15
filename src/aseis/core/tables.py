@@ -731,6 +731,30 @@ def events_of(obj) -> list:
 
 
 #: The tables that ``to_tables(..., read_picks=False)`` leaves empty.
+def source_positions(source, event_ids) -> np.ndarray:
+    """
+    The position in ``source`` (a catalog input of :func:`to_tables`) of
+    each event of its tables (``event_ids``), which leave out events they
+    cannot read: for objects, the event whose table id it is; for a
+    mapping of tables, the row of its ``events`` table with that id (their
+    ids are unique), -1 for an event that only other tables name; for
+    :class:`EventTables`, the row itself (returned as given, nothing is
+    left out).
+    """
+    if isinstance(source, EventTables):
+        return np.arange(len(event_ids), dtype=np.int64)
+    if object_kind(source) == "tables":
+        given = source.get("events")
+        if given is None:
+            return np.full(len(event_ids), -1, dtype=np.int64)
+        ids = id_strings(given["event_id"].reset_index(drop=True))
+    else:
+        ids = _objects.event_keys(events_of(source))
+    pos = pd.Index(ids).get_indexer(event_ids).astype(np.int64)
+    assert object_kind(source) == "tables" or (pos >= 0).all()
+    return pos
+
+
 PICK_TABLES = ("picks", "arrivals", "amplitudes")
 
 
@@ -1604,6 +1628,7 @@ __all__ = [
     "new_rows",
     "object_kind",
     "output_results",
+    "source_positions",
     "stream_id",
     "stream_ids",
     "to_tables",

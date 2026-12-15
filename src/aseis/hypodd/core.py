@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -16,30 +17,31 @@ from aseis.core import warnings as aw
 from aseis.core.params import Defaults
 from aseis.core.relative import check_differential_times
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import VelocityModel, require_1d
 from aseis.hypodd import io
 from aseis.hypodd._catalog import (
     SKIPPED,
+    THREE_D_ALTERNATIVE,
     Dropped,
-    HypoddWarning,
     Inputs,
-    NotRelocatedWarning,
     catalog_picks,
     collect,
     differential_time_columns,
     dt_frame,
     model_columns,
     results,
-    warn,
+)
+from aseis.hypodd._warnings import (
+    HypoddWarning,
+    NotRelocatedWarning,
 )
 
 #: Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
 #: under ``"ph2dt"``, hypoDD's at the top level, with the default
 #: iteration sets for cross-correlation, catalog and both kinds of data as
 #: ``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
-#: arrays) and the largest cluster the SVD solver takes as
-#: ``max_svd_events``. ``solver`` ("lsqr") is the default of
-#: :func:`relocate_arrays` only: :func:`relocate` and :func:`relocate_df`
+#: arrays). ``solver`` ("lsqr") is the default of
+#: :func:`relocate_arrays` only: :func:`relocate` and :func:`relocate_tables`
 #: choose by the number of events (SVD up to ``auto_svd_events``, else
 #: LSQR) when ``solver`` is None.
 DEFAULTS = Defaults(
@@ -56,20 +58,21 @@ DEFAULTS = Defaults(
     }
 )
 
-#: Largest tables per call (more rows are a ValueError, checked before
-#: anything is allocated): events, stations, picks, and differential
-#: times of each kind (also the rows ph2dt keeps). :func:`travel_times`
-#: has :data:`MAX_BROADCAST_RAYS`.
-MAX_EVENTS = _hypodd.MAX_EVENTS
-MAX_STATIONS = _hypodd.MAX_STATIONS
-MAX_PICKS = _hypodd.MAX_PICKS
-MAX_DIFF_TIMES = _hypodd.MAX_DIFF_TIMES
+#: Largest inputs of a call (more are a ValueError, checked before
+#: anything is allocated): rows of events, stations, picks, and
+#: differential times of each kind (also the rows ph2dt keeps);
+#: ``max_broadcast_rays``, the most rays of a :func:`travel_times` call
+#: unless an input holds a value for every ray (broadcast inputs describe
+#: many rays in little memory); ``max_svd_events``, the largest cluster
+#: the SVD solver takes.
+LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
 
 #: Meaning of the ``status`` codes of :func:`relocate_arrays` (0:
-#: relocated), and of -1 in the tables of :func:`relocate_df`.
-EVENT_STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
+#: relocated), and of -1 in the tables of :func:`relocate_tables`.
+STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
 
-#: Meaning of the ``status`` codes of :func:`ph2dt` (0: linked).
+#: Meaning of the ``status`` codes of
+#: :func:`catalog_differential_times_arrays` (0: linked).
 PH2DT_STATUS = dict(_hypodd.PH2DT_STATUS)
 
 #: Meaning of the ``status`` codes of the ``clusters`` table of
@@ -109,7 +112,7 @@ EVENT_RESULT_COLUMNS = (
 )
 
 
-def ph2dt(
+def catalog_differential_times_arrays(
     events: dict,
     stations: dict,
     picks: dict,
@@ -180,8 +183,8 @@ def ph2dt(
     not used.
 
     Following the user guide, delay times larger than the inter-event travel time at 4
-    km/s (P) or 2.3 km/s (S) plus 0.5 s are removed as outliers. At most
-    :data:`MAX_DIFF_TIMES` differential times and outliers are kept (a ValueError
+    km/s (P) or 2.3 km/s (S) plus 0.5 s are removed as outliers. At most :data:`LIMITS`
+    ``["max_diff_times"]`` differential times and outliers are kept (a ValueError
     beyond).
     """
     return _hypodd.ph2dt(
@@ -276,7 +279,7 @@ def relocate_arrays(
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
     solver : str, default "lsqr"
         "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
-        ``DEFAULTS["max_svd_events"]`` events are a ValueError with SVD.
+        ``LIMITS["max_svd_events"]`` events are a ValueError with SVD.
     remove_airquakes : bool, default True
         Remove events relocated above the model top; False resets their depth (IAQ).
     iterations : array_like, optional
@@ -295,7 +298,7 @@ def relocate_arrays(
     -------
     dict
         Tables (dicts of arrays): ``events`` (one row per input event: ``status``, see
-        :data:`EVENT_STATUS`; ``cluster``; the new ``latitude``, ``longitude``,
+        :data:`STATUS`; ``cluster``; the new ``latitude``, ``longitude``,
         ``depth`` (km below the top of the model) and ``time`` (s); offsets ``x``,
         ``y``, ``z`` (m east, north and down from the cluster centroid) and their
         initial values; errors ``x_error``, ``y_error``, ``z_error`` (m) and
@@ -324,9 +327,9 @@ def relocate_arrays(
     "data not used", is read as -999, as the original program reads it: a weight of 999
     (negative weights are used with their magnitude), with the data removed only in a
     set with a residual cutoff. Use 0 to leave a type of data out of a set.
-    :func:`relocate` and :func:`relocate_df` warn of a -9 type weight for data that are
-    given. Warnings and errors name a set by its row counted from 1 ("iteration set 2"
-    is the second row); no result holds a set number.
+    :func:`relocate` and :func:`relocate_tables` warn of a -9 type weight for data that
+    are given. Warnings and errors name a set by its row counted from 1 ("iteration set
+    2" is the second row); no result holds a set number.
 
     The LSQR error estimates of ``lsqr_errors`` are not comparable with hypoDD's (see
     the crate's PORTING.md).
@@ -362,11 +365,6 @@ def relocate_arrays(
     )
 
 
-#: Most rays of a :func:`travel_times` call unless an input holds a value
-#: for every ray (broadcast inputs describe many rays in little memory).
-MAX_BROADCAST_RAYS = _hypodd.MAX_BROADCAST_RAYS
-
-
 def _holds_every_ray(a: np.ndarray, n: int) -> bool:
     """Whether ``a`` holds a value for each of ``n`` rays in memory of its
     own: at least ``n`` values spanning at least ``n`` items of bytes
@@ -381,20 +379,20 @@ def _holds_every_ray(a: np.ndarray, n: int) -> bool:
 
 def _ray_shape(arrays: list[np.ndarray]) -> tuple[int, ...]:
     """
-    The broadcast shape of the :func:`travel_times` inputs (as given, before
-    any conversion of their dtype), checked before anything is converted,
-    broadcast, flattened or allocated: more than
-    :data:`MAX_BROADCAST_RAYS` rays are a ValueError unless an input holds
-    a value for every ray in memory of its own, so that the outputs are
-    bounded by the memory of the inputs (a grid of 2**13 sources by 2**13
-    receivers is 2**26 rays from 2**14 values).
+    The broadcast shape of the :func:`travel_times` inputs (as given, before any
+    conversion of their dtype), checked before anything is converted, broadcast,
+    flattened or allocated: more than :data:`LIMITS` ``["max_broadcast_rays"]`` rays are
+    a ValueError unless an input holds a value for every ray in memory of its own, so
+    that the outputs are bounded by the memory of the inputs (a grid of 2**13 sources by
+    2**13 receivers is 2**26 rays from 2**14 values).
     """
     shape = np.broadcast_shapes(*(a.shape for a in arrays))
     n = math.prod(shape)
-    if n > MAX_BROADCAST_RAYS and not any(_holds_every_ray(a, n) for a in arrays):
+    limit = LIMITS["max_broadcast_rays"]
+    if n > limit and not any(_holds_every_ray(a, n) for a in arrays):
         raise ValueError(
             f"the inputs broadcast to {n} rays ({shape}), more than "
-            f"MAX_BROADCAST_RAYS ({MAX_BROADCAST_RAYS}), and no input holds a "
+            f"LIMITS['max_broadcast_rays'] ({limit}), and no input holds a "
             "value for every ray; trace them in chunks"
         )
     return shape
@@ -443,9 +441,10 @@ def travel_times(
     Raises
     ------
     ValueError
-        More than :data:`MAX_BROADCAST_RAYS` rays, unless an input holds a value for
-        every ray in memory of its own (broadcast and overlapping window views do not);
-        checked on the inputs as given, before anything is converted or broadcast.
+        A 3D ``velocity_model`` (HypoDD supports 1D models only), or more than
+        :data:`LIMITS` ``["max_broadcast_rays"]`` rays, unless an input holds a value
+        for every ray in memory of its own (broadcast and overlapping window views do
+        not); checked on the inputs as given, before anything is converted or broadcast.
 
     Notes
     -----
@@ -460,6 +459,7 @@ def travel_times(
     never traces such paths, because it raises stations below the top of the model to
     the top.
     """
+    require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
     if not isinstance(velocity_model, VelocityModel):
         raise TypeError("velocity_model must be an aseis VelocityModel")
     # As given (no dtype conversion, so no copy of an array): the check
@@ -486,11 +486,11 @@ def travel_times(
 
 
 #: Keywords of the ph2dt step.
-PH2DT_KEYWORDS = tuple(_hypodd.DEFAULTS["ph2dt"])
+_PH2DT_KEYWORDS = tuple(_hypodd.DEFAULTS["ph2dt"])
 
 #: The ph2dt keywords that only ph2dt uses (``max_distance`` is also
 #: hypoDD's DIST).
-_PH2DT_ONLY = tuple(k for k in PH2DT_KEYWORDS if k != "max_distance")
+_PH2DT_ONLY = tuple(k for k in _PH2DT_KEYWORDS if k != "max_distance")
 
 
 def _empty_events() -> dict[str, np.ndarray]:
@@ -505,19 +505,6 @@ def _empty_stations() -> dict[str, np.ndarray]:
     return dict.fromkeys(("latitude", "longitude", "elevation"), np.zeros(0))
 
 
-def _check_ph2dt(options: dict) -> None:
-    """Raise ValueError for invalid ph2dt parameters: a call without data."""
-    empty_rows = np.zeros(0, np.int64)
-    picks = {
-        "event": empty_rows,
-        "station": empty_rows,
-        "phase": empty_rows,
-        "time": np.zeros(0),
-        "weight": np.zeros(0),
-    }
-    ph2dt(_empty_events(), _empty_stations(), picks, **options)
-
-
 def catalog_differential_times(
     catalog,
     stations: StationsLike,
@@ -530,8 +517,8 @@ def catalog_differential_times(
     min_links: int | None = None,
     min_observations: int | None = None,
     max_observations: int | None = None,
-    **removed,
-) -> pd.DataFrame:
+    return_arrays: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, dict]:
     """
     Catalog differential times of a catalog's picks, selected by ph2dt.
 
@@ -560,6 +547,8 @@ def catalog_differential_times(
     max_observations : int, default 50
         Observations kept per pair, nearest stations first, flagged picks in addition
         (MAXOBS).
+    return_arrays : bool, default False
+        Also return the dict of arrays of :func:`catalog_differential_times_arrays`.
 
     Returns
     -------
@@ -571,7 +560,8 @@ def catalog_differential_times(
         (ph2dt's (|w1| + |w2|) / 2 of the two picks, as in
         :func:`aseis.core.relative.catalog_differential_times`; never negative), ``cc``
         (NaN: no correlation) and ``kind`` ("ct")) with the columns ``pick_id_1``,
-        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added.
+        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added. With
+        ``return_arrays``, the tuple ``(table, arrays)``.
 
     Warns
     -----
@@ -586,7 +576,7 @@ def catalog_differential_times(
     -----
     Parameters left ``None`` take the value of ``DEFAULTS["ph2dt"]``; they are checked
     before the catalog is read. The pairs are chosen as HypoDD's ph2dt chooses them (see
-    :func:`ph2dt`); the table is that of
+    :func:`catalog_differential_times_arrays`); the table is that of
     :func:`aseis.core.relative.catalog_differential_times`, which pairs every two events
     within a distance instead.
 
@@ -604,7 +594,6 @@ def catalog_differential_times(
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
     |w|.
     """
-    check_keywords("catalog_differential_times", removed, PH2DT_KEYWORDS)
     options: dict[str, Any] = {
         "min_weight": min_weight,
         "max_distance": max_distance,
@@ -614,21 +603,24 @@ def catalog_differential_times(
         "min_observations": min_observations,
         "max_observations": max_observations,
     }
-    model = velocity_model or VelocityModel(
-        np.array([0.0]), np.array([6.0]), np.array([3.5])
-    )
+    model = velocity_model
+    if model is None:
+        model = VelocityModel(np.array([0.0]), np.array([6.0]), np.array([3.5]))
     model_columns(model)
-    _check_ph2dt(options)
+    _hypodd.check_ph2dt_params(**options)
     inputs = collect(catalog, stations, model)
     cols, picks = catalog_picks(inputs)
-    out = ph2dt(inputs.events, inputs.stations, cols, **options)
-    return dt_frame(out["dt"], picks, cols["time"])
+    out = catalog_differential_times_arrays(
+        inputs.events, inputs.stations, cols, **options
+    )
+    frame = dt_frame(out["dt"], picks, cols["time"])
+    return (frame, out) if return_arrays else frame
 
 
-#: Columns of :func:`relocate_df` (the names of the origins table of
+#: Columns of :func:`relocate_tables` (the names of the origins table of
 #: :mod:`aseis.core.tables` where they exist; depths and spatial
 #: uncertainties in m; the uncertainties are 95% half-widths, see
-#: :func:`relocate_df`).
+#: :func:`relocate_tables`).
 ORIGIN_COLUMNS = (
     "event_id",
     "time",
@@ -655,15 +647,15 @@ ORIGIN_COLUMNS = (
     "rms_ct",
 )
 
-#: Keywords of :func:`relocate_df` and :func:`relocate` (besides
+#: Keywords of :func:`relocate_tables` and :func:`relocate` (besides
 #: ``output`` and ``inplace``): the data, ph2dt
 #: (:func:`catalog_differential_times`), and hypoDD
 #: (:func:`relocate_arrays`). ``max_distance`` goes to both programs.
-RELOCATE_KEYWORDS = (
+_KEYWORDS = (
     "catalog_dt",
     "cross_dt",
     "use_catalog",
-    *PH2DT_KEYWORDS,
+    *_PH2DT_KEYWORDS,
     "phases",
     "min_obs_cc",
     "min_obs_ct",
@@ -676,48 +668,6 @@ RELOCATE_KEYWORDS = (
     "iterations",
     "lsqr_errors",
 )
-
-#: Keywords that were renamed or removed, and what to do instead.
-_REPLACED = {
-    "differential_times": "is now 'catalog_dt' (catalog differential times; "
-    "cross_dt: cross-correlation differential times)",
-    "cross_correlation": "is now 'cross_dt' (cross-correlation differential "
-    "times; catalog_dt: catalog differential times)",
-    "reference_uncertainty": "was removed: picks weigh the time_weight of their "
-    "arrival at the reference origin, else 1 (the rule of aseis.core.relative)",
-    "picks": "was removed: pass the picks within the catalog (an ObsPy or "
-    "pydantic catalog with its picks and arrivals, or tables with 'picks' and "
-    "'arrivals' tables, e.g. aseis.core.tables.to_tables(catalog)); the "
-    "time_weight of a pick's arrival at the reference origin weighs it",
-}
-
-
-def check_keywords(function: str, options: dict, allowed=RELOCATE_KEYWORDS) -> None:
-    """
-    Raise a TypeError for keywords that a function does not take.
-
-    Parameters
-    ----------
-    function : str
-        Name of the function, for the message.
-    options : dict
-        The keywords given.
-    allowed : sequence of str, default RELOCATE_KEYWORDS
-        The keywords the function takes.
-
-    Raises
-    ------
-    TypeError
-        A keyword not in ``allowed``, saying what replaced the renamed or
-        removed ones.
-    """
-    for key in options:
-        if key in _REPLACED:
-            raise TypeError(
-                f"{function}() got the keyword {key!r}, which {_REPLACED[key]}"
-            )
-        if key not in allowed:
-            raise TypeError(f"{function}() got an unexpected keyword argument {key!r}")
 
 
 def _check(opt: dict, velocity_model: VelocityModel) -> bool:
@@ -734,7 +684,7 @@ def _check(opt: dict, velocity_model: VelocityModel) -> bool:
         if opt[name] is not None:
             check_differential_times(opt[name])
     if use_catalog and opt["catalog_dt"] is None:
-        _check_ph2dt({k: opt[k] for k in PH2DT_KEYWORDS})
+        _hypodd.check_ph2dt_params(**{k: opt[k] for k in _PH2DT_KEYWORDS})
     else:
         unused = [k for k in _PH2DT_ONLY if opt[k] is not None]
         if unused:
@@ -791,7 +741,7 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
 
 
 def _hypodd_options(opt: dict, solver: str | None) -> dict:
-    keys = RELOCATE_KEYWORDS[RELOCATE_KEYWORDS.index("phases") :]
+    keys = _KEYWORDS[_KEYWORDS.index("phases") :]
     return {k: opt[k] for k in keys} | {
         "max_distance": opt["max_distance"],
         "solver": solver,
@@ -805,10 +755,11 @@ def _run(
     options: dict,
     keep_picks: bool = False,
 ):
-    """Collect, relocate and tabulate; see :func:`relocate_df`. Returns the
-    inputs and the table. The picks are read only for ph2dt, or when
-    ``keep_picks`` (an output built from the tables)."""
-    opt: dict[str, Any] = dict.fromkeys(RELOCATE_KEYWORDS) | options
+    """Collect, relocate and tabulate; see :func:`relocate_tables`. Returns the
+    inputs, the table and the arrays of :func:`relocate_arrays`. The picks
+    are read only for ph2dt, or when ``keep_picks`` (an output built from
+    the tables)."""
+    opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     use_catalog = _check(opt, velocity_model)
     ph2dt_picks = use_catalog and opt["catalog_dt"] is None
     inputs = collect(
@@ -818,9 +769,9 @@ def _run(
     solver = opt["solver"]
     if solver is None:
         solver = "svd" if n <= DEFAULTS["auto_svd_events"] else "lsqr"
-    elif solver == "svd" and n > DEFAULTS["max_svd_events"]:
+    elif solver == "svd" and n > LIMITS["max_svd_events"]:
         raise ValueError(
-            f"solver='svd' takes at most {DEFAULTS['max_svd_events']} events "
+            f"solver='svd' takes at most {LIMITS['max_svd_events']} events "
             f"(its time grows with the cube of the number of events); there "
             f"are {n}: use solver='lsqr'"
         )
@@ -828,11 +779,11 @@ def _run(
     catalog_dt = None
     if ph2dt_picks:
         cols, _ = catalog_picks(inputs)
-        out = ph2dt(
+        out = catalog_differential_times_arrays(
             inputs.events,
             inputs.stations,
             cols,
-            **{k: opt[k] for k in PH2DT_KEYWORDS},
+            **{k: opt[k] for k in _PH2DT_KEYWORDS},
         )
         catalog_dt = {
             k: v for k, v in out["dt"].items() if k not in ("pick_1", "pick_2")
@@ -853,7 +804,7 @@ def _run(
         cross_dt=cross_dt,
         **_hypodd_options(opt, solver),
     )
-    return inputs, _origin_frame(inputs, result)
+    return inputs, _origin_frame(inputs, result), result
 
 
 def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
@@ -878,9 +829,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     for k, r in enumerate(rows):
         s, c = int(ev["status"][k]), int(ev["cluster"][k])
         if s:
-            reason[r] = EVENT_STATUS[s] + (
-                f": {messages[c]}" if messages.get(c) else ""
-            )
+            reason[r] = STATUS[s] + (f": {messages[c]}" if messages.get(c) else "")
 
     def spread(values, fill=np.nan, dtype=np.float64):
         out = np.full(n, fill, dtype=dtype)
@@ -931,11 +880,15 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
         for k, r in enumerate(rows)
         if ev["status"][k] != 0
     ]
-    warn(NotRelocatedWarning, "not relocated", failed)
+    aw.warn_events(
+        NotRelocatedWarning,
+        "not relocated",
+        failed,
+    )
     return frame
 
 
-def relocate_df(
+def relocate_tables(
     catalog,
     stations: StationsLike,
     velocity_model: VelocityModel,
@@ -961,8 +914,8 @@ def relocate_df(
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
-    **removed,
-) -> pd.DataFrame:
+    return_arrays: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, dict]:
     """
     Relocate events with HypoDD's double-difference method into a table.
 
@@ -1027,6 +980,8 @@ def relocate_df(
     lsqr_errors : bool, default False
         Report LSQR location errors (NaN otherwise); they are not comparable with
         hypoDD's.
+    return_arrays : bool, default False
+        Also return the dict of arrays of :func:`relocate_arrays`.
 
     Returns
     -------
@@ -1046,23 +1001,25 @@ def relocate_df(
         ``time_uncertainty`` (s). The same column of :mod:`aseis.growclust` holds a
         bootstrap MAD, not a 95% half-width; :func:`relocate` writes these errors with
         ``confidence_level`` 95. Then ``relocated``, ``status`` (see
-        :data:`EVENT_STATUS`; -1 for events skipped for an incomplete origin) and
+        :data:`STATUS`; -1 for events skipped for an incomplete origin) and
         ``reason`` (empty for relocated events); the ``cluster`` (-1 when none); the
         numbers of P and S differential times used, all data (``n_dt_p``, ``n_dt_s``, as
         in :mod:`aseis.growclust`) and by kind (``n_cc_p``, ``n_cc_s``
         cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by
-        kind (s; ``rms_cc``, ``rms_ct``).
+        kind (s; ``rms_cc``, ``rms_ct``). With ``return_arrays``, the tuple ``(table,
+        arrays)``.
 
     Raises
     ------
     TypeError
-        A keyword that the function does not take (renamed and removed ones say what
-        replaced them), or a ``velocity_model`` that is not a
+        A keyword that the function does not take, or a ``velocity_model`` that is not a
         :class:`aseis.core.velocity.VelocityModel`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as a
         negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
-        ``DEFAULTS["max_svd_events"]`` events.
+        ``LIMITS["max_svd_events"]`` events; a 3D ``velocity_model`` (HypoDD supports
+        1D models only; :func:`aseis.growclust.relocate` takes travel-time grids
+        of 3D ones).
 
     Warns
     -----
@@ -1126,7 +1083,7 @@ def relocate_df(
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
     (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
     time grows with the cube of the number of events; more than
-    ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+    ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
     All warnings subclass :class:`HypoddWarning`; the skipped, missing-station and
     not-relocated kinds also the shared kinds of :mod:`aseis.core.warnings`. Objects
@@ -1135,9 +1092,9 @@ def relocate_df(
     :class:`HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
     errors within the cluster.
     """
-    check_keywords("relocate_df", removed)
-    options = {k: v for k, v in locals().items() if k in RELOCATE_KEYWORDS}
-    return _run(catalog, stations, velocity_model, options)[1]
+    options = {k: v for k, v in locals().items() if k in _KEYWORDS}
+    _, frame, arrays = _run(catalog, stations, velocity_model, options)
+    return (frame, arrays) if return_arrays else frame
 
 
 def relocate(
@@ -1168,7 +1125,7 @@ def relocate(
     lsqr_errors: bool | None = None,
     output: str | None = None,
     inplace: bool = False,
-    **removed,
+    return_arrays: bool = False,
 ):
     """
     Relocate a catalog with HypoDD's double-difference method.
@@ -1240,6 +1197,8 @@ def relocate(
     inplace : bool, default False
         Add the results to ``catalog`` itself (of the output's kind) and return it;
         otherwise ``catalog`` is not changed (see Notes).
+    return_arrays : bool, default False
+        Also return the dict of arrays of :func:`relocate_arrays`.
 
     Returns
     -------
@@ -1251,19 +1210,20 @@ def relocate(
         uncertainty, depth and time errors (95% confidence level) when the solver gives
         them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did not relocate
         keep their origins and get a comment saying why; events skipped for an
-        incomplete origin are unchanged. :func:`relocate_df` gives the results as one
-        table.
+        incomplete origin are unchanged. :func:`relocate_tables` gives the results as
+        one table. With ``return_arrays``, the tuple ``(catalog, arrays)``.
 
     Raises
     ------
     TypeError
-        A keyword that the function does not take (renamed and removed ones say what
-        replaced them), or a ``velocity_model`` that is not a
+        A keyword that the function does not take, or a ``velocity_model`` that is not a
         :class:`aseis.core.velocity.VelocityModel`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as a
         negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
-        ``DEFAULTS["max_svd_events"]`` events.
+        ``LIMITS["max_svd_events"]`` events; a 3D ``velocity_model`` (HypoDD supports
+        1D models only; :func:`aseis.growclust.relocate` takes travel-time grids
+        of 3D ones).
 
     Warns
     -----
@@ -1327,7 +1287,7 @@ def relocate(
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
     (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
     time grows with the cube of the number of events; more than
-    ``DEFAULTS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+    ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
     All warnings subclass :class:`HypoddWarning`; the skipped, missing-station and
     not-relocated kinds also the shared kinds of :mod:`aseis.core.warnings`. Objects
@@ -1342,12 +1302,14 @@ def relocate(
     ``catalog``.
     """
     output = T.check_output(output, source=catalog, inplace=inplace)
-    check_keywords("relocate", removed)
-    options = {k: v for k, v in locals().items() if k in RELOCATE_KEYWORDS}
+    options = {k: v for k, v in locals().items() if k in _KEYWORDS}
     # An output built from the tables carries their picks; an object output
     # keeps the source's.
     from_tables = output == "tables" or T.object_kind(catalog) == "tables"
-    inputs, frame = _run(catalog, stations, velocity_model, options, from_tables)
-    return T.output_results(
+    inputs, frame, arrays = _run(
+        catalog, stations, velocity_model, options, from_tables
+    )
+    out = T.output_results(
         catalog, inputs.tables, results(frame), output=output, inplace=inplace
     )
+    return (out, arrays) if return_arrays else out

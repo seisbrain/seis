@@ -20,6 +20,8 @@ from obspy.core.inventory import (
     ResponseListResponseStage,
 )
 
+from aseis.core import warnings as aw
+
 __all__ = [
     "ResponseWarning",
     "compile_any",
@@ -48,7 +50,7 @@ _DECIMATION = (
 )
 
 
-class ResponseWarning(UserWarning):
+class ResponseWarning(aw.AseisWarning):
     """A condition of instrument responses worth knowing about (several
     matching responses, extrapolated response lists, polynomial offsets,
     sensitivities that differ from the stages), issued once per kind and

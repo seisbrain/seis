@@ -3,9 +3,12 @@
 //! Inputs are borrowed numpy arrays (any strides that are whole multiples
 //! of the item size); outputs are Rust vectors moved into numpy, and the
 //! travel-time tables are lent to numpy from the table object. Algorithm
-//! parameters are keyword arguments named as the fields of
-//! ``aseis_growclust::Config``; a parameter that is omitted or None takes
-//! the Rust default. Invalid input raises ``ValueError``.
+//! parameters are keyword arguments (``**params``) named as the fields of
+//! ``aseis_growclust::Config`` (and ``GrowClust3DOptions`` for
+//! ``relocate_3d``); a parameter that is omitted or None takes the Rust
+//! default, and ``check_params`` checks them without data. Invalid input,
+//! unknown parameters included (``"<name>: unknown parameter"``), raises
+//! ``ValueError``.
 //!
 //! Units: depths and distances in km, positive down, below sea level (a
 //! ``datum`` moves only the top of the velocity model); station elevations
@@ -18,108 +21,127 @@
 use std::sync::Arc;
 
 use aseis_growclust::{
-    Config, Datum, DiffTimes, Ellipsoid, Events, GridKind, GridValues, GrowClust3DOptions,
-    GrowClustError, Norm, Output, Projection, ProjectionKind, SampleType, ShallowMode,
-    StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel, TravelTimeTables,
-    VelocityModel, VzModelType,
+    Config, Datum, DiffTimes, Ellipsoid, Events, GridKind, GridValues, GrowClust3DOptions, Norm,
+    Output, Projection, ProjectionKind, SampleType, ShallowMode, StationGrids, Stations,
+    TdifFormat, TravelTimeGrid, TravelTimeModel, TravelTimeTables, VelocityModel, VzModelType,
 };
 use numpy::ndarray::{Array2, ArrayView, ArrayView1, Dimension, aview1};
 use numpy::{
     IntoPyArray, PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3,
 };
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
-use crate::common::{Addresses, Columns, MAX_ROWS, count, detach, rows_checked, value_error, view};
+use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
+use crate::common::{
+    Addresses, Columns, MAX_ROWS, columns, detach, functions, rows_checked, settings, value_error,
+    view,
+};
 
+/// ``ValueError("<name>: <why>")``.
 fn bad(name: &str, why: impl std::fmt::Display) -> PyErr {
-    PyValueError::new_err(format!("{name}: {why}"))
+    value_error(format!("{name}: {why}"))
 }
 
-/// A `Config` from keyword arguments named as its fields (None values are
-/// skipped). `norm`, `samp_type`, `vzmodel_type` and `tdif_fmt` take the
-/// original's integer codes; `datum` is the elevation of the model top:
-/// ``"zero"`` (the default), ``"stations"`` (the mean elevation of the
-/// stations that the differential times use) or a value in km; event
-/// depths stay below elevation 0. Names in
-/// `extra` are left to the caller.
-fn config(params: Option<&Bound<'_, PyDict>>, extra: &[&str]) -> PyResult<Config> {
-    let mut c = Config::default();
-    let Some(params) = params else {
-        return Ok(c);
-    };
-    for (key, value) in params.iter() {
-        let name: String = key
-            .extract()
-            .map_err(|_| bad("parameter", "names must be strings"))?;
-        if value.is_none() || extra.contains(&name.as_str()) {
-            continue;
+// The parameters, named as the fields of `Config`. `norm`, `samp_type`,
+// `vzmodel_type` and `tdif_fmt` take the original's integer codes;
+// `datum` is the elevation of the model top: ``"zero"`` (the default),
+// ``"stations"`` (the mean elevation of the stations that the differential
+// times use) or a value in km; event depths stay below elevation 0.
+settings! { Config {
+    vpvs_factor, rayparam_min, tt_dep0, tt_dep1, tt_ddep, tt_del0, tt_del1, tt_ddel, rmin,
+    delmax, rmsmax, rpsavgmin, rmincut, distmax, distmax2, hshiftmax, vshiftmax, rmedmax,
+    boxwid, tdifmax, ngoodmin, nboot, nbranch_min, nclustshiftmin, nit, norm, samp_type,
+    vzmodel_type, tdif_fmt, p_only, seed, datum,
+} }
+
+// The GrowClust3D options of `relocate_3d`.
+settings! { GrowClust3DOptions { maxlink, nbeststa, torgdifmax, shallow } }
+
+/// An enum setting given by the original's integer code.
+macro_rules! code {
+    ($t:ty) => {
+        impl Setting for $t {
+            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+                <$t>::from_code(i64::get(value, name)?).map_err(|e| bad(name, e))
+            }
+            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+                self.code().put(py)
+            }
         }
-        let real =
-            || -> PyResult<f64> { value.extract().map_err(|_| bad(&name, "expected a number")) };
-        let int = || -> PyResult<i64> {
-            if value.is_instance_of::<pyo3::types::PyBool>() {
-                return Err(bad(&name, "expected an integer"));
-            }
-            value
-                .extract()
-                .map_err(|_| bad(&name, "expected an integer"))
-        };
-        let size = || -> PyResult<usize> { count(&name, int()?) };
-        let err = |e: GrowClustError| bad(&name, e);
-        match name.as_str() {
-            "vpvs_factor" => c.vpvs_factor = real()?,
-            "rayparam_min" => c.rayparam_min = real()?,
-            "tt_dep0" => c.tt_dep0 = real()?,
-            "tt_dep1" => c.tt_dep1 = real()?,
-            "tt_ddep" => c.tt_ddep = real()?,
-            "tt_del0" => c.tt_del0 = real()?,
-            "tt_del1" => c.tt_del1 = real()?,
-            "tt_ddel" => c.tt_ddel = real()?,
-            "rmin" => c.rmin = real()?,
-            "delmax" => c.delmax = real()?,
-            "rmsmax" => c.rmsmax = real()?,
-            "rpsavgmin" => c.rpsavgmin = real()?,
-            "rmincut" => c.rmincut = real()?,
-            "ngoodmin" => c.ngoodmin = size()?,
-            "p_only" => {
-                c.p_only = value
-                    .extract::<bool>()
-                    .map_err(|_| bad(&name, "expected a bool"))?
-            }
-            "nboot" => c.nboot = size()?,
-            "nbranch_min" => c.nbranch_min = size()?,
-            "distmax" => c.distmax = real()?,
-            "distmax2" => c.distmax2 = real()?,
-            "nclustshiftmin" => c.nclustshiftmin = size()?,
-            "hshiftmax" => c.hshiftmax = real()?,
-            "vshiftmax" => c.vshiftmax = real()?,
-            "rmedmax" => c.rmedmax = real()?,
-            "boxwid" => c.boxwid = real()?,
-            "nit" => c.nit = size()?,
-            "norm" => c.norm = Norm::from_code(int()?).map_err(err)?,
-            "tdifmax" => c.tdifmax = real()?,
-            "seed" => c.seed = size()? as u64,
-            "samp_type" => c.samp_type = SampleType::from_code(int()?).map_err(err)?,
-            "vzmodel_type" => c.vzmodel_type = VzModelType::from_code(int()?).map_err(err)?,
-            "tdif_fmt" => c.tdif_fmt = TdifFormat::from_code(int()?).map_err(err)?,
-            "datum" => {
-                c.datum = if let Ok(s) = value.cast::<PyString>() {
-                    match s.to_str()? {
-                        "zero" => Datum::Zero,
-                        "stations" => Datum::MeanStationElevation,
-                        other => return Err(bad(&name, format!("unknown datum {other:?}"))),
-                    }
-                } else {
-                    Datum::Km(real()?)
-                }
-            }
-            _ => return Err(bad(&name, "unknown parameter")),
+    };
+}
+code!(Norm);
+code!(SampleType);
+code!(VzModelType);
+code!(TdifFormat);
+
+impl Setting for Datum {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        if let Ok(s) = value.cast::<PyString>() {
+            return match s.to_str()? {
+                "zero" => Ok(Datum::Zero),
+                "stations" => Ok(Datum::MeanStationElevation),
+                other => Err(bad(name, format!("unknown datum {other:?}"))),
+            };
+        }
+        f64::get(value, name).map(Datum::Km)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Datum::Zero => "zero".to_string().put(py),
+            Datum::MeanStationElevation => "stations".to_string().put(py),
+            Datum::Km(km) => km.put(py),
         }
     }
+}
+
+/// The names of GrowClust3D's ``shallowmode``s.
+const SHALLOW: &[(&str, ShallowMode)] = &[
+    ("flat", ShallowMode::Flat),
+    ("reflect", ShallowMode::Reflect),
+    ("linear", ShallowMode::Linear),
+    ("throw", ShallowMode::Error),
+];
+
+impl Setting for ShallowMode {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        ShallowMode::from_name(&String::get(value, name)?).map_err(value_error)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        choice_name(self, SHALLOW).to_string().put(py)
+    }
+}
+
+/// The configuration and, with `three_d`, the GrowClust3D options from the
+/// keyword parameters (None values skipped; another name is
+/// ``ValueError("<name>: unknown parameter")``), validated.
+fn config(
+    params: Option<&Bound<'_, PyDict>>,
+    three_d: bool,
+) -> PyResult<(Config, GrowClust3DOptions)> {
+    let (mut c, mut o) = (Config::default(), GrowClust3DOptions::default());
+    apply_with(
+        params,
+        skip_none(
+            |n| Config::NAMES.contains(&n) || (three_d && GrowClust3DOptions::NAMES.contains(&n)),
+            |n, v| Ok(c.set(n, v)? || (three_d && o.set(n, v)?)),
+        ),
+        |n| bad(n, "unknown parameter"),
+    )?;
     c.validate().map_err(value_error)?;
-    Ok(c)
+    o.validate().map_err(value_error)?;
+    Ok((c, o))
+}
+
+/// Check the parameters of :func:`relocate` (or, with ``three_d``, of
+/// :func:`relocate_3d`, which also takes the GrowClust3D options) without
+/// any data: ``ValueError`` for an unknown name or a bad value
+/// (``Config::validate`` and ``GrowClust3DOptions::validate``).
+#[pyfunction]
+#[pyo3(signature = (*, three_d=false, **params))]
+fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    config(params, three_d).map(drop)
 }
 
 /// Travel-time tables of a layered model (GrowClust VZFILLIN and DEPTABLE).
@@ -160,7 +182,7 @@ impl PyTables {
         vs: PyReadonlyArray1<'_, f64>,
         params: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        let cfg = config(params, &[])?;
+        let (cfg, _) = config(params, false)?;
         let model = VelocityModel {
             depth: view(&depth, "depth")?,
             vp: view(&vp, "vp")?,
@@ -559,100 +581,81 @@ fn parse_nll_header<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
 }
 
 fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py, PyDict>> {
-    macro_rules! columns {
-        ($src:expr; $($name:literal = $field:ident),*) => {{
-            let d = PyDict::new(py);
-            let s = $src;
-            $(d.set_item($name, s.$field.into_pyarray(py))?;)*
-            d
-        }};
-    }
-    let e = out.events;
-    let events = columns!(e; "event_index" = event_index, "latitude" = lat,
-        "longitude" = lon, "depth" = depth, "time" = time, "time_offset" = time_offset,
-        "cluster" = cluster, "cluster_size" = cluster_size, "x_km" = x_km, "y_km" = y_km,
-        "z_km" = z_km, "n_pairs" = n_pairs, "n_dt_p" = n_dt_p, "n_dt_s" = n_dt_s,
-        "rms" = rms, "rms_p" = rms_p, "rms_s" = rms_s, "mad_h" = mad_h, "mad_z" = mad_z,
-        "mad_t" = mad_t, "se_h" = se_h, "se_z" = se_z, "se_t" = se_t);
-    let clusters = columns!(out.clusters; "size" = size, "latitude" = lat,
-        "longitude" = lon, "depth" = depth, "time_offset" = time_offset);
-    let merges = columns!(out.merges; "event1" = event1, "event2" = event2,
-        "cluster" = cluster, "size1" = size1, "size2" = size2, "n_pairs" = n_pairs,
-        "n_dt" = n_dt, "delta_latitude" = dlat, "delta_longitude" = dlon,
-        "delta_depth" = ddep, "distance" = distance, "rms" = rms, "rmed" = rmed);
+    let events = columns!(py, out.events;
+        event_index, "latitude" => lat, "longitude" => lon, depth, time, time_offset,
+        cluster, cluster_size, "x" => x_km, "y" => y_km, "z" => z_km, n_pairs, n_dt_p, n_dt_s, rms, rms_p, rms_s,
+        mad_h, mad_z, mad_t, se_h, se_z, se_t,
+    );
+    let clusters = columns!(py, out.clusters;
+        size, "latitude" => lat, "longitude" => lon, depth, time_offset,
+    );
+    let merges = columns!(py, out.merges;
+        event1, event2, cluster, size1, size2, n_pairs, n_dt, "delta_latitude" => dlat,
+        "delta_longitude" => dlon, "delta_depth" => ddep, distance, rms, rmed,
+    );
     let s = out.summary;
-    let summary = PyDict::new(py);
-    for (k, v) in [
-        ("n_events", s.n_events),
-        ("n_relocated", s.n_relocated),
-        ("n_pairs", s.n_pairs),
-        ("n_pairs_used", s.n_pairs_used),
-        ("n_dt_p", s.n_dt_p),
-        ("n_dt_s", s.n_dt_s),
-    ] {
-        summary.set_item(k, v)?;
-    }
-    for (k, v) in [
-        ("rms_p", s.rms_p),
-        ("rms_s", s.rms_s),
-        ("mean_res_p", s.mean_res_p),
-        ("mean_res_s", s.mean_res_s),
-    ] {
-        summary.set_item(k, v)?;
-    }
-    let sizes: Vec<i64> = s.n_clusters_min.iter().map(|&n| n as i64).collect();
-    summary.set_item("n_clusters_min", sizes.into_pyarray(py))?;
+    let summary = columns!(py, s;
+        scalar n_events, scalar n_relocated, scalar n_pairs, scalar n_pairs_used,
+        scalar n_dt_p, scalar n_dt_s, scalar rms_p, scalar rms_s, scalar mean_res_p,
+        scalar mean_res_s,
+    );
+    summary.put(
+        "n_clusters_min",
+        s.n_clusters_min
+            .iter()
+            .map(|&n| n as i64)
+            .collect::<Vec<i64>>(),
+    )?;
 
-    let result = PyDict::new(py);
-    result.set_item("events", events)?;
-    result.set_item("clusters", clusters)?;
-    result.set_item("merges", merges)?;
-    result.set_item("summary", summary)?;
-    result.set_item("datum_km", out.datum_km)?;
-    result.set_item("warnings", out.warnings)?;
+    let result = Columns::new(py);
+    result
+        .put_value("events", events.into_dict())?
+        .put_value("clusters", clusters.into_dict())?
+        .put_value("merges", merges.into_dict())?
+        .put_value("summary", summary.into_dict())?
+        .put_value("datum", out.datum_km)?
+        .put_value("warnings", out.warnings)?;
     match out.bootstrap {
-        None => result.set_item("bootstrap", py.None())?,
+        None => {
+            result.put_value("bootstrap", py.None())?;
+        }
         Some(b) => {
             let shape = (b.nboot, nq);
-            let d = PyDict::new(py);
             let grid = |v: Vec<f64>| Array2::from_shape_vec(shape, v).expect("nboot x n_events");
             let igrid = |v: Vec<i64>| Array2::from_shape_vec(shape, v).expect("nboot x n_events");
-            d.set_item("latitude", grid(b.lat).into_pyarray(py))?;
-            d.set_item("longitude", grid(b.lon).into_pyarray(py))?;
-            d.set_item("depth", grid(b.depth).into_pyarray(py))?;
-            d.set_item("time_offset", grid(b.time_offset).into_pyarray(py))?;
-            d.set_item("cluster", igrid(b.cluster).into_pyarray(py))?;
-            d.set_item("cluster_size", igrid(b.cluster_size).into_pyarray(py))?;
-            d.set_item("size_mean", b.size_mean.into_pyarray(py))?;
-            d.set_item("size_min", b.size_min.into_pyarray(py))?;
-            d.set_item("size_max", b.size_max.into_pyarray(py))?;
-            d.set_item("latitude_mean", b.lat_mean.into_pyarray(py))?;
-            d.set_item("longitude_mean", b.lon_mean.into_pyarray(py))?;
-            d.set_item("depth_mean", b.depth_mean.into_pyarray(py))?;
-            result.set_item("bootstrap", d)?;
+            let d = Columns::new(py);
+            d.put_array("latitude", grid(b.lat))?
+                .put_array("longitude", grid(b.lon))?
+                .put_array("depth", grid(b.depth))?
+                .put_array("time_offset", grid(b.time_offset))?
+                .put_array("cluster", igrid(b.cluster))?
+                .put_array("cluster_size", igrid(b.cluster_size))?;
+            columns!(into d, b;
+                size_mean, size_min, size_max, "latitude_mean" => lat_mean,
+                "longitude_mean" => lon_mean, depth_mean,
+            );
+            result.put_value("bootstrap", d.into_dict())?;
         }
     }
-    Ok(result)
+    Ok(result.into_dict())
 }
 
 /// The borrowed numpy inputs common to both entry points.
 struct Arrays<'py> {
-    f: [PyReadonlyArray1<'py, f64>; 9],
-    i: [PyReadonlyArray1<'py, i64>; 4],
+    time: PyReadonlyArray1<'py, f64>,
+    latitude: PyReadonlyArray1<'py, f64>,
+    longitude: PyReadonlyArray1<'py, f64>,
+    depth: PyReadonlyArray1<'py, f64>,
+    station_latitude: PyReadonlyArray1<'py, f64>,
+    station_longitude: PyReadonlyArray1<'py, f64>,
+    station_elevation: PyReadonlyArray1<'py, f64>,
+    event1: PyReadonlyArray1<'py, i64>,
+    event2: PyReadonlyArray1<'py, i64>,
+    station: PyReadonlyArray1<'py, i64>,
+    phase: PyReadonlyArray1<'py, i64>,
+    dt: PyReadonlyArray1<'py, f64>,
+    rxcor: PyReadonlyArray1<'py, f64>,
 }
-
-const F_NAMES: [&str; 9] = [
-    "time",
-    "latitude",
-    "longitude",
-    "depth",
-    "station_latitude",
-    "station_longitude",
-    "station_elevation",
-    "dt",
-    "rxcor",
-];
-const I_NAMES: [&str; 4] = ["event1", "event2", "station", "phase"];
 
 /// The borrowed event, station and differential-time arrays.
 struct Inputs<'a> {
@@ -664,33 +667,25 @@ struct Inputs<'a> {
 impl<'py> Arrays<'py> {
     /// The views of the arrays, their data addresses recorded in `a`.
     fn inputs(&self, a: &mut Addresses) -> PyResult<Inputs<'_>> {
-        let mut f = Vec::with_capacity(self.f.len());
-        for (k, x) in self.f.iter().enumerate() {
-            f.push(a.view(x, F_NAMES[k])?);
-        }
-        let mut i = Vec::with_capacity(self.i.len());
-        for (k, x) in self.i.iter().enumerate() {
-            i.push(a.view(x, I_NAMES[k])?);
-        }
         Ok(Inputs {
             events: Events {
-                time: f[0],
-                lat: f[1],
-                lon: f[2],
-                depth: f[3],
+                time: a.view(&self.time, "time")?,
+                lat: a.view(&self.latitude, "latitude")?,
+                lon: a.view(&self.longitude, "longitude")?,
+                depth: a.view(&self.depth, "depth")?,
             },
             stations: Stations {
-                lat: f[4],
-                lon: f[5],
-                elev: f[6],
+                lat: a.view(&self.station_latitude, "station_latitude")?,
+                lon: a.view(&self.station_longitude, "station_longitude")?,
+                elev: a.view(&self.station_elevation, "station_elevation")?,
             },
             dts: DiffTimes {
-                ev1: i[0],
-                ev2: i[1],
-                station: i[2],
-                phase: i[3],
-                dt: f[7],
-                rxcor: f[8],
+                ev1: a.view(&self.event1, "event1")?,
+                ev2: a.view(&self.event2, "event2")?,
+                station: a.view(&self.station, "station")?,
+                phase: a.view(&self.phase, "phase")?,
+                dt: a.view(&self.dt, "dt")?,
+                rxcor: a.view(&self.rxcor, "rxcor")?,
             },
         })
     }
@@ -715,7 +710,7 @@ impl<'py> Arrays<'py> {
 /// Returns a dict with column dicts ``events`` (one row per input event;
 /// depths in km as the input), ``clusters``, ``merges``, a ``summary``
 /// dict, ``bootstrap`` (None, or resampled locations of shape
-/// ``(nboot, n_events)`` and per-event statistics), ``datum_km``,
+/// ``(nboot, n_events)`` and per-event statistics), ``datum``,
 /// ``warnings`` and ``settings`` (every parameter as resolved, named as the
 /// keywords). Missing values are NaN. With ``_debug_input_addresses``,
 /// also ``_input_addresses``: the data address of each input array as Rust
@@ -750,20 +745,21 @@ fn relocate<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let cfg = config(params, &[])?;
+    let (cfg, _) = config(params, false)?;
     let arrays = Arrays {
-        f: [
-            time,
-            latitude,
-            longitude,
-            depth,
-            station_latitude,
-            station_longitude,
-            station_elevation,
-            dt,
-            rxcor,
-        ],
-        i: [event1, event2, station, phase],
+        time,
+        latitude,
+        longitude,
+        depth,
+        station_latitude,
+        station_longitude,
+        station_elevation,
+        event1,
+        event2,
+        station,
+        phase,
+        dt,
+        rxcor,
     };
     let mut addresses = Addresses::new(_debug_input_addresses);
     let Inputs {
@@ -790,7 +786,7 @@ fn relocate<'py>(
             })?
         }
         _ => {
-            return Err(PyValueError::new_err(
+            return Err(value_error(
                 "give either tables, or model_depth, model_vp and model_vs",
             ));
         }
@@ -808,66 +804,9 @@ fn settings<'py>(
     c: &Config,
     opts: Option<&GrowClust3DOptions>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new(py);
-    for (k, v) in [
-        ("vpvs_factor", c.vpvs_factor),
-        ("rayparam_min", c.rayparam_min),
-        ("tt_dep0", c.tt_dep0),
-        ("tt_dep1", c.tt_dep1),
-        ("tt_ddep", c.tt_ddep),
-        ("tt_del0", c.tt_del0),
-        ("tt_del1", c.tt_del1),
-        ("tt_ddel", c.tt_ddel),
-        ("rmin", c.rmin),
-        ("delmax", c.delmax),
-        ("rmsmax", c.rmsmax),
-        ("rpsavgmin", c.rpsavgmin),
-        ("rmincut", c.rmincut),
-        ("distmax", c.distmax),
-        ("distmax2", c.distmax2),
-        ("hshiftmax", c.hshiftmax),
-        ("vshiftmax", c.vshiftmax),
-        ("rmedmax", c.rmedmax),
-        ("boxwid", c.boxwid),
-        ("tdifmax", c.tdifmax),
-    ] {
-        d.set_item(k, v)?;
-    }
-    for (k, v) in [
-        ("ngoodmin", c.ngoodmin),
-        ("nboot", c.nboot),
-        ("nbranch_min", c.nbranch_min),
-        ("nclustshiftmin", c.nclustshiftmin),
-        ("nit", c.nit),
-    ] {
-        d.set_item(k, v)?;
-    }
-    for (k, v) in [
-        ("norm", c.norm.code()),
-        ("samp_type", c.samp_type.code()),
-        ("vzmodel_type", c.vzmodel_type.code()),
-        ("tdif_fmt", c.tdif_fmt.code()),
-    ] {
-        d.set_item(k, v)?;
-    }
-    d.set_item("p_only", c.p_only)?;
-    d.set_item("seed", c.seed)?;
-    match c.datum {
-        Datum::Zero => d.set_item("datum", "zero")?,
-        Datum::MeanStationElevation => d.set_item("datum", "stations")?,
-        Datum::Km(km) => d.set_item("datum", km)?,
-    }
+    let d = dump(py, c)?;
     if let Some(o) = opts {
-        d.set_item("maxlink", o.maxlink)?;
-        d.set_item("nbeststa", o.nbeststa)?;
-        d.set_item("torgdifmax", o.torgdifmax)?;
-        let shallow = match o.shallow {
-            ShallowMode::Flat => "flat",
-            ShallowMode::Reflect => "reflect",
-            ShallowMode::Linear => "linear",
-            ShallowMode::Error => "throw",
-        };
-        d.set_item("shallow", shallow)?;
+        o.dump(&d)?;
     }
     Ok(d)
 }
@@ -953,45 +892,6 @@ fn grid_index(
         .collect()
 }
 
-/// The GrowClust3D options among the keyword parameters.
-fn options_3d(params: Option<&Bound<'_, PyDict>>) -> PyResult<GrowClust3DOptions> {
-    let mut opts = GrowClust3DOptions::default();
-    let Some(p) = params else {
-        return Ok(opts);
-    };
-    let int = |name: &str, v: &Bound<'_, PyAny>| -> PyResult<usize> {
-        if v.is_instance_of::<pyo3::types::PyBool>() {
-            return Err(bad(name, "expected an integer"));
-        }
-        count(
-            name,
-            v.extract().map_err(|_| bad(name, "expected an integer"))?,
-        )
-    };
-    let get = |name: &str| -> PyResult<Option<Bound<'_, PyAny>>> {
-        Ok(p.get_item(name)?.filter(|v| !v.is_none()))
-    };
-    if let Some(v) = get("maxlink")? {
-        opts.maxlink = int("maxlink", &v)?;
-    }
-    if let Some(v) = get("nbeststa")? {
-        opts.nbeststa = int("nbeststa", &v)?;
-    }
-    if let Some(v) = get("torgdifmax")? {
-        opts.torgdifmax = v
-            .extract()
-            .map_err(|_| bad("torgdifmax", "expected a number"))?;
-    }
-    if let Some(v) = get("shallow")? {
-        let s: String = v
-            .extract()
-            .map_err(|_| bad("shallow", "expected a string"))?;
-        opts.shallow = ShallowMode::from_name(&s).map_err(value_error)?;
-    }
-    opts.validate().map_err(value_error)?;
-    Ok(opts)
-}
-
 /// Relocate events with differential times by the GrowClust3D algorithm
 /// (Trugman et al., 2023): events and stations are projected with
 /// ``projection`` (a ``Projection``) and travel times come either from
@@ -1045,21 +945,21 @@ fn relocate_3d<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let cfg = config(params, &["maxlink", "nbeststa", "torgdifmax", "shallow"])?;
-    let opts = options_3d(params)?;
+    let (cfg, opts) = config(params, true)?;
     let arrays = Arrays {
-        f: [
-            time,
-            latitude,
-            longitude,
-            depth,
-            station_latitude,
-            station_longitude,
-            station_elevation,
-            dt,
-            rxcor,
-        ],
-        i: [event1, event2, station, phase],
+        time,
+        latitude,
+        longitude,
+        depth,
+        station_latitude,
+        station_longitude,
+        station_elevation,
+        event1,
+        event2,
+        station,
+        phase,
+        dt,
+        rxcor,
     };
     let specs = match &grids {
         Some(g) => grid_arrays(g)?,
@@ -1096,7 +996,7 @@ fn relocate_3d<'py>(
     let model = match (&tables, &grids) {
         (Some(t), None) => {
             if p_grid.is_some() || s_grid.is_some() {
-                return Err(PyValueError::new_err("p_grid and s_grid need grids"));
+                return Err(value_error("p_grid and s_grid need grids"));
             }
             table_arc = Arc::clone(&t.get().0);
             TravelTimeModel::Tables(&table_arc)
@@ -1113,7 +1013,7 @@ fn relocate_3d<'py>(
             };
             TravelTimeModel::Grids(&station_grids)
         }
-        _ => return Err(PyValueError::new_err("give either tables or grids")),
+        _ => return Err(value_error("give either tables or grids")),
     };
     let proj = &projection.get().projection;
     let out = detach(py, || {
@@ -1134,17 +1034,17 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTables>()?;
     m.add_class::<PyProjection>()?;
-    m.add_function(wrap_pyfunction!(relocate, m)?)?;
-    m.add_function(wrap_pyfunction!(relocate_3d, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_nll_header, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_event_list, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_station_list, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_xcor, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_velocity_model, m)?)?;
+    functions!(m;
+        relocate, relocate_3d, check_params, parse_nll_header, parse_event_list,
+        parse_station_list, parse_xcor, parse_velocity_model,
+    );
     m.add("DEFAULTS", defaults(m.py())?)?;
-    m.add("MAX_EVENTS", aseis_growclust::MAX_EVENTS)?;
-    m.add("MAX_STATIONS", aseis_growclust::MAX_STATIONS)?;
-    m.add("MAX_DIFF_TIMES", aseis_growclust::MAX_DIFF_TIMES)?;
-    m.add("MAX_BOOT_VALUES", aseis_growclust::MAX_BOOT_VALUES)?;
+    // The largest inputs of a call (``aseis.growclust.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_events", aseis_growclust::MAX_EVENTS)?;
+    limits.set_item("max_stations", aseis_growclust::MAX_STATIONS)?;
+    limits.set_item("max_diff_times", aseis_growclust::MAX_DIFF_TIMES)?;
+    limits.set_item("max_boot_values", aseis_growclust::MAX_BOOT_VALUES)?;
+    m.add("LIMITS", limits)?;
     Ok(())
 }

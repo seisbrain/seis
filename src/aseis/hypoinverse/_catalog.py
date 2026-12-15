@@ -21,10 +21,23 @@ from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core._keys import keys
-from aseis.core.select import join_stations, phase_picks, preferred_origins
+from aseis.core.select import (
+    NSLC,
+    event_picks,
+    join_stations,
+    offsets,
+    reference_origins,
+    seed_ids,
+)
 from aseis.core.stations import StationsLike
 from aseis.core.times import epoch_seconds, to_datetime64
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import VelocityModel, require_1d
+from aseis.hypoinverse._warnings import (
+    DuplicatePickWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+)
 
 PROGRAM = "hypoinverse"
 
@@ -38,44 +51,6 @@ STATUS = {
 """Meaning of the ``status`` codes of :func:`aseis.hypoinverse.locate_arrays`."""
 
 PHASE_CODES = {"P": 0, "S": 1}
-
-#: The channel columns of picks and stations.
-NSLC = ["network", "station", "location", "channel"]
-
-
-class HypoinverseWarning(aw.AseisWarning):
-    """Base class of the warnings of :mod:`aseis.hypoinverse`."""
-
-
-class LocationFailedWarning(HypoinverseWarning, aw.LocationFailedWarning):
-    """Events that could not be located (left unchanged)."""
-
-
-class MissingStationWarning(HypoinverseWarning, aw.MissingStationWarning):
-    """Picks on channels without coordinates (left out)."""
-
-
-class PickSkippedWarning(HypoinverseWarning, aw.PickSkippedWarning):
-    """
-    Picks left out of a location.
-
-    Picks without a time, and picks more than 6 minutes from the event's
-    reference minute (as Hypoinverse skips them).
-    """
-
-
-class DuplicatePickWarning(PickSkippedWarning, aw.DuplicatePickWarning):
-    """More than one P or S pick on a channel (the first is used)."""
-
-
-def warn(
-    category: type[HypoinverseWarning], what: str, items: Sequence[str], noun: str
-) -> None:
-    """
-    One warning of ``category``, ``"<n> <noun> <what>: a, b and <m> more"``,
-    counting every item (repeats too).
-    """
-    aw.warn_events(category, what, items, noun=noun, count=len(items))
 
 
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
@@ -144,6 +119,12 @@ def weight_code(uncertainty: float | None, thresholds: Sequence[float]) -> int:
     return int(weight_codes(value, thresholds))
 
 
+#: What to do instead of giving Hypoinverse a 3D velocity model.
+THREE_D_ALTERNATIVE = (
+    "locate with aseis.nonlinloc.locate, which takes a 3D velocity_model"
+)
+
+
 def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustModel:
     """
     The P or S velocities of a layered model as a Hypoinverse CRH model.
@@ -160,7 +141,13 @@ def layered_model(velocity_model: VelocityModel, wave: str = "P") -> _hyp.CrustM
     CrustModel
         The layers, with depths measured from the model top (where the
         stations are).
+
+    Raises
+    ------
+    ValueError
+        For a 3D model: Hypoinverse supports 1D models only.
     """
+    require_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
     wave = wave.upper()
     if wave not in ("P", "S"):
         raise ValueError(f"wave must be 'P' or 'S', got {wave!r}")
@@ -277,19 +264,6 @@ class Inputs:
         return self.stations["site"].to_numpy(dtype=np.int64)
 
 
-def _dotted(rows: pd.DataFrame) -> pd.Series:
-    """``NET.STA.LOC.CHA`` of each row."""
-    return (
-        rows["network"]
-        + "."
-        + rows["station"]
-        + "."
-        + rows["location"]
-        + "."
-        + rows["channel"]
-    )
-
-
 def _channels(picks: pd.DataFrame, stations: StationsLike):
     """
     The coordinates of the picks' channels (:func:`join_stations`: by
@@ -297,7 +271,7 @@ def _channels(picks: pd.DataFrame, stations: StationsLike):
     them, its row in the table of channels with coordinates (in order of
     first pick), and that table.
     """
-    joined = join_stations(picks[NSLC], stations, how="left")
+    joined = join_stations(picks[list(NSLC)], stations, how="left")
     found = joined["latitude"].notna().to_numpy()
     key = keys(picks, *NSLC)
     rows = pd.factorize(key[found])[0]
@@ -316,29 +290,24 @@ def _trials(tables: T.EventTables, picks: pd.DataFrame) -> pd.DataFrame:
     last): its epicenter (a latitude or longitude of exactly 0 counts as
     not given), depth and time, the time defaulting to the earliest pick.
     """
-    ev = tables.events
-    ref = preferred_origins(tables)
-    pos = pd.Index(ref.index).get_indexer(ev["event_id"])
-    given = pos >= 0
+    ref = reference_origins(tables)
 
-    def column(values) -> np.ndarray:
-        out = np.full(len(ev), np.nan)
-        out[given] = np.asarray(values, dtype=np.float64)[pos[given]]
-        return out
+    def column(name) -> np.ndarray:
+        return ref[name].to_numpy(dtype=np.float64, copy=True)
 
-    lat = column(ref["latitude"])
-    lon = column(ref["longitude"])
+    lat = column("latitude")
+    lon = column("longitude")
     lat[lat == 0.0] = np.nan
     lon[lon == 0.0] = np.nan
-    first = np.full(len(ev), np.nan)
+    first = np.full(len(ref), np.nan)
     earliest = picks.groupby("event")["seconds"].min()
     first[earliest.index.to_numpy(dtype=np.int64)] = earliest.to_numpy()
-    time = column(epoch_seconds(ref["time"].to_numpy()))
+    time = epoch_seconds(ref["time"].to_numpy())
     return pd.DataFrame(
         {
             "latitude": lat,
             "longitude": lon,
-            "depth": column(ref["depth"]) / 1000.0,
+            "depth": column("depth") / 1000.0,
             "origin_time": np.where(np.isnan(time), first, time),
         }
     )
@@ -366,12 +335,9 @@ def collect(
     """
     tables = T.to_tables(catalog)
     ev = tables.events
-    picks = phase_picks(tables, ("P", "S"), arrivals=False)
-    picks["event"] = pd.Index(ev["event_id"]).get_indexer(picks["event_id"])
     # Each event's picks in catalog order (table row order); tables may
     # interleave the picks of several events, which does not matter.
-    picks = picks.assign(listed=np.arange(len(picks)))
-    picks = picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
+    picks = event_picks(tables)
     found, station_row, channels = _channels(picks, stations)
     timed = picks["time"].notna().to_numpy()
     usable = picks.assign(station_row=station_row)[found & timed]
@@ -391,35 +357,30 @@ def collect(
             )
         )
     ]
-    warn(
+    aw.warn_events(
         MissingStationWarning,
         "without coordinates, their picks are left out",
-        sorted(set(_dotted(picks[~found]))),
-        "channel(s)",
+        sorted(set(seed_ids(picks[~found]))),
+        noun="channel(s)",
     )
-    warn(
+    untimed = picks.loc[found & ~timed, "resource_id"].tolist()
+    aw.warn_events(
         PickSkippedWarning,
         "without a time left out",
-        picks.loc[found & ~timed, "resource_id"].tolist(),
-        "pick(s)",
+        untimed,
+        noun="pick(s)",
+        count=len(untimed),
     )
     duplicates = usable[dup]
-    warn(
+    aw.warn_events(
         DuplicatePickWarning,
         "left out (the first P or S pick of a channel is used)",
-        (
-            duplicates["event_id"]
-            + " "
-            + duplicates["phase"]
-            + " "
-            + _dotted(duplicates)
-        ).tolist(),
-        "duplicate pick(s)",
+        duplicates["event_id"] + " " + duplicates["phase"] + " " + seed_ids(duplicates),
+        noun="duplicate pick(s)",
+        count=len(duplicates),
     )
     event = used["event"].to_numpy(dtype=np.int64)
-    offsets = np.concatenate(
-        [[0], np.cumsum(np.bincount(event, minlength=len(ev)))]
-    ).astype(np.int64)
+    event_offsets = offsets(event, len(ev))
     out = pd.DataFrame(
         {
             "event": event,
@@ -453,7 +414,7 @@ def collect(
         )
     )
     events = pd.concat([events, trial], axis=1).assign(model_depth=np.nan)
-    return Inputs(tables, events, out, offsets, channels)
+    return Inputs(tables, events, out, event_offsets, channels)
 
 
 def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
@@ -635,11 +596,10 @@ def results(inputs: Inputs, solutions: dict, readings: dict) -> dict[str, pd.Dat
 def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:
     """One warning about the ``failed`` events (row: reason), left unchanged."""
     ids = inputs.events["event_id"].to_numpy(dtype=object)
-    warn(
+    aw.warn_events(
         LocationFailedWarning,
         "not located, left unchanged",
         [f"{ids[e]} ({reason})" for e, reason in sorted(failed.items())],
-        "event(s)",
     )
 
 
@@ -649,17 +609,11 @@ __all__ = [
     "READING_COLUMNS",
     "SOLUTION_COLUMNS",
     "STATUS",
-    "DuplicatePickWarning",
-    "HypoinverseWarning",
     "Inputs",
-    "LocationFailedWarning",
-    "MissingStationWarning",
-    "PickSkippedWarning",
     "collect",
     "layered_model",
     "results",
     "trial_model_depths",
-    "warn",
     "warn_failed",
     "weight_code",
     "weight_codes",

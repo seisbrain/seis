@@ -4,24 +4,23 @@ formats, fuzzing and thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
-import subprocess
 import sys
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+import shared
 from aseis._aseis import common
 from aseis._aseis import hypoinverse as _hyp
-from conftest import env_flag
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
-from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
+from shared import run_with_threads, slow
 
 import aseis.hypoinverse as hp
 from aseis.hypoinverse import CrustModel, locate_arrays
@@ -144,10 +143,7 @@ def test_real_arrays_are_not_limited():
     assert len(_hyp.distance_azimuth(x, one, x, one)[0]) == n
 
 
-@pytest.mark.skipif(
-    not env_flag("ASEIS_SLOW_TESTS"),
-    reason="needs 0.8 GB; set ASEIS_SLOW_TESTS=1",
-)
+@slow  # needs 0.8 GB
 def test_real_arrays_beyond_max_rows_are_accepted():
     # common.rows_checked limits the rows only when no input stores them: a
     # real array of MAX_ROWS + 1 rows is accepted, alone or with broadcast
@@ -528,6 +524,11 @@ def test_archive_round_trip():
     del missing["p_time"]
     with pytest.raises(ValueError, match="missing archive column"):
         _hyp.write_archive(missing)
+    # An error-axis column broadcast to far more rows than events (2**40,
+    # terabytes if copied) is refused by its row count, before any copy.
+    huge = np.broadcast_to(np.zeros(3), (2**40, 3))
+    with pytest.raises(ValueError, match="header_error_azimuth"):
+        _hyp.write_archive(dict(arc, header_error_azimuth=huge))
 
 
 def test_dataset_locates_testone():
@@ -718,9 +719,6 @@ FUZZ_MODES = pytest.mark.parametrize(
     "sampled", [True, False], ids=["sampled", "hypothesis"]
 )
 
-#: Seed of the sampled fuzz cases.
-SAMPLE_SEED = 20261214
-
 floats = st.floats(allow_nan=True, allow_infinity=True, width=64)
 
 #: Floats that are not ordinary numbers, for the sampled ``Draws.wild``.
@@ -743,34 +741,8 @@ WILD = [
 TEXT_CHARS = [chr(c) for c in range(32, 127)] + list("\t\r\n\x00\x85\x7féß€\U0001f600")
 
 
-class Draws:
-    """
-    The choices of a fuzz case builder: from hypothesis (``draw``) for the
-    robustness properties, or from a seeded numpy ``rng`` for the
-    statistics, whose samples must not depend on hypothesis's example
-    sequence.
-    """
-
-    def __init__(self, draw=None, rng=None):
-        self.draw, self.rng = draw, rng
-
-    def integer(self, lo: int, hi: int) -> int:
-        if self.draw is not None:
-            return self.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi, endpoint=True))
-
-    def boolean(self) -> bool:
-        return self.choice([False, True])
-
-    def choice(self, items):
-        if self.draw is not None:
-            return self.draw(st.sampled_from(items))
-        return items[int(self.rng.integers(len(items)))]
-
-    def real(self, lo: float, hi: float) -> float:
-        if self.draw is not None:
-            return self.draw(st.floats(lo, hi))
-        return float(self.rng.uniform(lo, hi))
+class Draws(shared.Draws):
+    """:class:`shared.Draws` with any floats, arrays and text."""
 
     def wild(self) -> float:
         """Any float: NaN, infinite, huge, tiny or ordinary."""
@@ -817,45 +789,8 @@ class Draws:
         return "".join(self.choice(chars) for _ in range(size))
 
 
-def run_fuzz(build, check, success, *, sampled: bool, max_examples=150):
-    """Run ``check`` on the cases ``build(Draws)`` makes: it returns whether
-    the case reached the successful path, or raises ValueError or
-    TypeError. ``sampled`` cases come from a generator seeded with
-    :data:`SAMPLE_SEED`, and the fraction of them that succeed must be
-    within ``success`` (low, high): the measured fractions, noted at each
-    call (``pytest -s`` prints them), with a margin. The high bound keeps
-    the perturbations reaching the error paths. hypothesis cases fail only
-    on a crash."""
-    outcomes = []
-
-    def one(case):
-        try:
-            outcomes.append(bool(check(case)))
-        except (ValueError, TypeError):
-            outcomes.append(False)
-
-    if sampled:
-        rng = np.random.default_rng(SAMPLE_SEED)
-        for _ in range(max_examples):
-            one(build(Draws(rng=rng)))
-    else:
-
-        @settings(
-            max_examples=max_examples,
-            deadline=None,
-            suppress_health_check=[HealthCheck.too_slow],
-        )
-        @given(st.data())
-        def run(data):
-            one(build(Draws(draw=data.draw)))
-
-        run()
-    assert outcomes
-    print(f"{check.__qualname__}: {sum(outcomes)} of {len(outcomes)} succeeded")
-    if sampled:
-        assert len(outcomes) == max_examples
-        low, high = success
-        assert low <= np.mean(outcomes) <= high, (np.mean(outcomes), len(outcomes))
+#: :func:`shared.run_fuzz` with the draws above.
+run_fuzz = partial(shared.run_fuzz, draws=Draws)
 
 
 PERTURBATIONS = [
@@ -1235,7 +1170,6 @@ def test_fuzz_settings(sampled):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-sys.path.insert(0, {here!r})
 from hypoinverse_helpers import exact_picks, layered
 from aseis.hypoinverse import locate_arrays
 rng = np.random.default_rng(3)
@@ -1252,21 +1186,9 @@ sys.stdout.buffer.write(pickle.dumps(out))
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT.format(here=here)],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(pickle.loads(proc.stdout))
-    for one, four in zip(*results, strict=True):
-        assert one.keys() == four.keys()
-        for key in one:
-            np.testing.assert_array_equal(one[key], four[key], err_msg=key)
-        assert (one["status"] == 0).sum() == 40
+    one, _ = run_with_threads(SCRIPT, path=[here])
+    for run in one:
+        assert (run["status"] == 0).sum() == 40
 
 
 POOL_CODE = """

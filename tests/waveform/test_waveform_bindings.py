@@ -4,16 +4,16 @@ thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
-import subprocess
 import sys
 from collections import Counter
 
 import aseis._aseis.waveform as rs
 import numpy as np
 import pytest
+import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from shared import SAMPLE_SEED, run_with_threads
 
 from aseis.testing import assert_runs_on_aseis_pool
 
@@ -266,21 +266,14 @@ def data_arrays(draw_int, draw_float, draw_choice):
     return out
 
 
-class Draws:
-    """Choices for a fuzz case: from hypothesis, or from a seeded numpy
-    generator for the success-fraction test."""
-
-    def __init__(self, data=None, rng=None):
-        self.data, self.rng = data, rng
-
-    def int(self, lo, hi):
-        if self.data is not None:
-            return self.data.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi + 1))
+class Draws(shared.Draws):
+    """:class:`shared.Draws` (choices for a fuzz case: from hypothesis, or
+    from a seeded numpy generator for the success-fraction test) with any
+    floats."""
 
     def float(self):
-        if self.data is not None:
-            return self.data.draw(
+        if self.draw is not None:
+            return self.draw(
                 st.one_of(st.sampled_from(SPECIAL), st.floats(-1e6, 1e6), st.floats())
             )
         r = self.rng.random()
@@ -288,17 +281,12 @@ class Draws:
             return float(self.rng.choice(SPECIAL))
         return float(self.rng.normal(0, 100))
 
-    def choice(self, options):
-        if self.data is not None:
-            return self.data.draw(st.sampled_from(options))
-        return options[int(self.rng.integers(len(options)))]
-
     def maybe(self, value):
-        return value if self.int(0, 1) else None
+        return value if self.integer(0, 1) else None
 
 
 def fuzz_case(d: Draws, outcomes: Counter):
-    xs = data_arrays(d.int, d.float, d.choice)
+    xs = data_arrays(d.integer, d.float, d.choice)
     n = len(xs)
     rates = np.array(
         [d.choice([d.float(), 100.0, 1.0, 20.0]) for _ in range(n)], dtype=float
@@ -316,7 +304,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             "sos",
         ]
     )
-    inplace = bool(d.int(0, 1))
+    inplace = bool(d.integer(0, 1))
     if entry == "detrend":
         method = d.choice(["simple", "linear", "constant", "demean", "polynomial", "x"])
         call = lambda: rs.detrend_arrays(  # noqa: E731
@@ -324,7 +312,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             method,
             order=d.choice([None, 0, 1, 3, 50, -1]),
             breakpoints=d.choice([None, [0], [3, 1], [100], [-2]]),
-            legacy_obspy=bool(d.int(0, 1)),
+            legacy_obspy=bool(d.integer(0, 1)),
             inplace=inplace,
         )
     elif entry == "taper":
@@ -354,8 +342,8 @@ def fuzz_case(d: Draws, outcomes: Counter):
             freq=d.float(),
             freqmin=d.float(),
             freqmax=d.float(),
-            corners=d.int(0, 12),
-            zerophase=bool(d.int(0, 1)),
+            corners=d.integer(0, 12),
+            zerophase=bool(d.integer(0, 1)),
             inplace=inplace,
         )
     elif entry == "sos":
@@ -365,7 +353,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             freq=d.float(),
             freqmin=d.float(),
             freqmax=d.float(),
-            corners=d.int(0, 30),
+            corners=d.integer(0, 30),
         )
     elif entry == "calculus":
         call = lambda: rs.calculus_arrays(  # noqa: E731
@@ -388,20 +376,20 @@ def fuzz_case(d: Draws, outcomes: Counter):
                 xs, masks=[d.maybe(np.arange(len(x)) % 2 == 0) for x in xs]
             )
     elif entry == "trim":
-        starts = np.array([d.int(-(2**62), 2**62) for _ in xs], dtype=np.int64)
+        starts = np.array([d.integer(-(2**62), 2**62) for _ in xs], dtype=np.int64)
         call = lambda: rs.trim_plans(  # noqa: E731
             starts,
             np.array([len(x) for x in xs], dtype=np.int64),
             rates,
-            np.array([bool(d.int(0, 1)) for _ in xs], dtype=bool),
-            start_kind=d.int(0, 2),
-            start_ns=d.int(-(2**62), 2**62),
+            np.array([bool(d.integer(0, 1)) for _ in xs], dtype=bool),
+            start_kind=d.integer(0, 2),
+            start_ns=d.integer(-(2**62), 2**62),
             start_seconds=d.float(),
-            end_kind=d.int(0, 2),
-            end_ns=d.int(-(2**62), 2**62),
+            end_kind=d.integer(0, 2),
+            end_ns=d.integer(-(2**62), 2**62),
             end_seconds=d.float(),
-            pad=bool(d.int(0, 1)),
-            nearest_sample=bool(d.int(0, 1)),
+            pad=bool(d.integer(0, 1)),
+            nearest_sample=bool(d.integer(0, 1)),
         )
     else:
         dtype = d.choice(DTYPES)
@@ -416,13 +404,13 @@ def fuzz_case(d: Draws, outcomes: Counter):
         call = lambda: rs.merge_arrays(  # noqa: E731
             ys,
             [d.maybe(np.arange(len(y)) % 4 == 0) for y in ys],
-            [bool(d.int(0, 1)) for _ in ys],
+            [bool(d.integer(0, 1)) for _ in ys],
             np.array(
-                [d.int(0, 50) * 10**9 + d.int(-5, 5) * 10**7 for _ in ys],
+                [d.integer(0, 50) * 10**9 + d.integer(-5, 5) * 10**7 for _ in ys],
                 dtype=np.int64,
             ),
             np.full(len(ys), rate),
-            np.array([d.int(0, 1) for _ in ys], dtype=np.int64),
+            np.array([d.integer(0, 1) for _ in ys], dtype=np.int64),
             method=d.choice([-1, 0, 1, 2]),
             fill_kind=d.choice(["masked", "latest", "interpolate", "value"]),
             fill_value=d.choice([None, 0, 3]),
@@ -442,14 +430,14 @@ def fuzz_case(d: Draws, outcomes: Counter):
 @FUZZ
 @given(st.data())
 def test_fuzz_bindings(data):
-    fuzz_case(Draws(data=data), Counter())
+    fuzz_case(Draws(draw=data.draw), Counter())
 
 
 def test_fuzz_inputs_reach_the_success_path():
     """Over a fixed, seeded sample of fuzz cases, every entry point is
     reached and most calls succeed (``pytest -s`` prints the counts)."""
     outcomes: Counter = Counter()
-    rng = np.random.default_rng(20261214)
+    rng = np.random.default_rng(SAMPLE_SEED)
     for _ in range(600):
         fuzz_case(Draws(rng=rng), outcomes)
     print(dict(outcomes))
@@ -476,7 +464,6 @@ def test_fuzz_inputs_reach_the_success_path():
 SCRIPT = """
 import pickle, sys
 import numpy as np
-sys.path.insert(0, {here!r})
 from waveform_helpers import stream
 from aseis.waveform import from_obspy
 st = from_obspy(stream(40, 3000))
@@ -506,21 +493,8 @@ pickle.dump(rows, sys.stdout.buffer)
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT.format(here=here)],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(pickle.loads(proc.stdout))
-    for one, four in zip(*results, strict=True):
-        assert len(one) == len(four) > 0
-        for a, b in zip(one, four, strict=True):
-            assert a[:2] == b[:2]
-            np.testing.assert_array_equal(a[2], b[2])
+    one, _ = run_with_threads(SCRIPT, path=[here])
+    assert all(len(rows) > 0 for rows in one)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

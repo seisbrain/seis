@@ -41,19 +41,24 @@ pub(crate) struct GridColumns<'a> {
     pub(crate) b2: [&'a [f64]; 3],
 }
 
+/// Check a grid spacing in degrees: finite and at least
+/// [`MIN_GRID_SPACING`].
+pub(crate) fn check_spacing(spacing: f64) -> Result<(), HashError> {
+    if !(spacing.is_finite() && spacing >= MIN_GRID_SPACING) {
+        return Err(HashError::param(
+            "grid_spacing",
+            format!("must be a finite angle of at least {MIN_GRID_SPACING} degrees, got {spacing}"),
+        ));
+    }
+    Ok(())
+}
+
 impl RotationGrid {
     /// Build the grid for a spacing in degrees, at least
     /// [`MIN_GRID_SPACING`]. Also fails if ``ASEIS_HASH_KERNEL`` is invalid
     /// (see [`crate::fit_kernel`]).
     pub fn new(spacing: f64) -> Result<Self, HashError> {
-        if !(spacing.is_finite() && spacing >= MIN_GRID_SPACING) {
-            return Err(HashError::param(
-                "grid_spacing",
-                format!(
-                    "must be a finite angle of at least {MIN_GRID_SPACING} degrees, got {spacing}"
-                ),
-            ));
-        }
+        check_spacing(spacing)?;
         let nthe = (90.1 / spacing) as usize;
         let nzeta = (179.9 / spacing) as usize;
         let mut grid = Self {

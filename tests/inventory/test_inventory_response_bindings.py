@@ -4,14 +4,13 @@ thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
-import subprocess
 import sys
 from collections import Counter
 
 import aseis._aseis.response as rs
 import numpy as np
 import pytest
+import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from inventory_helpers import (
@@ -28,6 +27,7 @@ from inventory_helpers import (
     seismometer,
 )
 from obspy.core.inventory import Response
+from shared import run_with_threads
 
 from aseis.inventory import fft_frequencies
 from aseis.inventory._compile import compile_responses
@@ -287,21 +287,14 @@ FUZZ = settings(
 SPECIAL = [0.0, -0.0, np.nan, np.inf, -np.inf, 1e308, -1e308, 5e-324, 1e-300]
 
 
-class Draws:
-    """Choices for a fuzz case: from hypothesis, or from a seeded numpy
-    generator for the success-fraction test."""
-
-    def __init__(self, data=None, rng=None):
-        self.data, self.rng = data, rng
-
-    def int(self, lo, hi):
-        if self.data is not None:
-            return self.data.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi + 1))
+class Draws(shared.Draws):
+    """:class:`shared.Draws` (choices for a fuzz case: from hypothesis, or
+    from a seeded numpy generator for the success-fraction test) with any
+    floats."""
 
     def float(self):
-        if self.data is not None:
-            return self.data.draw(
+        if self.draw is not None:
+            return self.draw(
                 st.one_of(st.sampled_from(SPECIAL), st.floats(-1e3, 1e3), st.floats())
             )
         if self.rng.random() < 0.05:
@@ -313,15 +306,10 @@ class Draws:
         x = self.float()
         return x if np.isfinite(x) else 1e300
 
-    def choice(self, options):
-        if self.data is not None:
-            return self.data.draw(st.sampled_from(options))
-        return options[int(self.rng.integers(len(options)))]
-
     def rare(self, usual, odd):
         """``odd`` one time in twelve, else ``usual`` (so that most calls
         get past validation)."""
-        return odd if self.int(0, 11) == 0 else usual
+        return odd if self.integer(0, 11) == 0 else usual
 
 
 STAGES = (
@@ -340,7 +328,7 @@ STAGES = (
     lambda d, q: coefficients(
         q, 1.0, 1.0, (1.0, d.finite()), (1.0, 2.0), kind="ANALOG (HERTZ)", **dec()
     ),
-    lambda d, q: fir(q, 1.0, 1.0, [d.finite() for _ in range(d.int(0, 70))]),
+    lambda d, q: fir(q, 1.0, 1.0, [d.finite() for _ in range(d.integer(0, 70))]),
     lambda d, q: fir(q, 1.0, 1.0, (0.1, 0.4), symmetry=d.choice(["ODD", "EVEN"])),
     lambda d, q: fir(q, 1.0, 1.0, (0.5, 0.5), **dec(rate=d.rare(100.0, d.finite()))),
     lambda d, q: digitizer(q, d.choice([1000.0, d.finite()])),
@@ -383,19 +371,19 @@ FLOAT_COLUMNS = (
 
 
 def fuzz_case(d: Draws, outcomes: Counter):
-    responses = [fuzz_response(d) for _ in range(d.int(0, 3))]
+    responses = [fuzz_response(d) for _ in range(d.integer(0, 3))]
     try:
         cols = compile_responses(responses)
     except ValueError:
         outcomes["compile"] += 1
         return
     # Non-finite and odd values straight into the columns.
-    for _ in range(d.rare(0, d.int(1, 3))):
+    for _ in range(d.rare(0, d.integer(1, 3))):
         name = d.choice(FLOAT_COLUMNS)
         if len(cols[name]):
-            cols[name][d.int(0, len(cols[name]) - 1)] = d.float()
-    if len(cols["kind"]) and not d.int(0, 9):
-        cols["kind"][d.int(0, len(cols["kind"]) - 1)] = d.int(-1, 12)
+            cols[name][d.integer(0, len(cols[name]) - 1)] = d.float()
+    if len(cols["kind"]) and not d.integer(0, 9):
+        cols["kind"][d.integer(0, len(cols["kind"]) - 1)] = d.integer(-1, 12)
     output = d.rare(d.choice(["VEL", "DISP", "ACC", "DEF"]), "x")
     stages = {
         "start_stage": d.rare(None, d.choice([1, 2, -3])),
@@ -403,21 +391,23 @@ def fuzz_case(d: Draws, outcomes: Counter):
     }
     entry = d.choice(["spectra", "remove"])
     if entry == "spectra":
-        f = np.array([d.choice([d.float(), 1.0, 10.0]) for _ in range(d.int(0, 30))])
-        if d.int(0, 1):
-            f = fft_frequencies(d.choice([0.01, 0.005, 1.0]), d.int(0, 3000))
+        f = np.array(
+            [d.choice([d.float(), 1.0, 10.0]) for _ in range(d.integer(0, 30))]
+        )
+        if d.integer(0, 1):
+            f = fft_frequencies(d.choice([0.01, 0.005, 1.0]), d.integer(0, 3000))
 
         def call():
             return rs.response_spectra(cols, f, output=output, **stages)
     else:
-        n = d.int(0, 4)
+        n = d.integer(0, 4)
         xs = []
         for _ in range(n):
-            length = d.rare(d.choice([1, 2, 3, 100, d.int(1, 3000)]), 0)
+            length = d.rare(d.choice([1, 2, 3, 100, d.integer(1, 3000)]), 0)
             x = np.array([d.choice([d.float(), 1.0]) for _ in range(min(length, 20))])
             xs.append(np.resize(x, length).astype(d.choice(DTYPES[:2])))
         last = max(len(responses) - 1, 0)
-        picks = [d.rare(d.int(0, last), d.choice([-1, last + 1])) for _ in range(n)]
+        picks = [d.rare(d.integer(0, last), d.choice([-1, last + 1])) for _ in range(n)]
         index = np.array(picks, dtype=np.int64)
         delta = np.array([d.rare(d.choice([0.01, 0.005]), d.float()) for _ in range(n)])
         pre = d.rare(
@@ -433,10 +423,10 @@ def fuzz_case(d: Draws, outcomes: Counter):
                 output=output,
                 water_level=d.choice([None, 0.0, 60.0, d.float()]),
                 pre_filt=pre,
-                zero_mean=bool(d.int(0, 1)),
-                taper=bool(d.int(0, 1)),
+                zero_mean=bool(d.integer(0, 1)),
+                taper=bool(d.integer(0, 1)),
                 taper_fraction=d.rare(d.choice([0.05, 1.0]), d.float()),
-                inplace=bool(d.int(0, 1)),
+                inplace=bool(d.integer(0, 1)),
                 **stages,
             )
 
@@ -453,7 +443,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
 @FUZZ
 @given(st.data())
 def test_fuzz_bindings(data):
-    fuzz_case(Draws(data=data), Counter())
+    fuzz_case(Draws(draw=data.draw), Counter())
 
 
 def test_fuzz_inputs_reach_the_success_path():
@@ -485,7 +475,6 @@ def test_compile_rejects_partial_decimations():
 SCRIPT = """
 import pickle, sys, warnings
 import numpy as np
-sys.path[:0] = [{tests!r}, {here!r}]
 warnings.simplefilter("ignore")
 from inventory_helpers import seismometer, response, response_list, gain
 from aseis.inventory import response_spectrum, fft_frequencies
@@ -510,17 +499,8 @@ pickle.dump(out, sys.stdout.buffer)
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    script = SCRIPT.format(tests=os.path.dirname(here), here=here)
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", script], env=env, capture_output=True, check=True
-        )
-        results.append(pickle.loads(proc.stdout))
-    assert len(results[0]) == len(results[1]) == 64
-    for a, b in zip(*results, strict=True):
-        np.testing.assert_array_equal(a, b)
+    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
+    assert len(one) == 64
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

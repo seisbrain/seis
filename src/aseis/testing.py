@@ -95,13 +95,14 @@ def make_synthetic_dataset(
     n_stations: int = 16,
     model: VelocityModel | None = None,
     center: tuple[float, float] = (40.0, -120.0),
-    station_radius_km: float = 40.0,
-    event_radius_km: float = 8.0,
-    depth_range_km: tuple[float, float] = (6.0, 14.0),
+    station_radius: float = 40.0,
+    event_radius: float = 8.0,
+    depth_range: tuple[float, float] = (6.0, 14.0),
     mechanism: tuple[float, float, float] = (30.0, 60.0, 90.0),
     pick_noise: float = 0.0,
     seed: int = 42,
     start: UTCDateTime | None = None,
+    station_radius_km: float | None = None,
 ) -> SyntheticDataset:
     """
     Make events, stations and exact first-arrival picks in a layered model.
@@ -111,11 +112,18 @@ def make_synthetic_dataset(
     double-couple mechanism) and an S pick on HHE at each station. The
     catalog origins are the true locations shifted by a few km, as a
     starting catalog would be; ``truth`` has the exact parameters.
+    ``station_radius`` and ``event_radius`` (km) are the radii of the
+    station ring and of the event cluster around ``center``;
+    ``depth_range`` (km below sea level) bounds the event depths.
+    ``station_radius_km`` is the former name of ``station_radius``, kept
+    until the NonLinLoc tests move to the new name.
 
     ``model`` (default :data:`DEFAULT_MODEL`) is copied: each dataset's
     ``model`` is its own, with its own arrays, so changing it changes
     neither the model given nor any other dataset.
     """
+    if station_radius_km is not None:
+        station_radius = station_radius_km
     model = copy.deepcopy(model or DEFAULT_MODEL)
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
@@ -126,11 +134,11 @@ def make_synthetic_dataset(
     # Stations: an outer ring and a few closer ones.
     n_inner = max(n_stations // 4, 1)
     angles = np.linspace(0, 360, n_stations - n_inner, endpoint=False)
-    radii = station_radius_km * rng.uniform(0.6, 1.0, len(angles))
+    radii = station_radius * rng.uniform(0.6, 1.0, len(angles))
     xs = list(radii * np.sin(np.radians(angles)))
     ys = list(radii * np.cos(np.radians(angles)))
-    xs += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius_km)
-    ys += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius_km)
+    xs += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius)
+    ys += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius)
     stations = []
     for k, (x, y) in enumerate(zip(xs, ys, strict=True)):
         lat = lat0 + y / km_lat
@@ -147,11 +155,11 @@ def make_synthetic_dataset(
     tensor = double_couple_tensor(*mechanism)
     catalog, truth = Catalog(), []
     for e in range(n_events):
-        r = event_radius_km * math.sqrt(rng.uniform())
+        r = event_radius * math.sqrt(rng.uniform())
         th = rng.uniform(0, 2 * math.pi)
         lat = lat0 + r * math.cos(th) / km_lat
         lon = wrap_longitude(lon0 + r * math.sin(th) / km_lon)
-        depth = float(rng.uniform(*depth_range_km))
+        depth = float(rng.uniform(*depth_range))
         time = start + 3600 * e + float(rng.uniform(0, 60))
         event = Event(resource_id=ResourceIdentifier(f"smi:local/synthetic/event/{e}"))
         for sta in stations:

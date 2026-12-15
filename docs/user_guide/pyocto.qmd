@@ -2,7 +2,7 @@
 title: "PyOcto"
 ---
 
-PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. It cuts the picks into overlapping time slices and searches each slice with a space-time octree: a node is kept while enough picks could have come from a source inside it, nodes with more picks are visited first, and a node small enough starts the event creation, which locates the source by the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals and repeats. `aseis.pyocto` is a Rust port of PyOcto 0.2.2 by Jannes Münchmeyer (MIT). See the [API reference](../reference/index.qmd) for `associate_df`, `associate_arrays` and the PyOcto-compatible `OctoAssociator`.
+PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. It cuts the picks into overlapping time slices and searches each slice with a space-time octree: a node is kept while enough picks could have come from a source inside it, nodes with more picks are visited first, and a node small enough starts the event creation, which locates the source by the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals and repeats. `aseis.pyocto` is a Rust port of PyOcto 0.2.2 by Jannes Münchmeyer (MIT). See the [API reference](../reference/index.qmd) for `associate_tables`, `associate_arrays` and the PyOcto-compatible `OctoAssociator`.
 
 ## Example
 

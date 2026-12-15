@@ -3,10 +3,12 @@
 //! Traces are a sequence of 1-D float64 numpy arrays (any lengths),
 //! borrowed without a copy when contiguous (strided ones are copied, at
 //! most ``common.MAX_ROWS`` samples each); ``sampling_rate`` holds one rate
-//! (Hz) per trace. Windows are in seconds and parameters left ``None``
-//! take the Rust defaults (``DEFAULTS``). Traces run in parallel on aseis's
-//! pool; results do not depend on the number of threads. Outputs are Rust
-//! vectors moved into numpy. Invalid input raises ``ValueError``.
+//! (Hz) per trace. Windows are in seconds; parameters are keyword
+//! arguments (``**params``) and those left ``None`` take the Rust defaults
+//! (``DEFAULTS``, by section); ``check_params`` checks them without data.
+//! Traces run in parallel on aseis's pool; results do not depend on the
+//! number of threads. Outputs are Rust vectors moved into numpy. Unknown
+//! parameters raise ``TypeError``, other invalid input ``ValueError``.
 
 use std::borrow::Cow;
 
@@ -16,12 +18,17 @@ use aseis_pick::{
 };
 use numpy::ndarray::{Array2, Ix1};
 use numpy::{IntoPyArray, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rayon::prelude::*;
 
-use crate::common::{Addresses, Columns, MAX_ROWS, array_arg, detach, limit, value_error};
+use crate::common::settings::{
+    Setting, Settings, apply, apply_with, dump, skip_none, unexpected_keyword,
+};
+use crate::common::{
+    Addresses, Columns, MAX_ROWS, array_arg, columns, detach, functions, limit, settings,
+    value_error,
+};
 
 /// The traces and their rates, borrowed.
 struct Traces<'py> {
@@ -41,7 +48,7 @@ impl<'py> Traces<'py> {
         let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
         let rates = crate::common::view(&rates, "sampling_rate")?.to_vec();
         if rates.len() != arrays.len() {
-            return Err(PyValueError::new_err(format!(
+            return Err(value_error(format!(
                 "sampling_rate has {} values but there are {} traces",
                 rates.len(),
                 arrays.len()
@@ -60,13 +67,13 @@ impl<'py> Traces<'py> {
 /// A sequence of 1-D float64 arrays.
 fn arrays<'py>(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Vec<PyReadonlyArray1<'py, f64>>> {
     if obj.is_instance_of::<pyo3::types::PyString>() {
-        return Err(PyValueError::new_err(format!(
+        return Err(value_error(format!(
             "{name} must be a sequence of 1-D float64 arrays"
         )));
     }
-    let items = obj.try_iter().map_err(|_| {
-        PyValueError::new_err(format!("{name} must be a sequence of 1-D float64 arrays"))
-    })?;
+    let items = obj
+        .try_iter()
+        .map_err(|_| value_error(format!("{name} must be a sequence of 1-D float64 arrays")))?;
     let mut out = Vec::new();
     for (i, item) in items.enumerate() {
         out.push(array_arg::<f64, Ix1>(&item?, &format!("{name}[{i}]"))?);
@@ -103,115 +110,179 @@ fn slices<'a>(
         .collect()
 }
 
-/// Parameters of the characteristic functions, as given.
-#[derive(Default)]
-struct MethodArgs {
-    sta: Option<f64>,
-    lta: Option<f64>,
-    ratio: Option<f64>,
-    quiet: Option<f64>,
-    filter_window: Option<f64>,
-    long_window: Option<f64>,
-    up_window: Option<f64>,
-    trigger_threshold: Option<f64>,
-    pick_threshold: Option<f64>,
-    period_ratio: Option<i64>,
-    legacy_filterpicker110: Option<bool>,
+/// Windows (s) of the classic, recursive and delayed STA/LTA.
+struct StaLta {
+    sta: f64,
+    lta: f64,
 }
 
-impl MethodArgs {
-    /// The method `name` with these parameters; parameters the method does
-    /// not take raise ``ValueError``.
-    fn method(&self, name: &str) -> PyResult<Characteristic> {
-        let given: Vec<(&str, bool)> = vec![
-            ("sta", self.sta.is_some()),
-            ("lta", self.lta.is_some()),
-            ("ratio", self.ratio.is_some()),
-            ("quiet", self.quiet.is_some()),
-            ("filter_window", self.filter_window.is_some()),
-            ("long_window", self.long_window.is_some()),
-            ("up_window", self.up_window.is_some()),
-            ("trigger_threshold", self.trigger_threshold.is_some()),
-            ("pick_threshold", self.pick_threshold.is_some()),
-            ("period_ratio", self.period_ratio.is_some()),
-            (
-                "legacy_filterpicker110",
-                self.legacy_filterpicker110.is_some(),
-            ),
-        ];
-        let takes: &[&str] = match name {
-            "classic" | "recursive" | "delayed" => &["sta", "lta"],
-            "carl" => &["sta", "lta", "ratio", "quiet"],
-            "z" => &["sta"],
-            "filterpicker" => &[
-                "filter_window",
-                "long_window",
-                "up_window",
-                "trigger_threshold",
-                "pick_threshold",
-                "period_ratio",
-                "legacy_filterpicker110",
-            ],
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "unknown method {name:?}; use one of {METHODS:?}"
-                )));
+/// Parameters of carlSTAtrig.
+struct Carl {
+    sta: f64,
+    lta: f64,
+    ratio: f64,
+    quiet: f64,
+}
+
+/// The window (s) of the Z-detector.
+struct ZDetector {
+    sta: f64,
+}
+
+/// Trigger thresholds of a characteristic function.
+struct Thresholds {
+    on: f64,
+    off: f64,
+}
+
+/// The trigger length limit (s) and whether longer triggers are dropped.
+struct TriggerLength {
+    max_length: Option<f64>,
+    delete_long: bool,
+}
+
+/// Windows (s) and thresholds of the Baer-Kradolfer picker.
+struct Baer {
+    max_down: f64,
+    min_up: f64,
+    trigger_threshold: f64,
+    update_threshold: f64,
+    noise_window: f64,
+    amplitude_window: f64,
+}
+
+/// The AIC refinement window (s).
+struct Refine {
+    before: f64,
+    after: f64,
+}
+
+settings! { StaLta { sta, lta } }
+settings! { Carl { sta, lta, ratio, quiet } }
+settings! { ZDetector { sta } }
+settings! { FilterPickerParams {
+    filter_window, long_window, up_window, trigger_threshold, pick_threshold,
+    period_ratio as PeriodRatio, legacy_filterpicker110,
+} }
+settings! { Thresholds { on, off } }
+settings! { TriggerLength { max_length, delete_long } }
+settings! { Baer {
+    max_down, min_up, trigger_threshold, update_threshold, noise_window, amplitude_window,
+} }
+settings! { ArParams {
+    low, high, lta_p, sta_p, lta_s, sta_s, order_p, order_s, window_p, window_s, s_pick,
+    legacy_obspy,
+} }
+settings! { Refine { before, after } }
+
+/// FilterPicker's ``period_ratio`` (the ratio of successive band periods).
+struct PeriodRatio(u32);
+
+impl From<u32> for PeriodRatio {
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl From<PeriodRatio> for u32 {
+    fn from(v: PeriodRatio) -> Self {
+        v.0
+    }
+}
+
+impl Setting for PeriodRatio {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        let r = i64::get(value, name)?;
+        u32::try_from(r)
+            .map(Self)
+            .map_err(|_| value_error(format!("{name} must be from 2 to 2^32, got {r}")))
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        i64::from(self.0).put(py)
+    }
+}
+
+/// The parameter names of every characteristic method.
+const METHOD_PARAMS: &[&[&str]] = &[
+    StaLta::NAMES,
+    Carl::NAMES,
+    ZDetector::NAMES,
+    FilterPickerParams::NAMES,
+];
+
+/// The setting names of `S` (for a value whose type is inferred).
+fn names_of<S: Settings>(_: &S) -> &'static [&'static str] {
+    S::NAMES
+}
+
+/// The characteristic method `name` with its parameters from `params`
+/// (keyword arguments of `function`); `extra` takes the other parameters
+/// the function has (returning false for a name it does not take). The
+/// parameter of another method is ``ValueError``, any other name
+/// ``TypeError``.
+fn method(
+    name: &str,
+    params: Option<&Bound<'_, PyDict>>,
+    function: &str,
+    extra_names: impl Fn(&str) -> bool,
+    mut extra: impl FnMut(&str, &Bound<'_, PyAny>) -> PyResult<bool>,
+) -> PyResult<Characteristic> {
+    let unknown = |p: &str| {
+        if METHOD_PARAMS.iter().any(|names| names.contains(&p)) {
+            value_error(format!("method {name:?} takes no parameter {p:?}"))
+        } else {
+            unexpected_keyword(function, p)
+        }
+    };
+    macro_rules! with {
+        ($cfg:expr) => {{
+            let mut c = $cfg;
+            let names = names_of(&c);
+            let known = |n: &str| names.contains(&n) || extra_names(n);
+            let set = |n: &str, v: &Bound<'_, PyAny>| Ok(c.set(n, v)? || extra(n, v)?);
+            apply_with(params, skip_none(known, set), unknown)?;
+            c
+        }};
+    }
+    let (sta, lta, _, _) = defaults::STA_LTA;
+    Ok(match name {
+        "classic" => {
+            let StaLta { sta, lta } = with!(StaLta { sta, lta });
+            Characteristic::Classic { sta, lta }
+        }
+        "recursive" => {
+            let StaLta { sta, lta } = with!(StaLta { sta, lta });
+            Characteristic::Recursive { sta, lta }
+        }
+        "delayed" => {
+            let StaLta { sta, lta } = with!(StaLta { sta, lta });
+            Characteristic::Delayed { sta, lta }
+        }
+        "carl" => {
+            let (sta, lta, ratio, quiet, _, _) = defaults::CARL;
+            let c = with!(Carl {
+                sta,
+                lta,
+                ratio,
+                quiet
+            });
+            Characteristic::Carl {
+                sta: c.sta,
+                lta: c.lta,
+                ratio: c.ratio,
+                quiet: c.quiet,
             }
-        };
-        if let Some((p, _)) = given.iter().find(|(p, g)| *g && !takes.contains(p)) {
-            return Err(PyValueError::new_err(format!(
-                "method {name:?} takes no parameter {p:?}"
+        }
+        "z" => Characteristic::Z {
+            sta: with!(ZDetector { sta: defaults::Z.0 }).sta,
+        },
+        "filterpicker" => Characteristic::FilterPicker(with!(FilterPickerParams::default())),
+        _ => {
+            return Err(value_error(format!(
+                "unknown method {name:?}; use one of {METHODS:?}"
             )));
         }
-        let (sta, lta, _, _) = defaults::STA_LTA;
-        let sta_lta = || (self.sta.unwrap_or(sta), self.lta.unwrap_or(lta));
-        Ok(match name {
-            "classic" => {
-                let (sta, lta) = sta_lta();
-                Characteristic::Classic { sta, lta }
-            }
-            "recursive" => {
-                let (sta, lta) = sta_lta();
-                Characteristic::Recursive { sta, lta }
-            }
-            "delayed" => {
-                let (sta, lta) = sta_lta();
-                Characteristic::Delayed { sta, lta }
-            }
-            "carl" => {
-                let (sta, lta, ratio, quiet, _, _) = defaults::CARL;
-                Characteristic::Carl {
-                    sta: self.sta.unwrap_or(sta),
-                    lta: self.lta.unwrap_or(lta),
-                    ratio: self.ratio.unwrap_or(ratio),
-                    quiet: self.quiet.unwrap_or(quiet),
-                }
-            }
-            "z" => Characteristic::Z {
-                sta: self.sta.unwrap_or(defaults::Z.0),
-            },
-            _ => Characteristic::FilterPicker(self.filterpicker()?),
-        })
-    }
-
-    fn filterpicker(&self) -> PyResult<FilterPickerParams> {
-        let d = FilterPickerParams::default();
-        let ratio = match self.period_ratio {
-            None => d.period_ratio,
-            Some(r) => u32::try_from(r).map_err(|_| {
-                PyValueError::new_err(format!("period_ratio must be from 2 to 2^32, got {r}"))
-            })?,
-        };
-        Ok(FilterPickerParams {
-            filter_window: self.filter_window.unwrap_or(d.filter_window),
-            long_window: self.long_window.unwrap_or(d.long_window),
-            up_window: self.up_window.unwrap_or(d.up_window),
-            trigger_threshold: self.trigger_threshold.unwrap_or(d.trigger_threshold),
-            pick_threshold: self.pick_threshold.unwrap_or(d.pick_threshold),
-            period_ratio: ratio,
-            legacy_filterpicker110: self.legacy_filterpicker110.unwrap_or(false),
-        })
-    }
+    })
 }
 
 /// The method names of ``characteristic`` and ``trigger``.
@@ -224,9 +295,9 @@ const METHODS: [&str; 6] = [
     "filterpicker",
 ];
 
-/// Default trigger thresholds `(on, off)` of a method.
-fn thresholds(name: &str) -> (f64, f64) {
-    match name {
+/// Default trigger thresholds of a method.
+fn thresholds(name: &str) -> Thresholds {
+    let (on, off) = match name {
         "carl" => (defaults::CARL.4, defaults::CARL.5),
         "z" => (defaults::Z.1, defaults::Z.2),
         "filterpicker" => {
@@ -234,56 +305,95 @@ fn thresholds(name: &str) -> (f64, f64) {
             (d.trigger_threshold, d.trigger_threshold / 2.0)
         }
         _ => (defaults::STA_LTA.2, defaults::STA_LTA.3),
+    };
+    Thresholds { on, off }
+}
+
+/// The trigger settings of :func:`trigger` and of ``DEFAULTS["trigger"]``.
+fn trigger_length() -> TriggerLength {
+    TriggerLength {
+        max_length: None,
+        delete_long: false,
+    }
+}
+
+/// The parameters of :func:`baer` and of ``DEFAULTS["baer"]``.
+fn baer_defaults() -> Baer {
+    let (max_down, min_up, trigger_threshold, update_threshold, noise_window, amplitude_window) =
+        defaults::BAER;
+    Baer {
+        max_down,
+        min_up,
+        trigger_threshold,
+        update_threshold,
+        noise_window,
+        amplitude_window,
+    }
+}
+
+/// The parameters of :func:`refine` and of ``DEFAULTS["refine"]``.
+fn refine_defaults() -> Refine {
+    let (before, after) = defaults::REFINE;
+    Refine { before, after }
+}
+
+/// Check the parameters (keyword arguments) of the section ``section`` of
+/// ``DEFAULTS`` without any data: a characteristic method (its parameters
+/// and the trigger thresholds ``on`` and ``off``, as :func:`trigger`
+/// takes them), ``"trigger"``, ``"baer"``, ``"ar_aic"`` or ``"refine"``.
+/// ``TypeError`` for an unknown name (``ValueError`` for the parameter of
+/// another method or an unknown section), ``ValueError`` for a value of
+/// the wrong type or out of its type's range. Windows are checked against
+/// the sampling rate of each trace when the pickers run, so they are not
+/// checked here.
+#[pyfunction]
+#[pyo3(signature = (section, **params))]
+fn check_params(section: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    let function = "check_params";
+    match section {
+        "trigger" => apply(&mut trigger_length(), params, function),
+        "baer" => apply(&mut baer_defaults(), params, function),
+        "ar_aic" => apply(&mut ArParams::default(), params, function),
+        "refine" => apply(&mut refine_defaults(), params, function),
+        _ if METHODS.contains(&section) => {
+            let mut t = thresholds(section);
+            let names = |n: &str| Thresholds::NAMES.contains(&n);
+            method(section, params, function, names, |n, v| t.set(n, v)).map(drop)
+        }
+        _ => Err(value_error(format!(
+            "unknown section {section:?}; use one of {METHODS:?}, \"trigger\", \"baer\", \
+             \"ar_aic\" or \"refine\""
+        ))),
     }
 }
 
 /// Characteristic functions of the traces: ``method`` is one of
 /// ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``, ``"z"`` and
-/// ``"filterpicker"``, with its parameters (others raise ``ValueError``).
-/// Returns a list of arrays, or with ``stack`` (traces of one length) one
-/// 2-D array. With ``_debug_input_addresses`` returns ``(result,
-/// addresses)``.
+/// ``"filterpicker"``, with its parameters (``**params``, those of
+/// ``DEFAULTS[method]`` but ``on`` and ``off``; another method's raise
+/// ``ValueError``). Returns a list of arrays, or with ``stack`` (traces of
+/// one length) one 2-D array. With ``_debug_input_addresses`` returns
+/// ``(result, addresses)``.
 #[pyfunction]
 #[pyo3(signature = (
-    traces, sampling_rate, method, *, sta=None, lta=None, ratio=None, quiet=None,
-    filter_window=None, long_window=None, up_window=None, trigger_threshold=None,
-    pick_threshold=None, period_ratio=None, legacy_filterpicker110=None, stack=false,
-    _debug_input_addresses=false
+    traces, sampling_rate, method, *, stack=false, _debug_input_addresses=false, **params
 ))]
-#[allow(clippy::too_many_arguments)]
 fn characteristic<'py>(
     py: Python<'py>,
     traces: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
     method: &str,
-    sta: Option<f64>,
-    lta: Option<f64>,
-    ratio: Option<f64>,
-    quiet: Option<f64>,
-    filter_window: Option<f64>,
-    long_window: Option<f64>,
-    up_window: Option<f64>,
-    trigger_threshold: Option<f64>,
-    pick_threshold: Option<f64>,
-    period_ratio: Option<i64>,
-    legacy_filterpicker110: Option<bool>,
     stack: bool,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let args = MethodArgs {
-        sta,
-        lta,
-        ratio,
-        quiet,
-        filter_window,
-        long_window,
-        up_window,
-        trigger_threshold,
-        pick_threshold,
-        period_ratio,
-        legacy_filterpicker110,
-    };
-    let m = args.method(method)?;
+    let m = self::method(
+        method,
+        params,
+        "characteristic",
+        |_| false,
+        |_, _| Ok(false),
+    )?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -291,7 +401,7 @@ fn characteristic<'py>(
     let out = if stack {
         let len = data.first().map_or(0, |d| d.len());
         if let Some((i, d)) = data.iter().enumerate().find(|(_, d)| d.len() != len) {
-            return Err(PyValueError::new_err(format!(
+            return Err(value_error(format!(
                 "stack needs traces of one length: trace {i} has {} samples, trace 0 {len}",
                 d.len()
             )));
@@ -352,54 +462,30 @@ fn with_addresses<'py>(
 /// off at the last sample before it drops below ``off`` (``None``: the
 /// method's defaults, ``DEFAULTS[method]["on"]`` and ``["off"]``);
 /// ``max_length`` (s) cuts longer triggers, or with ``delete_long`` drops
-/// them. Returns a dict of columns ``trace``, ``on``, ``off`` (samples)
-/// and ``strength`` (the function's maximum from on to off).
+/// them (``DEFAULTS["trigger"]``). The parameters are keyword arguments
+/// (``**params``). Returns a dict of columns ``trace``, ``on``, ``off``
+/// (samples) and ``strength`` (the function's maximum from on to off).
 #[pyfunction]
-#[pyo3(signature = (
-    traces, sampling_rate, method, *, on=None, off=None, max_length=None, delete_long=false,
-    sta=None, lta=None, ratio=None, quiet=None, filter_window=None, long_window=None,
-    up_window=None, trigger_threshold=None, pick_threshold=None, period_ratio=None,
-    legacy_filterpicker110=None, _debug_input_addresses=false
-))]
-#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (traces, sampling_rate, method, *, _debug_input_addresses=false, **params))]
 fn trigger<'py>(
     py: Python<'py>,
     traces: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
     method: &str,
-    on: Option<f64>,
-    off: Option<f64>,
-    max_length: Option<f64>,
-    delete_long: bool,
-    sta: Option<f64>,
-    lta: Option<f64>,
-    ratio: Option<f64>,
-    quiet: Option<f64>,
-    filter_window: Option<f64>,
-    long_window: Option<f64>,
-    up_window: Option<f64>,
-    trigger_threshold: Option<f64>,
-    pick_threshold: Option<f64>,
-    period_ratio: Option<i64>,
-    legacy_filterpicker110: Option<bool>,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let args = MethodArgs {
-        sta,
-        lta,
-        ratio,
-        quiet,
-        filter_window,
-        long_window,
-        up_window,
-        trigger_threshold,
-        pick_threshold,
-        period_ratio,
-        legacy_filterpicker110,
-    };
-    let m = args.method(method)?;
-    let (d_on, d_off) = thresholds(method);
-    let (on, off) = (on.unwrap_or(d_on), off.unwrap_or(d_off));
+    let mut t = thresholds(method);
+    let mut l = trigger_length();
+    let names = |n: &str| Thresholds::NAMES.contains(&n) || TriggerLength::NAMES.contains(&n);
+    let m = self::method(method, params, "trigger", names, |n, v| {
+        Ok(t.set(n, v)? || l.set(n, v)?)
+    })?;
+    let Thresholds { on, off } = t;
+    let TriggerLength {
+        max_length,
+        delete_long,
+    } = l;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -447,39 +533,22 @@ fn trigger<'py>(
 /// (trigger sample), ``uncertainty`` (s), ``polarity`` (1, -1, 0),
 /// ``strength``, ``band`` and ``period`` (s) of the trigger band; with
 /// ``characteristic``, also ``characteristic`` (a list of the summary
-/// functions).
+/// functions). The parameters (``**params``) are those of
+/// ``DEFAULTS["filterpicker"]`` but ``on`` and ``off``.
 #[pyfunction]
 #[pyo3(signature = (
-    traces, sampling_rate, *, filter_window=None, long_window=None, up_window=None,
-    trigger_threshold=None, pick_threshold=None, period_ratio=None,
-    legacy_filterpicker110=None, characteristic=false, _debug_input_addresses=false
+    traces, sampling_rate, *, characteristic=false, _debug_input_addresses=false, **params
 ))]
-#[allow(clippy::too_many_arguments)]
 fn filterpicker<'py>(
     py: Python<'py>,
     traces: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
-    filter_window: Option<f64>,
-    long_window: Option<f64>,
-    up_window: Option<f64>,
-    trigger_threshold: Option<f64>,
-    pick_threshold: Option<f64>,
-    period_ratio: Option<i64>,
-    legacy_filterpicker110: Option<bool>,
     characteristic: bool,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let p = MethodArgs {
-        filter_window,
-        long_window,
-        up_window,
-        trigger_threshold,
-        pick_threshold,
-        period_ratio,
-        legacy_filterpicker110,
-        ..Default::default()
-    }
-    .filterpicker()?;
+    let mut p = FilterPickerParams::default();
+    apply(&mut p, params, "filterpicker")?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -513,16 +582,10 @@ fn filterpicker<'py>(
         }
         cfs.push(cf);
     }
-    let out = Columns::new(py);
-    out.put("trace", c.trace)?
-        .put("index", c.index)?
-        .put("trigger", c.trigger)?
-        .put("uncertainty", c.uncertainty)?
-        .put("polarity", c.polarity)?
-        .put("strength", c.strength)?
-        .put("band", c.band)?
-        .put("period", c.period)?;
-    let out = out.into_dict();
+    let out = columns!(py, c;
+        trace, index, trigger, uncertainty, polarity, strength, band, period,
+    )
+    .into_dict();
     if characteristic {
         out.set_item("characteristic", list_of(py, cfs)?)?;
     }
@@ -546,34 +609,24 @@ struct PickColumns {
 /// per trace. Windows in seconds (rounded to samples). Returns a dict of
 /// columns ``trace``, ``index``, ``polarity`` (1, -1, 0), ``quality`` (0
 /// best to 4) and ``amplitude_ratio``; with ``characteristic`` also the
-/// functions (up to each pick).
+/// functions (up to each pick). The parameters (``**params``) are those of
+/// ``DEFAULTS["baer"]``.
 #[pyfunction]
 #[pyo3(signature = (
-    traces, sampling_rate, *, max_down=None, min_up=None, trigger_threshold=None,
-    update_threshold=None, noise_window=None, amplitude_window=None, characteristic=false,
-    _debug_input_addresses=false
+    traces, sampling_rate, *, characteristic=false, _debug_input_addresses=false, **params
 ))]
-#[allow(clippy::too_many_arguments)]
 fn baer<'py>(
     py: Python<'py>,
     traces: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
-    max_down: Option<f64>,
-    min_up: Option<f64>,
-    trigger_threshold: Option<f64>,
-    update_threshold: Option<f64>,
-    noise_window: Option<f64>,
-    amplitude_window: Option<f64>,
     characteristic: bool,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let d = defaults::BAER;
-    let (down, up) = (max_down.unwrap_or(d.0), min_up.unwrap_or(d.1));
-    let (thr1, thr2) = (
-        trigger_threshold.unwrap_or(d.2),
-        update_threshold.unwrap_or(d.3),
-    );
-    let (noise, amp) = (noise_window.unwrap_or(d.4), amplitude_window.unwrap_or(d.5));
+    let mut b = baer_defaults();
+    apply(&mut b, params, "baer")?;
+    let (down, up, noise, amp) = (b.max_down, b.min_up, b.noise_window, b.amplitude_window);
+    let (thr1, thr2) = (b.trigger_threshold, b.update_threshold);
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -630,60 +683,26 @@ fn baer<'py>(
 /// ``z``, ``n`` and ``e`` are sequences of traces (station ``i`` is
 /// ``z[i]``, ``n[i]``, ``e[i]``, of one length). Returns a dict of columns
 /// per station: ``p`` and ``s`` (samples, -1 for none) and
-/// ``s_component`` (1: ``n``, 2: ``e``).
+/// ``s_component`` (1: ``n``, 2: ``e``). The parameters (``**params``)
+/// are those of ``DEFAULTS["ar_aic"]``.
 #[pyfunction]
-#[pyo3(signature = (
-    z, n, e, sampling_rate, *, low=None, high=None, lta_p=None, sta_p=None, lta_s=None,
-    sta_s=None, order_p=None, order_s=None, window_p=None, window_s=None, s_pick=None,
-    legacy_obspy=None, _debug_input_addresses=false
-))]
-#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (z, n, e, sampling_rate, *, _debug_input_addresses=false, **params))]
 fn ar_aic<'py>(
     py: Python<'py>,
     z: &Bound<'py, PyAny>,
     n: &Bound<'py, PyAny>,
     e: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
-    low: Option<f64>,
-    high: Option<f64>,
-    lta_p: Option<f64>,
-    sta_p: Option<f64>,
-    lta_s: Option<f64>,
-    sta_s: Option<f64>,
-    order_p: Option<i64>,
-    order_s: Option<i64>,
-    window_p: Option<f64>,
-    window_s: Option<f64>,
-    s_pick: Option<bool>,
-    legacy_obspy: Option<bool>,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let d = ArParams::default();
-    let order = |name: &str, v: Option<i64>, default: usize| -> PyResult<usize> {
-        v.map_or(Ok(default), |v| {
-            usize::try_from(v)
-                .map_err(|_| PyValueError::new_err(format!("{name} must not be negative, got {v}")))
-        })
-    };
-    let p = ArParams {
-        low: low.unwrap_or(d.low),
-        high: high.unwrap_or(d.high),
-        lta_p: lta_p.unwrap_or(d.lta_p),
-        sta_p: sta_p.unwrap_or(d.sta_p),
-        lta_s: lta_s.unwrap_or(d.lta_s),
-        sta_s: sta_s.unwrap_or(d.sta_s),
-        order_p: order("order_p", order_p, d.order_p)?,
-        order_s: order("order_s", order_s, d.order_s)?,
-        window_p: window_p.unwrap_or(d.window_p),
-        window_s: window_s.unwrap_or(d.window_s),
-        s_pick: s_pick.unwrap_or(d.s_pick),
-        legacy_obspy: legacy_obspy.unwrap_or(d.legacy_obspy),
-    };
+    let mut p = ArParams::default();
+    apply(&mut p, params, "ar_aic")?;
     let t = Traces::new(z, sampling_rate, "z")?;
     let (an, ae) = (arrays(n, "n")?, arrays(e, "e")?);
     for (name, v) in [("n", &an), ("e", &ae)] {
         if v.len() != t.arrays.len() {
-            return Err(PyValueError::new_err(format!(
+            return Err(value_error(format!(
                 "{name} has {} traces but z has {}",
                 v.len(),
                 t.arrays.len()
@@ -735,22 +754,22 @@ fn aic<'py>(py: Python<'py>, traces: &Bound<'py, PyAny>) -> PyResult<Bound<'py, 
 }
 
 /// AIC onsets (``aseis_pick::refine``) near the samples ``index`` of the
-/// traces ``trace`` (``before`` and ``after`` in seconds; ``None``: the
-/// defaults). Returns the new samples, -1 where none is found (a window
-/// of fewer than four samples, an index outside its trace, constant
-/// data).
+/// traces ``trace`` (keyword ``before`` and ``after`` in seconds;
+/// ``None``: the defaults, ``DEFAULTS["refine"]``). Returns the new
+/// samples, -1 where none is found (a window of fewer than four samples,
+/// an index outside its trace, constant data).
 #[pyfunction]
-#[pyo3(signature = (traces, sampling_rate, trace, index, *, before=None, after=None))]
-#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (traces, sampling_rate, trace, index, **params))]
 fn refine<'py>(
     py: Python<'py>,
     traces: &Bound<'py, PyAny>,
     sampling_rate: &Bound<'py, PyAny>,
     trace: &Bound<'py, PyAny>,
     index: &Bound<'py, PyAny>,
-    before: Option<f64>,
-    after: Option<f64>,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, numpy::PyArray1<i64>>> {
+    let mut w = refine_defaults();
+    apply(&mut w, params, "refine")?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let data = t.data(&mut Addresses::new(false), "traces")?;
     let (tr, ix) = (
@@ -763,13 +782,12 @@ fn refine<'py>(
     );
     let n = crate::common::same_len(&[("trace", tr.len()), ("index", ix.len())], MAX_ROWS)?;
     if let Some(&bad) = tr.iter().find(|&&k| k < 0 || k as usize >= data.len()) {
-        return Err(PyValueError::new_err(format!(
+        return Err(value_error(format!(
             "trace {bad} is not one of the {} traces",
             data.len()
         )));
     }
-    let (d_before, d_after) = defaults::REFINE;
-    let (before, after) = (before.unwrap_or(d_before), after.unwrap_or(d_after));
+    let Refine { before, after } = w;
     let rates = &t.rates;
     let out = detach(py, || {
         par_traces(n, |k| {
@@ -789,79 +807,41 @@ fn refine<'py>(
     Ok(out.into_pyarray(py))
 }
 
+/// The section of a characteristic method in ``DEFAULTS``: its parameters
+/// and trigger thresholds.
+fn method_defaults<'py, S: Settings>(
+    py: Python<'py>,
+    params: &S,
+    name: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = dump(py, params)?;
+    thresholds(name).dump(&d)?;
+    Ok(d)
+}
+
 /// The Rust defaults by method, with the Python-level ``phases`` rule.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
-    let (sta, lta, on, off) = defaults::STA_LTA;
+    let (sta, lta, _, _) = defaults::STA_LTA;
     for name in ["classic", "recursive", "delayed"] {
-        let m = PyDict::new(py);
-        m.set_item("sta", sta)?;
-        m.set_item("lta", lta)?;
-        m.set_item("on", on)?;
-        m.set_item("off", off)?;
-        d.set_item(name, m)?;
+        d.set_item(name, method_defaults(py, &StaLta { sta, lta }, name)?)?;
     }
-    let (sta, lta, ratio, quiet, on, off) = defaults::CARL;
-    let m = PyDict::new(py);
-    m.set_item("sta", sta)?;
-    m.set_item("lta", lta)?;
-    m.set_item("ratio", ratio)?;
-    m.set_item("quiet", quiet)?;
-    m.set_item("on", on)?;
-    m.set_item("off", off)?;
-    d.set_item("carl", m)?;
-    let (sta, on, off) = defaults::Z;
-    let m = PyDict::new(py);
-    m.set_item("sta", sta)?;
-    m.set_item("on", on)?;
-    m.set_item("off", off)?;
-    d.set_item("z", m)?;
+    let (sta, lta, ratio, quiet, _, _) = defaults::CARL;
+    let carl = Carl {
+        sta,
+        lta,
+        ratio,
+        quiet,
+    };
+    d.set_item("carl", method_defaults(py, &carl, "carl")?)?;
+    let z = ZDetector { sta: defaults::Z.0 };
+    d.set_item("z", method_defaults(py, &z, "z")?)?;
     let f = FilterPickerParams::default();
-    let m = PyDict::new(py);
-    m.set_item("filter_window", f.filter_window)?;
-    m.set_item("long_window", f.long_window)?;
-    m.set_item("up_window", f.up_window)?;
-    m.set_item("trigger_threshold", f.trigger_threshold)?;
-    m.set_item("pick_threshold", f.pick_threshold)?;
-    m.set_item("period_ratio", f.period_ratio)?;
-    m.set_item("legacy_filterpicker110", f.legacy_filterpicker110)?;
-    let (on, off) = thresholds("filterpicker");
-    m.set_item("on", on)?;
-    m.set_item("off", off)?;
-    d.set_item("filterpicker", m)?;
-    let b = defaults::BAER;
-    let m = PyDict::new(py);
-    m.set_item("max_down", b.0)?;
-    m.set_item("min_up", b.1)?;
-    m.set_item("trigger_threshold", b.2)?;
-    m.set_item("update_threshold", b.3)?;
-    m.set_item("noise_window", b.4)?;
-    m.set_item("amplitude_window", b.5)?;
-    d.set_item("baer", m)?;
-    let r = ArParams::default();
-    let m = PyDict::new(py);
-    m.set_item("low", r.low)?;
-    m.set_item("high", r.high)?;
-    m.set_item("lta_p", r.lta_p)?;
-    m.set_item("sta_p", r.sta_p)?;
-    m.set_item("lta_s", r.lta_s)?;
-    m.set_item("sta_s", r.sta_s)?;
-    m.set_item("order_p", r.order_p)?;
-    m.set_item("order_s", r.order_s)?;
-    m.set_item("window_p", r.window_p)?;
-    m.set_item("window_s", r.window_s)?;
-    m.set_item("s_pick", r.s_pick)?;
-    m.set_item("legacy_obspy", r.legacy_obspy)?;
-    d.set_item("ar_aic", m)?;
-    let (before, after) = defaults::REFINE;
-    let m = PyDict::new(py);
-    m.set_item("before", before)?;
-    m.set_item("after", after)?;
-    d.set_item("refine", m)?;
-    let m = PyDict::new(py);
-    m.set_item("max_length", py.None())?;
-    m.set_item("delete_long", false)?;
-    d.set_item("trigger", m)?;
+    d.set_item("filterpicker", method_defaults(py, &f, "filterpicker")?)?;
+    d.set_item("baer", dump(py, &baer_defaults())?)?;
+    d.set_item("ar_aic", dump(py, &ArParams::default())?)?;
+    d.set_item("refine", dump(py, &refine_defaults())?)?;
+    d.set_item("trigger", dump(py, &trigger_length())?)?;
     // Phase hint by the last letter of the channel code; other components
     // are not picked (Python API).
     let m = PyDict::new(py);
@@ -871,13 +851,9 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(characteristic, m)?)?;
-    m.add_function(wrap_pyfunction!(trigger, m)?)?;
-    m.add_function(wrap_pyfunction!(filterpicker, m)?)?;
-    m.add_function(wrap_pyfunction!(baer, m)?)?;
-    m.add_function(wrap_pyfunction!(ar_aic, m)?)?;
-    m.add_function(wrap_pyfunction!(aic, m)?)?;
-    m.add_function(wrap_pyfunction!(refine, m)?)?;
+    functions!(m;
+        characteristic, trigger, filterpicker, baer, ar_aic, aic, refine, check_params,
+    );
     m.add("METHODS", METHODS.to_vec())?;
     m.add("DEFAULTS", defaults(m.py())?)?;
     Ok(())

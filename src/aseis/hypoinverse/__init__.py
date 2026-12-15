@@ -9,14 +9,16 @@ model and Y2000 archive (phase) files as columns.
 
 from aseis.hypoinverse._catalog import (
     STATUS,
+    layered_model,
+    weight_code,
+    weight_codes,
+)
+from aseis.hypoinverse._warnings import (
     DuplicatePickWarning,
     HypoinverseWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
-    layered_model,
-    weight_code,
-    weight_codes,
 )
 from aseis.hypoinverse.core import (
     DEFAULTS,

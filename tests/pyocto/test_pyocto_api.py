@@ -205,10 +205,10 @@ class TestResolveModel:
 
 
 class TestArraysAndFrames:
-    def test_associate_df_with_a_layered_model(self, case):
+    def test_associate_tables_with_a_layered_model(self, case):
         stations, picks, truth = case
         layered = VelocityModel(depth=[0.0], vp=[VP], vs=[VS])
-        events, _ = po.associate_df(
+        events, _ = po.associate_tables(
             picks,
             stations,
             layered,
@@ -227,9 +227,9 @@ class TestArraysAndFrames:
         assert xdist == pytest.approx(np.hypot(110.0, 110.0) + 5.0)
         assert zdist == 35.0
 
-    def test_associate_df(self, case):
+    def test_associate_tables(self, case):
         stations, picks, truth = case
-        events, assignments = po.associate_df(
+        events, assignments = po.associate_tables(
             picks, stations, (VP, VS), tolerance=1.0, **limits(stations), **SMALL
         )
         assert list(events.columns) == ["idx", "time", "x", "y", "z", "picks"]
@@ -240,6 +240,18 @@ class TestArraysAndFrames:
         np.testing.assert_array_equal(
             assignments["time"], picks["time"].to_numpy()[assignments["pick_idx"]]
         )
+        (ev, asg), arrays = po.associate_tables(
+            picks,
+            stations,
+            (VP, VS),
+            tolerance=1.0,
+            return_arrays=True,
+            **limits(stations),
+            **SMALL,
+        )
+        pd.testing.assert_frame_equal(ev, events)
+        pd.testing.assert_frame_equal(asg, assignments)
+        np.testing.assert_array_equal(arrays["assignment_pick"], asg["pick_idx"])
 
     def test_unknown_stations_and_phases_warn(self, case):
         stations, picks, _ = case
@@ -250,7 +262,7 @@ class TestArraysAndFrames:
             pytest.warns(po.MissingStationWarning, match="NOPE"),
             pytest.warns(po.PickSkippedWarning, match="X"),
         ):
-            _, a = po.associate_df(
+            _, a = po.associate_tables(
                 picks, stations, (VP, VS), **limits(stations), **SMALL
             )
         assert not {0, 1} & set(a["pick_idx"])
@@ -258,21 +270,21 @@ class TestArraysAndFrames:
     def test_residual_columns(self, case):
         stations, picks, _ = case
         stations = stations.assign(p_residual=np.nan, s_residual=0.0)
-        events, _ = po.associate_df(
+        events, _ = po.associate_tables(
             picks, stations, (VP, VS), **limits(stations), **SMALL
         )
         assert len(events)
 
     def test_errors(self, case):
         stations, picks, _ = case
-        with pytest.raises(TypeError, match="unknown setting"):
-            po.associate_df(picks, stations, (VP, VS), **limits(stations), bogus=1)
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
+            po.associate_tables(picks, stations, (VP, VS), **limits(stations), bogus=1)
         with pytest.raises(ValueError, match="unique"):
-            po.associate_df(
+            po.associate_tables(
                 picks, pd.concat([stations, stations]), (VP, VS), **limits(stations)
             )
         with pytest.raises(ValueError, match="missing columns"):
-            po.associate_df(
+            po.associate_tables(
                 picks, stations.drop(columns="x"), (VP, VS), **limits(stations)
             )
 
@@ -448,7 +460,7 @@ class TestCatalog:
 
     def test_errors(self, dataset):
         picks = _unassociated(dataset, 0)
-        with pytest.raises(TypeError, match="unknown setting"):
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
             po.associate(picks, dataset.inventory, (6.0, 3.5), bogus=1)
         with pytest.raises(ValueError, match="output"):
             po.associate(picks, dataset.inventory, (6.0, 3.5), output="csv")
@@ -567,8 +579,8 @@ class TestOctoAssociator:
         with pytest.raises(ValueError, match="ambiguous"):
             assoc.associate(picks, stations)
 
-    def test_shared_pick_in_associate_df(self):
-        """associate_df gives a pick of two events twice, also from picks
+    def test_shared_pick_in_associate_tables(self):
+        """associate_tables gives a pick of two events twice, also from picks
         that forbid duplicate index labels."""
         assoc, picks, stations = self._shared_pick()
         settings = {
@@ -579,7 +591,7 @@ class TestOctoAssociator:
         settings |= {"n_s_picks": 0, "n_p_and_s_picks": 0}
         model = po.VelocityModel0D(VP, VS, 1.0)
         strict = picks.set_flags(allows_duplicate_labels=False)
-        _, out = po.associate_df(strict, stations, model, **settings)
+        _, out = po.associate_tables(strict, stations, model, **settings)
         assert out["pick_idx"].tolist() == [0, 0]
         assert out["station"].tolist() == ["A", "A"]
 
@@ -781,3 +793,10 @@ class TestOctoAssociator:
         )
         po.OctoAssociator.to_nonlinloc(dated, tmp_path / "obs2")
         assert (tmp_path / "obs2").read_text() == path.read_text()
+
+
+def test_negative_counts_are_value_errors():
+    """Unsigned settings refuse negative values with a ValueError (not an
+    OverflowError), before the picks are read."""
+    with pytest.raises(ValueError, match="n_picks must not be negative"):
+        po.associate(pd.DataFrame(), None, (VP, VS), n_picks=-1)

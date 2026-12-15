@@ -87,11 +87,11 @@ len(dt)
 
 - Picks: first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); a negative weight is a pick ph2dt always keeps.
 - Depths are from the model top; stations below it are moved onto it.
-- Full signature: [`aseis.hypodd.relocate`](../reference/hypodd.relocate.qmd); `relocate_df` returns one table.
+- Full signature: [`aseis.hypodd.relocate`](../reference/hypodd.relocate.qmd); `relocate_tables` returns one table.
 
 ## From HypoDD files
 
-`aseis.hypodd.io` reads and writes `hypoDD.inp`, `station.dat`, `event.dat`, `phase.dat`, `dt.ct` and `dt.cc`, with HypoDD's column names; `io.read_inputs` turns a `hypoDD.inp` and its files into the keywords of `relocate_df`. These files hold the example data:
+`aseis.hypodd.io` reads and writes `hypoDD.inp`, `station.dat`, `event.dat`, `phase.dat`, `dt.ct` and `dt.cc`, with HypoDD's column names; `io.read_inputs` turns a `hypoDD.inp` and its files into the keywords of `relocate_tables`. These files hold the example data:
 
 ```{python}
 #| echo: false
@@ -122,7 +122,7 @@ io.write_phase("phase.dat", events, picks)
 st = io.read_stations("station.dat")
 ev, pk = io.read_phase("phase.dat", st)
 row, srow = pd.Series(range(len(ev)), index=ev["id"]), pd.Series(range(len(st)), index=st["code"])
-dt = aseis.hypodd.ph2dt(
+dt = aseis.hypodd.catalog_differential_times_arrays(
     {k: ev[k].to_numpy() for k in ("id", "time", "latitude", "longitude", "depth")},
     {k: st[k].to_numpy() for k in ("latitude", "longitude", "elevation")},
     {"event": row[pk["event_id"]].to_numpy(), "station": srow[pk["station"]].to_numpy(),
@@ -145,7 +145,7 @@ io.write_hypodd_inp(
 ```{python}
 from aseis.hypodd import io
 
-out = aseis.hypodd.relocate_df(**io.read_inputs("hypoDD.inp"))
+out = aseis.hypodd.relocate_tables(**io.read_inputs("hypoDD.inp"))
 print(
     f"{out['latitude'][0]:.4f} {out['longitude'][0]:.4f}",
     f"{out['depth'][0] / 1000:.2f} km"
@@ -235,13 +235,13 @@ Defaults: `DEFAULTS["iterations_ct"]`, or `"iterations_cc"` / `"iterations_both"
 - Relocated: a new preferred origin (method `smi:local/aseis/method/hypodd`), commented with its cluster and data counts.
 - Not relocated: origins kept, with a comment giving the reason; events without a complete origin are unchanged.
 - Errors: SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
-- `relocate_df` adds cluster, status (`aseis.hypodd.EVENT_STATUS`), P and S counts and RMS residuals.
+- `relocate_tables` adds cluster, status (`aseis.hypodd.STATUS`), P and S counts and RMS residuals.
 - Warnings: `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning`; base `HypoddWarning` (also -9 weights, ignored ph2dt options).
 
 ## Differences from the original
 
 - Double precision: SVD locations match to meters on the user guide's first example; long LSQR runs drift more.
-- No compiled limits; table caps `MAX_EVENTS`, `MAX_STATIONS`, `MAX_PICKS`, `MAX_DIFF_TIMES` (10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events per cluster.
+- No compiled limits; table caps in `aseis.hypodd.LIMITS` (`max_events`, `max_stations`, `max_picks`, `max_diff_times`) (10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events per cluster.
 - ph2dt keeps the first of repeated picks of a phase at a station.
 - LSQR errors are NaN unless `lsqr_errors=True`, and differ from the original's.
 - A numerical failure fails only its cluster. No `legacy_*` switch. More in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-hypodd/PORTING.md).

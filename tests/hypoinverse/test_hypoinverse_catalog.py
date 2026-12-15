@@ -23,6 +23,7 @@ from obspy.core.event import (
     ResourceIdentifier,
     WaveformStreamID,
 )
+from shared import Unreadable
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -213,21 +214,6 @@ def test_inplace(dataset):
     tables = T.to_tables(dataset.catalog)
     assert run(tables, dataset, inplace=True) is tables
     assert len(tables.origins) == 6
-
-
-class Unreadable(Catalog):
-    """A catalog that fails when its events are read, by any path."""
-
-    @property
-    def events(self):
-        raise AssertionError("the catalog was read")
-
-    @events.setter
-    def events(self, value):
-        pass
-
-    def __iter__(self):
-        raise AssertionError("the catalog was read")
 
 
 def test_checks_come_before_the_catalog_is_read(dataset):

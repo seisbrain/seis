@@ -194,9 +194,11 @@ def test_characteristic_errors():
         ap.characteristic(np.zeros((2, 2, 2)), sampling_rate=1.0)
     with pytest.raises(ValueError, match="unknown method"):
         ap.characteristic(x, "nope", sampling_rate=1.0)
-    with pytest.raises(TypeError, match="takes no parameter"):
+    with pytest.raises(TypeError, match="argument 'lta': method 'z' takes"):
         ap.characteristic(x, "z", sampling_rate=1.0, lta=3.0)
-    with pytest.raises(TypeError, match="unknown parameter"):
+    with pytest.raises(
+        TypeError, match="baer\\(\\) got an unexpected keyword argument 'bogus'"
+    ):
         ap.baer(Stream(), bogus=1)
 
 

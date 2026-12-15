@@ -22,16 +22,16 @@ use aseis_hypoinverse::{
     LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TRIAL_DEPTHS, Picks,
     ResidualWeighting, SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
 };
-use numpy::ndarray::{Array2, ArrayView1};
-use numpy::{Element, IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
-use pyo3::exceptions::PyTypeError;
+use numpy::ndarray::{Array2, ArrayView1, ArrayView2};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
 
+use crate::common::settings::{Setting, apply, dump};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, detach, limit, rows_checked, same_len, value_error,
-    view, view_opt,
+    Addresses, Columns, MAX_ROWS, Strings, Table, columns, detach, functions, limit, rows_checked,
+    same_len, settings, value_error, view, view_opt,
 };
 
 /// A P or S velocity model of one of the four supported types (shared,
@@ -264,61 +264,71 @@ impl PyCrustModel {
     }
 }
 
-/// Apply `$m` to the settings of [`Config`], in groups: top-level fields,
-/// `damping` fields and the weighting fields (4-tuples). The one list of
-/// settings for [`config`] and [`defaults`].
-macro_rules! settings {
-    ($m:ident) => {
-        $m!(
-            [
-                trial_depths,
-                fix_depth,
-                min_stations,
-                reading_error,
-                rms_error_factor,
-                max_iterations,
-                min_adjustment,
-                min_rms_change,
-                keep_weak_events,
-                s_weight,
-                code_weights,
-                min_datum_elevation,
-                legacy_hypoinverse141
-            ],
-            [dxfix, dzmax, dzair, damp, eigtol, rback, bacfac, dxmax, d2far],
-            [
-                distance_weighting,
-                initial_distance_weighting,
-                residual_weighting
-            ]
-        )
-    };
+// The settings (flat keyword arguments of :func:`locate`), by their
+// Python names: top-level fields, the damping fields and the weightings
+// as ``(start_iteration, cutoff, factor1, factor2)``.
+settings! { Config {
+    trial_depths as TrialDepths, fix_depth, min_stations, reading_error, rms_error_factor,
+    max_iterations, min_adjustment, min_rms_change, keep_weak_events, s_weight,
+    code_weights, min_datum_elevation, legacy_hypoinverse141,
+    "dxfix" => damping.dxfix, "dzmax" => damping.dzmax, "dzair" => damping.dzair,
+    "damp" => damping.damp, "eigtol" => damping.eigtol, "rback" => damping.rback,
+    "bacfac" => damping.bacfac, "dxmax" => damping.dxmax, "d2far" => damping.d2far,
+    distance_weighting, initial_distance_weighting, residual_weighting,
+} }
+
+/// The trial depths (km), at most [`MAX_TRIAL_DEPTHS`] (checked before a
+/// sequence is read).
+struct TrialDepths(Vec<f64>);
+
+impl From<Vec<f64>> for TrialDepths {
+    fn from(v: Vec<f64>) -> Self {
+        Self(v)
+    }
+}
+
+impl From<TrialDepths> for Vec<f64> {
+    fn from(v: TrialDepths) -> Self {
+        v.0
+    }
+}
+
+impl Setting for TrialDepths {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        if value.len().is_ok_and(|n| n > MAX_TRIAL_DEPTHS) {
+            return Err(value_error(format!(
+                "{name}: more than {MAX_TRIAL_DEPTHS} depths"
+            )));
+        }
+        Vec::get(value, name).map(Self)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.put(py)
+    }
 }
 
 /// A weighting setting as `(start_iteration, cutoff, factor1, factor2)`.
-trait Weighting: Sized {
-    fn tuple(&self) -> (i64, f64, f64, f64);
-    fn from_tuple(t: (i64, f64, f64, f64)) -> Self;
-}
-
 macro_rules! weighting {
     ($t:ty) => {
-        impl Weighting for $t {
-            fn tuple(&self) -> (i64, f64, f64, f64) {
+        impl Setting for $t {
+            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+                let (start_iteration, cutoff, factor1, factor2) =
+                    <(i64, f64, f64, f64)>::get(value, name)?;
+                Ok(Self {
+                    start_iteration,
+                    cutoff,
+                    factor1,
+                    factor2,
+                })
+            }
+            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 (
                     self.start_iteration,
                     self.cutoff,
                     self.factor1,
                     self.factor2,
                 )
-            }
-            fn from_tuple(t: (i64, f64, f64, f64)) -> Self {
-                Self {
-                    start_iteration: t.0,
-                    cutoff: t.1,
-                    factor1: t.2,
-                    factor2: t.3,
-                }
+                    .put(py)
             }
         }
     };
@@ -326,51 +336,20 @@ macro_rules! weighting {
 weighting!(DistanceWeighting);
 weighting!(ResidualWeighting);
 
-fn setting<'py, T: FromPyObjectOwned<'py>>(v: &Bound<'py, PyAny>, key: &str) -> PyResult<T> {
-    v.extract::<T>().map_err(|e| {
-        let e: PyErr = e.into();
-        value_error(format!("{key}: {e}"))
-    })
-}
-
 /// The configuration: the aseis defaults (or Hypoinverse's own with
-/// `hypoinverse`) with the given settings (flat keyword arguments).
-fn config(settings: Option<&Bound<'_, PyDict>>, hypoinverse: bool) -> PyResult<Config> {
+/// `hypoinverse`) with the given settings (flat keyword arguments of
+/// `function`).
+fn config(
+    settings: Option<&Bound<'_, PyDict>>,
+    hypoinverse: bool,
+    function: &str,
+) -> PyResult<Config> {
     let mut c = if hypoinverse {
         Config::hypoinverse()
     } else {
         Config::default()
     };
-    let Some(settings) = settings else {
-        return Ok(c);
-    };
-    for (key, v) in settings.iter() {
-        let key: String = key.extract()?;
-        if v.is_none() {
-            continue;
-        }
-        macro_rules! parse {
-            ([$($f:ident),*], [$($d:ident),*], [$($w:ident),*]) => {
-                match key.as_str() {
-                    // Bound the length before extracting a sequence.
-                    "trial_depths" if v.len().is_ok_and(|n| n > MAX_TRIAL_DEPTHS) => {
-                        return Err(value_error(format!(
-                            "trial_depths: more than {MAX_TRIAL_DEPTHS} depths"
-                        )));
-                    }
-                    $(stringify!($f) => c.$f = setting(&v, &key)?,)*
-                    $(stringify!($d) => c.damping.$d = setting(&v, &key)?,)*
-                    $(stringify!($w) => c.$w = Weighting::from_tuple(setting(&v, &key)?),)*
-                    _ => {
-                        return Err(PyTypeError::new_err(format!(
-                            "got an unexpected keyword argument '{key}'"
-                        )));
-                    }
-                }
-            };
-        }
-        settings!(parse);
-    }
+    apply(&mut c, settings, function)?;
     Ok(c)
 }
 
@@ -382,17 +361,20 @@ fn config(settings: Option<&Bound<'_, PyDict>>, hypoinverse: bool) -> PyResult<C
 #[pyfunction]
 #[pyo3(signature = (*, hypoinverse=false))]
 fn defaults(py: Python<'_>, hypoinverse: bool) -> PyResult<Bound<'_, PyDict>> {
-    let c = config(None, hypoinverse)?;
-    let out = PyDict::new(py);
-    macro_rules! dump {
-        ([$($f:ident),*], [$($d:ident),*], [$($w:ident),*]) => {
-            $(out.set_item(stringify!($f), c.$f.clone())?;)*
-            $(out.set_item(stringify!($d), c.damping.$d)?;)*
-            $(out.set_item(stringify!($w), c.$w.tuple())?;)*
-        };
-    }
-    settings!(dump);
-    Ok(out)
+    dump(py, &config(None, hypoinverse, "defaults")?)
+}
+
+/// Check the settings of :func:`locate` (flat keyword arguments, over
+/// Hypoinverse's own defaults with ``hypoinverse_defaults``) without any
+/// data: ``TypeError`` for an unknown name, ``ValueError`` for a bad value
+/// or an invalid combination (``Config::validate``, which :func:`locate`
+/// runs first). The models and the S model choice are not checked.
+#[pyfunction]
+#[pyo3(signature = (*, hypoinverse_defaults=false, **settings))]
+fn check_params(hypoinverse_defaults: bool, settings: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    config(settings, hypoinverse_defaults, "check_params")?
+        .validate()
+        .map_err(value_error)
 }
 
 /// P/S velocity ratio when neither `s_model` nor `vp_vs` is given.
@@ -419,54 +401,16 @@ fn location_columns<'py>(py: Python<'py>, r: Locations) -> PyResult<Bound<'py, P
     // The remark and quality letters (ASCII) as text.
     let letters =
         |v: &[u8]| -> Vec<String> { v.iter().map(|&c| char::from(c).to_string()).collect() };
-    out.put_str("remark", &letters(&r.remark))?;
-    out.put_str("quality", &letters(&r.quality))?;
-    macro_rules! put {
-        ([$($v:ident),*], [$($a:ident),*]) => {
-            $(out.put(stringify!($v), r.$v)?;)*
-            $(out.put_array(stringify!($a), r.$a)?;)*
-        };
-    }
-    put!(
-        [
-            status,
-            invalid_pick,
-            origin_time,
-            latitude,
-            longitude,
-            depth,
-            model_depth,
-            depth_datum,
-            datum_stations,
-            rms,
-            erh,
-            erz,
-            n_weighted,
-            n_s_weighted,
-            n_valid,
-            gap,
-            min_distance,
-            iterations,
-            n_free,
-            stopped_far,
-            trial_depth,
-            pick_skipped,
-            pick_residual,
-            pick_weight,
-            pick_distance,
-            pick_azimuth,
-            pick_takeoff,
-            pick_travel_time,
-            pick_delay,
-            pick_importance
-        ],
-        [
-            error_axis_length,
-            error_axis_azimuth,
-            error_axis_dip,
-            covariance,
-            singular_values
-        ]
+    out.put_str("remark", &letters(&r.remark))?
+        .put_str("quality", &letters(&r.quality))?;
+    columns!(into out, r;
+        status, invalid_pick, origin_time, latitude, longitude, depth, model_depth,
+        depth_datum, datum_stations, rms, erh, erz, n_weighted, n_s_weighted, n_valid, gap,
+        min_distance, iterations, n_free, stopped_far, trial_depth, pick_skipped,
+        pick_residual, pick_weight, pick_distance, pick_azimuth, pick_takeoff,
+        pick_travel_time, pick_delay, pick_importance, array error_axis_length,
+        array error_axis_azimuth, array error_axis_dip, array covariance,
+        array singular_values,
     );
     Ok(out.into_dict())
 }
@@ -503,7 +447,8 @@ fn crust_model(
 /// per event (NaN for none; ``trial_model_depth`` in km, model depth;
 /// ``trial_fix`` 0 free, 1 depth, 2 hypocenter, 3 hypocenter and origin
 /// time). S travel times come from ``s_model`` or from ``vp_vs`` and
-/// ``s_offset``. The keyword ``settings`` override :func:`defaults`.
+/// ``s_offset``. The keyword ``settings`` override :func:`defaults` (see
+/// :func:`check_params`).
 /// Each event's picks are read as a phase file: an S directly after the P
 /// of its station is on that P's card (when it fits the card's seconds,
 /// ``CARD_CENTISECONDS`` after the P's minute once rounded to the nearest
@@ -547,7 +492,7 @@ fn locate<'py>(
     _debug_input_addresses: bool,
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let cfg = config(settings, hypoinverse_defaults)?;
+    let cfg = config(settings, hypoinverse_defaults, "locate")?;
     let model = crust_model(p_model, s_model, vp_vs, s_offset)?;
     let mut a = Addresses::new(_debug_input_addresses);
     let stations = Stations {
@@ -637,7 +582,7 @@ fn trial_datums<'py>(
     hypoinverse_defaults: bool,
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let cfg = config(settings, hypoinverse_defaults)?;
+    let cfg = config(settings, hypoinverse_defaults, "trial_datums")?;
     let model = crust_model(p_model, None, None, None)?;
     let stations = Stations {
         latitude: view(&station_latitude, "station_latitude")?,
@@ -675,18 +620,6 @@ fn trial_datums<'py>(
     Ok(datums.into_pyarray(py))
 }
 
-/// Text values as a pyarrow ``large_string`` array (conventions: binding
-/// text is Arrow, [`Columns::put_str`]).
-fn strings<'py>(
-    py: Python<'py>,
-    items: impl IntoIterator<Item = String>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let values: Vec<String> = items.into_iter().collect();
-    let columns = Columns::new(py);
-    columns.put_str("v", &values)?;
-    columns.into_dict().as_any().get_item("v")
-}
-
 /// Read a station file (format #2). Returns a dict of columns, text as
 /// pyarrow ``large_string``.
 #[pyfunction]
@@ -694,33 +627,19 @@ fn read_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
     let recs = py
         .detach(|| formats::read_stations(text))
         .map_err(value_error)?;
-    let out = PyDict::new(py);
-    out.set_item(
-        "station",
-        strings(py, recs.iter().map(|r| r.station.clone()))?,
-    )?;
-    out.set_item(
-        "network",
-        strings(py, recs.iter().map(|r| r.network.clone()))?,
-    )?;
-    out.set_item(
-        "component",
-        strings(py, recs.iter().map(|r| r.component1.clone()))?,
-    )?;
-    out.set_item(
-        "channel",
-        strings(py, recs.iter().map(|r| r.channel.clone()))?,
-    )?;
-    out.set_item(
-        "location",
-        strings(py, recs.iter().map(|r| r.location.clone()))?,
-    )?;
+    let text = |f: fn(&StationRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
     let col = |f: fn(&StationRecord) -> f64| recs.iter().map(f).collect::<Vec<_>>();
-    out.set_item("latitude", col(|r| r.latitude).into_pyarray(py))?;
-    out.set_item("longitude", col(|r| r.longitude).into_pyarray(py))?;
-    out.set_item("elevation", col(|r| r.elevation).into_pyarray(py))?;
-    out.set_item("weight", col(|r| r.weight).into_pyarray(py))?;
-    Ok(out)
+    let out = Columns::new(py);
+    out.put_str("station", &text(|r| &r.station))?
+        .put_str("network", &text(|r| &r.network))?
+        .put_str("component", &text(|r| &r.component1))?
+        .put_str("channel", &text(|r| &r.channel))?
+        .put_str("location", &text(|r| &r.location))?
+        .put("latitude", col(|r| r.latitude))?
+        .put("longitude", col(|r| r.longitude))?
+        .put("elevation", col(|r| r.elevation))?
+        .put("weight", col(|r| r.weight))?;
+    Ok(out.into_dict())
 }
 
 /// Write a station file (format #2) from columns. ``weight`` (whole tenths
@@ -781,18 +700,12 @@ fn read_delays<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
     let recs = py
         .detach(|| formats::read_delays(text))
         .map_err(value_error)?;
-    let out = PyDict::new(py);
-    out.set_item(
-        "station",
-        strings(py, recs.iter().map(|r| r.station.clone()))?,
-    )?;
-    out.set_item(
-        "network",
-        strings(py, recs.iter().map(|r| r.network.clone()))?,
-    )?;
-    let delay: Vec<f64> = recs.iter().map(|r| r.delay).collect();
-    out.set_item("delay", delay.into_pyarray(py))?;
-    Ok(out)
+    let text = |f: fn(&DelayRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
+    let out = Columns::new(py);
+    out.put_str("station", &text(|r| &r.station))?
+        .put_str("network", &text(|r| &r.network))?
+        .put("delay", recs.iter().map(|r| r.delay).collect::<Vec<f64>>())?;
+    Ok(out.into_dict())
 }
 
 /// Write a station delay file from columns.
@@ -854,27 +767,12 @@ fn write_crt(model: &Bound<'_, PyCrustModel>) -> PyResult<String> {
 /// -1 and an empty remark; a missing terminator has ``has_terminator``
 /// False.
 fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bound<'py, PyDict>> {
-    let out = PyDict::new(py);
+    let out = Columns::new(py);
     let n = events.len();
     let hdr =
         |f: fn(&ArchiveHeader) -> f64| events.iter().map(|e| f(&e.header)).collect::<Vec<_>>();
     let hdr_i =
         |f: fn(&ArchiveHeader) -> i64| events.iter().map(|e| f(&e.header)).collect::<Vec<_>>();
-    out.set_item("header_minute", hdr(|h| h.minute).into_pyarray(py))?;
-    out.set_item("header_seconds", hdr(|h| h.seconds).into_pyarray(py))?;
-    out.set_item("header_latitude", hdr(|h| h.latitude).into_pyarray(py))?;
-    out.set_item("header_longitude", hdr(|h| h.longitude).into_pyarray(py))?;
-    out.set_item("header_depth", hdr(|h| h.depth).into_pyarray(py))?;
-    out.set_item(
-        "header_n_weighted",
-        hdr_i(|h| h.n_weighted).into_pyarray(py),
-    )?;
-    out.set_item("header_gap", hdr(|h| h.gap).into_pyarray(py))?;
-    out.set_item(
-        "header_min_distance",
-        hdr(|h| h.min_distance).into_pyarray(py),
-    )?;
-    out.set_item("header_rms", hdr(|h| h.rms).into_pyarray(py))?;
     let mut axes = [
         Array2::<f64>::zeros((n, 3)),
         Array2::zeros((n, 3)),
@@ -888,30 +786,32 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         }
     }
     let [az, dip, size] = axes;
-    out.set_item("header_error_azimuth", az.into_pyarray(py))?;
-    out.set_item("header_error_dip", dip.into_pyarray(py))?;
-    out.set_item("header_error_length", size.into_pyarray(py))?;
-    out.set_item(
-        "header_remark",
-        strings(py, events.iter().map(|e| e.header.remark.to_string()))?,
-    )?;
-    out.set_item(
-        "header_n_s_weighted",
-        hdr_i(|h| h.n_s_weighted).into_pyarray(py),
-    )?;
-    out.set_item("header_erh", hdr(|h| h.erh).into_pyarray(py))?;
-    out.set_item("header_erz", hdr(|h| h.erz).into_pyarray(py))?;
-    out.set_item("header_n_valid", hdr_i(|h| h.n_valid).into_pyarray(py))?;
-    out.set_item(
-        "header_crust_model",
-        strings(py, events.iter().map(|e| e.header.crust_model.clone()))?,
-    )?;
-    out.set_item("header_event_id", hdr_i(|h| h.event_id).into_pyarray(py))?;
-    out.set_item("header_datum", hdr(|h| h.datum).into_pyarray(py))?;
-    out.set_item(
-        "header_geoid_depth",
-        hdr(|h| h.geoid_depth).into_pyarray(py),
-    )?;
+    let remark: Vec<String> = events.iter().map(|e| e.header.remark.to_string()).collect();
+    let model: Vec<&str> = events
+        .iter()
+        .map(|e| e.header.crust_model.as_str())
+        .collect();
+    out.put("header_minute", hdr(|h| h.minute))?
+        .put("header_seconds", hdr(|h| h.seconds))?
+        .put("header_latitude", hdr(|h| h.latitude))?
+        .put("header_longitude", hdr(|h| h.longitude))?
+        .put("header_depth", hdr(|h| h.depth))?
+        .put("header_n_weighted", hdr_i(|h| h.n_weighted))?
+        .put("header_gap", hdr(|h| h.gap))?
+        .put("header_min_distance", hdr(|h| h.min_distance))?
+        .put("header_rms", hdr(|h| h.rms))?
+        .put_array("header_error_azimuth", az)?
+        .put_array("header_error_dip", dip)?
+        .put_array("header_error_length", size)?
+        .put_str("header_remark", &remark)?
+        .put("header_n_s_weighted", hdr_i(|h| h.n_s_weighted))?
+        .put("header_erh", hdr(|h| h.erh))?
+        .put("header_erz", hdr(|h| h.erz))?
+        .put("header_n_valid", hdr_i(|h| h.n_valid))?
+        .put_str("header_crust_model", &model)?
+        .put("header_event_id", hdr_i(|h| h.event_id))?
+        .put("header_datum", hdr(|h| h.datum))?
+        .put("header_geoid_depth", hdr(|h| h.geoid_depth))?;
 
     let term = |f: fn(&ArchiveTerminator) -> f64| {
         events
@@ -925,32 +825,29 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
             .map(|e| e.terminator.as_ref().map_or(-1, f))
             .collect::<Vec<_>>()
     };
-    let has_term: Vec<bool> = events.iter().map(|e| e.terminator.is_some()).collect();
-    out.set_item("has_terminator", has_term.into_pyarray(py))?;
-    out.set_item("terminator_hour", term_i(|t| t.hour).into_pyarray(py))?;
-    out.set_item("terminator_minute", term_i(|t| t.minute).into_pyarray(py))?;
-    out.set_item("terminator_seconds", term(|t| t.seconds).into_pyarray(py))?;
-    out.set_item("terminator_latitude", term(|t| t.latitude).into_pyarray(py))?;
-    out.set_item(
-        "terminator_longitude",
-        term(|t| t.longitude).into_pyarray(py),
-    )?;
-    out.set_item("terminator_depth", term(|t| t.depth).into_pyarray(py))?;
-    out.set_item(
-        "terminator_fix",
-        strings(
-            py,
-            events.iter().map(|e| {
-                e.terminator
-                    .as_ref()
-                    .map_or_else(String::new, |t| t.fix.to_string())
-            }),
-        )?,
-    )?;
-    out.set_item(
-        "terminator_event_id",
-        term_i(|t| t.event_id).into_pyarray(py),
-    )?;
+    let fix: Vec<String> = events
+        .iter()
+        .map(|e| {
+            e.terminator
+                .as_ref()
+                .map_or_else(String::new, |t| t.fix.to_string())
+        })
+        .collect();
+    out.put(
+        "has_terminator",
+        events
+            .iter()
+            .map(|e| e.terminator.is_some())
+            .collect::<Vec<bool>>(),
+    )?
+    .put("terminator_hour", term_i(|t| t.hour))?
+    .put("terminator_minute", term_i(|t| t.minute))?
+    .put("terminator_seconds", term(|t| t.seconds))?
+    .put("terminator_latitude", term(|t| t.latitude))?
+    .put("terminator_longitude", term(|t| t.longitude))?
+    .put("terminator_depth", term(|t| t.depth))?
+    .put_str("terminator_fix", &fix)?
+    .put("terminator_event_id", term_i(|t| t.event_id))?;
 
     let phases: Vec<(i64, &ArchivePhase)> = events
         .iter()
@@ -958,33 +855,24 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         .flat_map(|(i, e)| e.phases.iter().map(move |p| (i as i64, p)))
         .collect();
     let ph = |f: fn(&ArchivePhase) -> f64| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
-    let ph_s =
-        |f: fn(&ArchivePhase) -> &str| strings(py, phases.iter().map(|(_, p)| f(p).to_string()));
-    out.set_item(
+    let ph_s = |f: fn(&ArchivePhase) -> &str| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
+    out.put(
         "phase_event",
-        phases
-            .iter()
-            .map(|(i, _)| *i)
-            .collect::<Vec<_>>()
-            .into_pyarray(py),
-    )?;
-    out.set_item(
+        phases.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+    )?
+    .put(
         "phase_line",
-        phases
-            .iter()
-            .map(|(_, p)| p.line)
-            .collect::<Vec<_>>()
-            .into_pyarray(py),
-    )?;
-    out.set_item("phase_station", ph_s(|p| &p.station)?)?;
-    out.set_item("phase_network", ph_s(|p| &p.network)?)?;
-    out.set_item("phase_component", ph_s(|p| &p.component1)?)?;
-    out.set_item("phase_channel", ph_s(|p| &p.channel)?)?;
-    out.set_item("phase_location", ph_s(|p| &p.location)?)?;
-    out.set_item("phase_minute", ph(|p| p.minute).into_pyarray(py))?;
-    out.set_item("phase_distance", ph(|p| p.distance).into_pyarray(py))?;
-    out.set_item("phase_takeoff", ph(|p| p.takeoff).into_pyarray(py))?;
-    out.set_item("phase_azimuth", ph(|p| p.azimuth).into_pyarray(py))?;
+        phases.iter().map(|(_, p)| p.line).collect::<Vec<_>>(),
+    )?
+    .put_str("phase_station", &ph_s(|p| &p.station))?
+    .put_str("phase_network", &ph_s(|p| &p.network))?
+    .put_str("phase_component", &ph_s(|p| &p.component1))?
+    .put_str("phase_channel", &ph_s(|p| &p.channel))?
+    .put_str("phase_location", &ph_s(|p| &p.location))?
+    .put("phase_minute", ph(|p| p.minute))?
+    .put("phase_distance", ph(|p| p.distance))?
+    .put("phase_takeoff", ph(|p| p.takeoff))?
+    .put("phase_azimuth", ph(|p| p.azimuth))?;
     for (prefix, get) in [
         (
             "p",
@@ -999,37 +887,24 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
                 .collect::<Vec<_>>()
         };
         let has: Vec<bool> = phases.iter().map(|(_, p)| get(p).is_some()).collect();
-        out.set_item(format!("has_{prefix}"), has.into_pyarray(py))?;
-        out.set_item(
-            format!("{prefix}_remark"),
-            strings(
-                py,
-                phases
-                    .iter()
-                    .map(|(_, p)| get(p).map_or_else(String::new, |r| r.remark.clone())),
-            )?,
-        )?;
+        let remark: Vec<&str> = phases
+            .iter()
+            .map(|(_, p)| get(p).map_or("", |r| r.remark.as_str()))
+            .collect();
         let codes: Vec<i64> = phases
             .iter()
             .map(|(_, p)| get(p).map_or(-1, |r| r.weight_code))
             .collect();
-        out.set_item(format!("{prefix}_weight_code"), codes.into_pyarray(py))?;
-        out.set_item(format!("{prefix}_time"), rd(|r| r.time).into_pyarray(py))?;
-        out.set_item(
-            format!("{prefix}_residual"),
-            rd(|r| r.residual).into_pyarray(py),
-        )?;
-        out.set_item(
-            format!("{prefix}_weight"),
-            rd(|r| r.weight).into_pyarray(py),
-        )?;
-        out.set_item(format!("{prefix}_delay"), rd(|r| r.delay).into_pyarray(py))?;
-        out.set_item(
-            format!("{prefix}_importance"),
-            rd(|r| r.importance).into_pyarray(py),
-        )?;
+        out.put(&format!("has_{prefix}"), has)?
+            .put_str(&format!("{prefix}_remark"), &remark)?
+            .put(&format!("{prefix}_weight_code"), codes)?
+            .put(&format!("{prefix}_time"), rd(|r| r.time))?
+            .put(&format!("{prefix}_residual"), rd(|r| r.residual))?
+            .put(&format!("{prefix}_weight"), rd(|r| r.weight))?
+            .put(&format!("{prefix}_delay"), rd(|r| r.delay))?
+            .put(&format!("{prefix}_importance"), rd(|r| r.importance))?;
     }
-    Ok(out)
+    Ok(out.into_dict())
 }
 
 /// Read a Y2000 archive (phase) file into columns (see
@@ -1042,88 +917,47 @@ fn read_archive<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>
     archive_columns(py, &events)
 }
 
-/// Typed access to the columns of an archive dict.
-struct ArchiveColumns<'a, 'py> {
-    d: &'a Bound<'py, PyDict>,
+/// The one-character values of the text column `column` (an empty value
+/// is `blank`).
+fn chars(t: &Table<'_>, column: &str, blank: char) -> PyResult<Vec<char>> {
+    t.text(column)?
+        .iter()
+        .map(|s| {
+            let mut it = s.unwrap_or_default().chars();
+            match (it.next(), it.next()) {
+                (None, _) => Ok(blank),
+                (Some(c), None) => Ok(c),
+                _ => Err(value_error(format!(
+                    "{}: one character per value",
+                    t.label(column)
+                ))),
+            }
+        })
+        .collect()
 }
 
-impl<'py> ArchiveColumns<'_, 'py> {
-    fn item(&self, key: &str) -> PyResult<Bound<'py, PyAny>> {
-        self.d
-            .get_item(key)?
-            .ok_or_else(|| value_error(format!("missing archive column {key:?}")))
-    }
+/// The columns of an archive dict.
+fn archive_table<'py>(columns: &Bound<'py, PyDict>) -> Table<'py> {
+    Table::new("archive", columns).missing_message(|c| format!("missing archive column {c:?}"))
+}
 
-    /// A numeric column of length `n`, checked before it is copied.
-    fn array<T: Element + Copy>(&self, key: &str, n: usize) -> PyResult<Vec<T>> {
-        let a: PyReadonlyArray1<'py, T> = self
-            .item(key)?
-            .extract()
-            .map_err(|e| value_error(format!("archive column {key:?}: {e}")))?;
-        let a = view(&a, key)?;
-        if a.len() != n {
-            return Err(value_error(format!(
-                "archive column {key:?} must have length {n}"
-            )));
-        }
-        Ok(a.to_vec())
+/// The `(n, 3)` column `column` of error axes, a view (its rows are
+/// counted with the other columns before anything is copied).
+fn axes<'a>(t: &'a Table<'_>, column: &str) -> PyResult<ArrayView2<'a, f64>> {
+    let a = t.f64_2d(column)?;
+    if a.ncols() != 3 {
+        return Err(value_error(format!(
+            "{} must have shape (n, 3), not {:?}",
+            t.label(column),
+            a.dim()
+        )));
     }
+    Ok(a)
+}
 
-    fn f64(&self, key: &str, n: usize) -> PyResult<Vec<f64>> {
-        self.array(key, n)
-    }
-
-    fn i64(&self, key: &str, n: usize) -> PyResult<Vec<i64>> {
-        self.array(key, n)
-    }
-
-    fn bool(&self, key: &str, n: usize) -> PyResult<Vec<bool>> {
-        self.array(key, n)
-    }
-
-    /// The length of a text column (at most `limit`), the row count of
-    /// its table.
-    fn count(&self, key: &str, max: usize) -> PyResult<usize> {
-        limit(
-            &format!("the length of archive column {key:?}"),
-            self.item(key)?.len()?,
-            max,
-        )
-    }
-
-    fn str(&self, key: &str, n: usize) -> PyResult<Vec<String>> {
-        text_column(&self.item(key)?, key, n)
-    }
-
-    fn char(&self, key: &str, n: usize, blank: char) -> PyResult<Vec<char>> {
-        self.str(key, n)?
-            .into_iter()
-            .map(|s| {
-                let mut it = s.chars();
-                match (it.next(), it.next()) {
-                    (None, _) => Ok(blank),
-                    (Some(c), None) => Ok(c),
-                    _ => Err(value_error(format!(
-                        "archive column {key:?}: one character per value"
-                    ))),
-                }
-            })
-            .collect()
-    }
-
-    fn axes(&self, key: &str, n: usize) -> PyResult<Vec<[f64; 3]>> {
-        let a: PyReadonlyArray2<'py, f64> = self
-            .item(key)?
-            .extract()
-            .map_err(|e| value_error(format!("archive column {key:?}: {e}")))?;
-        let a = view(&a, key)?;
-        if a.dim() != (n, 3) {
-            return Err(value_error(format!(
-                "archive column {key:?} must have shape ({n}, 3)"
-            )));
-        }
-        Ok(a.rows().into_iter().map(|r| [r[0], r[1], r[2]]).collect())
-    }
+/// The values of a text column without nulls, borrowed.
+fn texts(s: &Strings) -> Vec<&str> {
+    s.iter().map(Option::unwrap_or_default).collect()
 }
 
 /// A text column of `n` values without nulls ([`Strings`]: an Arrow string
@@ -1150,159 +984,192 @@ fn text_column(obj: &Bound<'_, PyAny>, name: &str, n: usize) -> PyResult<Vec<Str
 /// ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Only the input
 /// fields are written (times, epicenters, depths, event IDs, codes,
 /// remarks, weight codes and fix codes), as a phase file for locating;
-/// the other columns must be present but are not written.
+/// the other columns must be present but are not written. Errors name a
+/// column as ``archive['column']``.
 #[pyfunction]
 fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String> {
-    let c = ArchiveColumns { d: columns };
-    let ne = c.count("header_crust_model", MAX_EVENTS)?;
-    let n = c.f64("header_minute", ne)?;
-    let (az, dip, size) = (
-        c.axes("header_error_azimuth", ne)?,
-        c.axes("header_error_dip", ne)?,
-        c.axes("header_error_length", ne)?,
-    );
-    let (sec, lat, lon, depth) = (
-        c.f64("header_seconds", ne)?,
-        c.f64("header_latitude", ne)?,
-        c.f64("header_longitude", ne)?,
-        c.f64("header_depth", ne)?,
+    // The event columns.
+    let h = archive_table(columns);
+    let (minute, sec, lat, lon, depth) = (
+        h.f64("header_minute")?,
+        h.f64("header_seconds")?,
+        h.f64("header_latitude")?,
+        h.f64("header_longitude")?,
+        h.f64("header_depth")?,
     );
     let (nw, gap, dmin, rms) = (
-        c.i64("header_n_weighted", ne)?,
-        c.f64("header_gap", ne)?,
-        c.f64("header_min_distance", ne)?,
-        c.f64("header_rms", ne)?,
+        h.i64("header_n_weighted")?,
+        h.f64("header_gap")?,
+        h.f64("header_min_distance")?,
+        h.f64("header_rms")?,
     );
-    let (remark, nws, erh, erz) = (
-        c.char("header_remark", ne, ' ')?,
-        c.i64("header_n_s_weighted", ne)?,
-        c.f64("header_erh", ne)?,
-        c.f64("header_erz", ne)?,
+    let (az, dip, size) = (
+        axes(&h, "header_error_azimuth")?,
+        axes(&h, "header_error_dip")?,
+        axes(&h, "header_error_length")?,
     );
-    let (nvr, model, id, datum, geoid) = (
-        c.i64("header_n_valid", ne)?,
-        c.str("header_crust_model", ne)?,
-        c.i64("header_event_id", ne)?,
-        c.f64("header_datum", ne)?,
-        c.f64("header_geoid_depth", ne)?,
+    let (remark, nws, erh, erz, nvr) = (
+        chars(&h, "header_remark", ' ')?,
+        h.i64("header_n_s_weighted")?,
+        h.f64("header_erh")?,
+        h.f64("header_erz")?,
+        h.i64("header_n_valid")?,
     );
-    let has_term = c.bool("has_terminator", ne)?;
-    let (th, tm, ts) = (
-        c.i64("terminator_hour", ne)?,
-        c.i64("terminator_minute", ne)?,
-        c.f64("terminator_seconds", ne)?,
+    let (model, id, datum, geoid) = (
+        h.text("header_crust_model")?,
+        h.i64("header_event_id")?,
+        h.f64("header_datum")?,
+        h.f64("header_geoid_depth")?,
+    );
+    let (has_term, th, tm, ts) = (
+        h.bool("has_terminator")?,
+        h.i64("terminator_hour")?,
+        h.i64("terminator_minute")?,
+        h.f64("terminator_seconds")?,
     );
     let (tlat, tlon, tdep, tfix, tid) = (
-        c.f64("terminator_latitude", ne)?,
-        c.f64("terminator_longitude", ne)?,
-        c.f64("terminator_depth", ne)?,
-        c.char("terminator_fix", ne, ' ')?,
-        c.i64("terminator_event_id", ne)?,
+        h.f64("terminator_latitude")?,
+        h.f64("terminator_longitude")?,
+        h.f64("terminator_depth")?,
+        chars(&h, "terminator_fix", ' ')?,
+        h.i64("terminator_event_id")?,
     );
-    let mut events: Vec<ArchiveEvent> = (0..ne)
-        .map(|i| ArchiveEvent {
-            header: ArchiveHeader {
-                minute: n[i],
-                seconds: sec[i],
-                latitude: lat[i],
-                longitude: lon[i],
-                depth: depth[i],
-                n_weighted: nw[i],
-                gap: gap[i],
-                min_distance: dmin[i],
-                rms: rms[i],
-                error_axes: [0, 1, 2].map(|k| (az[i][k], dip[i][k], size[i][k])),
-                remark: remark[i],
-                n_s_weighted: nws[i],
-                erh: erh[i],
-                erz: erz[i],
-                n_valid: nvr[i],
-                crust_model: model[i].clone(),
-                event_id: id[i],
-                datum: datum[i],
-                geoid_depth: geoid[i],
-            },
-            phases: Vec::new(),
-            terminator: has_term[i].then(|| ArchiveTerminator {
-                hour: th[i],
-                minute: tm[i],
-                seconds: ts[i],
-                latitude: tlat[i],
-                longitude: tlon[i],
-                depth: tdep[i],
-                fix: tfix[i],
-                event_id: tid[i],
-            }),
-        })
-        .collect();
+    let ne = h.same_len(MAX_EVENTS)?;
+    let model = texts(&model);
+    let build_events = move || -> Vec<ArchiveEvent> {
+        (0..ne)
+            .map(|i| ArchiveEvent {
+                header: ArchiveHeader {
+                    minute: minute[i],
+                    seconds: sec[i],
+                    latitude: lat[i],
+                    longitude: lon[i],
+                    depth: depth[i],
+                    n_weighted: nw[i],
+                    gap: gap[i],
+                    min_distance: dmin[i],
+                    rms: rms[i],
+                    error_axes: [0, 1, 2].map(|k| (az[[i, k]], dip[[i, k]], size[[i, k]])),
+                    remark: remark[i],
+                    n_s_weighted: nws[i],
+                    erh: erh[i],
+                    erz: erz[i],
+                    n_valid: nvr[i],
+                    crust_model: model[i].to_string(),
+                    event_id: id[i],
+                    datum: datum[i],
+                    geoid_depth: geoid[i],
+                },
+                phases: Vec::new(),
+                terminator: has_term[i].then(|| ArchiveTerminator {
+                    hour: th[i],
+                    minute: tm[i],
+                    seconds: ts[i],
+                    latitude: tlat[i],
+                    longitude: tlon[i],
+                    depth: tdep[i],
+                    fix: tfix[i],
+                    event_id: tid[i],
+                }),
+            })
+            .collect()
+    };
 
-    let np = c.count("phase_station", MAX_PICKS)?;
-    let event = c.i64("phase_event", np)?;
-    let (line, sta, net, comp, cha, loc) = (
-        c.i64("phase_line", np)?,
-        c.str("phase_station", np)?,
-        c.str("phase_network", np)?,
-        c.str("phase_component", np)?,
-        c.str("phase_channel", np)?,
-        c.str("phase_location", np)?,
+    // The station-line columns.
+    let p = archive_table(columns);
+    let (event, line) = (p.i64("phase_event")?, p.i64("phase_line")?);
+    let (sta, net, comp, cha, loc) = (
+        p.text("phase_station")?,
+        p.text("phase_network")?,
+        p.text("phase_component")?,
+        p.text("phase_channel")?,
+        p.text("phase_location")?,
     );
     let (minute, dist, takeoff, azimuth) = (
-        c.f64("phase_minute", np)?,
-        c.f64("phase_distance", np)?,
-        c.f64("phase_takeoff", np)?,
-        c.f64("phase_azimuth", np)?,
+        p.f64("phase_minute")?,
+        p.f64("phase_distance")?,
+        p.f64("phase_takeoff")?,
+        p.f64("phase_azimuth")?,
     );
     let mut readings = Vec::new();
     for prefix in ["p", "s"] {
-        let has = c.bool(&format!("has_{prefix}"), np)?;
-        let remark = c.str(&format!("{prefix}_remark"), np)?;
-        let code = c.i64(&format!("{prefix}_weight_code"), np)?;
-        let cols: Vec<Vec<f64>> = ["time", "residual", "weight", "delay", "importance"]
+        let column = |k: &str| format!("{prefix}_{k}");
+        readings.push((
+            p.bool(&format!("has_{prefix}"))?,
+            p.text(&column("remark"))?,
+            p.i64(&column("weight_code"))?,
+            [
+                p.f64(&column("time"))?,
+                p.f64(&column("residual"))?,
+                p.f64(&column("weight"))?,
+                p.f64(&column("delay"))?,
+                p.f64(&column("importance"))?,
+            ],
+        ));
+    }
+    let np = p.same_len(MAX_PICKS)?;
+    let readings: Vec<_> = readings
+        .iter()
+        .map(|(has, remark, code, values)| (*has, texts(remark), *code, *values))
+        .collect();
+    let (sta, net, comp, cha, loc) = (
+        texts(&sta),
+        texts(&net),
+        texts(&comp),
+        texts(&cha),
+        texts(&loc),
+    );
+    // The rows are built and written without the GIL.
+    py.detach(|| {
+        let mut events = build_events();
+        let readings: Vec<Vec<Option<ArchiveReading>>> = readings
             .iter()
-            .map(|k| c.f64(&format!("{prefix}_{k}"), np))
-            .collect::<PyResult<_>>()?;
-        readings.push(
-            (0..np)
-                .map(|i| {
-                    has[i].then(|| ArchiveReading {
-                        remark: remark[i].clone(),
-                        weight_code: code[i],
-                        time: cols[0][i],
-                        residual: cols[1][i],
-                        weight: cols[2][i],
-                        delay: cols[3][i],
-                        importance: cols[4][i],
-                    })
-                })
-                .collect::<Vec<_>>(),
-        );
-    }
-    let mut last = 0;
-    for i in 0..np {
-        let e = event[i];
-        if e < last || e >= ne as i64 {
-            return Err(value_error(
-                "phase_event must be non-decreasing event indices below the number of events",
-            ));
+            .map(
+                |(has, remark, code, [time, residual, weight, delay, importance])| {
+                    (0..np)
+                        .map(|i| {
+                            has[i].then(|| ArchiveReading {
+                                remark: remark[i].to_string(),
+                                weight_code: code[i],
+                                time: time[i],
+                                residual: residual[i],
+                                weight: weight[i],
+                                delay: delay[i],
+                                importance: importance[i],
+                            })
+                        })
+                        .collect()
+                },
+            )
+            .collect();
+        let mut last = 0;
+        for i in 0..np {
+            let e = event[i];
+            if e < last || e >= ne as i64 {
+                return Err(
+                    "phase_event must be non-decreasing event indices below the number of events"
+                        .to_string(),
+                );
+            }
+            last = e;
+            events[e as usize].phases.push(ArchivePhase {
+                line: line[i],
+                station: sta[i].to_string(),
+                network: net[i].to_string(),
+                component1: comp[i].to_string(),
+                channel: cha[i].to_string(),
+                location: loc[i].to_string(),
+                minute: minute[i],
+                p: readings[0][i].clone(),
+                s: readings[1][i].clone(),
+                distance: dist[i],
+                takeoff: takeoff[i],
+                azimuth: azimuth[i],
+            });
         }
-        last = e;
-        events[e as usize].phases.push(ArchivePhase {
-            line: line[i],
-            station: sta[i].clone(),
-            network: net[i].clone(),
-            component1: comp[i].clone(),
-            channel: cha[i].clone(),
-            location: loc[i].clone(),
-            minute: minute[i],
-            p: readings[0][i].clone(),
-            s: readings[1][i].clone(),
-            distance: dist[i],
-            takeoff: takeoff[i],
-            azimuth: azimuth[i],
-        });
-    }
-    py.detach(|| formats::write_archive(&events))
-        .map_err(value_error)
+        formats::write_archive(&events).map_err(|e| e.to_string())
+    })
+    .map_err(value_error)
 }
 
 /// Station, pick and trial arrays for :func:`locate` from the texts of a
@@ -1346,34 +1213,15 @@ fn read_dataset<'py>(
             formats::build_dataset(&st, &de, &ev, letters, source)
         })
         .map_err(value_error)?;
-    let out = PyDict::new(py);
-    macro_rules! put {
-        ($($src:ident => $name:literal),*) => {
-            $(out.set_item($name, d.$src.into_pyarray(py))?;)*
-        };
-    }
-    put!(
-        latitude => "station_latitude",
-        longitude => "station_longitude",
-        elevation => "station_elevation",
-        p_delay => "station_p_delay",
-        weight => "station_weight",
-        site => "station_site",
-        event_offsets => "event_offsets",
-        pick_station => "pick_station",
-        pick_phase => "pick_phase",
-        pick_time => "pick_time",
-        pick_weight_code => "pick_weight_code",
-        pick_line => "pick_line",
-        trial_latitude => "trial_latitude",
-        trial_longitude => "trial_longitude",
-        trial_depth => "trial_model_depth",
-        trial_origin_time => "trial_origin_time",
-        trial_fix => "trial_fix",
-        skipped_event => "skipped_event",
-        skipped_line => "skipped_line"
+    let out = columns!(py, d;
+        "station_latitude" => latitude, "station_longitude" => longitude,
+        "station_elevation" => elevation, "station_p_delay" => p_delay,
+        "station_weight" => weight, "station_site" => site, event_offsets, pick_station,
+        pick_phase, pick_time, pick_weight_code, pick_line, trial_latitude, trial_longitude,
+        "trial_model_depth" => trial_depth, trial_origin_time, trial_fix, skipped_event,
+        skipped_line,
     );
-    Ok(out)
+    Ok(out.into_dict())
 }
 
 /// Epicentral distances (km) and azimuths (degrees clockwise from north,
@@ -1414,21 +1262,11 @@ fn distance_azimuth<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCrustModel>()?;
-    m.add_function(wrap_pyfunction!(defaults, m)?)?;
-    m.add_function(wrap_pyfunction!(locate, m)?)?;
-    m.add_function(wrap_pyfunction!(trial_datums, m)?)?;
-    m.add_function(wrap_pyfunction!(read_stations, m)?)?;
-    m.add_function(wrap_pyfunction!(write_stations, m)?)?;
-    m.add_function(wrap_pyfunction!(read_delays, m)?)?;
-    m.add_function(wrap_pyfunction!(write_delays, m)?)?;
-    m.add_function(wrap_pyfunction!(read_crh, m)?)?;
-    m.add_function(wrap_pyfunction!(write_crh, m)?)?;
-    m.add_function(wrap_pyfunction!(read_crt, m)?)?;
-    m.add_function(wrap_pyfunction!(write_crt, m)?)?;
-    m.add_function(wrap_pyfunction!(read_archive, m)?)?;
-    m.add_function(wrap_pyfunction!(write_archive, m)?)?;
-    m.add_function(wrap_pyfunction!(read_dataset, m)?)?;
-    m.add_function(wrap_pyfunction!(distance_azimuth, m)?)?;
+    functions!(m;
+        defaults, check_params, locate, trial_datums, read_stations, write_stations,
+        read_delays, write_delays, read_crh, write_crh, read_crt, write_crt, read_archive,
+        write_archive, read_dataset, distance_azimuth,
+    );
     m.add("DEFAULTS", all_defaults(m.py())?)?;
     // Centiseconds after the P's minute that an S on its phase card may have.
     m.add("CARD_CENTISECONDS", CARD_CENTISECONDS)?;

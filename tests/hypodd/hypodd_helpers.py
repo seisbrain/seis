@@ -7,18 +7,10 @@ from dataclasses import replace
 from functools import cache
 
 import numpy as np
-import pytest
-from conftest import env_flag
 from obspy.core.event import Arrival, Origin
 
 from aseis.hypodd._catalog import catalog_picks, collect
 from aseis.testing import make_synthetic_dataset
-
-#: Marks tests that take minutes; they run with ``ASEIS_SLOW_TESTS=1``.
-slow = pytest.mark.skipif(
-    not env_flag("ASEIS_SLOW_TESTS"),
-    reason="slow test (set ASEIS_SLOW_TESTS=1)",
-)
 
 #: ph2dt and hypoDD parameters for the small synthetic catalogs.
 SMALL = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200.0)
@@ -144,7 +136,9 @@ def write_hypodd_files(
     columns = ("id", "time", "latitude", "longitude", "depth")
     events = pd.DataFrame({k: inputs.events[k] for k in columns})
     ph2dt = {k: SMALL[k] for k in ("min_links", "min_observations", "max_distance")}
-    dt = hypodd.ph2dt(inputs.events, inputs.stations, picks, **ph2dt)["dt"]
+    dt = hypodd.catalog_differential_times_arrays(
+        inputs.events, inputs.stations, picks, **ph2dt
+    )["dt"]
     ct = pd.DataFrame(
         {
             "id_1": ids[dt["event_1"]],

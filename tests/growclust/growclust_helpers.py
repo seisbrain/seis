@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from functools import partial
 
 import numpy as np
 import pandas as pd
+import shared
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 from obspy import Catalog, UTCDateTime
@@ -214,42 +216,17 @@ def relative_error(xyz, true_xyz):
 ANY_FLOAT = st.floats(allow_nan=True, allow_infinity=True, width=64)
 #: The values a seeded ``Draws`` takes for "any float".
 SPECIAL_FLOATS = (np.nan, np.inf, -np.inf, 0.0, -0.0, -1.0, 1e-300, 1e300, -1e300)
-#: The seed of the statistics tests' samples.
-SAMPLE_SEED = 20261214
 
 
-class Draws:
-    """
-    The choices of a fuzz case builder: from hypothesis (``draw``) for the
-    robustness properties, or from a seeded numpy ``rng`` for the
-    statistics tests, whose samples must not depend on hypothesis's example
-    sequence (it mixes in constants from local modules, so it differs
-    between an editable install and a wheel, and with the modules
-    imported before).
-    """
-
-    def __init__(self, draw=None, rng=None):
-        assert (draw is None) != (rng is None)
-        self.draw, self.rng = draw, rng
-
-    def integer(self, lo: int, hi: int) -> int:
-        if self.draw is not None:
-            return self.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi, endpoint=True))
-
-    def boolean(self) -> bool:
-        return self.choice([False, True])
+class Draws(shared.Draws):
+    """:class:`shared.Draws` that also takes any iterable to choose from,
+    with any floats, arrays and optional keywords."""
 
     def choice(self, items):
         items = list(items)
         if self.draw is not None:
             return self.draw(st.sampled_from(items))
         return items[int(self.rng.integers(len(items)))]
-
-    def real(self, lo: float, hi: float) -> float:
-        if self.draw is not None:
-            return self.draw(st.floats(lo, hi))
-        return float(self.rng.uniform(lo, hi))
 
     def any_real(self) -> float:
         """Any float (finite or not)."""
@@ -287,7 +264,5 @@ class Draws:
         return {k: make(self) for k, make in builders.items() if self.boolean()}
 
 
-def seeded_cases(build, n: int, seed: int = SAMPLE_SEED) -> list:
-    """``n`` cases of ``build(Draws)`` from one seeded generator."""
-    d = Draws(rng=np.random.default_rng(seed))
-    return [build(d) for _ in range(n)]
+#: :func:`shared.seeded_cases` with the draws above.
+seeded_cases = partial(shared.seeded_cases, draws=Draws)

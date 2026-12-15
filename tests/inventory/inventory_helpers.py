@@ -11,7 +11,6 @@ import warnings
 import numpy as np
 import obspy
 import pytest
-from conftest import require_reference
 from obspy import UTCDateTime, read_inventory
 from obspy.core.inventory import Channel, Inventory, Network, Station
 from obspy.core.inventory.response import (
@@ -25,6 +24,7 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
     ResponseStage,
 )
+from shared import require_reference
 
 OBSPY = os.path.dirname(obspy.__file__)
 

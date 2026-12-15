@@ -11,13 +11,15 @@ the pick schema (:mod:`aseis.core.schema`) without ``event_id``, plus
 depend on the number of threads.
 """
 
+from aseis.pick._warnings import (
+    PickSkippedWarning,
+    PickWarning,
+    StationSkippedWarning,
+)
 from aseis.pick.core import (
     DEFAULTS,
     EXTRA_COLUMNS,
     METHODS,
-    PickSkippedWarning,
-    PickWarning,
-    StationSkippedWarning,
     ar_aic,
     ar_aic_arrays,
     baer,

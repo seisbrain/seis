@@ -84,6 +84,16 @@ pub struct HashParams {
     pub legacy_hash_v12: bool,
 }
 
+impl HashParams {
+    /// Check the parameters on their own, as [`focal_mechanisms`] checks
+    /// them before it reads the observations (without building the
+    /// mechanism grid).
+    pub fn validate(&self) -> Result<(), HashError> {
+        check_params(self)?;
+        crate::grid::check_spacing(self.grid_spacing)
+    }
+}
+
 impl Default for HashParams {
     fn default() -> Self {
         Self {
@@ -1006,6 +1016,27 @@ mod tests {
     use ndarray::{Array1, aview1};
 
     type Data = crate::testutil::Columns;
+
+    #[test]
+    fn validate_checks_the_parameters_alone() {
+        assert!(HashParams::default().validate().is_ok());
+        for p in [
+            HashParams {
+                grid_spacing: 0.5,
+                ..HashParams::default()
+            },
+            HashParams {
+                bad_fraction: 2.0,
+                ..HashParams::default()
+            },
+            HashParams {
+                n_trials: 0,
+                ..HashParams::default()
+            },
+        ] {
+            assert!(p.validate().is_err(), "{p:?}");
+        }
+    }
 
     /// ``n_events`` events of ``n_obs`` observations each, polarities from
     /// mechanism ``mech`` (every ``sp_every``-th observation an S/P ratio

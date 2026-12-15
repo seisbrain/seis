@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 import os
 import pickle
-import subprocess
 import sys
 import warnings
 
@@ -16,6 +15,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
+from shared import run_with_threads
 from stationxml_helpers import (
     RESPONSE,
     channel,
@@ -294,24 +294,16 @@ def test_parallel_reading_gives_the_same_document():
 
 
 SCRIPT = """
-import sys
-sys.path[:0] = [{tests!r}, {here!r}]
-from test_stationxml_bindings import big_document, parsed, summary
-sys.stdout.buffer.write(summary(parsed(big_document(), parallel=True)))
+import pickle, sys
+from test_inventory_stationxml_bindings import big_document, parsed, summary
+pickle.dump(summary(parsed(big_document(), parallel=True)), sys.stdout.buffer)
 """
 
 
 def test_thread_count_does_not_change_the_document():
     here = os.path.dirname(os.path.abspath(__file__))
-    script = SCRIPT.format(tests=os.path.dirname(here), here=here)
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", script], env=env, capture_output=True, check=True
-        )
-        results.append(proc.stdout)
-    assert results[0] == results[1] and len(results[0]) > 1000
+    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
+    assert len(one) > 1000
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
@@ -319,7 +311,7 @@ def test_runs_on_the_aseis_pool():
     here = os.path.dirname(os.path.abspath(__file__))
     assert_runs_on_aseis_pool(
         f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
-        "from test_stationxml_bindings import big_document\n"
+        "from test_inventory_stationxml_bindings import big_document\n"
         "import aseis._aseis.stationxml as sx\n"
         "sx.parse(big_document(), parallel=True)\n",
         threads=3,

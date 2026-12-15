@@ -577,3 +577,15 @@ def test_docstrings_document_every_parameter(name):
     assert sorted(entries) == sorted(params), name
     returns = sections.get("Returns", [])
     assert returns and not returns[0][0].isspace(), name
+
+
+@pytest.mark.parametrize("keyword", ["velocity_model", "s_velocity_model"])
+def test_a_3d_velocity_model_is_refused(dataset, keyword):
+    """Hypoinverse takes 1D models only and names the alternative."""
+    grid = dataset.model.to_grid(
+        [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    )
+    models = {"velocity_model": dataset.model, keyword: grid}
+    match = "Hypoinverse supports 1D velocity models only; .*aseis.nonlinloc.locate"
+    with pytest.raises(ValueError, match=match):
+        locate(dataset.catalog, dataset.inventory, **models)

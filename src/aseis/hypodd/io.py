@@ -20,6 +20,7 @@ import pandas as pd
 from aseis._aseis import hypodd as _hypodd
 from aseis.core import warnings as aw
 from aseis.core.velocity import VelocityModel
+from aseis.hypodd._warnings import DataDroppedWarning
 
 PathLike = str | os.PathLike
 
@@ -371,7 +372,7 @@ def read_ph2dt_inp(path: PathLike) -> dict:
     -------
     dict
         ``station_file``, ``phase_file`` and the parameters of
-        :func:`aseis.hypodd.ph2dt`.
+        :func:`aseis.hypodd.catalog_differential_times_arrays`.
     """
     return dict(_hypodd.parse_ph2dt_inp(_read(path)))
 
@@ -391,7 +392,8 @@ def write_ph2dt_inp(
     phase_file : str
         Name of the phase file.
     **params
-        Parameters of :func:`aseis.hypodd.ph2dt`; ``None`` or missing for the defaults.
+        Parameters of :func:`aseis.hypodd.catalog_differential_times_arrays`; ``None``
+        or missing for the defaults.
     """
     _write(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
 
@@ -457,7 +459,7 @@ def write_hypodd_inp(
 
 
 #: The hypoDD.inp parameters that :func:`read_inputs` passes on, under the
-#: names of :func:`aseis.hypodd.relocate_df`.
+#: names of :func:`aseis.hypodd.relocate_tables`.
 INPUT_PARAMETERS = (
     "phases",
     "max_distance",
@@ -475,9 +477,9 @@ INPUT_PARAMETERS = (
 
 def read_inputs(path: PathLike) -> dict:
     """
-    Read hypoDD.inp and its input files as keywords of ``relocate_df``.
+    Read hypoDD.inp and its input files as keywords of ``relocate_tables``.
 
-    ``aseis.hypodd.relocate_df(**read_inputs("hypoDD.inp"))`` relocates
+    ``aseis.hypodd.relocate_tables(**read_inputs("hypoDD.inp"))`` relocates
     what the compiled hypoDD would with that file.
 
     Parameters
@@ -499,7 +501,7 @@ def read_inputs(path: PathLike) -> dict:
     Raises
     ------
     ValueError
-        A cluster (CID) or event (ID) selection, which ``relocate_df`` does
+        A cluster (CID) or event (ID) selection, which ``relocate_tables`` does
         not take (:func:`aseis.hypodd.relocate_arrays` does), a missing file
         name for the data selected, or a layer top other than the first at
         or above depth 0.
@@ -515,7 +517,7 @@ def read_inputs(path: PathLike) -> dict:
     hypoDD reads event depths, layer tops and station elevations in one
     frame whose surface is depth 0: stations below it are put on it, and
     the first layer extends upward, so the first top is not used
-    (black-box findings; see the crate's PORTING.md). ``relocate_df`` puts
+    (black-box findings; see the crate's PORTING.md). ``relocate_tables`` puts
     that surface at the top of ``velocity_model``, so the model returned
     has its first top at 0 and the other tops as in the file; depths (m
     below sea level) and elevations (m) are those of the files. A
@@ -527,7 +529,7 @@ def read_inputs(path: PathLike) -> dict:
     inp = read_hypodd_inp(path)
     if inp["cluster"] != 0 or len(inp["event_ids"]):
         raise ValueError(
-            f"{path} selects a cluster (CID) or events (ID), which relocate_df "
+            f"{path} selects a cluster (CID) or events (ID), which relocate_tables "
             "does not take: use relocate_arrays (cluster, event_ids), or CID 0 "
             "and no ID lines"
         )
@@ -542,7 +544,7 @@ def read_inputs(path: PathLike) -> dict:
     if len(top) > 1 and top[1] <= 0.0:
         raise ValueError(
             f"{path} has a layer top other than the first at or above depth 0 "
-            f"({top[1]} km), where relocate_df puts hypoDD's surface"
+            f"({top[1]} km), where relocate_tables puts hypoDD's surface"
         )
     top[0] = 0.0
     events = read_events(file("events"))
@@ -582,9 +584,6 @@ def read_inputs(path: PathLike) -> dict:
         cc = read_dt_cc(file("dt_cc"), events, stations)
         otc = cc["origin_time_correction"]
         if otc.isna().any():
-            # _catalog imports this module.
-            from aseis.hypodd._catalog import DataDroppedWarning
-
             unknown = otc.isna().to_numpy()
             pairs = cc.loc[unknown, ["id_1", "id_2"]].drop_duplicates()
             aw.warn(

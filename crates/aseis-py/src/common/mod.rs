@@ -28,8 +28,17 @@
 //!   (``into_pyarray``, no copy) and text into pyarrow ``large_string``
 //!   arrays (built once in Rust, exported without a copy;
 //!   ``pd.array(a, dtype="str")`` wraps them without a copy too).
+//! * Tables passed as dicts of columns: [`Table`], typed getters by
+//!   column name (``t.f64("latitude")``), errors and zero-copy addresses
+//!   naming ``table['column']``, one length check ([`Table::same_len`]).
+//! * Settings: one [`settings!`] list per configuration struct gives the
+//!   keyword parser ([`settings::apply`], for ``**params``) and the dump
+//!   for ``DEFAULTS`` ([`settings::Settings::dump`]); see [`settings`].
+//! * Outputs of struct fields: [`columns!`] (``vec``, ``array``, ``text``
+//!   and ``scalar`` fields of a result struct into one dict).
 //! * Errors: [`value_error`] turns any ``Display`` error into
-//!   ``ValueError``.
+//!   ``ValueError``; use it rather than ``PyValueError::new_err``.
+//! * Registration: [`functions!`] adds a list of ``#[pyfunction]``s.
 //! * Parallel work: release the GIL with [`detach`], not ``py.detach``,
 //!   so rayon runs on aseis's own pool, which shrinks instead of panicking
 //!   when threads cannot be started. Prove it in the program's Python
@@ -42,6 +51,11 @@
 
 mod grid;
 pub(crate) mod proj;
+pub(crate) mod settings;
+mod table;
+
+pub(crate) use settings::settings;
+pub(crate) use table::Table;
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -1061,11 +1075,85 @@ impl<'py> Columns<'py> {
         Ok(self)
     }
 
+    /// Put any other value (a number, a nested dict) named `name`.
+    pub(crate) fn put_value<V: IntoPyObject<'py>>(&self, name: &str, v: V) -> PyResult<&Self> {
+        self.0.set_item(name, v)?;
+        Ok(self)
+    }
+
     /// The dict.
     pub(crate) fn into_dict(self) -> Bound<'py, PyDict> {
         self.0
     }
 }
+
+/// Fields of a result struct as a new [`Columns`] (or added to one with
+/// ``into``), each moved without a copy:
+///
+/// ```ignore
+/// let c = columns!(py, result; status, "x_error" => ex, array covariance, text remark);
+/// columns!(into c, result.summary; scalar n_events, scalar "rms" => rms_all);
+/// ```
+///
+/// Kinds: none (a ``Vec``, [`Columns::put`]), ``array`` (an n-dimensional
+/// ``Array``, [`Columns::put_array`]), ``text`` (strings,
+/// [`Columns::put_str`]), ``scalar`` (a plain value,
+/// [`Columns::put_value`]). A bare field is named as itself; ``"name" =>
+/// field`` renames it. Errors propagate with ``?``.
+macro_rules! columns {
+    (@put $c:ident, $s:expr; $(,)?) => {};
+    (@put $c:ident, $s:expr; array $name:literal => $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_array($name, $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; array $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_array(stringify!($f), $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; text $name:literal => $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_str($name, &$s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; text $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_str(stringify!($f), &$s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; scalar $name:literal => $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_value($name, $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; scalar $f:ident $(, $($rest:tt)*)?) => {
+        $c.put_value(stringify!($f), $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; $name:literal => $f:ident $(, $($rest:tt)*)?) => {
+        $c.put($name, $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (@put $c:ident, $s:expr; $f:ident $(, $($rest:tt)*)?) => {
+        $c.put(stringify!($f), $s.$f)?;
+        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
+    };
+    (into $c:expr, $src:expr; $($rest:tt)*) => {{
+        let columns = &$c;
+        $crate::common::columns!(@put columns, $src; $($rest)*);
+    }};
+    ($py:expr, $src:expr; $($rest:tt)*) => {{
+        let columns = $crate::common::Columns::new($py);
+        $crate::common::columns!(@put columns, $src; $($rest)*);
+        columns
+    }};
+}
+pub(crate) use columns;
+
+/// Add the ``#[pyfunction]``s to the module `m`:
+/// ``functions!(m; locate, check_params)``.
+macro_rules! functions {
+    ($m:expr; $($f:ident),* $(,)?) => {
+        $( $m.add_function(pyo3::wrap_pyfunction!($f, $m)?)?; )*
+    };
+}
+pub(crate) use functions;
 
 /// Fault normals and slip vectors (north, east, down) of mechanisms.
 ///

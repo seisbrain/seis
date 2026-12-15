@@ -35,7 +35,7 @@ SHIFTS = {"hshiftmax": 10.0, "vshiftmax": 10.0}
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic_dataset(
-        n_events=12, event_radius_km=2.0, depth_range_km=(8.0, 10.0), seed=5
+        n_events=12, event_radius=2.0, depth_range=(8.0, 10.0), seed=5
     )
 
 
@@ -57,7 +57,7 @@ def run(cat, dataset, dts, **kw):
     """The new preferred origins (None for an event that keeps its own) as
     (time ns, latitude, longitude, depth) and the binding results."""
     out, res = relocate(
-        cat, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS, **kw
+        cat, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS, **kw
     )
     rows = []
     for e in out:
@@ -134,20 +134,20 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
 
 @pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
-def test_catalog_index_names_catalog_positions(dataset, dts, dropped):
-    """``catalog_index`` gives each result row's position in the catalog,
+def test_event_index_names_catalog_positions(dataset, dts, dropped):
+    """``event_index`` gives each result row's position in the catalog,
     also when the tables leave an event out (at the start or in the
     middle); before it gave the row of the events table."""
     cat = dataset.catalog.copy()
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
         out, res = relocate(
-            cat, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS
+            cat, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
         )
     want = [k for k in range(len(cat)) if k != dropped]
-    np.testing.assert_array_equal(res["catalog_index"], want)
-    assert res["catalog_index"].dtype == np.int64
-    for row, k in enumerate(res["catalog_index"]):
+    np.testing.assert_array_equal(res["event_index"], want)
+    assert res["event_index"].dtype == np.int64
+    for row, k in enumerate(res["event_index"]):
         o = out[k].preferred_origin()
         assert (o.latitude, o.depth) == (
             res["events"]["latitude"][row],
@@ -156,15 +156,15 @@ def test_catalog_index_names_catalog_positions(dataset, dts, dropped):
     # Tables input: the row of the events table.
     tables = to_tables(dataset.catalog)
     _, res = relocate(
-        tables, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS
+        tables, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
     )
-    np.testing.assert_array_equal(res["catalog_index"], np.arange(len(cat)))
+    np.testing.assert_array_equal(res["event_index"], np.arange(len(cat)))
 
 
 @pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
-def test_catalog_index_of_a_mapping_of_tables(dataset, dts, dropped):
-    """For a mapping of tables, ``catalog_index`` is the row of its
+def test_event_index_of_a_mapping_of_tables(dataset, dts, dropped):
+    """For a mapping of tables, ``event_index`` is the row of its
     ``events`` table, also when the tables leave an event out (here one
     whose time datetime64[ns] cannot hold, in a datetime64[us] column);
     an event that only another table names has -1. Before: the row of the
@@ -181,32 +181,32 @@ def test_catalog_index_of_a_mapping_of_tables(dataset, dts, dropped):
             dataset.inventory,
             dts,
             dataset.model,
-            return_results=True,
+            return_arrays=True,
             **SHIFTS,
         )
     want = [k for k in range(len(ev)) if k != dropped]
-    np.testing.assert_array_equal(res["catalog_index"], want)
+    np.testing.assert_array_equal(res["event_index"], want)
     new = out.origins[out.origins["method_id"].str.endswith("growclust")]
     lat = dict(zip(new["event_id"], new["latitude"], strict=True))
-    for row, k in enumerate(res["catalog_index"]):
+    for row, k in enumerate(res["event_index"]):
         assert lat[ev["event_id"].iloc[k]] == res["events"]["latitude"][row]
     # An event named only by the origins table comes last, with -1.
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events.drop(index=3), "origins": tables.origins}
     _, res = relocate(
-        mapping, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS
+        mapping, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
     )
-    np.testing.assert_array_equal(res["catalog_index"], [*range(11), -1])
+    np.testing.assert_array_equal(res["event_index"], [*range(11), -1])
     # Without an events table every event is named only by other tables.
     _, res = relocate(
         {"origins": tables.origins},
         dataset.inventory,
         dts,
         dataset.model,
-        return_results=True,
+        return_arrays=True,
         **SHIFTS,
     )
-    np.testing.assert_array_equal(res["catalog_index"], [-1] * 12)
+    np.testing.assert_array_equal(res["event_index"], [-1] * 12)
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
@@ -478,7 +478,7 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     alone = ev["event_id"][11]
     d = dts[(dts["event_id_1"] != alone) & (dts["event_id_2"] != alone)]
     table, res = relocate_tables(
-        ev, dataset.inventory, d, dataset.model, return_results=True, **SHIFTS
+        ev, dataset.inventory, d, dataset.model, return_arrays=True, **SHIFTS
     )
     assert not table["relocated"][11] and table["relocated"][:11].all()
     assert table["time"][11] == ev["time"][11]
@@ -500,7 +500,7 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     ev = events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
     table, res = relocate_tables(
-        at, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS
+        at, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
     )
     offsets = res["events"]["time_offset"]
     assert (offsets > 0).any() and (offsets < 0).any()
@@ -510,7 +510,7 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     late = ev.assign(time=np.full(len(ev), np.datetime64(end, "ns")))
     with pytest.warns(TimeOutOfRangeWarning) as record:
         table, res = relocate_tables(
-            late, dataset.inventory, dts, dataset.model, return_results=True, **SHIFTS
+            late, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
         )
     lost = res["events"]["time_offset"] * 1e9 > 50_000
     assert 0 < lost.sum() < len(ev)
@@ -605,16 +605,15 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
 def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     """The size limit applies to event tables given as a mapping as well,
     on the count of their events table, before anything is read."""
-    from aseis._aseis import growclust as _gc
-
     from aseis.core.tables import to_tables
+    from aseis.growclust import core as gc_core
     from aseis.growclust._catalog import _n_events
 
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events, "origins": tables.origins}
     assert _n_events(mapping) == _n_events(tables) == len(dataset.catalog)
     assert _n_events({}) == 0
-    monkeypatch.setattr(_gc, "MAX_EVENTS", 5)
+    monkeypatch.setattr(gc_core, "LIMITS", {**gc_core.LIMITS, "max_events": 5})
     for given in (tables, mapping):
         with pytest.raises(ValueError, match="events: 12 rows"):
             relocate(given, dataset.inventory, dts, dataset.model)
@@ -636,7 +635,7 @@ def test_shared_result_columns(dataset, dts):
         dts.assign(cc=0.9),
         dataset.model,
         n_bootstrap=4,
-        return_results=True,
+        return_arrays=True,
         **SHIFTS,
     )
     assert table["cluster_size"].eq(12).all()
@@ -644,7 +643,7 @@ def test_shared_result_columns(dataset, dts):
         table["depth_uncertainty"], res["events"]["mad_z"] * 1000.0
     )
     # One cluster, every correlation above min_cc and every station within
-    # max_station_distance_km: every differential time of an event counts.
+    # max_station_distance: every differential time of an event counts.
     for phase, column in (("P", "n_dt_p"), ("S", "n_dt_s")):
         d = dts[dts["phase"] == phase]
         expected = [

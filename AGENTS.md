@@ -35,6 +35,29 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 - Prefer pure-Rust dependencies (e.g. `faer` or `nalgebra` for linear algebra) so wheels need no system libraries.
 - No coverage exclusions (`# pragma: no cover`, `#[coverage(off)]`). Use `assert!`/`debug_assert!` for internal invariants that cannot be reached.
 
+## Program API conventions
+
+Every program package has the same shape and the same names. A new program copies it; a deviation needs a reason in the program's docs.
+
+| Concept | Rule | Examples |
+|---|---|---|
+| Files | `__init__.py` re-exports only; `_warnings.py` holds the warning classes only; `_catalog.py` (private) collects inputs from event tables and builds result rows; `core.py` holds the public functions, `DEFAULTS`, `STATUS` and `LIMITS`; `io.py` reads and writes the original's files | `aseis.hash._warnings`, `aseis.hypodd.io` |
+| Layers | `<verb>` takes anything `aseis.core.tables.to_tables` reads (ObsPy, obsplus pydantic, `EventTables`) and returns the kind named by `output=` (`None`: the input's kind), with `inplace=`; `<verb>_tables` takes and returns DataFrames, only where the natural input is a table that is not a catalog (differential times, a pick table); `<verb>_arrays` takes numpy arrays and returns a dict of arrays, no pandas | `focal_mechanisms` / `focal_mechanisms_arrays`; `relocate` / `relocate_tables` / `relocate_arrays`; `associate` / `associate_tables` / `associate_arrays`; `filterpicker` / `filterpicker_arrays` |
+| Raw results | `return_arrays=False` on `<verb>` and `<verb>_tables`; `True` returns `(result, arrays)`, `arrays` being what `<verb>_arrays` returned | |
+| Keywords | flat, keyword-only, default `None` (the binding fills the Rust default, exported read-only as `DEFAULTS`); the catch-all is `**params`; no `config=` dicts | `n_trials=None`, `DEFAULTS["n_trials"]` |
+| Gathering keywords | `DEFAULTS.collect(locals(), names)` (`aseis.core.params`), not hand-written dicts | |
+| Positional inputs | `catalog`, `stations` (anything `aseis.core.stations` reads), `velocity_model`, then program data (`differential_times`, `picks`) | `associate(picks, stations, velocity_model)` |
+| Velocity models | `velocity_model`: a 1D `aseis.core.VelocityModel`, or a 3D `xr.Dataset` (`aseis.core.velocity.velocity_grid`) where supported (NonLinLoc takes one; GrowClust takes travel-time grids of one through `grids=`). 1D-only programs (HASH, Hypoinverse, HypoDD) raise `ValueError("<program> supports 1D velocity models only; ...")` naming the alternative | |
+| Units | No unit suffixes: the convention fixes them. Distances km; depths and elevations m in catalogs and event tables, km in arrays and velocity models; angles degrees (takeoff from the downward vertical, azimuth clockwise from north); velocities km/s; times `UTCDateTime`/`datetime64` in catalogs and tables, float seconds in arrays. Each docstring states the unit. | `max_station_distance`, not `max_station_distance_km`; `datum`, not `datum_km` |
+| Original names | A keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse `dxfix`, GrowClust `distmax` |
+| Legacy switches | `legacy_<original>: bool = None` (default off) reproduces the original where the rewrite fixes a bug | `legacy_hash_v12`, `legacy_hypoinverse141`, `legacy_obspy` |
+| Status codes | `STATUS`: code to meaning of the `status` column of the main per-event result (0 is success); other code columns `<KIND>_STATUS` | `aseis.hash.STATUS`, `aseis.hypodd.CLUSTER_STATUS` |
+| Limits | `LIMITS`: a read-only mapping of `max_<thing>` sizes a call refuses beyond, separate from `DEFAULTS` | `aseis.hypodd.LIMITS["max_events"]` |
+| Warnings | `<Prog>Warning(aw.AseisWarning)` is the base; each kind subclasses it and the shared kind it means (`aseis.core.warnings`); one aggregated warning per kind per call, emitted with `aw.warn_events(...)` directly (no per-program wrapper) | `aseis.hash.EventSkippedWarning` |
+| Bad parameters | unknown keyword: `TypeError` (`aseis.core.params.reject_unknown`, which names the replacement of a keyword of the original program); bad value: `ValueError("<name>: ...")`; checked before any catalog work through the binding's `check_params(**params)` | |
+| Binding | `crates/aseis-py/src/<prog>.rs`: one `common::settings!` list (gives `apply`, `dump` and `DEFAULTS`), `check_params`, inputs read through `common::Table` or views, outputs through `common::Columns`/`columns!`, work in `common::detach` | `hash.rs` |
+| I/O (Wave 3, R13) | `aseis.<prog>.io.read_<file>(path=None, *, text=None)` and `write_<file>`; until then the readers keep their present forms | |
+
 ## Bindings and zero copy
 
 - Take arrays as `PyReadonlyArray1/2<T>` and use `.as_array()` views; do not convert to `Vec` on the way in.
@@ -74,7 +97,7 @@ cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 
 Optional test switches: `ASEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linux x86_64 only), `ASEIS_SLOW_TESTS=1` runs the slow tests.
 
-Every on/off switch (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/conftest.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers. A reference test skips when its oracle is missing and fails instead when `ASEIS_REQUIRE_REFERENCE` is on.
+Every on/off switch (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers. A reference test skips when its oracle is missing and fails instead when `ASEIS_REQUIRE_REFERENCE` is on.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

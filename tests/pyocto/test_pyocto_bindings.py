@@ -3,9 +3,7 @@ zero copy, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
 
-import json
 import os
-import subprocess
 import sys
 
 import numpy as np
@@ -15,6 +13,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
+from shared import run_with_threads
 
 from aseis.testing import assert_runs_on_aseis_pool
 
@@ -412,17 +411,16 @@ def test_fuzz_table_files(nx, nz, delta, rest, tmp_path_factory):
 
 
 DETERMINISM = """
-import json, sys
+import pickle, sys
 import numpy as np
-sys.path.insert(0, {here!r})
 from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, synthetic_picks
 from aseis._aseis import pyocto as R
 stations = grid_stations(6)
 picks, _ = synthetic_picks(stations, 40, gap=20.0, false_per_event=20)
-ids = {{s: i for i, s in enumerate(stations["id"])}}
+ids = {s: i for i, s in enumerate(stations["id"])}
 v = np.full(80, VP)
 table = R.TravelTimeTable.from_velocities(v, v * VS / VP, 1.0, 200, 81)
-out = {{}}
+out = {}
 for name, model in [("0d", R.TravelTimeModel.homogeneous(VP, VS, 1.0)),
                     ("1d", R.TravelTimeModel.table(table, 1.0))]:
     for legacy in (False, True):
@@ -431,25 +429,15 @@ for name, model in [("0d", R.TravelTimeModel.homogeneous(VP, VS, 1.0)),
             picks["station"].map(ids).to_numpy(np.int64),
             (picks["phase"] == "S").to_numpy(np.int64), model=model,
             time_slicing=200.0, legacy_pyocto=legacy, **limits(stations), **SMALL)
-        out[f"{{name}}{{legacy}}"] = {{k: v.tolist() for k, v in r.items()}}
-print(json.dumps(out))
+        out[f"{name}{legacy}"] = dict(r)
+pickle.dump(out, sys.stdout.buffer)
 """
 
 
 def test_same_results_for_any_thread_count():
-    code = DETERMINISM.format(here=os.path.dirname(__file__))
-    runs = []
-    for threads in ("1", "3", None):
-        env = dict(os.environ)
-        env.pop("RAYON_NUM_THREADS", None)
-        if threads:
-            env["RAYON_NUM_THREADS"] = threads
-        proc = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, env=env
-        )
-        assert proc.returncode == 0, proc.stderr[-2000:]
-        runs.append(json.loads(proc.stdout))
-    assert runs[0] == runs[1] == runs[2]
+    runs = run_with_threads(
+        DETERMINISM, threads=("1", "3", None), path=[os.path.dirname(__file__)]
+    )
     assert all(len(r["time"]) > 30 for r in runs[0].values())
 
 

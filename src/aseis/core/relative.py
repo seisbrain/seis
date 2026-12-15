@@ -282,7 +282,7 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
 
 def catalog_differential_times(
     catalog,
-    max_separation_km: float = 10.0,
+    max_separation: float = 10.0,
     min_links: int = 1,
 ) -> pd.DataFrame:
     """
@@ -301,7 +301,7 @@ def catalog_differential_times(
     catalog : Catalog or EventTables
         The events and their picks: anything
         :func:`aseis.core.tables.to_tables` accepts.
-    max_separation_km : float, default 10.0
+    max_separation : float, default 10.0
         Largest distance between the hypocentres of a pair (km, straight
         line on the 6371 km sphere; a missing depth counts as 0).
     min_links : int, default 1
@@ -343,7 +343,7 @@ def catalog_differential_times(
     obs = obs.drop_duplicates(["event", "network", "station", "phase"])
     depth = np.nan_to_num(origins["depth"].to_numpy(dtype=np.float64)) / 1000.0
     xyz = geo.ecef_km(origins["latitude"], origins["longitude"], depth)
-    pairs = KDTree(xyz).query_pairs(max_separation_km, output_type="ndarray")
+    pairs = KDTree(xyz).query_pairs(max_separation, output_type="ndarray")
     if not len(pairs):
         return empty
     pairs = pd.DataFrame({"event": pairs.min(axis=1), "event_2": pairs.max(axis=1)})

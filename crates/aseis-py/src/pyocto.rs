@@ -2,9 +2,10 @@
 //!
 //! Inputs are borrowed numpy arrays (any strides, but aligned and with
 //! strides that are whole items); outputs are Rust vectors moved into
-//! numpy. Settings default to ``None``, which means the Rust default
-//! (``aseis_pyocto::Config::new``; see ``DEFAULTS``). Invalid input raises
-//! ``ValueError``.
+//! numpy. Settings are keyword arguments (``**params``) that default to
+//! ``None``, which means the Rust default (``aseis_pyocto::Config::new``;
+//! see ``DEFAULTS``); ``check_params`` checks them without data. Unknown
+//! settings raise ``TypeError``, other invalid input ``ValueError``.
 
 use std::sync::Arc;
 
@@ -17,8 +18,10 @@ use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::common::settings::{apply, dump};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, detach, rows_checked, same_len, value_error, view,
+    Addresses, MAX_ROWS, columns, detach, functions, rows_checked, same_len, settings, value_error,
+    view,
 };
 
 /// A 1D travel-time table: P and S first-arrival times (s) on ``nx`` x
@@ -372,32 +375,58 @@ impl PyModel {
     }
 }
 
+// The settings of :func:`associate` (keyword arguments).
+settings! { Config {
+    time_slicing, min_node_size, min_node_size_location, pick_match_tolerance,
+    min_interevent_time, exponential_edt, edt_pick_std, max_pick_overlap, n_picks, n_p_picks,
+    n_s_picks, n_p_and_s_picks, refinement_iterations, queue_memory_protection_dfs_size,
+    location_split_depth, location_split_return, min_pick_fraction, legacy_pyocto,
+} }
+
+/// The configuration for the search limits and the settings (keyword
+/// arguments of `function`), validated (``Config::checked``).
+fn config(
+    xlim: (f64, f64),
+    ylim: (f64, f64),
+    zlim: (f64, f64),
+    time_before: f64,
+    params: Option<&Bound<'_, PyDict>>,
+    function: &str,
+) -> PyResult<Config> {
+    let mut c = Config::new(xlim, ylim, zlim, time_before);
+    apply(&mut c, params, function)?;
+    c.checked().map_err(value_error)
+}
+
 /// The defaults of the settings (``Config::new``).
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let c = Config::new((0.0, 0.0), (0.0, 0.0), (0.0, 0.0), 0.0);
-    let d = PyDict::new(py);
-    d.set_item("time_slicing", c.time_slicing)?;
-    d.set_item("min_node_size", c.min_node_size)?;
-    d.set_item("min_node_size_location", c.min_node_size_location)?;
-    d.set_item("pick_match_tolerance", c.pick_match_tolerance)?;
-    d.set_item("min_interevent_time", c.min_interevent_time)?;
-    d.set_item("exponential_edt", c.exponential_edt)?;
-    d.set_item("edt_pick_std", c.edt_pick_std)?;
-    d.set_item("max_pick_overlap", c.max_pick_overlap)?;
-    d.set_item("n_picks", c.n_picks)?;
-    d.set_item("n_p_picks", c.n_p_picks)?;
-    d.set_item("n_s_picks", c.n_s_picks)?;
-    d.set_item("n_p_and_s_picks", c.n_p_and_s_picks)?;
-    d.set_item("refinement_iterations", c.refinement_iterations)?;
-    d.set_item(
-        "queue_memory_protection_dfs_size",
-        c.queue_memory_protection_dfs_size,
-    )?;
-    d.set_item("location_split_depth", c.location_split_depth)?;
-    d.set_item("location_split_return", c.location_split_return)?;
-    d.set_item("min_pick_fraction", c.min_pick_fraction)?;
-    d.set_item("legacy_pyocto", c.legacy_pyocto)?;
-    Ok(d)
+    dump(py, &Config::new((0.0, 0.0), (0.0, 0.0), (0.0, 0.0), 0.0))
+}
+
+/// Check the settings of :func:`associate` (keyword arguments) and, when
+/// given, its search limits ``xlim``, ``ylim``, ``zlim`` and
+/// ``time_before`` without any data: ``TypeError`` for an unknown name,
+/// ``ValueError`` for a bad value or an invalid combination
+/// (``Config::checked``, which :func:`associate` runs first).
+#[pyfunction]
+#[pyo3(signature = (*, xlim=None, ylim=None, zlim=None, time_before=None, **params))]
+fn check_params(
+    xlim: Option<(f64, f64)>,
+    ylim: Option<(f64, f64)>,
+    zlim: Option<(f64, f64)>,
+    time_before: Option<f64>,
+    params: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    let limit = |l: Option<(f64, f64)>| l.unwrap_or((0.0, 0.0));
+    config(
+        limit(xlim),
+        limit(ylim),
+        limit(zlim),
+        time_before.unwrap_or(0.0),
+        params,
+        "check_params",
+    )
+    .map(drop)
 }
 
 /// Associate picks into events.
@@ -409,8 +438,9 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 /// ``pick_phase`` (0 for P, 1 for S). ``model`` is the association model
 /// and ``location_model`` (default ``model``) the location model, both
 /// :class:`TravelTimeModel`. ``xlim``, ``ylim``, ``zlim`` (km) bound the
-/// search; ``time_before`` (s) is the overlap of the time slices. Settings
-/// of ``None`` take the value of ``DEFAULTS``.
+/// search; ``time_before`` (s) is the overlap of the time slices. The
+/// settings (``**params``) are those of ``DEFAULTS`` (see
+/// :func:`check_params`); ``None`` takes the default.
 ///
 /// Returns a dict: per event (in time order) ``time``, ``x``, ``y``,
 /// ``z`` and ``n_picks``; per assignment (grouped by event)
@@ -420,14 +450,8 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 #[pyo3(signature = (
     station_x, station_y, station_z, pick_time, pick_station, pick_phase, *,
     model, xlim, ylim, zlim, time_before, location_model=None,
-    station_p_residual=None, station_s_residual=None,
-    time_slicing=None, min_node_size=None, min_node_size_location=None,
-    pick_match_tolerance=None, min_interevent_time=None, exponential_edt=None,
-    edt_pick_std=None, max_pick_overlap=None, n_picks=None, n_p_picks=None,
-    n_s_picks=None, n_p_and_s_picks=None, refinement_iterations=None,
-    queue_memory_protection_dfs_size=None, location_split_depth=None,
-    location_split_return=None, min_pick_fraction=None, legacy_pyocto=None,
-    _debug_input_addresses=false
+    station_p_residual=None, station_s_residual=None, _debug_input_addresses=false,
+    **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn associate<'py>(
@@ -446,50 +470,10 @@ fn associate<'py>(
     location_model: Option<&PyModel>,
     station_p_residual: Option<PyReadonlyArray1<'py, f64>>,
     station_s_residual: Option<PyReadonlyArray1<'py, f64>>,
-    time_slicing: Option<f64>,
-    min_node_size: Option<f64>,
-    min_node_size_location: Option<f64>,
-    pick_match_tolerance: Option<f64>,
-    min_interevent_time: Option<f64>,
-    exponential_edt: Option<bool>,
-    edt_pick_std: Option<f64>,
-    max_pick_overlap: Option<u32>,
-    n_picks: Option<u32>,
-    n_p_picks: Option<u32>,
-    n_s_picks: Option<u32>,
-    n_p_and_s_picks: Option<u32>,
-    refinement_iterations: Option<u32>,
-    queue_memory_protection_dfs_size: Option<u32>,
-    location_split_depth: Option<u32>,
-    location_split_return: Option<u32>,
-    min_pick_fraction: Option<f64>,
-    legacy_pyocto: Option<bool>,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let mut c = Config::new(xlim, ylim, zlim, time_before);
-    macro_rules! set {
-        ($($name:ident),*) => { $( if let Some(v) = $name { c.$name = v; } )* };
-    }
-    set!(
-        time_slicing,
-        min_node_size,
-        min_node_size_location,
-        pick_match_tolerance,
-        min_interevent_time,
-        exponential_edt,
-        edt_pick_std,
-        max_pick_overlap,
-        n_picks,
-        n_p_picks,
-        n_s_picks,
-        n_p_and_s_picks,
-        refinement_iterations,
-        queue_memory_protection_dfs_size,
-        location_split_depth,
-        location_split_return,
-        min_pick_fraction,
-        legacy_pyocto
-    );
+    let c = config(xlim, ylim, zlim, time_before, params, "associate")?;
     let mut addr = Addresses::new(_debug_input_addresses);
     let sx = addr.view(&station_x, "station_x")?;
     let sy = addr.view(&station_y, "station_y")?;
@@ -538,12 +522,8 @@ fn associate<'py>(
     let out =
         detach(py, || run_associate(&stations, picks, &c, assoc, loc))?.map_err(value_error)?;
     let to_i64 = |v: Vec<usize>| v.into_iter().map(|x| x as i64).collect::<Vec<i64>>();
-    let cols = Columns::new(py);
-    cols.put("time", out.time)?
-        .put("x", out.x)?
-        .put("y", out.y)?
-        .put("z", out.z)?
-        .put("n_picks", to_i64(out.n_picks))?
+    let cols = columns!(py, out; time, x, y, z);
+    cols.put("n_picks", to_i64(out.n_picks))?
         .put("assignment_event", to_i64(out.assignment_event))?
         .put("assignment_pick", to_i64(out.assignment_pick))?
         .put("assignment_residual", out.assignment_residual)?;
@@ -555,7 +535,7 @@ fn associate<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTable>()?;
     m.add_class::<PyModel>()?;
-    m.add_function(wrap_pyfunction!(associate, m)?)?;
+    functions!(m; associate, check_params);
     m.add("DEFAULTS", defaults(m.py())?)?;
     Ok(())
 }

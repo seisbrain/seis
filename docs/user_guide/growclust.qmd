@@ -74,7 +74,7 @@ table = aseis.growclust.relocate_tables(
     stations,
     io.read_differential_times("xcordata.txt", 12),  # tdif_fmt 12: t1 - t2
     io.read_velocity_model(
-        "vzmodel.txt", datum_km=stations["elevation"].mean() / 1000
+        "vzmodel.txt", datum=stations["elevation"].mean() / 1000
     ),
 )
 row = table.iloc[0]
@@ -87,7 +87,7 @@ os.chdir(home)
 ```
 
 - **Model datum:** the file's depths are below GrowClust's datum (the mean station elevation with station format 2, else sea level); `read_velocity_model` takes it and returns depths below sea level.
-- **Gradients:** GrowClust interpolates between model points; aseis uses thin constant layers (`gradient_step_km`).
+- **Gradients:** GrowClust interpolates between model points; aseis uses thin constant layers (`gradient_step`).
 - **Ids:** event ids are the file's numbers, as text.
 - `read_nll_grid` reads NonLinLoc grids for GrowClust3D. All readers: [reference](../reference/index.qmd#growclust-files).
 
@@ -110,7 +110,7 @@ os.chdir(home)
 | `grids` | `None` | `ttabsrc = nllgrid`, `fdir_ttab` | `("NET.STA", "P"/"S")` → grid; selects GrowClust3D. |
 | `projection` | `None` | `proj`, `lat0`, `lon0`, `rotANG` | `Projection`; selects GrowClust3D (default: the grids'). |
 | `min_cc` | 0.6 | `rmin` | Smallest correlation of a good observation. |
-| `max_station_distance_km` | 80.0 | `delmax` | Largest station distance (km), good observation. |
+| `max_station_distance` | 80.0 | `delmax` | Largest station distance (km), good observation. |
 | `min_cc_keep` | 0.0 | `rmincut` | Smallest correlation to keep an observation. |
 | `min_pair_cc` | 0.0 | `rpsavgmin` | Smallest mean correlation to keep an event pair. |
 | `min_good` | 0 | `ngoodmin` | Fewest good observations to keep an event pair. |
@@ -135,7 +135,7 @@ os.chdir(home)
 | `nbeststa` | 24 | `nbeststa` | GrowClust3D: best correlations averaged into pair similarity. |
 | `torgdifmax` | 10.0 | `torgdifmax` | GrowClust3D: largest origin-time correction (s) of a merge. |
 | `shallow` | `"flat"` | `shallowmode` | GrowClust3D, above the grid: `"flat"`, `"reflect"`, `"linear"`, `"throw"`. |
-| `return_results` | `False` | none | Also return clusters, merges and bootstrap samples. |
+| `return_arrays` | `False` | none | Also return clusters, merges and bootstrap samples. |
 :::
 
 Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; GrowClust3D options without `projection` or `grids` raise `ValueError`.

@@ -58,7 +58,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
             data["dts"],
             grids=data["grids"],
             vpvs_factor=VPVS,
-            return_results=True,
+            return_arrays=True,
         )
     model = VelocityModel(depth=[0.0], vp=[VP], vs=[VP / VPVS])
     cat1, res1 = relocate(
@@ -67,7 +67,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
         data["dts"],
         model,
         projection=proj,
-        return_results=True,
+        return_arrays=True,
     )
     before = relative_error(positions(data["catalog"], proj), data["true_xyz"])
     err3 = relative_error(positions(cat3, proj), data["true_xyz"])
@@ -77,7 +77,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
     assert err1 > 2.5 * err3, (err1, err3)
     for res in (res3, res1):
         assert (res["events"]["cluster_size"] == 12).all()
-        assert res["datum_km"] == 0.0
+        assert res["datum"] == 0.0
     assert res3["summary"]["rms_p"] < 0.006
     assert res1["summary"]["rms_p"] > 2 * res3["summary"]["rms_p"]
     # Origins carry the depth in m and the cluster comment.
@@ -97,7 +97,7 @@ def test_bootstrap_and_options(data):
         maxlink=6,
         nbeststa=10,
         shallow="reflect",
-        return_results=True,
+        return_arrays=True,
     )
     assert res["bootstrap"]["latitude"].shape == (4, 12)
     assert np.isfinite(res["events"]["mad_h"]).all()
@@ -289,7 +289,7 @@ def test_nonlinloc_grids_are_memory_mapped(tmp_path, data):
         grids={key: wrapped for key in data["grids"] if key[1] == "P"},
         projection=data["projection"],
         vpvs_factor=VPVS,
-        return_results=True,
+        return_arrays=True,
     )
     assert res["summary"]["n_relocated"] >= 6
     # A transform with an equivalent names no workaround.

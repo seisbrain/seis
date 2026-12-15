@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import require_reference
 from hypodd_helpers import (
     OTC,
     file_arrays,
@@ -18,6 +17,7 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
+from shared import require_reference
 
 import aseis.hypodd as hypodd
 from aseis.hypodd import io
@@ -273,7 +273,7 @@ def test_published_formats_round_trip(formats, tmp_path):
 
 def test_relocation_outputs_round_trip(tmp_path, arrays):
     inputs, picks, _ = arrays
-    p = hypodd.ph2dt(
+    p = hypodd.catalog_differential_times_arrays(
         inputs.events,
         inputs.stations,
         picks,
@@ -396,14 +396,14 @@ INP = dict(solver="svd", min_obs_ct=4, min_obs_cc=4)
 
 
 def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
-    """relocate_df on read_inputs gives what relocate_arrays gives on the
+    """relocate_tables on read_inputs gives what relocate_arrays gives on the
     file contents: the names, units, origin time corrections and hypoDD.inp
     parameters all carry over. File names are read from the directory of
     hypoDD.inp, not the working directory."""
     write_hypodd_files(tmp_path, **INP)
     with pytest.warns(hypodd.DataDroppedWarning, match=r"OTC -999\) dropped"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    out = hypodd.relocate_df(**inputs)
+    out = hypodd.relocate_tables(**inputs)
     expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
     assert out["relocated"].all() and (expected["status"] == 0).all()
     assert list(out["event_id"].astype(int)) == list(range(1, len(out) + 1))
@@ -445,7 +445,7 @@ def test_read_inputs_by_data_selection(tmp_path):
         (raw["dt"] - raw["origin_time_correction"])[known],
     )
     # The same as relocate_arrays on the files, unknown OTCs included.
-    out = hypodd.relocate_df(**cc)
+    out = hypodd.relocate_tables(**cc)
     arrays = file_arrays(tmp_path)
     del arrays["catalog_dt"]
     expected = hypodd.relocate_arrays(**arrays)["events"]
@@ -455,7 +455,7 @@ def test_read_inputs_by_data_selection(tmp_path):
 
 
 def test_read_inputs_errors(tmp_path):
-    """A cluster or event selection, which relocate_df does not take, and a
+    """A cluster or event selection, which relocate_tables does not take, and a
     data file hypoDD.inp does not name are ValueErrors."""
     write_hypodd_files(tmp_path, data="ct", cluster=1, **INP)
     with pytest.raises(ValueError, match=r"cluster \(CID\) or events \(ID\)"):
@@ -479,7 +479,7 @@ def test_read_inputs_errors(tmp_path):
 def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     """
     hypoDD reads depths, layer tops and elevations in one frame whose surface
-    is depth 0, and does not use its first layer top. relocate_df on
+    is depth 0, and does not use its first layer top. relocate_tables on
     read_inputs therefore equals the crate run on the raw file values (the
     frame of the Rust oracle tests) with the layer tops moved by
     ``top_shift`` km, and a different first top changes nothing. With the
@@ -492,7 +492,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     np.testing.assert_array_equal(
         inputs["velocity_model"].depth, [0.0, *inp["model_top"][1:]]
     )
-    out = hypodd.relocate_df(**inputs)
+    out = hypodd.relocate_tables(**inputs)
     raw = relocate_in_file_frame(tmp_path, kinds=("ct",))
     assert out["relocated"].all()
     for column in ("latitude", "longitude"):
@@ -510,7 +510,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
 
 
 def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
-    """A second layer top at or above depth 0 has no place in relocate_df,
+    """A second layer top at or above depth 0 has no place in relocate_tables,
     whose model top is hypoDD's surface."""
     write_hypodd_files(tmp_path, data="ct", top_shift=-4.0, **INP)
     with pytest.raises(ValueError, match=r"layer top other than the first"):

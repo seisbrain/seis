@@ -8,9 +8,9 @@ import warnings
 
 import numpy as np
 import pytest
-from conftest import requires_reference
 from hash_helpers import add_arrivals, preferred, rotation, shifted, true_origins
 from obspy.core.event import OriginUncertainty
+from shared import requires_reference
 
 from aseis.core.params import Defaults
 from aseis.hash import DEFAULTS, focal_mechanisms
@@ -28,8 +28,8 @@ def dataset():
         n_events=24,
         n_stations=24,
         mechanism=MECHANISM,
-        station_radius_km=50.0,
-        depth_range_km=(4.0, 18.0),
+        station_radius=50.0,
+        depth_range=(4.0, 18.0),
         seed=11,
     )
     ds = add_arrivals(true_origins(ds))

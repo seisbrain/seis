@@ -327,7 +327,7 @@ class OctoAssociator:
                     )
         out.pop("n_threads", None)
         out.pop("node_log_interval", None)
-        _settings(out)
+        _settings(out, "OctoAssociator")
         return limits | out
 
     def associate(

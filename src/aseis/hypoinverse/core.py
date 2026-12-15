@@ -9,16 +9,19 @@ import pandas as pd
 
 from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
+from aseis.core import warnings as aw
 from aseis.core.checks import as_1d
-from aseis.core.params import Defaults
+from aseis.core.params import Defaults, reject_unknown
 from aseis.core.stations import StationsLike
-from aseis.core.velocity import VelocityModel
+from aseis.core.velocity import VelocityModel, require_1d
 from aseis.hypoinverse import _catalog
 from aseis.hypoinverse._catalog import (
     STATUS,
-    PickSkippedWarning,
     layered_model,
     weight_codes,
+)
+from aseis.hypoinverse._warnings import (
+    PickSkippedWarning,
 )
 
 CrustModel = _hyp.CrustModel
@@ -98,11 +101,6 @@ _REPLACED = {
     "workdir": "the rewrite runs in memory and writes no files",
     "timeout": "the rewrite runs in memory; there is no program to stop",
 }
-
-
-def _given(values: dict) -> dict:
-    """The location settings in ``values`` that are not None."""
-    return {k: values[k] for k in _SETTINGS if values[k] is not None}
 
 
 def _binding(settings: dict) -> dict:
@@ -357,7 +355,7 @@ def locate_arrays(
     Arrays of the right dtype (float64, int64) are used without copying,
     and the models are shared, not copied.
     """
-    settings = _binding(_given(locals()))
+    settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
     f, i = np.float64, np.int64
     _check_lines(pick_time, pick_line, skipped_event, skipped_line)
     options = {
@@ -419,6 +417,8 @@ def _check_lines(pick_time, pick_line, skipped_event, skipped_line) -> None:
 
 def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
     """The P model and the S model keywords of ``locate_arrays``."""
+    for model in (velocity_model, s_velocity_model):
+        require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
     if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
         velocity_model = velocity_model[1]  # (name, model) from read_crh
     if isinstance(velocity_model, VelocityModel):
@@ -478,7 +478,8 @@ def locate(
     legacy_hypoinverse141: bool | None = None,
     output: str | None = None,
     inplace: bool = False,
-    **replaced,
+    return_arrays: bool = False,
+    **extra,
 ):
     """
     Locate the events of a catalog with the Hypoinverse rewrite.
@@ -505,7 +506,8 @@ def locate(
         the station datum (stations are placed on the model surface) and
         whose S velocities give S travel times; or a :data:`CrustModel`
         (CRH, CRT, CRL or CRV, or the ``(name, model)`` of ``read_crh``)
-        for P.
+        for P. Hypoinverse supports 1D models only: a 3D model raises
+        ``ValueError`` (:func:`aseis.nonlinloc.locate` takes one).
     s_velocity_model : CrustModel, optional
         S model for a :data:`CrustModel` P model [SAL].
     vp_vs : float, default 1.73
@@ -596,6 +598,8 @@ def locate(
         ``catalog`` (events that were not located, and the picks and other
         origins of the others), so deepcopy the result to edit those. Every
         output event has its own lists.
+    return_arrays : bool, default False
+        Also return the dict of arrays of :func:`locate_arrays`.
 
     Returns
     -------
@@ -605,7 +609,8 @@ def locate(
         sea level) with arrivals linked to the picks (residual, weight,
         distance, azimuth and takeoff angle), quality, uncertainties and
         comments with the model depth, depth datum, principal errors,
-        remark and quality letter. Other events are unchanged.
+        remark and quality letter. Other events are unchanged. With
+        ``return_arrays``, the tuple ``(catalog, arrays)``.
 
     Warns
     -----
@@ -651,12 +656,9 @@ def locate(
     tables leave out are unchanged, with the shared
     ``EventSkippedWarning`` (:mod:`aseis.core.tables`).
     """
-    for key in replaced:
-        if key in _REPLACED:
-            raise TypeError(f"locate() does not take {key!r}: {_REPLACED[key]}")
-        raise TypeError(f"locate() got an unexpected keyword argument {key!r}")
+    reject_unknown("locate", extra, _REPLACED)
     output = T.check_output(output, source=catalog, inplace=inplace)
-    settings = _given(locals())
+    settings = DEFAULTS.collect(locals(), _SETTINGS)
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
     weight_codes(np.zeros(0), thresholds)  # checks the thresholds
@@ -681,13 +683,14 @@ def locate(
         **s_kw,
         **settings,
     )
-    return T.output_results(
+    result = T.output_results(
         catalog,
         inputs.tables,
         _results(inputs, out),
         output=output,
         inplace=inplace,
     )
+    return (result, out) if return_arrays else result
 
 
 def _check(p_model, s_kw: dict, settings: dict) -> None:
@@ -721,11 +724,12 @@ def _results(inputs: _catalog.Inputs, out: dict) -> dict:
     located = np.flatnonzero((status == 0) & ~out["stopped_far"])
     picks = inputs.picks
     skipped = out["pick_skipped"]
-    _catalog.warn(
+    aw.warn_events(
         PickSkippedWarning,
         "more than 6 minutes from their event's reference minute left out",
-        picks.loc[skipped, "pick_id"].tolist(),
-        "pick(s)",
+        picks.loc[skipped, "pick_id"],
+        noun="pick(s)",
+        count=int(skipped.sum()),
     )
     _catalog.warn_failed(inputs, failed)
     event = picks["event"].to_numpy(dtype=np.int64)

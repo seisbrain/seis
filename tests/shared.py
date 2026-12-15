@@ -1,0 +1,243 @@
+"""Helpers shared by the test directories (``from shared import ...``).
+
+``tests/`` is on ``sys.path`` (pytest puts the directory of
+``tests/conftest.py`` there), and no test directory has a module of this
+name, so every directory imports the same module. Helpers that ship in the
+wheel belong in :mod:`aseis.testing` instead; these need pytest or
+hypothesis.
+"""
+
+from __future__ import annotations
+
+import os
+import pickle
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from obspy.core.event import Catalog
+
+from aseis.core.programs import available_programs
+
+# --------------------------------------------------------------------------
+# environment switches and markers
+# --------------------------------------------------------------------------
+
+_OFF = ("", "0", "false", "no", "off")
+_ON = ("1", "true", "yes", "on")
+
+
+def env_flag(name: str) -> bool:
+    """
+    Whether the environment switch ``name`` (``ASEIS_REQUIRE_REFERENCE``,
+    ``ASEIS_SLOW_TESTS``, ...) is on. One rule for every switch, the same
+    as ``aseis_core::env::flag`` in Rust: off when unset, empty, ``0``,
+    ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
+    (case-insensitive, surrounding ASCII whitespace ignored); any other value
+    raises ``ValueError``, so a misspelled switch cannot silently skip.
+    """
+    value = os.environ.get(name, "").strip(" \t\n\x0c\r").lower()
+    if value in _OFF:
+        return False
+    if value in _ON:
+        return True
+    raise ValueError(
+        f"{name}={os.environ[name]!r} is neither on (1, true, yes, on) nor "
+        "off (unset, empty, 0, false, no, off)"
+    )
+
+
+def require_reference() -> bool:
+    """Whether a missing reference oracle must fail instead of skip."""
+    return env_flag("ASEIS_REQUIRE_REFERENCE")
+
+
+def requires_reference(*programs: str):
+    """Skip a test unless the named original (reference) programs are built.
+
+    With ``ASEIS_REQUIRE_REFERENCE`` on (:func:`env_flag`) a missing program
+    fails at collection instead, so a CI job that is meant to compare
+    against the originals cannot pass vacuously.
+    """
+    required = require_reference()  # (read first: a bad value always fails)
+    have = set(available_programs())
+    missing = [p for p in programs if p not in have]
+    if missing and required:
+        raise RuntimeError(
+            "ASEIS_REQUIRE_REFERENCE is set but reference programs are "
+            f"missing: {missing}"
+        )
+    return pytest.mark.skipif(
+        bool(missing),
+        reason=f"reference programs not built: {missing} "
+        "(run scripts/build_reference.sh and set ASEIS_BIN_DIR)",
+    )
+
+
+#: Marks tests that take minutes or gigabytes; they run with
+#: ``ASEIS_SLOW_TESTS=1``.
+slow = pytest.mark.skipif(
+    not env_flag("ASEIS_SLOW_TESTS"), reason="slow test (set ASEIS_SLOW_TESTS=1)"
+)
+
+# --------------------------------------------------------------------------
+# fuzz cases
+# --------------------------------------------------------------------------
+
+#: The seed of the sampled fuzz cases of the statistics tests.
+SAMPLE_SEED = 20261214
+
+
+class Draws:
+    """
+    The choices of a fuzz case builder: from hypothesis (``draw``) for the
+    robustness properties, or from a seeded numpy ``rng`` for the
+    statistics tests, whose samples must not depend on hypothesis's example
+    sequence (which mixes in constants from local modules, so it differs
+    between an editable install and a wheel, and with the modules imported).
+
+    A program that needs more kinds of draws subclasses this. The seeded
+    samples have measured success fractions, so the generator calls each
+    method makes (their kind and order) must not change.
+    """
+
+    def __init__(self, draw=None, rng=None):
+        assert (draw is None) != (rng is None)
+        self.draw, self.rng = draw, rng
+
+    def integer(self, lo: int, hi: int) -> int:
+        if self.draw is not None:
+            return self.draw(st.integers(lo, hi))
+        return int(self.rng.integers(lo, hi, endpoint=True))
+
+    def boolean(self) -> bool:
+        return self.choice([False, True])
+
+    def choice(self, items):
+        if self.draw is not None:
+            return self.draw(st.sampled_from(items))
+        return items[int(self.rng.integers(len(items)))]
+
+    def real(self, lo: float, hi: float) -> float:
+        if self.draw is not None:
+            return self.draw(st.floats(lo, hi))
+        return float(self.rng.uniform(lo, hi))
+
+
+def seeded_cases(build, n: int, seed: int = SAMPLE_SEED, draws=Draws) -> list:
+    """``n`` cases of ``build(draws)`` from one seeded generator."""
+    d = draws(rng=np.random.default_rng(seed))
+    return [build(d) for _ in range(n)]
+
+
+def run_fuzz(build, check, success, *, sampled: bool, max_examples=150, draws=Draws):
+    """Run ``check`` on the cases ``build(draws)`` makes: it returns whether
+    the case reached the successful path, or raises ValueError or
+    TypeError. ``sampled`` cases come from a generator seeded with
+    :data:`SAMPLE_SEED`, and the fraction of them that succeed must be
+    within ``success`` (low, high): the measured fractions, noted at each
+    call (``pytest -s`` prints them), with a margin. The high bound keeps
+    the perturbations reaching the error paths. hypothesis cases fail only
+    on a crash."""
+    outcomes = []
+
+    def one(case):
+        try:
+            outcomes.append(bool(check(case)))
+        except (ValueError, TypeError):
+            outcomes.append(False)
+
+    if sampled:
+        rng = np.random.default_rng(SAMPLE_SEED)
+        for _ in range(max_examples):
+            one(build(draws(rng=rng)))
+    else:
+
+        @settings(
+            max_examples=max_examples,
+            deadline=None,
+            suppress_health_check=[HealthCheck.too_slow],
+        )
+        @given(st.data())
+        def run(data):
+            one(build(draws(draw=data.draw)))
+
+        run()
+    assert outcomes
+    print(f"{check.__qualname__}: {sum(outcomes)} of {len(outcomes)} succeeded")
+    if sampled:
+        assert len(outcomes) == max_examples
+        low, high = success
+        assert low <= np.mean(outcomes) <= high, (np.mean(outcomes), len(outcomes))
+
+
+# --------------------------------------------------------------------------
+# thread-count determinism
+# --------------------------------------------------------------------------
+
+
+def assert_same(a, b, where: str = "result") -> None:
+    """``a`` and ``b`` are equal: dicts (same keys), lists and tuples (same
+    length) compared item by item, everything else exactly with
+    :func:`numpy.testing.assert_array_equal` (NaN equals NaN; same shape
+    and dtype)."""
+    if isinstance(a, dict):
+        assert isinstance(b, dict), where
+        assert a.keys() == b.keys(), where
+        for key in a:
+            assert_same(a[key], b[key], f"{where}[{key!r}]")
+    elif isinstance(a, list | tuple):
+        assert type(a) is type(b) and len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            assert_same(x, y, f"{where}[{i}]")
+    elif isinstance(a, str | bytes):
+        assert a == b, where
+    else:
+        np.testing.assert_array_equal(a, b, err_msg=where, strict=True)
+
+
+def run_with_threads(script: str, threads=("1", "4"), path=()) -> list:
+    """Run ``script`` in a fresh interpreter once per thread count
+    (``RAYON_NUM_THREADS``; ``None`` leaves it unset), with the directories
+    ``path`` first on ``sys.path``. The script writes a pickle to stdout.
+    Asserts the results are the same (:func:`assert_same`) and returns them,
+    one per thread count."""
+    code = f"import sys\nsys.path[:0] = {[str(p) for p in path]!r}\n{script}"
+    results = []
+    for n in threads:
+        env = dict(os.environ)
+        env.pop("RAYON_NUM_THREADS", None)
+        if n is not None:
+            env["RAYON_NUM_THREADS"] = str(n)
+        proc = subprocess.run(
+            [sys.executable, "-c", code], env=env, capture_output=True, check=False
+        )
+        assert proc.returncode == 0, proc.stderr.decode(errors="replace")[-4000:]
+        results.append(pickle.loads(proc.stdout))
+    for n, other in zip(threads[1:], results[1:], strict=True):
+        assert_same(results[0], other, f"threads={threads[0]} vs {n}")
+    return results
+
+
+# --------------------------------------------------------------------------
+# catalogs
+# --------------------------------------------------------------------------
+
+
+class Unreadable(Catalog):
+    """A catalog that fails when its events are read, in any way: to show
+    that parameters are checked before the catalog is read."""
+
+    @property
+    def events(self):
+        raise AssertionError("the catalog was read")
+
+    @events.setter
+    def events(self, value):
+        pass
+
+    def __iter__(self):
+        raise AssertionError("the catalog was read")

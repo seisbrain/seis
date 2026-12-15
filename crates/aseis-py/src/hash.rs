@@ -15,12 +15,15 @@ use aseis_hash::{
 };
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
 
-use crate::common::{Addresses, Columns, MAX_ROWS, count, detach, rows_checked, value_error, view};
+use crate::common::settings::{Settings, apply, dump};
+use crate::common::{
+    Addresses, MAX_ROWS, columns, count, detach, functions, rows_checked, settings, value_error,
+    view,
+};
 
 /// HASH's takeoff angle (from the upward vertical) as QuakeML's (from the
 /// downward vertical), and back: the conversion is its own inverse.
@@ -143,89 +146,43 @@ impl PyTakeoffTable {
 
 /// The result columns, moved into numpy without a copy.
 fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
-    let out = Columns::new(py);
-    macro_rules! put {
-        ($($name:ident),*) => {
-            $(out.put(stringify!($name), r.$name)?;)*
-        };
-    }
-    put!(
-        failure,
-        quality,
-        n_polarities,
-        n_sp_ratios,
-        azimuthal_gap,
-        takeoff_gap,
-        n_acceptable,
-        n_depth_above_table,
-        n_depth_below_table,
-        invalid_observation,
-        solution_event,
-        strike,
-        dip,
-        rake,
-        fault_plane_uncertainty,
-        aux_plane_uncertainty,
-        probability,
-        misfit_fraction,
-        sp_misfit,
-        station_distribution_ratio,
-        solution_quality,
-        acceptable_event,
-        acceptable_strike,
-        acceptable_dip,
-        acceptable_rake,
-        used_event,
-        used_observation,
-        used_azimuth,
-        used_takeoff
+    let out = columns!(py, r;
+        "status" => failure, quality, n_polarities, n_sp_ratios, azimuthal_gap, takeoff_gap,
+        n_acceptable, n_depth_above_table, n_depth_below_table, invalid_observation,
+        solution_event, strike, dip, rake, fault_plane_uncertainty, aux_plane_uncertainty,
+        probability, misfit_fraction, sp_misfit, station_distribution_ratio,
+        solution_quality, acceptable_event, acceptable_strike, acceptable_dip,
+        acceptable_rake, used_event, used_observation, used_azimuth, used_takeoff,
     );
     Ok(out.into_dict())
 }
 
-/// Fill ``HashParams`` from optional arguments (``None``: the default).
-#[allow(clippy::too_many_arguments)]
-fn params(
-    min_observations: Option<i64>,
-    max_azimuthal_gap: Option<f64>,
-    max_takeoff_gap: Option<f64>,
-    grid_spacing: Option<f64>,
-    n_trials: Option<i64>,
-    max_mechanisms: Option<i64>,
-    max_output: Option<i64>,
-    bad_fraction: Option<f64>,
-    max_distance: Option<f64>,
-    cutoff_angle: Option<f64>,
-    min_multiple_probability: Option<f64>,
-    use_sp_ratios: Option<bool>,
-    sp_noise: Option<f64>,
-    seed: Option<i64>,
-    legacy_hash_v12: Option<bool>,
-) -> PyResult<HashParams> {
-    let d = HashParams::default();
-    let n = |name, v: Option<i64>, default| v.map_or(Ok(default), |v| count(name, v));
-    Ok(HashParams {
-        min_observations: n("min_observations", min_observations, d.min_observations)?,
-        max_azimuthal_gap: max_azimuthal_gap.unwrap_or(d.max_azimuthal_gap),
-        max_takeoff_gap: max_takeoff_gap.unwrap_or(d.max_takeoff_gap),
-        grid_spacing: grid_spacing.unwrap_or(d.grid_spacing),
-        n_trials: n("n_trials", n_trials, d.n_trials)?,
-        max_mechanisms: n("max_mechanisms", max_mechanisms, d.max_mechanisms)?,
-        max_output: n("max_output", max_output, d.max_output)?,
-        bad_fraction: bad_fraction.unwrap_or(d.bad_fraction),
-        max_distance: max_distance.unwrap_or(d.max_distance),
-        cutoff_angle: cutoff_angle.unwrap_or(d.cutoff_angle),
-        min_multiple_probability: min_multiple_probability.unwrap_or(d.min_multiple_probability),
-        use_sp_ratios: use_sp_ratios.unwrap_or(d.use_sp_ratios),
-        sp_noise: sp_noise.unwrap_or(d.sp_noise),
-        seed: match seed {
-            None => d.seed,
-            Some(s) => u64::try_from(s).map_err(|_| {
-                PyValueError::new_err(format!("seed must not be negative, got {s}"))
-            })?,
-        },
-        legacy_hash_v12: legacy_hash_v12.unwrap_or(d.legacy_hash_v12),
-    })
+// The keyword parameters (``**params``), by their Python names.
+settings! { HashParams {
+    min_observations, max_azimuthal_gap, max_takeoff_gap, grid_spacing, n_trials,
+    max_mechanisms, max_output, bad_fraction, max_distance, cutoff_angle,
+    min_multiple_probability, use_sp_ratios, sp_noise, seed, legacy_hash_v12,
+} }
+
+/// ``HashParams`` from the keyword parameters of `function` (``None``: the
+/// default).
+fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashParams> {
+    let mut p = HashParams::default();
+    apply(&mut p, params, function)?;
+    Ok(p)
+}
+
+/// Check the keyword parameters of :func:`focal_mechanisms` without any
+/// data: ``TypeError`` for an unknown name, ``ValueError`` for a bad value
+/// (the checks the call makes before reading the observations).
+#[pyfunction]
+#[pyo3(signature = (**params))]
+fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    self::params(params, "check_params")?
+        .validate()
+        .map_err(value_error)?;
+    // The search kernel (ASEIS_HASH_KERNEL) is chosen with the grid.
+    aseis_hash::fit_kernel().map(drop).map_err(value_error)
 }
 
 /// Focal mechanisms of many events (HASH's drivers 1 to 3).
@@ -234,8 +191,8 @@ fn params(
 /// either from ``takeoff`` (degrees from the downward vertical) with
 /// ``azimuth_sigma`` and ``takeoff_sigma``, or from ``tables`` (a sequence
 /// of ``TakeoffTable``) with each event's ``depth`` (km below sea level)
-/// and ``depth_sigma`` (km). Parameters left ``None`` take the defaults of
-/// ``DEFAULTS``. Returns a dict of column arrays (see ``FocalMechanisms``
+/// and ``depth_sigma`` (km). The keyword parameters (``**params``, see
+/// ``DEFAULTS``) left ``None`` take their defaults. Returns a dict of column arrays (see ``FocalMechanisms``
 /// in the Rust crate): per event, per solution (``solution_event``), per
 /// acceptable mechanism (``acceptable_event``) and per used observation
 /// (``used_event``). With ``_debug_input_addresses`` it also holds
@@ -245,12 +202,7 @@ fn params(
 #[pyo3(signature = (
     azimuth, distance, polarity, impulsive, offsets, *, sp_ratio=None, stream=None,
     takeoff=None, azimuth_sigma=None, takeoff_sigma=None,
-    tables=None, depth=None, depth_sigma=None,
-    min_observations=None, max_azimuthal_gap=None, max_takeoff_gap=None, grid_spacing=None,
-    n_trials=None, max_mechanisms=None, max_output=None, bad_fraction=None,
-    max_distance=None, cutoff_angle=None, min_multiple_probability=None,
-    use_sp_ratios=None, sp_noise=None, seed=None, legacy_hash_v12=None,
-    _debug_input_addresses=false
+    tables=None, depth=None, depth_sigma=None, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn focal_mechanisms<'py>(
@@ -268,40 +220,10 @@ fn focal_mechanisms<'py>(
     tables: Option<Vec<Bound<'py, PyTakeoffTable>>>,
     depth: Option<PyReadonlyArray1<'py, f64>>,
     depth_sigma: Option<PyReadonlyArray1<'py, f64>>,
-    min_observations: Option<i64>,
-    max_azimuthal_gap: Option<f64>,
-    max_takeoff_gap: Option<f64>,
-    grid_spacing: Option<f64>,
-    n_trials: Option<i64>,
-    max_mechanisms: Option<i64>,
-    max_output: Option<i64>,
-    bad_fraction: Option<f64>,
-    max_distance: Option<f64>,
-    cutoff_angle: Option<f64>,
-    min_multiple_probability: Option<f64>,
-    use_sp_ratios: Option<bool>,
-    sp_noise: Option<f64>,
-    seed: Option<i64>,
-    legacy_hash_v12: Option<bool>,
     _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let params = params(
-        min_observations,
-        max_azimuthal_gap,
-        max_takeoff_gap,
-        grid_spacing,
-        n_trials,
-        max_mechanisms,
-        max_output,
-        bad_fraction,
-        max_distance,
-        cutoff_angle,
-        min_multiple_probability,
-        use_sp_ratios,
-        sp_noise,
-        seed,
-        legacy_hash_v12,
-    )?;
+    let params = self::params(params, "focal_mechanisms")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let obs = Observations {
         azimuth: a.view(&azimuth, "azimuth")?,
@@ -348,7 +270,7 @@ fn focal_mechanisms<'py>(
             })?
         }
         _ => {
-            return Err(PyValueError::new_err(
+            return Err(value_error(
                 "give either takeoff, azimuth_sigma and takeoff_sigma, or tables, depth and \
                  depth_sigma",
             ));
@@ -367,25 +289,12 @@ fn kernel() -> PyResult<&'static str> {
     aseis_hash::fit_kernel().map_err(value_error)
 }
 
-/// The Rust defaults of the parameters, by their Python names.
+/// The Rust defaults of the parameters, by their Python names, with the
+/// catalog API's and the takeoff tables' defaults.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let (p, g) = (HashParams::default(), TableGrid::default());
-    let d = PyDict::new(py);
-    d.set_item("min_observations", p.min_observations)?;
-    d.set_item("max_azimuthal_gap", p.max_azimuthal_gap)?;
-    d.set_item("max_takeoff_gap", p.max_takeoff_gap)?;
-    d.set_item("grid_spacing", p.grid_spacing)?;
-    d.set_item("n_trials", p.n_trials)?;
-    d.set_item("max_mechanisms", p.max_mechanisms)?;
-    d.set_item("max_output", p.max_output)?;
-    d.set_item("bad_fraction", p.bad_fraction)?;
-    d.set_item("max_distance", p.max_distance)?;
-    d.set_item("cutoff_angle", p.cutoff_angle)?;
-    d.set_item("min_multiple_probability", p.min_multiple_probability)?;
-    d.set_item("use_sp_ratios", p.use_sp_ratios)?;
-    d.set_item("sp_noise", p.sp_noise)?;
-    d.set_item("seed", p.seed)?;
-    d.set_item("legacy_hash_v12", p.legacy_hash_v12)?;
+    let g = TableGrid::default();
+    let d = dump(py, &HashParams::default())?;
+    debug_assert_eq!(d.len(), HashParams::NAMES.len());
     // Ray uncertainties (degrees) of the catalog API without velocity
     // models, which fills the per-observation arrays from them, and its
     // source depth uncertainty (km) with velocity models, which fills
@@ -400,15 +309,17 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("table_max_distance", g.distance_max)?;
     d.set_item("table_distance_step", g.distance_step)?;
     d.set_item("table_n_rays", g.n_rays)?;
-    d.set_item("max_events", aseis_hash::MAX_EVENTS)?;
-    d.set_item("max_output_rows", aseis_hash::MAX_OUTPUT_ROWS)?;
     Ok(d)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTakeoffTable>()?;
-    m.add_function(wrap_pyfunction!(focal_mechanisms, m)?)?;
-    m.add_function(wrap_pyfunction!(kernel, m)?)?;
+    functions!(m; focal_mechanisms, check_params, kernel);
     m.add("DEFAULTS", defaults(m.py())?)?;
+    // The largest inputs of a call (``aseis.hash.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_events", aseis_hash::MAX_EVENTS)?;
+    limits.set_item("max_output_rows", aseis_hash::MAX_OUTPUT_ROWS)?;
+    m.add("LIMITS", limits)?;
     Ok(())
 }

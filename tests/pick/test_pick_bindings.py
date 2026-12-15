@@ -4,8 +4,6 @@ thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
-import subprocess
 import sys
 
 import numpy as np
@@ -15,6 +13,7 @@ from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pick_helpers import RATE, onset_signal, three_component
+from shared import run_with_threads
 
 from aseis.testing import assert_runs_on_aseis_pool
 
@@ -265,7 +264,6 @@ def test_fuzz_aic_and_refine(data, rate, index, a, b):
 
 SCRIPT = """
 import pickle, sys
-sys.path.insert(0, {here!r})
 import numpy as np
 from pick_helpers import onset_signal, three_component
 from aseis._aseis import pick as p
@@ -292,19 +290,8 @@ def flatten(obj):
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT.format(here=here)],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(flatten(pickle.loads(proc.stdout)))
-    assert len(results[0]) == len(results[1]) > 50
-    for one, four in zip(*results, strict=True):
-        np.testing.assert_array_equal(one, four)
+    one, _ = run_with_threads(SCRIPT, path=[here])
+    assert len(flatten(one)) > 50
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

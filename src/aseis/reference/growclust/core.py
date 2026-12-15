@@ -31,7 +31,7 @@ PROGRAM = "growclust"
 #: values compiled into grow_params.f90 apply.
 DEFAULTS = {
     "min_cc": 0.6,
-    "max_station_distance_km": 80.0,
+    "max_station_distance": 80.0,
     "max_rms": 0.2,
     "min_pair_cc": 0.0,
     "min_cc_keep": 0.0,
@@ -321,7 +321,7 @@ def control_file(
     max_distance: float,
     *,
     min_cc: float,
-    max_station_distance_km: float,
+    max_station_distance: float,
     max_rms: float,
     min_pair_cc: float,
     min_cc_keep: float,
@@ -351,7 +351,7 @@ def control_file(
         f"{vp_vs} {min_ray_parameter}",
         f"0.0 {dep1} {ddep}",
         f"0.0 {del1} {ddel}",
-        f"{min_cc} {max_station_distance_km} {max_rms}",
+        f"{min_cc} {max_station_distance} {max_rms}",
         f"{min_pair_cc} {min_cc_keep} {min_good} {1 if p_only else 0}",
         f"{n_bootstrap} 1",
         "out.growclust_cat",
@@ -369,7 +369,7 @@ def relocate(
     velocity_model: VelocityModel,
     *,
     min_cc: float | None = None,
-    max_station_distance_km: float | None = None,
+    max_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -422,7 +422,7 @@ def relocate(
         in depths below the datum, its top layer extended up to the datum
         or the part above it cut off, as :func:`aseis.growclust.relocate`
         does (:func:`datum_model`).
-    min_cc, max_station_distance_km, max_rms
+    min_cc, max_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance used for event-pair similarity, and the maximum RMS
         residual allowed for a cluster merge.

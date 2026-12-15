@@ -4,7 +4,6 @@ and thread-count determinism."""
 from __future__ import annotations
 
 import os
-import pickle
 import subprocess
 import sys
 from collections import Counter
@@ -16,6 +15,7 @@ from aseis._aseis.common import _data_address
 from growclust_helpers import Draws, cluster_arrays, seeded_cases, small_tables
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from shared import run_with_threads
 
 from aseis.growclust import TravelTimeTables, relocate_arrays
 from aseis.testing import DEFAULT_MODEL, assert_runs_on_aseis_pool
@@ -29,9 +29,9 @@ EVENT_COLUMNS = {
     "time_offset",
     "cluster",
     "cluster_size",
-    "x_km",
-    "y_km",
-    "z_km",
+    "x",
+    "y",
+    "z",
     "n_pairs",
     "n_dt_p",
     "n_dt_s",
@@ -220,15 +220,15 @@ def test_config_parameters(data, tables):
         nboot=0,
     )
     assert out["summary"]["n_dt_s"] == 0
-    assert out["datum_km"] == 0.1
+    assert out["datum"] == 0.1
     assert out["bootstrap"] is None
     assert np.isnan(out["events"]["mad_h"]).all()
     stations = run(data, tables, datum="stations")
-    assert stations["datum_km"] == 0.0
+    assert stations["datum"] == 0.0
     # None (and "zero") give the Rust default.
     for default in (None, "zero"):
         same = run(data, tables, datum=default, rmsmax=None)
-        assert same["datum_km"] == 0.0
+        assert same["datum"] == 0.0
         np.testing.assert_array_equal(
             same["events"]["depth"], stations["events"]["depth"]
         )
@@ -535,7 +535,6 @@ def test_fuzzing_reaches_the_success_path():
 
 SCRIPT = """
 import pickle, sys
-sys.path.insert(0, {here!r})
 from growclust_helpers import cluster_arrays, heterogeneous_dataset, small_tables
 from aseis.growclust import relocate, relocate_arrays
 a, _ = cluster_arrays(n_events=12, seed=3)
@@ -545,7 +544,7 @@ for samp in (1, 2):
     out.append((r["events"], r["merges"], r["bootstrap"]))
 d = heterogeneous_dataset(n_events=8, n_stations=6)
 _, r = relocate(d["catalog"], d["stations"], d["dts"], grids=d["grids"],
-                n_bootstrap=5, seed=4, return_results=True)
+                n_bootstrap=5, seed=4, return_arrays=True)
 out.append((r["events"], r["merges"], r["bootstrap"]))
 sys.stdout.buffer.write(pickle.dumps(out))
 """
@@ -554,24 +553,11 @@ sys.stdout.buffer.write(pickle.dumps(out))
 def test_thread_count_does_not_change_results():
     """GrowClust (both resampling schemes) and GrowClust3D with 1 and 4
     threads: identical arrays."""
+    # tests/growclust, and tests for shared.py (growclust_helpers)
     here = os.path.dirname(os.path.abspath(__file__))
-    results = []
-    for threads in ("1", "4"):
-        env = dict(os.environ, RAYON_NUM_THREADS=threads)
-        proc = subprocess.run(
-            [sys.executable, "-c", SCRIPT.format(here=here)],
-            env=env,
-            capture_output=True,
-            check=True,
-        )
-        results.append(pickle.loads(proc.stdout))
-    for one, four in zip(*results, strict=True):
-        for a, b in zip(one, four, strict=True):
-            assert a.keys() == b.keys()
-            for key in a:
-                np.testing.assert_array_equal(a[key], b[key], err_msg=key)
+    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
     # The bootstrap clustered something in most resamples.
-    for run in results[0]:
+    for run in one:
         assert (run[2]["cluster_size"] > 1).mean() > 0.5
 
 
@@ -686,8 +672,9 @@ POOL_CALLS = {
 @pytest.mark.parametrize("entry", sorted(POOL_CALLS))
 def test_parallel_work_runs_on_the_aseis_pool(entry):
     here = os.path.dirname(os.path.abspath(__file__))
+    # tests/growclust, and tests for shared.py (growclust_helpers)
     code = (
-        f"import sys; sys.path.insert(0, {here!r})\n"
+        f"import sys; sys.path[:0] = [{here!r}, {os.path.dirname(here)!r}]\n"
         "from growclust_helpers import cluster_arrays, heterogeneous_dataset, "
         "small_tables\n"
         "from aseis.growclust import relocate, relocate_arrays\n" + POOL_CALLS[entry]

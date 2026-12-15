@@ -270,3 +270,13 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
     if cubic and not (spacing[0] == spacing[1] == spacing[2]):
         raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")
     return model
+
+
+def require_1d(velocity_model, program: str, alternative: str) -> None:
+    """
+    Refuse a 3D velocity model (an :class:`xarray.Dataset`) given to a
+    program that supports 1D models only: ``ValueError("<program>
+    supports 1D velocity models only; <alternative>")``.
+    """
+    if isinstance(velocity_model, xr.Dataset):
+        raise ValueError(f"{program} supports 1D velocity models only; {alternative}")

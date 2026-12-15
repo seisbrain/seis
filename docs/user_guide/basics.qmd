@@ -14,7 +14,7 @@ GrowClust also takes the differential times third; HypoDD makes its own unless g
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
 - **Out:** the same kind, or the one named by `output` (`"obspy"`, `"pydantic"`, `"tables"`).
-- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_from_arrays`).
+- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`). `return_arrays=True` returns them next to the catalog.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals.
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
@@ -34,7 +34,7 @@ model = VelocityModel.from_vp_vs_ratio(
 )
 ```
 
-Hypoinverse also takes its own `CrustModel`; NonLinLoc and GrowClust take travel-time grids.
+Hypoinverse also takes its own `CrustModel`. A 3D model is an `xarray.Dataset` (`aseis.core.velocity.velocity_grid`): NonLinLoc takes one as `velocity_model`, GrowClust takes travel-time grids (`grids=`); HASH, Hypoinverse and HypoDD support 1D models only and raise `ValueError` for one, naming the alternative.
 
 ## Configuration
 
@@ -44,7 +44,21 @@ Keyword arguments, no control files. Each program page maps every option to the 
 aseis.hypoinverse.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
 ```
 
-`None` takes the program's default from its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`.
+`None` takes the program's default from its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
+
+## Names and units
+
+Every program uses the same names, so what you learn for one carries over:
+
+| | Rule | Example |
+|---|---|---|
+| Functions | `<verb>` for catalogs, `<verb>_tables` for DataFrames, `<verb>_arrays` for numpy arrays | `relocate`, `relocate_tables`, `relocate_arrays` |
+| Inputs | `catalog`, `stations`, `velocity_model`, in that order | `locate(cat, inv, model)` |
+| Results | `output=` and `inplace=`; `return_arrays=True` also returns the arrays | `relocate(..., return_arrays=True)` |
+| Status | `STATUS` maps the codes of the `status` column | `aseis.hash.STATUS` |
+| Limits | `LIMITS` holds the largest inputs a call takes | `aseis.hypodd.LIMITS["max_events"]` |
+| Warnings | `<Program>Warning` and one class per kind | `aseis.hash.EventSkippedWarning` |
+| Units | no unit suffixes: distances km; depths m in catalogs and tables, km in arrays and velocity models; angles degrees; velocities km/s; times as `UTCDateTime` or `datetime64`, float seconds in arrays | `max_station_distance` (km) |
 
 ## Output and inplace
 

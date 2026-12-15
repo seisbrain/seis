@@ -165,9 +165,9 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
 
 def read_velocity_model(
     path: PathLike,
-    datum_km: float = 0.0,
+    datum: float = 0.0,
     vpvs_factor: float = 1.732,
-    gradient_step_km: float = 0.25,
+    gradient_step: float = 0.25,
 ) -> VelocityModel:
     """
     Read a GrowClust velocity model as an aseis layered model.
@@ -177,18 +177,18 @@ def read_velocity_model(
     path : str or PathLike
         The velocity model file (``fin_vzmdl``): one ``depth vp vs`` line
         per point (km, km/s), with interfaces as repeated depths.
-    datum_km : float, default 0.0
+    datum : float, default 0.0
         GrowClust's datum (km above sea level), from which the file measures depths.
     vpvs_factor : float, default 1.732
         The control file's ``vpvs_factor``: a Vs of 0 is Vp / vpvs_factor.
-    gradient_step_km : float, default 0.25
+    gradient_step : float, default 0.25
         Largest thickness (km) of the layers that replace a velocity gradient.
 
     Returns
     -------
     VelocityModel
         Constant-velocity layers with depths in km below sea level (the
-        file's depths minus ``datum_km``); the last point's velocities
+        file's depths minus ``datum``); the last point's velocities
         continue below it as the half-space.
 
     Raises
@@ -206,14 +206,14 @@ def read_velocity_model(
 
     GrowClust interpolates velocities linearly between points at different
     depths, while an aseis model is made of constant-velocity layers. A
-    gradient therefore becomes layers of at most ``gradient_step_km``, each
+    gradient therefore becomes layers of at most ``gradient_step``, each
     at the mean velocity of its depth range; points at different depths
     with the same velocities make one layer.
     """
     d = _growclust.parse_velocity_model(_text(path), str(path))
     depth, vp, vs = d["depth"], d["vp"], d["vs"]
-    if not gradient_step_km > 0:
-        raise ValueError(f"gradient_step_km must be positive, got {gradient_step_km}")
+    if not gradient_step > 0:
+        raise ValueError(f"gradient_step must be positive, got {gradient_step}")
     if not len(depth):
         raise ValueError(f"{path}: the velocity model has no points")
     if vpvs_factor < 0.01:  # GrowClust's default (Config::effective_vpvs)
@@ -232,7 +232,7 @@ def read_velocity_model(
         z1, z2 = depth[k], depth[k + 1]
         if z2 == z1:
             continue  # an interface
-        n = max(1, int(np.ceil((z2 - z1) / gradient_step_km - 1e-9)))
+        n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
         if vp[k] == vp[k + 1] and vs[k] == vs[k + 1]:
             n = 1
         # Mean velocity of each sublayer: the linear profile at its middle.
@@ -250,7 +250,7 @@ def read_velocity_model(
         if (layer_vp[k], layer_vs[k]) != (layer_vp[k - 1], layer_vs[k - 1])
     ]
     return VelocityModel(
-        depth=np.asarray(tops)[keep] - datum_km,
+        depth=np.asarray(tops)[keep] - datum,
         vp=np.asarray(layer_vp)[keep],
         vs=np.asarray(layer_vs)[keep],
     )

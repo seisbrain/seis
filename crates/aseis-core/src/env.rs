@@ -1,7 +1,7 @@
 //! On/off switches read from the environment by the tests and benchmarks
 //! (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`,
 //! `ASEIS_GOLDEN_PRINT`, ...). One rule for every switch, the same as
-//! `tests/conftest.py::env_flag` on the Python side:
+//! `tests/shared.py::env_flag` on the Python side:
 //!
 //! * off: unset, empty, `0`, `false`, `no`, `off`;
 //! * on: `1`, `true`, `yes`, `on`;

@@ -25,17 +25,16 @@ import numpy as np
 import pandas as pd
 import pytest
 from aseis._aseis import hypodd as _hypodd
-from conftest import requires_reference
 from hypodd_helpers import (
     SMALL,
     noisy_dataset,
     relocate_in_file_frame,
-    slow,
     with_arrivals,
     write_hypodd_files,
 )
 from obspy import UTCDateTime
 from obspy.geodetics import gps2dist_azimuth
+from shared import requires_reference, slow
 
 import aseis.hypodd as hypodd
 from aseis.core.relative import DT_COLUMNS
@@ -321,7 +320,7 @@ def test_defaults_match_the_reference(tmp_path):
     errors within 0.74%."""
     dataset = rounded(
         make_synthetic_dataset(
-            n_events=12, n_stations=32, seed=3, station_radius_km=160.0, pick_noise=0.01
+            n_events=12, n_stations=32, seed=3, station_radius=160.0, pick_noise=0.01
         )
     )
     args = (dataset.catalog, dataset.inventory, dataset.model)
@@ -350,7 +349,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         n_events=10,
         n_stations=12,
         model=model,
-        depth_range_km=(6.0, 9.0),
+        depth_range=(6.0, 9.0),
         seed=5,
         pick_noise=0.01,
     )
@@ -522,7 +521,7 @@ def test_500_events_match_the_reference(tmp_path):
         n_events=n,
         n_stations=30,
         pick_noise=0.01,
-        event_radius_km=0.17 * n ** (1 / 3),
+        event_radius=0.17 * n ** (1 / 3),
         seed=3,
     )
     args = (ds.catalog, ds.inventory, ds.model)
@@ -545,8 +544,8 @@ def test_500_events_match_the_reference(tmp_path):
     oracle = io.read_reloc(tmp_path / "hypoDD.reloc").set_index("id")
     oracle = oracle.loc[events["id"]]
     assert len(oracle) == n
-    own = hypodd.relocate_df(*args)
-    same = hypodd.relocate_df(*args, catalog_dt=oracle_dt)
+    own = hypodd.relocate_tables(*args)
+    same = hypodd.relocate_tables(*args, catalog_dt=oracle_dt)
     cos = np.cos(np.radians(oracle["latitude"].mean()))
 
     def apart(a, b):
@@ -589,7 +588,7 @@ class TestNumbering:
     def _check(self, cat, inventory, model, path):
         from aseis.core.relative import catalog_differential_times, event_numbers
 
-        dt = catalog_differential_times(cat, max_separation_km=100.0)
+        dt = catalog_differential_times(cat, max_separation=100.0)
         out = reference.relocate(
             cat,
             inventory,
@@ -628,7 +627,7 @@ class TestNumbering:
 )
 def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     """
-    relocate_df(**io.read_inputs("hypoDD.inp")) against the compiled hypoDD
+    relocate_tables(**io.read_inputs("hypoDD.inp")) against the compiled hypoDD
     on the same files (SVD), for each data selection. dt.cc has pairs of
     unknown origin time correction (-999), which both drop, also with
     cross-correlation data only: read as 0 there, they put 16 to 48 more cc P
@@ -659,7 +658,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     dropped = [] if data == "ct" else [hypodd.DataDroppedWarning]
     assert [w.category for w in caught] == dropped
-    out = hypodd.relocate_df(**inputs)
+    out = hypodd.relocate_tables(**inputs)
     out = out.set_index(out["event_id"].astype(int)).loc[reloc["id"]]
     assert len(reloc) == len(out) == 12 and out["relocated"].all()
     # The crate on the raw file contents (unknown OTCs included, layer tops

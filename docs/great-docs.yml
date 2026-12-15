@@ -41,11 +41,12 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "A complete earthquake seismology environment in Python."
+  tagline: "Process waveforms, locate earthquakes and find focal mechanisms in Python."
   badges: false
 
 announcement:
-  content: "**Experimental:** aseis is an experiment in agentic engineering. It is tested against the original programs; check results before relying on them."
+  content: "**Experimental release.** Validate results before research use."
+  url: https://seisbrain.github.io/aseis/user-guide/installation.html#validation-and-limits
   type: warning
   dismissable: true
 
@@ -58,10 +59,10 @@ quarto:
 user_guide:
   - section: Get started
     contents:
+      - installation.qmd
       - workflow.qmd
       - basics.qmd
       - io.qmd
-      - installation.qmd
   - section: Programs
     contents:
       - waveform.qmd

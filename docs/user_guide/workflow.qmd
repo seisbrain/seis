@@ -2,7 +2,7 @@
 title: "Workflow"
 ---
 
-Picks → associate → locate → relocate → focal mechanisms, all in pandas tables:
+Picks → associate → locate, then relocate or focal mechanisms, all in pandas tables:
 
 | Step | Program | Call |
 |---|---|---|
@@ -11,81 +11,119 @@ Picks → associate → locate → relocate → focal mechanisms, all in pandas 
 | 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
 | 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
 
-## Your picks
+Relocation and focal mechanisms are optional and independent: HASH takes located or relocated events. This page runs both.
 
-Picks can come from an analyst or from waveforms with [`aseis.pick`](pick.qmd). Before picking, filter causally (`zerophase=False`, the default) and keep tapers shorter than the picker's warm-up: a zero-phase filter makes picks early ([filtering](pick.qmd#filtering-before-picking)), and a long taper can trigger ([tapers](pick.qmd#trace-edges-and-tapers)).
+## Which program?
+
+| Your objective | Start with | What decides it |
+|---|---|---|
+| Locate events in a layered model | [Hypoinverse](hypoinverse.qmd) | Damped least squares: fast, with residuals and quality grades |
+| Map location uncertainty, or locate in a 3D model | [NonLinLoc](nonlinloc.qmd) | A probability density over the search volume, which can be asymmetric or have several peaks; travel-time grids cost time |
+| Relocate clusters with cross-correlation times, or in a 3D model | [GrowClust](growclust.qmd) | Hierarchical clustering of differential times you supply (catalog times are one call) |
+| Relocate linked events by double differences in a 1D model | [HypoDD](hypodd.qmd) | Pairs chosen from the catalog picks, optional cross-correlation times, iterative inversion |
+| Focal mechanisms | [HASH](hash.qmd) | P polarities and ray geometry of located events, optionally S/P ratios |
+
+Both relocators use differential times. Relative relocation sharpens a cluster's internal geometry but keeps the starting locations' absolute bias ([HypoDD](hypodd.qmd#example)).
+
+## Your data
+
+The example dataset stands in for your data here: picks, a station table and a 1D velocity model.
+
+```{python}
+from aseis import core, examples
+
+ex = examples.load()
+picks = core.to_tables(ex.catalog).picks
+stations = core.station_table(ex.inventory)
+model = ex.model
+```
+
+To use your own files instead:
+
+```python
+import aseis.io as aio
+
+picks = aio.read_picks("picks.xml")           # QuakeML; or pd.read_csv with a datetime64 time
+stations = aio.read_stations("stations.xml")  # StationXML, CSV or Parquet
+model = aio.read_velocity_model("model.csv")  # depth, vp, vs columns
+```
 
 | Column | Meaning |
 |---|---|
-| `event_id` | Any text that groups the picks of one event. |
+| `event_id` | Optional: any text that groups the picks of one event. |
 | `network`, `station` | Station codes, matching the station table. |
 | `phase_hint` | `P`, `S` or another first arrival (`Pg`, `Sn`, ...). |
 | `time` | Pick time (UTC), as `datetime64`. |
 | `uncertainty` | Optional: pick error (s), which sets the weights. |
-| `location`, `channel` | Optional: SEED codes. |
+| `location`, `channel` | SEED codes; `""` where unknown. |
 | `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
 
-- Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m).
-- Events: only an `event_id`; Hypoinverse starts below the station with the earliest P.
+- Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an ObsPy inventory.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
-A location can fail and leave an event's association origin as the preferred origin, and a solution can have an unresolved depth. To check, compare the preferred origin ids before and after, and read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
-
-```{python}
-#| echo: false
-# Plain DataFrames made from the example dataset stand in for your own.
-import warnings
-
-from aseis import core, examples
-
-ex = examples.load()
-picks = core.to_tables(ex.catalog).picks[
-    ["event_id", "network", "station", "phase_hint", "time", "polarity", "onset"]
-].copy()
-picks["event_id"] = picks["event_id"].str.replace("smi:local/synthetic/event/", "ev")
-stations = core.station_table(ex.inventory)
-```
-
-```{python}
-import pandas as pd
-
-from aseis import core
-from aseis.core import velocity
-
-events = pd.DataFrame({"event_id": picks["event_id"].unique()})
-tables = {"events": events, "picks": picks}
-model = velocity.layered_model_from_vp_vs(
-    depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75
-)
-picks.head(3)
-```
+Picks can come from an analyst or from waveforms with [`aseis.pick`](pick.qmd). Before picking, filter causally (`zerophase=False`, the default) and keep tapers shorter than the picker's warm-up: a zero-phase filter makes picks early ([filtering](pick.qmd#filtering-before-picking)), and a long taper can trigger ([tapers](pick.qmd#trace-edges-and-tapers)).
 
 ## 1. Associate
 
-[PyOcto](pyocto.qmd) groups picks without events into events. The picks here already have an `event_id`, so this example starts at step 2.
+Picks without events: [PyOcto](pyocto.qmd) groups them into events, each with a first origin.
+
+```{python}
+import aseis.pyocto as octo
+
+tables = octo.associate(picks, stations, model)  # ignores any event_id
+assert len(tables.events) > 0, "no events: check PyOcto's pick minima"
+len(tables.events)
+```
+
+PyOcto's defaults need S picks; for P picks only, see [P picks only](pyocto.qmd#p-picks-only).
+
+Picks already grouped by `event_id`: skip association and give an events table instead. Hypoinverse then starts each event below the station with the earliest P.
+
+```python
+import pandas as pd
+
+tables = {"events": pd.DataFrame({"event_id": picks["event_id"].unique()}), "picks": picks}
+```
 
 ## 2. Locate
 
 ```{python}
 import aseis.hypoinverse as hypo
 
-located = hypo.locate(tables, stations, model, use_catalog_trial=False)
+located = hypo.locate(tables, stations, model)
 ```
 
 Tables in give tables out: `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
 
+A failed location leaves the earlier origin preferred, so check which program made each event's preferred origin:
+
+```{python}
+def check(result):
+    """Count the preferred origins by the program that made them."""
+    origins = result.origins.query("preferred").sort_values("time")
+    print(origins["method_id"].str.rsplit("/", n=1).str[-1].value_counts().to_dict())
+    print(len(result.events) - len(origins), "events without a preferred origin")
+    return origins[["method_id", "depth", "standard_error"]].head(3)
+
+
+check(located)
+```
+
+`depth` is in m below sea level (8385 m is 8.39 km) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+
 ## 3. Relocate
 
-GrowClust needs differential times: make them from the picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#example)).
+GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#example)).
 
 ```{python}
 import aseis.growclust as grow
 
 dt = grow.catalog_differential_times(located)
 relocated = grow.relocate(located, stations, dt, model)
+check(relocated)
 ```
 
-HypoDD instead: `hdd.relocate(located, stations, model)` (`import aseis.hypodd as hdd`).
+Events that no cluster takes keep their Hypoinverse origin. HypoDD instead: `hdd.relocate(located, stations, model)` (`import aseis.hypodd as hdd`).
 
 ## 4. Focal mechanisms
 
@@ -93,19 +131,10 @@ HypoDD instead: `hdd.relocate(located, stations, model)` (`import aseis.hypodd a
 import aseis.hash as ahash
 
 result = ahash.focal_mechanisms(relocated, stations, model)
+mechanisms = result.focal_mechanisms.query("preferred")
+mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```
 
-## Results
-
-```{python}
-origins = result.origins.query("preferred").sort_values("time")
-origins[["event_id", "latitude", "longitude", "depth"]].head(3)
-```
-
-```{python}
-result.focal_mechanisms[
-    ["event_id", "strike_1", "dip_1", "rake_1"]
-].round().head(3)
-```
+The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
 `core.to_obspy(result)` gives an ObsPy catalog, for example to write QuakeML.

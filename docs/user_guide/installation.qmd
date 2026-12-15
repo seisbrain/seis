@@ -9,6 +9,31 @@ python -c "import aseis; print(aseis.__version__)"
 
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
 
+## Check it works
+
+The bundled example dataset needs no downloads:
+
+```{python}
+import aseis.hypoinverse as hypo
+from aseis import examples
+
+ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+depth = located[0].preferred_origin().depth / 1000
+print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
+```
+
+Next: the [Workflow](workflow.qmd).
+
+## Validation and limits
+
+aseis is an experimental, agent-driven rewrite of established programs. Validate its results before research use.
+
+- **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the compiled programs and the PyPI packages of PyOcto and FilterPicker run on the developers' machines, since they need those originals.
+- **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program page under "Differences from the original", with a `legacy_*` switch where the original's behaviour can be restored.
+- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. Each program page lists what is not included.
+- **What to check:** run your own data through aseis and through a trusted solution (the original program, `aseis.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
+
 ## Troubleshooting
 
 - **pip installs aseis 0.0.0** and `import aseis` fails: 0.0.0 is an old placeholder; ask for `"aseis>=0.1"`.

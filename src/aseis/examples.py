@@ -1,13 +1,15 @@
 """
 Example datasets for trying out the programs.
 
-Every program page of the documentation starts from one of these::
+Every program page of the documentation starts from one of these:
 
-    import aseis.hypoinverse as hypo
-    from aseis import examples
+```python
+import aseis.hypoinverse as hypo
+from aseis import examples
 
-    ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+ex = examples.load()
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+```
 """
 
 from __future__ import annotations
@@ -50,8 +52,10 @@ class Example:
         (`aseis.core.velocity.layered_model()`), or for
         ``"synthetic3d"`` 3D (`aseis.core.velocity.velocity_grid()`).
     differential_times : pandas.DataFrame
-        Catalog differential times between event pairs, for GrowClust and
-        HypoDD (`aseis.core.relative.catalog_differential_times()`).
+        Catalog differential times between event pairs of ``catalog``
+        (`aseis.core.relative.catalog_differential_times()`), relative to
+        its starting origins. After locating, make new ones from the
+        located catalog: they depend on the origin times.
     truth : pandas.DataFrame
         The true origins, one row per event: ``event_id``, ``time``,
         ``latitude``, ``longitude`` and ``depth_km`` (km).

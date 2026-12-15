@@ -335,6 +335,25 @@ def relocate(
     shares every unchanged object with ``catalog`` (the existing origins,
     picks, ... of every event), so a full copy is avoided. Deep-copy the
     result to edit those objects. Every result event has its own lists.
+
+    Examples
+    --------
+    Relocate Hypoinverse locations with differential times computed from
+    them (differential times depend on the origin times they are relative to):
+
+    ```python
+    import aseis.growclust as grow
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    dt = grow.catalog_differential_times(located)
+    relocated = grow.relocate(located, ex.inventory, dt, ex.model)
+    print(relocated[0].preferred_origin().comments[0].text)  # GrowClust cluster 1 ...
+    ```
+
+    More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
     # The original's and the binding's names name their replacement.
     reject_unknown("relocate", extra, _REPLACED)

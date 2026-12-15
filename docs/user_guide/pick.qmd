@@ -2,20 +2,7 @@
 title: "Phase picking"
 ---
 
-`aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams. It contains Rust rewrites of two originals:
-
-- FilterPicker [@lomax2012], ported from M. Bagagli's NumPy implementation (PyPI `filterpicker` 1.1.0, MIT).
-- The triggers and pickers of ObsPy's `obspy.signal.trigger` [@beyreuther2010] (LGPL-3.0). These are:
-  - the classic [@allen1978], recursive [@withers1998] and delayed STA/LTA;
-  - Earthworm's carlSTAtrig;
-  - the Z-detector;
-  - the trigger on/off logic;
-  - the Baer–Kradolfer picker [@baer1987];
-  - the AR-AIC picker [@leonard1999; @akazawa2004].
-
-There is also an AIC onset refinement [@maeda1985] for any pick.
-
-Every picker returns a pick table. It has the columns of the shared pick schema without `event_id`, plus `strength`, `end_time` and `period`. The table is ready for association into events. Traces are processed in parallel. See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays and return a dict of arrays (sample indices, no times).
+`aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker, the Baer–Kradolfer and AR-AIC pickers, and an AIC onset refinement. Every picker returns a pick table: the columns of the shared pick schema without `event_id`, plus `strength`, `end_time` and `period`. Traces are processed in parallel.
 
 ## Example
 
@@ -59,15 +46,29 @@ b.set_xlim(25, 35)
 fig.tight_layout()
 ```
 
+::: {.callout-warning}
+## Picks for association
+
+The triggers, FilterPicker and Baer pick only vertical components by default and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. PyOcto's default settings need S picks at 3 stations and both phases at 3, so a table of P picks alone gives no events: set its pick minima for P only ([P picks only](pyocto.qmd#p-picks-only)).
+:::
+
 The other pickers are called the same way:
 
 ```python
 apick.trigger(st, "recursive", on=3.5, off=1.5)    # STA/LTA triggers
 apick.baer(st)                                     # Baer-Kradolfer
-apick.ar_aic(three_component_stream)               # P and S
+apick.ar_aic(st)    # P and S; needs Z, N and E (or 1, 2) traces per station
 apick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 apick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
+
+The originals:
+
+- FilterPicker [@lomax2012], ported from M. Bagagli's NumPy implementation (PyPI `filterpicker` 1.1.0, MIT).
+- The triggers and pickers of ObsPy's `obspy.signal.trigger` [@beyreuther2010] (LGPL-3.0): the classic [@allen1978], recursive [@withers1998] and delayed STA/LTA, Earthworm's carlSTAtrig, the Z-detector, the trigger on/off logic, the Baer–Kradolfer picker [@baer1987] and the AR-AIC picker [@leonard1999; @akazawa2004].
+- The AIC onset refinement [@maeda1985], for any pick.
+
+See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays and return a dict of arrays (sample indices, no times).
 
 ## Filtering before picking
 
@@ -87,10 +88,10 @@ for zerophase in (False, True):
 #| echo: false
 #| fig-cap: "The onset at 30 s (dashed) after a causal and a zero-phase 1–10 Hz band-pass. The zero-phase filter puts energy before the onset."
 fig, ax = plt.subplots(figsize=(7, 2.5))
-for zerophase, color in ((False, "k"), (True, "C3")):
+for zerophase, color, ls in ((False, "k", "-"), (True, "C3", "--")):
     band = st.filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=zerophase)
     label = "zero-phase" if zerophase else "causal"
-    ax.plot(t, band[0].data, lw=0.8, color=color, label=label)
+    ax.plot(t, band[0].data, lw=0.8, color=color, ls=ls, label=label)
 ax.axvline(30.0, ls="--", lw=0.8, color="gray")
 ax.set_xlim(29.0, 30.6)
 ax.set_xlabel("time (s)")
@@ -105,17 +106,23 @@ Zero-phase filters are right where timing does not depend on the onset: plots, a
 
 FilterPicker ignores triggers in the first `long_window` (5 s) of each trace, while its running averages warm up; filterpicker 1.1.0 does the same. The STA/LTA functions have a warm-up of about their `lta` window, where they are 0 or not yet meaningful (it differs by method). A taper longer than the warm-up is still rising when the warm-up ends, and the rising amplitude can trigger. On a 2-minute record, a 5% taper lasts 6 s: in a test on 12 real stations, picks fell between 5.0 and 5.9 s at several of them, inside the taper. A 1% taper (1.2 s) or none gave no picks there.
 
-Keep the taper shorter than the warm-up, or drop picks inside it:
+Keep the taper shorter than the warm-up:
 
-```python
+```{python}
+short = st.detrend("linear").taper(0.05, max_length=1.0)  # at most 1 s at each end
+picks_short = apick.filterpicker(short)
+```
+
+Or keep the longer taper and drop the picks inside it. A 5% taper lasts 5% of the record at each end (6 s of a 2-minute record):
+
+```{python}
 import pandas as pd
 
-st = st.detrend("linear").taper(0.05, max_length=1.0)   # at most 1 s at each end
-
-edge = 6.0  # s: the taper at each end
-start, end = (pd.Timestamp(t.datetime) for t in (st[0].stats.starttime, st[0].stats.endtime))
-picks = picks[picks["time"].between(start + pd.Timedelta(seconds=edge),
-                                    end - pd.Timedelta(seconds=edge))]
+tapered = st.detrend("linear").taper(0.05)
+found = apick.filterpicker(tapered)
+start, end = (pd.Timestamp(x.datetime) for x in (st[0].stats.starttime, st[0].stats.endtime))
+edge = 0.05 * (end - start)  # the taper at each end
+kept = found[found["time"].between(start + edge, end - edge)]
 ```
 
 The second form assumes traces that share one start and end; otherwise compare each pick with its own trace.

@@ -5,8 +5,6 @@ tbl-colwidths: [30, 12, 16, 42]
 
 `aseis.hypoinverse.locate` locates earthquakes from P and S arrival times in a 1D velocity model by damped least squares, the USGS Hypoinverse method [@klein2002].
 
-**Original:** Hypoinverse-2000 1.41, Fred Klein (USGS), public domain · **Not included:** magnitudes, multiple crust models, the command language · [Differences](#differences-from-the-original)
-
 ## Example
 
 ```{python}
@@ -27,13 +25,15 @@ table = hypo.origin_table(located)
 table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].head(3)
 ```
 
+**Original:** Hypoinverse-2000 1.41, Fred Klein (USGS), public domain · **Not included:** magnitudes, multiple crust models, the command language · [Differences](#differences-from-the-original)
+
 - **Model:** a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; its first layer top is placed at the station datum: [Depth datum](#depth-datum)), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); uncertainties map to weight codes 0-4 via `weight_thresholds`.
 - **Signature:** [`aseis.hypoinverse.locate`](../reference/hypoinverse.locate.qmd).
 
 ## From Hypoinverse files
 
-`read_dataset` and `read_crh` read station, archive (phase), delay and CRH files; `locate_arrays` takes their result as it is, plus the options of `locate`. Hypoinverse's test event `testone` (station and delay files cut to its stations), with the settings of `testone.hyp`:
+`read_dataset` and `read_crh` read station, archive (phase), delay and CRH files; `locate_arrays` takes their result as it is, plus the options of `locate`. Hypoinverse's test event `testone` (station and delay files cut to its stations), with the settings of `testone.hyp`; download the files into your working directory: [testone.sta](data/hypoinverse/testone.sta), [testone.phs](data/hypoinverse/testone.phs), [testone.del](data/hypoinverse/testone.del), [gey.crh](data/hypoinverse/gey.crh).
 
 ```{python}
 #| echo: false

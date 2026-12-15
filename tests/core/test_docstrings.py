@@ -136,6 +136,98 @@ def test_docstring_is_numpydoc_markdown(name, obj):
         )
 
 
+def parsed_docstrings():
+    """``(name, griffe object, sections)`` of every documented object with a
+    docstring, parsed by griffe's numpy parser as great-docs parses them."""
+    package = griffe.load(
+        "aseis",
+        docstring_parser=griffe.Parser.numpy,
+        allow_inspection=False,
+        resolve_aliases=False,
+    )
+    out = []
+    for name, _ in OBJECTS:
+        obj = package[name]
+        target = obj.final_target if obj.is_alias else obj
+        if target.docstring is not None:
+            out.append((name, target, target.docstring.parse(griffe.Parser.numpy)))
+    return out
+
+
+#: Sections whose entries have a name or type line and an indented description.
+ENTRY_SECTIONS = {"parameters", "other parameters", "returns", "yields", "raises"}
+#: A line the renderer shows as code outside a fence: a doctest prompt or
+#: continuation followed by text (``>>> x``, ``... count``).
+PROMPT = re.compile(r"^\s*(?:>>>|\.\.\.) \S")
+
+
+def test_prose_lines_do_not_render_as_code():
+    """A prose line starting with ``...`` or ``>>>`` renders as a code block
+    (an elided enumeration wrapped onto a new line, ``Pg, Sn\n... count``);
+    examples belong in an Examples section or a fence."""
+    bad = []
+    for name, _, sections in parsed_docstrings():
+        for section in sections:
+            kind = section.kind.value
+            if kind == "examples":
+                continue
+            value = section.value
+            if isinstance(value, list):
+                texts = [getattr(entry, "description", str(entry)) for entry in value]
+            else:
+                texts = [getattr(value, "description", str(value))]
+            for text in texts:
+                fence = False
+                for line in text.splitlines():
+                    if line.strip().startswith("```"):
+                        fence = not fence
+                    elif not fence and PROMPT.match(line):
+                        bad.append((name, line.strip()))
+    assert not bad, f"prose lines that render as code: {bad}"
+
+
+def test_entries_have_descriptions():
+    """Every Parameters, Returns and Raises entry has an indented description.
+    Unindented prose under Returns parses as one entry per line, each line a
+    type, and renders as a list of code-styled declarations."""
+    bad = [
+        (name, section.kind.value, str(entry.annotation or entry.name)[:60])
+        for name, _, sections in parsed_docstrings()
+        for section in sections
+        if section.kind.value in ENTRY_SECTIONS
+        for entry in section.value
+        if not entry.description.strip()
+    ]
+    assert not bad, f"entries without an indented description: {bad}"
+
+
+def test_grouped_parameters_share_their_type():
+    """Parameters documented together without a type (``a, b``) all take the
+    signature type of the first one in the reference, so they must have the
+    same signature type (``table_spacing, solver`` showed `solver` as
+    ``float | None``); document them separately otherwise."""
+    group = re.compile(r"^(\w+(?:, *\*{0,2}\w+)+)\s*$")
+    bad = []
+    for name, target, sections in parsed_docstrings():
+        signature = getattr(target, "parameters", None)
+        if signature is None or not any(s.kind.value == "parameters" for s in sections):
+            continue
+        lines = inspect.cleandoc(target.docstring.value).splitlines()
+        section = ""
+        for i, line in enumerate(lines):
+            if i + 1 < len(lines) and re.fullmatch(r"-{3,}", lines[i + 1]):
+                section = line.strip().lower()
+            match = group.match(line)
+            # Declarations only: unindented lines of a parameter section.
+            if not match or section not in ("parameters", "other parameters"):
+                continue
+            names = [n.strip().lstrip("*") for n in match.group(1).split(",")]
+            types = {str(signature[n].annotation) for n in names if n in signature}
+            if len(types) > 1:
+                bad.append((name, names, sorted(types)))
+    assert not bad, f"grouped parameters of different types: {bad}"
+
+
 def test_griffe_parses_without_warnings(caplog):
     """griffe's numpy parser (the one great-docs uses) reads every documented
     docstring without a warning: no unknown sections, no parameters missing

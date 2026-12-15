@@ -410,6 +410,24 @@ def catalog_differential_times(
         Only the averaging was checked against ph2dt (which reads its
         per-pick weights from its input file); this is aseis's one catalog
         weight rule. ``cc`` is NaN and ``kind`` is ``"ct"``.
+
+    Examples
+    --------
+    Compute the differential times from the catalog that is relocated, after
+    locating: they are relative to its origin times.
+
+    ```python
+    import aseis.growclust as grow
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    dt = grow.catalog_differential_times(located)
+    print(len(dt), list(dt.columns))  # 1824 ['event_id_1', 'event_id_2', ...]
+    ```
+
+    More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
     return dt_table(*pick_pairs(catalog, max_separation, min_links))
 

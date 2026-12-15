@@ -5,8 +5,6 @@ tbl-colwidths: [30, 14, 16, 40]
 
 `aseis.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. It runs ph2dt (pair selection), then hypoDD (SVD or damped LSQR [@paige1982]).
 
-**Original:** HypoDD and ph2dt, Felix Waldhauser [@waldhauser2001]; no licence and its author asks that modified code not be redistributed, so aseis has a clean-room GPL-3 implementation tested against it as a black box · **Not included:** 3D velocity models, station corrections · [Differences](#differences-from-the-original)
-
 ## Example
 
 ```{python}
@@ -73,6 +71,8 @@ top.legend(fontsize=8, frameon=False)
 plt.show()
 ```
 
+**Original:** HypoDD and ph2dt, Felix Waldhauser [@waldhauser2001]; no licence and its author asks that modified code not be redistributed, so aseis has a clean-room GPL-3 implementation tested against it as a black box · **Not included:** 3D velocity models, station corrections · [Differences](#differences-from-the-original)
+
 To choose or reuse the pairs, pass your own `catalog_dt`:
 
 ```{python}
@@ -91,54 +91,13 @@ len(dt)
 
 ## From HypoDD files
 
-`aseis.hypodd.io` reads and writes `hypoDD.inp`, `station.dat`, `event.dat`, `phase.dat`, `dt.ct` and `dt.cc`, with HypoDD's column names; `aseis.hypodd.io.read_inputs` turns a `hypoDD.inp` and its files into the keywords of `aseis.hypodd.relocate_tables`. These files hold the example data:
+`aseis.hypodd.io` reads and writes `hypoDD.inp`, `station.dat`, `event.dat`, `phase.dat`, `dt.ct` and `dt.cc`, with HypoDD's column names; `aseis.hypodd.io.read_inputs` turns a `hypoDD.inp` and its files into the keywords of `aseis.hypodd.relocate_tables`. These files hold the example data, with `dt.ct` from ph2dt's pair selection (`catalog_differential_times_arrays`); download them into your working directory: [hypoDD.inp](data/hypodd/hypoDD.inp), [station.dat](data/hypodd/station.dat), [phase.dat](data/hypodd/phase.dat), [event.dat](data/hypodd/event.dat), [dt.ct](data/hypodd/dt.ct).
 
 ```{python}
 #| echo: false
-#| output: false
-# Write HypoDD input files from the example data, in a scratch directory.
 import os
-import tempfile
 
-import pandas as pd
-
-home = os.getcwd()
-os.chdir(tempfile.mkdtemp())
-stations = pd.DataFrame(
-    [(s.code, s.latitude, s.longitude, s.elevation) for net in ex.inventory for s in net],
-    columns=["code", "latitude", "longitude", "elevation"],
-)
-events, picks = [], []
-for i, event in enumerate(ex.catalog, start=1):
-    o = event.origins[0]
-    events.append((i, o.time.timestamp, o.latitude, o.longitude, o.depth / 1000, 1.0))
-    picks += [(i, p.waveform_id.station_code, p.time - o.time, 1.0, p.phase_hint) for p in event.picks]
-events = pd.DataFrame(events, columns=["id", "time", "latitude", "longitude", "depth", "magnitude"])
-picks = pd.DataFrame(picks, columns=["event_id", "station", "time", "weight", "phase"])
-hdd.io.write_stations("station.dat", stations)
-hdd.io.write_phase("phase.dat", events, picks)
-# ph2dt: event.dat and dt.ct from phase.dat
-st = hdd.io.read_stations("station.dat")
-ev, pk = hdd.io.read_phase("phase.dat", st)
-row, srow = pd.Series(range(len(ev)), index=ev["id"]), pd.Series(range(len(st)), index=st["code"])
-dt = hdd.catalog_differential_times_arrays(
-    {k: ev[k].to_numpy() for k in ("id", "time", "latitude", "longitude", "depth")},
-    {k: st[k].to_numpy() for k in ("latitude", "longitude", "elevation")},
-    {"event": row[pk["event_id"]].to_numpy(), "station": srow[pk["station"]].to_numpy(),
-     "time": pk["time"].to_numpy(), "weight": pk["weight"].to_numpy(), "phase": (pk["phase"] == "S").to_numpy(int)},
-)["dt"]
-hdd.io.write_events("event.dat", ev)
-hdd.io.write_dt_ct("dt.ct", pd.DataFrame({
-    "id_1": ev["id"].to_numpy()[dt["event_1"]], "id_2": ev["id"].to_numpy()[dt["event_2"]],
-    "station": st["code"].to_numpy()[dt["station"]], "travel_time_1": dt["travel_time_1"],
-    "travel_time_2": dt["travel_time_2"], "weight": dt["weight"],
-    "phase": pd.Series(dt["phase"]).map({0: "P", 1: "S"}),
-}))
-hdd.io.write_hypodd_inp(
-    "hypoDD.inp",
-    {"dt_ct": "dt.ct", "events": "event.dat", "stations": "station.dat", "loc": "hypoDD.loc", "reloc": "hypoDD.reloc"},
-    ex.model.depth, ex.model.vp, ex.model.vs, data="ct", solver="svd",
-)
+os.chdir("data/hypodd")
 ```
 
 ```{python}
@@ -151,7 +110,7 @@ print(
 
 ```{python}
 #| echo: false
-os.chdir(home)
+os.chdir("../..")
 ```
 
 - The compiled hypoDD gives 40.0041 -120.0019, 8.705 km on the same files.

@@ -5,8 +5,6 @@ tbl-colwidths: [30, 9, 19, 42]
 
 `aseis.hash.focal_mechanisms` finds double-couple focal mechanisms from P polarities and optional S/P ratios, with uncertainties and quality grades [@hardebeck2002; @hardebeck2003].
 
-**Original:** HASH v1.2, Jeanne Hardebeck and Peter Shearer (USGS), public domain [@hardebeck2008hash] · **Not included:** the output files (the sample drivers' input files are read by [`aseis.io.hash`](#hashs-example-files)) · [Differences](#differences-from-the-original)
-
 ## Example
 
 Locate first. The example events share one mechanism, strike/dip/rake 30/60/90 (auxiliary plane 210/30/90):
@@ -74,6 +72,8 @@ for ax, (s, d, r), title in [
     ax.axis("off")
 plt.show()
 ```
+
+**Original:** HASH v1.2, Jeanne Hardebeck and Peter Shearer (USGS), public domain [@hardebeck2008hash] · **Not included:** the output files (the sample drivers' input files are read by [`aseis.io.hash`](#hashs-example-files)) · [Differences](#differences-from-the-original)
 
 - **Rays:** traced in `velocity_models`; without them, each arrival's azimuth and takeoff angle (no `stations` needed).
 - **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a polarity; non-`impulsive` onsets get half weight.
@@ -148,17 +148,22 @@ hash_driver3 prepares them from P and S amplitudes and their noise: it keeps a s
 
 ## HASH's example files
 
-`aseis.io.hash` reads the input files of HASH's sample drivers into DataFrames. These cells use the files of the HASH distribution, vendored in the aseis repository:
+`aseis.io.hash` reads the input files of HASH's sample drivers into DataFrames. These cells use three files of the HASH distribution; download them into your working directory: [north1.phase](data/hash/north1.phase), [scsn.reverse](data/hash/scsn.reverse), [example1.out](data/hash/example1.out).
+
+```{python}
+#| echo: false
+import os
+
+os.chdir("data/hash")
+```
 
 ```{python}
 from pathlib import Path
 
 import aseis.io as aio
-from aseis.io import hash as hio
 
-files = Path(ahash.__file__).parents[3] / "vendor" / "hash"
-events, picks = hio.read_fpfit_phase(files / "north1.phase")
-print((files / "north1.phase").read_text().splitlines()[1])
+events, picks = aio.hash.read_fpfit_phase("north1.phase")
+print(Path("north1.phase").read_text().splitlines()[1])
 picks.iloc[0]
 ```
 
@@ -167,8 +172,8 @@ The card above is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight 
 The polarity reversal file lists stations whose polarity was reversed on a range of days. `apply_reversals` swaps the polarities as HASH's CHECK_POL does, by station and the event's date:
 
 ```{python}
-reversals = hio.read_reversals(files / "scsn.reverse")
-fixed = hio.apply_reversals(picks, events, reversals)
+reversals = aio.hash.read_reversals("scsn.reverse")
+fixed = aio.hash.apply_reversals(picks, events, reversals)
 print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
 ```
 
@@ -195,12 +200,17 @@ out = ahash.focal_mechanisms_arrays(
     min_multiple_probability=0.25,
     legacy_hash_v12=True,
 )
-hash_out = (files / "example1.out").read_text().splitlines()[0].split()
+hash_out = Path("example1.out").read_text().splitlines()[0].split()
 print("HASH: ", hash_out[0], "/".join(hash_out[21:24]), "quality", hash_out[28])
 sdr = [out[k][0] for k in ("strike", "dip", "rake")]  # the first event's solution
 aux = aux_plane(*sdr)
 print("aseis:", out["event_id"][0], "/".join(f"{x:.0f}" for x in sdr), "quality", out["quality"][0])
 print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
+```
+
+```{python}
+#| echo: false
+os.chdir("../..")
 ```
 
 Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events.

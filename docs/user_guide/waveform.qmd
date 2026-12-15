@@ -15,7 +15,7 @@ st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
 ```
 :::
 
-**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)), and [cross-correlation differential times](#cross-correlation-differential-times) · [Differences](#differences-from-obspy)
+[Methods in Rust](#methods) · [Differences from ObsPy](#differences-from-obspy)
 
 ## Example
 
@@ -50,6 +50,8 @@ print(st[0].data is plain[0].data, back[0].data is plain[0].data)
 
 ## Methods
 
+**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)), and [cross-correlation differential times](#cross-correlation-differential-times)
+
 Each takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`. The result's `stats.processing` entry is ObsPy's.
 
 | Method | In Rust | Runs ObsPy's code |
@@ -60,7 +62,7 @@ Each takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`. The 
 | `differentiate`, `integrate` | `gradient`, `cumtrapz` | `spline`; masked arrays |
 | `normalize` | `norm`, `Stream.normalize(global_max)` | masked arrays with infinite samples |
 | `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
-| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
+| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`{.gd-no-link}; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
 
 float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects.
 
@@ -134,7 +136,8 @@ The tail starts on its own grid, 0.1 ms after a's, so each sample keeps its reco
 `wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `grow.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004], and returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
 
 ```{python}
-#| echo: false
+#| code-fold: true
+#| code-summary: "Setup: synthetic waveforms and noisy picks"
 # Synthetic waveforms stand in for your own: a 5 Hz wavelet at each P
 # arrival on HHZ and a 3 Hz one at each S arrival on HHN and HHE, with
 # noise, and picks off by 30 ms (standard deviation), as a picker's are.
@@ -184,13 +187,13 @@ cc = wf.correlation_differential_times(catalog, st, freqmin=1.0, freqmax=15.0)
 cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
-`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it. Against the true travel-time differences of this synthetic dataset:
+`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it. Compared with the differential times of the exact, noise-free picks at the same starting origins, which the noisy picks should reproduce:
 
 ```{python}
 ct = grow.catalog_differential_times(catalog)
 key = ["event_id_1", "event_id_2", "station", "phase"]
-true = ex.differential_times[[*key, "dt"]]
-both = true.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
+exact = grow.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
+both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
 print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
       f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
 
@@ -227,7 +230,10 @@ hdd.io.write_dt_cc("xcordata.txt", numbered.assign(weight=numbered.cc))  # GrowC
 
 ## Speed
 
-Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 16 CPUs; best of 5, wall clock, seconds). Four columns compare like with like:
+Best of 5 runs, wall clock, seconds, on 16 CPUs; compare **aseis default** with **ObsPy copy+op** (both leave the input unchanged) and **aseis in place** with **ObsPy in place**.
+
+::: {.callout-note collapse="true" title="How it was measured"}
+Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5). Four columns compare like with like:
 
 - **ObsPy in place**: ObsPy's method on a fresh copy of the stream, the copy not timed. This is how ObsPy works.
 - **ObsPy copy+op**: `st.copy().method(...)`, the copy timed too. This gives what aseis's default gives: a new stream, the input unchanged.
@@ -235,6 +241,7 @@ Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, nu
 - **aseis in place** (`inplace=True`, on a fresh copy not timed): compare with ObsPy in place.
 
 The aseis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`).
+:::
 
 | shape | method | ObsPy in place | ObsPy copy+op | aseis default, 1 thread | aseis default, all threads | aseis in place, 1 thread | aseis in place, all threads |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -257,13 +264,13 @@ The aseis columns are given on one thread and on all threads (`RAYON_NUM_THREADS
 | 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
 | 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
 
-How the work is scheduled:
-
+::: {.callout-note collapse="true" title="How the work is scheduled"}
 - Traces run in parallel.
 - A default call writes each output in one pass from the input into a new, uninitialised array: `normalize` divides into it and `taper` copies the middle and multiplies the ends (both for unmasked, contiguous float64 data; other inputs are converted to float64 first), and trim/slice copy runs and write the fill.
 - Within a pool, the element-wise work (`normalize`, `taper` and its cosine windows, and the conversion of a copy to float64) also splits a long trace (from 2 x 65,536 samples) across threads; each sample is computed as it is without splitting, so results do not depend on the thread count.
 - Calls with fewer than 65,536 samples in all and calls on a one-thread pool run on the calling thread, and so do single-trace calls other than `normalize` and `Stream.normalize(global_max=True)`: in the benchmark, sending one trace to the pool for `taper` or `detrend` cost more than splitting it saved. Handing these to the pool would only move the data to another core.
 - Stats are copied by a deep copy that shares strings and numbers, about four times faster than `copy.deepcopy`. On 500 short traces, copying stats was more than half the Python overhead.
+:::
 
 Where aseis is not faster:
 

@@ -598,6 +598,24 @@ def catalog_differential_times(
     origin where that is finite, else 1 (the rule of `aseis.core.relative`). As in
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
     |w|.
+
+    Examples
+    --------
+    Choose the pairs once and reuse them:
+
+    ```python
+    import aseis.hypodd as hdd
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    dt = hdd.catalog_differential_times(located, ex.inventory, max_separation=8.0)
+    relocated = hdd.relocate(located, ex.inventory, ex.model, catalog_dt=dt)
+    print(len(dt), "differential times")  # 1440
+    ```
+
+    More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
     options: dict[str, Any] = {
         "min_weight": min_weight,
@@ -1298,6 +1316,21 @@ def relocate(
     edit them: an object result has a shallow copy of every event,
     with its own lists, holding the same picks, origins and other objects as
     ``catalog``.
+
+    Examples
+    --------
+    ```python
+    import aseis.hypodd as hdd
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    relocated = hdd.relocate(located, ex.inventory, ex.model)
+    print(relocated[0].preferred_origin().comments[0].text)  # HypoDD cluster 1; ...
+    ```
+
+    More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
     kind = T.check_input(catalog, inplace=inplace)
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}

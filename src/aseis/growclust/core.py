@@ -498,8 +498,8 @@ def relocate_arrays(
     above sea level, ``"zero"`` or ``"stations"``).
 
     The travel-time grid is the ``tables``' own (``tables.grid``; build
-    them with `travel_time_tables()` and the grid keywords ``tt_dep0``
-    ... ``tt_ddel``); a grid parameter given here must equal it. The
+    them with `travel_time_tables()` and the grid keywords ``tt_dep0`` to
+    ``tt_ddel``); a grid parameter given here must equal it. The
     tables must reach the deepest event (below the datum) and the
     farthest station of a used differential time.
 

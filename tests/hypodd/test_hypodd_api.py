@@ -1143,11 +1143,11 @@ def test_relocate_docstrings_share_their_sections():
     a, b = _doc_sections(hypodd.relocate_tables), _doc_sections(hypodd.relocate)
     for title in ("Raises", "Warns"):
         assert a[title] == b[title], title
-    # relocate adds a paragraph on inplace.
+    # relocate adds a paragraph on inplace, and an example.
     assert b["Notes"].startswith(a["Notes"] + "\n\n")
-    assert (
-        list(a) == list(b) == ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
-    )
+    sections = ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
+    assert list(a) == sections
+    assert list(b) == [*sections, "Examples"]
 
 
 #: Parameters documented differently where they differ: the tables (dicts

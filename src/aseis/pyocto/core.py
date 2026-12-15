@@ -791,9 +791,9 @@ def associate(
         or ``obsplus.picks_to_df``; other pick columns of that table (e.g.
         ``resource_id``, ``time_errors``-style uncertainties, evaluation
         mode) are kept, extra columns (e.g. ``probability``) are ignored.
-        P and S picks (by `aseis.core.select.phase_kind()`: ``Pg``, ``Sn``
-        ... count) are associated; others are left out with a
-        `PickSkippedWarning`.
+        P and S picks are associated, first arrivals such as ``Pg`` and
+        ``Sn`` included (`aseis.core.select.phase_kind()`); others are left
+        out with a `PickSkippedWarning`.
     stations
         An ObsPy Inventory or a station DataFrame
         (`aseis.core.stations.channel_table()`). A station of the
@@ -830,29 +830,43 @@ def associate(
         Overlap of the time slices (s); default the longest travel time of
         the location model from the search volume to a station, plus the
         tolerance.
-    tolerance, association_cutoff_distance, location_cutoff_distance
-        For models given as velocities, tables or files (see
-        `DEFAULTS`).
-    table_spacing, solver
-        Node spacing (km) of the travel-time tables built from a 1D
-        velocity model, and the eikonal solver
-        that builds them (see `DEFAULTS`).
+    tolerance : float, optional
+        Time (s) added on each side of a node's window of predicted arrival
+        times in the octree search (the window already spans the node's
+        extent), default 2.0. Larger for a cruder model or a sparser
+        network. A PyOcto model object carries its own search tolerance;
+        this one is still added to the default ``time_before``.
+    association_cutoff_distance : float, optional
+        Only picks at stations within this distance (km) of a search node
+        take part in the octree search; default None, no cutoff. Not used
+        for a PyOcto model object.
+    location_cutoff_distance : float, optional
+        Stations farther than this (km) from a trial source have no travel
+        time, so they do not take part in locating an event; default None,
+        no cutoff. Used for velocities, velocity models and table files,
+        not for a directory of station tables or a PyOcto model object.
+    table_spacing : float, optional
+        Node spacing (km) of a travel-time table built from a 1D velocity
+        model; default 1.0.
+    solver : str, optional
+        The eikonal solver that builds such a table: ``"plfd"`` (default)
+        or ``"fmm"``.
     **params
         The association settings of `associate_arrays()` (PyOcto's
         names; ``None`` takes the value of `DEFAULTS`).
 
     Returns
     -------
-    Event tables (`aseis.core.tables.EventTables`) with one event per
-    associated event: a preferred origin (PyOcto's location: time,
-    latitude, longitude, depth in m below sea level; method
-    ``smi:local/aseis/method/pyocto``, automatic), the event's picks and
-    their arrivals (time residual, epicentral distance in degrees and
-    azimuth). It is what `aseis.hypoinverse.locate()`,
-    `aseis.nonlinloc.locate()`, `aseis.growclust.relocate()` and
-    `aseis.hypodd.relocate()` take, and `aseis.core.to_obspy()` and
-    `aseis.core.to_pydantic()` convert. Events are ordered by time.
-    `associate_arrays()` gives the raw arrays.
+    aseis.core.EventTables
+        One event per association: a preferred origin (PyOcto's location:
+        time, latitude, longitude, depth in m below sea level; method
+        ``smi:local/aseis/method/pyocto``, automatic), the event's picks and
+        their arrivals (time residual, epicentral distance in degrees and
+        azimuth). Events are ordered by time. It is what
+        `aseis.hypoinverse.locate()`, `aseis.nonlinloc.locate()`,
+        `aseis.growclust.relocate()` and `aseis.hypodd.relocate()` take,
+        and `aseis.core.to_obspy()` and `aseis.core.to_pydantic()` convert.
+        `associate_arrays()` gives the raw arrays.
 
     Raises
     ------
@@ -863,6 +877,23 @@ def associate(
         station-specific table starts its ``z_padding_thickness`` above its
         station), or above sea level and above a station that is below the
         table's top (the table moves stations to its top).
+
+    Examples
+    --------
+    Associate the example's P and S picks, their event ids dropped:
+
+    ```python
+    import aseis.pyocto as octo
+    from aseis import core, examples
+
+    ex = examples.load()
+    picks = core.to_tables(ex.catalog).picks.drop(columns="event_id")
+    events = octo.associate(picks, ex.inventory, ex.model)
+    print(len(events.events), "events,", len(events.picks), "picks")  # 12, 384
+    ```
+
+    PyOcto's defaults need S picks; for P picks only, see the
+    [PyOcto guide](../user-guide/pyocto.qmd).
     """
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))

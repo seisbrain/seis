@@ -764,6 +764,22 @@ def focal_mechanisms(
     misfit). For these as numbers, run `focal_mechanisms_arrays()` on
     `focal_mechanism_inputs()`, which gives every statistic as a named
     array with the event ids.
+
+    Examples
+    --------
+    ```python
+    import aseis.hash as ahash
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    mechanisms = ahash.focal_mechanisms(located, ex.inventory, ex.model)
+    plane = mechanisms[0].preferred_focal_mechanism().nodal_planes.nodal_plane_1
+    print(f"strike {plane.strike:.0f}, dip {plane.dip:.0f}, rake {plane.rake:.0f}")
+    ```
+
+    More in the [HASH guide](../user-guide/hash.qmd).
     """
     T.check_input(catalog, inplace=inplace)
     params: dict[str, Any] = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS) | {

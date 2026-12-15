@@ -5,8 +5,6 @@ tbl-colwidths: [24, 22, 16, 38]
 
 Probabilistic location: each hypocenter with its full uncertainty, from a likelihood map over a search volume [@lomax2000; @lomax2009]. One call builds the grids and locates every event.
 
-**Original:** NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time, NLLoc), Anthony Lomax, GPL-3 · **Not included:** NonLinLoc's other programs (3D models come as model grids, not from Vel2Grid3D) · [Differences](#differences-from-the-original)
-
 ## Example
 
 ```{python}
@@ -17,11 +15,13 @@ ex = examples.load()
 located = nll.locate(ex.catalog, ex.inventory, ex.model)
 o, t = located[0].preferred_origin(), ex.truth.iloc[0]
 print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
-error = o.origin_uncertainty.max_horizontal_uncertainty
-print(f"horizontal error {error:.0f} m (68% confidence)")
+axis = o.origin_uncertainty.max_horizontal_uncertainty
+print(f"68% horizontal uncertainty ellipse: semi-major axis {axis:.0f} m")
 ```
 
-First-arrival P and S picks only ([which phases](basics.qmd#events-and-picks)) · [full signature](../reference/nonlinloc.locate.qmd)
+The ellipse is NonLinLoc's estimate of the uncertainty, not the distance from the true location. First-arrival P and S picks only ([which phases](basics.qmd#events-and-picks)) · [full signature](../reference/nonlinloc.locate.qmd)
+
+**Original:** NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time, NLLoc), Anthony Lomax, GPL-3 · **Not included:** NonLinLoc's other programs (3D models come as model grids, not from Vel2Grid3D) · [Differences](#differences-from-the-original)
 
 Grids take most of the time; compute them once (one per station and phase) and reuse them. `travel_time_angle_grids` also computes the take-off angles that `locate` reports; `travel_time_grids` computes travel times only:
 
@@ -145,7 +145,7 @@ full.scatter(
 )
 full.add_patch(plt.Rectangle((-10, -8), 20, 12, fill=False, ls="--"))
 full.set(ylabel="North (km)", title="Model and stations")
-full.legend(fontsize=8, frameon=False, loc="lower left")
+full.legend(fontsize=8, loc="lower left", facecolor="white", framealpha=0.9)
 zoom.scatter(
     *east_north(ex3.truth["latitude"], ex3.truth["longitude"]),
     s=60, facecolors="none", edgecolors="k", label="true",
@@ -160,19 +160,20 @@ for cat, colour, label in (
         s=14, c=colour, label=label,
     )
 zoom.set(xlim=(-10, 10), ylim=(-8, 4), title="Located epicenters")
-zoom.legend(fontsize=8, frameon=False, loc="lower right")
+zoom.legend(fontsize=8, loc="lower right", facecolor="white", framealpha=0.9)
 plt.show()
 ```
 
 ## From NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`; the control file reads its `GTSRCE` stations with `INCLUDE`:
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup below writes a project from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`; the control file reads its `GTSRCE` stations with `INCLUDE`:
 
 ```{python}
-#| echo: false
+#| code-fold: true
+#| code-summary: "Setup: write a NonLinLoc project from the example data"
 #| output: false
-# Write a NonLinLoc project from the example data, in a scratch directory:
-# Grid2Time-style grids, NLLOC_OBS picks and an NLLoc control file.
+# A NonLinLoc project in a scratch directory: Grid2Time-style grids,
+# NLLOC_OBS picks and an NLLoc control file.
 import os
 import tempfile
 from pathlib import Path
@@ -298,10 +299,11 @@ stations.head(3)
 NLLoc opens the relative paths of a control file (`INCLUDE`, `GTFILES`, `LOCFILES`) from its working directory, not from the control file's directory. For a project whose control file is in `run/`, beside `obs/` and `time/`, pass the project directory as `root=` to both readers and join the `LOCFILES` paths to it. This project's control file has `LAYER` statements, `GTFILES ./model/layer ./time/layer P`, `INCLUDE run/stations.in`, `LOCFILES ./obs/picks.obs ...` and a positive `LOCMETH` Vp/Vs ratio, 1.75:
 
 ```{python}
-#| echo: false
+#| code-fold: true
+#| code-summary: "Setup: the same project with run/ and obs/ directories"
 #| output: false
-# The same project with run/ and obs/ directories, LAYERs, GTFILES P and a
-# positive LOCMETH Vp/Vs ratio.
+# The project above with run/ and obs/ directories, LAYERs, GTFILES P and
+# a positive LOCMETH Vp/Vs ratio.
 import shutil
 
 for sub in ("run", "obs"):
@@ -363,7 +365,8 @@ print(
 `control["layers"]` gives the depth, vp and vs columns that `velocity.layered_model` takes when the layers have no gradients. `aseis.io.read_velocity_model` reads the `LAYER`s of a control file too, but refuses one with `INCLUDE` (whose file could change the model), so a control file that includes its stations goes through `control_inputs`. NLLoc's `LOCFILES` observation path is a glob pattern; for several files, read each match of `project.glob(...)`.
 
 ```{python}
-#| echo: false
+#| code-fold: true
+#| code-summary: "Back to the starting directory"
 os.chdir(home)
 ```
 

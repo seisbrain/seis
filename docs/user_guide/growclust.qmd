@@ -5,11 +5,9 @@ tbl-colwidths: [30, 12, 18, 40]
 
 GrowClust relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection`, travel-time `grids` or a 3D velocity model it runs GrowClust3D [@trugman2023].
 
-**Original:** GrowClust 1.x and GrowClust3D.jl, Daniel Trugman and Peter Shearer, GPL-3 · **Not included:** reading the control file (its settings are keywords: [From GrowClust files](#from-growclust-files)), writing output files and binary `xcordata` · [Differences](#differences-from-the-original)
-
 ## Example
 
-Starting from Hypoinverse locations:
+Starting from Hypoinverse locations, with differential times made from them:
 
 ```{python}
 import aseis.growclust as grow
@@ -18,13 +16,16 @@ from aseis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-relocated = grow.relocate(
-    located, ex.inventory, ex.differential_times, ex.model
-)
+dt = grow.catalog_differential_times(located)
+relocated = grow.relocate(located, ex.inventory, dt, ex.model)
 o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
 print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
 print(o.comments[0].text)
 ```
+
+**Original:** GrowClust 1.x and GrowClust3D.jl, Daniel Trugman and Peter Shearer, GPL-3 · **Not included:** reading the control file (its settings are keywords: [From GrowClust files](#from-growclust-files)), writing output files and binary `xcordata` · [Differences](#differences-from-the-original)
+
+Catalog differential times depend on the origin times, so make them from the catalog you relocate: `ex.differential_times` belong to `ex.catalog`'s starting origins.
 
 One differential time per row (pair, station, phase):
 
@@ -90,23 +91,13 @@ print(same[["latitude", "depth"]].equals(three_d[["latitude", "depth"]]))
 
 ## From GrowClust files
 
-`aseis.growclust.io` reads the event list, station list, text `xcordata` and velocity model into tables for `relocate_tables`. Pass each reader the format its control file names (`evlist_fmt`, `stlist_fmt`, `tdif_fmt`). These files hold the example data:
+`aseis.growclust.io` reads the event list, station list, text `xcordata` and velocity model into tables for `relocate_tables`. Pass each reader the format its control file names (`evlist_fmt`, `stlist_fmt`, `tdif_fmt`). These files, written from `located` and `dt` above, hold the example data; download them into your working directory: [evlist.txt](data/growclust/evlist.txt), [stlist.txt](data/growclust/stlist.txt), [xcordata.txt](data/growclust/xcordata.txt), [vzmodel.txt](data/growclust/vzmodel.txt).
 
 ```{python}
 #| echo: false
-#| output: false
-# Write GrowClust input files from the example data, in a scratch directory.
 import os
-import tempfile
-import warnings
 
-from aseis.reference.growclust.core import write_inputs
-
-home = os.getcwd()
-os.chdir(tempfile.mkdtemp())
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore")
-    write_inputs(".", located, ex.inventory, ex.differential_times, ex.model)
+os.chdir("data/growclust")
 ```
 
 Every setting of a control file such as GrowClust's `ssprings.inp` is a reader argument or a keyword. This call gives the generated files above that control file's settings, travel-time grid included. The generated station list has elevations, so it is read as format 2; Spanish Springs' `IN/stlist.txt` has none (`PAH 39.7106 -119.3854`), and `ssprings.inp` reads it as format 1, `grow.io.read_stations("IN/stlist.txt", 1)`, with elevations of 0 and a sea-level datum:
@@ -152,7 +143,7 @@ print(table.attrs["travel_time_grid"])
 
 ```{python}
 #| echo: false
-os.chdir(home)
+os.chdir("../..")
 ```
 
 - **Travel-time grid:** without the `tt_*` keywords aseis chooses a grid from the events and stations (`aseis.growclust.table_grid`; 0–36 km by 0.5 km and 0–110 km by 1 km for GrowClust's EXAMPLE). The depth spacing is also the step at which GrowClust samples the velocity model, so another grid gives slightly different travel times and can change merges. `table.attrs["travel_time_grid"]` gives the grid used, as keywords; with `relocate_arrays` it is `tables.grid` and the result's `settings`. An event deeper than the last table depth, or a station farther than the last distance, is an error before relocating; when the spacing does not divide the range the last node falls short of `tt_dep1` or `tt_del1` (0 to 10.5 km by 2 km ends at 10 km).

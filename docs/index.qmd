@@ -1,42 +1,8 @@
 ---
-description: "A complete earthquake seismology environment in Python: picking, association, location, relocation and focal mechanisms, on ObsPy streams and catalogs, pandas tables or numpy arrays."
+description: "Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays."
 ---
 
-From waveforms to picks, association, location, relocation and focal mechanisms, each step one Python call on ObsPy objects, pandas tables or numpy arrays. The programs run as compiled Rust, so they are fast and need no compiler or binaries.
-
-::: {.gd-cta-grid .aseis-programs}
-[[Waveforms]{.gd-cta-title} [Process · ObsPy Trace and Stream in Rust]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
-
-[[Responses]{.gd-cta-title} [Process · StationXML and remove_response in Rust]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
-
-[[Pick]{.gd-cta-title} [Pick · STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
-
-[[PyOcto]{.gd-cta-title} [Associate · octree search]{.gd-cta-desc}](user-guide/pyocto.qmd){.gd-cta-card}
-
-[[Hypoinverse]{.gd-cta-title} [Locate · damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
-
-[[NonLinLoc]{.gd-cta-title} [Locate · probabilistic, full uncertainty]{.gd-cta-desc}](user-guide/nonlinloc.qmd){.gd-cta-card}
-
-[[GrowClust]{.gd-cta-title} [Relocate · hierarchical clustering]{.gd-cta-desc}](user-guide/growclust.qmd){.gd-cta-card}
-
-[[HypoDD]{.gd-cta-title} [Relocate · double difference]{.gd-cta-desc}](user-guide/hypodd.qmd){.gd-cta-card}
-
-[[HASH]{.gd-cta-title} [Focal mechanisms · P polarities, S/P ratios]{.gd-cta-desc}](user-guide/hash.qmd){.gd-cta-card}
-:::
-
-## Which program?
-
-| Step | Program | Needs beyond picks, stations and a 1D model |
-|---|---|---|
-| Process | [aseis.waveform](user-guide/waveform.qmd) | ObsPy streams; nothing else |
-| Process | [aseis.inventory](user-guide/inventory.qmd) | ObsPy streams and inventories |
-| Pick | [aseis.pick](user-guide/pick.qmd) | waveforms, not a velocity model |
-| Associate | [PyOcto](user-guide/pyocto.qmd) | picks without events |
-| Locate | [Hypoinverse](user-guide/hypoinverse.qmd) | nothing |
-| Locate | [NonLinLoc](user-guide/nonlinloc.qmd) | nothing; grids are built for you |
-| Relocate | [GrowClust](user-guide/growclust.qmd) | starting locations; differential times |
-| Relocate | [HypoDD](user-guide/hypodd.qmd) | starting locations |
-| Mechanisms | [HASH](user-guide/hash.qmd) | P polarities; optional S/P ratios |
+Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto, FilterPicker and ObsPy's waveform processing, rewritten in Rust and called from Python on ObsPy objects, pandas tables or numpy arrays. One `pip install`: no compiler, no Fortran or C binaries.
 
 ## Install
 
@@ -46,34 +12,75 @@ pip install "aseis>=0.1"
 
 Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 
+## Quickstart
+
+`examples.load()` gives a bundled synthetic dataset: 12 events at 16 stations with exact picks, starting locations a few km off and the true locations, so nothing needs downloading.
+
+```{python}
+import aseis.hypoinverse as hypo
+from aseis import examples
+
+ex = examples.load()
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+depth = located[0].preferred_origin().depth / 1000
+print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
+```
+
+[Run the quick tour →](#quick-tour) · [Explore the workflow →](user-guide/workflow.qmd)
+
+## Where to start
+
+- **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
+- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with PyOcto, then locate.
+- **I have a catalog to locate or relocate:** the [Workflow](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
+- **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
+
+## Programs
+
+::: {.gd-cta-grid .aseis-programs}
+[[Process · Waveforms]{.gd-cta-title} [ObsPy Trace and Stream in Rust]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
+
+[[Process · Responses]{.gd-cta-title} [StationXML and remove_response in Rust]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
+
+[[Pick · aseis.pick]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
+
+[[Associate · PyOcto]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/pyocto.qmd){.gd-cta-card}
+
+[[Locate · Hypoinverse]{.gd-cta-title} [Damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
+
+[[Locate · NonLinLoc]{.gd-cta-title} [Probabilistic, full uncertainty]{.gd-cta-desc}](user-guide/nonlinloc.qmd){.gd-cta-card}
+
+[[Relocate · GrowClust]{.gd-cta-title} [Hierarchical clustering]{.gd-cta-desc}](user-guide/growclust.qmd){.gd-cta-card}
+
+[[Relocate · HypoDD]{.gd-cta-title} [Double difference]{.gd-cta-desc}](user-guide/hypodd.qmd){.gd-cta-card}
+
+[[Mechanisms · HASH]{.gd-cta-title} [P polarities, S/P ratios]{.gd-cta-desc}](user-guide/hash.qmd){.gd-cta-card}
+:::
+
 ## Quick tour
 
-`examples.load()` gives 12 synthetic events at 16 stations, starting about 3 km off, with the truth in `ex.truth`. `dt` holds differential times (travel-time differences of event pairs at shared stations).
+Five programs on the same example. Relocation starts from the Hypoinverse locations, with differential times made from them.
 
 ```{python}
 import aseis.growclust as grow
 import aseis.hash as ahash
 import aseis.hypodd as hdd
-import aseis.hypoinverse as hypo
 import aseis.nonlinloc as nll
-from aseis import examples
 
-ex = examples.load()
 cat, inv, model = ex.catalog, ex.inventory, ex.model
-dt = ex.differential_times
 
-located = hypo.locate(cat, inv, model)
 probabilistic = nll.locate(cat, inv, model)
+dt = grow.catalog_differential_times(located)
 clustered = grow.relocate(located, inv, dt, model)
-relocated = hdd.relocate(located, inv, model, catalog_dt=dt)
+relocated = hdd.relocate(located, inv, model)  # selects its own pairs
 mechanisms = ahash.focal_mechanisms(located, inv, model)
 ```
 
-Median distance from the true hypocenters (exact synthetic picks, not a benchmark):
+Median distance of the final catalog from the true hypocenters (exact synthetic picks, not a benchmark). GrowClust leaves events that no cluster takes at their Hypoinverse locations:
 
 ```{python}
 #| code-fold: true
-#| code-summary: "Error code"
+#| code-summary: "How the location error is calculated"
 import numpy as np
 import pandas as pd
 
@@ -82,9 +89,13 @@ from aseis import core
 truth = ex.truth.set_index("event_id")
 
 
+def preferred(catalog):
+    return core.to_tables(catalog).origins.query("preferred").set_index("event_id")
+
+
 def median_error(catalog):
     """Median distance (m) of the preferred origins from the truth."""
-    o = core.to_tables(catalog).origins.query("preferred").set_index("event_id")
+    o = preferred(catalog)
     t = truth.loc[o.index]
     m_per_degree = 111_195
     east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude))
@@ -102,7 +113,13 @@ results = {
     "HypoDD": relocated,
 }
 pd.DataFrame(
-    {"median error (m)": [round(median_error(c)) for c in results.values()]},
+    {
+        "median error (m)": [round(median_error(c)) for c in results.values()],
+        "events it moved": [
+            (preferred(c)["method_id"].str.endswith(name.lower())).sum()
+            for name, c in results.items()
+        ],
+    },
     index=list(results),
 )
 ```

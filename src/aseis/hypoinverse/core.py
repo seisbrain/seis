@@ -697,6 +697,20 @@ def locate(
     used once, with the shared ``DuplicateWarning``; events that the event
     tables leave out are unchanged, with the shared
     ``EventSkippedWarning`` (`aseis.core.tables`).
+
+    Examples
+    --------
+    ```python
+    import aseis.hypoinverse as hypo
+    from aseis import examples
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    depth = located[0].preferred_origin().depth / 1000
+    print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")  # 8.38 (8.39)
+    ```
+
+    More in the [Hypoinverse guide](../user-guide/hypoinverse.qmd).
     """
     reject_unknown("locate", extra, _REPLACED)
     T.check_input(catalog, inplace=inplace)

@@ -2,19 +2,22 @@
 title: "Inputs and outputs"
 ---
 
-Every program is one function of the same shape:
+The location, relocation and focal-mechanism programs take events, then stations; the table gives each call.
 
-```python
-program.function(catalog, stations, velocity_model, **options)
-```
-
-GrowClust also takes the differential times third; HypoDD makes its own unless given `catalog_dt`.
+| Step | Call |
+|---|---|
+| Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
+| Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
+| Relocate | `grow.relocate(catalog, stations, dt, model)`: differential times third; `hdd.relocate(catalog, stations, model)` makes its own unless given `catalog_dt` |
+| Mechanisms | `ahash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
+| Pick | `apick.filterpicker(st)` and the other pickers: a stream only |
 
 ## Events and picks
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
 - **Out:** the same kind (event tables for PyOcto's pick-table input); `core.to_obspy`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: obsplus pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
-- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples.
+- **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface: `grow.relocate_tables` and `hdd.relocate_tables` return one row per event, `octo.associate_tables` takes and returns PyOcto's DataFrames.
+- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals.
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
@@ -44,9 +47,11 @@ Every program also takes a velocity model as a file path: a CSV or Parquet table
 ```python
 import aseis.hypoinverse as hypo
 import aseis.io as aio
+from aseis import examples
 
+ex = examples.load()
 aio.write_velocity_model(model, "model.csv")
-hypo.locate(cat, inv, "model.csv")
+located = hypo.locate(ex.catalog, ex.inventory, "model.csv")
 ```
 
 Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in km and depth in km below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.core.grid.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
@@ -82,7 +87,7 @@ Keyword arguments, no control files. Each program page maps every option to the 
 ```python
 import aseis.hypoinverse as hypo
 
-hypo.locate(cat, inv, model, trial_depth=8.0, min_stations=6)
+located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8.0, min_stations=6)
 ```
 
 `None` takes the program's default from its `DEFAULTS` (e.g. `aseis.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
@@ -93,13 +98,23 @@ Every program uses the same names, so what you learn for one carries over:
 
 | | Rule | Example |
 |---|---|---|
-| Functions | `<verb>` for catalogs, `<verb>_tables` for DataFrames, `<verb>_arrays` for numpy arrays | `relocate`, `relocate_tables`, `relocate_arrays` |
-| Inputs | `catalog`, `stations`, `velocity_model`, in that order | `locate(cat, inv, model)` |
-| Results | the kind of the input, and `inplace=`; convert with `core.to_obspy`, `core.to_pydantic`, `core.to_tables` | `core.to_obspy(relocate(tables, ...))` |
+| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above | `relocate`, `relocate_tables`, `relocate_arrays` |
+| Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
+| Results | the kind of the input, and `inplace=`; convert with `core.to_obspy`, `core.to_pydantic`, `core.to_tables` | `core.to_obspy(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `aseis.hash.STATUS` |
 | Limits | `LIMITS` holds the largest inputs a call takes | `aseis.hypodd.LIMITS["max_events"]` |
 | Warnings | `<Program>Warning` and one class per kind | `aseis.hash.EventSkippedWarning` |
-| Units | no unit suffixes: distances km; depths m in catalogs and tables, km in arrays and velocity models; angles degrees; velocities km/s; times as `UTCDateTime` or `datetime64`, float seconds in arrays | `max_station_distance` (km) |
+
+Names carry no unit suffixes (`max_station_distance`, not `max_station_distance_km`); the units are fixed:
+
+| Quantity | Catalogs and event tables | Keywords and arrays | Velocity models and grids |
+|---|---|---|---|
+| Distance | epicentral distance in degrees (QuakeML) | km | km (x east, y north) |
+| Depth | m below sea level | km | km below sea level |
+| Time | `UTCDateTime`, `datetime64` | s: travel times and differences; absolute times as each function states (usually s since 1970) | s |
+| Velocity | | km/s | km/s |
+
+Elevations are in m, in station tables too. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. Each docstring states its units. Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)).
 
 ## Results and inplace
 
@@ -121,7 +136,7 @@ origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```
 
-Pass tables between programs, then `core.to_obspy(tables)` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
+Pass tables between programs, then `core.to_obspy(tables)` at the end. The tables, their columns, units and ids are described in [`aseis.core.EventTables`](../reference/core.EventTables.qmd). The [Workflow](workflow.qmd) builds them from your own DataFrames.
 
 ## Warnings
 
@@ -133,6 +148,6 @@ Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM
 
 ## Example data
 
-`aseis.examples.load()`: 12 events near 40°N 120°W at 16 stations, exact first-arrival picks, P polarities from one mechanism (strike 30°, dip 60°, rake 90°), and starting origins a few km off. Fields: `catalog`, `inventory`, `model`, `differential_times`, `truth` (depth in km). Each call returns new objects.
+`aseis.examples.load()`: 12 events near 40°N 120°W at 16 stations, exact first-arrival picks, P polarities from one mechanism (strike 30°, dip 60°, rake 90°), and starting origins a few km off. Fields: `catalog`, `inventory`, `model`, `differential_times`, `truth` (depth in km). `differential_times` are relative to `catalog`'s starting origins; after locating, make new ones from the located catalog (`grow.catalog_differential_times(located)`). Each call returns new objects.
 
 ## References

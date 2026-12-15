@@ -116,9 +116,13 @@ def correlation_differential_times_arrays(
     travel_time_1, travel_time_2 : array_like of float, optional
         The picks' travel times (s), one per row, for ``dt``; 0 when not
         given.
-    pre, post, max_lag, freqmin, freqmax
+    pre, post, max_lag, freqmin, freqmax, padding : float, optional
         As for `correlation_differential_times()`.
-    corners, zerophase, padding, combine, allow_negative
+    corners : int, optional
+        As for `correlation_differential_times()`.
+    zerophase, allow_negative : bool, optional
+        As for `correlation_differential_times()`.
+    combine : str, optional
         As for `correlation_differential_times()`.
 
     Returns
@@ -372,6 +376,35 @@ def correlation_differential_times(
     (of overlapping traces, the one in which the pick is farthest from
     the ends; the first in stream order of equals). Rows run in parallel in Rust; the
     results do not depend on the number of threads.
+
+    Examples
+    --------
+    Two example events with a 5 Hz wavelet at each P pick:
+
+    ```python
+    import numpy as np
+
+    import aseis
+    import aseis.waveform as wf
+    from aseis import examples
+
+    catalog = examples.load().catalog[:2]
+    st = aseis.Stream()
+    for event in catalog:
+        event.picks = [p for p in event.picks if p.phase_hint == "P"]
+        start = event.preferred_origin().time - 5.0
+        for pick in event.picks:
+            x = np.arange(3000) / 100.0 - (pick.time - start)
+            data = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
+            header = {"station": pick.waveform_id.station_code, "network": "XX",
+                      "channel": "HHZ", "sampling_rate": 100.0, "starttime": start}
+            st += aseis.Trace(data, header=header)
+    cc = wf.correlation_differential_times(catalog, st)
+    print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
+    ```
+
+    More in the
+    [Waveforms guide](../user-guide/waveform.qmd#cross-correlation-differential-times).
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)

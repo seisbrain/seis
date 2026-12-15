@@ -1483,6 +1483,20 @@ def locate(
     the shared kind of `aseis.core.warnings`. Events that the event
     tables leave out are unchanged too, with the shared warnings of
     `aseis.core.tables`.
+
+    Examples
+    --------
+    ```python
+    import aseis.nonlinloc as nll
+    from aseis import examples
+
+    ex = examples.load()
+    located = nll.locate(ex.catalog, ex.inventory, ex.model)
+    depth = located[0].preferred_origin().depth / 1000
+    print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")  # 8.41 (8.39)
+    ```
+
+    More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd).
     """
     reject_unknown("locate", extra, _REPLACED)
     # parameters first, so errors come before any work on the catalog

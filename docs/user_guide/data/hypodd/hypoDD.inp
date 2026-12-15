@@ -1,0 +1,41 @@
+hypoDD_2
+* hypoDD.inp
+* cross-correlation differential times:
+-
+* catalog differential times:
+dt.ct
+* events:
+event.dat
+* stations:
+station.dat
+* initial locations:
+hypoDD.loc
+* relocations:
+hypoDD.reloc
+* station residuals:
+-
+* data residuals:
+-
+* takeoff angles:
+-
+* IDAT IPHA DIST
+2 3 150
+* OBSCC OBSCT MINDS MAXDS MAXGAP
+0 8 -9 -9 -9
+* ISTART ISOLV IAQ NSET
+2 1 1 3
+* NITER WTCCP WTCCS WRCC WDCC WTCTP WTCTS WRCT WDCT DAMP
+4 -9 -9 -9 -9 1 0.5 -9 -9 70
+4 -9 -9 -9 -9 1 0.5 6 -9 70
+4 -9 -9 -9 -9 1 0.5 4 -9 70
+* IMOD
+1
+* TOP
+0 4 15 30 -9
+* VELP
+5 6 6.6 8 -9
+* RAT
+1.75 1.75 1.75 1.75 -9
+* CID
+0
+* ID

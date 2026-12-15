@@ -7,7 +7,7 @@ title: "Files and formats"
 - **Kind-level functions** return one type per kind of data, whatever the file format, so any program takes what any of them reads.
 - **Format modules** read and write each format losslessly: `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF, zarr), `aseis.io.stationxml`, `aseis.io.grid` (NonLinLoc grid files) and `aseis.io.hash` (HASH's input files, read only).
 
-The other program formats (HypoDD, Hypoinverse, GrowClust, NonLinLoc, PyOcto files) move here next, one program at a time; until then each program's own file functions stay where they are. Their velocity models are already read here (see [Velocity models and grids](#velocity-models-and-grids)).
+For HypoDD, Hypoinverse, GrowClust, NonLinLoc and PyOcto files, use each program's own file functions until they move to `aseis.io`. Their [velocity models](#velocity-models-and-grids) are already read here.
 
 ## Kinds
 

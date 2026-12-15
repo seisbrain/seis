@@ -2,11 +2,11 @@
 title: "PyOcto"
 ---
 
-PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. It cuts the picks into overlapping time slices and searches each slice with a space-time octree: a node is kept while enough picks could have come from a source inside it, nodes with more picks are visited first, and a node small enough starts the event creation, which locates the source by the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals and repeats. `aseis.pyocto` is a Rust port of PyOcto 0.2.2 by Jannes Münchmeyer (MIT). See the [API reference](../reference/index.qmd) for `associate_tables`, `associate_arrays` and the PyOcto-compatible `OctoAssociator`.
+PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. `aseis.pyocto` is a Rust port of PyOcto 0.2.2 by Jannes Münchmeyer (MIT).
 
 ## Example
 
-```python
+```{python}
 import aseis.hypoinverse as hypo
 import aseis.pyocto as octo
 from aseis import core, testing
@@ -20,6 +20,8 @@ located = hypo.locate(events, ds.inventory, ds.model)
 cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
+How it works: PyOcto searches overlapping time slices of the picks with a space-time octree. It keeps the nodes that enough picks could come from and visits those with more picks first. In a small enough node it locates the source by minimizing the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals, and repeats. See the [API reference](../reference/index.qmd) for `associate_tables`, `associate_arrays` and the PyOcto-compatible `OctoAssociator`.
+
 `picks` is a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`); P and S first arrivals are associated (`Pg`, `Sn` ... count), other picks are left out with a warning. A pick table is not a catalog, so the result is always event tables (`aseis.core.EventTables`) with one event per association: a preferred origin (PyOcto's location, method `pyocto`), the event's picks and their arrivals, ready for `aseis.hypoinverse.locate`, `aseis.nonlinloc.locate`, `aseis.growclust.relocate` or `aseis.hypodd.relocate`. `core.to_obspy` and `core.to_pydantic` convert them to a catalog.
 
 `model` is a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; a travel-time table is computed with aseis's 2D eikonal solver), a `(vp, vs)` pair of velocities, or a PyOcto table file. The search uses a transverse Mercator projection centred on the stations (`projection` to change it), the stations' extent plus `padding` km, and `zlim` km below sea level.
@@ -28,12 +30,13 @@ cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 
 The mixed-phase example above asks for P and S picks. PyOcto's defaults require 3 stations with an S pick and 3 with both phases, which a stream of P picks never meets, so a P-only configuration sets all four pick minima:
 
-```python
+```{python}
 p_picks = picks[picks["phase_hint"] == "P"]
 events = octo.associate(p_picks, ds.inventory, ds.model, zlim=(0, 30),
                         n_picks=6, n_p_picks=6, n_s_picks=0, n_p_and_s_picks=0)
 stations = events.origins["associated_station_count"]
-assert (stations >= 6).all()  # 6 distinct stations per event
+assert len(stations) > 0 and (stations >= 6).all()  # events, each at 6 or more stations
+print(len(events.events), "events")
 ```
 
 `n_p_picks`, `n_s_picks` and `n_p_and_s_picks` count stations, while `n_picks` counts picks, so `n_p_picks` is the minimum that guarantees distinct stations. Each origin's `associated_station_count` gives the number of distinct stations (network, station and location codes) of its picks, so the check needs no join. To find the input rows of an event's picks, join on the pick `resource_id`, which `associate` keeps.
@@ -48,13 +51,13 @@ One table serves every station by moving it vertically to the table's top, which
 
 `StationSpecificVelocityModel1D.create_model` writes one table per station into a directory, with the station `z_padding_thickness` km below its table's top. A station's table has no travel times from sources above that top, so every station needs padding up to `zlim[0]`, and the lowest station needs the most. The tables are named by the associator's station ids, `NET.STA.LOC` (network, station and location codes joined by dots, with an empty location kept as `NET.STA.`):
 
-```python
+```{python}
 import tempfile
 
 import numpy as np
 import pandas as pd
 
-channels = core.stations.channel_table(ds.inventory)
+channels = core.channel_table(ds.inventory)
 sites = channels.drop_duplicates(["network", "station", "location"])
 sites = pd.DataFrame({
     "id": sites["network"] + "." + sites["station"] + "." + sites["location"],

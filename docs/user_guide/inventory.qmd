@@ -2,9 +2,7 @@
 title: "Inventories and instrument responses"
 ---
 
-`aseis.read_inventory` reads FDSN StationXML in Rust into an ObsPy `Inventory` that builds its ObsPy objects only when they are used. `remove_response` and `remove_sensitivity` on `aseis.Trace` and `aseis.Stream`, and `aseis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] in Rust. They take the inventories ObsPy takes and return what ObsPy returns, but a stream's traces are processed in parallel and each distinct response is evaluated once. ObsPy spends almost all of `remove_response` in evalresp, so this is where most of the time goes.
-
-**Original:** ObsPy 1.5.2 (LGPL-3.0) and the evalresp library it calls, used only as a black-box reference · **In Rust:** the StationXML reader; every stage type ObsPy supports (poles and zeros, coefficients, FIR, response lists, polynomials, gains), the deconvolution, water level and pre-filter · [Differences](#differences-from-obspy)
+`aseis.read_inventory` reads FDSN StationXML in Rust into an ObsPy `Inventory` that builds its ObsPy objects only when they are used. `remove_response` and `remove_sensitivity` on `aseis.Trace` and `aseis.Stream`, and `aseis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] in Rust. They take the inventories ObsPy takes and return what ObsPy returns, but a stream's traces are processed in parallel and each distinct response is evaluated once.
 
 ## Example
 
@@ -22,6 +20,8 @@ print("input unchanged:", st[0].stats.get("processing") is None)
 
 As with the other processing methods, the result is a new stream and the input is unchanged; pass `inplace=True` to work in place. The inventory is never modified. `inventory` can be an `Inventory`, a `Network`, a list of them, a StationXML file name, or `None` to use each trace's `stats.response`, as in ObsPy. Every trace is checked before any is changed: a trace without a matching response raises `ValueError` naming it.
 
+**Original:** ObsPy 1.5.2 (LGPL-3.0) and the evalresp library it calls, used only as a black-box reference · **In Rust:** the StationXML reader; every stage type ObsPy supports (poles and zeros, coefficients, FIR, response lists, polynomials, gains), the deconvolution, water level and pre-filter · [Differences](#differences-from-obspy)
+
 ## Reading StationXML
 
 ```{python}
@@ -36,7 +36,7 @@ print("equal to ObsPy's:", lazy == obspy.read_inventory(io.BytesIO(xml.getvalue(
 
 `aseis.read_inventory` takes what `obspy.read_inventory` takes and returns an `aseis.Inventory`, a subclass of ObsPy's `Inventory` equal to ObsPy's result. FDSN StationXML 1.0 to 1.2 from a file name, path, bytes or binary file object is read in Rust, in parallel for large files. Everything else (other formats, other `level`s, URLs, several files, compressed files) is read by ObsPy, as are the few documents the Rust reader does not read exactly as ObsPy would (other encodings, values ObsPy warns about and drops); the result is the same either way, only slower.
 
-The inventory holds the parsed document. ObsPy's `Network`, `Station` and `Channel` objects are built, by ObsPy's own reader functions on the XML of each part, the first time the networks are used (iterating, indexing, `write`, `plot`, comparing, `+=`). Until then these work on the document without building them: `len`, `str`, `get_contents`, `select` (which returns another lazy inventory), `get_response`, `get_channel_metadata`, `get_coordinates` and `get_orientation` (which build only the channels they return), `copy`, `deepcopy` and pickling (which carry the document, not ObsPy objects), and `remove_response` and `remove_sensitivity`, which take the responses straight from the document without building ObsPy's `Response` objects.
+The inventory holds the parsed document. ObsPy's `Network`, `Station` and `Channel` objects are built, by ObsPy's own reader functions on the XML of each part, the first time the networks are used (iterating, indexing, `write`, `plot`, comparing, `+=`). Until then these work on the document without building them: `len`, `str`, `get_contents`, `select` (which returns another lazy inventory), `get_response`, `get_channel_metadata`, `get_coordinates` and `get_orientation` (which build only the channels they return), `copy`{.gd-no-link}, `deepcopy` and pickling (which carry the document, not ObsPy objects), and `remove_response` and `remove_sensitivity`, which take the responses straight from the document without building ObsPy's `Response` objects.
 
 **Changing a lazy inventory.** Channels and responses handed out (by `get_response`, `select(...)[0][0][0]` and the like) are shared by the inventory and every selection of it, as ObsPy's `select` shares them, and every lookup and `remove_response` uses them as they are: change a channel's code, epoch or response and the inventory sees the change. Network and station objects are made per inventory: `select` makes new ones, as ObsPy's makes shallow copies, but ObsPy's copies share their parts (a station's `Site`, comments, equipment), so changing `sub[0][0].site.name` in a selection changes the inventory it was selected from in ObsPy and not in aseis. Once an inventory has built its networks, they are the inventory, exactly as in ObsPy. Objects are built under a lock, so threads using one inventory share them.
 
@@ -65,7 +65,11 @@ On every response in ObsPy's test data, for every output, the spectra agree with
 
 ### Removing responses
 
-Measured with `crates/aseis-response/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 8 cores and 16 threads; best of 3, wall clock, seconds). Each trace is int32 noise at 100 Hz with its own response (two of ObsPy's bundled 100 Hz responses, each channel with its own calibration), `output="VEL"`, `water_level=60`.
+Wall clock, seconds; `output="VEL"`, `water_level=60`.
+
+::: {.callout-note collapse="true" title="How it was measured"}
+With `crates/aseis-response/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 8 cores and 16 threads; best of 3). Each trace is int32 noise at 100 Hz with its own response (two of ObsPy's bundled 100 Hz responses, each channel with its own calibration).
+:::
 
 | workload | ObsPy | aseis, 1 thread | aseis, all threads | speedup |
 |---|---:|---:|---:|---:|
@@ -78,7 +82,11 @@ Each distinct response is evaluated once per FFT length, and stage spectra that 
 
 ### StationXML
 
-Measured with `crates/aseis-stationxml/benches/bench_vs_obspy.py` (ObsPy 1.5.2, 8 cores and 16 threads; best of 3, wall clock, seconds; memory is the growth of the peak resident set while reading, MB). The synthetic file has 334 stations with two epochs of three channels each, whose responses are two of ObsPy's bundled 100 Hz responses (4 and 11 FIR stages), 85 MB in all. "First removal" is reading and then `remove_response` of one minute of one channel.
+Wall clock, seconds; "first removal" is reading and then `remove_response` of one minute of one channel.
+
+::: {.callout-note collapse="true" title="How it was measured"}
+With `crates/aseis-stationxml/benches/bench_vs_obspy.py` (ObsPy 1.5.2, 8 cores and 16 threads; best of 3; memory is the growth of the peak resident set while reading, MB). The synthetic file has 334 stations with two epochs of three channels each, whose responses are two of ObsPy's bundled 100 Hz responses (4 and 11 FIR stages), 85 MB in all.
+:::
 
 | 85 MB synthetic file | ObsPy | aseis, 1 thread | aseis, all threads | speedup |
 |---|---:|---:|---:|---:|

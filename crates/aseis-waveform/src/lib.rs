@@ -5,7 +5,8 @@
 //!
 //! Ported from ObsPy 1.5.2 (``obspy.core.trace``, ``obspy.core.stream``,
 //! ``obspy.signal.filter``, ``obspy.signal.detrend``,
-//! ``obspy.signal.invsim.cosine_taper``, ``obspy.core.utcdatetime``),
+//! ``obspy.signal.invsim.cosine_taper``, ``obspy.signal.util._npts2nfft``,
+//! ``obspy.core.utcdatetime``),
 //! Copyright The ObsPy Development Team, licensed under the GNU Lesser
 //! General Public License v3 (LGPL-3.0); see Krischer, L., et al. (2015),
 //! ObsPy: a bridge for seismology into the scientific Python ecosystem,
@@ -27,6 +28,8 @@
 //! * [`trim::trim_plan`] computes ObsPy's trim on integer nanoseconds
 //!   ([`time`]).
 //! * [`merge::merge`] runs ``Stream.merge`` for one dtype.
+//! * [`window::cosine_taper`] and [`nfft::npts_to_nfft`] are the taper and
+//!   FFT length of ``Trace.remove_response`` (used by ``aseis-response``).
 //! * [`for_each`] runs a kernel over traces in parallel; [`par`] splits
 //!   the element-wise work of one long trace.
 //!
@@ -38,6 +41,7 @@ pub mod detrend;
 pub mod error;
 pub mod filter;
 pub mod merge;
+pub mod nfft;
 pub mod normalize;
 pub mod par;
 pub mod pyslice;

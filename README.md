@@ -43,6 +43,7 @@ print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
 | Step | Program | Docs |
 |---|---|---|
 | Process | `Trace` and `Stream`: ObsPy's, with filter, detrend, taper, trim and merge in Rust | [aseis.waveform](https://seisbrain.github.io/aseis/user-guide/waveform.html) |
+| Process | Instrument responses: `remove_response`, `remove_sensitivity` and response spectra in Rust | [aseis.inventory](https://seisbrain.github.io/aseis/user-guide/inventory.html) |
 | Pick | STA/LTA triggers, FilterPicker, Baer and AR-AIC | [aseis.pick](https://seisbrain.github.io/aseis/user-guide/pick.html) |
 | Associate | PyOcto: octree search | [aseis.pyocto](https://seisbrain.github.io/aseis/user-guide/pyocto.html) |
 | Locate | Hypoinverse: damped least squares in 1D models | [aseis.hypoinverse](https://seisbrain.github.io/aseis/user-guide/hypoinverse.html) |

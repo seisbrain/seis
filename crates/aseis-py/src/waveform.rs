@@ -49,7 +49,7 @@ enum Src<'py> {
 
 /// A view of a [`Src`].
 #[derive(Clone, Copy)]
-enum SrcView<'a> {
+pub(crate) enum SrcView<'a> {
     F64(ArrayView1<'a, f64>),
     F32(ArrayView1<'a, f32>),
     I64(ArrayView1<'a, i64>),
@@ -104,7 +104,7 @@ fn dtype_error(name: &str, dtype: impl std::fmt::Display) -> PyErr {
     ))
 }
 
-fn untyped<'a, 'py>(
+pub(crate) fn untyped<'a, 'py>(
     obj: &'a Bound<'py, PyAny>,
     name: &str,
 ) -> PyResult<&'a Bound<'py, PyUntypedArray>> {
@@ -189,12 +189,17 @@ fn inputs<'py>(arrays: &[Bound<'py, PyAny>], inplace: bool) -> PyResult<Vec<Inpu
 }
 
 /// The data a kernel works on.
-enum Work<'a> {
+pub(crate) enum Work<'a> {
     InPlace(&'a mut [f64]),
     Copy(SrcView<'a>, Vec<f64>),
 }
 
 impl Work<'_> {
+    /// Whether the input is a float32 array (copied to float64).
+    pub(crate) fn is_f32(&self) -> bool {
+        matches!(self, Self::Copy(src, _) if src.is_f32())
+    }
+
     /// The float64 input of a copy not yet made, and the empty output, for
     /// kernels that write the processed copy in one pass.
     fn fresh(&mut self) -> Option<(&[f64], &mut Vec<f64>)> {
@@ -205,7 +210,7 @@ impl Work<'_> {
     }
 
     /// The data to process in place (copied first for a copy).
-    fn data(&mut self) -> &mut [f64] {
+    pub(crate) fn data(&mut self) -> &mut [f64] {
         match self {
             Self::InPlace(s) => s,
             Self::Copy(src, buf) => {
@@ -228,7 +233,7 @@ const PARALLEL_MIN_SAMPLES: usize = 1 << 16;
 /// Whether work of `samples` samples in all goes to the pool: when it is
 /// large enough and the pool has more than one thread (a one-thread pool
 /// would only move the work, and the data, to another core).
-fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
+pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
     Ok(samples >= PARALLEL_MIN_SAMPLES && pool_threads(py)? > 1)
 }
 
@@ -255,7 +260,7 @@ fn pool_threads(py: Python<'_>) -> PyResult<usize> {
 /// Runs `f` with the GIL released: in aseis's pool when `parallel`, else
 /// on this thread (where [`par`] does not split and `f` must not use
 /// rayon otherwise).
-fn detach_if<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
+pub(crate) fn detach_if<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
 where
     T: Send,
     F: FnOnce() -> T + Send,
@@ -276,15 +281,15 @@ enum Out {
 
 /// How [`run`] processes the arrays.
 #[derive(Clone, Copy)]
-struct Opts {
+pub(crate) struct Opts {
     /// Process writeable, contiguous float64 arrays in place.
-    inplace: bool,
+    pub(crate) inplace: bool,
     /// Return float32 outputs for float32 inputs.
-    keep_float32: bool,
+    pub(crate) keep_float32: bool,
     /// Report the data addresses read or written.
-    addresses: bool,
+    pub(crate) addresses: bool,
     /// The kernel splits a long array ([`par`]).
-    splits: bool,
+    pub(crate) splits: bool,
 }
 
 /// Runs `op` on every array in parallel (see the module docs; `op`
@@ -294,7 +299,7 @@ struct Opts {
 /// for every array first and fails exactly when `op` would, so a failing
 /// call changes no array, even in place.
 #[allow(clippy::type_complexity)]
-fn run<'py, R, F, K>(
+pub(crate) fn run<'py, R, F, K>(
     py: Python<'py>,
     arrays: &[Bound<'py, PyAny>],
     opts: Opts,
@@ -424,7 +429,7 @@ fn mask_views<'a>(
         .collect()
 }
 
-fn result<'py>(
+pub(crate) fn result<'py>(
     py: Python<'py>,
     arrays: Bound<'py, PyList>,
     seen: Option<Vec<usize>>,

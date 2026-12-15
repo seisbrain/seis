@@ -64,6 +64,7 @@ user_guide:
   - section: Programs
     contents:
       - waveform.qmd
+      - inventory.qmd
       - pick.qmd
       - pyocto.qmd
       - hypoinverse.qmd
@@ -89,6 +90,12 @@ reference:
         - waveform.read
         - waveform.from_obspy
         - waveform.to_obspy
+    - title: Instrument responses
+      desc: ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
+      contents:
+        - inventory.response_spectrum
+        - inventory.fft_frequencies
+        - inventory.ResponseWarning
     - title: Phase picking
       desc: Characteristic functions, triggers and pickers on ObsPy streams.
       contents:

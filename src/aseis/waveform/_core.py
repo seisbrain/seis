@@ -786,7 +786,8 @@ class Trace(obspy.Trace):
     A drop-in subclass: ``isinstance(tr, obspy.Trace)`` holds and every
     method not listed here is ObsPy's. ``detrend``, ``taper``, ``filter``,
     ``differentiate``, ``integrate``, ``normalize`` and ``trim`` take
-    ObsPy's arguments plus two keywords:
+    ObsPy's arguments plus two keywords (``remove_response`` and
+    ``remove_sensitivity`` too):
 
     - ``inplace=False``: unlike ObsPy, the trace is left unchanged and a
       new trace is returned (its data is a new array). ``inplace=True``
@@ -936,6 +937,83 @@ class Trace(obspy.Trace):
             "trim", starttime=starttime, endtime=endtime, nearest_sample=nearest_sample
         )
         return _apply_trim([self], False, res, info)[0]
+
+    def remove_response(
+        self,
+        inventory=None,
+        output="VEL",
+        water_level=60,
+        pre_filt=None,
+        zero_mean=True,
+        taper=True,
+        taper_fraction=0.05,
+        plot=False,
+        fig=None,
+        *,
+        inplace=False,
+        legacy_obspy=False,
+        **kwargs,
+    ):
+        """Deconvolve the instrument response; see
+        :meth:`obspy.core.trace.Trace.remove_response`. ``inventory`` is an
+        ObsPy ``Inventory``, ``Network``, a list of them, a StationXML file
+        name or ``None`` (``stats.response``); it is not modified."""
+        from aseis.waveform import _response
+
+        inplace = inplace or _obspy_caller()
+        if not legacy_obspy and not plot:
+            out = _response.remove_response(
+                [self],
+                inplace,
+                inventory,
+                output,
+                water_level,
+                pre_filt,
+                zero_mean,
+                taper,
+                taper_fraction,
+                plot,
+                fig,
+                kwargs,
+            )
+            if out is not None:
+                return out[0]
+        return _response.guarded(
+            self,
+            inventory,
+            lambda: _fallback(
+                self,
+                "remove_response",
+                inplace,
+                inventory,
+                output,
+                water_level,
+                pre_filt,
+                zero_mean,
+                taper,
+                taper_fraction,
+                plot,
+                fig,
+                **kwargs,
+            ),
+        )
+
+    def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
+        """Divide by the overall instrument sensitivity; see
+        :meth:`obspy.core.trace.Trace.remove_sensitivity`. The inventory is
+        not modified."""
+        from aseis.waveform import _response
+
+        inplace = inplace or _obspy_caller()
+        if not legacy_obspy:
+            out = _response.remove_sensitivity([self], inplace, inventory)
+            if out is not None:
+                return out[0]
+        return _response.guarded(
+            self,
+            inventory,
+            lambda: _fallback(self, "remove_sensitivity", inplace, inventory),
+        )
 
 
 class Stream(obspy.Stream):
@@ -1171,6 +1249,81 @@ class Stream(obspy.Stream):
                 return self._done(outs, inplace)
         return _fallback(
             self, "merge", inplace, method, fill_value, interpolation_samples, **kwargs
+        )
+
+    def remove_response(
+        self,
+        inventory=None,
+        output="VEL",
+        water_level=60,
+        pre_filt=None,
+        zero_mean=True,
+        taper=True,
+        taper_fraction=0.05,
+        plot=False,
+        fig=None,
+        *,
+        inplace=False,
+        legacy_obspy=False,
+        **kwargs,
+    ):
+        """Deconvolve the instrument response of every trace, all in one
+        call in parallel, each distinct response evaluated once; see
+        :meth:`Trace.remove_response`."""
+        from aseis.waveform import _response
+
+        inplace = inplace or _obspy_caller()
+        if not legacy_obspy and not plot:
+            out = _response.remove_response(
+                self.traces,
+                inplace,
+                inventory,
+                output,
+                water_level,
+                pre_filt,
+                zero_mean,
+                taper,
+                taper_fraction,
+                plot,
+                fig,
+                kwargs,
+            )
+            if out is not None:
+                return self._done(out, inplace)
+        return _response.guarded(
+            self,
+            inventory,
+            lambda: _fallback(
+                self,
+                "remove_response",
+                inplace,
+                inventory,
+                output,
+                water_level,
+                pre_filt,
+                zero_mean,
+                taper,
+                taper_fraction,
+                plot,
+                fig,
+                **kwargs,
+            ),
+        )
+
+    def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
+        """Divide every trace by its overall instrument sensitivity; see
+        :meth:`Trace.remove_sensitivity`."""
+        from aseis.waveform import _response
+
+        inplace = inplace or _obspy_caller()
+        if not legacy_obspy:
+            out = _response.remove_sensitivity(self.traces, inplace, inventory)
+            if out is not None:
+                return self._done(out, inplace)
+        return _response.guarded(
+            self,
+            inventory,
+            lambda: _fallback(self, "remove_sensitivity", inplace, inventory),
         )
 
 

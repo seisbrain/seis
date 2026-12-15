@@ -15,7 +15,7 @@ st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
 ```
 :::
 
-**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge` · [Differences](#differences-from-obspy)
+**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)) · [Differences](#differences-from-obspy)
 
 ## Example
 

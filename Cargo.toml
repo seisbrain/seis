@@ -10,6 +10,7 @@ members = [
   "crates/aseis-pick",
   "crates/aseis-pyocto",
   "crates/aseis-py",
+  "crates/aseis-response",
   "crates/aseis-waveform",
 ]
 exclude = ["fuzz"]
@@ -28,6 +29,8 @@ proptest = "1.12"
 approx = "0.5"
 geographiclib-rs = { version = "0.2", default-features = false }
 memmap2 = "0.9"
+realfft = "3.5"
+rustfft = "6.4"
 
 [profile.release]
 lto = "thin"

@@ -21,7 +21,7 @@ A stream's traces are processed by one Rust call, in parallel (`for_each`, rayon
 
 ## Not yet in Rust
 
-These methods are ObsPy's, unchanged (inherited): `remove_response`, `remove_sensitivity`, `simulate`, `resample`, `decimate`, `interpolate`, `max`, `std`, `split`, `rotate`, `trigger`, `spectrogram`, `attach_response`, `times`, `plot`, `write`, `__add__` (`+` of traces), and the rest of the long tail. `aseis.read` is `obspy.read`.
+`remove_response` and `remove_sensitivity` are in Rust too; see `crates/aseis-response/PORTING.md`. These methods are ObsPy's, unchanged (inherited): `simulate`, `resample`, `decimate`, `interpolate`, `max`, `std`, `split`, `rotate`, `trigger`, `spectrogram`, `attach_response`, `times`, `plot`, `write`, `__add__` (`+` of traces), and the rest of the long tail. `aseis.read` is `obspy.read`.
 
 Options of the overridden methods that run ObsPy's code (on a copy, unless `inplace=True`):
 

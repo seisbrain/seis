@@ -322,8 +322,8 @@ def locate_arrays(
         origin time in s, north, east and depth down in km),
         singular_values (n, 4), n_weighted, n_s_weighted, n_valid, gap
         (degrees), min_distance (km), iterations, n_free, remark (``" "``,
-        ``"#"``, ``"-"``, ``"X"`` or ``"O"``) and quality (``"A"`` to
-        ``"D"``, blank when not located) as pandas ``str`` arrays,
+        ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
+        (``"A"`` to ``"D"``, blank when not located) as pandas ``str`` arrays,
         stopped_far (iterations stopped because the second closest station
         was beyond ``d2far``) and trial_depth (km, model depth). Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
@@ -354,6 +354,16 @@ def locate_arrays(
     weighted P, 2 s before it. Trial depths are model depths: below the
     model top for layered and table models, below sea level for gradient
     models.
+
+    Weights and counts, as Hypoinverse's (``hyloc.for``): ``pick_weight``
+    is a reading's final weight (code, station, distance and residual
+    weights, scaled to a mean of 1 over the readings the residual
+    weighting kept); ``n_weighted`` counts the readings with a final
+    weight above 0.1 and ``n_s_weighted`` the S among them; ``gap`` and
+    ``min_distance`` use the readings with a weight of at least 0.1;
+    ``n_valid`` counts the readings with weight codes 0-3; and ``rms`` is
+    ``sqrt(sum((w * r) ** 2) / sum(w ** 2))`` over the ``pick_weight``
+    ``w`` and ``pick_residual`` ``r`` of the event's readings.
 
     Arrays of the right dtype (float64, int64) are used without copying,
     and the models are shared, not copied.
@@ -530,7 +540,9 @@ def locate(
         first channel).
     velocity_model : xarray.Dataset, CrustModel, str or PathLike
         A 1D model (`aseis.core.velocity.layered_model()`), whose top is
-        the station datum (stations are placed on the model surface) and
+        placed at each event's depth datum (stations are on the model
+        surface; the depth of the first layer top is not used, only the
+        layer thicknesses, and no source is located above the datum) and
         whose S velocities give S travel times; or a `CrustModel`
         (CRH, CRT, CRL or CRV, or the ``(name, model)`` of ``read_crh``)
         for P; or the path of a 1D model file, read with
@@ -633,12 +645,14 @@ def locate(
     -------
     Catalog, Event or EventTables
         The catalog, of the kind of ``catalog``, in which every located
-        event has a new preferred origin (depth in m below sea level) with
-        arrivals linked to the picks (residual, weight, distance, azimuth
-        and takeoff angle), quality, uncertainties and comments with the
-        model depth, depth datum, principal errors, remark and quality
-        letter. Other events are unchanged. `locate_arrays()` gives
-        the raw arrays.
+        event has a new preferred origin (depth in m below sea level; depth
+        type ``"operator assigned"`` for a depth held at its trial with
+        ``fix_depth``, else ``"from location"``) with arrivals linked to
+        the picks (residual, weight, distance, azimuth and takeoff angle),
+        quality, uncertainties and comments with the model depth, depth
+        datum, principal errors, remark and quality letter, which
+        `origin_table()` gives as columns. Other events are unchanged.
+        `locate_arrays()` gives the raw arrays.
 
     Warns
     -----
@@ -714,8 +728,9 @@ def locate(
         **s_kw,
         **settings,
     )
+    fixed = bool(DEFAULTS.value("fix_depth", fix_depth))
     return T.output_results(
-        catalog, inputs.tables, _results(inputs, out), inplace=inplace
+        catalog, inputs.tables, _results(inputs, out, fixed), inplace=inplace
     )
 
 
@@ -737,7 +752,7 @@ def _check(p_model, s_kw: dict, settings: dict) -> None:
     )
 
 
-def _results(inputs: _catalog.Inputs, out: dict) -> dict:
+def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
     """
     The origin and arrival rows of the located events, with one warning
     about the picks skipped by the time window and one about the events
@@ -793,4 +808,67 @@ def _results(inputs: _catalog.Inputs, out: dict) -> dict:
         "azimuth": out["pick_azimuth"][rows],
         "takeoff": out["pick_takeoff"][rows],
     }
-    return _catalog.results(inputs, solutions, readings)
+    # A fixed depth that stayed at its trial (with max_iterations=0 the
+    # first step solves for depth too, as in the original).
+    held = fix_depth & (out["model_depth"][located] == out["trial_depth"][located])
+    return _catalog.results(inputs, solutions, readings, held_depth=held)
+
+
+def origin_table(catalog) -> pd.DataFrame:
+    """
+    The Hypoinverse origins of a catalog, with Hypoinverse's own columns.
+
+    Every origin `locate()` (or the reference wrapper) made, as rows of
+    the origins table (`aseis.core.tables.to_tables()`), with four more
+    columns that QuakeML has no field for. `locate()` keeps them in the
+    origin's comments, which ObsPy, obsplus pydantic, event tables and
+    QuakeML files all carry, and this function reads them back.
+
+    Parameters
+    ----------
+    catalog : Catalog, Event or EventTables
+        Anything `aseis.core.tables.to_tables()` reads, e.g. the result
+        of `locate()` or a QuakeML file of it read with `obspy.read_events`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per origin whose method is Hypoinverse
+        (``smi:local/aseis/method/hypoinverse``), with the origins table's
+        columns (``preferred`` marks each event's preferred origin; ``depth``
+        in m below sea level) and:
+
+        - ``model_depth``: depth below the model top (m), the depth
+          Hypoinverse iterates on and prints (``depth`` is ``model_depth``
+          minus ``depth_datum``);
+        - ``depth_datum``: elevation of the model top (m above sea level),
+          the mean elevation of up to 5 sites within 100 km at or above
+          ``min_datum_elevation``, else the closest station's (0 for
+          gradient `CrustModel` models, whose depths are below sea level);
+        - ``remark``: Hypoinverse's remark, a key of `REMARKS`: ``" "``
+          none, ``"#"`` convergence problem, ``"-"`` depth fixed or a
+          parameter unresolved, ``"X"`` hypocenter fixed, ``"O"`` origin
+          time fixed (the last two only from `locate_arrays()`'s
+          ``trial_fix``);
+        - ``quality``: the HYPO71 quality letter, ``"A"`` (best) to
+          ``"D"``: the rounded mean of a solution grade (RMS, ``erh``,
+          ``erz``) and a station-geometry grade (weighted readings, gap,
+          closest distance against the model depth) (``""`` from the
+          reference wrapper, which does not read it).
+
+        Comments that are missing give NaN, ``" "`` and ``""``.
+
+    Notes
+    -----
+    Whether `locate()` held a depth is also in QuakeML's own
+    ``depth_type``: ``"operator assigned"`` for a depth held at its trial
+    with ``fix_depth``, else ``"from location"`` (the reference wrapper
+    always gives ``"from location"``).
+    An event that was not located keeps its input origins: compare the
+    preferred origin ids before and after `locate()` to find it.
+    """
+    tables = T.to_tables(catalog, need_origin=False, read_picks=False)
+    origins = tables.origins
+    mine = origins["method_id"] == f"smi:local/aseis/method/{_catalog.PROGRAM}"
+    out = origins[mine.to_numpy()].reset_index(drop=True)
+    return out.assign(**_catalog.quality_columns(out["comments"]))

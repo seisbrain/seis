@@ -27,6 +27,8 @@ Picks → associate → locate → relocate → focal mechanisms, all in pandas 
 - Events: only an `event_id`; Hypoinverse starts below the station with the earliest P.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
+A location can fail and leave an event's association origin as the preferred origin, and a solution can have an unresolved depth. To check, compare the preferred origin ids before and after, and read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+
 ```{python}
 #| echo: false
 # Plain DataFrames made from the example dataset stand in for your own.

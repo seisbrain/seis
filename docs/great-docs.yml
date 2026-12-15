@@ -129,6 +129,7 @@ reference:
       contents:
         - hypoinverse.locate
         - hypoinverse.locate_arrays
+        - hypoinverse.origin_table
         - hypoinverse.CrustModel
         - hypoinverse.layered_model
     - subtitle: Hypoinverse files

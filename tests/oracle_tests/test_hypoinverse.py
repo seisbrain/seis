@@ -21,7 +21,7 @@ import pytest
 from obspy.geodetics import gps2dist_azimuth
 from shared import requires_reference
 
-from aseis.hypoinverse import locate
+from aseis.hypoinverse import locate, origin_table
 from aseis.reference.hypoinverse import locate as reference
 from aseis.testing import make_synthetic_dataset
 
@@ -189,7 +189,103 @@ def test_matches_reference(dataset, oracle, case, legacy):
             for out in (a, b):
                 origin = out.preferred_origin()
                 assert origin.depth == pytest.approx(depth, abs=10.0)
-                assert "Hypoinverse remark: -" in [c.text for c in origin.comments]
+        for out in (ours, theirs):
+            assert set(origin_table(out)["remark"]) == {"-"}
+
+
+# Remarks and quality letters. The archive the reference wrapper reads has
+# the program remark but no quality letter, so these runs also write the
+# comma-delimited summary (H71 4: the quality letter and remark after the
+# errors, then the event number) and compare both letters with the
+# port's `origin_table` columns, exactly, in both modes. The cases are
+# runs whose locations match the original's (test_matches_reference):
+# letters near their criteria's limits (RMS 0.30 s, say) or on events
+# where the two take different paths (sparse, noisy data) can differ, as
+# the locations do. Together they give A to D and the remarks " ", "#"
+# and "-"; "X" and "O" need hypocenter fix codes, which locate() never
+# sets.
+
+#: Each case: dataset (None: the module's), catalog settings of both
+#: programs, location settings (port keywords, reference commands), and
+#: what the original must print, so that the comparison is not vacuous.
+LETTER_CASES = {
+    "free": (None, {}, {}, [], {"A", "B"}, {" "}),
+    "fixed_depth": (None, {"fix_depth": True}, {}, [], {"B", "C"}, {"-"}),
+    "few_iterations": (
+        None,
+        {"use_catalog_trial": False},
+        {"max_iterations": 5},
+        ["CON 5 0.04 0.001"],
+        {"A", "B"},
+        {" ", "#"},
+    ),
+    "sparse": (
+        dict(n_stations=5, station_radius=200.0, event_radius=5.0, pick_noise=0.6),
+        {},
+        {},
+        [],
+        {"B", "C", "D"},
+        {" "},
+    ),
+}
+
+
+def printed_letters(path) -> dict[int, tuple[str, str]]:
+    """Event number: (quality, remark) of a comma-delimited summary file."""
+    out = {}
+    for line in path.read_text().splitlines():
+        fields = line.split(",")
+        if len(fields) > 15 and fields[15].strip().isdigit():
+            out[int(fields[15])] = (fields[14][0], fields[14][1])
+    return out
+
+
+@pytest.mark.parametrize("case", list(LETTER_CASES))
+@pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
+def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_path):
+    data, both, port, commands, qualities, remarks = LETTER_CASES[case]
+    if data is not None:
+        dataset = make_synthetic_dataset(n_events=12, seed=1, **data)
+    # The wrapper's H71 terminator format: 1 with trials on the terminators.
+    on_terminator = both.get("fix_depth", False) or not both.get(
+        "use_catalog_trial", True
+    )
+    terminator = 1 if on_terminator else 3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        theirs = reference(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            commands=[f"H71 4 {terminator} 3", *commands],
+            workdir=tmp_path,
+            **both,
+        )
+        ours = locate(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            legacy_hypoinverse141=legacy,
+            **both,
+            **port,
+        )
+    printed = printed_letters(tmp_path / "aseis.sum")
+    number = {str(e.resource_id): i + 1 for i, e in enumerate(dataset.catalog)}
+
+    def letters(table, column):
+        rows = table.query("preferred")
+        return {
+            number[e]: x for e, x in zip(rows["event_id"], rows[column], strict=True)
+        }
+
+    table = origin_table(ours)
+    assert len(printed) == 12
+    assert letters(table, "quality") == {k: q for k, (q, _) in printed.items()}
+    assert letters(table, "remark") == {k: r for k, (_, r) in printed.items()}
+    # The wrapper's remark is the archive's, the same letter.
+    assert letters(origin_table(theirs), "remark") == letters(table, "remark")
+    assert {q for q, _ in printed.values()} == qualities
+    assert {r for _, r in printed.values()} == remarks
 
 
 # Pick order. Hypoinverse reads each event's phase cards (one per channel,
@@ -208,21 +304,20 @@ def one_event():
 
 
 def solution(cat):
-    """(latitude, longitude, depth in km, model depth comment) or None."""
-    o = cat[0].preferred_origin()
-    if not o.method_id or not str(o.method_id).endswith("hypoinverse"):
+    """(latitude, longitude, depth in km, depth datum in m) or None."""
+    o = origin_table(cat).query("preferred")
+    if o.empty:
         return None
-    return o.latitude, o.longitude, o.depth / 1e3, o.comments[0].text
+    (row,) = o.itertuples()
+    return row.latitude, row.longitude, row.depth / 1e3, row.depth_datum
 
 
-def assert_close(ours, theirs, model_depth=True):
+def assert_close(ours, theirs):
     assert (ours is None) == (theirs is None), (ours, theirs)
     if ours is None:
         return
     dist = gps2dist_azimuth(ours[0], ours[1], theirs[0], theirs[1])[0] / 1e3
     assert dist <= TOLERANCE["horizontal"], (ours, theirs)
-    if model_depth:  # "Hypoinverse model depth <z> km, ..."
-        assert ours[3].split(",")[0] == theirs[3].split(",")[0], (ours, theirs)
 
 
 def located_both(cat, dataset, stations=None, **kw):
@@ -251,7 +346,7 @@ def test_reference_minute_is_the_first_cards(one_event):
         rest = [p for p in picks if p not in late]
         cat[0].picks = late + rest if late_first else rest + late
         ours, theirs = located_both(cat, one_event, both=dict(use_catalog_trial=False))
-        assert_close(ours, theirs, model_depth=False)
+        assert_close(ours, theirs)
         results.append(ours)
     assert results[0] is not None and results[1] is None
 
@@ -274,7 +369,7 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
             port=dict(max_iterations=0),
             ref=dict(commands=["CON 0 0.04 0.001"]),
         )
-        assert_close(ours, theirs, model_depth=False)
+        assert_close(ours, theirs)
         assert abs(ours[2] - theirs[2]) <= TOLERANCE["depth"]
         results.append(ours)
     moved = gps2dist_azimuth(*results[0][:2], *results[1][:2])[0] / 1e3
@@ -317,7 +412,7 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
         theirs = reference(
             cat, one_event.inventory, one_event.model, use_catalog_trial=False
         )
-    assert_close(solution(ours), solution(theirs), model_depth=False)
+    assert_close(solution(ours), solution(theirs))
     arrivals = [
         {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
         for out in (ours, theirs)
@@ -358,8 +453,8 @@ def test_datum_matches_the_reference(one_event):
         port=dict(max_iterations=0),
         ref=dict(commands=["CON 0 0.04 0.001"]),
     )
-    assert_close(ours, theirs, model_depth=False)
-    datum = [float(x[3].split("depth datum ")[1].split()[0]) for x in (ours, theirs)]
+    assert_close(ours, theirs)
+    datum = [x[3] for x in (ours, theirs)]
     dist = sorted(
         (gps2dist_azimuth(ours[0], ours[1], r["latitude"], r["longitude"])[0], i)
         for i, r in enumerate(rows)

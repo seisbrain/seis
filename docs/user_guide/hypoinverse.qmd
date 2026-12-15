@@ -20,7 +20,14 @@ print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
-- **Model:** a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; first layer top = station datum), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
+`hypo.origin_table` gives the origins as a table, with the Hypoinverse values QuakeML has no field for as columns ([Results](#results)):
+
+```{python}
+table = hypo.origin_table(located)
+table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].head(3)
+```
+
+- **Model:** a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; its first layer top is placed at the station datum: [Depth datum](#depth-datum)), or a P `CrustModel`: CRH (homogeneous layers), CRT (travel-time table), CRL (linear gradient half space) or CRV (gradient layer over a half space). S then comes from `s_velocity_model`, or `vp_vs`{.gd-no-link} and `s_offset`.
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); uncertainties map to weight codes 0-4 via `weight_thresholds`.
 - **Signature:** [`aseis.hypoinverse.locate`](../reference/hypoinverse.locate.qmd).
 
@@ -52,18 +59,57 @@ out = hypo.locate_arrays(
     initial_distance_weighting=(1, 50, 3, 6),
     code_weights=(1, 0.5, 0.2, 0.1),
 )
+print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}")
 print(
-    f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
-    f"{out['depth'][0]:.2f} km"
+    f"depth {out['depth'][0]:.2f} km below sea level"
+    f" = model depth {out['model_depth'][0]:.2f} km"
+    f" - depth datum {out['depth_datum'][0]:.0f} m"
 )
+print(f"quality {out['quality'][0]}, remark {out['remark'][0]!r}")
 ```
+
+The original, Hypoinverse 1.41 (the "6/2015 VERSION 1.41" that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run), gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and the same 2.45 km model depth with a 710 m datum and 1.74 km below sea level in `testone.arc`. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level). All readers and writers: [reference](../reference/index.qmd#hypoinverse-files).
+
+- **Trial:** `read_dataset` takes trials from the terminator lines (`trials="terminator"`, as Hypoinverse's `H71` terminator format 1). `testone.phs`'s terminator has none, so the location starts below the station with the earliest weighted P at `trial_depth` (5 km); the previous solution in the header is not used. `trials="header"` starts from it.
+- **Weights:** `pick_weight` is each reading's final weight, scaled to a mean of 1 over the readings the residual weighting kept (those with a weight above 0). `n_weighted` counts readings whose final weight is above 0.1 (`n_s_weighted`: the S among them), and `rms` is the weighted RMS of the residuals:
+
+```{python}
+import numpy as np
+
+w, r = out["pick_weight"], out["pick_residual"]
+print(out["n_weighted"][0], np.sum(w > 0.1))
+print(f"{out['rms'][0]:.6f} {np.sqrt(np.sum((w * r) ** 2) / np.sum(w**2)):.6f}")
+```
+
+- **Channels:** `read_dataset` returns stations and picks as arrays without codes. `pick_line` is each pick's station line within its event, counted from 0, which indexes that event's rows of `read_archive`. An S on the same line as its P shares its `pick_line`:
+
+```{python}
+import pandas as pd
+
+arc = hypo.read_archive(read("testone.phs"))
+n_events = len(data["event_offsets"]) - 1
+event = np.repeat(np.arange(n_events), np.diff(data["event_offsets"]))
+first_row = np.searchsorted(arc["phase_event"], np.arange(n_events))
+row = first_row[event] + data["pick_line"]
+codes = pd.DataFrame(
+    {
+        "station": arc["phase_station"][row],
+        "network": arc["phase_network"][row],
+        "channel": arc["phase_channel"][row],
+        "phase": np.where(data["pick_phase"] == 0, "P", "S"),
+        "residual": out["pick_residual"],
+        "weight": out["pick_weight"],
+    }
+)
+codes.head(4)
+```
+
+To compare with an output archive, which orders its cards differently, match on network, station, channel, phase and arrival time.
 
 ```{python}
 #| echo: false
 os.chdir("../..")
 ```
-
-Hypoinverse 1.40: 38.814 -122.816, 1.74 km (`testone.arc`). All readers and writers: [reference](../reference/index.qmd#hypoinverse-files).
 
 ## Configuration
 
@@ -125,13 +171,110 @@ The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` he
 
 ## Results
 
-- **Origin:** a new preferred origin; depth in m below sea level, RMS in `quality.standard_error`, plus gap, closest distance and phase and station counts.
+- **Origin:** a new preferred origin; depth in m below sea level, RMS in `quality.standard_error`, plus gap, closest distance and phase and station counts. `depth_type` is `"operator assigned"` for a depth `fix_depth` held at its trial, else `"from location"`.
 - **Errors (m):** ERH in `origin_uncertainty.horizontal_uncertainty`, ERZ in `depth_errors.uncertainty`.
-- **Comments:** model depth and datum, error ellipsoid axes, HYPO71 quality (A-D) and the remark: `#` convergence problems (iteration limit, damped or backed-off last step), `-` depth fixed or unresolved, `X` hypocenter fixed, `O` hypocenter and time fixed.
 - **Arrivals:** linked to picks, with residual, final weight, distance, azimuth and takeoff angle.
+- **Comments:** model depth and depth datum, error ellipsoid axes, remark and HYPO71 quality letter. ObsPy, pydantic, event tables and QuakeML files all keep them, and `hypo.origin_table` reads them back as columns:
+
+| Column | Meaning |
+|---|---|
+| `model_depth` | Depth below the model top (m): the depth Hypoinverse iterates on and prints. |
+| `depth_datum` | Elevation of the model top (m above sea level): the mean elevation of the 5 closest sites within 100 km whose elevation is at least `min_datum_elevation` (else the closest station's). 0 for gradient models (CRL, CRV). |
+| `remark` | `" "` none; `"#"` convergence problem (iterations past `max_iterations`, last step damped, moved back or kept below the model top, or weighting cancelled by `keep_weak_events`); `"-"` depth fixed or a parameter unresolved (fewer than 4 parameters resolved in the last iteration: `fix_depth`, the depth held until the epicentral step fell below `dxfix`, or a singular value at or below `eigtol`, whose direction may be horizontal); `"X"` hypocenter fixed, `"O"` origin time and depth fixed (and the epicenter, when given), from `locate_arrays`'s `trial_fix` only. `hypo.REMARKS` has these meanings. |
+| `quality` | HYPO71 quality, `A` (best) to `D`: the rounded mean of the grades below, halves rounded up. |
+
+`depth` = `model_depth` − `depth_datum`. The quality grades (`QUALITY` in `hysum.for`):
+
+| Grade | Solution: RMS, ERH, ERZ | Geometry: weighted readings, gap, closest distance |
+|---|---|---|
+| 1 (A) | < 0.15 s, ≤ 1 km, ≤ 2 km | ≥ 6, ≤ 90°, ≤ model depth or ≤ 5 km |
+| 2 (B) | < 0.30 s, ≤ 2.5 km, ≤ 5 km | ≥ 6, ≤ 135°, ≤ 2 × model depth or ≤ 10 km |
+| 3 (C) | < 0.50 s, ≤ 5 km | ≥ 6, ≤ 180°, ≤ 50 km |
+| 4 (D) | otherwise | otherwise |
+
 - **Pick order:** one phase card per channel, by the channel's first pick, P before S; this sets the six-minute window and the trial station.
 - **Unchanged:** events that fail, have under `min_stations` readings or stop beyond `d2far`.
 - **Warnings:** `MissingStationWarning`, `PickSkippedWarning` (no time, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
+
+### Relocated or unchanged
+
+An event Hypoinverse cannot locate keeps its input origins, so its preferred origin is still the input's: that of PyOcto, say, or of an earlier location. `LocationFailedWarning` lists these events; to find them afterwards, compare the preferred origin ids:
+
+```{python}
+import warnings
+
+from aseis import core
+
+cat = ex.catalog.copy()
+cat[1].picks = cat[1].picks[:3]  # too few readings to locate
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", hypo.LocationFailedWarning)
+    out = hypo.locate(cat, ex.inventory, ex.model)
+
+
+def preferred(catalog):
+    events = core.to_tables(catalog).events
+    return events.set_index("event_id")["preferred_origin_id"]
+
+
+before, after = preferred(cat), preferred(out)
+print(list(after.index[after == before]))
+```
+
+A relocated event's preferred origin has a new id and method `smi:local/aseis/method/hypoinverse`, and is a row of `hypo.origin_table(out).query("preferred")`.
+
+### Unresolved depths
+
+Remark `-` marks events to inspect: the depth was held (it is the trial's, or where the iterations left it), or some direction, often the depth but possibly a horizontal one, was not resolved. Check `depth_uncertainty` and the geometry before trusting the depth.
+
+```{python}
+table = hypo.origin_table(out).query("preferred")
+table = table.assign(inspect=table["remark"] == "-")
+table[["event_id", "depth", "depth_uncertainty", "remark", "inspect"]].head(3)
+```
+
+A poorly constrained depth can also come out without a remark. Locate from several trial depths and compare: a wide spread means the depth is not resolved.
+
+```{python}
+depths = pd.concat(
+    {
+        z: hypo.origin_table(
+            hypo.locate(
+                ex.catalog, ex.inventory, ex.model,
+                use_catalog_trial=False, trial_depth=z,
+            )
+        ).set_index("event_id")["depth"]
+        for z in (2.0, 5.0, 10.0)
+    },
+    axis=1,
+)
+spread = depths.max(axis=1) - depths.min(axis=1)
+print(f"largest spread {spread.max():.0f} m")
+```
+
+### Depth datum
+
+Hypoinverse's layered models have no absolute elevation: layer depths are below the model top, and the model top is hung at each event's depth datum, the mean elevation of its closest stations (at or above `min_datum_elevation`). Stations are on the model top (their elevations set the datum only; station delays stand in for elevation corrections). So:
+
+- Moving every layer top of a `velocity_model` by the same amount changes nothing: `locate` measures the layers from the first top.
+- A source above the depth datum cannot be reached: model depths stay at or below the model top (0). The shallowest depth below sea level is `-depth_datum`.
+
+Both checks, on the example with every station at 2000 m:
+
+```{python}
+from aseis.core import velocity
+
+stations = core.station_table(ex.inventory).assign(elevation=2000.0)
+m = ex.model
+moved = velocity.layered_model(m["depth"] - 3.1, m["vp"], m["vs"])
+a = hypo.origin_table(hypo.locate(ex.catalog, stations, m))
+b = hypo.origin_table(hypo.locate(ex.catalog, stations, moved))
+print(a["depth"].equals(b["depth"]), a["latitude"].equals(b["latitude"]))
+target_elevation = 2500.0  # m above sea level, e.g. a mine level
+print((a["depth_datum"] >= target_elevation).any())
+```
+
+`moved` starts 3.1 km above sea level, yet the locations are the same; and no event's datum reaches 2500 m, so no location can. For sources above the stations, use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations in the model.
 
 ## Differences from the original
 

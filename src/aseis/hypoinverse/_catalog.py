@@ -10,6 +10,7 @@ event tables are all accepted.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
@@ -52,6 +53,26 @@ STATUS = {
     4: "invalid pick or trial",
 }
 """Meaning of the ``status`` codes of `aseis.hypoinverse.locate_arrays()`."""
+
+REMARKS = {
+    " ": "none",
+    "#": "convergence problem: iterations went past max_iterations, the last "
+    "step was damped (dzmax, dxmax), moved back (rback) or kept below the "
+    "model top, or distance and residual weighting were cancelled "
+    "(keep_weak_events)",
+    "-": "depth fixed or a parameter unresolved: the last iteration resolved "
+    "fewer than 4 parameters (the depth held by fix_depth or until the "
+    "epicentral step fell below dxfix, or a singular value at or below eigtol, "
+    "whose direction may be horizontal)",
+    "X": "hypocenter fixed: fix code X (trial_fix 2) with a trial epicenter",
+    "O": "origin time fixed: fix code O (trial_fix 3) with a trial time; the "
+    "depth fixed too, and the epicenter when the trial gives one",
+}
+"""
+Meaning of Hypoinverse's remark codes (``remark`` of
+`aseis.hypoinverse.locate_arrays()` and `aseis.hypoinverse.origin_table()`;
+the program remark of the summary record, ``hyloc.for``).
+"""
 
 PHASE_CODES = {"P": 0, "S": 1}
 
@@ -488,21 +509,68 @@ READING_COLUMNS = (
 
 
 def _comments(s: dict, k: int) -> tuple[str, ...]:
+    """
+    The comments of solution ``k``: model depth (km, to the millimetre)
+    and depth datum (m), principal errors, and the remark (with its
+    meaning) and quality letter where not blank. `quality_columns()`
+    reads them back.
+    """
     axes = zip(
         s["error_azimuth"][k], s["error_dip"][k], s["error_length"][k], strict=True
     )
     out = [
-        f"Hypoinverse model depth {s['model_depth'][k]:.2f} km, depth datum "
-        f"{s['datum'][k]:.0f} m",
+        f"Hypoinverse model depth {s['model_depth'][k]:.6f} km, depth datum "
+        f"{s['datum'][k]:.3f} m",
         "Hypoinverse principal errors (azimuth, dip, size km): "
         + "; ".join(f"{a:.0f} {d:.0f} {z:.2f}" for a, d, z in axes),
     ]
     remark, quality = str(s["remark"][k]), str(s["quality"][k])
     if remark.strip():
-        out.append(f"Hypoinverse remark: {remark}")
+        meaning = REMARKS[remark].split(":")[0]  # "hypocenter fixed", ...
+        out.append(f"Hypoinverse remark: {remark} ({meaning})")
     if quality.strip():
         out.append(f"Hypoinverse quality: {quality}")
     return tuple(out)
+
+
+_NUMBER = r"([-+]?\d+(?:\.\d*)?)"
+_DEPTH_COMMENT = re.compile(
+    rf"Hypoinverse model depth {_NUMBER} km, depth datum {_NUMBER} m"
+)
+_REMARK_COMMENT = re.compile(r"Hypoinverse remark: ([#\-XO])(?: \(.*\))?")
+_QUALITY_COMMENT = re.compile(r"Hypoinverse quality: ([A-D])")
+
+
+def quality_columns(
+    comments,
+) -> dict[str, np.ndarray | pd.api.extensions.ExtensionArray]:
+    """
+    The Hypoinverse columns of origins from their comments (one tuple of
+    texts per origin, as `_comments()` writes them): ``model_depth`` and
+    ``depth_datum`` (m; NaN without the comment), ``remark`` (``" "``
+    without one) and ``quality`` (``""`` without one). Other texts,
+    malformed ones too, are not read.
+    """
+    n = len(comments)
+    model_depth = np.full(n, np.nan)
+    datum = np.full(n, np.nan)
+    remark = np.full(n, " ", dtype=object)
+    quality = np.full(n, "", dtype=object)
+    for i, texts in enumerate(comments):
+        for text in texts:
+            if m := _DEPTH_COMMENT.fullmatch(text):
+                model_depth[i] = 1000.0 * float(m[1])
+                datum[i] = float(m[2])
+            elif m := _REMARK_COMMENT.fullmatch(text):
+                remark[i] = m[1]
+            elif m := _QUALITY_COMMENT.fullmatch(text):
+                quality[i] = m[1]
+    return {
+        "model_depth": model_depth,
+        "depth_datum": datum,
+        "remark": pd.array(remark, dtype="str"),
+        "quality": pd.array(quality, dtype="str"),
+    }
 
 
 def _per_origin(origin: np.ndarray, n: int, mask=None, *keys) -> np.ndarray:
@@ -518,18 +586,22 @@ def _per_origin(origin: np.ndarray, n: int, mask=None, *keys) -> np.ndarray:
     return np.bincount(origin, minlength=n).astype(np.float64)
 
 
-def results(inputs: Inputs, solutions: dict, readings: dict) -> dict[str, pd.DataFrame]:
+def results(
+    inputs: Inputs, solutions: dict, readings: dict, *, held_depth=None
+) -> dict[str, pd.DataFrame]:
     """
     New ``origins`` and ``arrivals`` rows (`aseis.core.tables.new_rows()`)
     of the ``solutions`` (`SOLUTION_COLUMNS`) and their
     ``readings`` (`READING_COLUMNS`): each origin (depth in m below
-    sea level, depth and horizontal uncertainties in m) becomes its
-    event's preferred origin, with arrivals linked to the picks (residual,
-    weight, distance in degrees, azimuth and takeoff angle), quality
-    (phase and station counts of the arrivals, those with a weight above 0
-    as used; RMS, gap and closest distance in degrees) and comments with
-    the model depth, depth datum, principal errors, remark and quality
-    letter.
+    sea level, depth and horizontal uncertainties in m; depth type
+    ``"operator assigned"`` where ``held_depth`` (one bool per solution),
+    else ``"from location"``)
+    becomes its event's preferred origin, with arrivals linked to the
+    picks (residual, weight, distance in degrees, azimuth and takeoff
+    angle), quality (phase and station counts of the arrivals, those with
+    a weight above 0 as used; RMS, gap and closest distance in degrees)
+    and comments with the model depth, depth datum, principal errors,
+    remark and quality letter (`quality_columns()` reads them back).
     """
     s = solutions
     # Arrivals by event, in the order the catalog lists the picks (the
@@ -569,7 +641,11 @@ def results(inputs: Inputs, solutions: dict, readings: dict) -> dict[str, pd.Dat
         latitude=np.asarray(s["latitude"], dtype=np.float64),
         longitude=np.asarray(s["longitude"], dtype=np.float64),
         depth=np.asarray(s["depth"], dtype=np.float64) * 1000.0,
-        depth_type="from location",
+        depth_type=np.where(
+            np.zeros(n, dtype=bool) if held_depth is None else held_depth,
+            "operator assigned",
+            "from location",
+        ).astype(object),
         depth_uncertainty=np.where(np.isfinite(erz), erz * 1000.0, np.nan),
         horizontal_uncertainty=np.where(np.isfinite(erh), erh * 1000.0, np.nan),
         preferred_description=np.where(
@@ -616,11 +692,13 @@ __all__ = [
     "NSLC",
     "PHASE_CODES",
     "READING_COLUMNS",
+    "REMARKS",
     "SOLUTION_COLUMNS",
     "STATUS",
     "Inputs",
     "collect",
     "layered_model",
+    "quality_columns",
     "results",
     "trial_model_depths",
     "warn_failed",

@@ -2,12 +2,15 @@
 Hypoinverse 1.41 (Klein, USGS) earthquake locations by the Rust rewrite.
 
 See `locate()` for ObsPy catalogs and `locate_arrays()` for plain
-arrays, with the settings and their defaults in `DEFAULTS`. The
+arrays, with the settings and their defaults in `DEFAULTS`;
+`origin_table()` gives the located origins with Hypoinverse's model
+depth, depth datum, remark and quality letter as columns. The
 readers and writers handle the original's station, delay, CRH and CRT
 model and Y2000 archive (phase) files as columns.
 """
 
 from aseis.hypoinverse._catalog import (
+    REMARKS,
     STATUS,
     layered_model,
     weight_code,
@@ -27,6 +30,7 @@ from aseis.hypoinverse.core import (
     distance_azimuth,
     locate,
     locate_arrays,
+    origin_table,
 )
 from aseis.hypoinverse.formats import (
     read_archive,
@@ -45,6 +49,7 @@ from aseis.hypoinverse.formats import (
 __all__ = [
     "DEFAULTS",
     "HYPOINVERSE_DEFAULTS",
+    "REMARKS",
     "STATUS",
     "CrustModel",
     "DuplicatePickWarning",
@@ -56,6 +61,7 @@ __all__ = [
     "layered_model",
     "locate",
     "locate_arrays",
+    "origin_table",
     "read_archive",
     "read_crh",
     "read_crt",

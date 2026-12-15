@@ -7,6 +7,7 @@ import math
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pytest
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
@@ -15,6 +16,7 @@ from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 
 import aseis.hypoinverse as hp
+from aseis.core import tables as T
 from aseis.core import velocity
 from aseis.core.traveltime import first_arrival
 from aseis.hypoinverse import (
@@ -77,9 +79,10 @@ def test_recovers_synthetic_truth(dataset):
         assert q.used_phase_count == q.associated_phase_count == 32
         assert q.used_station_count == 16
         assert q.minimum_distance > 0
+        assert origin.depth_type == "from location"
         texts = [c.text for c in origin.comments]
         assert texts[0].startswith("Hypoinverse model depth")
-        assert "depth datum 0 m" in texts[0]
+        assert "depth datum 0.000 m" in texts[0]
         assert texts[1].count(";") == 2
         assert "Hypoinverse quality: A" in texts
         # Arrivals point at the event's picks, with geometry of the truth.
@@ -114,7 +117,10 @@ def test_options(dataset):
     for event in fixed:
         origin = event.preferred_origin()
         assert origin.depth == pytest.approx(9000.0, abs=1.0)
-        assert "Hypoinverse remark: -" in [c.text for c in origin.comments]
+        assert origin.depth_type == "operator assigned"
+        texts = [c.text for c in origin.comments]
+        assert "Hypoinverse remark: - (depth fixed or a parameter unresolved)" in texts
+    assert set(hp.origin_table(fixed)["remark"]) == {"-"}
     legacy = locate(cat, dataset.inventory, dataset.model, legacy_hypoinverse141=True)
     default = locate(cat, dataset.inventory, dataset.model)
     for a, b in zip(legacy, default, strict=True):
@@ -148,10 +154,9 @@ def test_elevated_stations_set_the_depth_datum(dataset):
                     )
                 )
     cat = locate(dataset.catalog[:1], pd.DataFrame(stations), dataset.model)
-    origin = cat[0].preferred_origin()
-    model_depth = float(origin.comments[0].text.split()[3])
-    assert "depth datum 500 m" in origin.comments[0].text
-    assert origin.depth / 1e3 == pytest.approx(model_depth - 0.5, abs=0.006)
+    (row,) = hp.origin_table(cat).itertuples()
+    assert row.depth_datum == 500.0
+    assert row.depth == pytest.approx(row.model_depth - 500.0, abs=0.002)
 
 
 def test_events_that_cannot_be_located_warn(dataset):
@@ -338,12 +343,6 @@ def station_table(dataset, elevation) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def comment_values(origin) -> tuple[float, float]:
-    """Model depth (km) and depth datum (m) from the origin's comment."""
-    words = origin.comments[0].text.split()
-    return float(words[3]), float(words[7])
-
-
 def test_fixed_catalog_depth_does_not_drift(dataset):
     # Catalog depths are below sea level and the trial depths model depths:
     # relocating a solution with its depth fixed keeps that depth.
@@ -352,12 +351,14 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
         warnings.simplefilter("error")
         first = locate(dataset.catalog[:3], stations, dataset.model)
         fixed = locate(first, stations, dataset.model, fix_depth=True, trial_depth=2.0)
+    ta = hp.origin_table(first)
+    tb = hp.origin_table(fixed).query("preferred").reset_index(drop=True)
+    assert (ta["depth_datum"] == 1500.0).all()
+    assert (tb["remark"] == "-").all()
+    np.testing.assert_allclose(tb["model_depth"], ta["model_depth"], atol=1.0)
     for a, b in zip(first, fixed, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
-        assert comment_values(oa)[1] == 1500.0
         assert ob.depth == pytest.approx(oa.depth, abs=1.0)
-        assert comment_values(ob)[0] == pytest.approx(comment_values(oa)[0], abs=0.001)
-        assert "Hypoinverse remark: -" in [c.text for c in ob.comments]
         assert horizontal_km(oa, ob) < 0.01
 
 
@@ -368,7 +369,8 @@ def test_depth_datum_counts_each_site_once(dataset):
     elevation = {k: 37.0 * k + 11.0 for k in range(16)}
     stations = station_table(dataset, lambda k: elevation[k])
     out = locate(dataset.catalog[:2], stations, dataset.model)
-    for event in out:
+    table = hp.origin_table(out)
+    for event, row in zip(out, table.itertuples(), strict=True):
         origin = event.preferred_origin()
         sta = dataset.inventory[0]
         dist = sorted(
@@ -381,11 +383,8 @@ def test_depth_datum_counts_each_site_once(dataset):
             for k, s in enumerate(sta)
         )
         expected = np.mean([elevation[k] for _, k in dist[:5]])
-        model_depth, datum = comment_values(origin)
-        assert datum == pytest.approx(expected, abs=0.5)
-        assert origin.depth / 1e3 == pytest.approx(
-            model_depth - expected / 1e3, abs=0.006
-        )
+        assert row.depth_datum == pytest.approx(expected, abs=0.5)
+        assert row.depth == pytest.approx(row.model_depth - expected, abs=6.0)
 
 
 def test_skipped_picks_are_named(dataset):
@@ -597,3 +596,117 @@ def test_a_3d_velocity_model_is_refused(dataset, keyword):
     match = "Hypoinverse supports 1D velocity models only; .*aseis.nonlinloc.locate"
     with pytest.raises(ValueError, match=match):
         locate(dataset.catalog, dataset.inventory, **models)
+
+
+def test_origin_table(dataset, tmp_path):
+    cat = locate(dataset.catalog[:3], dataset.inventory, dataset.model)
+    table = hp.origin_table(cat)
+    assert len(table) == 3 and table["preferred"].all()
+    assert table["event_id"].tolist() == [str(e.resource_id) for e in cat]
+    # The origins table's columns, then Hypoinverse's own.
+    origins = T.to_tables(cat).origins
+    assert table.columns.tolist() == [
+        *origins.columns,
+        "model_depth",
+        "depth_datum",
+        "remark",
+        "quality",
+    ]
+    assert (table["depth_datum"] == 0.0).all()
+    np.testing.assert_allclose(table["model_depth"], table["depth"], atol=1e-3)
+    assert table["remark"].tolist() == [" "] * 3
+    assert set(table["quality"]) <= set("AB")
+    assert isinstance(table["remark"].dtype, pd.StringDtype)
+    # Every kind of catalog, and QuakeML, carries them.
+    path = tmp_path / "located.xml"
+    cat.write(str(path), format="QUAKEML")
+    columns = ["event_id", "model_depth", "depth_datum", "remark", "quality"]
+    for other, n in (
+        (T.to_tables(cat), 3),
+        (T.to_pydantic(cat), 3),
+        (obspy.read_events(str(path)), 3),
+        (cat[0], 1),
+    ):
+        again = hp.origin_table(other)
+        pd.testing.assert_frame_equal(again[columns], table[columns].iloc[:n])
+    # An event whose preferred origin is another, unreadable one keeps its
+    # Hypoinverse origin in the table.
+    odd = cat.copy()
+    old = odd[0].origins[0]
+    old.time = UTCDateTime(1500, 1, 1)
+    odd[0].preferred_origin_id = old.resource_id
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert len(hp.origin_table(odd)) == 3
+    # Origins of other methods are left out.
+    assert hp.origin_table(dataset.catalog).empty
+    both = locate(cat, dataset.inventory, dataset.model, max_iterations=0)
+    assert len(hp.origin_table(both)) == 6
+    assert hp.origin_table(both)["preferred"].sum() == 3
+
+
+def test_origin_table_reads_older_and_missing_comments(dataset):
+    cat = locate(dataset.catalog[:3], dataset.inventory, dataset.model)
+    tables = T.to_tables(cat)
+    origins = tables.origins.copy()
+    rows = np.flatnonzero(origins["method_id"].str.endswith("/hypoinverse"))
+    # aseis 0.1.0 wrote the model depth in km to 0.01 km and the datum to 1 m;
+    # without comments the columns are missing.
+    origins.at[rows[0], "comments"] = (
+        "Hypoinverse model depth 2.45 km, depth datum 710 m",
+        "Hypoinverse remark: #",
+        "Hypoinverse quality: C",
+    )
+    origins.at[rows[1], "comments"] = ()
+    # Malformed texts are not read and leave the values before them.
+    origins.at[rows[2], "comments"] = (
+        "Hypoinverse model depth nan km",
+        "a comment",
+        "Hypoinverse quality: B",
+        "Hypoinverse remark: - (depth fixed or a parameter unresolved)",
+        "Hypoinverse quality: unknown",
+        "Hypoinverse remark: pending",
+    )
+    table = hp.origin_table(
+        T.EventTables(
+            events=tables.events,
+            origins=origins,
+            picks=tables.picks,
+            arrivals=tables.arrivals,
+        )
+    )
+    assert table["model_depth"].tolist()[0] == 2450.0
+    assert table["depth_datum"].tolist()[0] == 710.0
+    assert np.isnan(table["model_depth"][1:]).all()
+    assert np.isnan(table["depth_datum"][1:]).all()
+    assert table["remark"].tolist() == ["#", " ", "-"]
+    assert table["quality"].tolist() == ["C", "", "B"]
+
+
+def test_remarks_are_the_engines_codes():
+    # The codes locate_arrays gives (Remark::code in the crate).
+    assert set(hp.REMARKS) == set(" #-XO")
+    assert hp.REMARKS["X"].startswith("hypocenter fixed")
+    assert hp.REMARKS["O"].startswith("origin time fixed")
+
+
+def test_depth_type_is_operator_assigned_only_where_held(dataset):
+    # With max_iterations=0 the first step solves for depth too (as the
+    # original does with CON 0), so a fixed depth can move: not held.
+    kw = dict(fix_depth=True, use_catalog_trial=False, trial_depth=9.0)
+    held = hp.origin_table(
+        locate(dataset.catalog[:2], dataset.inventory, dataset.model, **kw)
+    )
+    moved = hp.origin_table(
+        locate(
+            dataset.catalog[:2],
+            dataset.inventory,
+            dataset.model,
+            max_iterations=0,
+            **kw,
+        )
+    )
+    assert (held["model_depth"] == 9000.0).all()
+    assert (held["depth_type"] == "operator assigned").all()
+    assert (moved["model_depth"] != 9000.0).all()
+    assert (moved["depth_type"] == "from location").all()

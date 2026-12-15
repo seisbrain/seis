@@ -454,6 +454,9 @@ class TestArrowStrings:
         with pytest.raises(AssertionError, match="copied"):
             assert_strings_moved(copied)
         with pytest.raises(AssertionError, match="no text column"):
+            assert_strings_moved(lambda: {"count": 3})
+        # a numeric column is checked too, also when empty
+        with pytest.raises(AssertionError, match=r"^x$"):
             assert_strings_moved(lambda: {"x": np.zeros(0)})
 
     @pytest.mark.parametrize("kind", [pa.string(), pa.large_string(), pa.string_view()])

@@ -127,7 +127,9 @@ def test_outputs_are_moved_not_copied(data, tables):
         for key, arr in out[group].items():
             assert arr.flags.owndata is False, (group, key)
             assert arr.base is not None, (group, key)
-    assert out["summary"]["n_clusters_min"].flags.owndata is False
+    for key, arr in out["summary"].items():
+        if isinstance(arr, np.ndarray):
+            assert arr.flags.owndata is False and arr.base is not None, key
     assert out["bootstrap"]["latitude"].shape == (3, len(data["time"]))
     assert set(out["clusters"]) == {
         "size",

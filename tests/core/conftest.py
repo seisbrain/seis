@@ -22,9 +22,13 @@ def _root_conftest():
     return module
 
 
-#: The shared rule (``ASEIS_REQUIRE_REFERENCE``), re-exported for the
-#: tests here (``from conftest import requires_reference``).
-requires_reference = _root_conftest().requires_reference
+#: The shared rules (``ASEIS_REQUIRE_REFERENCE``, the environment
+#: switches), re-exported for the tests here and for those collected after
+#: them (``from conftest import requires_reference``, ``env_flag``).
+_root = _root_conftest()
+requires_reference = _root.requires_reference
+env_flag = _root.env_flag
+require_reference = _root.require_reference
 
 
 @pytest.fixture(scope="session")

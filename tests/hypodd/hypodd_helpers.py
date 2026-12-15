@@ -3,12 +3,12 @@ fixtures)."""
 
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 from functools import cache
 
 import numpy as np
 import pytest
+from conftest import env_flag
 from obspy.core.event import Arrival, Origin
 
 from aseis.hypodd._catalog import catalog_picks, collect
@@ -16,7 +16,7 @@ from aseis.testing import make_synthetic_dataset
 
 #: Marks tests that take minutes; they run with ``ASEIS_SLOW_TESTS=1``.
 slow = pytest.mark.skipif(
-    os.environ.get("ASEIS_SLOW_TESTS", "") in ("", "0"),
+    not env_flag("ASEIS_SLOW_TESTS"),
     reason="slow test (set ASEIS_SLOW_TESTS=1)",
 )
 

@@ -286,11 +286,11 @@ fn first_few(bad: &[String]) -> String {
     format!("{} mismatch(es), the first: {shown:#?}", bad.len())
 }
 
-/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is set (not
-/// empty, not "0") on linux x86-64, the platform they were made on. Set
+/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
+/// ([`aseis_core::env::flag`]) on linux x86-64, the platform they were made on. Set
 /// elsewhere, it is ignored with a note.
 fn exact_golden() -> bool {
-    let on = std::env::var("ASEIS_GOLDEN_EXACT").is_ok_and(|v| !v.is_empty() && v != "0");
+    let on = aseis_core::env::flag("ASEIS_GOLDEN_EXACT");
     let platform = cfg!(all(target_os = "linux", target_arch = "x86_64"));
     if on && !platform {
         note(
@@ -495,7 +495,7 @@ fn run_cases() -> Vec<(&'static str, [FocalMechanisms; 2])> {
 #[test]
 fn outputs_match_golden_results() {
     let results = run_cases();
-    if std::env::var_os("ASEIS_GOLDEN_PRINT").is_some() {
+    if aseis_core::env::flag("ASEIS_GOLDEN_PRINT") {
         for (name, outs) in &results {
             let path = fixture_path(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

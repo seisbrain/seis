@@ -115,7 +115,7 @@ These are implementation choices, not deviations. Each output is bit-identical t
   - NaN must be NaN.
   - Other floats must be within `1e-9 + 1e-13 * |pinned|`, which is at most 1.04e-9 because the pinned floats are at most 360 in magnitude.
   - A failure lists the first 8 mismatches, each with its column, row and both values.
-- **Exact digests** of every column, bit for bit. Asserted only when `ASEIS_GOLDEN_EXACT` is on (set, not empty and not `0`) on linux x86-64. Otherwise a mismatch prints a `note:` that the exact digests of the case differ (to stderr, also without `--nocapture`) and the test passes on the pins. Set on another platform, it prints that the exact check was skipped.
+- **Exact digests** of every column, bit for bit. Asserted only when `ASEIS_GOLDEN_EXACT` is on (the switch rule of AGENTS.md, Testing) on linux x86-64. Otherwise a mismatch prints a `note:` that the exact digests of the case differ (to stderr, also without `--nocapture`) and the test passes on the pins. Set on another platform, it prints that the exact check was skipped.
 
 A change meant to keep the results bit for bit is proven to do so only by a run with `ASEIS_GOLDEN_EXACT=1` on linux x86-64. `ASEIS_GOLDEN_PRINT=1` rewrites the fixtures and prints the digests.
 

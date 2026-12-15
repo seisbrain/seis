@@ -1,7 +1,7 @@
 //! Shared helpers of the differential tests against the original NonLinLoc
 //! programs in `$ASEIS_BIN_DIR`. Tests skip (pass trivially, printing the
-//! reason) when the binaries are missing, unless `ASEIS_REQUIRE_REFERENCE=1`
-//! makes that a failure.
+//! reason) when the binaries are missing, unless `ASEIS_REQUIRE_REFERENCE`
+//! on ([`aseis_core::env::flag`]) makes that a failure.
 
 #![allow(dead_code)]
 
@@ -10,17 +10,7 @@ use std::process::Command;
 
 use aseis_nonlinloc::Layer;
 
-/// True if a value of `ASEIS_REQUIRE_REFERENCE` requires the reference:
-/// any value except unset, empty or "0".
-pub fn required(value: Option<&str>) -> bool {
-    !matches!(value, None | Some("") | Some("0"))
-}
-
-/// True if the environment variable `name` is on: set, and not empty or
-/// "0" (the rule of [`required`]).
-pub fn flag(name: &str) -> bool {
-    required(std::env::var(name).ok().as_deref())
-}
+pub use aseis_core::env::flag;
 
 /// True when re-recording measured tolerances (`ACC_MEASURE` on): tests
 /// print their values instead of asserting them.
@@ -28,8 +18,8 @@ pub fn measuring() -> bool {
     flag("ACC_MEASURE")
 }
 
-/// Skip with `reason`, or fail if the reference is required (see
-/// [`required`]).
+/// Skip with `reason`, or fail if the reference is required
+/// (`ASEIS_REQUIRE_REFERENCE` on).
 pub fn skip<T>(reason: &str) -> Option<T> {
     if flag("ASEIS_REQUIRE_REFERENCE") {
         panic!("reference required but missing: {reason}");

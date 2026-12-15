@@ -5,8 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// Whether `ASEIS_REQUIRE_REFERENCE` is on ([`aseis_core::env::flag`]).
 pub fn require_reference() -> bool {
-    std::env::var("ASEIS_REQUIRE_REFERENCE").is_ok_and(|v| !v.is_empty() && v != "0")
+    aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE")
 }
 
 /// `v`, or None after printing why the test is skipped; panics instead
@@ -15,7 +16,7 @@ pub fn available<T>(v: Option<T>, what: &str) -> Option<T> {
     if v.is_none() {
         assert!(
             !require_reference(),
-            "{what} not available and ASEIS_REQUIRE_REFERENCE is set"
+            "{what} not available and ASEIS_REQUIRE_REFERENCE is on"
         );
         eprintln!("skipping: {what} not available (set ASEIS_BIN_DIR / ASEIS_HYPODD_EXAMPLES)");
     }

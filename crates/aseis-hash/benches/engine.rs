@@ -28,9 +28,7 @@ use common::{Event, Flat, model_paths, read_driver_input, synthetic_amp, synthet
 use std::path::Path;
 use std::time::Instant;
 
-fn env_flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| v == "1")
-}
+use aseis_core::env::flag as env_flag;
 
 /// Times `focal_mechanisms` on `events`, with takeoff tables if `models`
 /// is not empty.

@@ -691,7 +691,9 @@ fn strings<'py>(
 /// pyarrow ``large_string``.
 #[pyfunction]
 fn read_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let recs = formats::read_stations(text).map_err(value_error)?;
+    let recs = py
+        .detach(|| formats::read_stations(text))
+        .map_err(value_error)?;
     let out = PyDict::new(py);
     out.set_item(
         "station",
@@ -776,7 +778,9 @@ fn write_stations(
 /// ``large_string``.
 #[pyfunction]
 fn read_delays<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let recs = formats::read_delays(text).map_err(value_error)?;
+    let recs = py
+        .detach(|| formats::read_delays(text))
+        .map_err(value_error)?;
     let out = PyDict::new(py);
     out.set_item(
         "station",
@@ -1032,7 +1036,9 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
 /// :func:`write_archive` for the layout), text as pyarrow ``large_string``.
 #[pyfunction]
 fn read_archive<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let events = formats::read_archive(text).map_err(value_error)?;
+    let events = py
+        .detach(|| formats::read_archive(text))
+        .map_err(value_error)?;
     archive_columns(py, &events)
 }
 
@@ -1146,7 +1152,7 @@ fn text_column(obj: &Bound<'_, PyAny>, name: &str, n: usize) -> PyResult<Vec<Str
 /// remarks, weight codes and fix codes), as a phase file for locating;
 /// the other columns must be present but are not written.
 #[pyfunction]
-fn write_archive(columns: &Bound<'_, PyDict>) -> PyResult<String> {
+fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String> {
     let c = ArchiveColumns { d: columns };
     let ne = c.count("header_crust_model", MAX_EVENTS)?;
     let n = c.f64("header_minute", ne)?;
@@ -1295,7 +1301,8 @@ fn write_archive(columns: &Bound<'_, PyDict>) -> PyResult<String> {
             azimuth: azimuth[i],
         });
     }
-    formats::write_archive(&events).map_err(value_error)
+    py.detach(|| formats::write_archive(&events))
+        .map_err(value_error)
 }
 
 /// Station, pick and trial arrays for :func:`locate` from the texts of a
@@ -1324,16 +1331,21 @@ fn read_dataset<'py>(
             )));
         }
     };
-    let st = formats::read_stations(stations).map_err(value_error)?;
-    let ev = formats::read_archive(archive).map_err(value_error)?;
-    let de = formats::read_delays(delays).map_err(value_error)?;
     let letters = Letters {
         station: letters.0,
         network: letters.1,
         channel: letters.2,
         location: letters.3,
     };
-    let d = formats::build_dataset(&st, &de, &ev, letters, source).map_err(value_error)?;
+    // the files are parsed and matched without the GIL
+    let d = py
+        .detach(|| {
+            let st = formats::read_stations(stations)?;
+            let ev = formats::read_archive(archive)?;
+            let de = formats::read_delays(delays)?;
+            formats::build_dataset(&st, &de, &ev, letters, source)
+        })
+        .map_err(value_error)?;
     let out = PyDict::new(py);
     macro_rules! put {
         ($($src:ident => $name:literal),*) => {

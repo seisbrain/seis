@@ -443,7 +443,9 @@ fn parse_event_list<'py>(
     fmt: i64,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let e = aseis_growclust::io::parse_event_list(text, fmt, path).map_err(value_error)?;
+    let e = py
+        .detach(|| aseis_growclust::io::parse_event_list(text, fmt, path))
+        .map_err(value_error)?;
     let out = Columns::new(py);
     out.put("id", e.id)?
         .put("time", e.time)?
@@ -467,7 +469,9 @@ fn parse_station_list<'py>(
     fmt: i64,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let st = aseis_growclust::io::parse_station_list(text, fmt, path).map_err(value_error)?;
+    let st = py
+        .detach(|| aseis_growclust::io::parse_station_list(text, fmt, path))
+        .map_err(value_error)?;
     let out = Columns::new(py);
     out.put_str("station", &st.name)?
         .put("latitude", st.lat)?
@@ -484,7 +488,9 @@ fn parse_station_list<'py>(
 #[pyfunction]
 #[pyo3(signature = (text, path = "<xcordata>"))]
 fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let x = aseis_growclust::io::parse_xcor(text, path).map_err(value_error)?;
+    let x = py
+        .detach(|| aseis_growclust::io::parse_xcor(text, path))
+        .map_err(value_error)?;
     let out = Columns::new(py);
     out.put("id1", x.id1)?
         .put("id2", x.id2)?
@@ -505,7 +511,9 @@ fn parse_velocity_model<'py>(
     text: &str,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let m = aseis_growclust::io::parse_velocity_model(text, path).map_err(value_error)?;
+    let m = py
+        .detach(|| aseis_growclust::io::parse_velocity_model(text, path))
+        .map_err(value_error)?;
     let out = Columns::new(py);
     out.put("depth", m.depth)?
         .put("vp", m.vp)?

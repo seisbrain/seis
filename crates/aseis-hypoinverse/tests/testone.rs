@@ -82,18 +82,3 @@ fn testone_matches_fresh_oracle_run() {
     synth::run_oracle(&bin, &dir, "testone.hyp");
     check_against(&common::read(&dir.join("testone.arc")));
 }
-
-#[test]
-fn require_reference_rule() {
-    // The same rule as tests/conftest.py::require_reference.
-    for (value, required) in [
-        (None, false),
-        (Some(""), false),
-        (Some("0"), false),
-        (Some("1"), true),
-        (Some("true"), true),
-        (Some("yes"), true),
-    ] {
-        assert_eq!(common::required(value), required, "{value:?}");
-    }
-}

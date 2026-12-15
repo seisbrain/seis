@@ -1002,20 +1002,6 @@ fn take_off_angles() {
     }
 }
 
-#[test]
-fn reference_requirement_rule() {
-    for (v, want) in [
-        (None, false),
-        (Some(""), false),
-        (Some("0"), false),
-        (Some("1"), true),
-        (Some("yes"), true),
-        (Some("true"), true),
-    ] {
-        assert_eq!(required(v), want, "{v:?}");
-    }
-}
-
 /// Second-order stencils halve the head-wave error of first-order ones
 /// (both converge at first order there; see `head_wave_convergence`).
 #[test]

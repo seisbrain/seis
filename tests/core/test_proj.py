@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import math
+import os
 import pickle
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -13,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from aseis.core.proj import Projection, as_projection
+from aseis.testing import assert_runs_on_aseis_pool
 
 NLL_TRANS = [
     "NONE",
@@ -225,15 +229,56 @@ def test_zero_copy_inputs_and_outputs():
     assert addresses["x"] == strided.ctypes.data
 
 
-def test_thread_count_does_not_change_results():
-    """Each point is independent; also checked across thread counts by the
-    determinism test of the grids."""
-    p = Projection.from_trans("LAMBERT WGS-84 35 -118 33.5 36.5 -15")
-    lat = np.linspace(30, 40, 10001)
-    lon = np.linspace(-125, -110, 10001)
-    first = p.to_xy(lat, lon)
-    for _ in range(3):
-        assert _same(p.to_xy(lat, lon), first)
+_THREADS_SCRIPT = """
+import hashlib, numpy as np
+from aseis._aseis.common import _testing
+from aseis.core.proj import Projection
+lat = np.linspace(30, 40, 10001)
+lon = np.linspace(-125, -110, 10001)
+h = hashlib.sha256()
+for p in (
+    Projection.from_trans("LAMBERT WGS-84 35 -118 33.5 36.5 -15"),
+    Projection.from_proj("aeqd", "GRS80", 40.0, -120.0, -5.0),
+):
+    x, y = p.to_xy(lat, lon)
+    for a in (x, y, *p.to_latlon(x, y)):
+        h.update(a.tobytes())
+print(_testing._pool_threads(), h.hexdigest())
+"""
+
+
+@pytest.mark.parametrize("threads", [2, 4])
+def test_thread_count_does_not_change_results(threads):
+    """Each point is independent: one thread and several give the same bits
+    (each run in a new process, whose pool has the requested size)."""
+
+    def run(n):
+        out = subprocess.run(
+            [sys.executable, "-c", _THREADS_SCRIPT],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={**os.environ, "RAYON_NUM_THREADS": str(n)},
+            check=True,
+        )
+        pool, digest = out.stdout.split()
+        assert int(pool) == n
+        return digest
+
+    assert run(threads) == run(1)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
+def test_projection_runs_on_aseis_pool():
+    """The projection itself (nothing asks for the pool first) runs on
+    aseis's pool, not rayon's global one."""
+    assert_runs_on_aseis_pool(
+        "import numpy as np\n"
+        "from aseis.core.proj import Projection\n"
+        "p = Projection.from_trans('LAMBERT WGS-84 35 -118 33.5 36.5 -15')\n"
+        "p.to_xy(np.linspace(30, 40, 10001), np.linspace(-125, -110, 10001))\n",
+        threads=3,
+    )
 
 
 finite = st.floats(allow_nan=True, allow_infinity=True)

@@ -67,7 +67,7 @@ const LARGE: usize = 10_000;
 /// exists for the comparison. A missing oracle then skips the case, or
 /// fails it with `ASEIS_REQUIRE_REFERENCE` ([`common::oracle_binary`]).
 fn run_large(name: &str) -> bool {
-    if !common::required(std::env::var("ASEIS_SLOW_TESTS").ok().as_deref()) {
+    if !aseis_core::env::flag("ASEIS_SLOW_TESTS") {
         eprintln!("skipping {name}: set ASEIS_SLOW_TESTS=1 to run it");
         return false;
     }
@@ -102,7 +102,7 @@ fn check_truth(case: &Case, run: &synth::CaseRun, limits: &Limits) {
 fn check(case: &Case, limits: &Limits) {
     let run = case.run();
     if let Ok(e) = std::env::var("DIFF_DEBUG_EVENT") {
-        let legacy = std::env::var("DIFF_DEBUG_LEGACY").is_ok();
+        let legacy = aseis_core::env::flag("DIFF_DEBUG_LEGACY");
         synth::debug_event(&run, legacy, e.parse::<usize>().unwrap() - 1);
     }
     if run.oracle.is_some() {

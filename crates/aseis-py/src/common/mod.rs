@@ -34,6 +34,9 @@
 //!   so rayon runs on aseis's own pool, which shrinks instead of panicking
 //!   when threads cannot be started. Prove it in the program's Python
 //!   tests with ``aseis.testing.assert_runs_on_aseis_pool`` (Linux).
+//!   Serial work that scales with the input (parsing and formatting text,
+//!   file I/O, element-wise loops) also runs without the GIL, with
+//!   ``py.detach``, which is right only when nothing inside reaches rayon.
 //! * Tests: ``aseis._aseis.common._testing`` holds the private test windows
 //!   onto these helpers and onto ``aseis_core::time``; no program uses it.
 

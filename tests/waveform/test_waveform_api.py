@@ -287,9 +287,9 @@ def test_merge_and_padded_trim_outputs_are_moved_from_rust():
     out = merge_stream().merge()
     tr = from_obspy(trace(300, 1)).trim(T0 - 1, T0 + 5, pad=True)
     for data in [np.ma.getdata(t.data) for t in out] + [np.ma.getdata(tr.data)]:
-        while data.base is not None and isinstance(data.base, np.ndarray):
+        while isinstance(data.base, np.ndarray):
             data = data.base
-        assert data.flags.owndata is False
+        assert data.flags.owndata is False and data.base is not None
 
 
 # --------------------------------------------------------------------------

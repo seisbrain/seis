@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from _timing import best_time
-from conftest import requires_reference
+from conftest import env_flag, requires_reference
 from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
@@ -661,3 +661,39 @@ class TestGrowClustInputs:
         assert numbers[first] == 1 and numbers[f"{first}#2"] == n + 1
         dt = relative.catalog_differential_times(cat)
         assert set(dt["event_id_1"]) | set(dt["event_id_2"]) <= set(numbers)
+
+
+@pytest.mark.parametrize(
+    ("value", "on"),
+    [
+        (None, False),
+        ("", False),
+        (" ", False),
+        ("0", False),
+        ("false", False),
+        ("No", False),
+        ("OFF", False),
+        ("1", True),
+        ("true", True),
+        ("TRUE", True),
+        (" yes\n", True),
+        ("on", True),
+    ],
+)
+def test_env_flag_rule(monkeypatch, value, on):
+    """The one rule of every environment switch (the same table as
+    ``aseis_core::env``'s test)."""
+    if value is None:
+        monkeypatch.delenv("ASEIS_TEST_SWITCH", raising=False)
+    else:
+        monkeypatch.setenv("ASEIS_TEST_SWITCH", value)
+    assert env_flag("ASEIS_TEST_SWITCH") is on
+
+
+@pytest.mark.parametrize(
+    "value", ["2", "y", "enabled", "-1", "0.0", "\x1cyes", "\u00a01"]
+)
+def test_env_flag_rejects_other_values(monkeypatch, value):
+    monkeypatch.setenv("ASEIS_TEST_SWITCH", value)
+    with pytest.raises(ValueError, match="ASEIS_TEST_SWITCH="):
+        env_flag("ASEIS_TEST_SWITCH")

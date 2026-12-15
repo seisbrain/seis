@@ -21,26 +21,34 @@ pub fn read(path: &Path) -> String {
 }
 
 /// The `hyp2000` binary, or `None` (with a note) when `ASEIS_BIN_DIR` is
-/// unset. With `ASEIS_REQUIRE_REFERENCE` set to anything but empty or `0`
-/// (the rule of `tests/conftest.py::require_reference`) a missing oracle is
-/// a failure.
+/// unset or does not hold it. With `ASEIS_REQUIRE_REFERENCE` on
+/// ([`aseis_core::env::flag`], the rule of `tests/conftest.py::env_flag`)
+/// a missing oracle is a failure.
 pub fn oracle_binary() -> Option<PathBuf> {
-    let required = required(std::env::var("ASEIS_REQUIRE_REFERENCE").ok().as_deref());
+    let required = aseis_core::env::flag("ASEIS_REQUIRE_REFERENCE");
     let Some(dir) = std::env::var_os("ASEIS_BIN_DIR") else {
         assert!(
             !required,
-            "ASEIS_REQUIRE_REFERENCE is set but ASEIS_BIN_DIR is not"
+            "ASEIS_REQUIRE_REFERENCE is on but ASEIS_BIN_DIR is not set"
         );
         eprintln!("skipping the oracle comparison: ASEIS_BIN_DIR is not set");
         return None;
     };
     let bin = Path::new(&dir).join("hyp2000");
-    assert!(
-        bin.exists(),
-        "ASEIS_BIN_DIR is set but {} is missing",
-        bin.display()
-    );
-    Some(bin)
+    if bin.is_file() {
+        Some(bin)
+    } else {
+        assert!(
+            !required,
+            "ASEIS_REQUIRE_REFERENCE is on but {} is missing",
+            bin.display()
+        );
+        eprintln!(
+            "skipping the oracle comparison: {} not found",
+            bin.display()
+        );
+        None
+    }
 }
 
 /// The configuration of `testone.hyp` (the settings that differ from
@@ -325,9 +333,4 @@ pub fn compare(run: &RunView, e: usize, arc: &ArchiveEvent) -> Diffs {
         }
     }
     d
-}
-
-/// Whether a value of `ASEIS_REQUIRE_REFERENCE` requires the oracle.
-pub fn required(value: Option<&str>) -> bool {
-    !matches!(value, None | Some("") | Some("0"))
 }

@@ -228,7 +228,7 @@ def assert_strings_moved(func, *args, **kwargs):
             same = [b.address for b in wrapped.buffers()[1:]]
             assert same == [b.address for b in col.buffers()[1:]], name
             texts += 1
-        elif isinstance(col, np.ndarray) and col.size:
+        elif isinstance(col, np.ndarray):
             assert col.flags.owndata is False and col.base is not None, name
     assert texts, "the result has no text column"
     assert grown == 0, f"pyarrow allocated {grown} bytes: a text column was copied"

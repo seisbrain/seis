@@ -54,6 +54,7 @@ impl PyTable {
     /// (at least 2 x 2), finite.
     #[staticmethod]
     fn from_times(
+        py: Python<'_>,
         p_times: PyReadonlyArray2<'_, f64>,
         s_times: PyReadonlyArray2<'_, f64>,
         delta: f64,
@@ -70,14 +71,17 @@ impl PyTable {
         let (nx, nz) = p.dim();
         // (before gathering the times: broadcast arrays can be huge)
         TravelTimeTable::check_dims(nx, nz, delta).map_err(value_error)?;
-        let t = TravelTimeTable::from_times(
-            nx,
-            nz,
-            delta,
-            p.iter().copied().collect(),
-            s.iter().copied().collect(),
-        )
-        .map_err(value_error)?;
+        let t = py
+            .detach(|| {
+                TravelTimeTable::from_times(
+                    nx,
+                    nz,
+                    delta,
+                    p.iter().copied().collect(),
+                    s.iter().copied().collect(),
+                )
+            })
+            .map_err(value_error)?;
         Ok(Self(Arc::new(t)))
     }
 
@@ -172,11 +176,15 @@ impl PyTable {
         let x = view(&distance, "distance")?;
         let z = view(&depth, "depth")?;
         rows_checked(&[("distance", &x), ("depth", &z)], MAX_ROWS)?;
-        let mut out = Array1::zeros(x.len());
-        Zip::from(&mut out)
-            .and(&x)
-            .and(&z)
-            .for_each(|o, &x, &z| *o = self.0.interpolate(x, z, phase));
+        let table = &self.0;
+        let out = py.detach(|| {
+            let mut out = Array1::zeros(x.len());
+            Zip::from(&mut out)
+                .and(&x)
+                .and(&z)
+                .for_each(|o, &x, &z| *o = table.interpolate(x, z, phase));
+            out
+        });
         Ok(numpy::IntoPyArray::into_pyarray(out, py).into_any())
     }
 
@@ -343,15 +351,19 @@ impl PyModel {
         };
         let mut stations = vec![st; n_stations];
         stations[station] = st;
-        let mut out = Array1::zeros(x.len());
-        Zip::from(&mut out)
-            .and(&x)
-            .and(&y)
-            .and(&z)
-            .for_each(|o, &x, &y, &z| {
-                let v = aseis_pyocto::Volume::new(x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0);
-                *o = self.0.travel_time(&v, phase, station, &stations);
-            });
+        let model = &self.0;
+        let out = py.detach(|| {
+            let mut out = Array1::zeros(x.len());
+            Zip::from(&mut out)
+                .and(&x)
+                .and(&y)
+                .and(&z)
+                .for_each(|o, &x, &y, &z| {
+                    let v = aseis_pyocto::Volume::new(x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    *o = model.travel_time(&v, phase, station, &stations);
+                });
+            out
+        });
         Ok(numpy::IntoPyArray::into_pyarray(out, py).into_any())
     }
 

@@ -39,7 +39,7 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 
 - Take arrays as `PyReadonlyArray1/2<T>` and use `.as_array()` views; do not convert to `Vec` on the way in.
 - Return arrays by moving owned `Vec`/`ndarray::Array` into numpy with `into_pyarray` (no copy). Return a dict or tuple of arrays for tabular results.
-- Release the GIL around computation with `py.detach(|| ...)`.
+- Release the GIL around all work that scales with the input, parsing and formatting included: `common::detach(py, || ...)` for anything that reaches rayon (it runs on aseis's own pool), `py.detach(|| ...)` only for serial work (rayon inside it would start rayon's global pool). Nothing inside touches Python.
 - Validate lengths, shapes and values and raise `ValueError` with a clear message.
 - Python tests must prove zero copy: inputs via `aseis._aseis.common._data_address` (or an equivalent per-module helper) and outputs via `arr.flags.owndata is False and arr.base is not None`.
 
@@ -73,6 +73,8 @@ cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 
 Optional test switches: `ASEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linux x86_64 only), `ASEIS_SLOW_TESTS=1` runs the slow tests.
+
+Every on/off switch (`ASEIS_REQUIRE_REFERENCE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/conftest.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers. A reference test skips when its oracle is missing and fails instead when `ASEIS_REQUIRE_REFERENCE` is on.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

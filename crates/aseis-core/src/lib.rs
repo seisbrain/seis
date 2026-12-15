@@ -8,6 +8,7 @@
 //!   distances and azimuths.
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
+//! * [`env`]: the on/off rule of the environment switches of the tests.
 //! * [`limits`]: size and offset checks before allocating.
 //! * [`rng`]: the deterministic random number generator.
 //! * [`proj`]: map projections (NonLinLoc's `TRANS` transforms and
@@ -16,6 +17,7 @@
 //!   headers and `.buf` files, trilinear interpolation and packed take-off
 //!   angles.
 
+pub mod env;
 pub mod geo;
 pub mod geom;
 pub mod grid;

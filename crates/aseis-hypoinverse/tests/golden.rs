@@ -365,10 +365,8 @@ fn read_fixture(path: &PathBuf) -> String {
 
 const MODES: [&str; 2] = ["default", "legacy"];
 
-/// Whether environment variable `name` is on: set, not empty and not "0".
-fn flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0")
-}
+/// Whether environment variable `name` is on (one rule for every switch).
+use aseis_core::env::flag;
 
 /// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
 /// ([`flag`]) on linux x86-64, the platform they were made on. Set

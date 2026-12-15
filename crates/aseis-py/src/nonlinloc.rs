@@ -1003,7 +1003,9 @@ fn parse_scatter<'py>(
     py: Python<'py>,
     data: &[u8],
 ) -> PyResult<(f64, Bound<'py, numpy::PyArray2<f64>>)> {
-    let (p, s) = aseis_nonlinloc::io::parse_scatter(data).map_err(value_error)?;
+    let (p, s) = py
+        .detach(|| aseis_nonlinloc::io::parse_scatter(data))
+        .map_err(value_error)?;
     Ok((p, s.into_pyarray(py)))
 }
 
@@ -1016,7 +1018,9 @@ fn format_scatter<'py>(
     samples: PyReadonlyArray2<'py, f64>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let s = view(&samples, "samples")?;
-    let b = aseis_nonlinloc::io::format_scatter(prob_max, s).map_err(value_error)?;
+    let b = py
+        .detach(|| aseis_nonlinloc::io::format_scatter(prob_max, s))
+        .map_err(value_error)?;
     Ok(PyBytes::new(py, &b))
 }
 
@@ -1084,7 +1088,9 @@ fn parse_obs<'py>(
     phase_ids: Option<Vec<(String, Vec<String>)>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = obs_options(qual2err, phase_ids);
-    let obs = aseis_nonlinloc::parse_nlloc_obs(text, &opts).map_err(value_error)?;
+    let obs = py
+        .detach(|| aseis_nonlinloc::parse_nlloc_obs(text, &opts))
+        .map_err(value_error)?;
     let d = PyDict::new(py);
     let all: Vec<&aseis_nonlinloc::Arrival> = obs.arrivals.iter().collect();
     arrival_columns(py, &d, &all)?;
@@ -1107,8 +1113,14 @@ fn obs_inputs<'py>(
     phase_ids: Option<Vec<(String, Vec<String>)>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = obs_options(qual2err, phase_ids);
-    let obs = aseis_nonlinloc::parse_nlloc_obs(text, &opts).map_err(value_error)?;
-    let p = obs.picks();
+    let (obs, p) = py
+        .detach(|| {
+            aseis_nonlinloc::parse_nlloc_obs(text, &opts).map(|obs| {
+                let p = obs.picks();
+                (obs, p)
+            })
+        })
+        .map_err(value_error)?;
     let d = PyDict::new(py);
     d.set_item("station", p.station)?;
     d.set_item("phase", p.phase)?;
@@ -1197,39 +1209,42 @@ fn format_obs(
             public_ids.len()
         )));
     }
-    let text = |v: &Option<Vec<String>>, i: usize, null: &str| {
-        v.as_ref()
-            .map_or_else(|| null.to_string(), |v| v[i].clone())
-    };
-    let number = |k: usize, i: usize, null: f64| num[k].1.as_ref().map_or(null, |v| v[i]);
-    let arrivals = (0..n)
-        .map(|i| {
-            let day = (time[i] / 86400.0).floor();
-            aseis_nonlinloc::Arrival {
-                station: station[i].clone(),
-                instrument: text(&instrument, i, "?"),
-                component: text(&component, i, "?"),
-                onset: text(&onset, i, "?"),
-                phase: phase[i].clone(),
-                first_motion: text(&first_motion, i, "?"),
-                day: day as i64,
-                second: time[i] - day * 86400.0,
-                error_type: text(&error_type, i, "GAU"),
-                error: error[i],
-                coda_duration: number(0, i, -1.0),
-                amplitude: number(1, i, -1.0),
-                period: number(2, i, -1.0),
-                prior_weight: number(3, i, 1.0),
-            }
-        })
-        .collect();
-    let obs = aseis_nonlinloc::Observations {
-        arrivals,
-        event_offsets: offsets.iter().map(|&o| o as usize).collect(),
-        public_ids,
-    };
-    py.detach(|| aseis_nonlinloc::obs::format_nlloc_obs(&obs))
-        .map_err(value_error)
+    // the arrivals are built and formatted without the GIL
+    py.detach(|| {
+        let text = |v: &Option<Vec<String>>, i: usize, null: &str| {
+            v.as_ref()
+                .map_or_else(|| null.to_string(), |v| v[i].clone())
+        };
+        let number = |k: usize, i: usize, null: f64| num[k].1.as_ref().map_or(null, |v| v[i]);
+        let arrivals = (0..n)
+            .map(|i| {
+                let day = (time[i] / 86400.0).floor();
+                aseis_nonlinloc::Arrival {
+                    station: station[i].clone(),
+                    instrument: text(&instrument, i, "?"),
+                    component: text(&component, i, "?"),
+                    onset: text(&onset, i, "?"),
+                    phase: phase[i].clone(),
+                    first_motion: text(&first_motion, i, "?"),
+                    day: day as i64,
+                    second: time[i] - day * 86400.0,
+                    error_type: text(&error_type, i, "GAU"),
+                    error: error[i],
+                    coda_duration: number(0, i, -1.0),
+                    amplitude: number(1, i, -1.0),
+                    period: number(2, i, -1.0),
+                    prior_weight: number(3, i, 1.0),
+                }
+            })
+            .collect();
+        let obs = aseis_nonlinloc::Observations {
+            arrivals,
+            event_offsets: offsets.iter().map(|&o| o as usize).collect(),
+            public_ids,
+        };
+        aseis_nonlinloc::obs::format_nlloc_obs(&obs)
+    })
+    .map_err(value_error)
 }
 
 /// Parse hyp text (one or more ``NLLOC ... END_NLLOC`` blocks). Returns
@@ -1244,7 +1259,7 @@ fn format_obs(
 /// ``travel_time_error``).
 #[pyfunction]
 fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
-    let events = rs_parse_hyp(text).map_err(value_error)?;
+    let events = py.detach(|| rs_parse_hyp(text)).map_err(value_error)?;
     let out = PyList::empty(py);
     for e in events {
         let d = PyDict::new(py);

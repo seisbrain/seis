@@ -1,5 +1,5 @@
 //! Takeoff angles from 1D velocity models (HASH MK_TABLE, GET_TTS and
-//! LAYERTRACE in vel_subs.f).
+//! LAYERTRACE in vel_subs.f, the last in `aseis_core::ray`).
 //!
 //! Rays are traced for a fan of ray parameters through a model whose
 //! velocity varies exponentially within each layer. For each source depth
@@ -8,6 +8,7 @@
 //! stored. Lookups interpolate bilinearly in the table.
 
 use crate::error::{HashError, check_finite, check_len};
+use aseis_core::ray::{RayExit, layer_trace};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
@@ -68,54 +69,6 @@ fn nodes(name: &'static str, min: f64, max: f64, step: f64) -> Result<Vec<f64>, 
         ));
     }
     Ok((0..count as usize).map(|i| min + step * i as f64).collect())
-}
-
-/// Outcome of tracing one ray through one layer (LAYERTRACE ``irtr``).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Layer {
-    /// The ray turned above the layer: no contribution.
-    TurnedAbove,
-    /// The ray passed through the layer.
-    Passed,
-    /// The ray turned within the layer; one leg is counted.
-    TurnedWithin,
-}
-
-/// Range and travel time of a ray with horizontal slowness ``p`` through
-/// a layer of thickness ``h`` (> 0) whose slowness goes from ``utop`` to
-/// ``ubot`` with velocity exponential in depth (LAYERTRACE, ``imth = 3``,
-/// the only method HASH uses).
-pub(crate) fn layer_trace(p: f64, h: f64, utop: f64, ubot: f64) -> (f64, f64, Layer) {
-    let u = utop;
-    let y = u - p;
-    if y <= 0.0 {
-        return (0.0, 0.0, Layer::TurnedAbove);
-    }
-    let qs = (y * (u + p)).sqrt();
-    let qr = qs.atan2(p);
-    let mut b = -(ubot / utop).ln() / h;
-    let (etau, ex, kind);
-    if b == 0.0 {
-        // constant velocity layer
-        b = 1.0 / h;
-        etau = qs;
-        ex = p / qs;
-        kind = Layer::Passed;
-    } else if ubot <= p {
-        // turning point within the layer: no contribution from the bottom
-        etau = qs - p * qr;
-        ex = qr;
-        kind = Layer::TurnedWithin;
-    } else {
-        let qs2 = ((ubot - p) * (ubot + p)).sqrt();
-        let qr2 = qs2.atan2(p);
-        etau = qs - p * qr - qs2 + p * qr2;
-        ex = qr - qr2;
-        kind = Layer::Passed;
-    }
-    let dx = ex / b;
-    let dt = etau / b + p * dx;
-    (dx, dt, kind)
 }
 
 /// One point of a travel-time branch at a source depth.
@@ -393,7 +346,7 @@ fn trace_ray(p: f64, z: &[f64], slow: &[f64], depths: &[f64]) -> RayAtDepths {
         let (dx, dt, kind) = layer_trace(p, h, slow[i], slow[i + 1]);
         x += dx;
         t += dt;
-        if kind != Layer::Passed {
+        if kind != RayExit::Through {
             break;
         }
         for (idep, &dep) in depths.iter().enumerate() {
@@ -506,41 +459,6 @@ mod tests {
 
     fn build(z: &[f64], v: &[f64], grid: &TableGrid) -> Result<TakeoffTable, HashError> {
         TakeoffTable::new(aview1(z), aview1(v), grid)
-    }
-
-    #[test]
-    fn constant_velocity_layer() {
-        // h tan(i) and h u^2 / sqrt(u^2 - p^2)
-        let (u, p, h) = (0.2, 0.1, 3.0);
-        let (dx, dt, kind) = layer_trace(p, h, u, u);
-        let q = (u * u - p * p).sqrt();
-        assert_eq!(kind, Layer::Passed);
-        assert!((dx - h * p / q).abs() < 1e-12);
-        assert!((dt - h * u * u / q).abs() < 1e-12);
-        assert_eq!(layer_trace(0.3, h, u, u).2, Layer::TurnedAbove);
-    }
-
-    #[test]
-    fn gradient_layer_matches_numerical_integral() {
-        // Velocity a exp(b z): integrate dx = p / sqrt(u^2 - p^2) dz.
-        let (utop, ubot, h, p) = (1.0 / 5.0, 1.0 / 6.0, 4.0, 0.12);
-        let (dx, dt, kind) = layer_trace(p, h, utop, ubot);
-        assert_eq!(kind, Layer::Passed);
-        let b = (utop / ubot).ln() / h;
-        let n = 20000;
-        let (mut x, mut t) = (0.0, 0.0);
-        for k in 0..n {
-            let zz = (k as f64 + 0.5) * h / n as f64;
-            let u = utop * (-b * zz).exp();
-            let q = (u * u - p * p).sqrt();
-            x += p / q * h / n as f64;
-            t += u * u / q * h / n as f64;
-        }
-        assert!((dx - x).abs() < 1e-6, "{dx} {x}");
-        assert!((dt - t).abs() < 1e-6, "{dt} {t}");
-        // A ray that turns inside the layer.
-        let (_, _, kind) = layer_trace(0.18, h, utop, ubot);
-        assert_eq!(kind, Layer::TurnedWithin);
     }
 
     #[test]
@@ -763,7 +681,7 @@ mod tests {
                             x_up += dx;
                         }
                         x_all += dx;
-                        if kind != Layer::Passed {
+                        if kind != RayExit::Through {
                             break;
                         }
                     }

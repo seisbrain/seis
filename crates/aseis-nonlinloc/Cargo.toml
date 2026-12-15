@@ -14,9 +14,8 @@ rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aseis-testsupport = { path = "../aseis-testsupport" }
 approx.workspace = true
-# gzip golden fixtures (src/testutil.rs)
-flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 proptest.workspace = true
 
 # the benchmark's thread CPU timer

@@ -14,6 +14,7 @@ import os
 import pickle
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -273,6 +274,19 @@ def run_with_threads(script: str, threads=("1", "4"), path=()) -> list:
     for n, other in zip(threads[1:], results[1:], strict=True):
         assert_same(results[0], other, f"threads={threads[0]} vs {n}")
     return results
+
+
+def fresh_value_error(code: str) -> str:
+    """The message of the ``ValueError`` that ``code`` raises, run in a
+    fresh interpreter (:func:`run_with_threads`), for calls that would abort
+    the process, not fail, if they regressed (such as a huge allocation)."""
+    body = textwrap.indent(code, "    ")
+    script = (
+        f"import pickle, sys\ntry:\n{body}\nexcept ValueError as e:\n"
+        "    sys.stdout.buffer.write(pickle.dumps(str(e)))\n"
+    )
+    [message] = run_with_threads(script, threads=(None,))
+    return message
 
 
 # --------------------------------------------------------------------------

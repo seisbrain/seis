@@ -122,6 +122,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "aseis-core",
+ "aseis-testsupport",
  "flate2",
  "geographiclib-rs",
  "ndarray",
@@ -137,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "aseis-core",
+ "aseis-testsupport",
  "ndarray",
  "proptest",
  "rayon",
@@ -149,7 +151,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "aseis-core",
- "flate2",
+ "aseis-testsupport",
  "nalgebra",
  "ndarray",
  "proptest",
@@ -163,7 +165,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "aseis-core",
- "flate2",
+ "aseis-testsupport",
  "ndarray",
  "proptest",
  "rayon",
@@ -176,7 +178,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "aseis-core",
- "flate2",
+ "aseis-testsupport",
  "libc",
  "memmap2",
  "ndarray",
@@ -227,6 +229,7 @@ dependencies = [
  "approx",
  "aseis-core",
  "aseis-nonlinloc",
+ "aseis-testsupport",
  "ndarray",
  "proptest",
  "rayon",
@@ -249,11 +252,20 @@ dependencies = [
 name = "aseis-stationxml"
 version = "0.1.0"
 dependencies = [
+ "aseis-core",
  "aseis-response",
  "proptest",
  "quick-xml",
  "rayon",
  "thiserror",
+]
+
+[[package]]
+name = "aseis-testsupport"
+version = "0.1.0"
+dependencies = [
+ "aseis-core",
+ "flate2",
 ]
 
 [[package]]

@@ -4,50 +4,12 @@
 #![allow(dead_code)]
 
 use aseis_hypodd::data::{CatalogDt, CrossDt, Events, Picks, Stations};
-use ndarray::Array1;
 
-pub struct Bytes<'a>(pub &'a [u8]);
+include!("../../support/bytes.rs");
+include!("../../support/special.rs");
+include!("../../support/array.rs");
 
 impl Bytes<'_> {
-    pub fn u8(&mut self) -> u8 {
-        match self.0.split_first() {
-            Some((&b, rest)) => {
-                self.0 = rest;
-                b
-            }
-            None => 0,
-        }
-    }
-
-    pub fn below(&mut self, n: usize) -> usize {
-        let v = u16::from_le_bytes([self.u8(), self.u8()]) as usize;
-        v % n.max(1)
-    }
-
-    pub fn bool(&mut self) -> bool {
-        self.u8() & 1 == 1
-    }
-
-    /// A number in roughly `lo..hi`, or now and then a special value.
-    pub fn f64(&mut self, lo: f64, hi: f64) -> f64 {
-        match self.u8() {
-            0 => f64::NAN,
-            1 => f64::INFINITY,
-            2 => f64::NEG_INFINITY,
-            3 => 0.0,
-            4 => -0.0,
-            5 => f64::MAX,
-            6 => f64::MIN_POSITIVE,
-            7 => -1.0,
-            8 => f64::from_le_bytes(std::array::from_fn(|_| self.u8())),
-            _ => {
-                let u =
-                    u32::from_le_bytes(std::array::from_fn(|_| self.u8())) as f64 / u32::MAX as f64;
-                lo + (hi - lo) * u
-            }
-        }
-    }
-
     /// An index below `n`, now and then out of range or negative.
     pub fn index(&mut self, n: usize) -> i64 {
         match self.u8() {
@@ -56,10 +18,6 @@ impl Bytes<'_> {
             2 => i64::MAX,
             _ => self.below(n) as i64,
         }
-    }
-
-    pub fn floats(&mut self, n: usize, lo: f64, hi: f64) -> Array1<f64> {
-        (0..n).map(|_| self.f64(lo, hi)).collect()
     }
 }
 

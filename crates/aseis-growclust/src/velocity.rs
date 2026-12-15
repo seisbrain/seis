@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 use crate::config::{Config, VzModelType, grid_count};
 use crate::error::{GrowClustError, Result};
+use aseis_core::ray::{RayExit, layer_trace};
 
 /// Earth radius used by the flat-Earth transform (km).
 pub const EARTH_RADIUS_KM: f64 = 6371.0;
@@ -285,56 +286,6 @@ fn flatten(z_s: f64, v_s: f64) -> (f64, f64) {
     )
 }
 
-/// How a ray left a layer (`irtr` of `LAYERTRACE`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RayExit {
-    /// The ray turned above the layer.
-    TurnedAbove,
-    /// The ray passed through the layer.
-    Through,
-    /// The ray turned within the layer (one leg counted).
-    TurnedWithin,
-}
-
-/// Range offset and travel time of a ray with horizontal slowness `p`
-/// through a layer of thickness `h` whose slowness varies exponentially
-/// from `utop` to `ubot` (`LAYERTRACE` with `imth = 3`, the method used for
-/// flattened models). `h` must be nonzero.
-fn layertrace(p: f64, h: f64, utop: f64, ubot: f64) -> (f64, f64, RayExit) {
-    let mut u = utop;
-    if u - p <= 0.0 {
-        return (0.0, 0.0, RayExit::TurnedAbove);
-    }
-    let mut eta = ((u - p) * (u + p)).sqrt();
-    let mut qr = eta.atan2(p);
-    let mut b = -(ubot / utop).ln() / h;
-    let (etau, ex, exit);
-    if b == 0.0 {
-        b = 1.0 / h;
-        etau = eta;
-        ex = p / eta;
-        exit = RayExit::Through;
-    } else {
-        let etau_top = eta - p * qr;
-        let ex_top = qr;
-        u = ubot;
-        if u <= p {
-            etau = etau_top;
-            ex = ex_top;
-            exit = RayExit::TurnedWithin;
-        } else {
-            eta = ((u - p) * (u + p)).sqrt();
-            qr = eta.atan2(p);
-            etau = etau_top - eta + p * qr;
-            ex = ex_top - qr;
-            exit = RayExit::Through;
-        }
-    }
-    let dx = ex / b;
-    let dtau = etau / b;
-    (dx, dtau + p * dx, exit)
-}
-
 /// Travel times of first arrivals on a regular (distance, depth) grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TravelTimeTable {
@@ -503,7 +454,7 @@ impl TravelTimeTable {
                 if h == 0.0 {
                     continue;
                 }
-                let (dx, dt, exit) = layertrace(p, h, slow[i], slow[i + 1]);
+                let (dx, dt, exit) = layer_trace(p, h, slow[i], slow[i + 1]);
                 x += dx;
                 t += dt;
                 if exit != RayExit::Through {
@@ -943,20 +894,6 @@ mod tests {
         .unwrap();
         assert_eq!(f.depth, vec![0.0, 5.0, 10.0]);
         assert_eq!(f.vp, vec![5.0, 5.5, 6.0]);
-    }
-
-    #[test]
-    fn layertrace_constant_and_turning() {
-        // vertical ray in a layer of constant slowness
-        let (dx, dt, e) = layertrace(0.0, 2.0, 0.25, 0.25);
-        assert_eq!(e, RayExit::Through);
-        assert_eq!(dx, 0.0);
-        assert!((dt - 0.5).abs() < 1e-15);
-        assert_eq!(layertrace(0.3, 1.0, 0.25, 0.2).2, RayExit::TurnedAbove);
-        assert_eq!(layertrace(0.22, 1.0, 0.25, 0.2).2, RayExit::TurnedWithin);
-        let (dx, dt, e) = layertrace(0.1, 1.0, 0.25, 0.2);
-        assert_eq!(e, RayExit::Through);
-        assert!(dx > 0.0 && dt > 0.0);
     }
 
     fn halfspace_tables(v: f64) -> TravelTimeTable {

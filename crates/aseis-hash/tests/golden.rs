@@ -38,31 +38,9 @@
 
 mod common;
 
-use std::io::Write;
-
 use aseis_hash::{FocalMechanisms, HashParams, TakeoffTable};
+use aseis_testsupport::{Fnv, exact_golden, note};
 use common::{Event, Flat, Obs, model_paths, synthetic_amp, synthetic_given, tables};
-
-/// FNV-1a, a fixed hash with no dependency.
-struct Fnv(u64);
-
-impl Fnv {
-    fn bytes(&mut self, b: &[u8]) {
-        for &x in b {
-            self.0 = (self.0 ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    fn f64s(&mut self, v: &[f64]) {
-        for x in v {
-            self.bytes(&x.to_bits().to_le_bytes());
-        }
-    }
-    fn i64s(&mut self, v: &[i64]) {
-        for x in v {
-            self.bytes(&x.to_le_bytes());
-        }
-    }
-}
 
 /// The integer and text columns of `out` (the discrete results).
 fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 11] {
@@ -125,7 +103,7 @@ fn float_columns(out: &FocalMechanisms) -> [&[f64]; 16] {
 
 /// Digest of every column of `out`, bit for bit.
 fn digest(out: &FocalMechanisms) -> u64 {
-    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    let mut h = Fnv::new();
     for c in discrete_columns(out) {
         h.i64s(c);
     }
@@ -134,7 +112,7 @@ fn digest(out: &FocalMechanisms) -> u64 {
     }
     h.bytes(&out.quality);
     h.bytes(&out.solution_quality);
-    h.0
+    h.finish()
 }
 
 /// Names of [`discrete_columns`], in order.
@@ -284,28 +262,6 @@ fn check_pins(out: &FocalMechanisms, mode: &str, fixture: &Fixture) -> Vec<Strin
 fn first_few(bad: &[String]) -> String {
     let shown: Vec<&str> = bad.iter().take(8).map(String::as_str).collect();
     format!("{} mismatch(es), the first: {shown:#?}", bad.len())
-}
-
-/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
-/// ([`aseis_core::env::flag`]) on linux x86-64, the platform they were made on. Set
-/// elsewhere, it is ignored with a note.
-fn exact_golden() -> bool {
-    let on = aseis_core::env::flag("ASEIS_GOLDEN_EXACT");
-    let platform = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-    if on && !platform {
-        note(
-            "ASEIS_GOLDEN_EXACT is set, but exact digests are only checked on linux \
-             x86-64: the exact check was skipped",
-        );
-    }
-    on && platform
-}
-
-/// Write `message` as a note straight to stderr (the test harness
-/// captures eprintln! of a test that passes).
-fn note(message: &str) {
-    let line = format!("note: {message}\n");
-    std::io::stderr().write_all(line.as_bytes()).unwrap();
 }
 
 /// How a case gets its rays.

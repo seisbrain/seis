@@ -21,15 +21,16 @@
 use std::sync::Arc;
 
 use aseis_growclust::{
-    Config, Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Norm, Output,
-    SampleType, ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
+    Config, Datum, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType,
+    ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
     TravelTimeTables, VelocityModel, VzModelType,
 };
 use numpy::ndarray::{Array2, ArrayView, Dimension, aview1};
-use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3};
+use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
+use crate::common::grid::Grid3;
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
 use crate::common::{Addresses, Columns, columns, detach, functions, settings, value_error, view};
@@ -710,13 +711,7 @@ fn settings<'py>(
     Ok(d)
 }
 
-/// A borrowed travel-time grid of either precision.
-enum GridArray<'py> {
-    F64(PyReadonlyArray3<'py, f64>),
-    F32(PyReadonlyArray3<'py, f32>),
-}
-
-type GridSpec<'py> = (GridArray<'py>, GridKind, [f64; 3], [f64; 3], f64);
+type GridSpec<'py> = (Grid3<'py>, GridKind, [f64; 3], [f64; 3], f64);
 
 /// The grids of ``relocate_3d``: a list of ``(values, kind, origin,
 /// spacing, scale)`` tuples.
@@ -730,13 +725,8 @@ fn grid_arrays<'py>(grids: &Bound<'py, PyList>) -> PyResult<Vec<GridSpec<'py>>> 
             return Err(shape());
         }
         let values = t.get_item(0)?;
-        let array = if let Ok(a) = values.extract::<PyReadonlyArray3<'py, f64>>() {
-            GridArray::F64(a)
-        } else if let Ok(a) = values.extract::<PyReadonlyArray3<'py, f32>>() {
-            GridArray::F32(a)
-        } else {
-            return Err(bad(&name, "values must be a 3-D float64 or float32 array"));
-        };
+        let array = Grid3::from_any(&values)
+            .ok_or_else(|| bad(&name, "values must be a 3-D float64 or float32 array"))?;
         let kind = match t.get_item(1)?.extract::<String>().as_deref() {
             Ok("volume") => GridKind::Volume,
             Ok("distance") => GridKind::Distance,
@@ -875,10 +865,7 @@ fn relocate_3d<'py>(
     for (k, (a, kind, origin, spacing, scale)) in specs.iter().enumerate() {
         let name = format!("grids[{k}]");
         station_grids.grids.push(TravelTimeGrid {
-            values: match a {
-                GridArray::F64(a) => GridValues::F64(addresses.view(a, &name)?),
-                GridArray::F32(a) => GridValues::F32(addresses.view(a, &name)?),
-            },
+            values: a.values(&name, &mut addresses)?,
             kind: *kind,
             origin: *origin,
             spacing: *spacing,

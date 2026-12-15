@@ -6,6 +6,8 @@
 //! an optional ``Z``), where ``UTCDateTime``'s value is exact. Anything else
 //! is left to ``UTCDateTime`` itself (see [`Time::Text`]).
 
+use aseis_core::time::checked_days_from_civil;
+
 /// A time attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Time {
@@ -38,21 +40,6 @@ impl Time {
     }
 }
 
-/// Days from 1970-01-01 to the given (proleptic Gregorian) date.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn leap(y: i64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
-}
-
 /// The number of `n` ASCII digits at `b[i..]`.
 fn digits(b: &[u8], i: usize, n: usize) -> Option<i64> {
     let part = b.get(i..i + n)?;
@@ -73,17 +60,11 @@ pub fn parse_iso(s: &str) -> Option<i128> {
     }
     let month = digits(b, 5, 2)?;
     let day = digits(b, 8, 2)?;
-    let month_days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap(year) => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if year < 1 || !(1..=month_days).contains(&day) {
+    // UTCDateTime rejects year 0; four digits keep the year in range.
+    if year < 1 {
         return None;
     }
-    let mut seconds = days_from_civil(year, month, day) * 86_400;
+    let mut seconds = checked_days_from_civil(year, month, day).ok()? * 86_400;
     let mut micros = 0i64;
     if b.len() > 10 {
         if b.get(10) != Some(&b'T') || b.get(13) != Some(&b':') || b.get(16) != Some(&b':') {
@@ -145,6 +126,7 @@ mod tests {
             ("2599-12-31T23:59:59", 19_880_899_199_000_000_000),
             ("0001-01-01T00:00:00", -62_135_596_800_000_000_000),
             ("2000-02-29T12:30:15", 951_827_415_000_000_000),
+            ("1600-02-29", -11_670_998_400_000_000_000),
         ];
         for (s, ns) in cases {
             assert_eq!(parse_iso(s), Some(ns), "{s}");
@@ -162,6 +144,8 @@ mod tests {
             "2008-13-01",
             "2008-02-30",
             "2100-02-29",
+            "1900-02-29",
+            "2008-00-01",
             "2008-01-01T24:00:00",
             "2008-01-01T00:60:00",
             "2008-01-01T00:00:60",

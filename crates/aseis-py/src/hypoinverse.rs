@@ -230,8 +230,8 @@ impl PyCrustModel {
             MAX_ROWS,
         )?;
         let model = &self.0;
-        let rays: Vec<_> = detach(py, || {
-            (0..n)
+        let (columns, valid) = detach(py, || {
+            let rays: Vec<_> = (0..n)
                 .into_par_iter()
                 .map(|i| {
                     if legacy_hypoinverse141 {
@@ -240,22 +240,27 @@ impl PyCrustModel {
                         model.ray(x[i], z[i], e[i])
                     }
                 })
-                .collect()
-        })?;
-        let column = |f: fn(&aseis_hypoinverse::Ray) -> f64| -> Vec<f64> {
-            rays.iter()
-                .map(|r| r.as_ref().map_or(f64::NAN, f))
-                .collect()
-        };
-        let out = Columns::new(py);
-        out.put("time", column(|r| r.time))?
-            .put("dtdr", column(|r| r.dtdr))?
-            .put("dtdz", column(|r| r.dtdz))?
-            .put("takeoff", column(|r| r.takeoff))?
-            .put(
-                "valid",
+                .collect();
+            let column = |f: fn(&aseis_hypoinverse::Ray) -> f64| -> Vec<f64> {
+                rays.iter()
+                    .map(|r| r.as_ref().map_or(f64::NAN, f))
+                    .collect()
+            };
+            (
+                [
+                    ("time", column(|r| r.time)),
+                    ("dtdr", column(|r| r.dtdr)),
+                    ("dtdz", column(|r| r.dtdz)),
+                    ("takeoff", column(|r| r.takeoff)),
+                ],
                 rays.iter().map(Option::is_some).collect::<Vec<_>>(),
-            )?;
+            )
+        })?;
+        let out = Columns::new(py);
+        for (name, v) in columns {
+            out.put(name, v)?;
+        }
+        out.put("valid", valid)?;
         Ok(out.into_dict())
     }
 

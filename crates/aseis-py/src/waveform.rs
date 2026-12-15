@@ -679,8 +679,7 @@ fn butterworth_sos<'py>(
     };
     let d = design(&spec, sampling_rate).map_err(value_error)?;
     let n = d.sos.len();
-    let flat: Vec<f64> = d.sos.into_iter().flatten().collect();
-    let a = Array2::from_shape_vec((n, 6), flat).map_err(value_error)?;
+    let a = Array2::from_shape_vec((n, 6), d.sos.into_flattened()).map_err(value_error)?;
     Ok((a.into_pyarray(py), d.became_highpass))
 }
 
@@ -1194,9 +1193,9 @@ fn merge_typed<'py, T: Sample + Element + for<'a> FromPyObject<'a, 'py>>(
     arrays: &[Bound<'py, PyAny>],
     masks: &[Option<&[bool]>],
     masked: &[bool],
-    starts: &[i64],
-    rates: &[f64],
-    groups: &[i64],
+    starts: ArrayView1<i64>,
+    rates: ArrayView1<f64>,
+    groups: ArrayView1<i64>,
     method: i64,
     fill_kind: &str,
     fill_value: Option<&Bound<'py, PyAny>>,
@@ -1326,7 +1325,6 @@ fn merge_arrays<'py>(
             "arrays, masked, starts, sampling_rates and groups differ in length",
         ));
     }
-    let (starts, rates, groups) = (starts.to_vec(), rates.to_vec(), groups.to_vec());
     let Some(first) = arrays.first() else {
         let d = PyDict::new(py);
         for k in ["source", "start"] {
@@ -1340,13 +1338,7 @@ fn merge_arrays<'py>(
     };
     let u = untyped(first, "arrays[0]")?;
     let fv = fill_value.as_ref();
-    let args = (
-        &mviews[..],
-        &masked[..],
-        &starts[..],
-        &rates[..],
-        &groups[..],
-    );
+    let args = (&mviews[..], &masked[..], starts, rates, groups);
     macro_rules! go {
         ($t:ty) => {
             merge_typed::<$t>(

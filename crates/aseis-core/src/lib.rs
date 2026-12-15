@@ -11,6 +11,7 @@
 //! * [`env`]: the on/off rule of the environment switches of the tests.
 //! * [`limits`]: size and offset checks before allocating.
 //! * [`rng`]: the deterministic random number generator.
+//! * [`ray`]: `LAYERTRACE`, a ray through one layer of a 1D model.
 //! * [`proj`]: map projections (NonLinLoc's `TRANS` transforms and
 //!   GrowClust3D's PROJ projections) and their text forms.
 //! * [`grid`]: regular grids: geometry, borrowed values, NonLinLoc grid
@@ -24,6 +25,7 @@ pub mod geom;
 pub mod grid;
 pub mod limits;
 pub mod proj;
+pub mod ray;
 pub mod rng;
 pub mod stats;
 pub mod text;

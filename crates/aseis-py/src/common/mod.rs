@@ -53,7 +53,7 @@
 //! * Tests: ``aseis._aseis.common._testing`` holds the private test windows
 //!   onto these helpers and onto ``aseis_core::time``; no program uses it.
 
-mod grid;
+pub(crate) mod grid;
 pub(crate) mod proj;
 pub(crate) mod settings;
 mod table;
@@ -1182,20 +1182,17 @@ fn sdr_to_vectors<'py>(
         &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
         MAX_ROWS,
     )?;
-    let pairs: Vec<_> = detach(py, || {
+    let (normal, slip): (Vec<[f64; 3]>, Vec<[f64; 3]>) = detach(py, || {
         (0..n)
             .into_par_iter()
             .map(|i| geom::sdr_to_vectors(s[i], d[i], r[i]))
-            .collect()
+            .unzip()
     })?;
-    let mut normal = Array2::<f64>::zeros((n, 3));
-    let mut slip = Array2::<f64>::zeros((n, 3));
-    for (i, (nv, sv)) in pairs.iter().enumerate() {
-        for j in 0..3 {
-            normal[[i, j]] = nv[j];
-            slip[[i, j]] = sv[j];
-        }
-    }
+    let rows = |v: Vec<[f64; 3]>| Array2::from_shape_vec((n, 3), v.into_flattened());
+    let (normal, slip) = (
+        rows(normal).map_err(value_error)?,
+        rows(slip).map_err(value_error)?,
+    );
     Ok((normal.into_pyarray(py), slip.into_pyarray(py)))
 }
 
@@ -1221,14 +1218,15 @@ fn auxiliary_plane<'py>(
         &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
         MAX_ROWS,
     )?;
-    let out: Vec<(f64, f64, f64)> = detach(py, || {
+    let (a, (b, c)): (Vec<f64>, (Vec<f64>, Vec<f64>)) = detach(py, || {
         (0..n)
             .into_par_iter()
-            .map(|i| geom::auxiliary_plane(s[i], d[i], r[i]))
-            .collect()
+            .map(|i| {
+                let (a, b, c) = geom::auxiliary_plane(s[i], d[i], r[i]);
+                (a, (b, c))
+            })
+            .unzip()
     })?;
-    let (a, (b, c)): (Vec<f64>, (Vec<f64>, Vec<f64>)) =
-        out.into_iter().map(|(a, b, c)| (a, (b, c))).unzip();
     Ok((a.into_pyarray(py), b.into_pyarray(py), c.into_pyarray(py)))
 }
 
@@ -1258,14 +1256,15 @@ fn wgs84_inverse<'py>(
         &[("lat1", &a), ("lon1", &b), ("lat2", &c), ("lon2", &d)],
         MAX_ROWS,
     )?;
-    let out: Vec<(f64, f64, f64)> = detach(py, || {
+    let (s, (az, back)): (Vec<f64>, (Vec<f64>, Vec<f64>)) = detach(py, || {
         (0..n)
             .into_par_iter()
-            .map(|i| geo::wgs84_inverse(a[i], b[i], c[i], d[i]))
-            .collect()
+            .map(|i| {
+                let (s, az, back) = geo::wgs84_inverse(a[i], b[i], c[i], d[i]);
+                (s, (az, back))
+            })
+            .unzip()
     })?;
-    let (s, (az, back)): (Vec<f64>, (Vec<f64>, Vec<f64>)) =
-        out.into_iter().map(|(s, a, b)| (s, (a, b))).unzip();
     Ok((
         s.into_pyarray(py),
         az.into_pyarray(py),

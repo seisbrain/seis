@@ -315,7 +315,7 @@ fn characteristic<'py>(
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let out = if stack {
         let len = data.first().map_or(0, |d| d.len());
         if let Some((i, d)) = data.iter().enumerate().find(|(_, d)| d.len() != len) {
@@ -460,7 +460,7 @@ fn trigger<'py>(
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             let cf = m.of(&data[i], rates[i])?;
@@ -504,7 +504,7 @@ fn trigger_onset<'py>(
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             triggers_of(&data[i], rates[i], on, off, max_length, delete_long)
@@ -538,7 +538,7 @@ fn filterpicker<'py>(
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let results = detach(py, || {
         par_traces(data.len(), |i| {
             let delta = 1.0 / aseis_pick::error::rate(rates[i])?;
@@ -616,7 +616,7 @@ fn baer<'py>(
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let results = detach(py, || {
         par_traces(data.len(), |i| {
             let r = aseis_pick::error::rate(rates[i])?;
@@ -699,7 +699,7 @@ fn ar_aic<'py>(
     let dz = t.data(&mut a, "z")?;
     let dn = slices(&an, &mut a, "n")?;
     let de = slices(&ae, &mut a, "e")?;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let picks = detach(py, || {
         par_traces(dz.len(), |i| {
             aseis_pick::ar_aic(&dz[i], &dn[i], &de[i], rates[i], &p)
@@ -757,7 +757,8 @@ fn refine<'py>(
     let mut w = refine_defaults();
     apply(&mut w, params, "refine")?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
-    let data = t.data(&mut Addresses::new(false), "traces")?;
+    let mut a = Addresses::new(false);
+    let data = t.data(&mut a, "traces")?;
     let (tr, ix) = (
         array_arg::<i64, Ix1>(trace, "trace")?,
         array_arg::<i64, Ix1>(index, "index")?,
@@ -774,7 +775,7 @@ fn refine<'py>(
         )));
     }
     let Refine { before, after } = w;
-    let rates = &t.rates;
+    let rates = t.rates(&mut a)?;
     let out = detach(py, || {
         par_traces(n, |k| {
             let i = tr[k] as usize;

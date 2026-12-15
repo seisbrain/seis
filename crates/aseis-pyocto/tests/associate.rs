@@ -7,6 +7,7 @@ use aseis_pyocto::{
     Association, Config, Homogeneous, Picks, PyOctoError, Solver, Station, StationTables,
     TableModel, TravelTimeTable, VelocityModel, associate,
 };
+use aseis_testsupport::Fnv;
 use ndarray::Array1;
 use proptest::prelude::*;
 
@@ -408,22 +409,17 @@ fn rejects_bad_inputs() {
 
 /// FNV-1a over every value of the results (floats by their bits).
 fn digest(outs: &[Association]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    let mut eat = |v: u64| {
-        for b in v.to_le_bytes() {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
-    };
+    let mut h = Fnv::new();
     for o in outs {
-        eat(o.time.len() as u64);
+        h.u64(o.time.len() as u64);
         for f in [&o.time, &o.x, &o.y, &o.z, &o.assignment_residual] {
-            f.iter().for_each(|v| eat(v.to_bits()));
+            h.f64s(f);
         }
         for u in [&o.n_picks, &o.assignment_event, &o.assignment_pick] {
-            u.iter().for_each(|&v| eat(v as u64));
+            u.iter().for_each(|&v| h.u64(v as u64));
         }
     }
-    h
+    h.finish()
 }
 
 /// The output of this version, pinned bit for bit: a dense network with
@@ -502,7 +498,7 @@ fn the_output_is_pinned() {
     let found: Vec<usize> = outs.iter().map(|o| o.time.len()).collect();
     assert!(found.iter().all(|&n| n >= 10), "{found:?}");
     assert_eq!(digest(&outs), PINNED, "{found:?}");
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if aseis_testsupport::GOLDEN_PLATFORM {
         let exponential: Vec<Association> = [false, true]
             .iter()
             .map(|&legacy| {

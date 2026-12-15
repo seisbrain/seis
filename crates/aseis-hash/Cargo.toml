@@ -13,6 +13,7 @@ rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aseis-testsupport = { path = "../aseis-testsupport" }
 approx.workspace = true
 proptest.workspace = true
 

@@ -116,7 +116,7 @@ pub struct Locations {
 
 fn rows<const N: usize>(v: Vec<[f64; N]>) -> Array2<f64> {
     let n = v.len();
-    Array2::from_shape_vec((n, N), v.into_iter().flatten().collect()).expect("row length")
+    Array2::from_shape_vec((n, N), v.into_flattened()).expect("row length")
 }
 
 impl Locations {

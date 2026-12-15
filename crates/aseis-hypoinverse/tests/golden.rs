@@ -35,41 +35,19 @@ mod common;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::{Read, Write};
 use std::path::PathBuf;
 
+use aseis_core::env::flag;
 use aseis_hypoinverse::formats::TrialSource;
 use aseis_hypoinverse::{
     Config, CrustModel, GradientOverHalfspace, LinearGradient, Locations, VelocityModel,
 };
+use aseis_testsupport::{Fnv, exact_golden, note, read_gz, write_gz};
 use common::synth::{self, SynthTrial};
-use flate2::Compression;
-use flate2::read::GzDecoder;
-
-/// FNV-1a, a fixed hash with no dependency.
-struct Fnv(u64);
-
-impl Fnv {
-    fn bytes(&mut self, b: &[u8]) {
-        for &x in b {
-            self.0 = (self.0 ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    fn f64s<'a>(&mut self, v: impl IntoIterator<Item = &'a f64>) {
-        for x in v {
-            self.bytes(&x.to_bits().to_le_bytes());
-        }
-    }
-    fn i64s<'a>(&mut self, v: impl IntoIterator<Item = &'a i64>) {
-        for x in v {
-            self.bytes(&x.to_le_bytes());
-        }
-    }
-}
 
 /// Digest of every column of `out`, bit for bit.
 fn digest(out: &Locations) -> u64 {
-    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    let mut h = Fnv::new();
     h.i64s(&out.status);
     h.i64s(&out.invalid_pick);
     for c in [
@@ -120,7 +98,7 @@ fn digest(out: &Locations) -> u64 {
         .map(|&b| u8::from(b))
         .collect();
     h.bytes(&flags);
-    h.0
+    h.finish()
 }
 
 /// The integer, letter and flag columns of `out`, every row, by name.
@@ -343,49 +321,7 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(format!("{name}.txt.gz"))
 }
 
-/// Write `text` to `path`, gzip-compressed (no name or time in the header,
-/// so the same text gives the same bytes).
-fn write_fixture(path: &PathBuf, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let file = std::fs::File::create(path).unwrap();
-    let mut gz = flate2::GzBuilder::new()
-        .mtime(0)
-        .write(file, Compression::best());
-    gz.write_all(text.as_bytes()).unwrap();
-    gz.finish().unwrap();
-}
-
-/// The text of the fixture at `path`.
-fn read_fixture(path: &PathBuf) -> String {
-    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut text = String::new();
-    GzDecoder::new(file).read_to_string(&mut text).unwrap();
-    text
-}
-
 const MODES: [&str; 2] = ["default", "legacy"];
-
-/// Whether environment variable `name` is on (one rule for every switch).
-use aseis_core::env::flag;
-
-/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
-/// ([`flag`]) on linux x86-64, the platform they were made on. Set
-/// elsewhere, it is ignored with a note.
-fn exact_golden() -> bool {
-    let on = flag("ASEIS_GOLDEN_EXACT");
-    let platform = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-    if on && !platform {
-        note("exact check skipped on this platform");
-    }
-    on && platform
-}
-
-/// Write `message` as a note straight to stderr (the test harness
-/// captures eprintln! of a test that passes).
-fn note(message: &str) {
-    let line = format!("note: {message}\n");
-    std::io::stderr().write_all(line.as_bytes()).unwrap();
-}
 
 const N_EVENTS: usize = 100;
 
@@ -559,9 +495,9 @@ fn run_cases() -> Vec<(&'static str, [Run; 2])> {
                 for (out, mode) in outs.iter().zip(MODES) {
                     Pins::of(out, &reference).write(mode, &mut text);
                 }
-                write_fixture(&path, &text);
+                write_gz(&path, &text);
             }
-            let mut fixture = Pins::read(&read_fixture(&path));
+            let mut fixture = Pins::read(&read_gz(&path));
             let runs = outs.map(|out| Run {
                 out,
                 reference: reference.clone(),

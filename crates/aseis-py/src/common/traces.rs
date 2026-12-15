@@ -5,15 +5,15 @@
 use std::borrow::Cow;
 
 use numpy::PyReadonlyArray1;
-use numpy::ndarray::Ix1;
+use numpy::ndarray::{ArrayView1, Ix1};
 use pyo3::prelude::*;
 
-use super::{Addresses, MAX_ROWS, array_arg, limit, value_error};
+use super::{Addresses, MAX_ROWS, array_arg, limit, value_error, view};
 
 /// The traces and their rates, borrowed.
 pub(crate) struct Traces<'py> {
     pub(crate) arrays: Vec<PyReadonlyArray1<'py, f64>>,
-    pub(crate) rates: Vec<f64>,
+    rates: PyReadonlyArray1<'py, f64>,
 }
 
 impl<'py> Traces<'py> {
@@ -26,15 +26,20 @@ impl<'py> Traces<'py> {
     ) -> PyResult<Self> {
         let arrays = arrays(traces, name)?;
         let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
-        let rates = crate::common::view(&rates, "sampling_rate")?.to_vec();
-        if rates.len() != arrays.len() {
+        let n = view(&rates, "sampling_rate")?.len();
+        if n != arrays.len() {
             return Err(value_error(format!(
-                "sampling_rate has {} values but there are {} traces",
-                rates.len(),
+                "sampling_rate has {n} values but there are {} traces",
                 arrays.len()
             )));
         }
         Ok(Self { arrays, rates })
+    }
+
+    /// The rates (borrowed, one per trace), recording their address as
+    /// ``sampling_rate``.
+    pub(crate) fn rates(&self, a: &mut Addresses) -> PyResult<ArrayView1<'_, f64>> {
+        a.view(&self.rates, "sampling_rate")
     }
 
     /// The data of each trace (borrowed when contiguous), recording their

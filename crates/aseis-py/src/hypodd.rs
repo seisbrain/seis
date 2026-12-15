@@ -599,8 +599,8 @@ fn travel_times<'py>(
             "coordinates must be finite; row {k} is not"
         )));
     }
-    let rays: Vec<Ray> = detach(py, || {
-        (0..n)
+    let (columns, refracted) = detach(py, || {
+        let rays: Vec<Ray> = (0..n)
             .into_par_iter()
             .map(|k| {
                 m.ray(
@@ -609,20 +609,25 @@ fn travel_times<'py>(
                     [c[3][k], c[4][k], c[5][k]],
                 )
             })
-            .collect()
-    })?;
-    let col = |f: fn(&Ray) -> f64| rays.iter().map(f).collect::<Vec<f64>>();
-    let out = Columns::new(py);
-    out.put("time", col(|r| r.time))?
-        .put("dtdx", col(|r| r.dtdx))?
-        .put("dtdy", col(|r| r.dtdy))?
-        .put("dtdz", col(|r| r.dtdz))?
-        .put("takeoff", col(|r| r.takeoff))?
-        .put("azimuth", col(|r| r.azimuth))?
-        .put(
-            "refracted",
+            .collect();
+        let col = |f: fn(&Ray) -> f64| rays.iter().map(f).collect::<Vec<f64>>();
+        (
+            [
+                ("time", col(|r| r.time)),
+                ("dtdx", col(|r| r.dtdx)),
+                ("dtdy", col(|r| r.dtdy)),
+                ("dtdz", col(|r| r.dtdz)),
+                ("takeoff", col(|r| r.takeoff)),
+                ("azimuth", col(|r| r.azimuth)),
+            ],
             rays.iter().map(|r| r.refracted).collect::<Vec<bool>>(),
-        )?;
+        )
+    })?;
+    let out = Columns::new(py);
+    for (name, v) in columns {
+        out.put(name, v)?;
+    }
+    out.put("refracted", refracted)?;
     Ok(out.into_dict())
 }
 

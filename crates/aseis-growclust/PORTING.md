@@ -11,7 +11,7 @@ The algorithm is ported routine by routine. This file lists every deliberate dif
 | `grow_params.f90` defaults, `INPUT_CHECK`, `PARAM_CHECK` | `config.rs` (`Config`, `Config::validate`) |
 | `GET_INP`, control file reading in `growclust.f90`, `READ_ASEIS_PARAMS` | `io/control.rs` |
 | `READ_EVFILE`, `READ_STLIST`, `LOOKUP_STA`, `READ_XCORDATA` (text) | `io/inputs.rs`, `data.rs` (`select_pairs`) |
-| `VZFILLIN`, `DEPTABLE`, `FLATTEN`, `LAYERTRACE`, `GET_TT_FAST` | `velocity.rs` |
+| `VZFILLIN`, `DEPTABLE`, `FLATTEN`, `LAYERTRACE`, `GET_TT_FAST` | `velocity.rs` (`LAYERTRACE` in `aseis_core::ray`, shared with HASH) |
 | rfactor loop, `INDEXX` sort, main clustering loop | `cluster.rs` (`similarity`, `grow_clusters`) |
 | `DIFCLUST` | `relocate.rs` (`difclust`) |
 | residual statistics, bootstrap loop, `GET_SAMPLEVEC`, `RESAMPLE_*`, `DPMEAN_STDDEV`, `GETDPMAD` | `run.rs` |

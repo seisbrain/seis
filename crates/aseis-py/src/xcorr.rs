@@ -145,7 +145,7 @@ fn measure<'py>(
         travel_time_1: a.view_opt(&tt1, "travel_time_1")?,
         travel_time_2: a.view_opt(&tt2, "travel_time_2")?,
     };
-    let rates = numpy::ndarray::ArrayView1::from(&t.rates[..]);
+    let rates = t.rates(&mut a)?;
     let m = detach(py, || aseis_xcorr::measure(&data, rates, &rows, &p))?.map_err(value_error)?;
     let out = columns!(py, m; lag, dt, cc, status, n_components, component).into_dict();
     a.attach(&out)?;

@@ -14,8 +14,8 @@ rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aseis-testsupport = { path = "../aseis-testsupport" }
 approx.workspace = true
-flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 proptest.workspace = true
 
 [[bench]]

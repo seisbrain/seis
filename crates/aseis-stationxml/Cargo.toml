@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+aseis-core = { path = "../aseis-core" }
 aseis-response = { path = "../aseis-response" }
 quick-xml.workspace = true
 rayon.workspace = true

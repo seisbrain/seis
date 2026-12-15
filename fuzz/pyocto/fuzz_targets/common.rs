@@ -3,28 +3,9 @@
 
 #![allow(dead_code)]
 
-pub struct Bytes<'a>(pub &'a [u8]);
+include!("../../support/bytes.rs");
 
 impl Bytes<'_> {
-    pub fn u8(&mut self) -> u8 {
-        match self.0.split_first() {
-            Some((&b, rest)) => {
-                self.0 = rest;
-                b
-            }
-            None => 0,
-        }
-    }
-
-    pub fn below(&mut self, n: usize) -> usize {
-        let v = u16::from_le_bytes([self.u8(), self.u8()]) as usize;
-        v % n.max(1)
-    }
-
-    pub fn bool(&mut self) -> bool {
-        self.u8() & 1 == 1
-    }
-
     /// A number in `[lo, hi]`, or now and then a special value.
     pub fn f64(&mut self, lo: f64, hi: f64) -> f64 {
         match self.u8() {

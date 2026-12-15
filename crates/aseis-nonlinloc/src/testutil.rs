@@ -10,8 +10,8 @@
 //!   themselves), every column's length exactly;
 //! - an exact digest of every value's bits, asserted only when
 //!   `ASEIS_GOLDEN_EXACT` is on, on the platform that recorded it
-//!   ([`GOLDEN_PLATFORM`], glibc on x86-64 Linux); otherwise a digest that
-//!   differs is printed as a note. Bits that pass through the math library
+//!   ([`aseis_testsupport::GOLDEN_PLATFORM`], glibc on x86-64 Linux);
+//!   otherwise a digest that differs is printed as a note. Bits that pass through the math library
 //!   (`exp`, `ln`, `atan2`, `hypot`, `sin`, `cos`) may differ in the last
 //!   place without any regression: on another platform, and on the same
 //!   machine with another of glibc's implementations (e.g. without FMA,
@@ -30,49 +30,19 @@
 //! results give the same bytes.
 
 use std::fmt::Write as _;
-use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 
-use flate2::Compression;
-use flate2::read::GzDecoder;
-
-/// The platform whose math library recorded the digests.
-pub(crate) const GOLDEN_PLATFORM: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-
 use aseis_core::env::flag;
+use aseis_testsupport::{Fnv, exact_golden, fnv, read_gz, write_gz};
 
 /// True when the golden values are written instead of checked.
 fn printing() -> bool {
     flag("ASEIS_GOLDEN_PRINT")
 }
 
-/// True when digests are asserted (`ASEIS_GOLDEN_EXACT` on, on
-/// [`GOLDEN_PLATFORM`]).
-fn exact() -> bool {
-    // read first, so a bad value fails on every platform
-    let on = flag("ASEIS_GOLDEN_EXACT");
-    GOLDEN_PLATFORM && on
-}
-
-/// FNV-1a, a fixed hash with no dependency.
-struct Fnv(u64);
-
-impl Fnv {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-    fn bytes(&mut self, b: &[u8]) {
-        for &x in b {
-            self.0 = (self.0 ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-}
-
 /// FNV-1a digest of a text, as an integer column value.
 pub(crate) fn text_digest(text: &str) -> i64 {
-    let mut h = Fnv::new();
-    h.bytes(text.as_bytes());
-    h.0 as i64
+    fnv(text.as_bytes()) as i64
 }
 
 /// Whether every value of `column` is an `f32` (NaN and infinities
@@ -118,15 +88,15 @@ impl Golden {
         let mut h = Fnv::new();
         for (name, v) in &self.ints {
             h.bytes(name.as_bytes());
-            h.bytes(&(v.len() as u64).to_le_bytes());
-            v.iter().for_each(|x| h.bytes(&x.to_le_bytes()));
+            h.u64(v.len() as u64);
+            h.i64s(v);
         }
         for (name, v) in &self.floats {
             h.bytes(name.as_bytes());
-            h.bytes(&(v.len() as u64).to_le_bytes());
-            v.iter().for_each(|x| h.bytes(&x.to_bits().to_le_bytes()));
+            h.u64(v.len() as u64);
+            h.f64s(v);
         }
-        h.0
+        h.finish()
     }
 
     /// The fixture text (floats as shortest round-trip decimals).
@@ -251,7 +221,7 @@ impl Golden {
             .and_then(|d| u64::from_str_radix(d.trim_start_matches("0x"), 16).ok())
             .unwrap_or_else(|| panic!("{case}: no digest in {}", path.display()));
         let digest = self.digest();
-        if exact() {
+        if exact_golden() {
             assert_eq!(
                 digest, pinned,
                 "{case}: digest {digest:#x}, golden {pinned:#x}"
@@ -339,27 +309,6 @@ pub(crate) fn cancelling_double_swap(v: &mut [f64]) -> bool {
         by_diff.entry(d.to_bits()).or_insert(a);
     }
     false
-}
-
-/// Write `text` gzip-compressed with a zero modification time and no file
-/// name, so the bytes depend on the text alone.
-fn write_gz(path: &std::path::Path, text: &str) {
-    let mut gz = flate2::GzBuilder::new()
-        .mtime(0)
-        .write(Vec::new(), Compression::best());
-    gz.write_all(text.as_bytes()).unwrap();
-    std::fs::write(path, gz.finish().unwrap()).unwrap();
-}
-
-/// The text of a gzip fixture.
-#[track_caller]
-fn read_gz(path: &std::path::Path) -> String {
-    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut text = String::new();
-    GzDecoder::new(&bytes[..])
-        .read_to_string(&mut text)
-        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text
 }
 
 /// The fixture file of `case`.

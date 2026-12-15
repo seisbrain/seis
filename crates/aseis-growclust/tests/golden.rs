@@ -47,19 +47,18 @@ mod common;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use aseis_core::env::flag;
 use aseis_growclust::io::read_control_inputs;
 use aseis_growclust::{
     Config, Datum, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
     TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
 };
+use aseis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 use common::three_d::{self, Scenario};
 use common::{SynthSpec, example_model, example_tables, synthetic};
-use flate2::Compression;
-use flate2::read::GzDecoder;
 use ndarray::Array3;
 
 /// The digests, by case name (checked with ``ASEIS_GOLDEN_EXACT`` on).
@@ -84,15 +83,6 @@ const GOLDEN: &[(&str, u64)] = &[
     ("synthetic 3-D distance nboot 0", 0x1decf9f8d50b28e0),
     ("synthetic 3-D distance nboot 3", 0x85a48e99175cafc0),
 ];
-
-/// FNV-1a, a fixed hash with no dependency.
-fn fnv(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
 
 /// The largest change of each float column measured with other math
 /// libraries (glibc's non-FMA code path, `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA`,
@@ -426,48 +416,6 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(format!("{file}.txt.gz"))
 }
 
-/// Write `text` to `path`, gzip-compressed (no name or time in the header,
-/// so the same text gives the same bytes).
-fn write_fixture(path: &PathBuf, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let file = std::fs::File::create(path).unwrap();
-    let mut gz = flate2::GzBuilder::new()
-        .mtime(0)
-        .write(file, Compression::best());
-    gz.write_all(text.as_bytes()).unwrap();
-    gz.finish().unwrap();
-}
-
-/// The text of the fixture at `path`.
-fn read_fixture(path: &PathBuf) -> String {
-    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut text = String::new();
-    GzDecoder::new(file).read_to_string(&mut text).unwrap();
-    text
-}
-
-/// Whether environment variable `name` is on (one rule for every switch).
-use aseis_core::env::flag;
-
-/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
-/// ([`flag`]) on linux x86-64, the platform they were made on. Set
-/// elsewhere, it is ignored with a note.
-fn exact_golden() -> bool {
-    let on = flag("ASEIS_GOLDEN_EXACT");
-    let platform = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-    if on && !platform {
-        note("exact check skipped on this platform");
-    }
-    on && platform
-}
-
-/// Write `message` as a note straight to stderr (the test harness
-/// captures eprintln! of a test that passes).
-fn note(message: &str) {
-    let line = format!("note: {message}\n");
-    std::io::stderr().write_all(line.as_bytes()).unwrap();
-}
-
 /// One golden case: its pins as computed, its digest and the pins of its
 /// fixture.
 struct Case {
@@ -486,9 +434,9 @@ impl Case {
                  ASEIS_GOLDEN_PRINT=1.\n"
             );
             got.write(&mut text);
-            write_fixture(&path, &text);
+            write_gz(&path, &text);
         }
-        let want = Pins::read(&read_fixture(&path));
+        let want = Pins::read(&read_gz(&path));
         Case {
             name,
             got,

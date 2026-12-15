@@ -35,61 +35,10 @@ use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
 
+use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
-use crate::common::{
-    Addresses, columns, count, detach, functions, same_len, settings, value_error, view,
-};
-
-fn arr3<T: Copy>(name: &str, v: Vec<T>) -> PyResult<[T; 3]> {
-    <[T; 3]>::try_from(v).map_err(|_| value_error(format!("{name} needs 3 values")))
-}
-
-fn geometry(shape: Vec<i64>, origin: Vec<f64>, spacing: Vec<f64>) -> PyResult<GridGeometry> {
-    let s = arr3("shape", shape)?;
-    let shape = [
-        count("shape", s[0])?,
-        count("shape", s[1])?,
-        count("shape", s[2])?,
-    ];
-    GridGeometry::new(shape, arr3("origin", origin)?, arr3("spacing", spacing)?)
-        .map_err(value_error)
-}
-
-/// A float32 or float64 three-dimensional array borrowed from numpy.
-enum Grid3<'py> {
-    F32(PyReadonlyArray3<'py, f32>),
-    F64(PyReadonlyArray3<'py, f64>),
-}
-
-impl<'py> Grid3<'py> {
-    fn extract(name: &str, obj: &Bound<'py, PyAny>) -> PyResult<Self> {
-        if let Ok(a) = obj.extract::<PyReadonlyArray3<'py, f64>>() {
-            return Ok(Self::F64(a));
-        }
-        if let Ok(a) = obj.extract::<PyReadonlyArray3<'py, f32>>() {
-            return Ok(Self::F32(a));
-        }
-        Err(value_error(format!(
-            "{name} must be a 3-dimensional float32 or float64 array"
-        )))
-    }
-
-    fn values(&self, name: &str) -> PyResult<GridValues<'_>> {
-        Ok(match self {
-            Self::F32(a) => GridValues::F32(view(a, name)?),
-            Self::F64(a) => GridValues::F64(view(a, name)?),
-        })
-    }
-
-    /// [`Grid3::values`], recording the data address.
-    fn values_recorded(&self, name: &str, addresses: &mut Addresses) -> PyResult<GridValues<'_>> {
-        Ok(match self {
-            Self::F32(a) => GridValues::F32(addresses.view(a, name)?),
-            Self::F64(a) => GridValues::F64(addresses.view(a, name)?),
-        })
-    }
-}
+use crate::common::{Addresses, columns, detach, functions, same_len, settings, value_error, view};
 
 // ---------------------------------------------------------------- grids
 
@@ -125,7 +74,7 @@ fn vel2grid<'py>(
             density_grad: r[6],
         })
         .collect();
-    let g = geometry(shape, origin, spacing)?;
+    let g = geometry(shape3(shape)?, origin, spacing)?;
     let wave = WaveType::parse(wave).map_err(value_error)?;
     let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     let m = py
@@ -152,7 +101,7 @@ fn model_grid<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     let mut addresses = Addresses::new(_debug_input_addresses);
     let v = Grid3::extract("velocity", velocity)?;
-    let values = v.values_recorded("velocity", &mut addresses)?;
+    let values = v.values("velocity", &mut addresses)?;
     let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     let m = py
         .detach(|| aseis_nonlinloc::velocity::model_from_velocity(values, spacing, t))
@@ -243,7 +192,7 @@ fn grid2time<'py>(
         return Err(value_error("no models"));
     };
     let (nx, ny, nz) = first.dim();
-    let g = geometry(vec![nx as i64, ny as i64, nz as i64], origin, spacing)?;
+    let g = geometry([nx, ny, nz], origin, spacing)?;
     let models: Vec<(&str, ArrayView3<f64>)> = phases
         .iter()
         .map(String::as_str)
@@ -701,7 +650,7 @@ fn check_params(
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
     let grid = match (search_shape, search_origin, search_spacing) {
-        (Some(shape), Some(origin), Some(spacing)) => geometry(shape, origin, spacing)?,
+        (Some(shape), Some(origin), Some(spacing)) => geometry(shape3(shape)?, origin, spacing)?,
         (None, None, None) => placeholder_grid(),
         _ => {
             return Err(value_error(
@@ -759,7 +708,11 @@ fn locate<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let params = self::params(params, "locate")?;
-    let c = params.config(geometry(search_shape, search_origin, search_spacing)?)?;
+    let c = params.config(geometry(
+        shape3(search_shape)?,
+        search_origin,
+        search_spacing,
+    )?)?;
 
     // Picks and events.
     let mut addresses = Addresses::new(_debug_input_addresses);
@@ -804,7 +757,8 @@ fn locate<'py>(
     let mut grids = Vec::with_capacity(k);
     for i in 0..k {
         let name = format!("grid_times[{i}]");
-        let times = arrays[i].values(&name)?;
+        // recorded below, from the grids as built
+        let times = arrays[i].values(&name, &mut Addresses::new(false))?;
         let s = times.shape();
         let geo = GridGeometry::new(
             s,
@@ -1315,7 +1269,7 @@ fn control_inputs<'py>(
     let n = rows.len();
     d.set_item(
         "layers",
-        Array2::from_shape_vec((n, 7), rows.into_iter().flatten().collect())
+        Array2::from_shape_vec((n, 7), rows.into_flattened())
             .expect("7 per row")
             .into_pyarray(py),
     )?;

@@ -60,9 +60,9 @@
 mod common;
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use aseis_core::env::flag;
 use aseis_hypodd::control::{parse_hypodd_inp, parse_ph2dt_inp};
 use aseis_hypodd::io::{
     format_dt_cc, format_dt_ct, parse_dt_cc, parse_dt_ct, parse_events, parse_phase,
@@ -74,9 +74,8 @@ use aseis_hypodd::{
     Col, CrossDt, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Ph2dtResult, Phase,
     Relocation, Solver, ph2dt, relocate,
 };
+use aseis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 use common::examples;
-use flate2::Compression;
-use flate2::read::GzDecoder;
 
 /// (case, digest).
 const GOLDEN: &[(&str, u64)] = &[
@@ -95,37 +94,6 @@ const GOLDEN: &[(&str, u64)] = &[
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
     ("synthetic 50 both", 0x6399816b74b348f2),
 ];
-
-/// FNV-1a, a fixed hash with no dependency.
-fn fnv(text: &str) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in text.as_bytes() {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
-/// Whether environment variable `name` is on (one rule for every switch).
-use aseis_core::env::flag;
-
-/// Whether exact digests are asserted: ``ASEIS_GOLDEN_EXACT`` is on
-/// ([`flag`]) on linux x86-64, the platform they were made on. Set
-/// elsewhere, it is ignored with a note.
-fn exact_golden() -> bool {
-    let on = flag("ASEIS_GOLDEN_EXACT");
-    let platform = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-    if on && !platform {
-        note("exact check skipped on this platform");
-    }
-    on && platform
-}
-
-/// Write `message` as a note straight to stderr (the test harness
-/// captures eprintln! of a test that passes).
-fn note(message: &str) {
-    let line = format!("note: {message}\n");
-    std::io::stderr().write_all(line.as_bytes()).unwrap();
-}
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with
 /// [`exact_golden`], else a mismatch is a note. Printed with
@@ -375,26 +343,6 @@ fn fixture_path(name: &str) -> PathBuf {
     dir.join(format!("{}.txt.gz", name.replace(' ', "_")))
 }
 
-/// Write `text` to `path`, gzip-compressed (no name or time in the header,
-/// so the same text gives the same bytes).
-fn write_fixture(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let file = std::fs::File::create(path).unwrap();
-    let mut gz = flate2::GzBuilder::new()
-        .mtime(0)
-        .write(file, Compression::best());
-    gz.write_all(text.as_bytes()).unwrap();
-    gz.finish().unwrap();
-}
-
-/// The text of the fixture at `path`.
-fn read_fixture(path: &Path) -> String {
-    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut text = String::new();
-    GzDecoder::new(file).read_to_string(&mut text).unwrap();
-    text
-}
-
 /// What to say of the missing pins at `path` of example case `name`: a
 /// note (`Ok`), or an error (`Err`) when the reference is `required`
 /// (``ASEIS_ORACLE``), since the examples are then present but
@@ -448,7 +396,7 @@ impl Run {
                  ASEIS_GOLDEN_PRINT=1.\n{}",
                 pins.write()
             );
-            write_fixture(&path, &text);
+            write_gz(&path, &text);
         }
         let want = if from_examples(name) && !path.exists() {
             match missing_pins(name, &path, common::require_reference()) {
@@ -457,7 +405,7 @@ impl Run {
             }
             None
         } else {
-            Some(Pins::read(&read_fixture(&path)))
+            Some(Pins::read(&read_gz(&path)))
         };
         Self {
             name: name.to_string(),
@@ -549,8 +497,8 @@ fn hypodd_config(solver: Solver) -> HypoddConfig {
 fn ph2dt_case(name: &str, run: impl Fn() -> (Ph2dtResult, String) + Sync) -> Run {
     let (p, text) = in_pool(1, &run);
     let (four, four_text) = in_pool(4, &run);
-    let d = fnv(&format!("{p:?}"));
-    assert_eq!(d, fnv(&format!("{four:?}")), "{name} ph2dt: threads");
+    let d = fnv(format!("{p:?}"));
+    assert_eq!(d, fnv(format!("{four:?}")), "{name} ph2dt: threads");
     assert_eq!(text, four_text, "{name} dt.ct: threads");
     check_digest(&format!("{name} dt.ct"), fnv(&text));
     if GOLDEN.iter().any(|(c, _)| *c == format!("{name} ph2dt")) {
@@ -563,12 +511,8 @@ fn ph2dt_case(name: &str, run: impl Fn() -> (Ph2dtResult, String) + Sync) -> Run
 /// bit, by digest: NaN marks values that do not apply) and the digest.
 fn relocation_case(name: &str, run: impl Fn() -> Relocation + Sync) -> Run {
     let r = in_pool(1, &run);
-    let d = fnv(&format!("{r:?}"));
-    assert_eq!(
-        d,
-        fnv(&format!("{:?}", in_pool(4, &run))),
-        "{name}: threads"
-    );
+    let d = fnv(format!("{r:?}"));
+    assert_eq!(d, fnv(format!("{:?}", in_pool(4, &run))), "{name}: threads");
     check_digest(name, d);
     Run::new(name, &r)
 }

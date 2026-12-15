@@ -13,7 +13,7 @@ The original is HASH v1.2 by Jeanne L. Hardebeck and Peter M. Shearer (Fortran 7
 | `fmamp_subs.f`: GET_MISF_AMP | `misfit::amplitude_misfit` |
 | `pol_subs.f`: GET_GAP, SORT | `misfit::gaps` |
 | `uncert_subs.f`: MECH_PROB, MECH_AVG, MECH_ROT | `prob::mech_prob`, `prob::mech_avg`, `prob::mech_rot` |
-| `vel_subs.f`: MK_TABLE, GET_TTS, LAYERTRACE (method 3) | `table::TakeoffTable::new`, `TakeoffTable::takeoff`, `table::layer_trace` (private) |
+| `vel_subs.f`: MK_TABLE, GET_TTS, LAYERTRACE (method 3) | `table::TakeoffTable::new`, `TakeoffTable::takeoff`, `aseis_core::ray::layer_trace` (shared with GrowClust) |
 | `util_subs.f`: FPCOOR, TO_CAR, CROSS | `aseis_core::geom::{sdr_to_vectors, vectors_to_sdr, ray_vector, cross}` |
 | `aseis_driver.f` (= hash_driver1 rays, hash_driver2 tables and grading, hash_driver3 S/P ratios and grading) | `driver::focal_mechanisms` |
 | hash_driver1 and hash_driver2/3 phase file reading, hash_driver3 amplitude reading, GET_COR, CHECK_POL, GETSTAT_TRI and GETSTAT_SCSN file reading, MK_TABLE velocity file reading | `files::{parse_fpfit_phase, parse_scedc_phase, parse_amplitudes, parse_corrections, parse_reversals, parse_stations, parse_stations_5char, parse_velocity}`, bound as `aseis._aseis.hash.parse_*` and wrapped by `aseis.io.hash` (readers returning DataFrames; `apply_reversals` applies CHECK_POL's rule; phase, station and velocity files are registered with `aseis.io`) |

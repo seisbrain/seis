@@ -20,7 +20,7 @@ use aseis_response::plan::{Options, Output};
 use aseis_response::spectrum::{Diagnostics, check_size, spectra};
 use aseis_response::units::Unit;
 use aseis_waveform::par::pieces_mut;
-use numpy::ndarray::{Array2, ArrayView1, Ix1};
+use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -56,8 +56,10 @@ fn offsets(name: &str, offsets: ArrayView1<'_, i64>, rows: usize) -> PyResult<us
 }
 
 /// Values of stage `s` from a column split by (checked) offsets.
-fn part<T: Copy>(values: &[T], offs: &[i64], s: usize) -> Vec<T> {
-    values[offs[s] as usize..offs[s + 1] as usize].to_vec()
+fn part<T: Copy>(values: ArrayView1<'_, T>, offs: ArrayView1<'_, i64>, s: usize) -> Vec<T> {
+    values
+        .slice(s![offs[s] as usize..offs[s + 1] as usize])
+        .to_vec()
 }
 
 /// The responses described by the columns of `d` (all numpy arrays):
@@ -77,64 +79,60 @@ fn part<T: Copy>(values: &[T], offs: &[i64], s: usize) -> Vec<T> {
 ///   ``pole_offsets``, ``list_frequency``, ``list_amplitude`` and
 ///   ``list_phase`` (degrees) by ``list_offsets``.
 fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
+    // The columns are borrowed: each guard stays alive under the name its
+    // view shadows. Columns are checked in this order.
+    macro_rules! borrow {
+        ($name:ident: $t:ty) => {
+            let $name = column::<$t>(d, stringify!($name))?;
+            let $name = view(&$name, stringify!($name))?;
+        };
+    }
+    // A float64 column of `$len` values.
+    macro_rules! floats {
+        ($($name:ident),+; $len:expr) => {$(
+            borrow!($name: f64);
+            check_len(stringify!($name), $name.len(), $len)?;
+        )+};
+    }
     let response_offsets = column::<i64>(d, "response_offsets")?;
-    let kind = column::<i64>(d, "kind")?;
-    let kind = view(&kind, "kind")?;
+    borrow!(kind: i64);
     let n_stages = kind.len();
     let response_offsets = view(&response_offsets, "response_offsets")?;
     let n = offsets("response_offsets", response_offsets, n_stages)?;
-    let floats = |name: &str, len: usize| -> PyResult<Vec<f64>> {
-        let a = column::<f64>(d, name)?;
-        let v = view(&a, name)?;
-        check_len(name, v.len(), len)?;
-        Ok(v.to_vec())
-    };
-    let sensitivity = floats("sensitivity", n)?;
-    let sensitivity_frequency = floats("sensitivity_frequency", n)?;
-    let sequence = column::<i64>(d, "sequence")?;
-    let sequence = view(&sequence, "sequence")?;
+    floats!(sensitivity, sensitivity_frequency; n);
+    borrow!(sequence: i64);
     check_len("sequence", sequence.len(), n_stages)?;
-    let gain = floats("gain", n_stages)?;
-    let gain_frequency = floats("gain_frequency", n_stages)?;
-    let a0 = floats("a0", n_stages)?;
-    let normalization_frequency = floats("normalization_frequency", n_stages)?;
-    let input_rate = floats("input_rate", n_stages)?;
-    let correction = floats("correction", n_stages)?;
+    floats!(gain, gain_frequency, a0, normalization_frequency, input_rate, correction; n_stages);
     let units_obj = d
         .get_item("input_units")?
         .ok_or_else(|| PyValueError::new_err("responses lacks the column \"input_units\""))?;
     let units = Strings::extract(&units_obj, "input_units")?;
     check_len("input_units", units.len(), n_stages)?;
     let units: Vec<Unit> = units.iter().map(Unit::parse).collect();
-    // Values split by offsets per stage.
-    let split = |values: &str, offs: &str| -> PyResult<(Vec<f64>, Vec<i64>)> {
-        let v = column::<f64>(d, values)?;
-        let o = column::<i64>(d, offs)?;
-        let (v, o) = (view(&v, values)?, view(&o, offs)?);
-        offsets(offs, o, v.len())?;
-        check_len(offs, o.len(), n_stages + 1)?;
-        Ok((v.to_vec(), o.to_vec()))
-    };
-    let split_c = |values: &str, offs: &str| -> PyResult<(Vec<C>, Vec<i64>)> {
-        let v = column::<C>(d, values)?;
-        let o = column::<i64>(d, offs)?;
-        let (v, o) = (view(&v, values)?, view(&o, offs)?);
-        offsets(offs, o, v.len())?;
-        check_len(offs, o.len(), n_stages + 1)?;
-        Ok((v.to_vec(), o.to_vec()))
-    };
-    let (coefficients, co) = split("coefficients", "coefficient_offsets")?;
-    let (denominators, deo) = split("denominators", "denominator_offsets")?;
-    let (list_frequency, lo) = split("list_frequency", "list_offsets")?;
-    let list_amplitude = floats("list_amplitude", list_frequency.len())?;
-    let list_phase = floats("list_phase", list_frequency.len())?;
-    let (zeros, zo) = split_c("zeros", "zero_offsets")?;
-    let (poles, po) = split_c("poles", "pole_offsets")?;
+    // Values split per stage by an offsets column.
+    macro_rules! split {
+        ($values:ident: $t:ty, $offs:ident) => {
+            let $values = column::<$t>(d, stringify!($values))?;
+            let $offs = column::<i64>(d, stringify!($offs))?;
+            let ($values, $offs) = (
+                view(&$values, stringify!($values))?,
+                view(&$offs, stringify!($offs))?,
+            );
+            offsets(stringify!($offs), $offs, $values.len())?;
+            check_len(stringify!($offs), $offs.len(), n_stages + 1)?;
+        };
+    }
+    split!(coefficients: f64, coefficient_offsets);
+    split!(denominators: f64, denominator_offsets);
+    split!(list_frequency: f64, list_offsets);
+    floats!(list_amplitude, list_phase; list_frequency.len());
+    split!(zeros: C, zero_offsets);
+    split!(poles: C, pole_offsets);
     let mut stages = Vec::with_capacity(n_stages);
     for s in 0..n_stages {
-        let coef = || part(&coefficients, &co, s);
-        let den = || part(&denominators, &deo, s);
-        let zp = || (part(&zeros, &zo, s), part(&poles, &po, s));
+        let coef = || part(coefficients, coefficient_offsets, s);
+        let den = || part(denominators, denominator_offsets, s);
+        let zp = || (part(zeros, zero_offsets, s), part(poles, pole_offsets, s));
         let pz = |transfer| {
             let (zeros, poles) = zp();
             Filter::PolesZeros {
@@ -166,9 +164,9 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
             FIR_ODD => fir(Symmetry::Odd),
             FIR_EVEN => fir(Symmetry::Even),
             LIST => Filter::List {
-                frequency: part(&list_frequency, &lo, s),
-                amplitude: part(&list_amplitude, &lo, s),
-                phase: part(&list_phase, &lo, s),
+                frequency: part(list_frequency, list_offsets, s),
+                amplitude: part(list_amplitude, list_offsets, s),
+                phase: part(list_phase, list_offsets, s),
             },
             POLYNOMIAL => Filter::Polynomial {
                 coefficients: coef(),

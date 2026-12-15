@@ -120,6 +120,7 @@ src/aseis/*.so
 # Great Docs build output
 /docs/_quarto/
 /docs/_site/
+/docs/_freeze/
 /docs/.cache/
 /.great-docs-build/
 /.great-docs/

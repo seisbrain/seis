@@ -457,6 +457,59 @@ fn with_addresses<'py>(
         .into_any())
 }
 
+/// The triggers of the characteristic function `cf` sampled at `rate` Hz:
+/// `(on, off, strength)` with the samples of ObsPy's ``trigger_onset`` and
+/// the function's maximum from on to off.
+fn triggers_of(
+    cf: &[f64],
+    rate: f64,
+    on: f64,
+    off: f64,
+    max_length: Option<f64>,
+    delete_long: bool,
+) -> Result<Vec<(i64, i64, f64)>, PickError> {
+    let rate = aseis_pick::error::rate(rate)?;
+    let max_len = max_length
+        .map(|s| samples("max_length", s, rate, 0))
+        .transpose()?;
+    let trig = aseis_pick::trigger_onset(cf, on, off, max_len, delete_long)?;
+    Ok(trig
+        .into_iter()
+        .map(|t| {
+            let s = cf[t.on..=t.off]
+                .iter()
+                .fold(f64::NEG_INFINITY, |m, &v| m.max(v));
+            (t.on as i64, t.off as i64, s)
+        })
+        .collect())
+}
+
+/// The triggers of every trace as a dict of columns ``trace``, ``on``,
+/// ``off`` (samples) and ``strength``.
+fn trigger_columns<'py>(
+    py: Python<'py>,
+    per_trace: Vec<Vec<(i64, i64, f64)>>,
+    a: Addresses,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (mut trace, mut on_i, mut off_i, mut strength) = (vec![], vec![], vec![], vec![]);
+    for (i, rows) in per_trace.into_iter().enumerate() {
+        for (a, b, s) in rows {
+            trace.push(i as i64);
+            on_i.push(a);
+            off_i.push(b);
+            strength.push(s);
+        }
+    }
+    let out = Columns::new(py);
+    out.put("trace", trace)?
+        .put("on", on_i)?
+        .put("off", off_i)?
+        .put("strength", strength)?;
+    let out = out.into_dict();
+    a.attach(&out)?;
+    Ok(out)
+}
+
 /// Triggers of a characteristic function (``characteristic``'s methods and
 /// parameters) by ObsPy's ``trigger_onset``: on where it reaches ``on``,
 /// off at the last sample before it drops below ``off`` (``None``: the
@@ -493,39 +546,54 @@ fn trigger<'py>(
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             let cf = m.of(&data[i], rates[i])?;
-            let max_len = max_length
-                .map(|s| samples("max_length", s, rates[i], 0))
-                .transpose()?;
-            let trig = aseis_pick::trigger_onset(&cf, on, off, max_len, delete_long)?;
-            Ok(trig
-                .into_iter()
-                .map(|t| {
-                    let s = cf[t.on..=t.off]
-                        .iter()
-                        .fold(f64::NEG_INFINITY, |m, &v| m.max(v));
-                    (t.on as i64, t.off as i64, s)
-                })
-                .collect::<Vec<_>>())
+            triggers_of(&cf, rates[i], on, off, max_length, delete_long)
         })
     })?
     .map_err(value_error)?;
-    let (mut trace, mut on_i, mut off_i, mut strength) = (vec![], vec![], vec![], vec![]);
-    for (i, rows) in per_trace.into_iter().enumerate() {
-        for (a, b, s) in rows {
-            trace.push(i as i64);
-            on_i.push(a);
-            off_i.push(b);
-            strength.push(s);
-        }
+    trigger_columns(py, per_trace, a)
+}
+
+/// Triggers of characteristic functions already computed (``traces``, one
+/// per trace, sampled at ``sampling_rate``), as ``trigger`` returns them:
+/// ObsPy's ``trigger_onset`` with the thresholds ``on`` and ``off``, and
+/// ``max_length`` (s) and ``delete_long`` as keyword arguments
+/// (``**params``, ``DEFAULTS["trigger"]``). NaN is below both thresholds.
+/// The thresholds and ``max_length`` are checked before any trace.
+#[pyfunction]
+#[pyo3(signature = (traces, sampling_rate, *, on, off, _debug_input_addresses=false, **params))]
+fn trigger_onset<'py>(
+    py: Python<'py>,
+    traces: &Bound<'py, PyAny>,
+    sampling_rate: &Bound<'py, PyAny>,
+    on: &Bound<'py, PyAny>,
+    off: &Bound<'py, PyAny>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (on, off) = (f64::get(on, "on")?, f64::get(off, "off")?);
+    let mut l = trigger_length();
+    apply(&mut l, params, "trigger_onset")?;
+    let TriggerLength {
+        max_length,
+        delete_long,
+    } = l;
+    // The checks of every trace, without one (an empty batch).
+    aseis_pick::trigger_onset(&[], on, off, None, false).map_err(value_error)?;
+    if let Some(s) = max_length {
+        // Finite and not negative; its samples depend on each trace's rate.
+        samples("max_length", s, 0.0, 0).map_err(value_error)?;
     }
-    let out = Columns::new(py);
-    out.put("trace", trace)?
-        .put("on", on_i)?
-        .put("off", off_i)?
-        .put("strength", strength)?;
-    let out = out.into_dict();
-    a.attach(&out)?;
-    Ok(out)
+    let t = Traces::new(traces, sampling_rate, "traces")?;
+    let mut a = Addresses::new(_debug_input_addresses);
+    let data = t.data(&mut a, "traces")?;
+    let rates = &t.rates;
+    let per_trace = detach(py, || {
+        par_traces(data.len(), |i| {
+            triggers_of(&data[i], rates[i], on, off, max_length, delete_long)
+        })
+    })?
+    .map_err(value_error)?;
+    trigger_columns(py, per_trace, a)
 }
 
 /// FilterPicker (Lomax et al., 2012) on each trace. Returns a dict of
@@ -852,7 +920,7 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m;
-        characteristic, trigger, filterpicker, baer, ar_aic, aic, refine, check_params,
+        characteristic, trigger, trigger_onset, filterpicker, baer, ar_aic, aic, refine, check_params,
     );
     m.add("METHODS", METHODS.to_vec())?;
     m.add("DEFAULTS", defaults(m.py())?)?;

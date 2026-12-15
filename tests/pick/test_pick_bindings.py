@@ -24,6 +24,7 @@ R = np.array([RATE])
 ENTRIES = {
     "characteristic": lambda **kw: _pick.characteristic([X], R, "recursive", **kw),
     "trigger": lambda **kw: _pick.trigger([X], R, "classic", **kw),
+    "trigger_onset": lambda **kw: _pick.trigger_onset([X], R, on=2.0, off=1.0, **kw),
     "filterpicker": lambda **kw: _pick.filterpicker([X], R, **kw),
     "baer": lambda **kw: _pick.baer([X], R, **kw),
     "ar_aic": lambda **kw: _pick.ar_aic([Z], [N], [E], R, **kw),
@@ -100,6 +101,23 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
         (lambda: _pick.filterpicker([X], R, up_window=-1.0), "up_window"),
         (lambda: _pick.trigger([X], R, "z", on=1.0, off=2.0), "off"),
         (lambda: _pick.trigger([X], R, "z", max_length=-1.0), "max_length"),
+        (lambda: _pick.trigger_onset([X], R, on=1.0, off=2.0), "off"),
+        (lambda: _pick.trigger_onset([X], R, on=np.nan, off=0.0), "on"),
+        (
+            lambda: _pick.trigger_onset([X], R, on=1.0, off=0.0, max_length=-1.0),
+            "max_length",
+        ),
+        (
+            lambda: _pick.trigger_onset([X], np.array([0.0]), on=1.0, off=0.0),
+            "sampling",
+        ),
+        (lambda: _pick.trigger_onset([X, X], R, on=1.0, off=0.0), "sampling_rate"),
+        (lambda: _pick.trigger_onset([], R[:0], on="x", off=0.0), "on: expected"),
+        (lambda: _pick.trigger_onset([], R[:0], on=1.0, off=2.0), "off"),
+        (
+            lambda: _pick.trigger_onset([], R[:0], on=1.0, off=0.0, max_length=-1.0),
+            "max_length",
+        ),
         (lambda: _pick.baer([X], R, min_up=np.inf), "min_up"),
         (lambda: _pick.ar_aic([Z], [N], [E], R, order_p=-1), "order_p"),
         (lambda: _pick.ar_aic([Z], [N, N], [E], R), "n has 2"),
@@ -174,6 +192,14 @@ def test_fuzz_characteristic_and_trigger(data, rate, method, a, b, stack):
     if out is not None and not stack:
         assert [len(c) for c in out] == [len(d) for d in data]
     check(lambda: _pick.trigger(data, r, method, max_length=a, **kw))
+    on, off = (b, a) if a is not None and b is not None else (1.0, 0.5)
+    trig = check(
+        lambda: _pick.trigger_onset(
+            data, r, on=on, off=off, max_length=a, delete_long=stack
+        )
+    )
+    if trig is not None:
+        assert ((trig["on"] <= trig["off"]) & (trig["on"] >= 0)).all()
 
 
 @FUZZ
@@ -271,6 +297,7 @@ xs = [onset_signal(s, n=8000, at=3000 + 100 * s) for s in range(12)]
 r = np.full(12, 100.0)
 out = [p.characteristic(xs, r, m) for m in p.METHODS]
 out.append(p.trigger(xs, r, "recursive"))
+out.append(p.trigger_onset(out[1], r, on=2.0, off=1.0))
 out.append(p.filterpicker(xs, r, characteristic=True))
 out.append(p.baer(xs, r))
 comps = [three_component(s, n=4000, p=1500, s=2500) for s in range(6)]
@@ -305,6 +332,7 @@ def test_runs_on_the_aseis_pool():
         "ap.baer_arrays(x, 100.0)\n"
         "ap.ar_aic_arrays(x, x[::-1], x * 2, 100.0)\n"
         "ap.trigger_arrays(x, 100.0)\n"
+        "ap.trigger_onset_arrays(x, 100.0, on=1.0, off=0.5)\n"
         "ap.refine_arrays(x, 100.0, [100] * 8, trace=list(range(8)))\n",
         threads=3,
     )

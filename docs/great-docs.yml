@@ -103,6 +103,7 @@ reference:
         - pick.characteristic
         - pick.trigger
         - pick.trigger_arrays
+        - pick.trigger_onset_arrays
         - pick.filterpicker
         - pick.filterpicker_arrays
         - pick.baer

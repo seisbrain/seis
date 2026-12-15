@@ -101,11 +101,12 @@ def _data(tr: Trace) -> np.ndarray:
     return np.ascontiguousarray(tr.data, dtype=np.float64)
 
 
-def _phased(traces: list[Trace], phases: Mapping[str, str] | None):
-    """The traces whose component (last letter of the channel code) has a
-    phase hint, with the hint."""
+def _phased(traces: list[Trace], phases: Mapping[str, str | None] | None):
+    """The traces whose component (last letter of the channel code) is in
+    the rule, with the phase hint ("" for a component mapped to None or "",
+    which is picked without a hint)."""
     rule = DEFAULTS["phases"] if phases is None else phases
-    rule = {str(k).upper(): str(v) for k, v in rule.items()}
+    rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
     out = []
     for tr in traces:
         hint = rule.get(tr.stats.channel[-1:].upper())
@@ -251,7 +252,7 @@ def trigger_arrays(
     max_length: float | None = None,
     delete_long: bool | None = None,
     **params,
-) -> pd.DataFrame:
+) -> dict[str, np.ndarray]:
     """
     Triggers of a characteristic function of arrays (see `trigger()`).
 
@@ -282,11 +283,12 @@ def trigger_arrays(
 
     Returns
     -------
-    pandas.DataFrame
-        One row per trigger: ``trace`` (the row or sequence position),
+    dict of numpy.ndarray
+        One entry per trigger: ``trace`` (the row or sequence position),
         ``index`` (first sample at or above ``on``), ``end_index`` (last
-        sample before the function falls below ``off``) and ``strength`` (the
-        function's maximum between them).
+        sample before the function falls below ``off``), all int64, and
+        ``strength`` (the function's maximum between them).
+        `pandas.DataFrame()` of it gives a table.
     """
     kw = _method_params(method, params, "trigger_arrays")
     kw.update(
@@ -300,14 +302,17 @@ def trigger_arrays(
     r = _pick.trigger(
         arrays, _rates(sampling_rate, len(arrays)), method, on=on, off=off, **kw
     )
-    return pd.DataFrame(
-        {
-            "trace": r["trace"],
-            "index": r["on"],
-            "end_index": r["off"],
-            "strength": r["strength"],
-        }
-    )
+    return _trigger_dict(r)
+
+
+def _trigger_dict(r) -> dict[str, np.ndarray]:
+    """The binding's trigger columns under the names of `trigger_arrays()`."""
+    return {
+        "trace": r["trace"],
+        "index": r["on"],
+        "end_index": r["off"],
+        "strength": r["strength"],
+    }
 
 
 def trigger(
@@ -318,7 +323,7 @@ def trigger(
     off: float | None = None,
     max_length: float | None = None,
     delete_long: bool | None = None,
-    phases: Mapping[str, str] | None = None,
+    phases: Mapping[str, str | None] | None = None,
     **params,
 ) -> pd.DataFrame:
     """
@@ -350,7 +355,9 @@ def trigger(
         components are picked, as P). Traces of other components are not
         picked; ``{"Z": "P", "N": "S", "E": "S"}`` also picks horizontals
         as S, though a trigger cannot tell P from S: P arrivals on the
-        horizontals then come out as S too.
+        horizontals then come out as S too. A component mapped to ``None``
+        (or ``""``) is picked with an empty ``phase_hint``, for triggers
+        that are not phases: ``{"Z": None}``.
     **params
         The method's parameters (``DEFAULTS[method]``).
 
@@ -358,7 +365,10 @@ def trigger(
     -------
     pandas.DataFrame
         A pick table (`EXTRA_COLUMNS`): ``strength`` is the function's
-        maximum during the trigger, ``end_time`` its last sample.
+        maximum during the trigger, ``end_time`` its last sample. Times
+        are on the trace's sample grid: sample ``(time - starttime) *
+        sampling_rate``. For sample indices without a table, use
+        `characteristic()` and `trigger_onset_arrays()`.
     """
     kw = _method_params(method, params, "trigger")
     kw.update(
@@ -388,10 +398,90 @@ def trigger(
     )
 
 
+def trigger_onset_arrays(
+    cf,
+    sampling_rate,
+    *,
+    on: float,
+    off: float,
+    max_length: float | None = None,
+    delete_long: bool | None = None,
+) -> dict[str, np.ndarray]:
+    """
+    Triggers of characteristic functions already computed.
+
+    The trigger logic of `trigger()` and ObsPy's
+    `obspy.signal.trigger.trigger_onset()`, without computing the function
+    again or building a pick table: a trigger switches on at the first
+    sample where ``cf`` reaches ``on`` and off at the last sample before it
+    falls below ``off``. NaN is below both thresholds.
+
+    Parameters
+    ----------
+    cf : numpy.ndarray or sequence of numpy.ndarray
+        The functions: a 1-D array, a 2-D array with one function per row,
+        or a sequence of 1-D arrays, such as `characteristic()` returns.
+        Contiguous float64 rows are not copied; other rows are copied as
+        float64. Thresholds are compared in float64, so a float32 sample
+        equal to a threshold in float32 (where ObsPy compares) can fall
+        just below it here.
+    sampling_rate : float or array_like
+        Samples per second, one, or one per function; it converts
+        ``max_length`` to samples.
+    on : float
+        Threshold at which a trigger switches on.
+    off : float
+        Threshold below which a trigger switches off (``off <= on``).
+    max_length : float, optional
+        Longest trigger (s); a longer one ends after ``max_length``, or with
+        ``delete_long`` is dropped. ``None``: no limit. ObsPy's ``max_len``
+        is in samples: ``max_length = max_len / sampling_rate``.
+    delete_long : bool, optional
+        Drop triggers longer than ``max_length`` instead of ending them
+        there (``None`` takes ``DEFAULTS["trigger"]``; ObsPy's
+        ``max_len_delete``).
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        One entry per trigger, in order of function and time: ``trace``
+        (the function's row or sequence position), ``index`` (first sample
+        at or above ``on``), ``end_index`` (last sample before the function
+        falls below ``off``), all int64, and ``strength`` (the function's
+        maximum between them). For one function,
+        `numpy.column_stack((r["index"], r["end_index"]))` is ObsPy's
+        ``trigger_onset`` result.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+
+    import aseis.pick as apick
+
+    x = np.random.default_rng(0).normal(size=6000)
+    x[3000:] *= 10.0
+    cf = apick.characteristic(x, "recursive", sampling_rate=100.0)
+    r = apick.trigger_onset_arrays(cf, 100.0, on=3.5, off=1.5)
+    r["index"], r["end_index"]
+    ```
+    """
+    kw = _given(
+        "trigger",
+        {"max_length": max_length, "delete_long": delete_long},
+        "trigger_onset_arrays",
+    )
+    arrays = _array_traces(cf)
+    r = _pick.trigger_onset(
+        arrays, _rates(sampling_rate, len(arrays)), on=on, off=off, **kw
+    )
+    return _trigger_dict(r)
+
+
 # ------------------------------------------------------------ filterpicker
 
 
-def filterpicker_arrays(data, sampling_rate, **params) -> pd.DataFrame:
+def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     FilterPicker on arrays (see `filterpicker()`).
 
@@ -410,8 +500,8 @@ def filterpicker_arrays(data, sampling_rate, **params) -> pd.DataFrame:
 
     Returns
     -------
-    pandas.DataFrame
-        One row per pick: ``trace``, ``index`` (pick sample), ``trigger``
+    dict of numpy.ndarray
+        One entry per pick: ``trace``, ``index`` (pick sample), ``trigger``
         (trigger sample), ``uncertainty`` (s), ``polarity`` (1 up, -1 down,
         0 undecidable), ``strength``, ``band`` and ``period`` (s).
     """
@@ -421,11 +511,11 @@ def filterpicker_arrays(data, sampling_rate, **params) -> pd.DataFrame:
         _rates(sampling_rate, len(arrays)),
         **_given("filterpicker", params, "filterpicker_arrays"),
     )
-    return pd.DataFrame({k: r[k] for k in r})
+    return dict(r)
 
 
 def filterpicker(
-    stream, *, phases: Mapping[str, str] | None = None, **params
+    stream, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
     """
     Pick onsets with FilterPicker (Lomax, Satriano & Vassallo, 2012).
@@ -439,6 +529,13 @@ def filterpicker(
     mean over the next ``up_window`` exceeds ``pick_threshold``; the pick is
     the last sample before the trigger where the trigger band was still at
     its background level.
+
+    Triggers in the first ``long_window`` (5 s by default) of each trace
+    are ignored while the running averages warm up, as in filterpicker
+    1.1.0. That does not cover a longer taper: the rising amplitude of a
+    5% taper on a 2-minute trace (6 s) can trigger just after the warm-up.
+    Keep tapers shorter than ``long_window`` or drop picks inside them (see
+    the picking guide).
 
     Parameters
     ----------
@@ -486,7 +583,7 @@ def filterpicker(
 # -------------------------------------------------------------------- baer
 
 
-def baer_arrays(data, sampling_rate, **params) -> pd.DataFrame:
+def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     Baer-Kradolfer picks of arrays (see `baer()`).
 
@@ -504,8 +601,8 @@ def baer_arrays(data, sampling_rate, **params) -> pd.DataFrame:
 
     Returns
     -------
-    pandas.DataFrame
-        At most one row per trace with ``trace``, ``index``, ``polarity`` (1,
+    dict of numpy.ndarray
+        At most one entry per trace: ``trace``, ``index``, ``polarity`` (1,
         -1, 0), ``quality`` (0 best to 4) and ``amplitude_ratio``.
     """
     arrays = _array_traces(data)
@@ -514,10 +611,12 @@ def baer_arrays(data, sampling_rate, **params) -> pd.DataFrame:
         _rates(sampling_rate, len(arrays)),
         **_given("baer", params, "baer_arrays"),
     )
-    return pd.DataFrame({k: r[k] for k in r})
+    return dict(r)
 
 
-def baer(stream, *, phases: Mapping[str, str] | None = None, **params) -> pd.DataFrame:
+def baer(
+    stream, *, phases: Mapping[str, str | None] | None = None, **params
+) -> pd.DataFrame:
     """
     The first P onset of each trace by the Baer & Kradolfer (1987) picker.
 
@@ -564,7 +663,7 @@ def baer(stream, *, phases: Mapping[str, str] | None = None, **params) -> pd.Dat
 # ------------------------------------------------------------------ ar_aic
 
 
-def ar_aic_arrays(z, n, e, sampling_rate, **params) -> pd.DataFrame:
+def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     AR-AIC picks of three-component arrays (see `ar_aic()`).
 
@@ -589,8 +688,8 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> pd.DataFrame:
 
     Returns
     -------
-    pandas.DataFrame
-        One row per station: ``p`` and ``s`` (samples, -1 for none) and
+    dict of numpy.ndarray
+        One entry per station: ``p`` and ``s`` (samples, -1 for none) and
         ``s_component`` (1 for ``n``, 2 for ``e``).
     """
     zs, ns, es = _array_traces(z), _array_traces(n), _array_traces(e)
@@ -601,7 +700,7 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> pd.DataFrame:
         _rates(sampling_rate, len(zs)),
         **_given("ar_aic", params, "ar_aic_arrays"),
     )
-    return pd.DataFrame({k: r[k] for k in r})
+    return dict(r)
 
 
 _HORIZONTALS = (("N", "E"), ("1", "2"))

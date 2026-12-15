@@ -65,6 +65,26 @@ def test_filterpicker_legacy_matches_filterpicker110(seed, config):
     np.testing.assert_array_equal(ours["band"], theirs["band"])
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_filterpicker_warm_up_ignores_onsets_as_filterpicker110(legacy):
+    """Triggers in the first long_window are ignored, as in the original:
+    an onset at 3 s is not picked, one at 30 s is (the picking guide's
+    note on tapers rests on this)."""
+    rng = np.random.default_rng(5)
+    n = 4000
+    x = rng.normal(size=n) + wavelet(n, 300, 40, 8) + wavelet(n, 3000, 40, 8)
+    theirs, _ = ref.filterpicker110(x, RATE)
+    ours = ap.filterpicker_arrays(x, RATE, legacy_filterpicker110=legacy)
+    assert list(theirs["index"]) == ours["index"].tolist() == [3000]
+    # With a 2 s warm-up, both pick the onset at 3 s too.
+    theirs, _ = ref.filterpicker110(x, RATE, long_window=2.0)
+    ours = ap.filterpicker_arrays(
+        x, RATE, legacy_filterpicker110=legacy, long_window=2.0
+    )
+    assert np.isclose(np.asarray(theirs["index"]), 300, atol=3).any()
+    assert np.isclose(ours["index"], 300, atol=3).any()
+
+
 @pytest.mark.skipif(
     not FILTERPICKER_TESTS.is_dir(), reason="no copy of the original's test data"
 )

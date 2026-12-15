@@ -97,13 +97,43 @@ def test_trigger_onset_matches_obspy(seed, on, off, max_length, delete_long):
         max_length=max_length,
         delete_long=delete_long,
     )
-    got = ours[["index", "end_index"]].to_numpy()
+    got = np.column_stack((ours["index"], ours["end_index"]))
     np.testing.assert_array_equal(got, np.asarray(theirs).reshape(-1, 2))
     assert len(got) or delete_long
     # Not exact: on aarch64 the compiler fuses ObsPy's C multiply-adds, so
     # its characteristic function can differ from ours in the last bit.
     for (a, b), s in zip(got, ours["strength"], strict=True):
         assert s == pytest.approx(cf[a : b + 1].max(), rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(
+    ("on", "off", "max_len", "delete_long"),
+    [(3.0, 1.0, None, False), (2.0, 1.5, 50, False), (2.0, 1.5, 50, True)],
+)
+def test_trigger_onset_arrays_matches_obspy(seed, on, off, max_len, delete_long):
+    """On the same function, the indices are ObsPy's exactly."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=6000)
+    for at in rng.integers(500, 5500, 4):
+        x += wavelet(6000, int(at), rng.uniform(3, 30), 5.0)
+    cf = obspy_trigger.recursive_sta_lta(x, 20, 200)
+    kw = {} if max_len is None else {"max_len": max_len}
+    theirs = obspy_trigger.trigger_onset(cf, on, off, max_len_delete=delete_long, **kw)
+    ours = ap.trigger_onset_arrays(
+        cf,
+        RATE,
+        on=on,
+        off=off,
+        max_length=None if max_len is None else max_len / RATE,
+        delete_long=delete_long,
+    )
+    got = np.column_stack((ours["index"], ours["end_index"]))
+    np.testing.assert_array_equal(got, np.asarray(theirs).reshape(-1, 2))
+    assert len(got) or delete_long
+    assert (ours["trace"] == 0).all()
+    for (a, b), s in zip(got, ours["strength"], strict=True):
+        assert s == cf[a : b + 1].max()
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -143,13 +173,14 @@ def test_baer_short_strong_pulse_is_not_a_pick():
     x[1550:] = 0
     x = x.astype(np.float32).astype(np.float64)
     assert ref.baer(x, RATE)[0] == 1  # ObsPy: no pick
-    assert ap.baer_arrays(x, RATE).empty
+    assert len(ap.baer_arrays(x, RATE)["index"]) == 0
 
 
 def test_baer_obspy_returns_one_for_no_pick():
     noise = np.random.default_rng(0).normal(size=3000).astype(np.float32)
     assert ref.baer(noise, RATE, trigger_threshold=1e6)[0] == 1
-    assert ap.baer_arrays(noise.astype(float), RATE, trigger_threshold=1e6).empty
+    none = ap.baer_arrays(noise.astype(float), RATE, trigger_threshold=1e6)
+    assert len(none["index"]) == 0
 
 
 def _ar_cases(n_cases: int):

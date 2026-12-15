@@ -26,12 +26,14 @@ st = aseis.read()  # obspy.read, as an aseis Stream (the example data)
 out = (
     st.detrend("linear")
     .taper(0.05)
-    .filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=True)
+    .filter("bandpass", freqmin=2.0, freqmax=15.0)  # causal: zerophase=False
 )
 print(type(out).__name__, type(out[0]).__name__)
 print(out[0].stats.processing[-1])
 print("input unchanged:", st[0].stats.get("processing") is None)
 ```
+
+The filter is causal, the default, because picks often follow. A zero-phase filter (`zerophase=True`) spreads an onset's energy to before it and makes picks early; keep it for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking), and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers) on tapers longer than a picker's warm-up.
 
 `aseis.Trace` and `aseis.Stream` are subclasses, so ObsPy functions, plotting, writing and the methods aseis does not override work as before. Convert either way without copying data:
 
@@ -61,6 +63,51 @@ Each takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`. The 
 | `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
 
 float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects.
+
+## Time windows
+
+`trim` and `slice` keep the samples nearest their bounds by default (`nearest_sample=True`), so a sample just past the end can be kept. `nearest_sample=False` keeps only the samples inside the bounds, both included. For a half-open window `[t1, t2)`, as when cutting a day into hours, use `nearest_sample=False` and drop a last sample that falls exactly on `t2`:
+
+```{python}
+import numpy as np
+
+t1 = obspy.UTCDateTime(2024, 1, 1, 0, 0, 1)
+t2 = t1 + 2.0
+for offset in (0.0, 4e-6):  # a sample grid on t1, and one 4 µs late
+    tr = aseis.Trace(np.zeros(100), header={"sampling_rate": 10.0,
+                                           "starttime": t1 - 1.0 + offset})
+    nearest = tr.trim(t1, t2)                          # the default
+    part = tr.trim(t1, t2, nearest_sample=False)       # t1 <= t <= t2
+    if part.stats.npts and part.stats.endtime == t2:   # drop a sample on t2
+        part = part.trim(endtime=t2 - part.stats.delta, nearest_sample=False)
+    print(f"grid {offset * 1e6:.0f} µs late: default {nearest.stats.npts} samples "
+          f"to {nearest.stats.endtime - t2:+.6f} s from t2; half-open "
+          f"{part.stats.npts} samples to {part.stats.endtime - t2:+.6f} s")
+```
+
+The default keeps 21 samples on both grids, the last on or after `t2`; the half-open window keeps 20, all before it. As in ObsPy, bounds are compared after rounding to 10⁻⁷ of a sample, so on very slow channels a sample a few microseconds from a bound counts as on it (at 0.01 Hz, 4 µs is 4 × 10⁻⁸ of a sample).
+
+## Overlaps and sample grids
+
+`Stream.get_gaps` counts an overlap in samples, so two copies of the same data, one a fraction of a sample off the other's grid, look the same as two aligned copies. `merge(method=-1)` merges overlapping traces of one id only where their overlapping samples are equal and their grids agree within `misalignment_threshold` (a positive fraction of a sample, 0.01 by default). So when two traces that `get_gaps` shows overlapping stay apart after the merge, their samples conflict or their grids are offset (traces separated by a gap stay apart too). A threshold smaller than the default finds offsets the default merges away:
+
+```{python}
+x = np.random.default_rng(0).normal(size=3000)
+t0 = obspy.UTCDateTime(2024, 1, 1)
+for shift in (0.0, 1e-4):  # the second copy on the grid, or 0.1 ms (1% of a sample) late
+    a = aseis.Trace(x[:2000], header={"station": "A", "sampling_rate": 100.0,
+                                      "starttime": t0})
+    b = aseis.Trace(x[1500:], header={"station": "A", "sampling_rate": 100.0,
+                                      "starttime": t0 + 15.0 + shift})
+    pair = aseis.Stream([a, b])
+    overlap = -pair.get_gaps()[0][-1]  # get_gaps gives overlaps as negative gaps
+    counts = [len(pair.merge(method=-1, misalignment_threshold=m))
+              for m in (0.01, 0.001)]
+    print(f"shift {shift} s: overlap {overlap} samples, traces after merge "
+          f"(threshold 0.01, 0.001): {counts}")
+```
+
+Both overlaps are 500 samples. With the default threshold both pairs merge; at 0.001 the offset pair stays two traces. Its time offset is `(b.stats.starttime - a.stats.starttime) % a.stats.delta`, here 0.1 ms.
 
 ## Speed
 

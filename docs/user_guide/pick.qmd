@@ -15,7 +15,7 @@ title: "Phase picking"
 
 There is also an AIC onset refinement [@maeda1985] for any pick.
 
-Every picker returns a pick table. It has the columns of the shared pick schema without `event_id`, plus `strength`, `end_time` and `period`. The table is ready for association into events. Traces are processed in parallel. See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays.
+Every picker returns a pick table. It has the columns of the shared pick schema without `event_id`, plus `strength`, `end_time` and `period`. The table is ready for association into events. Traces are processed in parallel. See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays and return a dict of arrays (sample indices, no times).
 
 ## Example
 
@@ -23,6 +23,7 @@ Every picker returns a pick table. It has the columns of the shared pick schema 
 import numpy as np
 import obspy
 
+import aseis
 import aseis.pick as apick
 
 # 60 s of noise at 100 Hz with a P arrival at 30 s.
@@ -32,7 +33,7 @@ after = np.clip(t - 30.0, 0, None)
 data = rng.normal(size=t.size) + 20 * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
 header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
               starttime=obspy.UTCDateTime(2024, 1, 1))
-st = obspy.Stream([obspy.Trace(data, header=header)])
+st = aseis.Stream([aseis.Trace(data, header=header)])
 
 picks = apick.filterpicker(st)
 picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]
@@ -68,15 +69,100 @@ apick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 apick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
 
+## Filtering before picking
+
+Filter causally before picking: `filter(..., zerophase=False)`, the default of `aseis.Stream.filter` and ObsPy's. A zero-phase filter runs forward and backward in time, so it spreads the energy of an onset to before it. The filtered onset begins early, and so do the picks. In a test on a real M4.2, a zero-phase 1–10 Hz band-pass gave picks 0.5 to 1.25 s early and a spurious second event. A causal 2–15 Hz band-pass matched 10 of 12 analyst P picks within 1 s (median error 0.09 s) and gave one event. The band suits the data and the events; causality matters for any band.
+
+Here the onset is at 30 s:
+
+```{python}
+start = st[0].stats.starttime
+for zerophase in (False, True):
+    band = st.filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=zerophase)
+    first = obspy.UTCDateTime(apick.filterpicker(band)["time"][0]) - start
+    print(f"zerophase={zerophase}: first pick at {first:.2f} s")
+```
+
+```{python}
+#| echo: false
+#| fig-cap: "The onset at 30 s (dashed) after a causal and a zero-phase 1–10 Hz band-pass. The zero-phase filter puts energy before the onset."
+fig, ax = plt.subplots(figsize=(7, 2.5))
+for zerophase, color in ((False, "k"), (True, "C3")):
+    band = st.filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=zerophase)
+    label = "zero-phase" if zerophase else "causal"
+    ax.plot(t, band[0].data, lw=0.8, color=color, label=label)
+ax.axvline(30.0, ls="--", lw=0.8, color="gray")
+ax.set_xlim(29.0, 30.6)
+ax.set_xlabel("time (s)")
+ax.set_ylabel("counts")
+ax.legend(loc="upper left")
+fig.tight_layout()
+```
+
+Zero-phase filters are right where timing does not depend on the onset: plots, amplitudes and magnitudes, and waveform cross-correlation.
+
+## Trace edges and tapers
+
+FilterPicker ignores triggers in the first `long_window` (5 s) of each trace, while its running averages warm up; filterpicker 1.1.0 does the same. The STA/LTA functions have a warm-up of about their `lta` window, where they are 0 or not yet meaningful (it differs by method). A taper longer than the warm-up is still rising when the warm-up ends, and the rising amplitude can trigger. On a 2-minute record, a 5% taper lasts 6 s: in a test on 12 real stations, picks fell between 5.0 and 5.9 s at several of them, inside the taper. A 1% taper (1.2 s) or none gave no picks there.
+
+Keep the taper shorter than the warm-up, or drop picks inside it:
+
+```python
+import pandas as pd
+
+st = st.detrend("linear").taper(0.05, max_length=1.0)   # at most 1 s at each end
+
+edge = 6.0  # s: the taper at each end
+start, end = (pd.Timestamp(t.datetime) for t in (st[0].stats.starttime, st[0].stats.endtime))
+picks = picks[picks["time"].between(start + pd.Timedelta(seconds=edge),
+                                    end - pd.Timedelta(seconds=edge))]
+```
+
+The second form assumes traces that share one start and end; otherwise compare each pick with its own trace.
+
 ## Phases
 
 By default only vertical components are picked, and their picks are labeled P. The component is the last letter of the channel code. The `phases` keyword maps components to phase hints. For example, `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals, as S. Picking S on horizontals is supported this way, but a trigger or FilterPicker cannot tell P from S: a P arrival on a horizontal then becomes an S pick too. `ar_aic` labels its picks itself. It gives P on the vertical and S on the horizontal with the larger amplitude. It needs a `Z` component and two horizontals (`N` and `E`, or `1` and `2`) per station and channel band. Stations without them are left out with a `StationSkippedWarning`.
+
+Triggers that are not phases, such as long-period onsets or detections, can go without a hint: a component mapped to `None` is picked with an empty `phase_hint`.
+
+```{python}
+generic = apick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})
+generic[["time", "end_time", "channel", "phase_hint", "strength"]]
+```
+
+## Triggers on a characteristic function
+
+`trigger` computes the characteristic function and builds a pick table. To try thresholds on a function already computed, or to get sample indices as ObsPy's `trigger_onset` does, use `trigger_onset_arrays`. It returns a dict of arrays: `trace`, `index` (on), `end_index` (off) and `strength`.
+
+```{python}
+import pandas as pd
+
+cf = apick.characteristic(st, "recursive", sta=0.5, lta=10.0)[0]
+onsets = apick.trigger_onset_arrays(cf.data, cf.stats.sampling_rate, on=3.5, off=1.5)
+np.column_stack((onsets["index"], onsets["end_index"]))  # obspy's trigger_onset(cf.data, 3.5, 1.5)
+```
+
+On a long trace this costs about as much as ObsPy's `trigger_onset` and a small fraction of `trigger`. `max_length` is in seconds (ObsPy's `max_len` in samples, divided by the sampling rate).
+
+The times of a pick table are on the sample grid of their trace, so the sample indices come back by rounding:
+
+```{python}
+tr = st[0]
+start = pd.Timestamp(tr.stats.starttime.ns)  # nanoseconds since 1970
+rows = generic[generic["channel"] == tr.stats.channel]
+seconds = (rows["time"] - start).dt.total_seconds()
+(seconds * tr.stats.sampling_rate).round().astype(int).tolist()
+```
+
+With several traces, take each trace's rows by `network`, `station`, `location` and `channel`, and by its time span where one channel has several segments.
 
 ## Methods
 
 | Function | Method | Pick | `strength` |
 |---|---|---|---|
 | `trigger(st, "classic" \| "recursive" \| "delayed" \| "carl" \| "z" \| "filterpicker")` | characteristic function above `on` until it falls below `off` | first sample of each trigger; `end_time` is its last | maximum of the function during the trigger |
+| `trigger_onset_arrays(cf, sampling_rate, on=..., off=...)` | the same, on a function already computed | sample indices `index` and `end_index`, no table | as `trigger` |
 | `filterpicker(st)` | FilterPicker | onset before each confirmed trigger, with `uncertainty` and `polarity` | function at the trigger; `period` is the trigger band's |
 | `baer(st)` | Baer–Kradolfer | first P of each trace, with `polarity`; `onset` is impulsive or emergent | amplitude ratio after/before the pick |
 | `ar_aic(st)` | AR-AIC | P and S per station | — |
@@ -93,7 +179,7 @@ FilterPicker options:
 | Option | Default | Original (1.1.0) | Meaning |
 |---|---|---|---|
 | `filter_window` | 3.0 | `filter_window` | Longest filter period `T_filter` (s). Sets the number of bands. |
-| `long_window` | 5.0 | `longterm_window` | Time scale `T_long` of the running averages (s). Triggers in the first `T_long` are ignored. |
+| `long_window` | 5.0 | `longterm_window` | Time scale `T_long` of the running averages (s). Triggers in the first `T_long` are ignored ([tapers](#trace-edges-and-tapers)). |
 | `up_window` | 0.2 | `t_up` | Window `T_up` over which a trigger must be confirmed (s). |
 | `trigger_threshold` | 10.0 | `threshold_1` | `S1`: trigger level of the characteristic function. |
 | `pick_threshold` | 10.0 | `threshold_2` | `S2`: mean level over `T_up` needed to declare a pick. |

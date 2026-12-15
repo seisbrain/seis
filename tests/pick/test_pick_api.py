@@ -61,6 +61,67 @@ def test_trigger_phases_rule_picks_horizontals_as_s(stream):
     assert ap.trigger(stream, phases={}).empty
 
 
+def test_trigger_without_phase_hint(stream):
+    """Components mapped to None or "" are picked with an empty hint."""
+    labelled = ap.trigger(stream, "recursive")
+    for rule in ({"Z": None}, {"Z": ""}):
+        df = ap.trigger(stream, "recursive", phases=rule)
+        assert set(df["phase_hint"]) == {""}
+        pd.testing.assert_frame_equal(
+            df.drop(columns=["phase_hint", "resource_id", "creation_time"]),
+            labelled.drop(columns=["phase_hint", "resource_id", "creation_time"]),
+        )
+    both = ap.trigger(stream, "recursive", phases={"Z": None, "N": "S"})
+    assert set(zip(both["channel"], both["phase_hint"], strict=True)) == {
+        ("HHZ", ""),
+        ("HHN", "S"),
+    }
+
+
+def test_trigger_times_give_back_sample_indices(stream):
+    """The pick table's times are on the sample grid: rounding (time -
+    starttime) * sampling_rate gives the indices of trigger_onset_arrays."""
+    z = stream.select(channel="HHZ")
+    df = ap.trigger(z, "recursive", on=2.0, off=0.5)
+    cf = ap.characteristic(z, "recursive")
+    for tr, c in zip(z, cf, strict=True):
+        rows = df[df["station"] == tr.stats.station]
+        start = pd.Timestamp(tr.stats.starttime.ns)
+        rate = tr.stats.sampling_rate
+        index = ((rows["time"] - start).dt.total_seconds() * rate).round()
+        end = ((rows["end_time"] - start).dt.total_seconds() * rate).round()
+        r = ap.trigger_onset_arrays(c.data, rate, on=2.0, off=0.5)
+        assert len(r["index"]) > 1
+        np.testing.assert_array_equal(index.astype(int), r["index"])
+        np.testing.assert_array_equal(end.astype(int), r["end_index"])
+        np.testing.assert_array_equal(rows["strength"], r["strength"])
+
+
+def test_trigger_onset_arrays_kinds_and_nan():
+    cf = np.array([0.0, 3.0, 4.0, 2.0, 0.5, np.nan, 5.0, np.nan, 5.0, 1.0])
+    r = ap.trigger_onset_arrays(cf, 1.0, on=3.0, off=1.0)
+    assert list(r) == ["trace", "index", "end_index", "strength"]
+    assert r["index"].tolist() == [1, 6, 8] and r["end_index"].tolist() == [3, 6, 9]
+    assert r["strength"].tolist() == [4.0, 5.0, 5.0]
+    assert all(r[k].dtype == np.int64 for k in ("trace", "index", "end_index"))
+    two = ap.trigger_onset_arrays(np.vstack([cf, cf[::-1]]), [1.0, 2.0], on=3, off=1)
+    seq = ap.trigger_onset_arrays([cf, cf[::-1]], 1.0, on=3, off=1)
+    assert two["trace"].tolist() == seq["trace"].tolist() == [0, 0, 0, 1, 1, 1]
+    np.testing.assert_array_equal(two["index"], seq["index"])
+    cut = ap.trigger_onset_arrays(cf, 2.0, on=3.0, off=1.0, max_length=0.5)
+    assert cut["end_index"].tolist() == [2, 6, 9]
+    gone = ap.trigger_onset_arrays(
+        cf, 2.0, on=3.0, off=1.0, max_length=0.5, delete_long=True
+    )
+    assert gone["index"].tolist() == [6, 8]  # 8-9 spans max_length, not more
+    empty = ap.trigger_onset_arrays(np.zeros(0), 1.0, on=1.0, off=0.5)
+    assert all(len(v) == 0 for v in empty.values())
+    with pytest.raises(ValueError, match="off"):
+        ap.trigger_onset_arrays(cf, 1.0, on=1.0, off=2.0)
+    with pytest.raises(TypeError, match="trigger_onset_arrays"):
+        ap.trigger_onset_arrays(cf, 1.0, on=1.0, off=0.5, **{"max_len": 3})
+
+
 def test_trigger_max_length_and_delete_long(stream):
     long = ap.trigger(stream, on=2.0, off=0.5)
     cut = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3)
@@ -227,7 +288,7 @@ def test_array_forms():
     trig = ap.trigger_arrays([x, x], RATE, "carl", on=1.0, off=0.0)
     assert set(trig["trace"]) == {0, 1}
     fp = ap.filterpicker_arrays(x, RATE)
-    assert list(fp.columns) == [
+    assert list(fp) == [
         "trace",
         "index",
         "trigger",
@@ -242,7 +303,14 @@ def test_array_forms():
     assert ap.baer_arrays(x, RATE)["index"].tolist() == [3001]
     z, n, e = station_stream(8)
     ar = ap.ar_aic_arrays(z.data, n.data, e.data, RATE, legacy_obspy=True)
-    assert list(ar.columns) == ["p", "s", "s_component"]
+    assert list(ar) == ["p", "s", "s_component"]
+    baer = ap.baer_arrays(x, RATE)
+    assert list(baer) == ["trace", "index", "polarity", "quality", "amplitude_ratio"]
+    assert list(trig) == ["trace", "index", "end_index", "strength"]
+    # Dicts of the binding's own arrays, moved into numpy without a copy.
+    for out in (trig, fp, baer, ar):
+        assert type(out) is dict
+        assert all(not a.flags.owndata and a.base is not None for a in out.values())
 
 
 def test_defaults_are_read_only_and_complete():

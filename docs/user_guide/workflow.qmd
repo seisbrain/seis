@@ -13,6 +13,8 @@ Picks → associate → locate → relocate → focal mechanisms, all in pandas 
 
 ## Your picks
 
+Picks can come from an analyst or from waveforms with [`aseis.pick`](pick.qmd). Before picking, filter causally (`zerophase=False`, the default) and keep tapers shorter than the picker's warm-up: a zero-phase filter makes picks early ([filtering](pick.qmd#filtering-before-picking)), and a long taper can trigger ([tapers](pick.qmd#trace-edges-and-tapers)).
+
 | Column | Meaning |
 |---|---|
 | `event_id` | Any text that groups the picks of one event. |

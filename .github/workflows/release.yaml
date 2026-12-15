@@ -1,31 +1,30 @@
-# Publishes aseis to PyPI from a version tag. Every check runs first through
-# test.yaml (lint, coverage, an sdist and one wheel per platform, each wheel
-# installed and tested on Python 3.15, except the cross-compiled macOS arm64
-# wheel, which is only checked to be arm64); the publish job uploads
-# exactly those files.
+# Publishes aseis to PyPI when a GitHub release is published. Every check
+# runs first through test.yaml (lint, coverage, an sdist and one wheel per
+# platform, each wheel installed and tested on Python 3.15, except the
+# cross-compiled macOS arm64 wheel, which is only checked to be arm64); the
+# publish job uploads exactly those files.
 #
-# A dispatch never publishes unless it runs on a v* tag with `publish` ticked.
+# A release publishes only if its tag is v<the version in pyproject.toml> and
+# the tagged commit is on main. A manual dispatch runs the checks and builds
+# the files but never publishes.
 #
 # Publishing (only from this file: the PyPI trusted publisher is registered
 # for release.yaml, and the upload must run in this top-level workflow):
 #   1. On PyPI, add a trusted publisher for the project `aseis`: owner
 #      seisbrain, repository aseis, workflow release.yaml, environment pypi.
 #   2. In the repository settings, create the environment `pypi` with a
-#      required reviewer and a deployment rule allowing only `v*` tags.
-#   3. Set the version in pyproject.toml, then push a tag `v<that version>`.
-#      The publish job waits for an approval in the `pypi` environment.
+#      deployment rule allowing only `v*` tags (no required reviewer:
+#      publishing the release is the approval).
+#   3. Set the version in pyproject.toml on main, then publish a GitHub
+#      release from main with the tag `v<that version>`. The publish job
+#      uploads as soon as the checks pass.
 
 name: release
 
 on:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: "Publish to PyPI (only when run on a v* tag; needs approval in the pypi environment)"
-        type: boolean
-        default: false
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch: # checks and builds only; never publishes
 
 permissions:
   contents: read # checkout only
@@ -35,14 +34,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-source:
+    name: check the release source
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is v<pyproject version> and its commit is on main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::release tag $TAG does not match pyproject.toml version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::release tag $TAG points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+          echo "releasing $TAG from $GITHUB_SHA on main"
+
   test:
     uses: ./.github/workflows/test.yaml # zizmor: ignore[self-repository]
 
   publish:
     name: publish to PyPI
-    needs: test
-    # Only from a v* tag: a tag push, or a dispatch on a tag with `publish`.
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    needs: [release-source, test]
+    # Only from a published release whose tag and commit passed release-source.
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:

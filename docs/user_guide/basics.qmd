@@ -13,8 +13,8 @@ GrowClust also takes the differential times third; HypoDD makes its own unless g
 ## Events and picks
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
-- **Out:** the same kind, or the one named by `output` (`"obspy"`, `"pydantic"`, `"tables"`).
-- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`). `return_arrays=True` returns them next to the catalog.
+- **Out:** the same kind (event tables for PyOcto's pick-table input); `core.to_obspy`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: obsplus pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
+- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals.
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
@@ -85,15 +85,15 @@ Every program uses the same names, so what you learn for one carries over:
 |---|---|---|
 | Functions | `<verb>` for catalogs, `<verb>_tables` for DataFrames, `<verb>_arrays` for numpy arrays | `relocate`, `relocate_tables`, `relocate_arrays` |
 | Inputs | `catalog`, `stations`, `velocity_model`, in that order | `locate(cat, inv, model)` |
-| Results | `output=` and `inplace=`; `return_arrays=True` also returns the arrays | `relocate(..., return_arrays=True)` |
+| Results | the kind of the input, and `inplace=`; convert with `core.to_obspy`, `core.to_pydantic`, `core.to_tables` | `core.to_obspy(relocate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `aseis.hash.STATUS` |
 | Limits | `LIMITS` holds the largest inputs a call takes | `aseis.hypodd.LIMITS["max_events"]` |
 | Warnings | `<Program>Warning` and one class per kind | `aseis.hash.EventSkippedWarning` |
 | Units | no unit suffixes: distances km; depths m in catalogs and tables, km in arrays and velocity models; angles degrees; velocities km/s; times as `UTCDateTime` or `datetime64`, float seconds in arrays | `max_station_distance` (km) |
 
-## Output and inplace
+## Results and inplace
 
-The input catalog is not changed. The result shares unchanged objects (picks, earlier origins) with it, so deep-copy before editing those. `inplace=True` adds the results to the input and returns it.
+Every program returns the kind it was given, whatever its options. The input catalog is not changed. The result shares unchanged objects (picks, earlier origins) with it, so deep-copy before editing those. `inplace=True` adds the results to the input and returns it.
 
 ## Event tables
 
@@ -111,7 +111,7 @@ origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```
 
-Pass tables between programs, then `core.from_tables(tables, "obspy")` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
+Pass tables between programs, then `core.to_obspy(tables)` at the end. The [Workflow](workflow.qmd) builds them from your own DataFrames.
 
 ## Warnings
 

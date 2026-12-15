@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Generator
 
 from aseis._aseis import common as _common
-from aseis.core.tables import EventTables, convert, to_tables
+from aseis.core.tables import EventTables, to_obspy, to_tables
 from aseis.io import stationxml
 from aseis.io._format import Format
 from aseis.io._source import Source, write_bytes
@@ -70,7 +70,7 @@ def read_events(src: Source, format: str | None = None, **options) -> EventTable
 def write_events(catalog, dest, format: str, **options) -> None:
     """Write ``catalog`` (anything :func:`aseis.core.to_tables` reads) with
     ObsPy's ``format`` writer to ``dest``."""
-    catalog = convert(catalog, "obspy")
+    catalog = to_obspy(catalog)
     write_bytes(dest, obspy_bytes(catalog, format, "events", options))
 
 

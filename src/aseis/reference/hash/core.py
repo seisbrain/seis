@@ -177,7 +177,6 @@ def focal_mechanisms(
     azimuth_uncertainty: float | None = None,
     takeoff_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
-    output: str | None = None,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
 ):
@@ -186,7 +185,7 @@ def focal_mechanisms(
 
     The catalog is read as :func:`aseis.hash.focal_mechanisms` reads it (the
     same events, observations and warnings; any input kind, returned as
-    ``output``, by default the input's kind). The parameters it shares with
+    the input's kind). The parameters it shares with
     :func:`aseis.hash.focal_mechanisms` have the same names, meanings and
     defaults (:data:`aseis.hash.DEFAULTS`); it has no ``max_mechanisms``,
     ``max_depth``, ``seed``, ``legacy_hash_v12`` or ``inplace``, and works
@@ -198,7 +197,7 @@ def focal_mechanisms(
     its multiples are added as focal mechanisms; ``catalog`` is not
     changed.
     """
-    output = T.check_output(output, source=catalog)
+    T.check_input(catalog)
     min_observations = DEFAULTS.value("min_observations", min_observations)
     max_azimuthal_gap = _whole("max_azimuthal_gap", max_azimuthal_gap)
     max_takeoff_gap = _whole("max_takeoff_gap", max_takeoff_gap)
@@ -279,7 +278,7 @@ def focal_mechanisms(
                 if not keep
             ],
         )
-    return T.output_results(catalog, inputs.tables, results, output=output)
+    return T.output_results(catalog, inputs.tables, results)
 
 
 def _whole(name: str, value) -> int:

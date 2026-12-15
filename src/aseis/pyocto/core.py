@@ -286,13 +286,11 @@ def run_df(
     model: TravelTimeModel,
     location_model: TravelTimeModel | None,
     settings: Mapping,
-    arrays: dict | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     PyOcto's events and bare assignments (event_idx, pick_idx: the row of
     ``picks``, residual) of PyOcto tables, with resolved models;
-    ``settings`` are those of :func:`associate_arrays` with the limits;
-    ``arrays``, a dict, receives the arrays :func:`associate_arrays` returned.
+    ``settings`` are those of :func:`associate_arrays` with the limits.
     """
     require_columns(stations, ("id", "x", "y", "z"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
@@ -316,8 +314,6 @@ def run_df(
         **residuals,
         **settings,
     )
-    if arrays is not None:
-        arrays.update(out)
     return _frames(out)
 
 
@@ -341,7 +337,6 @@ def associate_tables(
     zlim: tuple[float, float],
     time_before: float,
     location_model=None,
-    return_arrays: bool = False,
     **params,
 ):
     """
@@ -362,9 +357,8 @@ def associate_tables(
 
     Returns ``events`` (idx, time, x, y, z, picks: the number of picks) and
     ``assignments`` (event_idx, pick_idx: the row of ``picks``, residual,
-    and the columns of ``picks``); with ``return_arrays``,
-    ``((events, assignments), arrays)``, ``arrays`` being what
-    :func:`associate_arrays` returned.
+    and the columns of ``picks``). :func:`associate_arrays` gives the raw
+    arrays.
     """
     model_kw = {k: params.pop(k) for k in _MODEL_SETTINGS if k in params}
     # Bad values fail before the picks are read.
@@ -387,10 +381,8 @@ def associate_tables(
     )
 
     limits = {"xlim": xlim, "ylim": ylim, "zlim": zlim, "time_before": time_before}
-    arrays: dict = {}
-    events, assignments = run_df(picks, stations, assoc, loc, limits | params, arrays)
-    tables = events, merge_picks(assignments, picks)
-    return (tables, arrays) if return_arrays else tables
+    events, assignments = run_df(picks, stations, assoc, loc, limits | params)
+    return events, merge_picks(assignments, picks)
 
 
 def merge_picks(assignments: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
@@ -441,10 +433,8 @@ def associate(
     location_cutoff_distance: float | None = None,
     table_spacing: float | None = None,
     solver: str | None = None,
-    output: str = "obspy",
-    return_arrays: bool = False,
     **params,
-):
+) -> T.EventTables:
     """
     Associate unassociated picks into events with the PyOcto port.
 
@@ -499,27 +489,23 @@ def associate(
         Node spacing (km) of the travel-time tables built from a 1D
         velocity model, and the eikonal solver
         that builds them (see :data:`DEFAULTS`).
-    output
-        ``"obspy"`` (default), ``"pydantic"`` or ``"tables"``.
-    return_arrays
-        Also return the dict of arrays of :func:`associate_arrays` (None
-        when no pick has a station with coordinates).
     **params
         The association settings of :func:`associate_arrays` (PyOcto's
         names; ``None`` takes the value of :data:`DEFAULTS`).
 
     Returns
     -------
-    A catalog with one event per associated event: a preferred origin
-    (PyOcto's location: time, latitude, longitude, depth in m below sea
-    level; method ``smi:local/aseis/method/pyocto``, automatic), the
-    event's picks and their arrivals (time residual, epicentral distance in
-    degrees and azimuth). It is what :func:`aseis.hypoinverse.locate`,
+    Event tables (:class:`aseis.core.tables.EventTables`) with one event per
+    associated event: a preferred origin (PyOcto's location: time,
+    latitude, longitude, depth in m below sea level; method
+    ``smi:local/aseis/method/pyocto``, automatic), the event's picks and
+    their arrivals (time residual, epicentral distance in degrees and
+    azimuth). It is what :func:`aseis.hypoinverse.locate`,
     :func:`aseis.nonlinloc.locate`, :func:`aseis.growclust.relocate` and
-    :func:`aseis.hypodd.relocate` take. Events are ordered by time. With
-    ``return_arrays``, the tuple ``(catalog, arrays)``.
+    :func:`aseis.hypodd.relocate` take, and :func:`aseis.core.to_obspy` and
+    :func:`aseis.core.to_pydantic` convert. Events are ordered by time.
+    :func:`associate_arrays` gives the raw arrays.
     """
-    output = T.check_output(output)
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
     require_columns(
@@ -553,8 +539,7 @@ def associate(
     first = joined[use].assign(key=keys[use]).drop_duplicates("key")
     ids = first["key"].tolist()
     if len(ids) == 0:
-        empty = T.from_tables(T.EventTables(), output)
-        return (empty, None) if return_arrays else empty
+        return T.EventTables()
     projection = as_projection(projection) or station_projection(
         first["latitude"], first["longitude"]
     )
@@ -610,9 +595,7 @@ def associate(
         time_before=time_before,
         **params,
     )
-    tables = _tables(out, picks, ns, reference, projection, kind, joined, station)
-    result = T.from_tables(tables, output)
-    return (result, out) if return_arrays else result
+    return _tables(out, picks, ns, reference, projection, kind, joined, station)
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, zlim) -> float:

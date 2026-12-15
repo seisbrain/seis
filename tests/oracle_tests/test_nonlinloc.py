@@ -354,7 +354,7 @@ def test_travel_times_match_grid2time(run, solver, measured):
         for g in map(G.read_grid, sorted((wd / "time").glob("*.time.hdr")))
     }
     proj = G.projection_of(next(iter(ref.values())))
-    new = nll.travel_time_grids(
+    new = nll.travel_time_angle_grids(
         ds.inventory,
         ds.model,
         projection=proj,
@@ -374,8 +374,8 @@ def test_travel_times_match_grid2time(run, solver, measured):
     for key, g in new.items():
         r = ref[key]
         assert g.attrs["source"][0] == pytest.approx(r.attrs["source"][0], abs=1e-3)
-        a = G.travel_time(g, x, y, z, with_angles=True)
-        b = G.travel_time(r, x, y, z, with_angles=True)
+        a = G.travel_time_and_angles(g, x, y, z)
+        b = G.travel_time_and_angles(r, x, y, z)
         assert np.all(np.isfinite(a["time"])) and np.all(np.isfinite(b["time"]))
         rel.append(np.abs(a["time"] - b["time"]) / (1 + b["time"]))
         dangle.append(np.abs(a["takeoff_angle"] - b["takeoff_angle"]))
@@ -607,7 +607,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     wd = tmp_path
     for sub in ("time", "loc"):
         (wd / sub).mkdir()
-    grids = nll.travel_time_grids(ex.inventory, ex.model, directory=wd / "time")
+    grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory=wd / "time")
     assert len(grids) == 32
     picks = pick_table(ex.catalog, need_origin=False)
     write_observations(

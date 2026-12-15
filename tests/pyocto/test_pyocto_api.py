@@ -255,18 +255,6 @@ class TestArraysAndFrames:
         np.testing.assert_array_equal(
             assignments["time"], picks["time"].to_numpy()[assignments["pick_idx"]]
         )
-        (ev, asg), arrays = po.associate_tables(
-            picks,
-            stations,
-            (VP, VS),
-            tolerance=1.0,
-            return_arrays=True,
-            **limits(stations),
-            **SMALL,
-        )
-        pd.testing.assert_frame_equal(ev, events)
-        pd.testing.assert_frame_equal(asg, assignments)
-        np.testing.assert_array_equal(arrays["assignment_pick"], asg["pick_idx"])
 
     def test_unknown_stations_and_phases_warn(self, case):
         stations, picks, _ = case
@@ -365,9 +353,11 @@ STRICT = {"n_p_picks": 4, "n_s_picks": 4, "n_p_and_s_picks": 4}
 class TestCatalog:
     def test_recovers_events(self, dataset):
         picks = _unassociated(dataset)
-        cat = po.associate(
+        tables = po.associate(
             picks, dataset.inventory, dataset.model, zlim=(0, 30), **STRICT
         )
+        assert isinstance(tables, T.EventTables)
+        cat = T.to_obspy(tables)
         assert isinstance(cat, Catalog)
         assert len(cat) == len(dataset.truth)
         true_ids = set(T.to_tables(dataset.catalog).picks["resource_id"])
@@ -391,12 +381,12 @@ class TestCatalog:
         import aseis.nonlinloc as nll
 
         picks = _unassociated(dataset)
-        cat = po.associate(
+        tables = po.associate(
             picks, dataset.inventory, dataset.model, zlim=(0, 30), **STRICT
         )
         for located in (
-            hi.locate(cat, dataset.inventory, dataset.model),
-            nll.locate(cat, dataset.inventory, dataset.model),
+            T.to_obspy(hi.locate(tables, dataset.inventory, dataset.model)),
+            T.to_obspy(nll.locate(tables, dataset.inventory, dataset.model)),
         ):
             assert len(located) == len(dataset.truth)
             for event in located:
@@ -408,7 +398,7 @@ class TestCatalog:
                 assert abs(o.latitude - t["latitude"]) * 111 < 0.5
                 assert abs(o.depth / 1000 - t["depth_km"]) < 1.5
 
-    def test_outputs_and_options(self, dataset):
+    def test_tables_and_options(self, dataset):
         picks = T.to_tables(dataset.catalog).picks.drop(columns=["event_id"])
         picks.loc[picks.index[:5], "resource_id"] = ""
         picks["time"] = [UTCDateTime(t.value / 1e9) for t in picks["time"]]
@@ -421,15 +411,14 @@ class TestCatalog:
             zlim=(0, 30),
             time_before=30.0,
             tolerance=1.5,
-            output="tables",
             **STRICT,
         )
         assert isinstance(tables, T.EventTables)
         assert len(tables.events) == len(dataset.truth)
         ids = tables.picks["resource_id"]
         assert (ids != "").all() and ids.str.contains("pyocto").sum() == 5
-        pyd = po.associate(
-            picks, dataset.inventory, (6.0, 3.5), zlim=(0, 30), output="pydantic"
+        pyd = T.to_pydantic(
+            po.associate(picks, dataset.inventory, (6.0, 3.5), zlim=(0, 30))
         )
         assert len(pyd.events) == len(dataset.truth)
 
@@ -443,7 +432,7 @@ class TestCatalog:
             zlim=(0, 30),
             **STRICT,
         )
-        assert len(cat) == len(dataset.truth)
+        assert len(cat.events) == len(dataset.truth)
 
     def test_automatic_overlap_within_cutoffs(self):
         """Every corner of the volume is beyond the location cutoff; the
@@ -467,18 +456,17 @@ class TestCatalog:
             cat = po.associate(picks, dataset.inventory, (6.0, 3.5), zlim=(0, 30))
         kinds = {type(x.message) for x in w}
         assert {po.PickSkippedWarning, po.MissingStationWarning} <= kinds
-        assert len(cat) == len(dataset.truth)
+        assert len(cat.events) == len(dataset.truth)
 
     def test_nothing_to_associate(self, dataset):
         picks = _unassociated(dataset, 0).iloc[:0]
-        assert len(po.associate(picks, dataset.inventory, (6.0, 3.5))) == 0
+        out = po.associate(picks, dataset.inventory, (6.0, 3.5))
+        assert isinstance(out, T.EventTables) and len(out.events) == 0
 
     def test_errors(self, dataset):
         picks = _unassociated(dataset, 0)
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             po.associate(picks, dataset.inventory, (6.0, 3.5), bogus=1)
-        with pytest.raises(ValueError, match="output"):
-            po.associate(picks, dataset.inventory, (6.0, 3.5), output="csv")
         with pytest.raises(ValueError, match="missing columns"):
             po.associate(picks.drop(columns="channel"), dataset.inventory, (6.0, 3.5))
         far = po.TravelTimeModel.table(

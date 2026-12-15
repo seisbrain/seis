@@ -557,14 +557,14 @@ def test_results_do_not_depend_on_other_events(dataset):
 
 def test_input_and_output_kinds(dataset):
     """
-    ObsPy, obsplus pydantic and table inputs give the same mechanisms, by
-    default as the input's kind; ``output`` converts.
+    ObsPy, obsplus pydantic and table inputs give the same mechanisms, as
+    the input's kind.
     """
     args = (dataset.inventory, dataset.model)
     kw = dict(n_trials=4, seed=2)
     want = mechanisms(focal_mechanisms(dataset.catalog, *args, **kw))
     assert all(want)
-    pyd = T.convert(dataset.catalog, "pydantic")
+    pyd = T.to_pydantic(dataset.catalog)
     out = focal_mechanisms(pyd, *args, **kw)
     assert isinstance(out, sc.Catalog) and out is not pyd
     assert mechanisms(out) == want
@@ -574,8 +574,6 @@ def test_input_and_output_kinds(dataset):
         assert event.preferred_focal_mechanism_id == fm.resource_id
         assert fm.triggering_origin_id == event.preferred_origin_id
         assert fm.method_id.id == "smi:local/aseis/method/hash"
-    obspy_out = focal_mechanisms(pyd, *args, output="obspy", **kw)
-    assert isinstance(obspy_out, Catalog) and mechanisms(obspy_out) == want
     tables = to_tables(dataset.catalog)
     tab = focal_mechanisms(tables, *args, **kw)
     assert isinstance(tab, EventTables) and tab is not tables
@@ -585,18 +583,14 @@ def test_input_and_output_kinds(dataset):
     first = fm[fm.comments.map(lambda c: "solution 1 of" in c[0])]
     assert list(fm.preferred) == list(fm.resource_id.isin(first.resource_id))
     assert list(tab.events.preferred_focal_mechanism_id) == list(first.resource_id)
-    as_tables = focal_mechanisms(dataset.catalog, *args, output="tables", **kw)
-    assert mechanisms(as_tables) == want
     # In place on tables.
     same = focal_mechanisms(tables, *args, inplace=True, **kw)
     assert same is tables and mechanisms(tables) == want
 
 
-def test_inplace_needs_the_input_kind(dataset):
+def test_inplace_needs_a_changeable_input(dataset):
     with pytest.raises(ValueError, match="inplace"):
-        focal_mechanisms(Unreadable(), output="tables", inplace=True)
-    with pytest.raises(ValueError, match="output must be one of"):
-        focal_mechanisms(Unreadable(), output="xml")
+        focal_mechanisms({}, inplace=True)
 
 
 def test_repeated_events_get_the_same_result(dataset):

@@ -1,7 +1,7 @@
 """
 The API contract every catalog-taking program keeps (AGENTS.md, "Program
 API conventions"), checked once over a registry with a row per program:
-the output kinds agree, ``inplace``, parameters checked before the catalog
+the result is of the input's kind, ``inplace``, parameters checked before the catalog
 is read, unknown keywords, read-only ``DEFAULTS``, and docstrings that
 document exactly the parameters of their signatures.
 
@@ -23,15 +23,12 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pytest
-from shared import Unreadable
+from shared import Unreadable, as_kind
 
 from aseis.core import tables as T
 from aseis.core.params import Defaults
 from aseis.core.select import preferred_origins
 from aseis.testing import make_synthetic_dataset
-
-#: The output kinds of every program.
-KINDS = ("obspy", "pydantic", "tables")
 
 
 class Program(NamedTuple):
@@ -195,7 +192,7 @@ def fresh(data_input, kind: str | None = None):
     """A copy of ``data_input`` that shares nothing with it, as ``kind``
     (None: as it is)."""
     copied = pickle.loads(pickle.dumps(data_input))
-    return copied if kind is None else T.convert(copied, kind)
+    return copied if kind is None else as_kind(copied, kind)
 
 
 def assert_same_summary(a, b) -> None:
@@ -220,18 +217,38 @@ def test_unreadable_fails_when_read():
         Unreadable().events  # noqa: B018
 
 
-def test_output_kinds_agree(prog):
-    """Every output kind gives the same result; the default is the input's
-    kind (ObsPy for a pick table)."""
-    data = prog.data()
-    results = {kind: prog.run(data.input, output=kind) for kind in KINDS}
-    for kind, result in results.items():
-        assert T.object_kind(result) == kind
-    assert T.object_kind(prog.run(data.input)) == "obspy"
-    want = prog.summary(results["obspy"])
-    assert len(want[0]) > 0
-    for kind in ("pydantic", "tables"):
-        assert_same_summary(prog.summary(results[kind]), want)
+def test_result_kind_is_fixed(prog):
+    """An ObsPy catalog gives an ObsPy catalog, and a pick table (not a
+    catalog) event tables: the kind never depends on a keyword."""
+    result = prog.run(prog.data().input)
+    want = "tables" if "input kinds" in prog.skip else "obspy"
+    assert T.object_kind(result) == want
+    assert len(prog.summary(result)[0]) > 0
+    if want == "tables":
+        assert isinstance(result, T.EventTables)
+
+
+@pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles"])
+def test_no_keyword_chooses_the_return_type(name):
+    """No public program or core function takes a keyword that chooses its
+    return type: other kinds come from ``aseis.core.to_obspy``,
+    ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
+    take-off angles from their own functions
+    (``aseis.core.grid.travel_time_and_angles``,
+    ``aseis.nonlinloc.travel_time_angle_grids``)."""
+    takers = []
+    for package in [
+        *DOC_PACKAGES,
+        "aseis.core",
+        "aseis.core.grid",
+        "aseis.core.tables",
+    ]:
+        module = importlib.import_module(package)
+        for attr in module.__all__:
+            obj = getattr(module, attr)
+            if inspect.isfunction(obj) and name in inspect.signature(obj).parameters:
+                takers.append(f"{package}.{attr}")
+    assert not takers, takers
 
 
 @pytest.mark.parametrize("kind", ["pydantic", "tables"])
@@ -270,16 +287,6 @@ def test_inplace_returns_the_input(prog, kind):
     same = prog.run(given, inplace=True)
     assert same is given
     assert_same_summary(prog.summary(given), want)
-
-
-def test_return_arrays_adds_the_raw_result(prog):
-    """``return_arrays=True`` returns the same result and, with it, the
-    dict of arrays of the program's ``<verb>_arrays``."""
-    data = prog.data()
-    want = prog.summary(prog.run(fresh(data.input)))
-    result, arrays = prog.run(fresh(data.input), return_arrays=True)
-    assert_same_summary(prog.summary(result), want)
-    assert isinstance(arrays, dict) and arrays
 
 
 @pytest.mark.parametrize("inplace", [False, True])

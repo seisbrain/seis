@@ -312,7 +312,7 @@ Hypoinverse now uses the shared layer:
 
 - **Rust crate.** `aseis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `aseis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `aseis_core::limits` (`check_size`, `check_offsets`) for the station, pick and event counts and the event offsets in `input.rs` (`HypoError::Limit`). The golden digests did not change: the crate's results are bit for bit those of before.
 - **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns`, `MAX_ROWS` and `detach` (every rayon call). `DEFAULTS` is now a module attribute of the binding, with every default of the Python API.
-- **Python.** `aseis.core.tables` (`to_tables`, `new_rows`, `output_results`, `check_output`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
+- **Python.** `aseis.core.tables` (`to_tables`, `new_rows`, `output_results`, `check_input`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
 
 The pick-weight rule of `aseis.core.relative` (`time_weight` when finite, else 1) does not apply: Hypoinverse weights picks by weight codes from their uncertainties, as before.
 
@@ -331,11 +331,11 @@ Since core round 5, core's `epoch_seconds` is exact, and moves about a quarter o
 
 Behaviour that changed:
 
-- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return `output=None` (the input's kind), `"pydantic"`, `"obspy"` or `"tables"`, and `inplace=True` adds the origins to the input.
+- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return the input's kind (no keyword changes the return type), and `inplace=True` adds the origins to the input.
   - Before, both took only ObsPy catalogs and returned a deep copy. Now results share unchanged objects with the input; deepcopy to edit them. Every output event is an event of its own with its own lists (an unlocated event equals its input event), and shares its picks, older origins and other objects with the input.
-  - The output, `inplace`, the settings, the weight thresholds and the models are checked before the catalog is read.
+  - `inplace`, the settings, the weight thresholds and the models are checked before the catalog is read.
   - obsplus pydantic catalogs hold times to the microsecond, so their locations differ from those of the same ObsPy catalog by up to 0.5 microseconds of pick time.
-  - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_output_kinds_agree`, `test_tables_with_events_interleaved`, `test_inplace`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
+  - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_input_kinds_agree`, `test_tables_with_events_interleaved`, `test_inplace`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
 - **Preferred origins** are looked up within the event (`select.preferred_origins`), else the event's last origin.
   - Before, ObsPy resolved a preferred origin id of another event's origin to that origin. Its time then skipped the event's picks, and the event was not located.
   - Test: `test_preferred_origin_of_another_event_is_not_used`.

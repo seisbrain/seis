@@ -136,7 +136,7 @@ def _models(values, column: str, parents: list) -> np.ndarray:
     if not any(values):
         return np.fromiter((() for _ in values), dtype=object, count=len(values))
     name = OBJECT_CLASSES[column]
-    convert = Converter(kit("pydantic")).value
+    to_pydantic = Converter(kit("pydantic")).value
 
     def row(v, parent):
         if not v:
@@ -146,7 +146,7 @@ def _models(values, column: str, parents: list) -> np.ndarray:
             if type(x).__name__ != name:
                 raise TypeError(f"{column} holds {type(x).__name__}, not {name}")
         # (as a list: siblings get their ids from child_ids)
-        return tuple(convert(list(items), parent))
+        return tuple(to_pydantic(list(items), parent))
 
     return np.fromiter(
         (row(v, p) for v, p in zip(values, parents, strict=True)),
@@ -830,8 +830,8 @@ class PydanticKit:
 
     def models(self, values: tuple) -> list:
         """Copies of the objects of an ``objects`` cell."""
-        convert = Converter(self).obj
-        return [convert(v, "", 0) for v in values]
+        to_kind = Converter(self).obj
+        return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
         attributes.setdefault("resource_id", self.rid(new_ids("catalog", 1)[0]))
@@ -922,8 +922,8 @@ class ObsPyKit:
 
     def models(self, values: tuple) -> list:
         """ObsPy objects of an ``objects`` cell."""
-        convert = Converter(self).obj
-        return [convert(v, "", 0) for v in values]
+        to_kind = Converter(self).obj
+        return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
         attributes.setdefault("resource_id", self.rid(new_ids("catalog", 1)[0]))
@@ -1069,7 +1069,7 @@ def warn_untimed(skipped: list) -> None:
     aw.warn_events(
         aw.EventSkippedWarning,
         "have origins without a time, which obsplus pydantic origins require, "
-        "and are left out; use output='obspy' or 'tables' to keep them",
+        "and are left out; convert with to_obspy or to_tables to keep them",
         skipped,
     )
 

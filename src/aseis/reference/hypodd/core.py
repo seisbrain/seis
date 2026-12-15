@@ -97,7 +97,7 @@ def _events(catalog, numbers: dict[str, int], datum: float):
     origins by event id.
     """
     if T.object_kind(catalog) != "obspy":
-        catalog = T.convert(catalog, "obspy")
+        catalog = T.to_obspy(catalog)
     rows, objects = [], {}
     # event_numbers lists the events in catalog order.
     for event_id, event in zip(numbers, T.events_of(catalog), strict=True):

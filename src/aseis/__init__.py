@@ -7,9 +7,10 @@ HASH, Hypoinverse, NonLinLoc, GrowClust and HypoDD are reimplemented in Rust
 subpackages ``aseis.hash``, ``aseis.hypoinverse``, ``aseis.nonlinloc``,
 ``aseis.growclust`` and ``aseis.hypodd``. Each takes an ObsPy or obsplus
 pydantic catalog, or event tables (:mod:`aseis.core.tables`), and returns
-the same kind by default, or the kind named by ``output`` (``"pydantic"``,
-``"obspy"`` or ``"tables"``). Use ``catalog.events`` for the length,
-indexing and iteration of an obsplus pydantic catalog.
+the same kind; :func:`aseis.core.to_obspy`, :func:`aseis.core.to_pydantic`
+and :func:`aseis.core.to_tables` convert between them. Use
+``catalog.events`` for the length, indexing and iteration of an obsplus
+pydantic catalog.
 
 :mod:`aseis.core` holds what the programs share: event tables and their
 conversions, station tables, velocity models (:mod:`aseis.core.velocity`:

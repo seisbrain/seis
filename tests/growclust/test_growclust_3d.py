@@ -22,6 +22,7 @@ from growclust_helpers import (
     relative_error,
     seeded_cases,
     small_tables,
+    with_arrays,
 )
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -77,22 +78,17 @@ def test_three_d_grids_beat_a_one_d_model(data):
     proj = data["projection"]
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        cat3, res3 = relocate(
+        cat3, res3 = with_arrays(
+            relocate,
             data["catalog"],
             data["stations"],
             data["dts"],
             grids=data["grids"],
             vpvs_factor=VPVS,
-            return_arrays=True,
         )
     model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
-    cat1, res1 = relocate(
-        data["catalog"],
-        data["stations"],
-        data["dts"],
-        model,
-        projection=proj,
-        return_arrays=True,
+    cat1, res1 = with_arrays(
+        relocate, data["catalog"], data["stations"], data["dts"], model, projection=proj
     )
     before = relative_error(positions(data["catalog"], proj), data["true_xyz"])
     err3 = relative_error(positions(cat3, proj), data["true_xyz"])
@@ -111,21 +107,22 @@ def test_three_d_grids_beat_a_one_d_model(data):
     assert "GrowClust cluster 1 with 12 events" in o.comments[0].text
     # An iterable of grids (keyed by their station and phase attrs) and a
     # mapping give the same result; so does the projection given as text.
-    _, again = relocate(
+    _, again = with_arrays(
+        relocate,
         data["catalog"],
         data["stations"],
         data["dts"],
         grids=list(data["grids"].values()),
         projection=proj.to_string(),
         vpvs_factor=VPVS,
-        return_arrays=True,
     )
     for name in ("latitude", "longitude", "depth", "time_offset"):
         np.testing.assert_array_equal(again["events"][name], res3["events"][name])
 
 
 def test_bootstrap_and_options(data):
-    cat, res = relocate(
+    cat, res = with_arrays(
+        relocate,
         data["catalog"],
         data["stations"],
         data["dts"],
@@ -135,7 +132,6 @@ def test_bootstrap_and_options(data):
         maxlink=6,
         nbeststa=10,
         shallow="reflect",
-        return_arrays=True,
     )
     assert res["bootstrap"]["latitude"].shape == (4, 12)
     assert np.isfinite(res["events"]["mad_h"]).all()
@@ -241,7 +237,7 @@ def test_station_labels_and_locations(data):
     """Grids are found by network and station: the one location there is,
     or the first channel's; a grid away from its station warns."""
     args = (data["catalog"], data["stations"], data["dts"])
-    _, base = relocate(*args, grids=data["grids"], return_arrays=True)
+    _, base = with_arrays(relocate, *args, grids=data["grids"])
 
     def located(location):
         out = {}
@@ -252,7 +248,7 @@ def test_station_labels_and_locations(data):
 
     # One location, whatever it is (and whatever the stations' channel).
     for location in ("00", "10"):
-        _, res = relocate(*args, grids=located(location), return_arrays=True)
+        _, res = with_arrays(relocate, *args, grids=located(location))
         np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # Two locations: the first channel's ("00" for every station here).
     stations = data["stations"].assign(location="00")
@@ -265,8 +261,8 @@ def test_station_labels_and_locations(data):
     }
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        _, res = relocate(
-            data["catalog"], stations, data["dts"], grids=two, return_arrays=True
+        _, res = with_arrays(
+            relocate, data["catalog"], stations, data["dts"], grids=two
         )
     np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # Locations other than the first channel's: none taken.
@@ -287,7 +283,7 @@ def test_station_labels_and_locations(data):
     with pytest.warns(
         GridSourceWarning, match=rf"1 station\(s\).*: XX.S02 \({off} m\)"
     ):
-        _, res = relocate(*args, grids=moved, return_arrays=True)
+        _, res = with_arrays(relocate, *args, grids=moved)
     np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # A grid without a projection is compared in the relocation frame.
     bare = regrid(data["grids"], projection=None)
@@ -354,8 +350,8 @@ def test_nonlinloc_grid_files(tmp_path, data):
     assert seen["grids[0]"] == g.data.ctypes.data
 
     def run(grids, **kw):
-        _, r = relocate(*args, grids=grids, vpvs_factor=VPVS, n_bootstrap=3,
-                        return_arrays=True, **kw)  # fmt: skip
+        kw = dict(grids=grids, vpvs_factor=VPVS, n_bootstrap=3, **kw)
+        _, r = with_arrays(relocate, *args, **kw)
         ev = r["events"]
         cols = ("latitude", "longitude", "depth", "time_offset", "mad_h")
         return np.column_stack([ev[c] for c in cols]), r["bootstrap"]["latitude"]
@@ -423,13 +419,13 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     p = Projection.from_string(g.attrs["projection"])
     assert p.kind == kind
     grids = {(k[0], "P"): g for k in data["grids"]}
-    _, res = relocate(*args, grids=grids, vpvs_factor=VPVS, return_arrays=True)
+    _, res = with_arrays(relocate, *args, grids=grids, vpvs_factor=VPVS)
     assert res["summary"]["n_relocated"] >= 6
     if legacy is None:
         with pytest.raises(ValueError, match=f"GrowClust3D cannot read a {kind}"):
             relocate(*args, grids=grids, legacy_growclust=True)
     else:
-        _, old = relocate(*args, grids=grids, legacy_growclust=True, return_arrays=True)
+        _, old = with_arrays(relocate, *args, grids=grids, legacy_growclust=True)
         assert old["summary"]["n_relocated"] >= 6
         # The spherical and geodesic frames differ by up to 0.33 % of the
         # distance from the origin here (36N): the stations, 15 to 35 km

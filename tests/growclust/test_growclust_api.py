@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from growclust_helpers import COMMENT, cluster_arrays, small_tables
+from growclust_helpers import COMMENT, cluster_arrays, small_tables, with_arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from shared import Unreadable
@@ -87,18 +87,12 @@ def test_recovers_true_relative_locations(dataset, dts):
 
 def test_result_catalog(dataset, dts):
     original = [str(e.preferred_origin_id) for e in dataset.catalog]
-    cat, res = relocate(
-        dataset.catalog,
-        dataset.inventory,
-        dts,
-        dataset.model,
-        **SHIFTS,
-        return_arrays=True,
+    cat, res = with_arrays(
+        relocate, dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS
     )
     assert [str(e.preferred_origin_id) for e in dataset.catalog] == original
     assert cat is not dataset.catalog
     ev = res["events"]
-    np.testing.assert_array_equal(res["event_index"], np.arange(12))
     for k, event in enumerate(cat):
         assert len(event.origins) == 2
         o = event.preferred_origin()
@@ -118,7 +112,8 @@ def test_result_catalog(dataset, dts):
 def test_bootstrap_uncertainties(dataset, dts):
     noisy = dts.copy()
     noisy["dt"] += np.random.default_rng(1).normal(0, 0.01, len(noisy))
-    cat, res = relocate(
+    cat, res = with_arrays(
+        relocate,
         dataset.catalog,
         dataset.inventory,
         noisy,
@@ -127,7 +122,6 @@ def test_bootstrap_uncertainties(dataset, dts):
         seed=3,
         samp_type=2,
         **SHIFTS,
-        return_arrays=True,
     )
     assert res["bootstrap"]["latitude"].shape == (8, 12)
     for k, event in enumerate(cat):
@@ -182,13 +176,13 @@ def test_unrelocated_and_unusable_events(dataset, dts):
         columns=dts.columns,
     )
     with pytest.warns(GrowClustWarning) as record:
-        out, res = relocate(
+        out, res = with_arrays(
+            relocate,
             cat,
             dataset.inventory,
             pd.concat([dts, extra]),
             dataset.model,
             **SHIFTS,
-            return_arrays=True,
         )
     # One aggregated warning per kind, naming the stations or events; an
     # event that is not clustered is routine and not warned about.
@@ -208,7 +202,6 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert len(out[12].origins) == 1
     assert out[12].preferred_origin().latitude == 41.0
     assert len(out[13].origins) == 0
-    np.testing.assert_array_equal(res["event_index"], np.arange(13))
     assert res["events"]["cluster_size"][12] == 1
 
 
@@ -295,16 +288,11 @@ def test_station_elevation_sets_the_datum(dataset, dts):
         sta.elevation = 1000.0
         for cha in sta:
             cha.elevation = 1000.0
-    flat, res0 = relocate(
-        dataset.catalog,
-        dataset.inventory,
-        dts,
-        dataset.model,
-        **SHIFTS,
-        return_arrays=True,
+    flat, res0 = with_arrays(
+        relocate, dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS
     )
-    high, res1 = relocate(
-        dataset.catalog, inv, dts, dataset.model, **SHIFTS, return_arrays=True
+    high, res1 = with_arrays(
+        relocate, dataset.catalog, inv, dts, dataset.model, **SHIFTS
     )
     assert (res0["datum"], res1["datum"]) == (0.0, 1.0)
     # Depths are below sea level in both; the stations (the datum) move up
@@ -380,7 +368,6 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
                 dataset.inventory,
                 dts,
                 model,
-                output="tables",
                 min_ray_parameter=0.16,
                 **kw,
             )
@@ -452,18 +439,16 @@ def test_relocate_tables_matches_the_catalog_api(dataset, dts):
         "longitude",
         "depth",
     ]
-    table, res = relocate_tables(
+    table = relocate_tables(
         events,
         station_table(dataset.inventory),
         dts,
         dataset.model,
-        return_arrays=True,
         **SHIFTS,
     )
     assert tuple(table.columns) == RESULT_COLUMNS
     assert table["time"].dtype == "datetime64[ns]"
     assert table["relocated"].all() and (table["cluster_size"] == 12).all()
-    assert set(res["timings"]) == {"collect", "tables", "rust"}
     cat = relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS)
     assert type(cat) is Catalog
     for k, event in enumerate(cat):
@@ -534,37 +519,32 @@ def test_table_inputs_are_checked(dataset, dts):
     assert not table["relocated"][0] and pd.isna(table["time"][0])
     assert table["relocated"][1:].all()
     # Without a depth column events start at sea level.
-    _, res = relocate_tables(
+    _, res = with_arrays(
+        relocate_tables,
         events.drop(columns="depth"),
         dataset.inventory,
         dts,
         dataset.model,
-        return_arrays=True,
     )
     assert (res["events"]["depth"][res["events"]["cluster_size"] == 1] == 0).all()
 
 
-def test_outputs_and_inplace(dataset, dts):
+def test_input_kinds_and_inplace(dataset, dts):
     import obsplus.events.schema as pyd
 
-    from aseis.core.tables import EventTables, convert, to_tables
+    from aseis.core.tables import EventTables, to_pydantic, to_tables
 
     args = (dataset.inventory, dts, dataset.model)
-    for kw, err, match in [
-        (dict(output="xml"), ValueError, "output must be one of"),
-        (dict(output="tables", inplace=True), ValueError, "inplace=True modifies"),
-    ]:
-        with pytest.raises(err, match=match):
-            relocate(dataset.catalog, *args, **kw)
+    with pytest.raises(ValueError, match="inplace=True modifies"):
+        relocate(to_tables(dataset.catalog).as_dict(), *args, inplace=True)
     with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
         relocate(list(dataset.catalog), *args)
 
-    # output=None gives the input's kind; every kind gives the same origins.
-    tables = relocate(dataset.catalog, *args, output="tables", **SHIFTS)
-    assert isinstance(tables, EventTables)
+    # Every input kind gives its own kind, with the same origins.
+    tables = to_tables(relocate(dataset.catalog, *args, **SHIFTS))
     new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
     assert len(new) == 12 and new["preferred"].all()
-    pydantic = convert(dataset.catalog, "pydantic")
+    pydantic = to_pydantic(dataset.catalog)
     from_pydantic = relocate(pydantic, *args, **SHIFTS)
     assert isinstance(from_pydantic, pyd.Catalog)
     from_tables = relocate(to_tables(dataset.catalog), *args, **SHIFTS)
@@ -591,7 +571,7 @@ def test_outputs_and_inplace(dataset, dts):
         return lists, own, [str(e.preferred_origin_id) for e in c]
 
     before = snapshot(cat)
-    out, res = relocate(cat, *args, return_arrays=True, **SHIFTS)
+    out = relocate(cat, *args, **SHIFTS)
     assert type(out) is Catalog
     assert snapshot(cat) == before
     assert all(a is not b for a, b in zip(out, cat, strict=True))
@@ -613,7 +593,6 @@ def test_outputs_and_inplace(dataset, dts):
     assert all(e.preferred_focal_mechanism_id is None for e in cat)
     assert out[0].preferred_origin().method_id.id.endswith("growclust")
     assert cat[0].preferred_origin().method_id is None
-    assert set(res["timings"]) == {"catalog", "collect", "tables", "rust", "output"}
     # inplace=True: the input gains the origins and is returned.
     same = relocate(cat, *args, inplace=True, **SHIFTS)
     assert same is cat
@@ -726,21 +705,19 @@ def test_every_keyword_reaches_rust(dataset, dts):
     args = (dataset.catalog, dataset.inventory, dts, dataset.model)
     proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)
     three_d = {"maxlink", "nbeststa", "torgdifmax", "shallow"}
-    _, base = relocate(*args, output="tables", return_arrays=True)
+    _, base = with_arrays(relocate, *args)
     # The datum is the stations' mean elevation, given to Rust in km.
     assert base["settings"]["datum"] == base["datum"] == 0.0
     for key, (rust, value) in NON_DEFAULT.items():
         kw = {key: value, "projection": proj} if key in three_d else {key: value}
-        _, res = relocate(*args, output="tables", return_arrays=True, **kw)
+        _, res = with_arrays(relocate, *args, **kw)
         assert res["settings"][rust] == value, key
         if key in three_d:
             assert res["settings"]["datum"] == "zero"
         else:
             assert base["settings"][rust] != value, key
     # vpvs_factor reaches the GrowClust3D binding too.
-    _, res = relocate(
-        *args, output="tables", return_arrays=True, projection=proj, vpvs_factor=1.8
-    )
+    _, res = with_arrays(relocate, *args, projection=proj, vpvs_factor=1.8)
     assert res["settings"]["vpvs_factor"] == 1.8
     # min_ray_parameter reaches the tables (GrowClust drops turning rays
     # with smaller ray parameters, so far first arrivals change).
@@ -749,8 +726,8 @@ def test_every_keyword_reaches_rust(dataset, dts):
     built = []
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
-        relocate(*args, output="tables", min_ray_parameter=0.16)
-        relocate(*args, output="tables")
+        relocate(*args, min_ray_parameter=0.16)
+        relocate(*args)
     cut, full = built
     assert cut.p.shape == full.p.shape == (len(full.distance), len(full.depth))
     assert not np.array_equal(cut.p, full.p, equal_nan=True)
@@ -777,12 +754,12 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
         bad = stations.copy()
         bad.loc[bad["station"] == first, column] = np.nan
         with pytest.warns(MissingStationWarning, match=first):
-            table, res = relocate_tables(
+            table, res = with_arrays(
+                relocate_tables,
                 events_table(dataset.catalog),
                 bad,
                 dts,
                 dataset.model,
-                return_arrays=True,
                 **SHIFTS,
             )
         used = res["summary"]["n_dt_p"] + res["summary"]["n_dt_s"]

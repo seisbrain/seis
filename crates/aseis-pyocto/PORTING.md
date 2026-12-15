@@ -22,7 +22,7 @@ The original is PyOcto 0.2.2 by Jannes Münchmeyer (MIT; Münchmeyer, 2024, Seis
 | `associator.py`: `OctoAssociator` (`associate`, second passes, `associate_seisbench`, `associate_gamma`, `associate_real`, `inventory_to_df`, `get_crs`, `from_area`, `transform_stations`, `transform_events`, `to_nonlinloc`) | `aseis.pyocto.compat` |
 | `python_bindings.cpp` | `crates/aseis-py/src/pyocto.rs` (`aseis._aseis.pyocto`) |
 
-New: `aseis.pyocto.associate` (unassociated picks of an aseis pick table and an inventory in, an ObsPy or pydantic catalog or event tables out), `associate_tables`, `associate_arrays`, `resolve_model` and `travel_time_table` (tables from a 1D aseis velocity model (`aseis.core.velocity.layered_model`)).
+New: `aseis.pyocto.associate` (unassociated picks of an aseis pick table and an inventory in, event tables out: a pick table is not a catalog, so the return type is fixed), `associate_tables`, `associate_arrays`, `resolve_model` and `travel_time_table` (tables from a 1D aseis velocity model (`aseis.core.velocity.layered_model`)).
 
 ## Out of scope
 

@@ -160,7 +160,7 @@ os.chdir(home)
 
 ## Configuration
 
-`None` takes the value in `aseis.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`); `output` and `inplace` are in [Inputs and outputs](basics.qmd#output-and-inplace).
+`None` takes the value in `aseis.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`); `inplace` is in [Inputs and outputs](basics.qmd#results-and-inplace).
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|

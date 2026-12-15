@@ -519,8 +519,7 @@ def catalog_differential_times(
     min_links: int | None = None,
     min_observations: int | None = None,
     max_observations: int | None = None,
-    return_arrays: bool = False,
-) -> pd.DataFrame | tuple[pd.DataFrame, dict]:
+) -> pd.DataFrame:
     """
     Catalog differential times of a catalog's picks, selected by ph2dt.
 
@@ -550,8 +549,6 @@ def catalog_differential_times(
     max_observations : int, default 50
         Observations kept per pair, nearest stations first, flagged picks in addition
         (MAXOBS).
-    return_arrays : bool, default False
-        Also return the dict of arrays of :func:`catalog_differential_times_arrays`.
 
     Returns
     -------
@@ -563,8 +560,8 @@ def catalog_differential_times(
         (ph2dt's (|w1| + |w2|) / 2 of the two picks, as in
         :func:`aseis.core.relative.catalog_differential_times`; never negative), ``cc``
         (NaN: no correlation) and ``kind`` ("ct")) with the columns ``pick_id_1``,
-        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added. With
-        ``return_arrays``, the tuple ``(table, arrays)``.
+        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added.
+        :func:`catalog_differential_times_arrays` gives the raw arrays.
 
     Warns
     -----
@@ -616,8 +613,7 @@ def catalog_differential_times(
     out = catalog_differential_times_arrays(
         inputs.events, inputs.stations, cols, **options
     )
-    frame = dt_frame(out["dt"], picks, cols["time"])
-    return (frame, out) if return_arrays else frame
+    return dt_frame(out["dt"], picks, cols["time"])
 
 
 #: Columns of :func:`relocate_tables` (the names of the origins table of
@@ -651,7 +647,7 @@ ORIGIN_COLUMNS = (
 )
 
 #: Keywords of :func:`relocate_tables` and :func:`relocate` (besides
-#: ``output`` and ``inplace``): the data, ph2dt
+#: ``inplace``): the data, ph2dt
 #: (:func:`catalog_differential_times`), and hypoDD
 #: (:func:`relocate_arrays`). ``max_distance`` goes to both programs.
 _KEYWORDS = (
@@ -759,9 +755,8 @@ def _run(
     keep_picks: bool = False,
 ):
     """Collect, relocate and tabulate; see :func:`relocate_tables`. Returns the
-    inputs, the table and the arrays of :func:`relocate_arrays`. The picks
-    are read only for ph2dt, or when ``keep_picks`` (an output built from
-    the tables)."""
+    inputs and the table. The picks are read only for ph2dt, or when
+    ``keep_picks`` (an output built from the tables)."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     use_catalog = _check(opt, velocity_model)
     ph2dt_picks = use_catalog and opt["catalog_dt"] is None
@@ -807,7 +802,7 @@ def _run(
         cross_dt=cross_dt,
         **_hypodd_options(opt, solver),
     )
-    return inputs, _origin_frame(inputs, result), result
+    return inputs, _origin_frame(inputs, result)
 
 
 def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
@@ -917,8 +912,7 @@ def relocate_tables(
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
-    return_arrays: bool = False,
-) -> pd.DataFrame | tuple[pd.DataFrame, dict]:
+) -> pd.DataFrame:
     """
     Relocate events with HypoDD's double-difference method into a table.
 
@@ -984,8 +978,6 @@ def relocate_tables(
     lsqr_errors : bool, default False
         Report LSQR location errors (NaN otherwise); they are not comparable with
         hypoDD's.
-    return_arrays : bool, default False
-        Also return the dict of arrays of :func:`relocate_arrays`.
 
     Returns
     -------
@@ -1010,8 +1002,7 @@ def relocate_tables(
         numbers of P and S differential times used, all data (``n_dt_p``, ``n_dt_s``, as
         in :mod:`aseis.growclust`) and by kind (``n_cc_p``, ``n_cc_s``
         cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by
-        kind (s; ``rms_cc``, ``rms_ct``). With ``return_arrays``, the tuple ``(table,
-        arrays)``.
+        kind (s; ``rms_cc``, ``rms_ct``). :func:`relocate_arrays` gives the raw arrays.
 
     Raises
     ------
@@ -1097,8 +1088,7 @@ def relocate_tables(
     errors within the cluster.
     """
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
-    _, frame, arrays = _run(catalog, stations, velocity_model, options)
-    return (frame, arrays) if return_arrays else frame
+    return _run(catalog, stations, velocity_model, options)[1]
 
 
 def relocate(
@@ -1127,9 +1117,7 @@ def relocate(
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
-    output: str | None = None,
     inplace: bool = False,
-    return_arrays: bool = False,
 ):
     """
     Relocate a catalog with HypoDD's double-difference method.
@@ -1196,27 +1184,24 @@ def relocate(
     lsqr_errors : bool, default False
         Report LSQR location errors (NaN otherwise); they are not comparable with
         hypoDD's.
-    output : str, optional
-        "pydantic", "obspy" or "tables"; by default the kind of ``catalog``
-        (:func:`aseis.core.tables.check_output`).
     inplace : bool, default False
-        Add the results to ``catalog`` itself (of the output's kind) and return it;
-        otherwise ``catalog`` is not changed (see Notes).
-    return_arrays : bool, default False
-        Also return the dict of arrays of :func:`relocate_arrays`.
+        Add the results to ``catalog`` itself and return it; otherwise ``catalog`` is
+        not changed (see Notes).
 
     Returns
     -------
     Catalog or EventTables
-        The catalog with the results, of the kind ``output`` names (an ObsPy or obsplus
-        pydantic Catalog, or :class:`aseis.core.tables.EventTables`). Every relocated
-        event gets a new preferred origin (method ``smi:local/aseis/method/hypodd``)
-        whose comment gives its cluster and the data used, with the errors as origin
-        uncertainty, depth and time errors (95% confidence level) when the solver gives
-        them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did not relocate
-        keep their origins and get a comment saying why; events skipped for an
-        incomplete origin are unchanged. :func:`relocate_tables` gives the results as
-        one table. With ``return_arrays``, the tuple ``(catalog, arrays)``.
+        The catalog with the results, of the kind of ``catalog`` (an ObsPy or
+        obsplus pydantic Catalog or Event, or
+        :class:`aseis.core.tables.EventTables`). Every relocated event gets a
+        new preferred origin (method ``smi:local/aseis/method/hypodd``) whose
+        comment gives its cluster and the data used, with the errors as origin
+        uncertainty, depth and time errors (95% confidence level) when the solver
+        gives them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did
+        not relocate keep their origins and get a comment saying why; events
+        skipped for an incomplete origin are unchanged. :func:`relocate_tables`
+        gives the results as one table, and :func:`relocate_arrays` the raw
+        arrays.
 
     Raises
     ------
@@ -1302,19 +1287,13 @@ def relocate(
     errors within the cluster.
 
     With ``inplace=False`` results share unchanged objects with the input; deepcopy to
-    edit them: an object output of the input's kind has a shallow copy of every event,
+    edit them: an object result has a shallow copy of every event,
     with its own lists, holding the same picks, origins and other objects as
     ``catalog``.
     """
-    output = T.check_output(output, source=catalog, inplace=inplace)
+    kind = T.check_input(catalog, inplace=inplace)
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
-    # An output built from the tables carries their picks; an object output
-    # keeps the source's.
-    from_tables = output == "tables" or T.object_kind(catalog) == "tables"
-    inputs, frame, arrays = _run(
-        catalog, stations, velocity_model, options, from_tables
-    )
-    out = T.output_results(
-        catalog, inputs.tables, results(frame), output=output, inplace=inplace
-    )
-    return (out, arrays) if return_arrays else out
+    # A tables result carries the tables' picks; an object result keeps the
+    # source's.
+    inputs, frame = _run(catalog, stations, velocity_model, options, kind == "tables")
+    return T.output_results(catalog, inputs.tables, results(frame), inplace=inplace)

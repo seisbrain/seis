@@ -153,7 +153,7 @@ print(tables)
 print(aio.read_picks(folder / "catalog.xml").columns[:6].tolist())
 ```
 
-To get an ObsPy or obsplus catalog of the tables, use `aseis.core.from_tables`.
+To get an ObsPy or obsplus catalog of the tables, use `aseis.core.to_obspy` or `aseis.core.to_pydantic`.
 
 ## Optional dependencies
 

@@ -373,7 +373,7 @@ def test_low_level_grid_functions():
     (r,) = res
     assert set(r) == {"times", "angles"}
     assert r["times"].dtype == np.float32 and r["angles"].dtype == np.float32
-    t = G.travel_time(
+    t = G.travel_time_and_angles(
         G.time_dataset(
             G.make_grid(
                 r["times"][0],
@@ -395,7 +395,6 @@ def test_low_level_grid_functions():
         3.0,
         4.0,
         0.0,
-        with_angles=True,
     )
     assert t["time"] == pytest.approx(1.0, rel=0.01)
     assert 80 < t["takeoff_angle"] < 100 and t["ray_quality"] > 0
@@ -828,7 +827,8 @@ def test_grid2time_runs_on_the_aseis_pool():
     """Travel-time grids (Grid2Time, angles, projections) run on aseis's
     pool, never on rayon's global one."""
     assert_runs_on_aseis_pool(
-        DATASET + "nll.travel_time_grids(d.inventory, d.model, grid_spacing=1.0)\n",
+        DATASET
+        + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1.0)\n",
         threads=3,
     )
 
@@ -838,7 +838,7 @@ def test_locate_runs_on_the_aseis_pool(tmp_path):
     """Locations on grids read from files (so no grid is computed in the
     checked process) run on aseis's pool."""
     ds = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)
-    grids = nll.travel_time_grids(
+    grids = nll.travel_time_angle_grids(
         ds.inventory, ds.model, grid_spacing=1.0, directory=tmp_path
     )
     assert_runs_on_aseis_pool(

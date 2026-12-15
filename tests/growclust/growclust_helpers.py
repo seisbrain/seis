@@ -274,3 +274,11 @@ class Draws(shared.Draws):
 
 #: :func:`shared.seeded_cases` with the draws above.
 seeded_cases = partial(shared.seeded_cases, draws=Draws)
+
+
+def with_arrays(call, *args, **kwargs):
+    """``call(*args, **kwargs)`` and the arrays of its :func:`relocate_arrays`
+    call (None without one), which it does not return."""
+    return shared.spy_arrays(
+        "aseis.growclust.core.relocate_arrays", call, *args, **kwargs
+    )

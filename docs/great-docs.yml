@@ -152,6 +152,7 @@ reference:
         - nonlinloc.locate
         - nonlinloc.locate_arrays
         - nonlinloc.travel_time_grids
+        - nonlinloc.travel_time_angle_grids
         - nonlinloc.pdf_grid
     - subtitle: NonLinLoc files
       contents:
@@ -253,7 +254,8 @@ reference:
         - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables
-        - core.from_tables
+        - core.to_obspy
+        - core.to_pydantic
         - core.station_table
         - core.channel_table
         - core.pick_table
@@ -271,6 +273,7 @@ reference:
         - core.grid.interpolate
         - core.grid.interpolate_latlon
         - core.grid.travel_time
+        - core.grid.travel_time_and_angles
         - core.grid.station_label
         - core.grid.projection_of
     - title: Examples

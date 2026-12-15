@@ -108,7 +108,7 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     Formats: ``quakeml``, and ObsPy's event formats by name
     (``format="NORDIC"``, ...); content no aseis format recognizes is read
     by ObsPy if it can. For an ObsPy or pydantic catalog, convert the
-    tables with :func:`aseis.core.from_tables`.
+    tables with :func:`aseis.core.to_obspy` or :func:`aseis.core.to_pydantic`.
 
     ``source`` is a path, ``bytes`` or a file object (compressed or not),
     or literal text through ``text=``; ``format`` names the format

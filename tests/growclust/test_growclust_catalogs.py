@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 
@@ -56,8 +57,8 @@ def clean(dataset, dts):
 def run(cat, dataset, dts, **kw):
     """The new preferred origins (None for an event that keeps its own) as
     (time ns, latitude, longitude, depth) and the binding results."""
-    out, res = relocate(
-        cat, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS, **kw
+    out, res = with_arrays(
+        relocate, cat, dataset.inventory, dts, dataset.model, **SHIFTS, **kw
     )
     rows = []
     for e in out:
@@ -134,41 +135,34 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
 
 @pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
-def test_event_index_names_catalog_positions(dataset, dts, dropped):
-    """``event_index`` gives each result row's position in the catalog,
-    also when the tables leave an event out (at the start or in the
-    middle); before it gave the row of the events table."""
+def test_results_reach_their_events(dataset, dts, dropped):
+    """Each result row reaches its event of the catalog, also when the
+    tables leave an event out (at the start or in the middle), which stays
+    unchanged."""
     cat = dataset.catalog.copy()
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
-        out, res = relocate(
-            cat, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
+        out, res = with_arrays(
+            relocate, cat, dataset.inventory, dts, dataset.model, **SHIFTS
         )
-    want = [k for k in range(len(cat)) if k != dropped]
-    np.testing.assert_array_equal(res["event_index"], want)
-    assert res["event_index"].dtype == np.int64
-    for row, k in enumerate(res["event_index"]):
+    kept = [k for k in range(len(cat)) if k != dropped]
+    assert len(res["events"]["latitude"]) == len(kept)
+    for row, k in enumerate(kept):
         o = out[k].preferred_origin()
         assert (o.latitude, o.depth) == (
             res["events"]["latitude"][row],
             res["events"]["depth"][row] * 1000.0,
         )
-    # Tables input: the row of the events table.
-    tables = to_tables(dataset.catalog)
-    _, res = relocate(
-        tables, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
-    )
-    np.testing.assert_array_equal(res["event_index"], np.arange(len(cat)))
+    assert len(out[dropped].origins) == 1
 
 
 @pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
-def test_event_index_of_a_mapping_of_tables(dataset, dts, dropped):
-    """For a mapping of tables, ``event_index`` is the row of its
-    ``events`` table, also when the tables leave an event out (here one
-    whose time datetime64[ns] cannot hold, in a datetime64[us] column);
-    an event that only another table names has -1. Before: the row of the
-    normalized tables, shifted by every event left out."""
+def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
+    """For a mapping of tables, each result row reaches its event, also
+    when the tables leave an event out (here one whose time
+    datetime64[ns] cannot hold, in a datetime64[us] column), and events
+    that only another table names are relocated too."""
     import obsplus
 
     ev = obsplus.events_to_df(dataset.catalog)
@@ -176,37 +170,57 @@ def test_event_index_of_a_mapping_of_tables(dataset, dts, dropped):
     ev.loc[dropped, "time"] = pd.Timestamp("2300-01-01")
     ev.index = ev.index + 100  # (not the positions)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
-        out, res = relocate(
-            {"events": ev},
-            dataset.inventory,
-            dts,
-            dataset.model,
-            return_arrays=True,
-            **SHIFTS,
+        out, res = with_arrays(
+            relocate, {"events": ev}, dataset.inventory, dts, dataset.model, **SHIFTS
         )
-    want = [k for k in range(len(ev)) if k != dropped]
-    np.testing.assert_array_equal(res["event_index"], want)
+    kept = [k for k in range(len(ev)) if k != dropped]
     new = out.origins[out.origins["method_id"].str.endswith("growclust")]
     lat = dict(zip(new["event_id"], new["latitude"], strict=True))
-    for row, k in enumerate(res["event_index"]):
+    assert len(lat) == len(kept)
+    for row, k in enumerate(kept):
         assert lat[ev["event_id"].iloc[k]] == res["events"]["latitude"][row]
-    # An event named only by the origins table comes last, with -1.
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events.drop(index=3), "origins": tables.origins}
-    _, res = relocate(
-        mapping, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
+    for given in (mapping, {"origins": tables.origins}):
+        out = relocate(given, dataset.inventory, dts, dataset.model, **SHIFTS)
+        assert out.origins["method_id"].str.endswith("growclust").sum() == 12
+
+
+def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
+    """A mapping of tables gives what its EventTables give: its picks,
+    arrivals and amplitudes stay in the result (GrowClust reads none of
+    them, but the result is built from the tables)."""
+    tables = to_tables(dataset.catalog)
+    pick = tables.picks.iloc[:1]
+    origin = tables.origins[tables.origins["event_id"] == pick["event_id"].iloc[0]]
+    common = {
+        "event_id": pick["event_id"].to_numpy(),
+        "pick_id": pick["resource_id"].to_numpy(),
+    }
+    arrivals = pd.DataFrame(
+        {
+            **common,
+            "origin_id": origin["resource_id"].to_numpy()[:1],
+            "resource_id": ["smi:x/arrival"],
+            "phase": pick["phase_hint"].to_numpy(),
+        }
     )
-    np.testing.assert_array_equal(res["event_index"], [*range(11), -1])
-    # Without an events table every event is named only by other tables.
-    _, res = relocate(
-        {"origins": tables.origins},
-        dataset.inventory,
-        dts,
-        dataset.model,
-        return_arrays=True,
-        **SHIFTS,
+    amplitudes = pd.DataFrame(
+        {**common, "resource_id": ["smi:x/amplitude"], "generic_amplitude": [1e-6]}
     )
-    np.testing.assert_array_equal(res["event_index"], [-1] * 12)
+    given = dict(tables.as_dict(), arrivals=arrivals, amplitudes=amplitudes)
+    tables = to_tables(given)
+    args = (dataset.inventory, dts, dataset.model)
+    want = relocate(tables, *args, **SHIFTS)
+    got = relocate(tables.as_dict(), *args, **SHIFTS)
+    for name in ("picks", "arrivals", "amplitudes"):
+        assert len(getattr(tables, name)), name
+        pd.testing.assert_frame_equal(getattr(got, name), getattr(tables, name))
+        pd.testing.assert_frame_equal(getattr(want, name), getattr(tables, name))
+    ids = ["resource_id", "creation_time", "comments"]  # (new ids per call)
+    pd.testing.assert_frame_equal(
+        got.origins.drop(columns=ids), want.origins.drop(columns=ids)
+    )
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
@@ -368,9 +382,9 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
     """Pydantic resource ids in the events table give their id, as in the
     differential times (before: their repr, so that no differential time
     matched an event and nothing was relocated)."""
-    from aseis.core.tables import convert
+    from aseis.core.tables import to_pydantic
 
-    pydantic = convert(dataset.catalog, "pydantic")
+    pydantic = to_pydantic(dataset.catalog)
     ev = events_table(dataset.catalog)
     plain = relocate_tables(ev, dataset.inventory, dts, dataset.model, **SHIFTS)
     rids = ev.assign(event_id=[e.resource_id for e in pydantic.events])
@@ -477,8 +491,8 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     ev["time"] = ev["time"] + pd.to_timedelta(np.arange(len(ev)) * 37 + 1, "ns")
     alone = ev["event_id"][11]
     d = dts[(dts["event_id_1"] != alone) & (dts["event_id_2"] != alone)]
-    table, res = relocate_tables(
-        ev, dataset.inventory, d, dataset.model, return_arrays=True, **SHIFTS
+    table, res = with_arrays(
+        relocate_tables, ev, dataset.inventory, d, dataset.model, **SHIFTS
     )
     assert not table["relocated"][11] and table["relocated"][:11].all()
     assert table["time"][11] == ev["time"][11]
@@ -499,8 +513,8 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
 
     ev = events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
-    table, res = relocate_tables(
-        at, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
+    table, res = with_arrays(
+        relocate_tables, at, dataset.inventory, dts, dataset.model, **SHIFTS
     )
     offsets = res["events"]["time_offset"]
     assert (offsets > 0).any() and (offsets < 0).any()
@@ -509,8 +523,8 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     end = np.iinfo(np.int64).max - 50_000
     late = ev.assign(time=np.full(len(ev), np.datetime64(end, "ns")))
     with pytest.warns(TimeOutOfRangeWarning) as record:
-        table, res = relocate_tables(
-            late, dataset.inventory, dts, dataset.model, return_arrays=True, **SHIFTS
+        table, res = with_arrays(
+            relocate_tables, late, dataset.inventory, dts, dataset.model, **SHIFTS
         )
     lost = res["events"]["time_offset"] * 1e9 > 50_000
     assert 0 < lost.sum() < len(ev)
@@ -629,13 +643,13 @@ def test_shared_result_columns(dataset, dts):
     assert "depth_uncertainty" in RESULT_COLUMNS
     assert "vertical_uncertainty" not in RESULT_COLUMNS
     ev = events_table(dataset.catalog)
-    table, res = relocate_tables(
+    table, res = with_arrays(
+        relocate_tables,
         ev,
         dataset.inventory,
         dts.assign(cc=0.9),
         dataset.model,
         n_bootstrap=4,
-        return_arrays=True,
         **SHIFTS,
     )
     assert table["cluster_size"].eq(12).all()

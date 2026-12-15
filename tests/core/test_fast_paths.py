@@ -19,6 +19,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from shared import as_kind
 
 from aseis.core import relative, select, times
 from aseis.core import tables as T
@@ -194,7 +195,7 @@ def _catalog(read_far=False):
 class TestReadPicks:
     @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
     def test_same_tables_without_picks(self, kind):
-        cat = T.convert(_catalog(), kind)
+        cat = as_kind(_catalog(), kind)
         full = T.to_tables(cat)
         part = T.to_tables(cat, read_picks=False)
         for name in T.TABLES:
@@ -214,25 +215,24 @@ class TestReadPicks:
         out = T.output_results(cat, part, res)
         assert [len(e.picks) for e in out.events] == [1, 1]  # the source's
         assert [len(e.origins) for e in out.events] == [2, 2]
-        assert len(T.output_results(cat, part, res, output="tables").origins) == 4
-        assert all(not e.picks for e in T.from_tables(part, kind).events)
+        assert len(T.attach(part, res).origins) == 4
+        assert all(not e.picks for e in as_kind(part, kind).events)
 
     @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    @pytest.mark.parametrize("output", ["obspy", "tables"])
-    def test_new_ids_checked_against_the_source(self, kind, output):
+    def test_new_ids_checked_against_the_source(self, kind):
         # Unread pick tables are not empty ones: a new pick (amplitude,
         # arrival) repeating a source object's id raises, as with full tables.
-        cat = T.convert(_catalog(), kind)
+        cat = as_kind(_catalog(), kind)
         part = T.to_tables(cat, read_picks=False)
         assert part.unread == set(T.PICK_TABLES) == part.copy().unread
         assert "unread=" in repr(part) and not T.to_tables(cat).unread
         first = T.to_tables(cat).picks.iloc[[0]]
         for full in (T.to_tables(cat), part):
             with pytest.raises(ValueError, match="new picks repeat resource ids"):
-                T.output_results(cat, full, {"picks": first}, output=output)
+                T.output_results(cat, full, {"picks": first})
         amp = T.to_tables(cat).amplitudes.iloc[[1]]
         with pytest.raises(ValueError, match="new amplitudes repeat"):
-            T.output_results(cat, part, {"amplitudes": amp}, output=output)
+            T.output_results(cat, part, {"amplitudes": amp})
         origins = T.to_tables(cat).origins.iloc[[0]]
         arrivals = T.to_tables(cat).arrivals.iloc[[0]]
         with pytest.raises(ValueError, match="new arrivals repeat"):
@@ -243,18 +243,14 @@ class TestReadPicks:
                     "origins": origins.assign(resource_id="smi:o"),
                     "arrivals": arrivals.assign(origin_id="smi:o"),
                 },
-                output=output,
             )
         # A new id is fine, and the output keeps the source's pick.
         fresh = first.assign(resource_id="smi:fp/new")
-        out = T.output_results(cat, part, {"picks": fresh}, output=output)
-        if output == "tables":
-            assert out.picks["resource_id"].tolist() == ["smi:fp/new"]
-            assert out.unread == part.unread
-        else:
-            assert [len(e.picks) for e in out.events] == [2, 1]
+        out = T.output_results(cat, part, {"picks": fresh})
+        assert [len(e.picks) for e in out.events] == [2, 1]
         # A tables source has no objects to repeat (its output is the tables').
-        assert len(T.output_results(part, part, {"picks": first}).picks) == 1
+        out = T.output_results(part, part, {"picks": first})
+        assert len(out.picks) == 1 and out.unread == part.unread
 
     def test_checks_still_apply(self):
         cat = _catalog(read_far=True)
@@ -297,7 +293,7 @@ class TestReadPicks:
                 ),
             }
         )
-        cat = T.from_tables(t, "obspy")
+        cat = T.to_obspy(t)
 
         part = best_time(lambda: T.to_tables(cat, read_picks=False))
         full = best_time(lambda: T.to_tables(cat))

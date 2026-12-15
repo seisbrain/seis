@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import time as _time
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TypeGuard
@@ -1071,7 +1070,6 @@ def _model_grids(model: xr.Dataset, stas: pd.DataFrame, arrays: dict):
         model,
         phases=phases,
         mode="3D",
-        angles=False,
     )
 
 
@@ -1110,7 +1108,6 @@ def relocate_tables(
     torgdifmax: float | None = None,
     shallow: str | None = None,
     legacy_growclust: bool | None = None,
-    return_arrays: bool = False,
 ):
     """
     Relocate events given as tables with GrowClust or GrowClust3D.
@@ -1207,12 +1204,10 @@ def relocate_tables(
         GrowClust3D: read the projections of grids (and ``projection``) as
         GrowClust3D does, mapping NonLinLoc's ellipsoids to PROJ's (see
         Notes).
-    return_arrays : bool, default False
-        Also return the engine's result dictionary.
 
     Returns
     -------
-    pandas.DataFrame or tuple of (pandas.DataFrame, dict)
+    pandas.DataFrame
         One row per input event, in input order, with the columns of
         :data:`RESULT_COLUMNS`: ``event_id`` (text), ``time``
         (datetime64[ns]; the input time shifted by the relocation's time
@@ -1226,12 +1221,9 @@ def relocate_tables(
         ``cluster_size``, ``n_pairs``, ``n_dt_p`` and ``n_dt_s`` (the
         event's P and S differential times in its cluster's residuals: its
         data with a correlation of at least ``min_cc`` at stations within
-        ``max_station_distance``), ``rms_p`` and ``rms_s``. With
-        ``return_arrays``, the tuple ``(table, results)``: the binding's
-        dict (see :func:`relocate_arrays`; depths in km) with
-        ``event_index`` (the ``events`` row of each result row) and
-        ``timings`` (seconds spent collecting the inputs, ``collect``,
-        building tables, ``tables``, and in Rust, ``rust``).
+        ``max_station_distance``), ``rms_p`` and ``rms_s``.
+        :func:`relocate_arrays` gives the raw arrays (cluster merges and
+        bootstrap samples included).
 
     Raises
     ------
@@ -1290,9 +1282,9 @@ def relocate_tables(
     Stations: the first channel (row) of a network and station is used.
     With a velocity model and no projection, GrowClust puts every station
     at its datum, the mean elevation of the stations that the differential
-    times use (``results["datum"]``), as the original does with station
-    elevations (station list format 2); with a projection the stations are
-    at sea level. Event depths stay below sea level either way.
+    times use, as the original does with station elevations (station list
+    format 2); with a projection the stations are at sea level. Event
+    depths stay below sea level either way.
 
     The velocity model's top layer is extended up to the datum if it
     starts below it, and the part above the datum is cut off (see
@@ -1357,15 +1349,12 @@ def relocate_tables(
         len(differential_times),
         config,
     )
-    tic = _time.perf_counter()
     ids, ns, rows, arrays, stas = _inputs(
         events,
         stations,
         differential_times,
         DEFAULTS["tdifmax"] if tdifmax is None else tdifmax,
     )
-    timings = {"collect": _time.perf_counter() - tic}
-    tic = _time.perf_counter()
     model_frame = None
     if model_3d:
         model_frame = G.projection_of(velocity_model)
@@ -1374,8 +1363,6 @@ def relocate_tables(
         unique, p_idx, s_idx, projection = _station_grids(
             grids, stas, arrays, projection, legacy_growclust is True, model_frame
         )
-        timings["tables"] = _time.perf_counter() - tic
-        tic = _time.perf_counter()
         results = relocate_arrays(
             **arrays,
             grids=unique,
@@ -1403,18 +1390,12 @@ def relocate_tables(
         )
         if projection is None:
             config["datum"] = datum
-        timings["tables"] = _time.perf_counter() - tic
-        tic = _time.perf_counter()
         results = relocate_arrays(
             **arrays, tables=tables, projection=projection, **config
         )
-    timings["rust"] = _time.perf_counter() - tic
     if results["warnings"]:
         aw.warn(TravelTimeWarning, "GrowClust: " + "; ".join(results["warnings"]))
-    results["event_index"] = rows.astype(np.int64)
-    results["timings"] = timings
-    table = _result_table(ids, ns, events, rows, results)
-    return (table, results) if return_arrays else table
+    return _result_table(ids, ns, events, rows, results)
 
 
 def _shifted(ns: np.ndarray, seconds: np.ndarray) -> np.ndarray:

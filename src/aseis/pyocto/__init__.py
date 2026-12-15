@@ -1,8 +1,10 @@
 """
 PyOcto (Münchmeyer, 2024) phase association computed by the Rust port.
-:func:`associate` groups the P and S picks of a pick table into events of
-an ObsPy catalog, ready to be located (:func:`aseis.hypoinverse.locate`,
-:func:`aseis.nonlinloc.locate`) or relocated; :func:`associate_arrays` and
+:func:`associate` groups the P and S picks of a pick table into events,
+returned as event tables (:class:`aseis.core.EventTables`, which
+:func:`aseis.core.to_obspy` makes an ObsPy catalog), ready to be located
+(:func:`aseis.hypoinverse.locate`, :func:`aseis.nonlinloc.locate`) or
+relocated; :func:`associate_arrays` and
 :func:`associate_tables` work on arrays and on PyOcto's DataFrames, with the
 settings and their defaults in :data:`DEFAULTS`. :class:`OctoAssociator`
 and the model classes take PyOcto's arguments, so PyOcto scripts only need

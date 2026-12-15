@@ -14,7 +14,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
-from shared import SAMPLE_SEED
+from shared import SAMPLE_SEED, as_kind
 
 from aseis.core import schema
 from aseis.core import tables as T
@@ -133,7 +133,7 @@ def test_fuzz_reaches_times():
 
 def _check_round_trip(t, output):
     assert list(t.picks.columns) == list(schema.PICK_SCHEMA)
-    back = T.to_tables(T.from_tables(t, output))
+    back = T.to_tables(as_kind(t, output))
     cols = [c for c, k in schema.PICK_SCHEMA.items() if k != "time"]
     pd.testing.assert_frame_equal(
         t.picks[cols].sort_values("resource_id").reset_index(drop=True),
@@ -200,10 +200,10 @@ def test_speed(output):
     time bound to catch; test_no_validation_or_deepcopy pins them.
     """
     t = _bench_tables(200, 32)
-    obj = T.from_tables(t, output)
+    obj = as_kind(t, output)
     assert len(T.to_tables(obj).picks) == 6400
     unit = _unit()
-    build = best_time(lambda: T.from_tables(t, output), rounds=3) / unit
+    build = best_time(lambda: as_kind(t, output), rounds=3) / unit
     read = best_time(lambda: T.to_tables(obj), rounds=3) / unit
     assert read < 0.4, read
     assert build < (1.0 if output == "pydantic" else 2.5), build
@@ -228,7 +228,7 @@ def test_no_validation_or_deepcopy(monkeypatch):
 
     rich = rich_catalog(3)
     t = T.to_tables(rich)
-    obspy_cat = T.from_tables(t, "obspy")
+    obspy_cat = T.to_obspy(t)
     obspy_t = T.to_tables(obspy_cat)
     origins = T.new_rows(
         "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
@@ -247,12 +247,12 @@ def test_no_validation_or_deepcopy(monkeypatch):
             and cls is not ev.CreationInfo
         ):
             monkeypatch.setattr(cls, "__init__", forbidden)
-    assert len(T.from_tables(t, "pydantic").events) == 3
-    assert len(T.from_tables(t, "obspy").events) == 3
+    assert len(T.to_pydantic(t).events) == 3
+    assert len(T.to_obspy(t).events) == 3
     results = {"origins": origins}
-    out = T.output_results(rich, t, results, output="obspy")
+    out = T.output_results(rich, t, results)
     assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
-    out = T.output_results(obspy_cat, obspy_t, results, output="pydantic")
+    out = T.output_results(obspy_cat, obspy_t, results)
     assert len(out.events[0].origins) == len(obspy_cat.events[0].origins) + 1
 
 
@@ -265,7 +265,7 @@ def test_pick_table_speed():
     """
     from aseis.core.events import pick_table
 
-    cat = T.from_tables(_bench_tables(200, 32), "obspy")
+    cat = T.to_obspy(_bench_tables(200, 32))
     assert len(pick_table(cat)) == 6400
     cost = best_time(lambda: pick_table(cat), rounds=3) / _unit()
     assert cost < 0.6, cost

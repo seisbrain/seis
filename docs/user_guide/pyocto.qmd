@@ -13,13 +13,14 @@ from aseis import core, testing
 
 ds = testing.make_synthetic_dataset()
 picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
-cat = octo.associate(picks, ds.inventory, ds.model, zlim=(0, 30),
-                     n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
-print(len(cat), len(cat[0].picks))  # 6 32
-located = hypo.locate(cat, ds.inventory, ds.model)
+events = octo.associate(picks, ds.inventory, ds.model, zlim=(0, 30),
+                        n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
+print(len(events.events), len(events.picks))  # 6 192
+located = hypo.locate(events, ds.inventory, ds.model)
+cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
-`picks` is a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`); P and S first arrivals are associated (`Pg`, `Sn` ... count), other picks are left out with a warning. The result is a catalog with one event per association: a preferred origin (PyOcto's location, method `pyocto`), the event's picks and their arrivals, ready for `aseis.hypoinverse.locate`, `aseis.nonlinloc.locate`, `aseis.growclust.relocate` or `aseis.hypodd.relocate`.
+`picks` is a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`); P and S first arrivals are associated (`Pg`, `Sn` ... count), other picks are left out with a warning. A pick table is not a catalog, so the result is always event tables (`aseis.core.EventTables`) with one event per association: a preferred origin (PyOcto's location, method `pyocto`), the event's picks and their arrivals, ready for `aseis.hypoinverse.locate`, `aseis.nonlinloc.locate`, `aseis.growclust.relocate` or `aseis.hypodd.relocate`. `core.to_obspy` and `core.to_pydantic` convert them to a catalog.
 
 `model` is a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; a travel-time table is computed with aseis's 2D eikonal solver), a `(vp, vs)` pair of velocities, or a PyOcto table file. The search uses a transverse Mercator projection centred on the stations (`projection` to change it), the stations' extent plus `padding` km, and `zlim` km below sea level.
 
@@ -27,7 +28,7 @@ Scripts written for PyOcto run unchanged with `import aseis.pyocto as pyocto` in
 
 ## Configuration
 
-Options left `None` take the value in `aseis.pyocto.DEFAULTS`. For `output` see [Output and inplace](basics.qmd#output-and-inplace).
+Options left `None` take the value in `aseis.pyocto.DEFAULTS`.
 
 | Option | Default | Meaning |
 |---|---|---|

@@ -377,9 +377,7 @@ def focal_mechanisms(
     max_depth: float | None = None,
     seed: int | None = None,
     legacy_hash_v12: bool | None = None,
-    output: str | None = None,
     inplace: bool = False,
-    return_arrays: bool = False,
 ):
     """
     Compute focal mechanisms of a catalog with HASH (Hardebeck & Shearer).
@@ -463,22 +461,16 @@ def focal_mechanisms(
         Seed of the random perturbations.
     legacy_hash_v12 : bool, default False
         Reproduce HASH v1.2's gap, misfit and probability bugs.
-    output : str, optional
-        ``"pydantic"``, ``"obspy"`` or ``"tables"``; by default the kind of
-        ``catalog``.
     inplace : bool, default False
         Add the mechanisms to the events of ``catalog`` and return it.
-    return_arrays : bool, default False
-        Also return the dict of arrays of :func:`focal_mechanisms_arrays`
-        (None when no event has a usable origin).
 
     Returns
     -------
     Catalog or EventTables
-        The catalog with HASH focal mechanisms added: each event's solutions
-        (the most likely one and its multiples), the most likely one as its
-        preferred focal mechanism. With ``return_arrays``, the tuple
-        ``(catalog, arrays)``.
+        The catalog, of the kind of ``catalog``, with HASH focal mechanisms
+        added: each event's solutions (the most likely one and its
+        multiples), the most likely one as its preferred focal mechanism.
+        :func:`focal_mechanisms_arrays` gives the raw arrays.
 
     Raises
     ------
@@ -510,8 +502,8 @@ def focal_mechanisms(
     Notes
     -----
     Parameters left ``None`` take the value of :data:`DEFAULTS`. Parameters
-    are checked before the catalog is read. For ``output`` and ``inplace``
-    see :func:`aseis.core.tables.check_output`.
+    are checked before the catalog is read. For ``inplace`` see
+    :func:`aseis.core.tables.check_input`.
 
     Each event draws its random numbers from a stream derived from its
     resource id, so its result does not depend on the other events in the
@@ -542,9 +534,9 @@ def focal_mechanisms(
     :class:`HashWarning`.
 
     Results share unchanged objects with the input; deepcopy to edit them:
-    an object output of the input's kind has a shallow copy of every event,
-    with its own lists, holding the same picks, origins and other objects as
-    ``catalog``, so a full copy of the catalog is avoided.
+    an object result has a shallow copy of every event, with its own lists,
+    holding the same picks, origins and other objects as ``catalog``, so a
+    full copy of the catalog is avoided.
 
     Nodal plane 1 of each mechanism is the solution and plane 2 its
     auxiliary plane; the mechanism holds the azimuthal gap, the polarity
@@ -556,7 +548,7 @@ def focal_mechanisms(
     <m>"`` (the number of ratios used and their mean absolute log10
     misfit).
     """
-    output = T.check_output(output, source=catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     model_list = models(velocity_models)
     if model_list and stations is None:
         raise ValueError("stations are needed when velocity_models are given")
@@ -607,7 +599,7 @@ def focal_mechanisms(
         rays["takeoff"] = obs["takeoff"].to_numpy(dtype=np.float64)
         rays["azimuth_sigma"] = np.full(len(obs), azimuth_uncertainty)
         rays["takeoff_sigma"] = obs["takeoff_sigma"].to_numpy(dtype=np.float64)
-    results, out = {}, None
+    results = {}
     if len(ev):
         out = focal_mechanisms_arrays(
             obs["azimuth"].to_numpy(dtype=np.float64),
@@ -640,10 +632,7 @@ def focal_mechanisms(
                 if n
             ],
         )
-    result = T.output_results(
-        catalog, inputs.tables, results, output=output, inplace=inplace
-    )
-    return (result, out) if return_arrays else result
+    return T.output_results(catalog, inputs.tables, results, inplace=inplace)
 
 
 def _solutions(out: dict) -> pd.DataFrame:

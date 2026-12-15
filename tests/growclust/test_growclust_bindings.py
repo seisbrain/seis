@@ -536,7 +536,9 @@ def test_fuzzing_reaches_the_success_path():
 
 SCRIPT = """
 import pickle, sys
-from growclust_helpers import cluster_arrays, heterogeneous_dataset, small_tables
+from growclust_helpers import (
+    cluster_arrays, heterogeneous_dataset, small_tables, with_arrays
+)
 from aseis.growclust import relocate, relocate_arrays
 a, _ = cluster_arrays(n_events=12, seed=3)
 out = []
@@ -544,8 +546,10 @@ for samp in (1, 2):
     r = relocate_arrays(**a, tables=small_tables(), nboot=6, samp_type=samp, seed=9)
     out.append((r["events"], r["merges"], r["bootstrap"]))
 d = heterogeneous_dataset(n_events=8, n_stations=6)
-_, r = relocate(d["catalog"], d["stations"], d["dts"], grids=d["grids"],
-                n_bootstrap=5, seed=4, return_arrays=True)
+_, r = with_arrays(
+    relocate, d["catalog"], d["stations"], d["dts"], grids=d["grids"],
+    n_bootstrap=5, seed=4,
+)
 out.append((r["events"], r["merges"], r["bootstrap"]))
 sys.stdout.buffer.write(pickle.dumps(out))
 """

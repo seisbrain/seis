@@ -13,7 +13,7 @@ from obspy.geodetics import gps2dist_azimuth
 from aseis.core import grid as G
 from aseis.core.proj import Projection
 from aseis.core.velocity import layered_model_from_vp_vs
-from aseis.nonlinloc import travel_time_grids
+from aseis.nonlinloc import travel_time_angle_grids, travel_time_grids
 
 MODEL = layered_model_from_vp_vs(depth=[0.0, 5.0, 20.0], vp=[5.0, 6.0, 6.8], vp_vs=1.75)
 PROJECTION = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 0.0")
@@ -46,13 +46,15 @@ def stations(n: int = 8, radius: float = 15.0) -> pd.DataFrame:
     )
 
 
-def small_grids(mode: str = "2D", **kw) -> dict:
+def small_grids(mode: str = "2D", *, angles: bool = True, **kw) -> dict:
     """Travel-time grids of the test model for :func:`stations`, by
-    ``(label, phase)``."""
+    ``(label, phase)``, with take-off angles (Datasets) unless ``angles``
+    is False (DataArrays)."""
     kw.setdefault("grid_spacing", 0.5)
     kw.setdefault("max_depth", 14.0)
     kw.setdefault("margin", 8.0)
-    return travel_time_grids(stations(), MODEL, projection=PROJECTION, mode=mode, **kw)
+    compute = travel_time_angle_grids if angles else travel_time_grids
+    return compute(stations(), MODEL, projection=PROJECTION, mode=mode, **kw)
 
 
 def pick_arrays(grids, hypocenters, origin_times, error=0.05):
@@ -99,3 +101,13 @@ class Draws(shared.Draws):
         if self.draw is not None:
             return self.draw(st.binary(max_size=max_size))
         return self.rng.bytes(self.integer(0, max_size))
+
+
+def with_arrays(call, *args, **kwargs):
+    """``call(*args, **kwargs)`` and the arrays of its :func:`locate_arrays`
+    call (None without one), which it does not return; ``keep_scatter`` and
+    ``keep_pdf``, which only the arrays hold, go to that call."""
+    also = {k: kwargs.pop(k) for k in ("keep_scatter", "keep_pdf") if k in kwargs}
+    return shared.spy_arrays(
+        "aseis.nonlinloc.core.locate_arrays", call, *args, also=also, **kwargs
+    )

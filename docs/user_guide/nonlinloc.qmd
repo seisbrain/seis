@@ -23,23 +23,37 @@ print(f"horizontal error {error:.0f} m (68% confidence)")
 
 First-arrival P and S picks only ([which phases](basics.qmd#events-and-picks)) · [full signature](../reference/nonlinloc.locate.qmd)
 
-Grids take most of the time; compute them once (one per station and phase) and reuse them:
+Grids take most of the time; compute them once (one per station and phase) and reuse them. `travel_time_angle_grids` also computes the take-off angles that `locate` reports; `travel_time_grids` computes travel times only:
 
 ```{python}
-grids = nll.travel_time_grids(ex.inventory, ex.model)
+grids = nll.travel_time_angle_grids(ex.inventory, ex.model)
 located = nll.locate(ex.catalog, ex.inventory, grids=grids)
 len(grids)
 ```
 
-`keep_scatter=True, return_arrays=True` also returns samples of each event's probability density, here elongated in depth:
+Samples of each event's probability density, here elongated in depth, are raw arrays that a catalog cannot hold: `locate_arrays` returns them with `keep_scatter=True`. It takes the picks as columns, each event's together, and a search grid in the grids' projection (here a smaller one than `locate` chooses; the random streams are those `locate` uses):
 
 ```{python}
-located, arrays = nll.locate(
-    ex.catalog,
-    ex.inventory,
-    grids=grids,
+import numpy as np
+
+from aseis import core
+from aseis.core import grid, tables, times
+
+event_tables = core.to_tables(ex.catalog)
+ids = event_tables.events["event_id"]
+picks = event_tables.picks.set_index("event_id").loc[ids].reset_index()  # by event
+n = picks.groupby("event_id", sort=False).size()[ids].to_numpy()
+arrays = nll.locate_arrays(
+    [grid.station_label(*c) for c in zip(picks.network, picks.station, picks.location)],
+    picks["phase_hint"].tolist(),
+    times.epoch_seconds(picks["time"]),  # s since 1970
+    picks["uncertainty"].fillna(0.05).to_numpy(),  # s
+    np.concatenate([[0], np.cumsum(n)]),  # event i: picks offsets[i]:offsets[i + 1]
+    grids,
+    ((41, 41, 21), (-20.0, -20.0, 0.0), (1.0, 1.0, 1.0)),  # shape, origin, spacing (km)
+    projection=grid.projection_of(next(iter(grids.values()))),
+    stream=tables.stream_ids(event_tables.events),
     keep_scatter=True,
-    return_arrays=True,
 )
 # east, north, depth (km) in the grids' projection
 samples = arrays["scatter"]
@@ -152,7 +166,7 @@ plt.show()
 
 ## From NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_grids(directory=...)` and `write_obs`:
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`:
 
 ```{python}
 #| echo: false
@@ -165,7 +179,7 @@ from pathlib import Path
 
 home = os.getcwd()
 os.chdir(tempfile.mkdtemp())
-grids = nll.travel_time_grids(ex.inventory, ex.model, directory="time")
+grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory="time")
 
 station, component, phase, time, error, offsets = [], [], [], [], [], [0]
 for event in ex.catalog:
@@ -260,7 +274,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
 | `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
 
-::: {.callout-note collapse="true" title="All 32 options of locate"}
+::: {.callout-note collapse="true" title="All 29 options of locate"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset, if no `grids`. |
@@ -291,15 +305,14 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `delays` | `()` | `LOCDELAY` | `(label, phase, delay s)` corrections. |
 | `exclude` | `()` | `LOCEXCLUDE` | `(label prefix, phase or "*")` to ignore. |
 | `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
-| `keep_scatter` | `False` | `.scat` file | Return pdf samples (with `return_arrays`). |
-| `keep_pdf` | `False` | `LOCGRID` `SAVE` | Return the pdf cells or nodes (with `return_arrays`). |
 | `legacy_nonlinloc` | `False` | none | Original's defects ([below](#differences-from-the-original)). |
-| `return_arrays` | `False` | none | Also return `locate_arrays`' arrays. |
 :::
 
 ### travel_time_grids options
 
-::: {.callout-note collapse="true" title="All 13 options of travel_time_grids"}
+`travel_time_angle_grids` takes the same options and also computes the take-off angle grids (Grid2Time's `GTMODE` `ANGLES_YES`).
+
+::: {.callout-note collapse="true" title="All 12 options of travel_time_grids"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `projection` | azimuthal equidistant, or a 3D model's | `TRANS` | Map projection. |
@@ -310,7 +323,6 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km); 1D models. |
 | `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level); 1D models. |
 | `mode` | `"2D"` (`"3D"` with a 3D model) | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
-| `angles` | `True` | `GTMODE` `ANGLES_YES` | Take-off angle grids too. |
 | `labels` | all stations | `GTSRCE` | Only these labels; sized from all stations. |
 | `directory` | None | `GTFILES` | Write grids there; return them memory-mapped. |
 | `max_memory` | 2147483648 | none | Working memory (bytes). |
@@ -323,7 +335,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth, take-off angle.
 - **Comments:** search summary (`prob_max`, Vp/Vs), hypocenter in km.
-- **Codes** of `return_arrays`: `status` (`aseis.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
+- **Codes** of `locate_arrays`: `status` (`aseis.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
 - **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning`.
 
 ## Differences from the original

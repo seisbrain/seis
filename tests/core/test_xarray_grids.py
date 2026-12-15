@@ -67,7 +67,7 @@ def nll_grids():
     out = {}
     for mode in ("2D", "3D"):
         out[mode] = list(
-            nll.travel_time_grids(
+            nll.travel_time_angle_grids(
                 inv,
                 DEFAULT_MODEL,
                 projection=FRAME,
@@ -309,7 +309,7 @@ class TestInterpolate:
     def test_zero_copy_of_values_and_points(self, dtype):
         da = linear(dtype)
         x, y, z = np.zeros(3), np.full(3, 3.0), np.ones(3)
-        out, addresses = G.interpolate(da, x, y, z, _debug_input_addresses=True)
+        out, addresses = G._interpolate_addresses(da, x, y, z)
         assert addresses == {
             "data": da.data.ctypes.data,
             "x": x.ctypes.data,
@@ -322,7 +322,7 @@ class TestInterpolate:
         """R7: an isel crop is read in place (any strides)."""
         da = linear()
         crop = da.isel(x=slice(1, 3), y=slice(1, 4))
-        _, addresses = G.interpolate(crop, 0.0, 4.0, 1.0, _debug_input_addresses=True)
+        _, addresses = G._interpolate_addresses(crop, 0.0, 4.0, 1.0)
         assert addresses["data"] == crop.data.ctypes.data
         assert addresses["data"] != da.data.ctypes.data
         assert G.interpolate(crop, 0.0, 4.0, 1.0) == pytest.approx(11.0)
@@ -399,7 +399,7 @@ class TestTravelTime:
             sx, sy, _ = ds.attrs["source"]
             x, y = sx + rng.uniform(-5, 5, 50), sy + rng.uniform(-5, 5, 50)
             z = rng.uniform(-0.5, 8, 50)
-            out = G.travel_time(ds, x, y, z, with_angles=True)
+            out = G.travel_time_and_angles(ds, x, y, z)
             assert set(out) == {"time", "ray_azimuth", "takeoff_angle", "ray_quality"}
             assert np.isfinite(out["time"]).mean() > 0.5
             np.testing.assert_array_equal(
@@ -419,7 +419,7 @@ class TestTravelTime:
     def test_errors(self, nll_grids):
         ds = nll_grids["3D"][0]
         with pytest.raises(ValueError, match="no angles"):
-            G.travel_time(ds["time"], 0.0, 0.0, 0.0, with_angles=True)
+            G.travel_time_and_angles(ds["time"], 0.0, 0.0, 0.0)
         with pytest.raises(ValueError, match="TIME or TIME2D"):
             G.travel_time(linear(), 0.0, 0.0, 0.0)
 
@@ -711,7 +711,7 @@ class TestFiles:
         ds = G.read_grid(root)
         assert ds["time"].size == 10**8
         assert is_mapped(ds["time"].data) and is_mapped(ds["angles"].data)
-        out = G.travel_time(ds, 10.0, 10.0, 10.0, with_angles=True)
+        out = G.travel_time_and_angles(ds, 10.0, 10.0, 10.0)
         assert out["time"] == 0.0 and out["ray_quality"] == 0
 
     @pytest.mark.skipif(sys.platform == "win32", reason="needs resource limits")

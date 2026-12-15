@@ -128,10 +128,12 @@ _ENGINE_KEYWORDS = (
     "keep_pdf",
     "legacy_nonlinloc",
 )
-#: Those that :func:`locate` passes on as they are (it sets the projection
-#: and uses every pick's weight).
+#: Those that :func:`locate` passes on as they are (it sets the projection,
+#: uses every pick's weight and returns no pdf).
 _CATALOG_KEYWORDS = tuple(
-    k for k in _ENGINE_KEYWORDS if k not in ("projection", "use_prior_weights")
+    k
+    for k in _ENGINE_KEYWORDS
+    if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
 #: Keywords of :func:`aseis.reference.nonlinloc.locate` and their names here.
@@ -304,16 +306,16 @@ def travel_time_grids(
     max_depth: float | None = None,
     top: float | None = None,
     mode: str | None = None,
-    angles: bool | None = None,
     labels: Sequence[str] | None = None,
     directory=None,
     max_memory: int | None = None,
     solver: str | None = None,
-) -> dict[tuple[str, str], xr.DataArray | xr.Dataset]:
+) -> dict[tuple[str, str], xr.DataArray]:
     """
     Compute travel-time grids for each station and phase.
 
-    This is NonLinLoc's Vel2Grid and Grid2Time in one call, for a 1D model
+    This is NonLinLoc's Vel2Grid and Grid2Time (without take-off angles;
+    see :func:`travel_time_angle_grids`) in one call, for a 1D model
     or a 3D model grid. Two solvers compute the times (``solver``), neither
     reproducing Grid2Time's numbers exactly (see Notes). To reproduce NLLoc
     numbers, compute the grids with NonLinLoc's Grid2Time and read them
@@ -356,9 +358,6 @@ def travel_time_grids(
         ``top`` has no effect; 1D models only.
     mode : str, default "2D" ("3D" with a 3D model)
         ``"2D"`` (distance-depth grids, enough for a 1D model) or ``"3D"``.
-    angles : bool, default True
-        Also compute take-off angles (packed, see
-        :func:`aseis.core.grid.unpack_angles`).
     labels : sequence of str, optional
         Compute the grids of these station labels only; they are still
         sized, and the default projection centred, from all ``stations``.
@@ -378,10 +377,10 @@ def travel_time_grids(
     dict
         ``{(label, phase): grid}``: a ``TIME2D`` or ``TIME`` grid
         (:mod:`aseis.core.grid`) per station and phase with ``station``,
-        ``source``, ``phase`` and ``projection`` attrs, or with ``angles`` a
-        Dataset of ``time`` and packed ``angles``. Stations whose grid
+        ``source``, ``phase`` and ``projection`` attrs. Stations whose grid
         fails (e.g. below the grid, or outside a 3D model) are left out
-        with a :class:`GridFailedWarning`.
+        with a :class:`GridFailedWarning`. :func:`travel_time_angle_grids`
+        also computes take-off angles.
 
     Notes
     -----
@@ -423,6 +422,100 @@ def travel_time_grids(
     few MB with ``"plfd"``. Finished grids are not counted; with
     ``directory`` they are not held in memory either.
     """
+    return _travel_time_grids(
+        stations,
+        velocity_model,
+        False,
+        projection=projection,
+        phases=phases,
+        grid_spacing=grid_spacing,
+        margin=margin,
+        max_distance=max_distance,
+        max_depth=max_depth,
+        top=top,
+        mode=mode,
+        labels=labels,
+        directory=directory,
+        max_memory=max_memory,
+        solver=solver,
+    )
+
+
+def travel_time_angle_grids(
+    stations: StationsLike,
+    velocity_model: xr.Dataset,
+    *,
+    projection=None,
+    phases: Sequence[str] = ("P", "S"),
+    grid_spacing: float | None = None,
+    margin: float | None = None,
+    max_distance: float | None = None,
+    max_depth: float | None = None,
+    top: float | None = None,
+    mode: str | None = None,
+    labels: Sequence[str] | None = None,
+    directory=None,
+    max_memory: int | None = None,
+    solver: str | None = None,
+) -> dict[tuple[str, str], xr.Dataset]:
+    """
+    Compute travel-time grids with take-off angles for each station and
+    phase.
+
+    :func:`travel_time_grids` (it takes the same parameters) with Grid2Time's
+    take-off angles: each grid is a Dataset of the ``time`` grid and its
+    packed ``angles`` (``ANGLE2D`` or ``ANGLE``; see
+    :func:`aseis.core.grid.unpack_angles` and
+    :func:`aseis.core.grid.travel_time_and_angles`), the grids
+    :func:`locate` reports take-off angles from. With ``directory``, the
+    ``.angle`` files are written next to the ``.time`` files.
+
+    Returns
+    -------
+    dict
+        ``{(label, phase): grid}``: a Dataset of ``time`` and packed
+        ``angles`` per station and phase, with the attrs of
+        :func:`travel_time_grids`' grids. Stations whose grid fails are
+        left out with a :class:`GridFailedWarning`.
+    """
+    return _travel_time_grids(
+        stations,
+        velocity_model,
+        True,
+        projection=projection,
+        phases=phases,
+        grid_spacing=grid_spacing,
+        margin=margin,
+        max_distance=max_distance,
+        max_depth=max_depth,
+        top=top,
+        mode=mode,
+        labels=labels,
+        directory=directory,
+        max_memory=max_memory,
+        solver=solver,
+    )
+
+
+def _travel_time_grids(
+    stations,
+    velocity_model,
+    angles: bool,
+    *,
+    projection,
+    phases,
+    grid_spacing,
+    margin,
+    max_distance,
+    max_depth,
+    top,
+    mode,
+    labels,
+    directory,
+    max_memory,
+    solver,
+):
+    """:func:`travel_time_grids`, with angles :func:`travel_time_angle_grids`."""
     three_d = _is_3d(velocity_model)
     if three_d:
         given = [
@@ -446,7 +539,6 @@ def travel_time_grids(
     margin = float(DEFAULTS.value("margin", margin))
     max_depth = float(DEFAULTS.value("max_depth", max_depth))
     mode = DEFAULTS.value("mode", mode)
-    angles = DEFAULTS.value("angles", angles)
     max_memory = int(DEFAULTS.value("max_memory", max_memory))
     solver = _solver(solver)
     if max_memory < 0:
@@ -1059,18 +1151,16 @@ def locate(
     delays=None,
     exclude=None,
     seed: int | None = None,
-    keep_scatter: bool | None = None,
-    keep_pdf: bool | None = None,
     legacy_nonlinloc: bool | None = None,
-    output: str | None = None,
     inplace: bool = False,
-    return_arrays: bool = False,
     **extra,
 ):
     """
     Locate the events of a catalog, as NLLoc does.
 
-    Travel times come from ``grids`` (e.g. :func:`travel_time_grids` or
+    Travel times come from ``grids`` (e.g. :func:`travel_time_angle_grids`,
+    whose take-off angles are those of grids computed here, or
+    :func:`travel_time_grids` without angles, or
     :func:`aseis.core.grid.read_grid` of Grid2Time files, labelled
     ``NET_STA_LOC``) or are computed from ``velocity_model`` for the picked
     stations (2D grids of a 1D model, 3D grids of a 3D model; see
@@ -1159,25 +1249,16 @@ def locate(
         ``LOCEXCLUDE`` arrivals to ignore, as in :func:`locate_arrays`.
     seed : int, default 0
         Random seed of the pdf samples (see Notes).
-    keep_scatter : bool, default False
-        Return the pdf samples (with ``return_arrays``).
-    keep_pdf : bool, default False
-        Return the pdf (with ``return_arrays``).
     legacy_nonlinloc : bool, default False
         Reproduce the original's defects, as in :func:`locate_arrays`.
-    output : str, optional
-        ``"obspy"``, ``"pydantic"`` or ``"tables"``; by default the kind of
-        ``catalog`` (:func:`aseis.core.tables.check_output`).
     inplace : bool, default False
         Add the origins to the events of ``catalog`` instead of to copies
-        (needs ``output`` of the input's kind).
-    return_arrays : bool, default False
-        Also return the result of :func:`locate_arrays` (pdf, scatter...).
+        (not for a mapping of tables).
 
     Returns
     -------
-    Catalog or EventTables, or tuple
-        The catalog, as ``output``, in which each located event has a new
+    Catalog or EventTables
+        The catalog, of the kind of ``catalog``, in which each located event has a new
         preferred origin: time, latitude, longitude and depth (m) of the
         maximum-likelihood point; errors from the covariance; the 68%
         confidence ellipsoid (m); quality (phase and station counts, RMS,
@@ -1185,13 +1266,11 @@ def locate(
         (residual, posterior weight, distance in degrees, azimuth, take-off
         angle from down, station correction); and comments with the search
         summary and the rectangular coordinates. Events not located keep
-        their origins. With ``return_arrays``, ``(catalog, arrays)``:
-        ``arrays["event_index"]`` maps result rows to the events' positions
-        in ``catalog`` (rows of its events table for tables input), also
-        when the event tables leave an event out. Results share unchanged
-        objects with the input; deepcopy to edit them (every output event
-        has its own lists, but picks, unchanged origins and other children
-        are the input's objects).
+        their origins. :func:`locate_arrays` gives the raw arrays (the pdf
+        samples of ``keep_scatter`` and the pdf of ``keep_pdf`` included).
+        Results share unchanged objects with the input; deepcopy to edit
+        them (every result event has its own lists, but picks, unchanged
+        origins and other children are the input's objects).
 
     Warns
     -----
@@ -1239,7 +1318,7 @@ def locate(
     # parameters first, so errors come before any work on the catalog
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
     _check_octree(octree)
-    output = T.check_output(output, source=catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     if grids is None and velocity_model is None:
         raise ValueError("give a velocity_model or grids")
     grids = None if grids is None else _grid_list(grids)
@@ -1293,8 +1372,7 @@ def locate(
         count=len(skipped),
     )
     if not len(order):
-        out = T.output_results(catalog, tables, {}, output=output, inplace=inplace)
-        return (out, None) if return_arrays else out
+        return T.output_results(catalog, tables, {}, inplace=inplace)
 
     # The projection, search grid and depths come from the stations and
     # the parameters only, so an event's location does not depend on the
@@ -1328,7 +1406,7 @@ def locate(
         # the phases the model has velocities of; picks of the others have
         # no grid
         phases = [p for p in ("P", "S") if _MODEL_VARIABLE[p] in model.data_vars]
-        computed = travel_time_grids(
+        computed = travel_time_angle_grids(
             stations, model, phases=phases, labels=lab, solver=solver
         )
         grids = list(computed.values())
@@ -1349,7 +1427,7 @@ def locate(
         top = min(
             origin[2], math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         )
-        computed = travel_time_grids(
+        computed = travel_time_angle_grids(
             stations,
             velocity_model,
             projection=projection,
@@ -1385,7 +1463,6 @@ def locate(
         projection=projection,
         **params,
     )
-    result["event_index"] = _positions(catalog, ev["event_id"])[order]
     dropped = [
         (int(k), DROP_REASONS[int(r)])
         for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
@@ -1405,20 +1482,7 @@ def locate(
     )
     located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
     results = result_rows(tables, picks, order, result, projection, located)
-    out = T.output_results(catalog, tables, results, output=output, inplace=inplace)
-    return (out, result) if return_arrays else out
-
-
-def _positions(catalog, event_ids) -> np.ndarray:
-    """
-    The position of each event of the tables of ``catalog`` (``event_ids``):
-    its row of the normalized events table for tables input (a mapping of
-    tables too), else its position in the catalog
-    (:func:`aseis.core.tables.source_positions`).
-    """
-    if T.object_kind(catalog) == "tables":
-        return np.arange(len(event_ids), dtype=np.int64)
-    return T.source_positions(catalog, event_ids)
+    return T.output_results(catalog, tables, results, inplace=inplace)
 
 
 def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:

@@ -20,7 +20,7 @@ import xarray as xr
 from obspy import Catalog, Inventory
 from obspy.geodetics import gps2dist_azimuth
 
-from aseis.core.grid import make_grid, station_label, travel_time
+from aseis.core.grid import make_grid, station_label, travel_time_and_angles
 from aseis.core.proj import Projection
 from aseis.core.relative import catalog_differential_times
 from aseis.core.velocity import layered_to_grid
@@ -137,7 +137,7 @@ def _synthetic3d() -> Example:
                 )
             }
         )
-        times[stations[i].code, phase] = travel_time(grid, ex, ey, ez, with_angles=True)
+        times[stations[i].code, phase] = travel_time_and_angles(grid, ex, ey, ez)
     for e, event in enumerate(data.catalog):
         t0, row = truth["time"].iloc[e], truth.iloc[e]
         for pick in event.picks:

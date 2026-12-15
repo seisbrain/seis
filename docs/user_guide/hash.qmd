@@ -82,7 +82,7 @@ plt.show()
 
 ## Configuration
 
-`None` takes the value in `aseis.hash.DEFAULTS`; see also [Output and inplace](basics.qmd#output-and-inplace).
+`None` takes the value in `aseis.hash.DEFAULTS`; see also [Results and inplace](basics.qmd#results-and-inplace).
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|

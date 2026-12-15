@@ -62,19 +62,18 @@ def test_travel_times_and_angles_of_computed_grids():
     np.testing.assert_allclose(
         t, np.hypot([1.0, 2.0, 2.0], [1.0, 2.0, 3.0]) / 5.0, rtol=0.02
     )
-    out = G.travel_time(g, [sx + 3.0], [sy], [3.0], with_angles=True)
+    out = G.travel_time_and_angles(g, [sx + 3.0], [sy], [3.0])
     # the angle at the event (3 km down, 3 km away) of the ray to the
     # station: 45 degrees from the upward vertical
     assert out["takeoff_angle"][0] == pytest.approx(135.0, abs=3.0)
     # 2D angle grids store a flag; travel_time resolves it from the
     # geometry: the ray at the event heads toward the station (rectangular
     # frame, clockwise from y)
-    around = G.travel_time(
+    around = G.travel_time_and_angles(
         g,
         sx + np.array([3.0, 0.0, -3.0, 0.0]),
         sy + np.array([0.0, 3.0, 0.0, -3.0]),
         np.full(4, 3.0),
-        with_angles=True,
     )
     np.testing.assert_allclose(around["ray_azimuth"], [270.0, 180.0, 90.0, 0.0])
     assert np.isnan(G.travel_time(g, sx + 500.0, sy, 3.0))
@@ -95,8 +94,8 @@ def test_time_grids_with_angles_round_trip(tmp_path):
         back["angles"].values.view(np.uint32), g["angles"].values.view(np.uint32)
     )
     pts = (np.array([0.0, 3.0]), np.array([1.0, -2.0]), np.array([4.0, 6.0]))
-    a = G.travel_time(back, *pts, with_angles=True)
-    b = G.travel_time(g, *pts, with_angles=True)
+    a = G.travel_time_and_angles(back, *pts)
+    b = G.travel_time_and_angles(g, *pts)
     for k in a:
         np.testing.assert_allclose(a[k], b[k], atol=1e-5)
     # without the angle file
@@ -168,12 +167,11 @@ def test_null_angles_are_nan():
     # take-off angles at an edge node and outside the grid
     sx, sy, _ = t.attrs["source"]
     reach = float(t["distance"].values[-1])
-    out = G.travel_time(
+    out = G.travel_time_and_angles(
         t,
         [sx + reach, sx + 2 * reach, sx + 3.0],
         [sy, sy, sy],
         [5.0, 5.0, 5.0],
-        with_angles=True,
     )
     assert np.isfinite(out["time"][0]) and np.isnan(out["time"][1])
     assert (

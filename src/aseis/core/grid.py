@@ -33,12 +33,12 @@ location PDFs) is a DataArray that follows one convention, checked by
 
 A travel-time grid with take-off angles is an :class:`xarray.Dataset` with a
 ``time`` and an ``angles`` variable. The angles stay packed (memory-mapped
-from ``.angle.buf`` files); :func:`travel_time` reads them in Rust, and
-:func:`unpack_angles` unpacks them explicitly. Plain ``xarray`` operations
-(``sel``, ``interp``, ``plot``, ``to_netcdf``) work on every grid, but
+from ``.angle.buf`` files); :func:`travel_time_and_angles` reads them in
+Rust, and :func:`unpack_angles` unpacks them explicitly. Plain ``xarray``
+operations (``sel``, ``interp``, ``plot``, ``to_netcdf``) work on every grid, but
 ``interp`` on packed angles is meaningless and on unpacked ones ignores
 NonLinLoc's rules (unwrapping at the 0/360 degree seam, the low-quality
-fallback): use :func:`travel_time` with ``with_angles=True``.
+fallback): use :func:`travel_time_and_angles`.
 """
 
 from __future__ import annotations
@@ -69,6 +69,7 @@ __all__ = [
     "station_label",
     "time_dataset",
     "travel_time",
+    "travel_time_and_angles",
     "unpack_angles",
     "write_grid",
 ]
@@ -356,7 +357,7 @@ def _points(*values) -> tuple[list[np.ndarray], tuple[int, ...]]:
     return out, shape
 
 
-def interpolate(grid: xr.DataArray, *coords, _debug_input_addresses: bool = False):
+def interpolate(grid: xr.DataArray, *coords) -> np.ndarray:
     """
     Trilinear interpolation of a grid at points: ``interpolate(grid, x, y,
     depth)`` for 3D grids, ``interpolate(grid, distance, depth)`` for 2D
@@ -366,12 +367,21 @@ def interpolate(grid: xr.DataArray, *coords, _debug_input_addresses: bool = Fals
     released. For travel times at points in space (2D grids by distance
     from the source) use :func:`travel_time`.
     """
+    return _interpolate(grid, coords, False)
+
+
+def _interpolate_addresses(grid: xr.DataArray, *coords):
+    """:func:`interpolate` and the addresses of the arrays Rust read (for
+    the zero-copy tests)."""
+    return _interpolate(grid, coords, True)
+
+
+def _interpolate(grid: xr.DataArray, coords, debug: bool):
     da = check_grid(grid)
     grid_type = da.attrs["grid_type"]
     if grid_type.startswith("ANGLE"):
         raise ValueError(
-            "angle grids hold packed words; use travel_time(..., with_angles=True) "
-            "or unpack_angles"
+            "angle grids hold packed words; use travel_time_and_angles or unpack_angles"
         )
     if len(coords) != da.ndim:
         raise ValueError(f"{grid_type} grids take {da.ndim} coordinates {da.dims}")
@@ -380,9 +390,9 @@ def interpolate(grid: xr.DataArray, *coords, _debug_input_addresses: bool = Fals
     if da.ndim == 2:
         pts = [np.broadcast_to(origin[0], pts[0].shape), *pts]
     out = _common.grid_interpolate(
-        values, origin, spacing, *pts, _debug_input_addresses=_debug_input_addresses
+        values, origin, spacing, *pts, _debug_input_addresses=debug
     )
-    if _debug_input_addresses:
+    if debug:
         return out[0].reshape(shape), out[1]
     return out.reshape(shape)
 
@@ -402,21 +412,34 @@ def interpolate_latlon(grid: xr.DataArray, latitude, longitude, depth) -> np.nda
     return interpolate(da, x, y, depth)
 
 
-def travel_time(grid, x, y, depth, *, with_angles: bool = False):
+def travel_time(grid, x, y, depth) -> np.ndarray:
     """
     Travel times (s) from the source of a time grid to points (km; arrays
     or scalars, broadcast), as NLLoc reads them: 2D grids by horizontal
     distance from ``attrs['source']``, NaN outside the grid or where a
-    neighbouring node has no time.
+    neighbouring node has no time. A float64 array of the points' shape.
 
     ``grid`` is a ``TIME``/``TIME2D`` DataArray, or a Dataset with ``time``
-    and packed ``angles``. With ``with_angles`` returns a dict with
-    ``time`` and the take-off ``ray_azimuth`` (degrees clockwise from the
-    grid's north), ``takeoff_angle`` (degrees from the downward vertical)
-    and ``ray_quality`` (0-10), interpolated with NonLinLoc's rules at the
-    0.1 degree resolution of the packed angles; missing angles (outside the
+    (and packed ``angles``, which are not read; see
+    :func:`travel_time_and_angles`).
+    """
+    return _travel_times(grid, x, y, depth, False)["time"]
+
+
+def travel_time_and_angles(grid, x, y, depth) -> dict[str, np.ndarray]:
+    """
+    :func:`travel_time` and the take-off angles of a Dataset grid with
+    ``time`` and packed ``angles``, as a dict of arrays of the points'
+    shape: ``time``, ``ray_azimuth`` (degrees clockwise from the grid's
+    north), ``takeoff_angle`` (degrees from the downward vertical) and
+    ``ray_quality`` (0-10), interpolated with NonLinLoc's rules at the 0.1
+    degree resolution of the packed angles; missing angles (outside the
     grid, or at its edge nodes) are NaN with quality 0.
     """
+    return _travel_times(grid, x, y, depth, True)
+
+
+def _travel_times(grid, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]:
     check_grid(grid)
     times = _first(grid)
     angles = grid.get("angles") if isinstance(grid, xr.Dataset) else None
@@ -439,8 +462,7 @@ def travel_time(grid, x, y, depth, *, with_angles: bool = False):
         mode="2D" if times.ndim == 2 else "3D",
         angles=packed,
     )
-    out = {k: v.reshape(shape) for k, v in out.items()}
-    return out if with_angles else out["time"]
+    return {k: v.reshape(shape) for k, v in out.items()}
 
 
 def _projection_arg(da: xr.DataArray) -> Projection | None:

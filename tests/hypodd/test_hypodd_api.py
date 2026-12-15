@@ -573,7 +573,7 @@ def test_defaults_and_status_tables():
 def test_tables_in_and_out(dataset):
     """Event tables and station tables replace the Catalog and the
     Inventory; relocate_tables gives the same origins as relocate, and
-    output="tables" the same rows."""
+    relocate of tables the same rows."""
     import obsplus
 
     from aseis.core.tables import EventTables, to_tables
@@ -654,10 +654,8 @@ def test_table_and_type_errors(dataset):
         hypodd.catalog_differential_times(tables, stations, "model")
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         hypodd.travel_times("model", "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
-    with pytest.raises(ValueError, match="output must be one of"):
-        hypodd.relocate(tables, stations, m, output="xml")
     with pytest.raises(ValueError, match="inplace=True modifies the input"):
-        hypodd.relocate(dataset.catalog, stations, m, output="tables", inplace=True)
+        hypodd.relocate(tables.as_dict(), stations, m, inplace=True)
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate(
             tables, stations, m, catalog_dt=pd.DataFrame({"event_id_1": []})
@@ -677,7 +675,6 @@ def test_table_and_type_errors(dataset):
         (dict(solver="lsqr", iterations=[[1] + [0] * 8 + [-1]]), ValueError, "DAMP"),
         (dict(use_catalog=False), ValueError, "cross_dt"),
         (dict(catalog_dt=pd.DataFrame()), ValueError, "missing columns"),
-        (dict(output="xml"), ValueError, "output"),
         (dict(reference_uncertainty=0.1), TypeError, "unexpected keyword"),
     ],
 )
@@ -686,15 +683,12 @@ def test_parameters_are_checked_before_the_catalog_is_read(
 ):
     """Every parameter error is raised before the catalog is read (the
     sentinel fails on any read of ``.events``)."""
-    if inplace and "output" in kw:
-        kw = dict(kw, output="tables")
     with pytest.raises(error, match=match):
         hypodd.relocate(
             Unreadable(), dataset.inventory, dataset.model, inplace=inplace, **kw
         )
-    if "output" not in kw:
-        with pytest.raises(error, match=match):
-            hypodd.relocate_tables(Unreadable(), dataset.inventory, dataset.model, **kw)
+    with pytest.raises(error, match=match):
+        hypodd.relocate_tables(Unreadable(), dataset.inventory, dataset.model, **kw)
     if set(kw) <= {"max_separation", "max_distance"}:
         with pytest.raises(error, match=match):
             hypodd.catalog_differential_times(
@@ -715,11 +709,11 @@ def test_inplace_and_shallow_copies(dataset, kind):
     """Results share unchanged objects with the input; deepcopy to edit
     them. Without ``inplace`` the input is unchanged; with it, the input
     itself gets the origins."""
-    from aseis.core.tables import convert
+    from aseis.core.tables import to_pydantic
 
     catalog = dataset.catalog.copy()
     if kind == "pydantic":
-        catalog = convert(catalog, "pydantic")
+        catalog = to_pydantic(catalog)
     inputs = list(catalog.events)
     before = [len(e.origins) for e in inputs]
     lengths = _list_lengths(catalog)
@@ -1002,8 +996,8 @@ def test_pick_weight_change_is_announced_once(dataset, monkeypatch):
 
 def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     """With a catalog_dt (or without catalog data) the picks are not read,
-    except for an output built from the tables, which carries them: every
-    output keeps the catalog's picks either way."""
+    except for tables input, whose result carries them: an object result
+    keeps the catalog's picks."""
     from aseis.core import tables as T
 
     dt = hypodd.catalog_differential_times(
@@ -1029,11 +1023,10 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     out = hypodd.relocate(dataset.catalog, *args, **kw)
     assert read == [False, False]
     assert [len(e.picks) for e in out] == [len(e.picks) for e in dataset.catalog]
-    for source, output in ((dataset.catalog, "tables"), (tables, None)):
-        read.clear()
-        out = hypodd.relocate(source, *args, output=output, **kw)
-        assert read == [True]
-        assert len(out.picks) == len(tables.picks) > 0
+    read.clear()
+    out = hypodd.relocate(tables, *args, **kw)
+    assert read == [True]
+    assert len(out.picks) == len(tables.picks) > 0
     read.clear()
     hypodd.relocate_tables(dataset.catalog, *args, iterations=PLAIN, **SMALL)
     assert read == [True]
@@ -1142,9 +1135,7 @@ def test_relocate_docstrings_share_their_sections():
     the static reference pages), so their shared sections are written twice:
     they must stay identical, and name every parameter of the signature."""
     df, obj = _doc_parameters(hypodd.relocate_tables), _doc_parameters(hypodd.relocate)
-    assert {
-        k: v for k, v in obj.items() if k.split(" : ")[0] not in ("output", "inplace")
-    } == df
+    assert {k: v for k, v in obj.items() if k.split(" : ")[0] != "inplace"} == df
     for function, params in ((hypodd.relocate_tables, df), (hypodd.relocate, obj)):
         names = {n.strip() for line in params for n in line.split(":")[0].split(",")}
         signature = inspect.signature(function).parameters
@@ -1164,7 +1155,6 @@ def test_relocate_docstrings_share_their_sections():
 #: defaults or meaning depend on the function.
 DIFFERING = {
     "events",
-    "return_arrays",
     "stations",
     "velocity_model",
     "catalog_dt",
@@ -1303,9 +1293,12 @@ def test_a_3d_velocity_model_is_refused(dataset, name):
         getattr(hypodd, name)(dataset.catalog, dataset.inventory, grid)
 
 
-def test_catalog_differential_times_returns_the_arrays_when_asked(dataset):
+def test_catalog_differential_times_default_model(dataset):
+    """Without a velocity model, the datum of the depths is sea level, as
+    with a model whose top is at depth 0."""
     args = (dataset.catalog, dataset.inventory)
     frame = hypodd.catalog_differential_times(*args, **PH)
-    same, arrays = hypodd.catalog_differential_times(*args, **PH, return_arrays=True)
-    pd.testing.assert_frame_equal(same, frame)
-    assert len(arrays["dt"]["event_1"]) == len(frame)
+    assert len(frame)
+    half_space = layered_model([0.0], [6.0], [3.5])
+    same = hypodd.catalog_differential_times(*args, half_space, **PH)
+    pd.testing.assert_frame_equal(frame, same)

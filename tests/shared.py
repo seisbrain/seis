@@ -280,6 +280,41 @@ def run_with_threads(script: str, threads=("1", "4"), path=()) -> list:
 # --------------------------------------------------------------------------
 
 
+def spy_arrays(spied: str, call, *args, also=None, **kwargs):
+    """
+    ``call(*args, **kwargs)`` and the dict of arrays its call of ``spied``
+    (``"package.module.<verb>_arrays"``, the module attribute ``call``
+    looks up) returned, None without a call: the raw result of a catalog
+    or table function, which returns none itself. ``also`` adds keywords
+    to that call (e.g. to keep a pdf that only the arrays hold).
+    """
+    import importlib
+
+    module_name, name = spied.rsplit(".", 1)
+    module = importlib.import_module(module_name)
+    real = getattr(module, name)
+    results = []
+
+    def spy(*a, **k):
+        results.append(real(*a, **k, **(also or {})))
+        return results[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, name, spy)
+        out = call(*args, **kwargs)
+    assert len(results) <= 1, f"{spied} ran {len(results)} times"
+    return out, (results[0] if results else None)
+
+
+def as_kind(obj, kind: str):
+    """``obj`` (anything :func:`aseis.core.to_tables` reads) as ``kind``:
+    ``"obspy"``, ``"pydantic"`` or ``"tables"``."""
+    from aseis.core import tables as T
+
+    convert = {"obspy": T.to_obspy, "pydantic": T.to_pydantic, "tables": T.to_tables}
+    return convert[kind](obj)
+
+
 class Unreadable(Catalog):
     """A catalog that fails when its events are read, in any way: to show
     that parameters are checked before the catalog is read."""

@@ -1,5 +1,5 @@
 """
-The catalog API on the shared event tables: input and output kinds,
+The catalog API on the shared event tables: input kinds,
 ``inplace``, checks before the catalog is read, and the deliberate changes
 of the migration onto the shared core (PORTING.md, "Migration onto the
 shared core").
@@ -70,7 +70,7 @@ def run(catalog, dataset, **kwargs):
     return locate(catalog, dataset.inventory, dataset.model, **kwargs)
 
 
-def test_output_kinds_agree(dataset):
+def test_input_kinds_agree(dataset):
     cat = dataset.catalog
     out = run(cat, dataset)
     assert isinstance(out, Catalog) and out is not cat
@@ -80,18 +80,15 @@ def test_output_kinds_agree(dataset):
     result = run(tables, dataset)
     assert isinstance(result, T.EventTables)
     np.testing.assert_array_equal(located(result), want)
+    assert len(result.arrivals) - len(tables.arrivals) == sum(
+        len(ev.preferred_origin().arrivals) for ev in out
+    )
     # obsplus pydantic catalogs hold times to the microsecond, so their
     # picks move by up to 0.5 us and the locations by far less than that.
-    result = run(T.from_tables(tables, "pydantic"), dataset)
+    result = run(T.to_pydantic(tables), dataset)
     assert T.object_kind(result) == "pydantic"
     diff = np.abs(located(result) - want).max(axis=0)
     assert (diff < [1e-7, 1e-7, 0.01, 2e3]).all(), diff  # deg, deg, m, ns
-    as_tables = run(cat, dataset, output="tables")
-    assert isinstance(as_tables, T.EventTables)
-    np.testing.assert_array_equal(located(as_tables), want)
-    assert len(as_tables.arrivals) == sum(
-        len(ev.preferred_origin().arrivals) for ev in out
-    )
     one = run(cat[0], dataset)
     assert isinstance(one, Event)
     np.testing.assert_array_equal(located(one), want[:1])
@@ -223,9 +220,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(AssertionError, match="was read"):
         call()  # the sentinel works
     with pytest.raises(ValueError, match="inplace=True"):
-        call(output="tables", inplace=True)
-    with pytest.raises(ValueError, match="output must be one of"):
-        call(output="csv")
+        locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
         call(trial_depth=-1.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
@@ -235,13 +230,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(TypeError, match="velocity_model must be"):
         locate(Unreadable(), dataset.inventory, "model")
     with pytest.raises(ValueError, match="inplace=True"):
-        reference.locate(
-            Unreadable(),
-            dataset.inventory,
-            dataset.model,
-            output="tables",
-            inplace=True,
-        )
+        reference.locate({}, dataset.inventory, dataset.model, inplace=True)
 
 
 def test_defaults_are_read_only():
@@ -444,7 +433,7 @@ def test_reference_takes_the_ports_defaults():
         "weight_thresholds",
     ):
         assert name in DEFAULTS and params[name].default is None
-    assert params["output"].default is None and params["inplace"].default is False
+    assert "output" not in params and params["inplace"].default is False
 
 
 def test_crust_model_catalog(dataset):

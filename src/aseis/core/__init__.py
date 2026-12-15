@@ -2,7 +2,8 @@
 Shared helpers of the program interfaces.
 
 - :mod:`aseis.core.tables`: event tables (:class:`EventTables`), conversions
-  from and to ObsPy and obsplus pydantic catalogs, and result attachment.
+  between them and ObsPy and obsplus pydantic catalogs (:func:`to_tables`,
+  :func:`to_obspy`, :func:`to_pydantic`), and result attachment.
 - :mod:`aseis.core.schema`: the table columns and their kinds.
 - :mod:`aseis.core.select`: preferred origins, P/S picks, polarity codes,
   relative times, picks joined to stations.
@@ -32,7 +33,13 @@ from aseis.core.programs import (
     run_program,
 )
 from aseis.core.stations import channel_table, station_table
-from aseis.core.tables import EventTables, from_tables, output_results, to_tables
+from aseis.core.tables import (
+    EventTables,
+    output_results,
+    to_obspy,
+    to_pydantic,
+    to_tables,
+)
 
 __all__ = [
     "EventTables",
@@ -40,11 +47,12 @@ __all__ = [
     "ProgramNotFoundError",
     "available_programs",
     "channel_table",
-    "from_tables",
     "output_results",
     "pick_table",
     "program_path",
     "run_program",
     "station_table",
+    "to_obspy",
+    "to_pydantic",
     "to_tables",
 ]

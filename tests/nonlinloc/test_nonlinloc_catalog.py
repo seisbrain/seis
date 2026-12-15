@@ -12,6 +12,7 @@ import warnings
 
 import pandas as pd
 import pytest
+from nll_helpers import with_arrays
 from obsplus.events import schema
 from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
@@ -137,19 +138,19 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
 
 def test_output_kinds(synthetic, two):
     """
-    ``output`` is the input's kind by default; ObsPy, pydantic and tables
-    give the same origins.
+    The result is of the input's kind; ObsPy, pydantic and tables give the
+    same origins.
     """
     ds = synthetic
     obspy_out = quiet_locate(two, ds)
     tables = T.to_tables(two)
-    pyd = T.from_tables(tables, "pydantic")
+    pyd = T.to_pydantic(tables)
     from_pyd = quiet_locate(pyd, ds)
     from_tables = quiet_locate(tables, ds)
     assert isinstance(obspy_out, Catalog)
     assert isinstance(from_pyd, schema.Catalog)
     assert isinstance(from_tables, T.EventTables)
-    as_tables = quiet_locate(two, ds, output="tables")
+    as_tables = T.to_tables(obspy_out)
     new = as_tables.origins[as_tables.origins["method_id"].str.endswith("nonlinloc")]
     assert len(new) == 2
     for k, event in enumerate(obspy_out):
@@ -169,43 +170,38 @@ def test_output_kinds(synthetic, two):
             o.depth,
         )
     for name in ("origins", "arrivals"):
-        a = getattr(from_tables, name).drop(
-            columns=["resource_id", "origin_id", "creation_time"], errors="ignore"
-        )
-        b = getattr(as_tables, name).drop(
-            columns=["resource_id", "origin_id", "creation_time"], errors="ignore"
+        a, b = (
+            getattr(t, name)
+            .drop(
+                columns=["resource_id", "origin_id", "creation_time"], errors="ignore"
+            )
+            .sort_values("event_id", kind="stable")  # (events' rows together)
+            .reset_index(drop=True)
+            for t in (from_tables, as_tables)
         )
         pd.testing.assert_frame_equal(a, b)
-    obspy_from_tables = quiet_locate(tables, ds, output="obspy")
+    obspy_from_tables = T.to_obspy(from_tables)
     assert [hypocentre(e.preferred_origin()) for e in obspy_from_tables] == [
         hypocentre(e.preferred_origin()) for e in obspy_out
     ]
 
 
 def test_inplace(synthetic, two):
-    """``inplace`` adds the origins to the input; it needs output of the
-    input's kind, checked before any work."""
+    """``inplace`` adds the origins to the input; it needs an input it can
+    change (not a mapping of tables), checked before any work."""
     ds = synthetic
     cat = two.copy()
     n = [len(e.origins) for e in cat]
     same = quiet_locate(cat, ds, inplace=True)
     assert same is cat
     assert [len(e.origins) for e in cat] == [k + 1 for k in n]
+    # before any work: the tables are not read
     with pytest.raises(ValueError, match="inplace=True modifies the input"):
-        nll.locate(cat, ds.inventory, ds.model, output="tables", inplace=True)
-    # before any work: the catalog is not read
-    with pytest.raises(ValueError, match="inplace=True modifies the input"):
-        nll.locate(
-            Unreadable(),
-            ds.inventory,
-            ds.model,
-            output="tables",
-            inplace=True,
-        )
+        nll.locate({"events": 1}, ds.inventory, ds.model, inplace=True)
 
 
 def test_parameters_fail_before_the_catalog_is_read(synthetic):
-    """Parameter and output errors come before the catalog is read (the
+    """Parameter errors come before the catalog is read (the
     sentinel itself fails when read)."""
     ds = synthetic
     cat = Unreadable()
@@ -215,7 +211,6 @@ def test_parameters_fail_before_the_catalog_is_read(synthetic):
         {"pick_uncertainty": math.inf},
         {"pick_uncertainty": -1.0},
         {"sigma_time": -1.0},
-        {"output": "xml"},
         {"solver": "nope"},
         {"projection": "TRANS NONSENSE"},
     ):
@@ -348,8 +343,8 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
     cat[0].picks.append(cat[0].picks[0].copy())
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        out, res = nll.locate(cat, ds.inventory, ds.model, return_arrays=True, **KW)
-    assert res["event_index"].tolist() == [0, 1]
+        out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
+    new_origin_times(out, res, [0, 1])
     assert any(isinstance(w.message, aw.DuplicateWarning) for w in record)
     clean = two.copy()
     assert hypocentre(out[0].preferred_origin()) == hypocentre(
@@ -363,7 +358,7 @@ def test_search_info_is_a_text_column(synthetic, two):
     import pyarrow as pa
 
     ds = synthetic
-    _, res = quiet_locate(two, ds, return_arrays=True)
+    _, res = with_arrays(quiet_locate, two, ds)
     info = res["search_info"]
     assert isinstance(info, pa.Array) and pa.types.is_large_string(info.type)
     assert len(info) == len(res["status"]) == 2
@@ -372,19 +367,20 @@ def test_search_info_is_a_text_column(synthetic, two):
     assert info[0].as_py() == text[0] == info.to_pylist()[0]
 
 
-def new_origin_times(out, res) -> None:
-    """Each result row's event (``event_index``, a catalog position) holds
-    the new origin of that row."""
-    for k, pos in enumerate(res["event_index"]):
-        o = out[int(pos)].preferred_origin()
+def new_origin_times(out, res, positions) -> None:
+    """Each result row's event (at ``positions`` of the catalog) holds the
+    new origin of that row, and only those events are located."""
+    assert len(res["origin_time"]) == len(positions)
+    for k, pos in enumerate(positions):
+        o = out[pos].preferred_origin()
         assert str(o.method_id).endswith("nonlinloc")
         assert o.time.timestamp == pytest.approx(res["origin_time"][k], abs=1e-6)
 
 
-def test_event_index_is_the_catalog_position(synthetic):
-    """``event_index`` gives catalog positions: with a pick the tables leave
-    out (dated 2300), an event without usable picks, and an event the
-    tables leave out (its preferred origin dated 1500)."""
+def test_results_reach_their_events(synthetic):
+    """Each result reaches its event: with a pick the tables leave out
+    (dated 2300), an event without usable picks, and an event the tables
+    leave out (its preferred origin dated 1500)."""
     from obspy import UTCDateTime
     from obspy.core.event import Origin
 
@@ -393,36 +389,33 @@ def test_event_index_is_the_catalog_position(synthetic):
     cat[0].picks[0].time = UTCDateTime(2300, 1, 1)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        out, res = nll.locate(cat, ds.inventory, ds.model, return_arrays=True, **KW)
+        out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
     assert any(isinstance(w.message, aw.TimeOutOfRangeWarning) for w in record)
-    assert res["event_index"].tolist() == [0, 1, 2]
-    new_origin_times(out, res)
+    new_origin_times(out, res, [0, 1, 2])
     # an event without picks in the middle
     gap = Catalog([cat[1], Event(resource_id="smi:x/none"), cat[2]])
-    out, res = quiet_locate(gap, ds, return_arrays=True)
-    assert res["event_index"].tolist() == [0, 2]
-    new_origin_times(out, res)
+    out, res = with_arrays(quiet_locate, gap, ds)
+    new_origin_times(out, res, [0, 2])
+    assert out[1].preferred_origin() is None
     # an event whose reference origin is out of range: only that origin is
     # left out of the tables, and the event is located
     bad = cat[1].copy()
     old = Origin(time=UTCDateTime(1500, 1, 1), latitude=0.0, longitude=0.0)
     bad.origins.append(old)
     bad.preferred_origin_id = old.resource_id
-    out, res = quiet_locate(Catalog([bad, cat[1], cat[2]]), ds, return_arrays=True)
-    assert res["event_index"].tolist() == [0, 1, 2]
-    new_origin_times(out, res)
+    out, res = with_arrays(quiet_locate, Catalog([bad, cat[1], cat[2]]), ds)
+    new_origin_times(out, res, [0, 1, 2])
 
 
-def test_event_index_of_tables(synthetic, two):
-    """For tables input, a mapping of tables too, ``event_index`` is the row
-    of the events table of the normalized tables (a mapping without an
-    ``events`` table included)."""
+def test_tables_without_an_events_table(synthetic, two):
+    """Tables input, a mapping of tables too (one without an ``events``
+    table included), locates every event."""
     ds = synthetic
     tables = T.to_tables(two)
     given = {name: getattr(tables, name) for name in ("picks", "origins", "arrivals")}
     for source in (tables, dict(given, events=tables.events), given):
-        _, res = quiet_locate(source, ds, return_arrays=True)
-        assert res["event_index"].tolist() == [0, 1]
+        out = quiet_locate(source, ds)
+        assert out.origins["method_id"].str.endswith("nonlinloc").sum() == 2
 
 
 def test_preferred_origin_of_another_event(synthetic, two):
@@ -462,9 +455,8 @@ def test_repeated_ids_of_unused_objects_keep_the_event(synthetic, two):
     mag = Magnitude(resource_id="smi:x/mag", mag=1.0)
     cat[0].magnitudes.extend([mag, mag.copy()])
     cat[1].origins.append(cat[1].origins[0])
-    out, res = quiet_locate(cat, ds, return_arrays=True)
-    assert res["event_index"].tolist() == [0, 1]
-    new_origin_times(out, res)
+    out, res = with_arrays(quiet_locate, cat, ds)
+    new_origin_times(out, res, [0, 1])
 
 
 def test_an_unreadable_unused_origin_keeps_the_event(synthetic, two):
@@ -478,8 +470,8 @@ def test_an_unreadable_unused_origin_keeps_the_event(synthetic, two):
     old = Origin(time=UTCDateTime(1500, 1, 1), latitude=0.0, longitude=0.0)
     cat[0].origins.append(old)
     cat[0].preferred_origin_id = old.resource_id
-    _, res = quiet_locate(cat, ds, return_arrays=True)
-    assert res["event_index"].tolist() == [0, 1]
+    out, res = with_arrays(quiet_locate, cat, ds)
+    new_origin_times(out, res, [0, 1])
 
 
 @pytest.mark.parametrize(

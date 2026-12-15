@@ -65,12 +65,10 @@ picks.head(3)
 ```{python}
 import aseis.hypoinverse as hypo
 
-located = hypo.locate(
-    tables, stations, model, use_catalog_trial=False, output="tables"
-)
+located = hypo.locate(tables, stations, model, use_catalog_trial=False)
 ```
 
-`output="tables"` returns `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
+Tables in give tables out: `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
 
 ## 3. Relocate
 
@@ -106,4 +104,4 @@ result.focal_mechanisms[
 ].round().head(3)
 ```
 
-`core.from_tables(result, "obspy")` gives an ObsPy catalog, for example to write QuakeML.
+`core.to_obspy(result)` gives an ObsPy catalog, for example to write QuakeML.

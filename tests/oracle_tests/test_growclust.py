@@ -26,7 +26,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from growclust_helpers import COMMENT
+from growclust_helpers import COMMENT, with_arrays
 from obspy import UTCDateTime
 from shared import requires_reference
 
@@ -327,7 +327,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     stations = io.read_stations(tmp_path / "stlist.txt", 2)
     datum = stations["elevation"].mean() / 1000.0
     assert datum == 1.0
-    table, results = relocate_tables(
+    table, results = with_arrays(
+        relocate_tables,
         io.read_events(tmp_path / "evlist.txt", 1),
         stations,
         io.read_differential_times(tmp_path / "xcordata.txt", 12),
@@ -336,7 +337,6 @@ def test_reference_files_relocate_as_the_original(tmp_path):
             datum=datum,
             vpvs_factor=float((model.vp / model.vs).mean()),
         ),
-        return_arrays=True,
     )
     assert results["datum"] == pytest.approx(datum)
     assert list(table["event_id"]) == [str(n) for n in original["evid"]]

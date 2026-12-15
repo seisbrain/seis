@@ -57,21 +57,21 @@ ex3 = examples.load("synthetic3d")
 frame = proj.Projection.from_string(ex3.model.attrs["projection"])
 
 
-def spread(catalog, res):
+def spread(table):
     """RMS distance (m) of the clustered events from the truth, about
     their centroid."""
-    on = res["events"]["cluster_size"] > 1
-    o = [e.preferred_origin() for e in catalog]
-    x, y = frame.to_xy(np.array([v.latitude for v in o]), np.array([v.longitude for v in o]))
+    on = (table["cluster_size"] > 1).to_numpy()
+    x, y = frame.to_xy(table["latitude"].to_numpy(), table["longitude"].to_numpy())
     tx, ty = frame.to_xy(ex3.truth["latitude"].values, ex3.truth["longitude"].values)
-    d = np.column_stack([x - tx, y - ty, [v.depth / 1000 for v in o] - ex3.truth["depth_km"]])[on]
+    d = np.column_stack([x - tx, y - ty, table["depth"] / 1000 - ex3.truth["depth_km"]])[on]
     return 1000 * np.sqrt(((d - d.mean(axis=0)) ** 2).sum(axis=1).mean())
 
 
-args = (ex3.catalog, ex3.inventory, ex3.differential_times)
-three_d, res3 = grow.relocate(*args, ex3.model, return_arrays=True)
-one_d, res1 = grow.relocate(*args, ex.model, return_arrays=True)
-print(f"3D model: {spread(three_d, res3):.0f} m, layered model: {spread(one_d, res1):.0f} m")
+# One row per event, with its cluster size (relocate_tables).
+args = (grow.events_table(ex3.catalog), ex3.inventory, ex3.differential_times)
+three_d = grow.relocate_tables(*args, ex3.model)
+one_d = grow.relocate_tables(*args, ex.model)
+print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m")
 ```
 
 Travel-time grids from elsewhere go in as `grids`, keyed by station label and phase as `travel_time_grids` returns them (or read from NonLinLoc's Grid2Time files with `aseis.core.grid.read_grid`). Their projection is the relocation frame:
@@ -79,11 +79,10 @@ Travel-time grids from elsewhere go in as `grids`, keyed by station label and ph
 ```{python}
 import aseis.nonlinloc as nll
 
-grids = nll.travel_time_grids(ex3.inventory, ex3.model, angles=False)
+grids = nll.travel_time_grids(ex3.inventory, ex3.model)
 print(next(iter(grids)))
-same = grow.relocate(*args, grids=grids)
-o, o3 = same[0].preferred_origin(), three_d[0].preferred_origin()
-print(o.latitude == o3.latitude and o.depth == o3.depth)
+same = grow.relocate_tables(*args, grids=grids)
+print(same[["latitude", "depth"]].equals(three_d[["latitude", "depth"]]))
 ```
 
 - A station takes the grids of its network and station: the one location there is, or its first channel's; a grid whose source is more than 1 m from its station warns (`GridSourceWarning`).
@@ -146,7 +145,7 @@ os.chdir(home)
 | `n_bootstrap` | 0 | `nboot` | Bootstrap resamples for uncertainties (0: none). |
 | `seed` | 0 | `iseed` | Bootstrap random seed. |
 
-::: {.callout-note collapse="true" title="All 31 options"}
+::: {.callout-note collapse="true" title="All 30 options"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `velocity_model` | `None` | `fin_vzmdl` | 1D layered model, or a 3D model Dataset (GrowClust3D); give this or `grids`. |
@@ -179,7 +178,6 @@ os.chdir(home)
 | `torgdifmax` | 10.0 | `torgdifmax` | GrowClust3D: largest origin-time correction (s) of a merge. |
 | `shallow` | `"flat"` | `shallowmode` | GrowClust3D, above the grid: `"flat"`, `"reflect"`, `"linear"`, `"throw"`. |
 | `legacy_growclust` | `False` | none | GrowClust3D: read grid projections as GrowClust3D does. |
-| `return_arrays` | `False` | none | Also return clusters, merges and bootstrap samples. |
 :::
 
 Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; GrowClust3D options without `projection` or `grids` raise `ValueError`.

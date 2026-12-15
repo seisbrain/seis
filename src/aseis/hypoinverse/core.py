@@ -478,9 +478,7 @@ def locate(
     code_weights: Sequence[float] | None = None,
     min_datum_elevation: float | None = None,
     legacy_hypoinverse141: bool | None = None,
-    output: str | None = None,
     inplace: bool = False,
-    return_arrays: bool = False,
     **extra,
 ):
     """
@@ -590,29 +588,23 @@ def locate(
         Lowest station elevation used for the depth datum (m) [GEO].
     legacy_hypoinverse141 : bool, default False
         Reproduce Hypoinverse 1.41's precision accidents and bugs.
-    output : str, optional
-        ``"pydantic"``, ``"obspy"`` or ``"tables"``; ``None`` (default)
-        returns the kind of ``catalog`` (:func:`aseis.core.tables.check_output`).
     inplace : bool, default False
-        Add the origins to the events of ``catalog`` (of the output's kind)
-        and return it. Otherwise ``catalog`` is not changed; an object
-        output of the input's kind shares every unchanged object with
-        ``catalog`` (events that were not located, and the picks and other
-        origins of the others), so deepcopy the result to edit those. Every
-        output event has its own lists.
-    return_arrays : bool, default False
-        Also return the dict of arrays of :func:`locate_arrays`.
+        Add the origins to the events of ``catalog`` and return it.
+        Otherwise ``catalog`` is not changed; an object result shares every
+        unchanged object with ``catalog`` (events that were not located,
+        and the picks and other origins of the others), so deepcopy the
+        result to edit those. Every result event has its own lists.
 
     Returns
     -------
     Catalog, Event or EventTables
-        The catalog (of the kind of ``catalog``, or ``output``) in which
-        every located event has a new preferred origin (depth in m below
-        sea level) with arrivals linked to the picks (residual, weight,
-        distance, azimuth and takeoff angle), quality, uncertainties and
-        comments with the model depth, depth datum, principal errors,
-        remark and quality letter. Other events are unchanged. With
-        ``return_arrays``, the tuple ``(catalog, arrays)``.
+        The catalog, of the kind of ``catalog``, in which every located
+        event has a new preferred origin (depth in m below sea level) with
+        arrivals linked to the picks (residual, weight, distance, azimuth
+        and takeoff angle), quality, uncertainties and comments with the
+        model depth, depth datum, principal errors, remark and quality
+        letter. Other events are unchanged. :func:`locate_arrays` gives
+        the raw arrays.
 
     Warns
     -----
@@ -659,7 +651,7 @@ def locate(
     ``EventSkippedWarning`` (:mod:`aseis.core.tables`).
     """
     reject_unknown("locate", extra, _REPLACED)
-    output = T.check_output(output, source=catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     settings = DEFAULTS.collect(locals(), _SETTINGS)
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
@@ -685,14 +677,9 @@ def locate(
         **s_kw,
         **settings,
     )
-    result = T.output_results(
-        catalog,
-        inputs.tables,
-        _results(inputs, out),
-        output=output,
-        inplace=inplace,
+    return T.output_results(
+        catalog, inputs.tables, _results(inputs, out), inplace=inplace
     )
-    return (result, out) if return_arrays else result
 
 
 def _check(p_model, s_kw: dict, settings: dict) -> None:

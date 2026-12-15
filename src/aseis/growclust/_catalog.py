@@ -8,8 +8,6 @@ preferred origins with :func:`aseis.core.tables.output_results`.
 
 from __future__ import annotations
 
-import time as _time
-
 import numpy as np
 import pandas as pd
 import xarray as xr
@@ -168,9 +166,7 @@ def relocate(
     torgdifmax: float | None = None,
     shallow: str | None = None,
     legacy_growclust: bool | None = None,
-    output: str | None = None,
     inplace: bool = False,
-    return_arrays: bool = False,
     **extra,
 ):
     """
@@ -257,30 +253,19 @@ def relocate(
     legacy_growclust : bool, default False
         GrowClust3D: read grid projections as GrowClust3D does (see
         :func:`aseis.growclust.relocate_tables`).
-    output : str, optional
-        ``"pydantic"``, ``"obspy"`` or ``"tables"``; None: the kind of ``catalog``.
     inplace : bool, default False
         Add the new origins to the events of ``catalog`` and return it.
-    return_arrays : bool, default False
-        Also return the engine's result dictionary.
 
     Returns
     -------
-    Catalog or EventTables, or tuple of (Catalog or EventTables, dict)
-        The catalog (of the ``output`` kind) in which every relocated event
+    Catalog or EventTables
+        The catalog, of the kind of ``catalog``, in which every relocated event
         (part of a cluster of two or more) has a new preferred origin
         (depth in m below sea level) with the cluster number, size, data
         counts and residuals in a comment, the RMS residual as
         ``quality.standard_error`` and, with enough bootstrap resamples,
         the MAD uncertainties (horizontal in ``origin_uncertainty``, depth
-        and time errors). Other events keep their origins. With
-        ``return_arrays``, the tuple ``(catalog, results)``: the binding's
-        dict (see :func:`aseis.growclust.relocate_arrays`; depths in km)
-        with ``event_index`` (the position in ``catalog`` of the event of
-        each result row: for a mapping of tables, the row of its ``events``
-        table, -1 for an event only other tables name; events the tables
-        leave out have none) and ``timings`` (seconds: ``catalog`` (reading
-        the tables), ``collect``, ``tables``, ``rust`` and ``output``).
+        and time errors). Other events keep their origins.
 
     Raises
     ------
@@ -288,8 +273,8 @@ def relocate(
         For a former keyword name (``rmin``, ``nboot``, ...), which the
         message replaces, and for a DataFrame as ``catalog``.
     ValueError
-        As :func:`aseis.growclust.relocate_tables`, and for an invalid
-        ``output``.
+        As :func:`aseis.growclust.relocate_tables`, and for ``inplace`` with
+        a mapping of tables.
 
     Warns
     -----
@@ -318,19 +303,17 @@ def relocate(
     tables' event ids (``x#2`` for the second event with id ``x``), as
     :func:`aseis.core.relative.catalog_differential_times` names them.
 
-    ``output="tables"`` returns event tables
-    (:class:`aseis.core.tables.EventTables`) with the new origins, not the
-    result table of :func:`aseis.growclust.relocate_tables`: the cluster,
-    cluster size, pair and differential-time counts and ``rms_p`` and
-    ``rms_s`` of each event are in its new origin's comment, and per result
-    row in ``results["events"]`` with ``return_arrays``. For the table
-    call ``relocate_tables(events_table(catalog), ...)``.
+    Event tables in give event tables (:class:`aseis.core.tables.EventTables`)
+    with the new origins, not the result table of
+    :func:`aseis.growclust.relocate_tables`: the cluster, cluster size, pair
+    and differential-time counts and ``rms_p`` and ``rms_s`` of each event
+    are in its new origin's comment. For the table call
+    ``relocate_tables(events_table(catalog), ...)``.
 
-    Without ``inplace``, ``catalog`` is not changed; an object output of the
-    input's kind shares every unchanged object with ``catalog`` (the
-    existing origins, picks, ... of every event), so a full copy is
-    avoided. Deep-copy the result to edit those objects. Every output event
-    has its own lists.
+    Without ``inplace``, ``catalog`` is not changed; an object result
+    shares every unchanged object with ``catalog`` (the existing origins,
+    picks, ... of every event), so a full copy is avoided. Deep-copy the
+    result to edit those objects. Every result event has its own lists.
     """
     # The original's and the binding's names name their replacement.
     reject_unknown("relocate", extra, _REPLACED)
@@ -340,7 +323,7 @@ def relocate(
             "table (event_id, time, latitude, longitude, depth) use "
             "aseis.growclust.relocate_tables"
         )
-    output = T.check_output(output, source=catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     options = DEFAULTS.collect(locals(), _KEYWORDS + _PYTHON_KEYWORDS)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
@@ -350,32 +333,21 @@ def relocate(
     _check_model(velocity_model, projection, legacy_growclust)
     _check_sizes(_n_events(catalog), None, len(differential_times), config)
 
-    tic = _time.perf_counter()
-    tables = T.to_tables(catalog, read_picks=False)
-    events = _events(tables)
-    stas = channel_table(stations)
-    convert = _time.perf_counter() - tic
-    table, results = relocate_tables(
-        events,
-        stas,
+    # GrowClust reads no picks, but the result of tables input is built from
+    # the tables, which must keep them (objects keep their own)
+    tables = T.to_tables(catalog, read_picks=T.object_kind(catalog) == "tables")
+    table = relocate_tables(
+        _events(tables),
+        channel_table(stations),
         differential_times,
         velocity_model,
         grids=grids,
         projection=projection,
-        return_arrays=True,
         **options,
     )
-    results["event_index"] = T.source_positions(catalog, events["event_id"])[
-        results["event_index"]
-    ]
-    timings = results["timings"]
-    timings["catalog"] = convert
-    tic = _time.perf_counter()
-    out = T.output_results(
-        catalog, tables, {"origins": origin_rows(table)}, output=output, inplace=inplace
+    return T.output_results(
+        catalog, tables, {"origins": origin_rows(table)}, inplace=inplace
     )
-    timings["output"] = _time.perf_counter() - tic
-    return (out, results) if return_arrays else out
 
 
 __all__ = ["events_table", "origin_rows", "relocate"]

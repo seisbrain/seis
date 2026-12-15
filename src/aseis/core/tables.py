@@ -1023,8 +1023,9 @@ def new_rows(table: str, program: str, **columns) -> pd.DataFrame:
     texts, or a tuple of objects); a tuple, text or single object is one
     cell for every row.
 
-    Rows of ``"events"`` add comments to existing events and take only
-    ``event_id`` and ``comments``.
+    Rows of ``"events"`` add comments and station magnitudes to existing
+    events and take only ``event_id``, ``comments`` and
+    ``station_magnitudes`` (see `new_station_magnitudes()`).
     """
     schema = SCHEMAS[table]
     allowed = _EVENT_RESULT_COLUMNS if table == "events" else set(schema)
@@ -1049,6 +1050,90 @@ def new_rows(table: str, program: str, **columns) -> pd.DataFrame:
         data["preferred"] = [True] * n
     _stamp(data, program, n)
     return conform(pd.DataFrame(data), table)
+
+
+#: The further columns of `new_station_magnitudes()`, beyond those of a
+#: magnitudes row.
+_STATION_MAGNITUDE_COLUMNS = (
+    "amplitude_id",
+    "network",
+    "station",
+    "location",
+    "channel",
+    "waveform_resource_uri",
+)
+
+
+def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
+    """
+    New station magnitudes made by ``program``, as rows of the ``"events"``
+    results of `output_results()`: one row per event, its ``event_id`` and
+    a ``station_magnitudes`` cell (a tuple of obsplus pydantic
+    ``StationMagnitude``), which are appended to the event's station
+    magnitudes.
+
+    The columns (arrays or scalars, one value per station magnitude) are
+    those of a new magnitudes row (`new_rows()`: ``event_id``,
+    ``resource_id``, ``mag`` and its errors, ``origin_id``,
+    ``method_id``, ``comments``, ...), with ``station_magnitude_type`` for
+    ``magnitude_type``, plus ``amplitude_id`` and the waveform id
+    (``network``, ``station``, ``location``, ``channel``,
+    ``waveform_resource_uri``). Give the ``resource_id`` (e.g. from
+    `new_ids()`) to refer to the station magnitudes in
+    `magnitude_contributions()`.
+    """
+    columns = dict(columns)
+    extra = {c: columns.pop(c, "") for c in _STATION_MAGNITUDE_COLUMNS}
+    if "magnitude_type" in columns:
+        raise ValueError("station magnitudes take station_magnitude_type")
+    kind = columns.pop("station_magnitude_type", "")
+    rows = new_rows("magnitudes", program, magnitude_type=kind, **columns)
+    rows = rows.assign(**{c: _text(v, len(rows)) for c, v in extra.items()})
+    objs = _objects.build_station_magnitudes(rows, _objects.kit("pydantic"))
+    by_event = _objects.group(objs, rows["event_id"].tolist())
+    return pd.DataFrame(
+        {
+            "event_id": list(by_event),
+            "station_magnitudes": [tuple(v) for v in by_event.values()],
+        }
+    )
+
+
+def _text(values, n: int) -> list:
+    """``n`` texts from text ``values`` or one text for every row."""
+    if isinstance(values, str):
+        return [values] * n
+    return ["" if v is None else str(v) for v in values]
+
+
+def magnitude_contributions(station_magnitude_id, weight=None, residual=None) -> tuple:
+    """
+    One magnitude's ``station_magnitude_contributions`` cell (a
+    magnitudes column of `new_rows()`): a tuple of obsplus pydantic
+    ``StationMagnitudeContribution``, one per id of
+    ``station_magnitude_id``, with its ``weight`` and ``residual`` (arrays
+    as long, NaN or None for none).
+    """
+    k = _objects.kit("pydantic")
+    ids = [str(i) for i in station_magnitude_id]
+
+    def values(v):
+        if v is None:
+            return [None] * len(ids)
+        out = np.asarray(v, dtype=np.float64)
+        if out.shape != (len(ids),):
+            raise ValueError("weight and residual need one value per station magnitude")
+        return [None if np.isnan(x) else float(x) for x in out]
+
+    return tuple(
+        k.new(
+            "StationMagnitudeContribution",
+            station_magnitude_id=k.rid(i),
+            weight=w,
+            residual=r,
+        )
+        for i, w, r in zip(ids, values(weight), values(residual), strict=True)
+    )
 
 
 def _stamp(data: dict, program: str, n: int) -> None:
@@ -1147,8 +1232,9 @@ def _per_row(kind: str, value) -> bool:
     return np.ndim(value) == 1
 
 
-#: The columns of events results, which add comments to existing events.
-_EVENT_RESULT_COLUMNS = {"event_id", "comments"}
+#: The columns of events results, which add comments and station
+#: magnitudes to existing events.
+_EVENT_RESULT_COLUMNS = {"event_id", "comments", "station_magnitudes"}
 
 
 def _normalize_results(results: Mapping[str, pd.DataFrame], tables) -> dict:
@@ -1166,8 +1252,9 @@ def _normalize_results(results: Mapping[str, pd.DataFrame], tables) -> dict:
             extra = sorted(set(df.columns) - _EVENT_RESULT_COLUMNS)
             if extra:
                 raise ValueError(
-                    "events results add comments to existing events and take only "
-                    f"event_id and comments, not {extra}"
+                    "events results add comments and station magnitudes to "
+                    "existing events and take only event_id, comments and "
+                    f"station_magnitudes, not {extra}"
                 )
             out[name] = conform(df, name)
             continue
@@ -1191,7 +1278,8 @@ def attach(
     ``preferred`` True (every row when the column is not given) becomes the
     event's preferred one; rows with ``preferred=False`` keep the old
     preference. Rows of ``"events"`` append their comments to their
-    events' comments. Unchanged tables are shared, not copied; ``inplace``
+    events' comments, and their station magnitudes to the events' station
+    magnitudes. Unchanged tables are shared, not copied; ``inplace``
     updates ``tables`` itself.
     """
     return _attach(tables, _normalize_results(results, tables), inplace)
@@ -1211,11 +1299,12 @@ def _attach(tables: EventTables, new: dict, inplace: bool) -> EventTables:
     notes = new.get("events")
     if notes is not None and len(notes):
         events = events.copy()
-        comments = events["comments"].to_numpy(dtype=object).copy()
         pos = known.get_indexer(notes["event_id"])
-        for p, texts in zip(pos, notes["comments"].tolist(), strict=True):
-            comments[p] = comments[p] + texts
-        events["comments"] = comments
+        for column in ("comments", "station_magnitudes"):
+            values = events[column].to_numpy(dtype=object).copy()
+            for p, more in zip(pos, notes[column].tolist(), strict=True):
+                values[p] = values[p] + more
+            events[column] = values
     for name, df in new.items():
         if name == "events" or not len(df):
             continue
@@ -1330,13 +1419,21 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
         _objects.warn_untimed(skipped)
         attributes = None if single else _objects.catalog_attributes(source, k)
         source, inplace = None, True
-    notes = {}
+    notes, station_mags = {}, {}
     if "events" in new:
-        for eid, texts in zip(
-            new["events"]["event_id"], new["events"]["comments"], strict=True
+        for eid, texts, mags in zip(
+            new["events"]["event_id"],
+            new["events"]["comments"],
+            new["events"]["station_magnitudes"],
+            strict=True,
         ):
-            notes.setdefault(eid, []).extend(texts)
-    affected = set(notes).union(*(set(by_event) for by_event in children.values()))
+            if texts:
+                notes.setdefault(eid, []).extend(texts)
+            if mags:
+                station_mags.setdefault(eid, []).extend(mags)
+    affected = set(notes).union(
+        station_mags, *(set(by_event) for by_event in children.values())
+    )
     ev = combined.events
     rows = ev[isin(ev["event_id"], affected)]
     preferred = {
@@ -1384,6 +1481,8 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
         added = {
             n: by_event[key] for n, by_event in children.items() if key in by_event
         }
+        if key in station_mags:
+            added["station_magnitudes"] = k.models(tuple(station_mags[key]))
         for n, v in added.items():
             updates[n] = updates.get(n, list(getattr(event, n))) + v
         if key in notes:
@@ -1727,9 +1826,11 @@ __all__ = [
     "check_input",
     "conform",
     "events_of",
+    "magnitude_contributions",
     "new_events",
     "new_ids",
     "new_rows",
+    "new_station_magnitudes",
     "object_kind",
     "output_results",
     "stream_id",

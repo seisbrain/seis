@@ -1113,11 +1113,59 @@ class TestResults:
     def test_attach_errors(self, full_tables):
         with pytest.raises(ValueError, match="unknown tables"):
             T.attach(full_tables, {"stations": pd.DataFrame()})
-        with pytest.raises(ValueError, match="only event_id and comments"):
+        with pytest.raises(ValueError, match="only event_id, comments"):
             T.attach(full_tables, {"events": pd.DataFrame({"event_type": ["x"]})})
         bad = T.new_rows("origins", "p", event_id=["nope"])
         with pytest.raises(ValueError, match="unknown events"):
             T.attach(full_tables, {"origins": bad})
+
+    def test_station_magnitudes(self, full_tables):
+        """New station magnitudes join their events, in every output kind,
+        with the contributions of a new magnitude bound to them."""
+        eid = full_tables.events["event_id"].iloc[0]
+        ids = T.new_ids("p", "station_magnitude", 2)
+        events = T.new_station_magnitudes(
+            "p",
+            event_id=[eid, eid],
+            resource_id=ids,
+            mag=[1.0, 2.0],
+            station_magnitude_type="ML",
+            network="N",
+            station=["A", None],
+            amplitude_id=["", "smi:local/x/amplitude/1"],
+        )
+        assert list(events["event_id"]) == [eid]
+        sms = events["station_magnitudes"][0]
+        assert [s.station_magnitude_type for s in sms] == ["ML", "ML"]
+        assert sms[0].amplitude_id is None
+        assert sms[1].waveform_id.station_code == ""
+        assert sms[0].creation_info.author == "aseis/p"
+        cell = T.magnitude_contributions(ids, weight=[0.25, 0.75])
+        assert [c.residual for c in cell] == [None, None]
+        assert (
+            T.magnitude_contributions(ids, residual=[0.1, np.nan])[1].residual is None
+        )
+        mags = T.new_rows(
+            "magnitudes",
+            "p",
+            event_id=[eid],
+            mag=[1.75],
+            station_magnitude_contributions=[cell],
+            preferred=False,
+        )
+        results = {"magnitudes": mags, "events": events}
+        before = len(full_tables.events["station_magnitudes"].iloc[0])
+        out = T.attach(full_tables, results)
+        assert len(out.events["station_magnitudes"].iloc[0]) == before + 2
+        cat = T.to_obspy(out)
+        event = cat[0]
+        mag = event.magnitudes[-1]
+        target = mag.station_magnitude_contributions[1].station_magnitude_id
+        assert target.get_referred_object() is event.station_magnitudes[-1]
+        with pytest.raises(ValueError, match="station_magnitude_type"):
+            T.new_station_magnitudes("p", event_id=[eid], magnitude_type="ML")
+        with pytest.raises(ValueError, match="one value per station magnitude"):
+            T.magnitude_contributions(ids, weight=[1.0])
 
     def test_attach_empty(self, full_tables):
         out = T.attach(

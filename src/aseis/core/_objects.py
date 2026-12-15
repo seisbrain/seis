@@ -1740,6 +1740,33 @@ def build_magnitudes(df: pd.DataFrame, k) -> list:
     ]
 
 
+def build_station_magnitudes(df: pd.DataFrame, k) -> list:
+    """
+    Station magnitudes of the rows of ``df``: a magnitudes table (its
+    ``magnitude_type`` the station magnitude type) with the further text
+    columns ``amplitude_id``, ``network``, ``station``, ``location``,
+    ``channel`` and ``waveform_resource_uri``.
+    """
+    c = _Columns(df, k)
+    rid = k.rid
+    columns = {
+        "resource_id": c.rids("resource_id"),
+        "origin_id": c.rids("origin_id"),
+        "mag": c["mag"],
+        "mag_errors": c.errors("mag_"),
+        "station_magnitude_type": c["magnitude_type"],
+        "amplitude_id": [rid(a) if a else None for a in df["amplitude_id"].tolist()],
+        "method_id": c.rids("method_id"),
+        "waveform_id": c.waveform_ids(),
+        "creation_info": c.creation_infos(),
+        "comments": c["comments"],
+    }
+    return [
+        k.new("StationMagnitude", **{name: col[i] for name, col in columns.items()})
+        for i in range(len(df))
+    ]
+
+
 def group(objs: list, keys: list) -> dict:
     """The objects of each key, in order."""
     out: dict[str, list] = {}

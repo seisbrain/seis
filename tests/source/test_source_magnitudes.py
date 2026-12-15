@@ -1,0 +1,259 @@
+"""aseis.source conversions, peak ground motion, Wood-Anderson and local
+magnitudes, with ObsPy as the oracle of the last two."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from obspy import Stream, Trace, UTCDateTime
+from obspy.signal.invsim import WOODANDERSON, estimate_magnitude, simulate_seismometer
+from source_helpers import MW, dataset
+
+import aseis.source as asrc
+from aseis.core import tables as T
+
+
+def test_moment_magnitude_round_trip():
+    assert asrc.moment_magnitude(10**9.1) == pytest.approx(0.0)
+    assert asrc.moment_magnitude(1.0e15) == pytest.approx((2 / 3) * (15 - 9.1))
+    mw = np.linspace(-1, 9, 11)
+    np.testing.assert_allclose(asrc.moment_magnitude(asrc.seismic_moment(mw)), mw)
+    assert asrc.seismic_moment(mw.reshape(1, 11)).shape == (1, 11)
+    assert np.isnan(asrc.moment_magnitude(0.0))
+    assert asrc.energy_magnitude(10**4.4) == pytest.approx(0.0)
+    assert np.isnan(asrc.energy_magnitude(-1.0))
+
+
+def test_brune_spectrum():
+    f = np.array([0.0, 2.0, 1e6])
+    out = asrc.brune_spectrum(f, 3.0, 2.0, 0.0)
+    np.testing.assert_allclose(out[:2], [3.0, 3.0 - (2 / 3) * np.log10(2)])
+    assert out[2] < -3
+    att = asrc.brune_spectrum(1.0, 3.0, 1e9, 0.1)
+    assert att == pytest.approx(3.0 - (2 / 3) * np.pi * 0.1 * np.log10(np.e))
+
+
+def test_radiation_pattern():
+    # Vertical strike-slip, horizontal ray 45° off strike: P is 1.
+    out = asrc.radiation_pattern(0.0, 90.0, 0.0, 90.0, [45.0, 0.0])
+    np.testing.assert_allclose(out.p, [1.0, 0.0], atol=1e-12)
+    np.testing.assert_allclose(out.s, np.hypot(out.sv, out.sh))
+    assert list(out.columns) == ["p", "sv", "sh", "s"]
+
+
+def test_local_magnitude_matches_obspy():
+    """ObsPy's estimate_magnitude (Bakun & Joyner, 1984) of a peak-to-peak
+    amplitude read on a Wood-Anderson record (its own response: no
+    conversion), half of it in mm."""
+    for amp_m, dist_km in [(1e-4, 10.0), (3e-3, 120.0), (2e-6, 300.0)]:
+        want = estimate_magnitude(WOODANDERSON, 2 * amp_m, 0.5, dist_km)
+        got = asrc.local_magnitude(
+            amp_m, dist_km * 1e3, distance_correction="bakun_joyner_1984"
+        )
+        assert got == pytest.approx(want, abs=1e-12)
+    # Hutton & Boore at 100 km is log10(A mm) + 3.
+    assert asrc.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
+    with pytest.raises(ValueError, match="distance_correction"):
+        asrc.local_magnitude(1e-3, 1e5, distance_correction="richter")
+
+
+def test_wood_anderson_matches_obspy():
+    """ObsPy's simulate_seismometer with the Wood-Anderson PAZ (velocity in,
+    one zero) without taper, mean removal and PITSA's detrend."""
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal(1001)
+    tr = Trace(x.copy(), header={"sampling_rate": 50.0, "station": "A"})
+    want = simulate_seismometer(
+        x.copy(),
+        50.0,
+        paz_simulate=WOODANDERSON,
+        taper=False,
+        zero_mean=False,
+        pitsasim=False,
+    )
+    vel = asrc.wood_anderson(Stream([tr]))
+    assert vel[0].stats.station == "A" and vel[0].stats.sampling_rate == 50.0
+    np.testing.assert_allclose(vel[0].data, want, atol=1e-9 * np.abs(want).max())
+    # Displacement input is differentiated first, acceleration integrated.
+    disp = asrc.wood_anderson(Stream([tr]), motion="displacement")
+    acc = asrc.wood_anderson(Stream([tr]), motion="acceleration")
+    assert not np.allclose(disp[0].data, vel[0].data)
+    assert not np.allclose(acc[0].data, vel[0].data)
+
+
+def test_local_magnitudes_of_the_synthetic_catalog():
+    d = dataset()
+    wa = asrc.wood_anderson(d.stream)
+    cat = asrc.local_magnitudes(d.catalog, d.inventory, wa)
+    tables = T.to_tables(cat)
+    amps = tables.amplitudes
+    assert len(amps) == 2 * 8 * 2  # N and E at each station
+    assert set(amps.type) == {"AML"} and set(amps.unit) == {"m"}
+    assert (amps.time_begin == 1.0).all() and (amps.time_end == 14.0).all()
+    assert (amps.pick_id != "").all()
+    ml = tables.magnitudes
+    assert list(ml.magnitude_type) == ["ML", "ML"]
+    # One station of each event is an outlier (beyond 1.5 IQR).
+    assert (ml.station_count >= 7).all()
+    # Larger events have larger ML.
+    assert ml.mag.iloc[1] - ml.mag.iloc[0] == pytest.approx(MW[1] - MW[0], abs=0.3)
+    assert cat[0].preferred_magnitude().magnitude_type == "ML"
+    # One ML station magnitude per amplitude; the contributions' weighted
+    # mean is the event's ML, and the outlier station weighs nothing.
+    for event in cat:
+        ml_mag = event.magnitudes[0]
+        assert not ml_mag.comments
+        sms = {s.resource_id.id: s for s in event.station_magnitudes}
+        assert len(sms) == 16
+        amp_ids = {a.resource_id.id for a in event.amplitudes}
+        assert {s.amplitude_id.id for s in sms.values()} == amp_ids
+        contrib = ml_mag.station_magnitude_contributions
+        w = np.array([c.weight for c in contrib])
+        m = np.array([sms[c.station_magnitude_id.id].mag for c in contrib])
+        assert w.sum() == pytest.approx(1.0)
+        assert (w == 0).sum() == 2 * (16 // 2 - ml_mag.station_count)
+        assert w @ m == pytest.approx(ml_mag.mag, abs=1e-12)
+        assert contrib[0].residual == pytest.approx(m[0] - ml_mag.mag)
+    # The amplitude is the largest absolute WA value in the window.
+    a = amps.iloc[0]
+    tr = next(
+        t
+        for t in wa.select(station=a.station, channel=a.channel)
+        if t.stats.starttime.ns <= pd.Timestamp(a.reference).value
+        and t.stats.endtime.ns >= pd.Timestamp(a.reference).value
+    )
+    ref = UTCDateTime(ns=pd.Timestamp(a.reference).value)
+    win = tr.slice(ref - 1.0, ref + 14.0)
+    assert a.generic_amplitude == pytest.approx(np.abs(win.data).max(), rel=1e-9)
+
+
+def test_local_magnitudes_options_and_failures():
+    d = dataset()
+    wa = asrc.wood_anderson(d.stream)
+    st = Stream([tr for tr in wa if tr.stats.station != "S000"])
+    with pytest.warns(asrc.MissingWaveformWarning, match="S000"):
+        cat = asrc.local_magnitudes(
+            d.catalog,
+            d.inventory,
+            st,
+            distance_correction="bakun_joyner_1984",
+            n_iqr=np.inf,
+            signal_pre_time=0.0,
+            ml_window_length=5.0,
+        )
+    assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
+    # Without horizontal channels no event gets an ML.
+    with pytest.warns(asrc.MagnitudeFailedWarning):
+        out = asrc.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
+    assert not sum(len(ev.magnitudes) for ev in out)
+    # Inplace with tables.
+    tables = T.to_tables(d.catalog)
+    assert asrc.local_magnitudes(tables, d.inventory, wa, inplace=True) is tables
+    for kw, match in [
+        (dict(ml_window_length=0.0), "ml_window_length"),
+        (dict(n_iqr=-1.0), "n_iqr"),
+        (dict(distance_correction="x"), "distance_correction"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            asrc.local_magnitudes(d.catalog, d.inventory, wa, **kw)
+    with pytest.raises(TypeError):
+        asrc.local_magnitudes(d.catalog, d.inventory, wa, window=3)
+
+
+def test_local_magnitudes_use_the_p_pick_without_s():
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    picks = tables.picks[tables.picks.phase_hint == "P"]
+    tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
+    wa = asrc.wood_anderson(d.stream)
+    out = asrc.local_magnitudes(tables, d.inventory, wa)
+    amps = out.amplitudes
+    assert len(amps) == 32
+    assert set(amps.pick_id) <= set(picks.resource_id)
+
+
+def test_peak_ground_motion():
+    a = Trace(np.array([0.0, -3.0, 2.0]), header={"channel": "HHN"})
+    b = Trace(np.array([1.0, 1.0, np.nan]), header={"channel": "HHE"})
+    c = Trace(np.zeros(0), header={"channel": "HHZ"})
+    out = asrc.peak_ground_motion(Stream([a, b, c]))
+    assert out.peak[0] == 3.0
+    assert out.time[0] == pd.Timestamp(a.stats.starttime.ns + 1_000_000_000)
+    assert np.isnan(out.peak[1]) and pd.isna(out.time[2])
+    arrays = asrc.peak_ground_motion_arrays([a.data])
+    assert arrays["index"][0] == 1
+
+
+def rotd(x, y, q):
+    angles = np.deg2rad(np.arange(180))
+    peaks = [np.abs(x * np.cos(t) + y * np.sin(t)).max() for t in angles]
+    return np.percentile(peaks, q)
+
+
+def test_horizontal_peaks_follow_their_definitions():
+    rng = np.random.default_rng(5)
+    x, y = rng.standard_normal(500), rng.standard_normal(500)
+    hdr = dict(network="N", station="S", sampling_rate=10.0)
+    st = Stream(
+        [
+            Trace(x, header={**hdr, "channel": "HH1"}),
+            Trace(y, header={**hdr, "channel": "HH2"}),
+            Trace(x, header={**hdr, "channel": "HHZ"}),
+            Trace(x, header={**hdr, "channel": "BHN"}),
+        ]
+    )
+    out = asrc.horizontal_peaks(st)
+    assert len(out) == 1 and out.channel[0] == "HH"
+    r = out.iloc[0]
+    px, py = np.abs(x).max(), np.abs(y).max()
+    assert r.larger == max(px, py)
+    assert r.geometric_mean == pytest.approx(np.sqrt(px * py))
+    assert r.vector_sum == pytest.approx(np.hypot(x, y).max())
+    assert r.rotd50 == pytest.approx(rotd(x, y, 50))
+    assert r.rotd100 == pytest.approx(rotd(x, y, 100))
+
+
+def test_horizontal_peaks_cut_to_the_common_span():
+    hdr = dict(sampling_rate=1.0)
+    n = Trace(np.array([9.0, 1.0, 1.0]), header={**hdr, "channel": "HHN"})
+    e = Trace(np.array([2.0, 2.0]), header={**hdr, "channel": "HHE"})
+    e.stats.starttime += 1
+    other_rate = Trace(np.ones(3), header={"channel": "BHN", "sampling_rate": 2.0})
+    other_e = Trace(np.ones(3), header={**hdr, "channel": "BHE"})
+    far_n = Trace(np.ones(3), header={**hdr, "channel": "EHN"})
+    far_e = Trace(np.ones(3), header={**hdr, "channel": "EHE"})
+    far_e.stats.starttime += 100
+    off_n = Trace(np.ones(3), header={**hdr, "channel": "SHN"})
+    off_e = Trace(np.ones(3), header={**hdr, "channel": "SHE"})
+    off_e.stats.starttime += 0.4  # samples between the other's
+    out = asrc.horizontal_peaks(
+        Stream([n, e, other_rate, other_e, far_n, far_e, off_n, off_e])
+    )
+    assert list(out.channel) == ["HH"]
+    assert out.larger[0] == 2.0
+    arrays = asrc.horizontal_peaks_arrays([n.data], [n.data])
+    assert arrays["vector_sum"][0] == pytest.approx(9 * np.sqrt(2))
+    with pytest.raises(ValueError):
+        asrc.horizontal_peaks_arrays([n.data], [e.data])
+
+
+def test_horizontal_peaks_measure_every_segment():
+    """Gappy traces: the peaks are those of all segments, in any order."""
+    rng = np.random.default_rng(7)
+    x, y = rng.standard_normal(400), rng.standard_normal(400)
+    y[250] = 50.0  # the largest motion is in the second segment
+    hdr = dict(network="N", station="S", sampling_rate=10.0)
+    segments = []
+    for start in (0, 200):
+        for data, cha in ((x, "HHN"), (y, "HHE")):
+            tr = Trace(data[start : start + 100].copy(), header={**hdr, "channel": cha})
+            tr.stats.starttime += start / 10.0
+            segments.append(tr)
+    out = asrc.horizontal_peaks(Stream(segments))
+    reverse = asrc.horizontal_peaks(Stream(segments[::-1]))
+    pd.testing.assert_frame_equal(out, reverse)
+    xs = np.concatenate([x[:100], x[200:300]])
+    ys = np.concatenate([y[:100], y[200:300]])
+    assert out.rotd50[0] == pytest.approx(rotd(xs, ys, 50))
+    assert out.larger[0] == np.abs(ys).max()

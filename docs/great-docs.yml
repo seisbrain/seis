@@ -78,6 +78,7 @@ user_guide:
       - growclust.qmd
       - hypodd.qmd
       - hash.qmd
+      - source.qmd
 
 members_on_same_page: true
 
@@ -222,6 +223,29 @@ reference:
         - hash.focal_mechanisms_arrays
         - hash.takeoff_table
         - hash.TakeoffTable
+    - title: Source parameters and magnitudes
+      desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
+      contents:
+        - source.spectra
+        - source.spectra_arrays
+        - source.fit_spectra
+        - source.fit_spectra_arrays
+        - source.source_parameters
+        - source.spectral_magnitudes
+        - source.wood_anderson
+        - source.local_magnitudes
+        - source.local_magnitudes_arrays
+        - source.local_magnitude
+        - source.peak_ground_motion
+        - source.peak_ground_motion_arrays
+        - source.horizontal_peaks
+        - source.horizontal_peaks_arrays
+        - source.moment_magnitude
+        - source.seismic_moment
+        - source.energy_magnitude
+        - source.brune_spectrum
+        - source.radiation_pattern
+        - source.SourceWarning
     - title: Files and formats
       desc: One reader and writer per kind of data (aseis.io), whatever the file format.
       contents:
@@ -307,3 +331,4 @@ reference:
         - examples.load
         - examples.Example
         - testing.make_synthetic_dataset
+        - testing.make_source_dataset

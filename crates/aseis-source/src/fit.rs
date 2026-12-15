@@ -1,0 +1,1147 @@
+//! Fitting the Brune (1970) source model with whole-path attenuation to
+//! displacement spectra, and the source parameters of each fit, following
+//! SourceSpec (Satriano, 2025; `ssp_inversion.py`, `ssp_radiated_energy.py`).
+//!
+//! For each spectrum:
+//!
+//! 1. The displacement spectrum `U(f)` (m·s) becomes a moment spectrum,
+//!    `M(f) = C G(r, f) U(f)` (N·m), with the geometric spreading `G`
+//!    ([`Spreading`]) and the moment coefficient `C` ([`moment_coefficient`]),
+//!    and then magnitudes, `Y(f) = (2/3)(log10 M(f) - 9.1)`.
+//! 2. [`brune_magnitude`] is fitted to `Y` in weighted least squares, the
+//!    weights those of the spectra (noise weighting) or 1, within
+//!    SourceSpec's bounds and from its initial values: `fc0` the first
+//!    maximum of the weight above 0.5, `Mw0` the mean of `Y` from the
+//!    first weight above 0.5 up to it (bounds the extremes there widened by
+//!    `mw_variability`), `fc` within a decade of `fc0`, `t*` within
+//!    `[t_star_min, t_star_max]`. The minimum is found by a grid search
+//!    over `(fc, t*)`, `Mw` solved in closed form, refined by bounded
+//!    Levenberg-Marquardt; SourceSpec uses SciPy's truncated Newton from
+//!    the initial values.
+//! 3. Uncertainties are the square roots of the diagonal of SciPy
+//!    ``curve_fit``'s covariance (`sigma = 1/sqrt(weight)`, not absolute),
+//!    `(Jᵀ W J)⁻¹ Σ w r² / (n - 3)`, as SourceSpec reports them.
+//! 4. Derived parameters: `M0`, the source radius, the static stress drop,
+//!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
+//!    2002; Lancieri et al. 2012) with the finite-bandwidth correction, the
+//!    apparent stress and the energy magnitude.
+
+use std::f64::consts::PI;
+
+use ndarray::{ArrayView1, ArrayView2};
+use rayon::prelude::*;
+
+use crate::error::{Result, SourceError, at_most, non_negative, positive, same_len};
+use crate::model::{
+    S_TO_P_ENERGY, Spreading, apparent_stress, brune_gradient, brune_magnitude, energy_magnitude,
+    finite_bandwidth_correction, moment_coefficient, quality_factor, seismic_moment, source_radius,
+    static_stress_drop,
+};
+use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS};
+
+/// Default density at the source and the stations (kg/m³), SourceSpec's
+/// ``rho_source``.
+pub const DENSITY: f64 = 2500.0;
+
+/// Status codes of a fit (0 is success).
+pub const STATUS: [(i64, &str); 7] = [
+    (0, "fitted"),
+    (1, "fewer than 4 usable frequencies"),
+    (
+        2,
+        "no frequency range with a signal-to-noise weight above 0.5",
+    ),
+    (3, "corner frequency within 10% of its lower bound"),
+    (4, "corner frequency at its upper bound"),
+    (5, "misfit above max_misfit"),
+    (
+        6,
+        "invalid distance, velocity, density or radiation pattern",
+    ),
+];
+
+/// The wave of the spectra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// P waves.
+    P,
+    /// S waves.
+    S,
+}
+
+/// The weights of the fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weighting {
+    /// The weights of the spectra (SourceSpec's noise weighting).
+    Noise,
+    /// Equal weights (SourceSpec's ``no_weight``).
+    Uniform,
+}
+
+/// The geometric spreading model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpreadingModel {
+    /// `r^n` ([`Spreading::PowerLaw`]).
+    PowerLaw,
+    /// Boatwright et al. (2002) ([`Spreading::Boatwright`]).
+    Boatwright,
+}
+
+/// Parameters of [`fit_spectra`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitParams {
+    /// The wave of the spectra.
+    pub phase: Phase,
+    /// The weights of the fit.
+    pub weighting: Weighting,
+    /// The geometric spreading model.
+    pub geometric_spreading: SpreadingModel,
+    /// Exponent `n` of `r^n` spreading.
+    pub spreading_exponent: f64,
+    /// Cutoff distance of Boatwright spreading (m).
+    pub spreading_cutoff: f64,
+    /// Free-surface amplification `F`.
+    pub free_surface: f64,
+    /// Average P radiation pattern (Boore & Boatwright, 1984).
+    pub radiation_p: f64,
+    /// Average S radiation pattern (Boore & Boatwright, 1984).
+    pub radiation_s: f64,
+    /// Constant `k` of the source radius `k β / fc`; `None`: 0.38 for P
+    /// (Kaneko & Shearer, 2014) and 0.3724 for S (Brune, 1970).
+    pub radius_constant: Option<f64>,
+    /// Lower bound of t* (s).
+    pub t_star_min: f64,
+    /// Upper bound of t* (s).
+    pub t_star_max: f64,
+    /// Lower bound of fc (Hz); `None`: a decade below its initial value.
+    pub fc_min: Option<f64>,
+    /// Upper bound of fc (Hz); `None`: a decade above its initial value.
+    pub fc_max: Option<f64>,
+    /// Relative widening of the Mw bounds.
+    pub mw_variability: f64,
+    /// Largest misfit of a fit; `None` for no limit.
+    pub max_misfit: Option<f64>,
+    /// Lowest frequency of the energy integral (Hz); `None`: the spectrum's.
+    pub energy_freq_min: Option<f64>,
+    /// Highest frequency of the energy integral (Hz); `None`: the spectrum's.
+    pub energy_freq_max: Option<f64>,
+}
+
+impl Default for FitParams {
+    fn default() -> Self {
+        Self {
+            phase: Phase::S,
+            weighting: Weighting::Noise,
+            geometric_spreading: SpreadingModel::PowerLaw,
+            spreading_exponent: 1.0,
+            spreading_cutoff: 50_000.0,
+            free_surface: 2.0,
+            radiation_p: 0.52,
+            radiation_s: 0.62,
+            radius_constant: None,
+            t_star_min: 0.001,
+            t_star_max: 0.25,
+            fc_min: None,
+            fc_max: None,
+            mw_variability: 0.1,
+            max_misfit: None,
+            energy_freq_min: None,
+            energy_freq_max: None,
+        }
+    }
+}
+
+impl FitParams {
+    /// Check the parameters.
+    ///
+    /// # Errors
+    /// For a value out of range.
+    pub fn validate(&self) -> Result<()> {
+        non_negative("spreading_exponent", self.spreading_exponent)?;
+        positive("spreading_cutoff", self.spreading_cutoff)?;
+        positive("free_surface", self.free_surface)?;
+        positive("radiation_p", self.radiation_p)?;
+        positive("radiation_s", self.radiation_s)?;
+        if let Some(k) = self.radius_constant {
+            positive("radius_constant", k)?;
+        }
+        non_negative("t_star_min", self.t_star_min)?;
+        positive("t_star_max", self.t_star_max)?;
+        if self.t_star_max <= self.t_star_min {
+            return Err(SourceError::invalid("t_star_max must be above t_star_min"));
+        }
+        for (name, v) in [("fc_min", self.fc_min), ("fc_max", self.fc_max)] {
+            if let Some(v) = v {
+                positive(name, v)?;
+            }
+        }
+        if let (Some(a), Some(b)) = (self.fc_min, self.fc_max)
+            && b <= a
+        {
+            return Err(SourceError::invalid("fc_max must be above fc_min"));
+        }
+        non_negative("mw_variability", self.mw_variability)?;
+        if let Some(m) = self.max_misfit {
+            positive("max_misfit", m)?;
+        }
+        for (name, v) in [
+            ("energy_freq_min", self.energy_freq_min),
+            ("energy_freq_max", self.energy_freq_max),
+        ] {
+            if let Some(v) = v {
+                non_negative(name, v)?;
+            }
+        }
+        if let (Some(a), Some(b)) = (self.energy_freq_min, self.energy_freq_max)
+            && b <= a
+        {
+            return Err(SourceError::invalid(
+                "energy_freq_max must be above energy_freq_min",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The spreading model with its parameter.
+    #[must_use]
+    pub fn spreading(&self) -> Spreading {
+        match self.geometric_spreading {
+            SpreadingModel::PowerLaw => Spreading::PowerLaw {
+                exponent: self.spreading_exponent,
+            },
+            SpreadingModel::Boatwright => Spreading::Boatwright {
+                cutoff: self.spreading_cutoff,
+            },
+        }
+    }
+
+    /// The average radiation pattern of the phase.
+    #[must_use]
+    pub fn average_radiation(&self) -> f64 {
+        match self.phase {
+            Phase::P => self.radiation_p,
+            Phase::S => self.radiation_s,
+        }
+    }
+
+    /// The source radius constant of the phase.
+    #[must_use]
+    pub fn radius_k(&self) -> f64 {
+        self.radius_constant.unwrap_or(match self.phase {
+            Phase::P => 0.38,
+            Phase::S => 0.3724,
+        })
+    }
+}
+
+/// The spectra and, per spectrum, the path and medium (SI units).
+#[derive(Debug, Clone, Copy)]
+pub struct FitInputs<'a> {
+    /// Frequencies (Hz), increasing.
+    pub frequency: ArrayView1<'a, f64>,
+    /// Signal displacement amplitude spectra (m·s), `(spectra, frequencies)`.
+    pub signal: ArrayView2<'a, f64>,
+    /// Noise displacement amplitude spectra (m·s), for the energy.
+    pub noise: ArrayView2<'a, f64>,
+    /// Weights of the fit.
+    pub weight: ArrayView2<'a, f64>,
+    /// Hypocentral distance (m).
+    pub distance: ArrayView1<'a, f64>,
+    /// Travel time of the phase (s), for the quality factor.
+    pub travel_time: ArrayView1<'a, f64>,
+    /// Density at the source (kg/m³).
+    pub source_density: ArrayView1<'a, f64>,
+    /// Velocity of the phase at the source (m/s).
+    pub source_velocity: ArrayView1<'a, f64>,
+    /// S velocity at the source (m/s), for the radius and the rigidity.
+    pub source_shear_velocity: ArrayView1<'a, f64>,
+    /// Density at the station (kg/m³).
+    pub station_density: ArrayView1<'a, f64>,
+    /// Velocity of the phase at the station (m/s).
+    pub station_velocity: ArrayView1<'a, f64>,
+    /// Radiation pattern coefficient of each spectrum.
+    pub radiation: ArrayView1<'a, f64>,
+}
+
+/// One value with its lower and upper uncertainties.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounded {
+    /// The value.
+    pub value: f64,
+    /// Value minus the lower end of its interval.
+    pub lower: f64,
+    /// Upper end of its interval minus the value.
+    pub upper: f64,
+}
+
+impl Bounded {
+    const NAN: Self = Self {
+        value: f64::NAN,
+        lower: f64::NAN,
+        upper: f64::NAN,
+    };
+
+    fn new(value: f64, low: f64, high: f64) -> Self {
+        Self {
+            value,
+            lower: value - low,
+            upper: high - value,
+        }
+    }
+}
+
+/// The fit of one spectrum.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    /// Status code ([`STATUS`]).
+    pub status: i64,
+    /// Usable frequencies.
+    pub n_frequencies: i64,
+    /// Moment magnitude.
+    pub mw: Bounded,
+    /// Corner frequency (Hz).
+    pub fc: Bounded,
+    /// Attenuation t* (s).
+    pub t_star: Bounded,
+    /// Weighted RMS misfit (magnitude units).
+    pub misfit: f64,
+    /// Seismic moment (N·m).
+    pub m0: Bounded,
+    /// Source radius (m).
+    pub radius: Bounded,
+    /// Static stress drop (Pa).
+    pub stress_drop: Bounded,
+    /// Quality factor.
+    pub quality_factor: Bounded,
+    /// Radiated energy (J), all waves.
+    pub energy: f64,
+    /// Apparent stress (Pa).
+    pub apparent_stress: Bounded,
+    /// Energy magnitude.
+    pub me: f64,
+}
+
+impl Fit {
+    fn failed(status: i64, n: usize) -> Self {
+        Self {
+            status,
+            n_frequencies: n as i64,
+            mw: Bounded::NAN,
+            fc: Bounded::NAN,
+            t_star: Bounded::NAN,
+            misfit: f64::NAN,
+            m0: Bounded::NAN,
+            radius: Bounded::NAN,
+            stress_drop: Bounded::NAN,
+            quality_factor: Bounded::NAN,
+            energy: f64::NAN,
+            apparent_stress: Bounded::NAN,
+            me: f64::NAN,
+        }
+    }
+}
+
+/// The optimum of a weighted fit with its standard errors and misfit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Optimum {
+    /// `(Mw, fc, t*)`.
+    pub params: [f64; 3],
+    /// Standard errors of the parameters.
+    pub errors: [f64; 3],
+    /// Weighted RMS misfit.
+    pub misfit: f64,
+    /// The bounds used, `[(min, max); 3]`.
+    pub bounds: [(f64, f64); 3],
+}
+
+/// The weighted sum of squared residuals at `(mw, fc, t*)`.
+fn cost(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3]) -> f64 {
+    f.iter()
+        .zip(y)
+        .zip(w)
+        .map(|((&f, &y), &w)| w * (y - brune_magnitude(f, q[0], q[1], q[2])).powi(2))
+        .sum()
+}
+
+/// Solve the symmetric 3x3 system `a x = b` for the free parameters
+/// (`free[i]`), others 0; `None` if singular.
+fn solve(a: &[[f64; 3]; 3], b: &[f64; 3], free: &[bool; 3]) -> Option<[f64; 3]> {
+    let idx: Vec<usize> = (0..3).filter(|&i| free[i]).collect();
+    let m = idx.len();
+    let mut aug = vec![vec![0.0; m + 1]; m];
+    for (r, &i) in idx.iter().enumerate() {
+        for (c, &j) in idx.iter().enumerate() {
+            aug[r][c] = a[i][j];
+        }
+        aug[r][m] = b[i];
+    }
+    for c in 0..m {
+        let p = (c..m).max_by(|&x, &y| aug[x][c].abs().total_cmp(&aug[y][c].abs()))?;
+        if aug[p][c].abs() < 1e-300 || !aug[p][c].is_finite() {
+            return None;
+        }
+        aug.swap(c, p);
+        for r in 0..m {
+            if r != c {
+                let factor = aug[r][c] / aug[c][c];
+                for k in c..=m {
+                    aug[r][k] -= factor * aug[c][k];
+                }
+            }
+        }
+    }
+    let mut x = [0.0; 3];
+    for (r, &i) in idx.iter().enumerate() {
+        x[i] = aug[r][m] / aug[r][r];
+    }
+    Some(x)
+}
+
+/// The inverse of a symmetric 3x3 matrix, or `None` if singular.
+fn invert(a: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let mut inv = [[0.0; 3]; 3];
+    for k in 0..3 {
+        let mut e = [0.0; 3];
+        e[k] = 1.0;
+        let col = solve(a, &e, &[true; 3])?;
+        for i in 0..3 {
+            inv[i][k] = col[i];
+        }
+    }
+    Some(inv)
+}
+
+/// `Jᵀ W J` and `Jᵀ W r` at `q`, by `(Mw, ln fc, t*)` when `log_fc`.
+fn normal(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3], log_fc: bool) -> ([[f64; 3]; 3], [f64; 3]) {
+    let mut a = [[0.0; 3]; 3];
+    let mut b = [0.0; 3];
+    for ((&f, &y), &w) in f.iter().zip(y).zip(w) {
+        let mut g = brune_gradient(f, q[1]);
+        if log_fc {
+            g[1] *= q[1];
+        }
+        let r = y - brune_magnitude(f, q[0], q[1], q[2]);
+        for i in 0..3 {
+            b[i] += w * g[i] * r;
+            for j in 0..3 {
+                a[i][j] += w * g[i] * g[j];
+            }
+        }
+    }
+    (a, b)
+}
+
+/// The weighted least-squares fit of [`brune_magnitude`] to `(f, y, w)`
+/// within `bounds` (`[(Mw), (fc), (t*)]`, fc bounds positive): a grid
+/// search over `(fc, t*)` with the best `Mw` in closed form, refined by
+/// bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`.
+#[must_use]
+pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Optimum {
+    let [(m_lo, m_hi), (f_lo, f_hi), (t_lo, t_hi)] = bounds;
+    let total: f64 = w.iter().sum();
+    let n_grid = 80;
+    let mut best = (f64::INFINITY, [m_lo, f_lo, t_lo]);
+    let mut g = vec![0.0; f.len()];
+    for a in 0..n_grid {
+        let fc = f_lo * (f_hi / f_lo).powf(a as f64 / (n_grid - 1) as f64);
+        for b in 0..n_grid {
+            let ts = t_lo + (t_hi - t_lo) * b as f64 / (n_grid - 1) as f64;
+            let mut num = 0.0;
+            for (k, &fk) in f.iter().enumerate() {
+                g[k] = brune_magnitude(fk, 0.0, fc, ts);
+                num += w[k] * (y[k] - g[k]);
+            }
+            let mw = (num / total).clamp(m_lo, m_hi);
+            let s: f64 = (0..f.len())
+                .map(|k| w[k] * (y[k] - mw - g[k]).powi(2))
+                .sum();
+            if s < best.0 {
+                best = (s, [mw, fc, ts]);
+            }
+        }
+    }
+    // Levenberg-Marquardt in (Mw, ln fc, t*), projected onto the bounds.
+    let lower = [m_lo, f_lo.ln(), t_lo];
+    let upper = [m_hi, f_hi.ln(), t_hi];
+    let (mut s, q) = best;
+    let mut x = [q[0], q[1].ln(), q[2]];
+    let mut lambda = 1e-3;
+    for _ in 0..200 {
+        let q = [x[0], x[1].exp(), x[2]];
+        let (a, b) = normal(f, y, w, q, true);
+        // Parameters at a bound with the descent pointing out stay there.
+        let free: [bool; 3] = std::array::from_fn(|i| {
+            !((x[i] <= lower[i] && b[i] < 0.0) || (x[i] >= upper[i] && b[i] > 0.0))
+        });
+        let mut improved = false;
+        while lambda < 1e12 {
+            let mut damped = a;
+            for i in 0..3 {
+                damped[i][i] += lambda * a[i][i].max(1e-12);
+            }
+            let Some(step) = solve(&damped, &b, &free) else {
+                lambda *= 10.0;
+                continue;
+            };
+            let trial: [f64; 3] =
+                std::array::from_fn(|i| (x[i] + step[i]).clamp(lower[i], upper[i]));
+            let st = cost(f, y, w, [trial[0], trial[1].exp(), trial[2]]);
+            if st < s {
+                let gain = (s - st) / s.max(1e-300);
+                x = trial;
+                s = st;
+                lambda = (lambda / 10.0).max(1e-12);
+                improved = gain > 1e-15;
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !improved {
+            break;
+        }
+    }
+    let params = [x[0], x[1].exp(), x[2]];
+    let n = f.len();
+    let (a, _) = normal(f, y, w, params, false);
+    let errors = match invert(&a) {
+        Some(inv) if n > 3 => {
+            let s2 = s / (n - 3) as f64;
+            std::array::from_fn(|i| (inv[i][i] * s2).max(0.0).sqrt())
+        }
+        _ => [f64::INFINITY; 3],
+    };
+    Optimum {
+        params,
+        errors,
+        misfit: (s / total).sqrt(),
+        bounds,
+    }
+}
+
+/// SourceSpec's initial values and bounds of a fit of `y` with weights
+/// `w` (on frequencies `f`): `None` when the weights give no range.
+fn start(f: &[f64], y: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
+    let n = f.len();
+    // Equal weights (SourceSpec's fallback for a noise window of zeros)
+    // have no maximum to start from: start as for uniform weighting.
+    let equal = w.iter().all(|&v| v == 1.0);
+    let (i0, i1) = match p.weighting {
+        Weighting::Noise if !equal => {
+            let i0 = w.iter().position(|&v| v > 0.5)?;
+            let maxima: Vec<usize> = (1..n - 1)
+                .filter(|&i| w[i] > w[i - 1] && w[i] > w[i + 1] && w[i] > 0.5)
+                .collect();
+            let first = *maxima.first()?;
+            let i1 = if first == i0 {
+                maxima.get(1).copied().unwrap_or(i0 + 5)
+            } else {
+                first
+            };
+            (i0, i1)
+        }
+        _ => (0, n / 2),
+    };
+    let seg = &y[i0..i1.min(n)];
+    if seg.is_empty() {
+        return None;
+    }
+    let fc0 = f[i1.min(n - 1)];
+    let lo = seg.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = seg.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let v = if p.mw_variability > 0.0 {
+        p.mw_variability
+    } else {
+        1e-6
+    };
+    let mw = (lo - lo.abs() * v, hi + hi.abs() * v);
+    if !(mw.0.is_finite() && mw.1.is_finite() && fc0.is_finite() && fc0 > 0.0) {
+        return None;
+    }
+    // Explicit bounds hold; a missing one is a decade from the start (or
+    // from the other bound when the start is outside it).
+    let fc = (
+        p.fc_min
+            .unwrap_or_else(|| (fc0 / 10.0).min(p.fc_max.map_or(f64::INFINITY, |b| b / 10.0))),
+        p.fc_max
+            .unwrap_or_else(|| (fc0 * 10.0).max(p.fc_min.map_or(0.0, |a| a * 10.0))),
+    );
+    Some([mw, fc, (p.t_star_min, p.t_star_max)])
+}
+
+/// The spectral integral of the radiated energy (m⁴/s): the trapezoid
+/// integral over `f` (Hz) of `(2π f G(f) U(f) exp(π f t*))²`, with `g` the
+/// spreading factors and `u` the displacement spectrum.
+fn energy_integral(f: &[f64], g: &[f64], u: &[f64], t_star: f64) -> f64 {
+    let v: Vec<f64> = (0..f.len())
+        .map(|k| (2.0 * PI * f[k] * g[k] * u[k] * (PI * f[k] * t_star).exp()).powi(2))
+        .collect();
+    (1..f.len())
+        .map(|k| 0.5 * (v[k] + v[k - 1]) * (f[k] - f[k - 1]))
+        .sum()
+}
+
+/// Fit one spectrum (row `i`).
+fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
+    let r = x.distance[i];
+    let medium = [
+        x.source_density[i],
+        x.source_velocity[i],
+        x.source_shear_velocity[i],
+        x.station_density[i],
+        x.station_velocity[i],
+        x.radiation[i],
+    ];
+    if !(r.is_finite() && r > 0.0 && medium.iter().all(|v| v.is_finite() && *v > 0.0)) {
+        return Fit::failed(6, 0);
+    }
+    let coeff = moment_coefficient(
+        medium[0],
+        medium[1],
+        medium[3],
+        medium[4],
+        p.free_surface,
+        medium[5],
+    );
+    let spreading = p.spreading();
+    let (mut f, mut y, mut w, mut g, mut u, mut un) =
+        (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for (k, &fk) in x.frequency.iter().enumerate() {
+        let (s, wk) = (x.signal[[i, k]], x.weight[[i, k]]);
+        let wk = match p.weighting {
+            Weighting::Noise => wk,
+            Weighting::Uniform => 1.0,
+        };
+        if !(s.is_finite() && s > 0.0 && wk.is_finite() && wk > 0.0) {
+            continue;
+        }
+        let gk = spreading.factor(r, fk);
+        let yk = ((coeff * gk * s).log10() - 9.1) / 1.5;
+        if !yk.is_finite() {
+            continue;
+        }
+        f.push(fk);
+        y.push(yk);
+        w.push(wk);
+        g.push(gk);
+        u.push(s);
+        un.push(x.noise[[i, k]]);
+    }
+    let n = f.len();
+    if n < 4 {
+        return Fit::failed(1, n);
+    }
+    let Some(bounds) = start(&f, &y, &w, p) else {
+        return Fit::failed(2, n);
+    };
+    let opt = fit_brune(&f, &y, &w, bounds);
+    let [mw, fc, ts] = opt.params;
+    let [e_mw, e_fc, e_ts] = opt.errors;
+    let (fc_lo, fc_hi) = bounds[1];
+    let status = if (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
+        3
+    } else if (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
+        4
+    } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
+        5
+    } else {
+        0
+    };
+    // Derived parameters and their intervals (SourceSpec's propagation).
+    let m0 = seismic_moment(mw);
+    let (m0_lo, m0_hi) = (seismic_moment(mw - e_mw), seismic_moment(mw + e_mw));
+    let (beta, k) = (medium[2], p.radius_k());
+    let fc_low = if fc - e_fc <= 0.0 { f[0] } else { fc - e_fc };
+    let radius = source_radius(fc, beta, k);
+    let (r_lo, r_hi) = (
+        source_radius(fc + e_fc, beta, k),
+        source_radius(fc_low, beta, k),
+    );
+    let ts_low = if ts - e_ts <= 0.0 { 0.001 } else { ts - e_ts };
+    let tt = x.travel_time[i];
+    let quality = Bounded::new(
+        quality_factor(tt, ts),
+        quality_factor(tt, ts + e_ts),
+        quality_factor(tt, ts_low),
+    );
+    // Radiated energy, with the noise energy subtracted.
+    let (e_lo, e_hi) = (
+        p.energy_freq_min.unwrap_or(f64::NEG_INFINITY),
+        p.energy_freq_max.unwrap_or(f64::INFINITY),
+    );
+    let band: Vec<usize> = (0..n)
+        .filter(|&k| f[k] >= e_lo && f[k] <= e_hi && un[k].is_finite())
+        .collect();
+    let pick = |v: &[f64]| band.iter().map(|&k| v[k]).collect::<Vec<f64>>();
+    let energy = if band.len() >= 2 {
+        let (fb, gb) = (pick(&f), pick(&g));
+        let integral =
+            energy_integral(&fb, &gb, &pick(&u), ts) - energy_integral(&fb, &gb, &pick(&un), ts);
+        let c = p.average_radiation() / (medium[5] * p.free_surface);
+        let total = match p.phase {
+            Phase::P => 1.0 + S_TO_P_ENERGY,
+            Phase::S => 1.0 + 1.0 / S_TO_P_ENERGY,
+        };
+        let er = 8.0 * PI * c * c * medium[3] * medium[4] * total * integral
+            / finite_bandwidth_correction(fb[fb.len() - 1], fc);
+        if er > 0.0 { er } else { f64::NAN }
+    } else {
+        f64::NAN
+    };
+    let mu = medium[0] * beta * beta;
+    Fit {
+        status,
+        n_frequencies: n as i64,
+        mw: Bounded {
+            value: mw,
+            lower: e_mw,
+            upper: e_mw,
+        },
+        fc: Bounded {
+            value: fc,
+            lower: e_fc,
+            upper: e_fc,
+        },
+        t_star: Bounded {
+            value: ts,
+            lower: e_ts,
+            upper: e_ts,
+        },
+        misfit: opt.misfit,
+        m0: Bounded::new(m0, m0_lo, m0_hi),
+        radius: Bounded::new(radius, r_lo, r_hi),
+        stress_drop: Bounded::new(
+            static_stress_drop(m0, radius),
+            static_stress_drop(m0_lo, r_hi),
+            static_stress_drop(m0_hi, r_lo),
+        ),
+        quality_factor: quality,
+        energy,
+        apparent_stress: Bounded::new(
+            apparent_stress(mu, energy, m0),
+            apparent_stress(mu, energy, m0_hi),
+            apparent_stress(mu, energy, m0_lo),
+        ),
+        me: energy_magnitude(energy),
+    }
+}
+
+/// Fit every spectrum of `x` (in parallel; results do not depend on the
+/// number of threads).
+///
+/// # Errors
+/// For invalid parameters or arrays of inconsistent shapes.
+pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
+    p.validate()?;
+    let (n, nf) = x.signal.dim();
+    at_most("the number of spectra", n, MAX_ROWS)?;
+    at_most("the number of frequencies", nf, MAX_FREQUENCIES)?;
+    at_most("spectra times frequencies", n.saturating_mul(nf), MAX_CELLS)?;
+    same_len(nf, &[("frequency", x.frequency.len())])?;
+    for (name, a) in [("noise", &x.noise), ("weight", &x.weight)] {
+        if a.dim() != (n, nf) {
+            return Err(SourceError::invalid(format!(
+                "{name} has shape {:?}, signal {:?}",
+                a.dim(),
+                (n, nf)
+            )));
+        }
+    }
+    same_len(
+        n,
+        &[
+            ("distance", x.distance.len()),
+            ("travel_time", x.travel_time.len()),
+            ("source_density", x.source_density.len()),
+            ("source_velocity", x.source_velocity.len()),
+            ("source_shear_velocity", x.source_shear_velocity.len()),
+            ("station_density", x.station_density.len()),
+            ("station_velocity", x.station_velocity.len()),
+            ("radiation_pattern", x.radiation.len()),
+        ],
+    )?;
+    if x.frequency.iter().any(|f| !(f.is_finite() && *f > 0.0))
+        || x.frequency.windows(2).into_iter().any(|w| w[1] <= w[0])
+    {
+        return Err(SourceError::invalid(
+            "frequency must be positive, finite and increasing",
+        ));
+    }
+    Ok((0..n).into_par_iter().map(|i| fit_one(x, i, p)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::moment_magnitude;
+    use approx::assert_relative_eq;
+    use ndarray::{Array1, Array2};
+    use proptest::prelude::*;
+
+    fn grid() -> Vec<f64> {
+        (0..60).map(|k| 0.5 * 10f64.powf(k as f64 * 0.04)).collect()
+    }
+
+    #[test]
+    fn fit_recovers_an_exact_model() {
+        let f = grid();
+        let y: Vec<f64> = f
+            .iter()
+            .map(|&f| brune_magnitude(f, 2.5, 4.0, 0.02))
+            .collect();
+        let w = vec![1.0; f.len()];
+        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)]);
+        assert_relative_eq!(o.params[0], 2.5, epsilon = 1e-8);
+        assert_relative_eq!(o.params[1], 4.0, max_relative = 1e-7);
+        assert_relative_eq!(o.params[2], 0.02, epsilon = 1e-9);
+        assert!(o.misfit < 1e-8);
+        // Bounds hold: a t* above the truth's upper bound is clamped.
+        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.03, 0.25)]);
+        assert_relative_eq!(o.params[2], 0.03, epsilon = 1e-12);
+    }
+
+    #[test]
+    fn start_bounds_hold_negative_magnitudes() {
+        // SourceSpec's `Mw_0_min * 0.9`, `Mw_0_max * 1.1` would give the
+        // empty interval (-0.45, -0.55) for a plateau at -0.5.
+        let f = grid();
+        let y: Vec<f64> = f
+            .iter()
+            .map(|&f| brune_magnitude(f, -0.5, 1e6, 0.0))
+            .collect();
+        let w = vec![1.0; f.len()];
+        let p = FitParams {
+            weighting: Weighting::Uniform,
+            ..FitParams::default()
+        };
+        let [mw, _, _] = start(&f, &y, &w, &p).unwrap();
+        assert!(mw.0 < -0.5 && mw.1 > -0.5, "{mw:?}");
+        assert_relative_eq!(mw.0, -0.55, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn errors_follow_curve_fit() {
+        // Residuals of ±e on alternating points: s² = Σ w r² / (n - 3).
+        let f = grid();
+        let y: Vec<f64> = f
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| {
+                brune_magnitude(f, 2.5, 4.0, 0.02) + if k % 2 == 0 { 0.01 } else { -0.01 }
+            })
+            .collect();
+        let w = vec![1.0; f.len()];
+        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)]);
+        assert!(o.errors.iter().all(|e| e.is_finite() && *e > 0.0));
+        assert_relative_eq!(o.misfit, 0.01, max_relative = 0.05);
+        // Too few points for errors.
+        let o = fit_brune(
+            &f[..3],
+            &y[..3],
+            &w[..3],
+            [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)],
+        );
+        assert!(o.errors.iter().all(|e| e.is_infinite()));
+    }
+
+    #[test]
+    fn solve_detects_singular_matrices() {
+        let a = [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        assert!(solve(&a, &[1.0, 1.0, 1.0], &[true; 3]).is_none());
+        assert!(invert(&a).is_none());
+        let x = solve(&a, &[2.0, 0.0, 3.0], &[true, false, true]).unwrap();
+        assert_eq!(x, [2.0, 0.0, 3.0]);
+    }
+
+    /// Inputs of `n` spectra of the model `(mw, fc, t*)` seen at `r` (m) by
+    /// a medium of 2700 kg/m³ and 3500 m/s.
+    struct Case {
+        f: Array1<f64>,
+        signal: Array2<f64>,
+        noise: Array2<f64>,
+        weight: Array2<f64>,
+        r: Array1<f64>,
+        tt: Array1<f64>,
+        rho: Array1<f64>,
+        v: Array1<f64>,
+        rad: Array1<f64>,
+    }
+
+    fn case(mw: f64, fc: f64, ts: f64, r: f64, n: usize) -> Case {
+        let f = Array1::from(grid());
+        let p = FitParams::default();
+        let coeff = moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
+        let row: Vec<f64> = f
+            .iter()
+            .map(|&f| {
+                seismic_moment(brune_magnitude(f, mw, fc, ts))
+                    / (coeff * p.spreading().factor(r, f))
+            })
+            .collect();
+        let mut signal = Array2::zeros((n, f.len()));
+        for i in 0..n {
+            signal.row_mut(i).assign(&Array1::from(row.clone()));
+        }
+        let weight = Array2::from_elem((n, f.len()), 1.0);
+        let noise = &signal * 1e-6;
+        Case {
+            f,
+            signal,
+            noise,
+            weight,
+            r: Array1::from_elem(n, r),
+            tt: Array1::from_elem(n, r / 3500.0),
+            rho: Array1::from_elem(n, 2700.0),
+            v: Array1::from_elem(n, 3500.0),
+            rad: Array1::from_elem(n, 0.62),
+        }
+    }
+
+    fn inputs(c: &Case) -> FitInputs<'_> {
+        FitInputs {
+            frequency: c.f.view(),
+            signal: c.signal.view(),
+            noise: c.noise.view(),
+            weight: c.weight.view(),
+            distance: c.r.view(),
+            travel_time: c.tt.view(),
+            source_density: c.rho.view(),
+            source_velocity: c.v.view(),
+            source_shear_velocity: c.v.view(),
+            station_density: c.rho.view(),
+            station_velocity: c.v.view(),
+            radiation: c.rad.view(),
+        }
+    }
+
+    #[test]
+    fn equal_noise_weights_start_as_uniform_ones() {
+        // SourceSpec's fallback for a noise window of zeros gives equal
+        // weights, which have no maximum to start a noise-weighted fit from.
+        let c = case(3.0, 6.0, 0.02, 1e4, 1);
+        let fits = fit_spectra(&inputs(&c), &FitParams::default()).unwrap();
+        assert_eq!(fits[0].status, 0);
+        assert_relative_eq!(fits[0].fc.value, 6.0, max_relative = 1e-3);
+    }
+
+    #[test]
+    fn explicit_corner_frequency_bounds_hold() {
+        let c = case(3.0, 6.0, 0.02, 1e4, 1);
+        for (lo, hi) in [
+            (Some(9.0), Some(12.0)),
+            (Some(9.0), None),
+            (None, Some(3.0)),
+        ] {
+            let p = FitParams {
+                fc_min: lo,
+                fc_max: hi,
+                ..FitParams::default()
+            };
+            let fit = &fit_spectra(&inputs(&c), &p).unwrap()[0];
+            let fc = fit.fc.value;
+            assert!(
+                fc >= lo.unwrap_or(0.0) * (1.0 - 1e-12)
+                    && fc <= hi.unwrap_or(f64::INFINITY) * (1.0 + 1e-12),
+                "{lo:?} {hi:?}: {fc}"
+            );
+            assert_ne!(fit.status, 0, "{lo:?} {hi:?}: {fc}");
+        }
+    }
+
+    #[test]
+    fn overflowing_coefficients_fail_the_fit() {
+        // Found by fuzzing: an infinite moment coefficient gave NaN bounds.
+        let mut c = case(3.0, 4.0, 0.02, 1e4, 1);
+        c.v.fill(f64::MAX);
+        let fits = fit_spectra(&inputs(&c), &FitParams::default()).unwrap();
+        assert_eq!(fits[0].status, 1);
+    }
+
+    #[test]
+    fn spectra_fits_recover_the_source_and_its_energy() {
+        let c = case(2.8, 3.0, 0.015, 20_000.0, 2);
+        let p = FitParams {
+            weighting: Weighting::Uniform,
+            ..FitParams::default()
+        };
+        let fits = fit_spectra(&inputs(&c), &p).unwrap();
+        let fit = fits[0];
+        assert_eq!(fit.status, 0);
+        assert_relative_eq!(fit.mw.value, 2.8, epsilon = 1e-7);
+        assert_relative_eq!(fit.fc.value, 3.0, max_relative = 1e-6);
+        assert_relative_eq!(fit.t_star.value, 0.015, epsilon = 1e-8);
+        assert_relative_eq!(fit.m0.value, seismic_moment(2.8), max_relative = 1e-6);
+        assert_relative_eq!(
+            fit.quality_factor.value,
+            20_000.0 / 3500.0 / 0.015,
+            max_relative = 1e-6
+        );
+        let radius = 0.3724 * 3500.0 / 3.0;
+        assert_relative_eq!(fit.radius.value, radius, max_relative = 1e-6);
+        assert_relative_eq!(
+            fit.stress_drop.value,
+            7.0 / 16.0 * fit.m0.value / radius.powi(3),
+            max_relative = 1e-5
+        );
+        // The energy of the band, corrected for its finite width, is the
+        // closed form of the whole ω² spectrum: S waves, 8π C² ρ β (1 + 1/15.6) π³ Ω0² fc³
+        // (C = 1 for the average radiation pattern over F = 2, Ω0 the distance-
+        // corrected plateau), less the 1e-12 noise energy.
+        let omega0 =
+            seismic_moment(2.8) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
+        let closed = 8.0
+            * PI
+            * 0.25
+            * 2700.0
+            * 3500.0
+            * (1.0 + 1.0 / 15.6)
+            * crate::model::brune_velocity_integral(omega0, 3.0);
+        assert_relative_eq!(fit.energy, closed * (1.0 - 1e-12), max_relative = 2e-3);
+        assert_relative_eq!(fit.me, energy_magnitude(closed), epsilon = 1e-3);
+        let mu = 2700.0 * 3500.0f64.powi(2);
+        assert_relative_eq!(
+            fit.apparent_stress.value,
+            mu * fit.energy / fit.m0.value,
+            max_relative = 1e-12
+        );
+        assert_eq!(fits[1], fit);
+    }
+
+    #[test]
+    fn statuses() {
+        let mut c = case(2.0, 3.0, 0.02, 10_000.0, 6);
+        c.r[0] = f64::NAN; // invalid geometry
+        for k in 3..c.f.len() {
+            c.signal[[1, k]] = f64::NAN; // too few frequencies
+        }
+        c.weight.row_mut(2).fill(0.3); // no weight above 0.5
+        let p = FitParams {
+            max_misfit: Some(1e-30),
+            ..FitParams::default()
+        };
+        // A weight with one maximum at 5 Hz.
+        for i in 3..6 {
+            for (k, &f) in c.f.clone().iter().enumerate() {
+                c.weight[[i, k]] = 1.0 / (1.0 + (f.ln() - 5f64.ln()).powi(2));
+            }
+        }
+        let fits = fit_spectra(&inputs(&c), &p).unwrap();
+        assert_eq!(fits[0].status, 6);
+        assert_eq!(fits[1].status, 1);
+        assert_eq!(fits[2].status, 2);
+        assert_eq!(fits[3].status, 5);
+        // fc bounds: the truth (3 Hz) below a given lower bound of 2.9 Hz...
+        let p = FitParams {
+            fc_min: Some(2.9),
+            ..FitParams::default()
+        };
+        assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[3].status, 3);
+        // ... and above an upper bound (the weight's maximum, fc0, at 1.5 Hz
+        // below it, so that the bound holds).
+        for (k, &f) in c.f.clone().iter().enumerate() {
+            c.weight[[4, k]] = 1.0 / (1.0 + (f.ln() - 1.5f64.ln()).powi(2));
+        }
+        let p = FitParams {
+            fc_max: Some(2.0),
+            fc_min: Some(0.1),
+            ..FitParams::default()
+        };
+        assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[4].status, 4);
+        // Boatwright spreading, P waves and an energy band.
+        let p = FitParams {
+            geometric_spreading: SpreadingModel::Boatwright,
+            phase: Phase::P,
+            radius_constant: Some(0.32),
+            energy_freq_min: Some(1.0),
+            energy_freq_max: Some(10.0),
+            ..FitParams::default()
+        };
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
+        assert_eq!(fit.status, 0);
+        assert!(fit.energy > 0.0);
+        // Energy below the noise is NaN.
+        c.noise = &c.signal * 2.0;
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
+        assert!(fit.energy.is_nan() && fit.me.is_nan());
+        let p = FitParams {
+            energy_freq_min: Some(100.0),
+            ..FitParams::default()
+        };
+        assert!(fit_spectra(&inputs(&c), &p).unwrap()[3].energy.is_nan());
+    }
+
+    #[test]
+    fn invalid_inputs() {
+        let c = case(2.0, 3.0, 0.02, 10_000.0, 2);
+        let mut x = inputs(&c);
+        let short = Array1::from(vec![1.0]);
+        x.distance = short.view();
+        assert!(fit_spectra(&x, &FitParams::default()).is_err());
+        let mut x = inputs(&c);
+        let w = Array2::from_elem((1, c.f.len()), 1.0);
+        x.weight = w.view();
+        assert!(fit_spectra(&x, &FitParams::default()).is_err());
+        let mut x = inputs(&c);
+        let mut f = c.f.clone();
+        f[3] = f[2];
+        x.frequency = f.view();
+        assert!(fit_spectra(&x, &FitParams::default()).is_err());
+        for p in [
+            FitParams {
+                t_star_max: 0.0,
+                ..FitParams::default()
+            },
+            FitParams {
+                t_star_min: 0.3,
+                ..FitParams::default()
+            },
+            FitParams {
+                fc_min: Some(5.0),
+                fc_max: Some(1.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                fc_min: Some(-1.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                radius_constant: Some(0.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                max_misfit: Some(0.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                energy_freq_min: Some(5.0),
+                energy_freq_max: Some(1.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                energy_freq_min: Some(-1.0),
+                ..FitParams::default()
+            },
+            FitParams {
+                free_surface: 0.0,
+                ..FitParams::default()
+            },
+        ] {
+            assert!(p.validate().is_err(), "{p:?}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+        #[test]
+        fn fits_recover_synthetic_sources(mw in 2.0f64..5.0, fc in 1.0f64..12.0, ts in 0.005f64..0.08,
+                                          r in 2e3f64..1e5) {
+            let c = case(mw, fc, ts, r, 1);
+            let p = FitParams { weighting: Weighting::Uniform, ..FitParams::default() };
+            let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+            prop_assert_eq!(fit.status, 0);
+            prop_assert!((fit.mw.value - mw).abs() < 1e-5, "{fit:?}");
+            prop_assert!((fit.fc.value / fc - 1.0).abs() < 1e-4);
+            prop_assert!((fit.t_star.value - ts).abs() < 1e-5);
+            prop_assert!((moment_magnitude(fit.m0.value) - mw).abs() < 1e-5);
+        }
+    }
+}

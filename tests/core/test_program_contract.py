@@ -100,6 +100,23 @@ def _growclust_data():
 
 
 @cache
+def _source_data():
+    import aseis.source as asrc
+    from aseis.testing import make_source_dataset
+
+    ds = make_source_dataset(n_events=2, n_stations=6)
+    return SimpleNamespace(
+        input=ds.catalog, inventory=ds.inventory, wa=asrc.wood_anderson(ds.stream)
+    )
+
+
+def magnitudes(result) -> tuple[np.ndarray, np.ndarray]:
+    """Every magnitude value."""
+    mags = T.to_tables(result).magnitudes
+    return mags["mag"].to_numpy(np.float64), np.zeros(0, np.int64)
+
+
+@cache
 def _pyocto_data():
     ds = _synthetic(n_events=6, n_stations=16, pick_noise=0.02)
     picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
@@ -173,6 +190,14 @@ PROGRAMS = {
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
         },
+    ),
+    "source": Program(
+        package="aseis.source",
+        verb="local_magnitudes",
+        data=_source_data,
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.wa, **kw),
+        bad=(dict(n_iqr=-1.0), "n_iqr"),
+        summary=magnitudes,
     ),
 }
 

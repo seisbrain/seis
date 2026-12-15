@@ -124,6 +124,12 @@ def test_missing_oracles(tmp_path, monkeypatch):
     # Installed at another version, a package is missing too.
     monkeypatch.setattr(shared, "_package_version", lambda name: "9.9")
     assert "found 9.9" in shared.missing_oracles(["filterpicker"])[0]
+    # SourceSpec needs six, which it does not declare.
+    monkeypatch.setattr(
+        shared, "_package_version", lambda name: "1.8" if name == "sourcespec" else None
+    )
+    (problem,) = shared.missing_oracles(["sourcespec"])
+    assert "without six" in problem and "pip install sourcespec==1.8 six" in problem
     # Next to any directory of ASEIS_BIN_DIR, which may be shallow.
     examples = tmp_path / "cmake/_deps/hypodd_upstream-src/examples"
     (examples / "example1").mkdir(parents=True)

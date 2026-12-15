@@ -1,0 +1,307 @@
+"""
+Differential tests against SourceSpec 1.8 (PyPI ``sourcespec``): the
+spectra (taper, FFT, frequency integration, band cut, log smoothing,
+log-spaced sampling), the noise weighting, the Brune model, the fit, the
+radiated-energy pieces and the summary statistics. The ObsPy comparisons
+(Wood-Anderson, ML) are in ``tests/source``.
+
+The windows have an odd number of samples, where SourceSpec's FFT uses
+every sample (it drops the last one of an even window but keeps the
+frequencies of the full length: see PORTING.md), and ``freq_min`` is a
+frequency of the spectrum, where both log grids start.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from obspy import Trace
+from shared import requires_reference
+from source_helpers import dataset
+
+import aseis.source as asrc
+
+pytestmark = requires_reference("sourcespec")
+
+RATE = 100.0
+N = 501  # samples of each window (odd)
+DF = RATE / N
+FMIN = 3 * DF
+FMAX = 30.0
+
+
+def ssp():
+    import scipy.integrate
+
+    # SourceSpec 1.8 imports ``cumtrapz``, which SciPy 1.14 removed; the
+    # functions compared here do not use it.
+    if not hasattr(scipy.integrate, "cumtrapz"):
+        scipy.integrate.cumtrapz = scipy.integrate.cumulative_trapezoid
+    from sourcespec import (
+        ssp_build_spectra,
+        ssp_data_types,
+        ssp_inversion,
+        ssp_radiated_energy,
+        ssp_spectral_model,
+        ssp_summary_statistics,
+        ssp_util,
+    )
+    from sourcespec.spectrum import AttributeDict, Spectrum
+
+    return {
+        "ssp_build_spectra": ssp_build_spectra,
+        "ssp_data_types": ssp_data_types,
+        "ssp_inversion": ssp_inversion,
+        "ssp_radiated_energy": ssp_radiated_energy,
+        "ssp_spectral_model": ssp_spectral_model,
+        "ssp_summary_statistics": ssp_summary_statistics,
+        "ssp_util": ssp_util,
+        "AttributeDict": AttributeDict,
+        "Spectrum": Spectrum,
+    }
+
+
+def window_data(event: int = 0):
+    """One synthetic S record of an event: its samples, and the
+    first samples of the signal and noise windows of `aseis.source.spectra`
+    (noise ending 1 s before the P pick)."""
+    d = dataset()
+    spec = asrc.spectra(d.catalog, d.stream)
+    rows = (spec.station == "S003").values & ~spec.combined.values
+    rows &= spec.event_id.values == d.truth.event_id[event]
+    k = int(np.flatnonzero(rows)[1])  # HHN
+    tr = next(
+        t
+        for t in d.stream.select(station="S003", channel=str(spec.channel.values[k]))
+        if t.stats.starttime.ns
+        <= spec.pick_time.values[k].astype(np.int64)
+        <= t.stats.endtime.ns
+    )
+    start = np.datetime64(tr.stats.starttime.ns, "ns")
+    first = round((spec.signal_start.values[k] - start) / np.timedelta64(10, "ms"))
+    noise = round((spec.noise_start.values[k] - start) / np.timedelta64(10, "ms"))
+    return np.ascontiguousarray(tr.data, dtype=np.float64), first, noise
+
+
+def sourcespec_spectrum(x, first, smooth=0.2):
+    s = ssp()
+    sig = x[first : first + N].copy()
+    s["ssp_util"].cosine_taper(sig, width=0.05)
+    spec = s["Spectrum"](obspy_trace=Trace(sig, header={"delta": 1 / RATE}))
+    spec = spec.slice(FMIN, FMAX)
+    spec.data /= 2 * np.pi * spec.freq
+    s["ssp_build_spectra"]._smooth_spectrum(spec, smooth)
+    return spec
+
+
+def ours(x, signal_first, noise_first, smooth=0.2):
+    t0, n0 = signal_first / RATE, noise_first / RATE
+    return asrc.spectra_arrays(
+        [x],
+        [RATE],
+        [0],
+        [t0],
+        [t0 + (N - 1) / RATE],
+        [n0],
+        [n0 + (N - 1) / RATE],
+        [-1],
+        freq_min=FMIN,
+        freq_max=FMAX,
+        smooth_width=smooth,
+    )
+
+
+@pytest.mark.parametrize("smooth", [0.1, 0.2, 0.4])
+def test_spectra_match_sourcespec(smooth):
+    """Same grid, and the smoothed spectra to 1e-9 relative."""
+    x, sf, nf = window_data()
+    out = ours(x, sf, nf, smooth)
+    for first, name in [(sf, "signal"), (nf, "noise")]:
+        spec = sourcespec_spectrum(x, first, smooth)
+        f = out["frequency"]
+        n = min(len(f), len(spec.freq_logspaced))
+        np.testing.assert_allclose(f[:n], spec.freq_logspaced[:n], rtol=1e-12)
+        mine = out[name][0, :n]
+        ok = np.isfinite(mine)
+        assert ok.sum() >= n - 1
+        np.testing.assert_allclose(mine[ok], spec.data_logspaced[:n][ok], rtol=1e-9)
+
+
+def test_noise_weight_matches_sourcespec():
+    s = ssp()
+    x, sf, nf = window_data()
+    out = ours(x, sf, nf)
+    spec = sourcespec_spectrum(x, sf)
+    noise = sourcespec_spectrum(x, nf)
+    config = s["AttributeDict"](spectral_smooth_width_decades=0.2)
+    weight = s["ssp_build_spectra"]._build_weight_from_noise(config, spec, noise)
+    mine = out["weight"][0]
+    ok = np.isfinite(mine)
+    np.testing.assert_allclose(
+        mine[ok], weight.data_logspaced[: len(mine)][ok], rtol=1e-9, atol=1e-12
+    )
+    snr = np.mean(spec.data / noise.data)
+    assert out["snr"][0] == pytest.approx(snr, rel=1e-9)
+
+
+def test_brune_model_and_conversions_match_sourcespec():
+    s = ssp()
+    f = np.geomspace(0.1, 50, 30)
+    for mw, fc, ts in [(2.0, 10.0, 0.01), (4.5, 0.8, 0.05)]:
+        want = s["ssp_spectral_model"].spectral_model(f, mw, fc, ts)
+        np.testing.assert_allclose(asrc.brune_spectrum(f, mw, fc, ts), want, atol=1e-12)
+    m0 = np.array([1e10, 3e14, 5e19])
+    np.testing.assert_allclose(
+        asrc.moment_magnitude(m0), s["ssp_util"].moment_to_mag(m0), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        asrc.seismic_moment(np.array([1.0, 5.0])),
+        s["ssp_util"].mag_to_moment(np.array([1.0, 5.0])),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("event", [0, 1])
+def test_fit_matches_sourcespec_tnc(event):
+    """SourceSpec's TNC fit with its starting values and bounds, and ours,
+    on SourceSpec's spectrum and weight: Mw within 0.001, fc within 0.5%
+    and t* within 5e-4 s (different optimizers on the same misfit; ours
+    reaches a misfit at least as small)."""
+    s = ssp()
+    x, sf, nf = window_data(event)
+    spec = sourcespec_spectrum(x, sf)
+    noise = sourcespec_spectrum(x, nf)
+    config = s["AttributeDict"](
+        spectral_smooth_width_decades=0.2,
+        weighting="noise",
+        inv_algorithm="TNC",
+        invert_t_star_0=False,
+        t_star_0=0.045,
+        t_star_0_variability=0.1,
+        Mw_0_variability=0.1,
+        Mw_0_from_event_file=False,
+        fc_min_max=None,
+        t_star_min_max=(0.001, 0.25),
+        Qo_min_max=None,
+        wave_type="S",
+    )
+    weight = s["ssp_build_spectra"]._build_weight_from_noise(config, spec, noise)
+    coeff, r = 1e15, 3e4
+    f = spec.freq_logspaced
+    y = s["ssp_util"].moment_to_mag(spec.data_logspaced * coeff * r)
+    w = weight.data_logspaced
+    inv = s["ssp_inversion"]
+    idx0, idx1 = inv._freq_ranges_for_Mw0_and_tstar0(config, w, f, "X")
+    initial = s["ssp_data_types"].InitialValues(
+        np.nanmean(y[idx0:idx1]), f[idx1], 0.045
+    )
+    spec.stats.hypo_dist = r / 1e3
+    spec.stats.instrtype = "vel"
+    spec.data_mag_logspaced = y
+    bounds = s["ssp_data_types"].Bounds(config, spec, initial)
+    bounds.Mw_min = np.nanmin(y[idx0:idx1]) * 0.9
+    bounds.Mw_max = np.nanmax(y[idx0:idx1]) * 1.1
+    want, want_err, _ = inv._curve_fit(config, spec, w, 1 / np.sqrt(w), initial, bounds)
+    # Ours, on the same spectrum: the moment coefficient and distance give
+    # the same magnitudes (density, velocities and radiation chosen so).
+    rho, v, rad, free = 2500.0, 3000.0, 0.62, 2.0
+    c = 4 * np.pi * rho * v**3 / (free * rad)
+    scale = coeff / c
+    one = np.ones(1)
+    got = asrc.fit_spectra_arrays(
+        f,
+        (spec.data_logspaced * scale)[None, :],
+        (noise.data_logspaced * scale)[None, :],
+        w[None, :],
+        one * r,
+        one * 8.0,
+        one * rho,
+        one * v,
+        one * v,
+        one * rho,
+        one * v,
+        one * rad,
+    )
+    assert got["status"][0] == 0
+    # Our optimum fits at least as well.
+    model = s["ssp_spectral_model"].spectral_model
+
+    def misfit(p):
+        return np.sqrt(np.sum(w * (y - model(f, *p)) ** 2) / len(f))
+
+    mine = [got["mw"][0], got["fc"][0], got["t_star"][0]]
+    assert misfit(mine) <= misfit(want) * (1 + 1e-6)
+    assert got["mw"][0] == pytest.approx(want[0], abs=0.001)
+    assert got["fc"][0] == pytest.approx(want[1], rel=0.005)
+    assert got["t_star"][0] == pytest.approx(want[2], abs=5e-4)
+    errs = [e[0] for e in want_err]
+    assert got["mw_lower"][0] == pytest.approx(errs[0], rel=0.5)
+
+
+def test_energy_pieces_match_sourcespec():
+    s = ssp()
+    er = s["ssp_radiated_energy"]
+    # The finite-bandwidth correction and the coefficient.
+    for fmax, fc in [(30.0, 5.0), (10.0, 20.0)]:
+        r = er._finite_bandwidth_correction(None, fc, fmax)
+        x = fmax / fc
+        assert r == pytest.approx(2 / np.pi * (np.arctan(x) - x / (1 + x**2)))
+    assert er._radiated_energy_coefficient(2500, 3000, 2, 0.62, 0.62) == (
+        pytest.approx(8 * np.pi * 2500 * 3000 / 4)
+    )
+
+
+@pytest.mark.parametrize("phase", ["P", "S"])
+def test_energy_matches_sourcespec(phase):
+    """The radiated energy of a fit against SourceSpec's assembly
+    (`radiated_energy_and_apparent_stress`): its coefficient for a
+    station-specific radiation pattern and receiver medium, the P/S energy
+    ratio, noise subtraction, the band and the finite-bandwidth correction.
+    The integral is the trapezoid on the common grid (PORTING difference
+    11), evaluated here with SourceSpec's integrand."""
+    er = ssp()["ssp_radiated_energy"]
+    f = np.geomspace(0.5, 40.0, 60)
+    u = 1e-6 / (1 + (f / 6.0) ** 2) * np.exp(-np.pi * f * 0.02)
+    un = 0.05 * u * (f / 10.0) ** 0.5
+    r, rho, v, rad = 2e4, 2400.0, 4500.0, 0.4
+    medium = (r, 4.0, 2600.0, 6000.0, 3500.0, rho, v, rad)
+    got = asrc.fit_spectra_arrays(
+        f,
+        u[None, :],
+        un[None, :],
+        np.ones((1, len(f))),
+        *[[x] for x in medium],
+        phase=phase,
+        energy_freq_max=20.0,
+    )
+    assert got["status"][0] == 0
+    t_star, fc = got["t_star"][0], got["fc"][0]
+    band = f <= 20.0
+
+    def integral(x):
+        data = (2 * np.pi * f * r * x * np.exp(np.pi * t_star * f))[band]
+        return np.trapezoid(data**2, f[band])
+
+    average = 0.52 if phase == "P" else 0.62
+    coeff = er._radiated_energy_coefficient(rho, v, 2.0, rad, average)
+    coeff *= 1 + 15.6 if phase == "P" else 1 + 1 / 15.6
+    want = coeff * (integral(u) - integral(un))
+    want /= er._finite_bandwidth_correction(None, fc, f[band][-1])
+    assert got["energy"][0] == pytest.approx(want, rel=1e-9)
+
+
+def test_summary_statistics_match_sourcespec():
+    s = ssp()
+    stats = s["ssp_summary_statistics"]
+    rng = np.random.default_rng(4)
+    v = rng.uniform(1, 10, 12)
+    err = rng.uniform(0.1, 0.5, 12)
+    errors = np.vstack([err, err * 1.5]).T
+    for log in (False, True):
+        mean, std = stats._avg_and_std(v, errors, logarithmic=log)
+        out = asrc.core._src.summarize(
+            v, err, err * 1.5, np.array([0, 12], dtype=np.int64), logarithmic=log
+        )
+        assert out["value"][0] == pytest.approx(mean, rel=1e-12)
+        assert out["lower"][0] == pytest.approx(std[0], rel=1e-12)
+        assert out["upper"][0] == pytest.approx(std[1], rel=1e-12)

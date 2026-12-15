@@ -11,6 +11,7 @@ members = [
   "crates/aseis-pyocto",
   "crates/aseis-py",
   "crates/aseis-response",
+  "crates/aseis-source",
   "crates/aseis-stationxml",
   "crates/aseis-testsupport",
   "crates/aseis-waveform",

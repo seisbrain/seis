@@ -21,6 +21,7 @@ aseis-nonlinloc = { path = "../aseis-nonlinloc" }
 aseis-pick = { path = "../aseis-pick" }
 aseis-pyocto = { path = "../aseis-pyocto" }
 aseis-response = { path = "../aseis-response" }
+aseis-source = { path = "../aseis-source" }
 aseis-stationxml = { path = "../aseis-stationxml" }
 aseis-waveform = { path = "../aseis-waveform" }
 aseis-xcorr = { path = "../aseis-xcorr" }

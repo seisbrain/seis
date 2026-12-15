@@ -1,0 +1,62 @@
+[package]
+name = "aseis-source-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-source = { path = "../../crates/aseis-source" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "spectra"
+path = "fuzz_targets/spectra.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fit_spectra"
+path = "fuzz_targets/fit_spectra.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "summarize"
+path = "fuzz_targets/summarize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "peaks"
+path = "fuzz_targets/peaks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "local_magnitude"
+path = "fuzz_targets/local_magnitude.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "model"
+path = "fuzz_targets/model.rs"
+test = false
+doc = false
+bench = false

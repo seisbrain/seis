@@ -1,0 +1,254 @@
+"""
+CSV and Parquet tables: station tables, differential times and 1D velocity
+models.
+
+The kind readers (:func:`aseis.io.read_stations`,
+:func:`aseis.io.read_differential_times`,
+:func:`aseis.io.read_velocity_model`) convert a table to the kind's shared
+type; the functions here read and write the tables themselves, losslessly:
+
+- CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
+  no index column; a missing number is an empty field. A field cannot
+  hold a carriage return (it would read back as a line end). :func:`read_csv`
+  returns every column as text (pandas ``str``) exactly as in the file, so
+  codes such as location ``"00"`` and network ``"NA"`` stay text (pandas'
+  own ``read_csv`` makes them ``0`` and NaN); the kind readers convert the
+  numeric columns.
+- Parquet keeps the column types (:func:`read_parquet` returns them as
+  stored).
+
+The columns of each kind:
+
+- stations: ``network``, ``station``, ``latitude``, ``longitude``,
+  ``elevation`` (m), optionally ``location``, ``channel`` and ``depth``
+  (m, burial depth): a channel table
+  (:func:`aseis.core.stations.channel_table`).
+- differential times: ``event_id_1``, ``event_id_2``, ``network``,
+  ``station``, ``phase``, ``dt`` (s), ``weight``, optionally ``cc`` and
+  ``kind`` (:func:`aseis.core.relative.check_differential_times`), and
+  kept as given where present, ``travel_time_1``, ``travel_time_2`` and
+  ``origin_time_correction`` (s).
+- 1D velocity models: ``depth`` (km, top of each layer), ``vp``, ``vs``
+  (km/s), one row per layer (:meth:`aseis.core.VelocityModel.to_dataframe`);
+  the model's ``name`` is not stored.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import warnings
+
+import numpy as np
+import pandas as pd
+
+from aseis._aseis import common as _common
+from aseis.core.relative import DT_COLUMNS, check_differential_times
+from aseis.core.stations import channel_table
+from aseis.core.velocity import VelocityModel
+from aseis.io._format import Format
+from aseis.io._source import PREFIX, Source, open_source, write_bytes, write_text
+
+__all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
+
+#: Columns a table of each kind must have, and its numeric columns.
+REQUIRED = {
+    "stations": ("network", "station", "latitude", "longitude", "elevation"),
+    "differential_times": tuple(DT_COLUMNS),
+    "velocity_model": ("depth", "vp", "vs"),
+}
+_NUMERIC = {
+    "stations": ("latitude", "longitude", "elevation", "depth"),
+    "differential_times": (
+        "dt",
+        "weight",
+        "cc",
+        "travel_time_1",
+        "travel_time_2",
+        "origin_time_correction",
+    ),
+    "velocity_model": ("depth", "vp", "vs"),
+}
+#: Differential time columns kept as given next to the checked ones.
+_DT_EXTRA = ("travel_time_1", "travel_time_2", "origin_time_correction")
+
+
+def _csv(src: Source) -> pd.DataFrame:
+    # index_col=False: a row with more fields than the header is an error,
+    # never pandas' guess that the first column is an index
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", pd.errors.ParserWarning)
+            return pd.read_csv(
+                io.StringIO(src.text()), dtype="str", na_filter=False, index_col=False
+            )
+    except (ValueError, pd.errors.ParserWarning) as e:
+        # (pandas' ParserError and EmptyDataError are ValueErrors)
+        raise ValueError(f"{src.name}: not a CSV table: {e}") from e
+
+
+def read_csv(source=None, *, text: str | None = None) -> pd.DataFrame:
+    """
+    A CSV table (see the module docstring) from ``source`` (a path, bytes
+    or a file object, compressed or not) or ``text=``, every column as text
+    (pandas ``str``), exactly as written. ``ValueError`` if it is not a CSV
+    table.
+    """
+    return _csv(open_source(source, text=text))
+
+
+def write_csv(table: pd.DataFrame, path) -> None:
+    """
+    Write a DataFrame as CSV (see the module docstring) to ``path`` (a
+    path, written atomically and compressed by a ``.gz``, ``.bz2``, ``.xz``
+    or ``.zst`` suffix, or a binary file object). Numbers are written with
+    every digit (``repr``), so they read back exactly.
+    """
+    if not isinstance(table, pd.DataFrame):
+        raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
+    text = table.to_csv(index=False, lineterminator="\n")
+    if "\r" in text:
+        raise ValueError(
+            "a field or column name holds a carriage return, which a CSV file "
+            "cannot keep (it reads back as a line end); write Parquet"
+        )
+    write_text(path, text)
+
+
+def _parquet(src: Source) -> pd.DataFrame:
+    data = src.path if src.path is not None else io.BytesIO(src.data())
+    try:
+        return pd.read_parquet(data)
+    except Exception as e:  # (pyarrow, and pandas on bad metadata, raise many kinds)
+        raise ValueError(f"{src.name}: not a Parquet table: {e}") from e
+
+
+def read_parquet(source=None) -> pd.DataFrame:
+    """A Parquet table from ``source`` (a path, bytes or a file object),
+    its columns as stored. ``ValueError`` if it is not one."""
+    return _parquet(open_source(source))
+
+
+def write_parquet(table: pd.DataFrame, path) -> None:
+    """Write a DataFrame as Parquet (without its index) to ``path`` (a
+    path, written atomically, or a binary file object)."""
+    if not isinstance(table, pd.DataFrame):
+        raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
+    buf = io.BytesIO()
+    table.to_parquet(buf, index=False)
+    write_bytes(path, buf.getvalue())
+
+
+# ------------------------------------------------------------------- kinds
+
+
+def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
+    """The numeric columns of a CSV table as float64 (empty fields NaN)."""
+    df = df.copy()
+    for col in _NUMERIC[kind]:
+        if col in df.columns and df[col].dtype == "str":
+            values = df[col].str.strip()
+            try:
+                df[col] = pd.to_numeric(values.where(values != "", np.nan)).astype(
+                    "float64"
+                )
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"{name}: column {col!r}: {e}") from e
+    return df
+
+
+def _differential_times(df: pd.DataFrame) -> pd.DataFrame:
+    """The checked differential time table with its extra columns."""
+    out = check_differential_times(df)
+    return out.assign(**{c: df[c] for c in _DT_EXTRA if c in df.columns})
+
+
+def to_kind(df: pd.DataFrame, kind: str, name: str):
+    """A table read from ``name`` as the shared type of ``kind``."""
+    missing = [c for c in REQUIRED[kind] if c not in df.columns]
+    if missing:
+        raise ValueError(f"{name}: a {kind} table needs columns {missing}")
+    df = _numbers(df, kind, name)
+    try:
+        if kind == "stations":
+            return channel_table(df)
+        if kind == "differential_times":
+            return _differential_times(df)
+        return VelocityModel.from_dataframe(df)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"{name}: {e}") from e
+
+
+def from_kind(data, kind: str) -> pd.DataFrame:
+    """The table of ``data`` of ``kind`` (the inverse of :func:`to_kind`)."""
+    if kind == "stations":
+        return channel_table(data)
+    if kind == "differential_times":
+        return _differential_times(data)
+    if not isinstance(data, VelocityModel):
+        raise TypeError(
+            "a 1D velocity model is written from an aseis.core.VelocityModel, "
+            f"not {type(data).__name__} (write 3D models as netcdf or zarr)"
+        )
+    return data.to_dataframe()
+
+
+def _sniff_csv(src: Source, kind: str | None) -> bool:
+    """A header line (in the first 64 KiB, which hold no NUL byte) naming
+    the columns of ``kind``, or of any table kind for ``None``. Only the
+    header is looked at: the data rows (whose quoted fields may span
+    lines) are the reader's."""
+    head = src.prefix()
+    if b"\x00" in head:
+        return False
+    text = _common.decode_text(head)
+    line, newline, _ = text.partition("\n")
+    if "," not in line or not (newline or len(head) < PREFIX):
+        return False
+    columns = set(next(csv.reader([line])))
+    kinds = _KINDS if kind is None else (kind,)
+    return any(set(REQUIRED[k]) <= columns for k in kinds if k in REQUIRED)
+
+
+def _read_csv(src: Source, kind: str):
+    return to_kind(_csv(src), kind, src.name)
+
+
+def _write_csv(data, dest, kind: str) -> None:
+    write_csv(from_kind(data, kind), dest)
+
+
+def _read_parquet(src: Source, kind: str):
+    return to_kind(_parquet(src), kind, src.name)
+
+
+def _write_parquet(data, dest, kind: str) -> None:
+    write_parquet(from_kind(data, kind), dest)
+
+
+_KINDS = ("stations", "differential_times", "velocity_model")
+
+FORMATS = (
+    Format(
+        name="csv",
+        module="aseis.io.table",
+        description="CSV table (UTF-8, header line, comma separated)",
+        reads=_KINDS,
+        writes=_KINDS,
+        read=_read_csv,
+        write=_write_csv,
+        sniff=_sniff_csv,
+        extensions=(".csv",),
+    ),
+    Format(
+        name="parquet",
+        module="aseis.io.table",
+        description="Apache Parquet table",
+        reads=_KINDS,
+        writes=_KINDS,
+        read=_read_parquet,
+        write=_write_parquet,
+        sniff=lambda src, kind: src.prefix().startswith(b"PAR1"),
+        extensions=(".parquet", ".pq"),
+    ),
+)

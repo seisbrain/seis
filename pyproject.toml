@@ -31,13 +31,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# NetCDF 4 (HDF5) files and zarr stores in aseis.io; NetCDF 3 needs nothing more.
+io = [
+  "h5netcdf>=1.4",
+  "h5py>=3.10",
+  "zarr>=3",
+]
 test = [
   "hypothesis>=6",
   "pytest>=8",
   "pytest-cov",
 ]
 dev = [
-  "aseis[test]",
+  "aseis[test,io]",
   "ruff",
 ]
 

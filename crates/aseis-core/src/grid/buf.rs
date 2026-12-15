@@ -106,12 +106,13 @@ pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result
 
 /// Size (bytes) of the buffer that [`write_grid`] writes values through,
 /// the only memory it needs beyond the grid.
-pub const WRITE_BUFFER: usize = 64 << 10;
+pub const WRITE_BUFFER: usize = crate::text::WRITE_BUFFER;
 
 /// Write `bytes` to a new file next to `path` and rename it over `path`,
-/// so maps of the old file (e.g. the grid being written) stay valid.
+/// so maps of the old file (e.g. the grid being written) stay valid
+/// ([`crate::text::replace_file`]).
 pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    replace_file_with(path, |w| w.write_all(bytes))
+    Ok(crate::text::replace_file(path, bytes)?)
 }
 
 /// [`replace_file`] with the contents written by `write` through a
@@ -120,21 +121,7 @@ pub fn replace_file_with(
     path: &Path,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> Result<()> {
-    // one file: a direct rename, atomic where the OS makes it so
-    let tmp = write_temporary(path, write)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.into()
-    })
-}
-
-/// A name next to `path`, unique in this process.
-fn temporary_name(path: &Path, tag: &str) -> PathBuf {
-    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let k = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{tag}{}-{k}", std::process::id()));
-    path.with_file_name(name)
+    Ok(crate::text::replace_file_with(path, write)?)
 }
 
 /// Write a new file next to `path` through a [`WRITE_BUFFER`]-byte buffer
@@ -143,21 +130,7 @@ pub fn write_temporary(
     path: &Path,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> Result<PathBuf> {
-    let tmp = temporary_name(path, "tmp");
-    let out = std::fs::File::create(&tmp).and_then(|f| {
-        let mut w = std::io::BufWriter::with_capacity(WRITE_BUFFER, f);
-        write(&mut w)?;
-        w.into_inner()
-            .map_err(std::io::IntoInnerError::into_error)?;
-        Ok(())
-    });
-    match out {
-        Ok(()) => Ok(tmp),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e.into())
-        }
-    }
+    Ok(crate::text::write_temporary(path, write)?)
 }
 
 /// Put the written temporaries of `(path, temporary)` pairs in place as a
@@ -184,7 +157,7 @@ pub fn replace_files(files: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
         }
         for (path, _) in files {
             if path.exists() {
-                let old = temporary_name(path, "old");
+                let old = crate::text::temporary_name(path, "old");
                 std::fs::rename(path, &old)?;
                 aside.push((path, old));
             }

@@ -16,6 +16,7 @@
 //! * [`grid`]: regular grids: geometry, borrowed values, NonLinLoc grid
 //!   headers and `.buf` files, trilinear interpolation and packed take-off
 //!   angles.
+//! * [`text`]: decoding and line endings of text files, and atomic writes.
 
 pub mod env;
 pub mod geo;
@@ -25,4 +26,5 @@ pub mod limits;
 pub mod proj;
 pub mod rng;
 pub mod stats;
+pub mod text;
 pub mod time;

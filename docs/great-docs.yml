@@ -60,6 +60,7 @@ user_guide:
     contents:
       - workflow.qmd
       - basics.qmd
+      - io.qmd
       - installation.qmd
   - section: Programs
     contents:
@@ -207,6 +208,36 @@ reference:
         - hash.focal_mechanisms_arrays
         - hash.takeoff_table
         - hash.TakeoffTable
+    - title: Files and formats
+      desc: One reader and writer per kind of data (aseis.io), whatever the file format.
+      contents:
+        - io.read_stations
+        - io.read_events
+        - io.read_picks
+        - io.read_differential_times
+        - io.read_velocity_model
+        - io.read_grid
+        - io.write_stations
+        - io.write_events
+        - io.write_differential_times
+        - io.write_velocity_model
+        - io.write_grid
+        - io.formats
+        - io.detect_format
+        - io.FormatError
+    - subtitle: Format modules
+      contents:
+        - io.table.read_csv
+        - io.table.write_csv
+        - io.table.read_parquet
+        - io.table.write_parquet
+        - io.xarray.read_netcdf
+        - io.xarray.write_netcdf
+        - io.xarray.read_zarr
+        - io.xarray.write_zarr
+        - io.stationxml.write_stationxml
+        - io.grid.read_grid
+        - io.grid.write_grid
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

@@ -99,7 +99,7 @@ jobs:
       - name: install
         run: |
           uv venv --python 3.14 .venv
-          uv pip install --python .venv -e ".[test]"
+          uv pip install --python .venv -e ".[test,io]"
       - name: test
         run: .venv/bin/python -m pytest tests -q -ra -p no:cacheprovider --cov=src/aseis --cov-report=
       - name: report
@@ -252,11 +252,17 @@ jobs:
           allow-prereleases: true
           cache: ${{ env.USE_CACHE == 'true' && 'pip' || '' }}
           cache-dependency-path: pyproject.toml
+      # The io extra (h5netcdf, h5py, zarr) where its wheels exist (3.14);
+      # elsewhere the tests that need it skip.
       - name: Install the wheel
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
         run: |
           python -m pip install --upgrade pip
           wheel=$(ls dist/*.whl)
-          python -m pip install "${wheel}[test]"
+          extras=test
+          if [ "${PYTHON_VERSION}" = "3.14" ]; then extras=test,io; fi
+          python -m pip install "${wheel}[${extras}]"
           # Tests must import the installed wheel, never the source tree.
           rm -rf src
           python -c "import aseis, sys; print(aseis.__file__); assert 'site-packages' in aseis.__file__"

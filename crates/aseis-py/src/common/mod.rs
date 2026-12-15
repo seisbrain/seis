@@ -46,6 +46,10 @@
 //!   Serial work that scales with the input (parsing and formatting text,
 //!   file I/O, element-wise loops) also runs without the GIL, with
 //!   ``py.detach``, which is right only when nothing inside reaches rayon.
+//! * Files: ``decode_text``/``read_text`` decode text with one rule
+//!   (``aseis_core::text``: UTF-8 with replacement, no locale encoding,
+//!   every line ending made ``\n``), ``write_file`` writes bytes as they
+//!   are, atomically; ``aseis.io`` reads and writes through them.
 //! * Tests: ``aseis._aseis.common._testing`` holds the private test windows
 //!   onto these helpers and onto ``aseis_core::time``; no program uses it.
 
@@ -53,6 +57,7 @@ mod grid;
 pub(crate) mod proj;
 pub(crate) mod settings;
 mod table;
+mod text;
 
 pub(crate) use settings::settings;
 pub(crate) use table::Table;
@@ -1569,6 +1574,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MAX_ROWS", MAX_ROWS)?;
     proj::register(m)?;
     grid::register(m)?;
+    text::register(m)?;
     let py = m.py();
     let tests = PyModule::new(py, "_testing")?;
     testing::register(&tests)?;

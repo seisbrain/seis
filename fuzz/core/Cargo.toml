@@ -46,3 +46,10 @@ path = "fuzz_targets/angles.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false

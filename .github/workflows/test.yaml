@@ -4,7 +4,9 @@
 # - lint: ruff, ty, rustfmt, clippy.
 # - coverage: Python and Rust line coverage with floors.
 # - wheels: an sdist and one abi3 wheel (cp314-abi3) per platform, each
-#   installed (not the source tree) and tested on Python 3.14 and 3.15.
+#   installed (not the source tree) and tested on Python 3.15 only, to
+#   save CI time. Python 3.14 runs in the lint and coverage jobs (the io
+#   extra's h5py and numcodecs publish no 3.15 wheels yet).
 #   Free-threaded Pythons (3.14t, 3.15t) are not built: abi3 does not cover
 #   them.
 # - rust: cargo tests with exact golden digests.
@@ -207,6 +209,18 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --out dist
+      # Wheels are tested on 3.15 only, so check that pip on 3.14, the
+      # oldest supported Python, would accept the wheel too.
+      - name: Check the wheel's abi3 tag
+        shell: bash
+        run: |
+          ls dist/*.whl
+          for w in dist/*.whl; do
+            case "$(basename "$w")" in
+              *-cp314-abi3-*) ;;
+              *) echo "::error::$w is not tagged cp314-abi3"; exit 1 ;;
+            esac
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.platform }}
@@ -221,7 +235,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.14", "3.15"]
+        python: ["3.15"]
         platform: [linux-x86_64, linux-aarch64, macos-arm64, macos-x86_64, windows-x86_64]
         include:
           - { platform: linux-x86_64, runner: ubuntu-24.04, golden_exact: "1" }
@@ -252,17 +266,13 @@ jobs:
           allow-prereleases: true
           cache: ${{ env.USE_CACHE == 'true' && 'pip' || '' }}
           cache-dependency-path: pyproject.toml
-      # The io extra (h5netcdf, h5py, zarr) where its wheels exist (3.14);
-      # elsewhere the tests that need it skip.
+      # Without the io extra (no 3.15 wheels of h5py and numcodecs yet) the
+      # tests that need it skip; the coverage job runs them on 3.14.
       - name: Install the wheel
-        env:
-          PYTHON_VERSION: ${{ matrix.python }}
         run: |
           python -m pip install --upgrade pip
           wheel=$(ls dist/*.whl)
-          extras=test
-          if [ "${PYTHON_VERSION}" = "3.14" ]; then extras=test,io; fi
-          python -m pip install "${wheel}[${extras}]"
+          python -m pip install "${wheel}[test]"
           # Tests must import the installed wheel, never the source tree.
           rm -rf src
           python -c "import aseis, sys; print(aseis.__file__); assert 'site-packages' in aseis.__file__"
@@ -277,7 +287,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.14", "3.15"]
+        python: ["3.15"]
     # Only a smoke test: tables, obspy and blosc2 publish no musllinux wheels,
     # so the full suite would build them (and HDF5) from source.
     steps:

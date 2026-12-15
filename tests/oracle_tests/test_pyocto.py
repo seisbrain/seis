@@ -169,6 +169,31 @@ def test_sources_above_sea_level_with_station_tables(tmp_path, legacy):
     np.testing.assert_allclose(events["z"].iloc[rows], truth["z"], atol=0.75)
 
 
+def test_search_above_station_tables(tmp_path):
+    """PyOcto 0.2.2 searches above the top of its station tables (1 km of
+    padding over stations 2 km up, so from 3 km above sea level) without a
+    word, with NaN travel times there; OctoAssociator in legacy mode does
+    the same, bit for bit, and associate_tables refuses (PORTING.md)."""
+    stations = grid_stations(6, 5.0, elevation=2000.0)
+    picks, _ = synthetic_picks(stations, 6, depth=(-1.8, -0.8), noise=0.01, seed=4)
+    picks = picks[["station", "phase", "time"]]
+    frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
+    elevations = pd.DataFrame({"id": stations["id"], "elevation": 2000.0})
+    po.StationSpecificVelocityModel1D.create_model(
+        frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
+    )
+    config = limits(stations, zlim=(-3.5, 10.0)) | SMALL
+    config["min_node_size_location"] = 0.5
+    original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
+    orig = ref.associate(picks, stations, original, **config)
+    model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+    port = _port(picks, stations, model, True, **config)
+    assert len(orig[0]) > 0
+    _compare(orig, port, exact=True)
+    with pytest.raises(ValueError, match="above the top of the velocity model's"):
+        po.associate_tables(picks, stations, model, **config)
+
+
 @pytest.mark.skipif(not (DATA / "picks").exists(), reason="ASEIS_PYOCTO_SDIST not set")
 @pytest.mark.parametrize("legacy", [True, False])
 @pytest.mark.parametrize("kind", ["0d", "1d"])

@@ -14,7 +14,7 @@ use aseis_pyocto::{
     VelocityModel, associate as run_associate,
 };
 use numpy::ndarray::{Array1, Array2, Zip};
-use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -325,6 +325,23 @@ impl PyModel {
     fn datum(&self) -> Option<f64> {
         match &self.0 {
             VelocityModel::Table(m) => Some(m.datum),
+            _ => None,
+        }
+    }
+
+    /// The thickness (km) of each station's table above the station
+    /// (``n_padding`` times the table's node spacing), by station row, of
+    /// a station-specific model: a station at depth ``z`` has no travel
+    /// times from sources above ``z - z_padding_thickness``. None for the
+    /// other kinds.
+    #[getter]
+    fn z_padding_thickness<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
+        match &self.0 {
+            VelocityModel::StationTables(m) => {
+                let pad = f64::from(m.n_padding);
+                let out: Vec<f64> = m.tables.iter().map(|t| pad * t.delta()).collect();
+                Some(numpy::IntoPyArray::into_pyarray(out, py))
+            }
             _ => None,
         }
     }

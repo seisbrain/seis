@@ -166,7 +166,12 @@ def test_bad_gradient_step(tmp_path):
         (lambda p: io.read_events(p, 4), EVLIST, "evlist_fmt"),
         (lambda p: io.read_events(p, 1), "2012 10 13\n", "evlist.txt"),
         (lambda p: io.read_stations(p, 3), STLIST, "stlist_fmt"),
-        (lambda p: io.read_stations(p, 2), "PAH 1.0 2.0\n", "coordinates"),
+        (
+            lambda p: io.read_stations(p, 2),
+            "PAH 1.0 2.0\n",
+            r":1: format 2 expects name, latitude, longitude, elevation; got 3 "
+            r"fields \(use format 1 for files without elevation\)",
+        ),
         (lambda p: io.read_differential_times(p, 12), "PAH 1 1 P\n", "first pair"),
         (lambda p: io.read_differential_times(p, 12), "# 1\n", "two event ids"),
     ],

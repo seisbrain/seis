@@ -109,10 +109,10 @@ with warnings.catch_warnings():
     write_inputs(".", located, ex.inventory, ex.differential_times, ex.model)
 ```
 
-Every setting of a control file such as GrowClust's `ssprings.inp` is a reader argument or a keyword. This call reproduces that control file, travel-time grid included:
+Every setting of a control file such as GrowClust's `ssprings.inp` is a reader argument or a keyword. This call gives the generated files above that control file's settings, travel-time grid included. The generated station list has elevations, so it is read as format 2; Spanish Springs' `IN/stlist.txt` has none (`PAH 39.7106 -119.3854`), and `ssprings.inp` reads it as format 1, `grow.io.read_stations("IN/stlist.txt", 1)`, with elevations of 0 and a sea-level datum:
 
 ```{python}
-stations = grow.io.read_stations("stlist.txt", 2)  # stlist_fmt 2: elevation in m
+stations = grow.io.read_stations("stlist.txt", 2)  # generated: stlist_fmt 2, elevation in m
 table = grow.relocate_tables(
     grow.io.read_events("evlist.txt", 1),  # evlist_fmt 1
     stations,
@@ -224,7 +224,7 @@ Original names (`rmin`, `nboot`, ...) raise `TypeError` naming the replacement; 
 
 ## Differences from the original
 
-- Double precision: grid-search near-ties can differ, so results agree statistically. GrowClust's EXAMPLE (Spanish Springs, 1616 events) read from its files with the control file's settings, grid included (the call above), against its published output, which the original reproduces byte for byte: the same cluster and counts for every event; 90 % of all 1616 events within 16 m horizontally and 33 m vertically (the 882 events no cluster takes keep their input location in both); 90 % of the 734 relocated events within 20 m and 94 m. With aseis's automatic grid instead, 84.5 % are within 33 m and the main cluster takes 721 events instead of 717. The test `tests/oracle_tests/test_growclust.py::test_example_from_files` reproduces the figures.
+- Double precision: grid-search near-ties can differ, so results agree statistically. GrowClust's EXAMPLE (Spanish Springs, 1616 events) read from its files with the control file's settings, grid included (the call above), against its published output, which the original reproduces byte for byte: the same cluster and counts for every event. The 90th percentiles of the differences, rounded to the metre, are 16 m horizontally and 33 m vertically over all 1616 events (the 882 events no cluster takes keep their input location in both), and 20 m and 94 m over the 734 relocated events; a cutoff at a rounded figure can keep slightly fewer than 90 %. With aseis's automatic grid instead, 84.5 % are within 33 m and the main cluster takes 721 events instead of 717. The test `tests/oracle_tests/test_growclust.py::test_example_from_files` reproduces the figures.
 - The largest difference in that comparison, 1.78 km in depth (event 1043388), does not come from precision: the original rounds its interpolated velocity model to four decimals before tracing rays (`vzfine.txt`), aseis does not. Traced from the rounded model, aseis matches a double-precision build of the original to the printed digit.
 - Bootstrap: one random stream per resample (thread-count independent); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
 - No array limits; where the original stops (e.g. origin-time correction > 50 s), `ValueError`.

@@ -184,6 +184,7 @@ class TestModel:
         table = R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 11, 11)
         m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5.0)
         assert m.kind == "table"
+        assert m.z_padding_thickness is None
         args = (np.array([3.0]), np.array([0.0]), np.array([4.0]), "P", 0.0, 0.0)
         assert m.travel_time(*args, 0.0)[0] == pytest.approx(1.0)
         # a station 1 km up: 1 km more at the surface velocity
@@ -195,6 +196,8 @@ class TestModel:
         table = R.TravelTimeTable.from_velocities(v, v * 0.6, 1.0, 11, 13, source=2)
         m = R.TravelTimeModel.station_tables([table, table], 2, 1.0)
         assert m.kind == "station_tables"
+        assert m.datum is None
+        np.testing.assert_array_equal(m.z_padding_thickness, [2.0, 2.0])
         args = (np.array([3.0]), np.array([0.0]), np.array([4.0]), "P", 0.0, 0.0, 0.0)
         assert m.travel_time(*args, station=1)[0] == pytest.approx(1.0)
         with pytest.raises(ValueError, match="table row"):

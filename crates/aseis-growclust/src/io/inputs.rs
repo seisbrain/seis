@@ -326,10 +326,20 @@ pub fn parse_station_list(text: &str, fmt: i64, path: &str) -> Result<StationLis
             let t = tokens(rest);
             let nval = if fmt == 2 { 3 } else { 2 };
             if t.len() < nval {
+                let reason = if fmt == 2 {
+                    "format 2 expects name, latitude, longitude, elevation"
+                } else {
+                    "format 1 expects name, latitude, longitude"
+                };
+                let hint = if fmt == 2 && t.len() == 2 {
+                    " (use format 1 for files without elevation)"
+                } else {
+                    ""
+                };
                 return Err(GrowClustError::parse(
                     path,
                     ln,
-                    "expected station name and coordinates",
+                    format!("{reason}; got {} fields{hint}", t.len() + 1),
                 ));
             }
             let real = |k: usize, what| need(parse_real(t[k]), path, ln, what);
@@ -930,7 +940,16 @@ mod tests {
         assert!(parse_station_list("AB 39.6 -120.3\n", 1, "x").is_err());
         assert!(parse_station_list("NN  PAH 39.7 -119.4\n", 1, "x").is_err());
         assert!(parse_station_list("NN \n", 1, "x").is_err());
-        assert!(parse_station_list("PAH 39.7\n", 1, "x").is_err());
+        let err = |text, fmt| parse_station_list(text, fmt, "x").unwrap_err().to_string();
+        assert!(
+            err("PAH 39.7\n", 1)
+                .ends_with("x:1: format 1 expects name, latitude, longitude; got 2 fields")
+        );
+        assert!(err("PAH 39.7106 -119.3854\n", 2).ends_with(
+            "x:1: format 2 expects name, latitude, longitude, elevation; got 3 fields \
+             (use format 1 for files without elevation)"
+        ));
+        assert!(err("PAH 39.7\n", 2).ends_with("elevation; got 2 fields"));
         assert!(parse_station_list("PAH 39.7 abc\n", 1, "x").is_err());
         assert!(parse_station_list("XX       -- abc     39.71060  -119.38540\n", 0, "x").is_err());
         assert!(parse_station_list("XX       --         39.71060  -119.38540\n", 0, "x").is_err());

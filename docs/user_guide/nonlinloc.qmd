@@ -265,7 +265,7 @@ The control file is read as NLLoc reads it:
 
 - **Comments:** a line or a trailing word starting with `#` (`LOCSIG` and `LOCCOM` keep theirs). Other text after a statement's values is an error.
 - **`INCLUDE <file>`** is replaced by the file's statements. A relative path is relative to `root=`, by default the current directory (NLLoc's working directory); text (`control_inputs(text=...)`) with a relative `INCLUDE` needs `root=`. A missing file raises `FileNotFoundError`.
-- **`LOCMETH` Vp/Vs ratio:** a positive ratio becomes `control["locate"]["vp_vs_ratio"]`: S travel times are then the P grids' times times the ratio, so P grids suffice (as with `GTFILES ... P`). As in NLLoc, an S pick with a used P pick of its station takes that P grid even when an S grid exists.
+- **`LOCMETH` Vp/Vs ratio:** a positive ratio becomes `control["locate"]["vp_vs_ratio"]`: S travel times are then the P grids' times times the ratio, so P grids suffice (as with `GTFILES ... P`). Compute only the phase `GTFILES` names, `travel_time_grids(..., phases=[gtfiles["wave"]])`, as in [the project below](#a-project-with-run-and-obs-directories). Given S grids as well, an S pick takes the ratio only when the first earlier P pick of its station in the event is used, as in NLLoc (a later P pick does not count, even when the first has zero weight); otherwise it takes its station's S grid, and the P grid times the ratio only when there is no S grid. So with S grids for every station, an unpaired S pick is located on the S grid, not on the scaled P times.
 
 `locate_arrays` warns once per call about the picks it dropped, counted by reason and phase (`PickSkippedWarning`, for example `68 pick(s) dropped by the location: no_grid (S 68)`); `dropped_pick` and `dropped_reason` list them.
 
@@ -292,6 +292,75 @@ stations = pd.DataFrame({
 })
 stations.head(3)
 ```
+
+### A project with run/ and obs/ directories
+
+NLLoc opens the relative paths of a control file (`INCLUDE`, `GTFILES`, `LOCFILES`) from its working directory, not from the control file's directory. For a project whose control file is in `run/`, beside `obs/` and `time/`, pass the project directory as `root=` to both readers and join the `LOCFILES` paths to it. This project's control file has `LAYER` statements, `GTFILES ./model/layer ./time/layer P`, `INCLUDE run/stations.in`, `LOCFILES ./obs/picks.obs ...` and a positive `LOCMETH` Vp/Vs ratio, 1.75:
+
+```{python}
+#| echo: false
+#| output: false
+# The same project with run/ and obs/ directories, LAYERs, GTFILES P and a
+# positive LOCMETH Vp/Vs ratio.
+import shutil
+
+for sub in ("run", "obs"):
+    Path("project", sub).mkdir(parents=True)
+shutil.copy("stations.in", "project/run/stations.in")
+shutil.copy("picks.obs", "project/obs/picks.obs")
+layer_lines = "".join(
+    f"LAYER {z} {vp} 0.0 {vs} 0.0 2.7 0.0\n"
+    for z, vp, vs in zip(ex.model.depth.values, ex.model.vp.values, ex.model.vs.values)
+)
+text = Path("nlloc.in").read_text()
+text = text.replace("INCLUDE stations.in", "INCLUDE run/stations.in")
+text = text.replace(
+    "LOCFILES ./picks.obs NLLOC_OBS ./time/aseis ./loc/aseis",
+    layer_lines
+    + "GTFILES ./model/layer ./time/layer P\n"
+    + "LOCFILES ./obs/picks.obs NLLOC_OBS ./time/layer ./loc/layer",
+)
+text = text.replace("LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6", "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 1.75 6")
+Path("project/run/nlloc.in").write_text(text)
+```
+
+```{python}
+from pathlib import Path
+
+from aseis.core import velocity
+
+project = Path("project")  # NLLoc's working directory: run/, obs/, time/
+path = project / "run" / "nlloc.in"
+control = nll.control_inputs(path, root=project)
+files = {
+    keyword: fields
+    for keyword, fields in nll.parse_control(path, root=project)
+    if keyword in ("GTFILES", "LOCFILES")
+}
+# LAYER columns: depth, vp, vp gradient, vs, vs gradient, density, ...
+layers = control["layers"]
+assert not layers[:, [2, 4]].any()  # constant layers
+model = velocity.layered_model(*layers[:, [0, 1, 3]].T)
+grids = nll.travel_time_grids(
+    stations,  # the GTSRCE table above
+    model,
+    projection=control["projection"],
+    phases=[files["GTFILES"]["wave"]],  # P only: S times are P times x 1.75
+)
+picks = nll.obs_inputs(
+    project / files["LOCFILES"]["obs_files"],
+    qual2err=control["qual2err"],
+    phase_ids=control["phase_ids"],
+)
+out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
+print(
+    control["locate"]["vp_vs_ratio"],
+    f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
+    f"{out['hypocenter'][0, 2]:.2f} km",
+)
+```
+
+`control["layers"]` gives the depth, vp and vs columns that `velocity.layered_model` takes when the layers have no gradients. `aseis.io.read_velocity_model` reads the `LAYER`s of a control file too, but refuses one with `INCLUDE` (whose file could change the model), so a control file that includes its stations goes through `control_inputs`. NLLoc's `LOCFILES` observation path is a glob pattern; for several files, read each match of `project.glob(...)`.
 
 ```{python}
 #| echo: false

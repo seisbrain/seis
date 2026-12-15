@@ -44,6 +44,39 @@ assert (stations >= 6).all()  # 6 distinct stations per event
 
 One table serves every station by moving it vertically to the table's top, which is wrong for a source above a station that lies below the top. `associate` therefore also raises when a search above sea level reaches above such a station. Start the model at or below the lowest station, keep `zlim[0]` at or below it, or give one table per station (`StationSpecificVelocityModel1D`, as in PyOcto).
 
+### One table per station
+
+`StationSpecificVelocityModel1D.create_model` writes one table per station into a directory, with the station `z_padding_thickness` km below its table's top. A station's table has no travel times from sources above that top, so every station needs padding up to `zlim[0]`, and the lowest station needs the most. The tables are named by the associator's station ids, `NET.STA.LOC` (network, station and location codes joined by dots, with an empty location kept as `NET.STA.`):
+
+```python
+import tempfile
+
+import numpy as np
+import pandas as pd
+
+channels = core.stations.channel_table(ds.inventory)
+sites = channels.drop_duplicates(["network", "station", "location"])
+sites = pd.DataFrame({
+    "id": sites["network"] + "." + sites["station"] + "." + sites["location"],
+    # the sensor's height (m above sea level), where associate puts it
+    "elevation": sites["elevation"] - sites["depth"],
+})
+zlim, spacing = (-2.0, 30.0), 1.0
+# from the lowest station up to zlim[0] (if above it), in whole nodes
+need = max(-zlim[0] - sites["elevation"].min() / 1000, 0.0)
+padding = np.ceil(need / spacing) * spacing
+below = zlim[1] + sites["elevation"].max() / 1000 + 5  # km below each station
+tables = tempfile.mkdtemp()
+octo.StationSpecificVelocityModel1D.create_model(
+    ds.model, spacing, 150.0, below, padding, sites, tables)
+model = octo.StationSpecificVelocityModel1D(tables, tolerance=2.0)
+events = octo.associate(picks, ds.inventory, model, zlim=zlim,
+                        n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
+print(len(events.events), len(events.picks))  # 6 192
+```
+
+The padding above the model's first layer takes the first layer's velocity: the tables assume that velocity from the model's top up to the top of the padding, so start the model at or above the highest station when the shallow velocity matters. `xdist` (150 km here) must reach past the distance from every station to the farthest corner of the search area, and the table's depth below each station past `zlim[1]`: a table's last node is not used, so a source at exactly `xdist` has no travel time. `associate` raises a `ValueError` naming the padding needed when `zlim[0]` is above the table of any station with picks. PyOcto searches there without a warning, with no travel times to those stations; `OctoAssociator` keeps that behaviour.
+
 ### What the settings mean
 
 - `zlim` bounds the association's search only. Picks are grouped by sources inside it, and the origin is PyOcto's location in it. A locator run on the result is not bound by `zlim`, so its depths can fall outside it: `hypo.locate` starts from PyOcto's origin and moves freely, and `nll.locate` searches its own grid from the picks.
@@ -82,4 +115,5 @@ Options left `None` take the value in `aseis.pyocto.DEFAULTS`.
 - Inputs are checked (non-finite values, unknown stations and phases, settings that made the original loop, crash or divide by zero), and results are identical for any thread count.
 - Travel-time tables come from aseis's eikonal solvers, which are exact in a half-space where pyrocko's first-order solver is up to 2.4% slow.
 - Tables built from aseis 1D models start at the model's top, so they cover sources above sea level. PyOcto's `VelocityModel1D` tables start at sea level and have no travel times above it, which aseis keeps for them. Above sea level, PyOcto needs `StationSpecificVelocityModel1D`.
+- `associate` and `associate_tables` refuse a search that reaches above the table of a station with picks of a `StationSpecificVelocityModel1D`. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
 - On the benchmark synthetics the port is 11 to 35 times faster than PyOcto 0.2.2 on one thread and 12 to 43 times on 16 (the table is in `crates/aseis-pyocto/PORTING.md`).

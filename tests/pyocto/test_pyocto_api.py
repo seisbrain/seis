@@ -400,11 +400,58 @@ class TestArraysAndFrames:
             po.associate_tables(picks, valley, model, **config)
         lower = config | {"zlim": (-1.0, 10.0)}
         assert len(po.associate_tables(picks, valley, model, **lower)[0]) > 0
+        # ... unless that station has no picks
+        unpicked = picks[picks["station"] != stations["id"][0]]
+        assert len(po.associate_tables(unpicked, valley, model, **config)[0]) > 0
         borehole = stations.assign(z=np.where(stations.index == 0, 0.2, 0.0))
         sea = limits(stations, zlim=(0.0, 10.0)) | SMALL
         assert len(po.associate_tables(picks, borehole, low, **sea)[0]) > 0
         with pytest.raises(ValueError, match="location model's travel-time table"):
             po.associate_tables(picks, stations, model, location_model=low, **config)
+
+    def test_station_tables_cover_the_search(self, tmp_path):
+        """Station tables 2 km up with 1 km of padding start 3 km above sea
+        level: a search reaching above that is refused (PyOcto searches it
+        with NaN travel times), one below it runs."""
+        stations, picks, _ = _above_sea_level()
+        frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
+        elevations = pd.DataFrame({"id": stations["id"], "elevation": 2000.0})
+        po.StationSpecificVelocityModel1D.create_model(
+            frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
+        )
+        model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+        tables = model.to_model(stations["id"].tolist())
+        np.testing.assert_array_equal(tables.z_padding_thickness, 1.0)
+        config = limits(stations, zlim=(-3.0, 10.0)) | SMALL | ABOVE
+        assert len(po.associate_tables(picks, stations, model, **config)[0]) > 0
+        high = config | {"zlim": (-3.5, 10.0)}
+        msg = (
+            r"zlim\[0\] = -3.5 km is above the top of the velocity model's "
+            r"travel-time tables of 36 station\(s\).*deepest top is -3.0 km.*"
+            r"z_padding_thickness of at least 1.5 km"
+        )
+        with pytest.raises(ValueError, match=msg):
+            po.associate_tables(picks, stations, model, **high)
+        with pytest.raises(ValueError, match="location model's travel-time tables"):
+            po.associate_tables(picks, stations, (VP, VS), location_model=model, **high)
+        # one station lower: only its table falls short
+        low = stations.assign(z=np.where(stations.index == 0, -1.0, stations["z"]))
+        with pytest.raises(ValueError, match=r"of 1 station\(s\).*top is -2.0 km"):
+            po.associate_tables(picks, low, model, **config)
+        # a model without a table per station: the associator's error
+        with pytest.raises(ValueError, match="one table per station"):
+            po.associate_tables(picks, stations, model.to_model(["XX.S000."]), **high)
+        # a station without picks needs no travel times: the same events
+        extra = pd.DataFrame({"id": ["XX.SEA."], "x": [0.0], "y": [0.0], "z": [0.0]})
+        sea = pd.DataFrame({"id": ["XX.SEA."], "elevation": [0.0]})
+        po.StationSpecificVelocityModel1D.create_model(
+            frame, 0.5, 60.0, 15.0, 1.0, sea, tmp_path
+        )
+        events, _ = po.associate_tables(picks, stations, model, **config)
+        more, _ = po.associate_tables(
+            picks, pd.concat([stations, extra], ignore_index=True), model, **config
+        )
+        pd.testing.assert_frame_equal(events, more)
 
     def test_errors(self, case):
         stations, picks, _ = case
@@ -497,6 +544,35 @@ class TestCatalog:
         np.testing.assert_allclose(depth, truth["z"] * 1000.0, atol=750.0)
         with pytest.raises(ValueError, match=r"zlim\[0\] = -3.0 km is above the top"):
             po.associate(picks, channels, model, **(kw | {"zlim": (-3.0, 10.0)}))
+
+    @pytest.mark.parametrize("padding", [1.0, 2.0])
+    def test_station_tables_need_padding_above_the_search(self, tmp_path, padding):
+        """Round 8b, B2: station tables of a network 2 km up searched from
+        3.5 km above sea level. With 1 km of padding the tables start at
+        -3 km and the call is refused; with 2 km every event is found. The
+        half-space is the same in the padding above the stations, so its
+        times cannot tell a source from its mirror image about the station
+        plane: only the distance from that plane is checked."""
+        picks, channels, proj, t0, truth = _above_sea_level_tables()
+        ids = "XX." + channels["station"] + "."
+        elevations = pd.DataFrame({"id": ids, "elevation": channels["elevation"]})
+        frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
+        po.StationSpecificVelocityModel1D.create_model(
+            frame, 0.5, 60.0, 15.0, padding, elevations, tmp_path
+        )
+        model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+        kw = dict(projection=proj, zlim=(-3.5, 10.0)) | SMALL | ABOVE
+        if padding < 1.5:
+            with pytest.raises(ValueError, match=r"zlim\[0\] = -3.5 km is above"):
+                po.associate(picks, channels, model, **kw)
+            return
+        origins = po.associate(picks, channels, model, **kw).origins
+        seconds = (origins["time"].to_numpy() - t0) / np.timedelta64(1, "s")
+        rows = match(pd.DataFrame({"time": seconds}), truth)
+        assert np.all(rows >= 0) and len(origins) == len(truth)
+        above_stations = np.abs(origins["depth"].to_numpy()[rows] + 2000.0)
+        expected = np.abs(truth["z"].to_numpy() * 1000.0 + 2000.0)
+        np.testing.assert_allclose(above_stations, expected, atol=750.0)
 
     def test_tables_reach_past_the_search_volume(self, monkeypatch):
         """Without padding, a table still has a node beyond the bottom of

@@ -460,8 +460,9 @@ def test_example_from_files(tmp_path):
     the keywords of its control file (``ssprings.inp``) matches its
     published output, which the reference build reproduces byte for byte:
     the same cluster of every event and the same counts, and the agreement
-    the guide states: 90 % of the 1616 events (singletons, unchanged,
-    included) within 16 m horizontally and 33 m vertically.
+    the guide states: 90th percentiles of 16 m horizontally and 33 m
+    vertically over the 1616 events (singletons, unchanged, included), and
+    20 m and 94 m over the 734 relocated ones, rounded to the metre.
     """
     xcor = tmp_path / "xcordata.txt"
     with gzip.open(EXAMPLE / "IN/xcordata.txt.gz") as src, xcor.open("wb") as dst:
@@ -490,3 +491,7 @@ def test_example_from_files(tmp_path):
     dz = (table["depth"] - original["depth"]).abs()
     assert (dh <= 16.0).mean() >= 0.9
     assert (dz <= 33.0).mean() >= 0.9
+    # the guide's figures: 90th percentiles rounded to the metre
+    moved = original["relocated"].to_numpy(bool)
+    p90 = [round(float(np.percentile(d, 90))) for d in (dh, dz, dh[moved], dz[moved])]
+    assert p90 == [16, 33, 20, 94]

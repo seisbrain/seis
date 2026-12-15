@@ -109,6 +109,26 @@ for shift in (0.0, 1e-4):  # the second copy on the grid, or 0.1 ms (1% of a sam
 
 Both overlaps are 500 samples. With the default threshold both pairs merge; at 0.001 the offset pair stays two traces. Its time offset is `(b.stats.starttime - a.stats.starttime) % a.stats.delta`, here 0.1 ms.
 
+To keep both clocks instead of merging, check that the overlap is a duplicate (the same values at the nearest samples) and drop it from the later trace on that trace's own grid:
+
+```{python}
+# a and b: the pair 0.1 ms off the grid, from the loop above
+n = round((a.stats.endtime - b.stats.starttime) / a.stats.delta) + 1  # b's samples to a's end
+first, second = a.data[-n:], b.data[:n]
+duplicate = (not np.ma.is_masked(first) and not np.ma.is_masked(second)
+             and np.array_equal(first, second))  # the overlap repeats a's samples
+if not duplicate:
+    raise ValueError("the overlap conflicts: compare the traces before choosing")
+tail = b.copy().trim(starttime=b.stats.starttime + n * b.stats.delta,
+                     nearest_sample=False)
+clean = aseis.Stream([a, tail])
+offset = (tail.stats.starttime - a.stats.starttime) % a.stats.delta
+print(f"dropped {n} samples; tail starts {tail.stats.starttime}, "
+      f"{offset * 1e3:.1f} ms off a's grid; gaps and overlaps: {clean.get_gaps()}")
+```
+
+The tail starts on its own grid, 0.1 ms after a's, so each sample keeps its recorded time, and the stream has no overlap left. Samples that differ in the overlap, or masked ones (gaps a merge filled), are not a duplicate: compare the traces before choosing one.
+
 ## Speed
 
 Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 16 CPUs; best of 5, wall clock, seconds). Four columns compare like with like:

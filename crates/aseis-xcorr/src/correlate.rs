@@ -15,7 +15,6 @@
 //! neighbours.
 
 use std::collections::HashMap;
-use std::f64::consts::PI;
 use std::sync::Arc;
 
 use realfft::num_complex::Complex;
@@ -356,13 +355,6 @@ pub fn parabolic(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
     (0.0, y0)
 }
 
-/// Sample `k` of a half-cosine taper ramp of `len` samples rising from 0:
-/// `0.5 (1 - cos(pi k / len))`.
-#[must_use]
-pub fn ramp(k: usize, len: usize) -> f64 {
-    0.5 * (1.0 - (PI * k as f64 / len as f64).cos())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,8 +532,6 @@ mod tests {
         assert_eq!(interpolate(0.5, 0.5, 0.5), (0.0, 0.5));
         assert_eq!(parabolic(0.5, 0.5, 0.5), (0.0, 0.5));
         assert_eq!(interpolate(0.0, 0.0, 0.0), (0.0, 0.0));
-        assert_relative_eq!(ramp(0, 4), 0.0);
-        assert_relative_eq!(ramp(2, 4), 0.5);
     }
 
     proptest! {

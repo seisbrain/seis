@@ -17,6 +17,7 @@ from obspy.signal.cross_correlation import (
 )
 from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
 
+import aseis
 import aseis.growclust as grow
 import aseis.hypodd as hdd
 import aseis.waveform as wf
@@ -36,6 +37,12 @@ def arrays(a, b, i1=300.0, i2=300.0, **kw):
     )
 
 
+def bandpass(x, freqmin=1.0, freqmax=15.0):
+    """``x`` (at `RATE`) through a zero-phase Butterworth bandpass."""
+    tr = aseis.Trace(x, header={"sampling_rate": RATE})
+    return tr.filter("bandpass", freqmin=freqmin, freqmax=freqmax, zerophase=True).data
+
+
 # ----------------------------------------------------------------- truth
 
 
@@ -43,11 +50,13 @@ def arrays(a, b, i1=300.0, i2=300.0, **kw):
 @pytest.mark.parametrize("filtered", [False, True])
 @pytest.mark.parametrize(("noise", "samples"), [(0.0, 0.005), (0.05, 0.2)])
 def test_known_shift_of_noisy_copies(shift, filtered, noise, samples):
-    """A wavelet and a delayed copy: the delay to 0.005 sample without
-    noise, 0.2 sample with noise at 5 % of the peak in both."""
+    """A wavelet and a delayed copy, as recorded or filtered first: the
+    delay to 0.005 sample without noise, 0.2 sample with noise at 5 % of
+    the peak in both."""
     a, b = shifted_pair(shift, noise=noise, seed=7)
-    kw = {"freqmin": 1.0, "freqmax": 15.0} if filtered else {}
-    out = arrays(a, b, pre=0.5, post=0.8, max_lag=0.2, **kw)
+    if filtered:
+        a, b = bandpass(a), bandpass(b)
+    out = arrays(a, b, pre=0.5, post=0.8, max_lag=0.2)
     assert out["status"].tolist() == [0]
     assert abs(out["lag"][0] - shift) < samples / RATE
     assert 0.9 < out["cc"][0] <= 1.0
@@ -109,8 +118,11 @@ def test_synthetic_catalog_dt_is_the_true_travel_time_difference():
 def test_synthetic_catalog_with_noise_and_filters():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.05)
     truth = catalog_differential_times(exact)
-    for kw in ({}, {"freqmin": 1.0, "freqmax": 10.0}, {"combine": "best"}):
-        out = wf.correlation_differential_times(noisy, st, **kw)
+    filtered = wf.from_obspy(st).filter(
+        "bandpass", freqmin=1.0, freqmax=10.0, zerophase=True
+    )
+    for stream, kw in ((st, {}), (filtered, {}), (st, {"combine": "best"})):
+        out = wf.correlation_differential_times(noisy, stream, **kw)
         m = out.merge(truth, on=KEYS, suffixes=("", "_true"))
         assert len(m) == len(truth)
         assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005, kw
@@ -234,13 +246,21 @@ def test_parameters_are_checked_before_the_catalog():
         wf.correlation_differential_times(None, [], max_lag=-1.0)
     with pytest.raises(ValueError, match="combine must be one of"):
         wf.correlation_differential_times(None, [], combine="max")
-    with pytest.raises(ValueError, match="freqmin"):
+    with pytest.raises(ValueError, match="not both be 0"):
         wf.correlation_differential_times_arrays(
-            [[0.0]], 1.0, [0], [0], [0], [0], freqmin=2.0, freqmax=1.0
+            [[0.0]], 1.0, [0], [0], [0], [0], pre=0.0, post=0.0
         )
     with pytest.raises(TypeError, match="unexpected keyword"):
         wf.correlation_differential_times(None, [], window=1.0)
-    assert wf.DEFAULTS["combine"] == "mean" and wf.DEFAULTS["zerophase"] is True
+    assert set(wf.DEFAULTS) == {
+        "pre",
+        "post",
+        "max_lag",
+        "combine",
+        "allow_negative",
+        "channels",
+    }
+    assert wf.DEFAULTS["combine"] == "mean"
     assert wf.DEFAULTS["channels"] == {"P": "Z", "S": "NE12"}
     assert wf.CORRELATION_STATUS[0] == "measured"
     assert wf.CORRELATION_LIMITS["max_rows"] > 0

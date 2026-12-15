@@ -23,17 +23,14 @@ from aseis.waveform._warnings import MissingWaveformWarning
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
 
 #: Defaults of the keywords of `correlation_differential_times()` and
-#: `correlation_differential_times_arrays()` that have one (``padding``
-#: ``None``: three periods of the lowest filter corner; ``freqmin`` and
-#: ``freqmax`` ``None``: no filter), and ``channels``.
+#: `correlation_differential_times_arrays()`, and ``channels``.
 DEFAULTS = Defaults({**_xcorr.DEFAULTS, "channels": dict(CHANNELS)})
 
 #: Meaning of the ``status`` codes of
 #: `correlation_differential_times_arrays()` (0: measured).
 CORRELATION_STATUS = MappingProxyType(dict(_xcorr.STATUS))
 
-#: Largest inputs of a call: ``max_rows``, rows times components;
-#: ``max_samples``, the samples kept for the filtered windows.
+#: Largest inputs of a call: ``max_rows``, rows times components.
 CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
 
 #: The keywords passed to the binding.
@@ -79,11 +76,6 @@ def correlation_differential_times_arrays(
     pre: float | None = None,
     post: float | None = None,
     max_lag: float | None = None,
-    freqmin: float | None = None,
-    freqmax: float | None = None,
-    corners: int | None = None,
-    zerophase: bool | None = None,
-    padding: float | None = None,
     combine: str | None = None,
     allow_negative: bool | None = None,
     _debug_input_addresses: bool = False,
@@ -116,11 +108,9 @@ def correlation_differential_times_arrays(
     travel_time_1, travel_time_2 : array_like of float, optional
         The picks' travel times (s), one per row, for ``dt``; 0 when not
         given.
-    pre, post, max_lag, freqmin, freqmax, padding : float, optional
+    pre, post, max_lag : float, optional
         As for `correlation_differential_times()`.
-    corners : int, optional
-        As for `correlation_differential_times()`.
-    zerophase, allow_negative : bool, optional
+    allow_negative : bool, optional
         As for `correlation_differential_times()`.
     combine : str, optional
         As for `correlation_differential_times()`.
@@ -140,10 +130,8 @@ def correlation_differential_times_arrays(
     Raises
     ------
     ValueError
-        Invalid parameters, shapes, trace positions or sampling rates, or a
-        filter corner above a trace's Nyquist frequency (a bandpass whose
-        upper corner is at or above Nyquist becomes a highpass, as in
-        ObsPy). Bad data fails its row only (``status``).
+        Invalid parameters, shapes, trace positions or sampling rates. Bad
+        data fails its row only (``status``).
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     arrays = _array_traces(data)
@@ -243,11 +231,6 @@ def correlation_differential_times(
     pre: float | None = None,
     post: float | None = None,
     max_lag: float | None = None,
-    freqmin: float | None = None,
-    freqmax: float | None = None,
-    corners: int | None = None,
-    zerophase: bool | None = None,
-    padding: float | None = None,
     combine: str | None = None,
     allow_negative: bool | None = None,
 ) -> pd.DataFrame:
@@ -270,7 +253,8 @@ def correlation_differential_times(
         `aseis.core.tables.to_tables()` accepts.
     stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
         Waveforms holding the picks (event waveforms or continuous data;
-        traces with gaps are split at them).
+        traces with gaps are split at them), measured as given: filter
+        them first (see Notes).
     max_separation : float, default 10.0
         Largest distance between the hypocentres of a pair (km), as in
         `aseis.core.relative.catalog_differential_times()`.
@@ -291,19 +275,6 @@ def correlation_differential_times(
         picks' nearest samples; the refined ``lag``, which includes the
         picks' offsets from those samples, can exceed it by up to a
         sample.
-    freqmin, freqmax : float, optional
-        Corners (Hz) of a Butterworth filter applied first: bandpass with
-        both, highpass with ``freqmin``, lowpass with ``freqmax``; no
-        filter by default.
-    corners : int, default 4
-        Filter order.
-    zerophase : bool, default True
-        Filter forwards and backwards (see Notes).
-    padding : float, optional
-        Data filtered with each window on each side and then dropped (s),
-        so filter transients stay out of the windows (default: three
-        periods of the lowest corner; where the trace is shorter, what it
-        has).
     combine : str, default "mean"
         How the components of a phase (the horizontals of an S pick) make
         one measurement: ``"mean"``, the mean of their correlation
@@ -361,12 +332,13 @@ def correlation_differential_times(
     ``lag``, so ``dt`` is the travel-time difference of the arrivals,
     whatever the picks' rounding.
 
-    Filtering is optional, and zero phase by default: both events get the
-    same filter, so a causal filter would delay both alike, but a
-    zero-phase one keeps the waveform where the pick puts it, so ``pre``
-    and ``post`` frame the same part of the arrival filtered or not. Each
-    pick's data is filtered once, with ``padding``, demeaned and tapered
-    over the padding.
+    The traces are measured as given, so filter the stream first
+    (``filtered = stream.filter(..., zerophase=True)``; a stream with gaps
+    needs ``stream.split()`` before, as filters refuse masked data). A
+    zero-phase filter adds no phase delay, so the arrivals stay near their
+    picks; a causal one delays each frequency by its own amount, which
+    moves arrivals later in their windows and shifts events with different
+    spectra differently.
 
     The weight ``cc**2`` is HypoDD's a-priori weight of the observation;
     GrowClust reads ``cc`` itself (its ``min_cc`` selects on it). The

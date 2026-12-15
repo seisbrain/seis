@@ -101,7 +101,7 @@ def test_binding_errors():
     with pytest.raises(ValueError, match="travel_time_1 has 1 values"):
         _xcorr.measure([A, B], r, T1, I1, T2, I2, travel_time_1=TT[:1])
     assert {k: v for k, v in wf.DEFAULTS.items() if k != "channels"} == _xcorr.DEFAULTS
-    assert sorted(_xcorr.LIMITS) == ["max_rows", "max_samples"]
+    assert sorted(_xcorr.LIMITS) == ["max_rows"]
 
 
 def test_strided_and_converted_inputs():
@@ -156,9 +156,6 @@ def calls(draw):
         "combine": draw(st.sampled_from(["mean", "best"])),
         "allow_negative": draw(st.booleans()),
     }
-    if draw(st.booleans()):
-        kw["freqmin"] = draw(st.floats(0.5, 2.0))
-        kw["freqmax"] = draw(st.floats(5.0, 60.0))
     if draw(st.booleans()):
         b = b.copy()
         b[draw(st.integers(0, len(b) - 1))] = draw(values)
@@ -219,7 +216,7 @@ i1 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
 i2 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
 rates = np.full(32, 100.0)
 # (the second call's windows, 591 samples at 81 lags, take the FFT)
-out = [x.measure(traces, rates, t1, i1, t2, i2, freqmin=1.0, freqmax=20.0),
+out = [x.measure(traces, rates, t1, i1, t2, i2),
        x.measure(traces, rates, t1, i1, t2, i2, pre=3.0, post=2.9, max_lag=0.4,
                  combine="best")]
 sys.stdout.buffer.write(pickle.dumps(out))
@@ -241,7 +238,6 @@ def test_runs_on_the_aseis_pool():
         "x = np.random.default_rng(0).normal(size=(8, 3000))\n"
         "t = np.arange(8)\n"
         "wf.correlation_differential_times_arrays(\n"
-        "    x, 100.0, t, np.full(8, 1500.0), t[::-1].copy(), np.full(8, 1500.0),\n"
-        "    freqmin=1.0)\n",
+        "    x, 100.0, t, np.full(8, 1500.0), t[::-1].copy(), np.full(8, 1500.0))\n",
         threads=3,
     )

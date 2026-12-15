@@ -35,16 +35,10 @@ fuzz_target!(|data: &[u8]| {
         travel_time_1: tt.as_ref().map(|t| t.view()),
         travel_time_2: tt.as_ref().map(|t| t.view()),
     };
-    let filtered = b.u8() % 4;
     let params = Params {
         pre: b.f64(0.0, 2.0),
         post: b.f64(0.0, 2.0),
         max_lag: b.f64(0.0, 1.0),
-        freqmin: (filtered & 1 == 1).then(|| b.f64(0.01, 50.0)),
-        freqmax: (filtered & 2 == 2).then(|| b.f64(0.01, 100.0)),
-        corners: b.below(9),
-        zerophase: b.bool(),
-        padding: b.bool().then(|| b.f64(0.0, 5.0)),
         combine: if b.bool() {
             Combine::Mean
         } else {

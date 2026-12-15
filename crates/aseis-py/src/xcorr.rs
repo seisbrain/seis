@@ -13,7 +13,7 @@
 //! do not depend on the number of threads. Outputs are Rust vectors moved
 //! into numpy.
 
-use aseis_xcorr::{Combine, MAX_ROWS, MAX_SAMPLES, Params, Rows, STATUS};
+use aseis_xcorr::{Combine, MAX_ROWS, Params, Rows, STATUS};
 use numpy::ndarray::{ArrayView2, Axis, Ix1, Ix2, IxDyn};
 use numpy::{Element, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
@@ -53,8 +53,7 @@ impl Setting for CombineName {
 }
 
 settings! { Params {
-    pre, post, max_lag, freqmin, freqmax, corners, zerophase, padding,
-    combine as CombineName, allow_negative,
+    pre, post, max_lag, combine as CombineName, allow_negative,
 } }
 
 /// The parameters from the keywords of `function` (``None``: the default),
@@ -164,7 +163,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("STATUS", status)?;
     let limits = PyDict::new(py);
     limits.set_item("max_rows", MAX_ROWS)?;
-    limits.set_item("max_samples", MAX_SAMPLES)?;
     m.add("LIMITS", limits)?;
     Ok(())
 }

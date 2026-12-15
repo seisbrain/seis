@@ -9,15 +9,8 @@
 //! * **Windows.** For each pair, the window `[pick - pre, pick + post]` of
 //!   event 1 (rounded to whole samples around the pick's nearest sample)
 //!   is the template; it is compared with every equally long window of
-//!   event 2's trace within `max_lag` of event 2's pick.
-//! * **Filter (optional).** A Butterworth bandpass, highpass or lowpass
-//!   ([`aseis_waveform::filter`], ObsPy's design), zero phase by default:
-//!   both events get the same filter, so a causal one would shift both
-//!   alike, but zero phase keeps the waveform where the pick puts it, so
-//!   `pre` and `post` frame the same arrival filtered or not. Each pick's
-//!   data is filtered once with `padding` more on each side (where the
-//!   trace has it), demeaned and tapered over that padding, which is then
-//!   dropped.
+//!   event 2's trace within `max_lag` of event 2's pick. The traces are
+//!   measured as given: filter them first (zero phase adds no phase delay).
 //! * **Correlation.** Pearson's coefficient of the template and each
 //!   window, both demeaned ([`correlate::normalized`]; ObsPy's
 //!   ``correlate_template(..., normalize="full")``), summed directly or by
@@ -45,6 +38,4 @@ pub mod error;
 pub mod measure;
 
 pub use error::{Result, XcorrError};
-pub use measure::{
-    Combine, MAX_ROWS, MAX_SAMPLES, Measurements, Params, Rows, STATUS, Status, measure,
-};
+pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, STATUS, Status, measure};

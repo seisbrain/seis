@@ -135,14 +135,16 @@ The tail starts on its own grid, 0.1 ms after a's, so each sample keeps its reco
 
 `wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `grow.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004], and returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
 
+It measures the stream as given, so filter first, and split a stream with gaps before (`st.split()`), as filters refuse masked data. A zero-phase filter (`zerophase=True`) adds no phase delay, so the arrivals stay near their picks. A causal filter delays each frequency by its own amount, which moves arrivals later in their windows and shifts events with different spectra differently.
+
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: synthetic waveforms and noisy picks"
 # Synthetic waveforms stand in for your own: a 5 Hz wavelet at each P
 # arrival on HHZ and a 3 Hz one at each S arrival on HHN and HHE, with
 # noise, and picks off by 30 ms (standard deviation), as a picker's are.
+import aseis
 import numpy as np
-import obspy
 from aseis import examples
 
 ex = examples.load()
@@ -153,7 +155,7 @@ def wavelet(t, freq):
     return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
 
 
-st = obspy.Stream()
+st = aseis.Stream()
 for event in ex.catalog:
     start = event.preferred_origin().time - 5.0
     t = np.arange(4000) / 100.0
@@ -171,7 +173,7 @@ for event in ex.catalog:
                 network="XX", station=sta, channel=f"HH{comp}",
                 sampling_rate=100.0, starttime=start,
             )
-            st += obspy.Trace(x, header=header)
+            st += aseis.Trace(x, header=header)
 catalog = ex.catalog.copy()
 for event in catalog:
     for p in event.picks:
@@ -183,7 +185,8 @@ import aseis.growclust as grow
 import aseis.waveform as wf
 import pandas as pd
 
-cc = wf.correlation_differential_times(catalog, st, freqmin=1.0, freqmax=15.0)
+filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+cc = wf.correlation_differential_times(catalog, filtered)
 cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
@@ -204,7 +207,6 @@ relocated = grow.relocate(catalog, ex.inventory, pd.concat([ct, cc]), ex.model)
 |---|---|---|
 | Window | 0.25 s before to 1 s after each pick, from the same trace for both events | `pre`, `post` |
 | Search | Delays up to ±0.3 s, in whole samples from the picks' nearest samples (the refined `lag` can exceed it by up to a sample); a peak on the edge is a failure (status 6), not a measurement | `max_lag` |
-| Filter | None; with `freqmin` and/or `freqmax`, a Butterworth filter of each trace segment (padded by three periods of the lowest corner and tapered), zero-phase so that it shifts no arrival | `freqmin`, `freqmax`, `corners`, `zerophase`, `padding` |
 | Channels | P on the vertical (`Z`), S on the horizontals (`N`, `E`, `1`, `2`) that both events have | `channels={"P": "Z", "S": "NE12"}` |
 | Components | Their correlation functions are averaged before the peak is found (moved onto one lag grid first where the picks fall at different fractions of a sample); `"best"` takes the component with the highest peak | `combine="mean"` |
 | Subsample | A cosine through the peak and its two neighbours [@cespedes1995], exact for a correlation peak shaped like a cosine; a parabola is biased by up to 0.05 samples at a quarter of the sampling rate. Where the cosine would peak above 1.01, the parabola, or the sample itself | |

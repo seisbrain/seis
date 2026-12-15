@@ -1,24 +1,14 @@
-//! The measurement: windows around picks, the optional filter, the
-//! correlation of each row's windows, and the row's lag, coefficient and
-//! differential time.
+//! The measurement: windows around picks, the correlation of each row's
+//! windows, and the row's lag, coefficient and differential time.
 
-use std::borrow::Cow;
-
-use aseis_waveform::filter::{Band, Butterworth, MAX_CORNERS, Sos, apply, design};
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
-use crate::correlate::{self, Method, Plans, Workspace, interpolate, parabolic, peak, ramp};
+use crate::correlate::{self, Method, Plans, Workspace, interpolate, parabolic, peak};
 use crate::error::{Result, XcorrError};
 
 /// Most rows (pairs times components) of one call.
 pub const MAX_ROWS: usize = 1 << 25;
-
-/// Most samples the filtered windows of one call hold (8 bytes each).
-pub const MAX_SAMPLES: usize = 1 << 27;
-
-/// Periods of the lowest filter corner in the default padding.
-pub const PADDING_PERIODS: f64 = 3.0;
 
 /// How the components of a row (e.g. the two horizontals of an S pick)
 /// make one measurement.
@@ -67,18 +57,6 @@ pub struct Params {
     pub post: f64,
     /// Largest lag searched, either way.
     pub max_lag: f64,
-    /// Low corner (Hz) of the Butterworth filter: a bandpass with
-    /// `freqmax`, else a highpass; `None` with `freqmax` `None`: no filter.
-    pub freqmin: Option<f64>,
-    /// High corner (Hz): a bandpass with `freqmin`, else a lowpass.
-    pub freqmax: Option<f64>,
-    /// Filter order.
-    pub corners: usize,
-    /// Filter forwards and backwards (zero phase).
-    pub zerophase: bool,
-    /// Data filtered with the windows on each side of what they need, then
-    /// dropped; `None`: [`PADDING_PERIODS`] periods of the lowest corner.
-    pub padding: Option<f64>,
     /// How the components of a row are combined.
     pub combine: Combine,
     /// Take the coefficient largest in size, negative or positive (else
@@ -92,11 +70,6 @@ impl Default for Params {
             pre: 0.25,
             post: 1.0,
             max_lag: 0.3,
-            freqmin: None,
-            freqmax: None,
-            corners: 4,
-            zerophase: true,
-            padding: None,
             combine: Combine::Mean,
             allow_negative: false,
         }
@@ -104,8 +77,7 @@ impl Default for Params {
 }
 
 impl Params {
-    /// Checks the parameters on their own (a filter corner above a trace's
-    /// Nyquist frequency is found by [`measure`]).
+    /// Checks the parameters on their own.
     pub fn validate(&self) -> Result<()> {
         let non_negative = |name: &str, v: f64| {
             if v.is_finite() && v >= 0.0 {
@@ -122,58 +94,7 @@ impl Params {
         if self.pre + self.post <= 0.0 {
             return Err(XcorrError::invalid("pre and post must not both be 0"));
         }
-        if let Some(p) = self.padding {
-            non_negative("padding", p)?;
-        }
-        for (name, f) in [("freqmin", self.freqmin), ("freqmax", self.freqmax)] {
-            if let Some(f) = f
-                && !(f.is_finite() && f > 0.0)
-            {
-                return Err(XcorrError::invalid(format!(
-                    "{name} must be positive and finite, not {f}"
-                )));
-            }
-        }
-        if let (Some(lo), Some(hi)) = (self.freqmin, self.freqmax)
-            && lo >= hi
-        {
-            return Err(XcorrError::invalid(format!(
-                "freqmin ({lo}) must be below freqmax ({hi})"
-            )));
-        }
-        if !(1..=MAX_CORNERS).contains(&self.corners) {
-            return Err(XcorrError::invalid(format!(
-                "corners must be 1 to {MAX_CORNERS}, not {}",
-                self.corners
-            )));
-        }
         Ok(())
-    }
-
-    /// The filter, if any.
-    #[must_use]
-    pub fn filter(&self) -> Option<Butterworth> {
-        let band = match (self.freqmin, self.freqmax) {
-            (Some(lo), Some(hi)) => Band::Bandpass(lo, hi),
-            (Some(lo), None) => Band::Highpass(lo),
-            (None, Some(hi)) => Band::Lowpass(hi),
-            (None, None) => return None,
-        };
-        Some(Butterworth {
-            band,
-            corners: self.corners,
-            zerophase: self.zerophase,
-        })
-    }
-
-    /// The padding (s): as given, else [`PADDING_PERIODS`] periods of the
-    /// lowest filter corner, 0 without a filter.
-    #[must_use]
-    pub fn padding_seconds(&self) -> f64 {
-        self.padding.unwrap_or_else(|| {
-            let lowest = self.freqmin.or(self.freqmax);
-            lowest.map_or(0.0, |f| PADDING_PERIODS / f)
-        })
     }
 }
 
@@ -191,7 +112,7 @@ pub enum Status {
     /// The two traces have different sampling rates (or, with
     /// [`Combine::Mean`], the components do).
     RatesDiffer = 3,
-    /// Non-finite samples in a window, or in its filtered padding.
+    /// Non-finite samples in a window or its search span.
     NotFinite = 4,
     /// A window holds constant data.
     Flat = 5,
@@ -282,16 +203,14 @@ struct Geometry {
     before: i128,
     after: i128,
     lag: i128,
-    pad: i128,
 }
 
 impl Geometry {
-    fn new(p: &Params, rate: f64, padding: f64) -> Self {
+    fn new(p: &Params, rate: f64) -> Self {
         Self {
             before: samples(p.pre * rate),
             after: samples(p.post * rate),
             lag: samples(p.max_lag * rate),
-            pad: samples(padding * rate),
         }
     }
 
@@ -306,14 +225,13 @@ fn center(index: f64) -> Option<i64> {
     (index.is_finite() && index.abs() < 1e18).then(|| index.round() as i64)
 }
 
-/// The data around one pick of one trace (a sample `c`): the window
-/// `[c - before, c + after]` and the search span, `lag` more each side,
-/// filtered (with `pad` more each side where the trace has it) or
-/// borrowed.
+/// The data around one pick of one trace (a sample `c`), borrowed: the
+/// window `[c - before, c + after]` and the search span, `lag` more each
+/// side, where the trace has it.
 struct Slot<'a> {
     /// The sample of the trace that `data[0]` is.
     start: i128,
-    data: Cow<'a, [f64]>,
+    data: &'a [f64],
     /// The window lies within the trace and is finite.
     window: std::result::Result<(), Status>,
     /// The search span lies within the trace and is finite.
@@ -325,19 +243,11 @@ struct Call<'a, T> {
     traces: &'a [T],
     rates: ArrayView1<'a, f64>,
     params: &'a Params,
-    padding: f64,
-    /// Filters by sampling rate (bits), sorted.
-    filters: Vec<(u64, Sos)>,
 }
 
 impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
     fn geometry(&self, trace: usize) -> Geometry {
-        Geometry::new(self.params, self.rates[trace], self.padding)
-    }
-
-    fn filter(&self, rate: f64) -> Option<&Sos> {
-        let k = self.filters.binary_search_by_key(&rate.to_bits(), |f| f.0);
-        k.ok().map(|k| &self.filters[k].1)
+        Geometry::new(self.params, self.rates[trace])
     }
 
     /// The span `[start, end]` of trace samples a slot keeps (empty when its
@@ -350,12 +260,7 @@ impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
         if w0 < 0 || w1 >= len {
             return (0, -1);
         }
-        let extra = if self.params.filter().is_some() {
-            g.lag + g.pad
-        } else {
-            g.lag
-        };
-        ((w0 - extra).max(0), (w1 + extra).min(len - 1))
+        ((w0 - g.lag).max(0), (w1 + g.lag).min(len - 1))
     }
 
     fn slot(&self, trace: usize, c: i64) -> Slot<'a> {
@@ -365,24 +270,12 @@ impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
         if end < start {
             return Slot {
                 start,
-                data: Cow::Borrowed(&[]),
+                data: &[],
                 window: Err(Status::OutsideTrace),
                 search: Err(Status::OutsideTrace),
             };
         }
-        let raw = &all[start as usize..=end as usize];
-        let data = match self.filter(self.rates[trace]) {
-            None => Cow::Borrowed(raw),
-            Some(sos) => {
-                let mut d = raw.to_vec();
-                let c = i128::from(c);
-                let left = ((c - g.before - g.lag) - start).clamp(0, g.pad) as usize;
-                let right = (end - (c + g.after + g.lag)).clamp(0, g.pad) as usize;
-                prepare(&mut d, left, right);
-                apply(sos, &mut d, self.params.zerophase);
-                Cow::Owned(d)
-            }
-        };
+        let data = &all[start as usize..=end as usize];
         let c = i128::from(c);
         let len = all.len() as i128;
         let check = |lo: i128, hi: i128| {
@@ -405,19 +298,6 @@ impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
             window,
             search,
         }
-    }
-}
-
-/// Demean `d`, then taper its first `left` and last `right` samples with
-/// half-cosine ramps.
-fn prepare(d: &mut [f64], left: usize, right: usize) {
-    let mean = d.iter().sum::<f64>() / d.len() as f64;
-    d.iter_mut().for_each(|v| *v -= mean);
-    for (k, v) in d[..left].iter_mut().enumerate() {
-        *v *= ramp(k, left);
-    }
-    for (k, v) in d.iter_mut().rev().take(right).enumerate() {
-        *v *= ramp(k, right);
     }
 }
 
@@ -673,17 +553,6 @@ fn add_aligned(sum: &mut [f64], values: &[f64], shift: f64) {
     }
 }
 
-/// `Ok` if `kept` filtered samples are at most `max`.
-fn check_samples(kept: usize, max: usize) -> Result<()> {
-    if kept > max {
-        return Err(XcorrError::invalid(format!(
-            "the filtered windows hold {kept} samples, more than the limit of {max}; \
-             measure fewer pairs per call"
-        )));
-    }
-    Ok(())
-}
-
 /// Checks the shapes and indices of `rows` against `n_traces`; returns
 /// the number of rows.
 fn check_rows(rows: &Rows<'_>, n_traces: usize) -> Result<usize> {
@@ -743,19 +612,16 @@ fn check_rows(rows: &Rows<'_>, n_traces: usize) -> Result<usize> {
 /// For each component of a row whose two traces are given: the window
 /// `[pre, post]` around pick 1 (the template) is correlated with every
 /// equally long window of trace 2 within `max_lag` of pick 2, each
-/// demeaned and normalized (Pearson's coefficient; [`correlate`]); with a
-/// filter, each pick's data (padded by `padding` where the trace allows)
-/// is demeaned, tapered over the padding and filtered first. The
+/// demeaned and normalized (Pearson's coefficient; [`correlate`]). The
 /// components' functions are combined ([`Combine`]), the peak is refined
 /// between samples ([`correlate::interpolate`]), and the lag includes the
-/// picks' offsets from their nearest samples.
+/// picks' offsets from their nearest samples. The traces are measured as
+/// given: filter them first.
 ///
 /// # Errors
 ///
-/// Invalid parameters, shapes, trace indices or sampling rates, a filter
-/// that cannot be designed at a trace's rate, or more than
-/// [`MAX_SAMPLES`] filtered samples. Bad data fails its row only
-/// ([`Status`]).
+/// Invalid parameters, shapes, trace indices or sampling rates. Bad data
+/// fails its row only ([`Status`]).
 pub fn measure<T: AsRef<[f64]> + Sync>(
     traces: &[T],
     rates: ArrayView1<'_, f64>,
@@ -797,30 +663,11 @@ pub fn measure<T: AsRef<[f64]> + Sync>(
     }
     keys.par_sort_unstable();
     keys.dedup();
-    let mut call = Call {
+    let call = Call {
         traces,
         rates,
         params,
-        padding: params.padding_seconds(),
-        filters: Vec::new(),
     };
-    if let Some(spec) = params.filter() {
-        let mut used: Vec<u64> = keys.iter().map(|k| rates[k.0].to_bits()).collect();
-        used.sort_unstable();
-        used.dedup();
-        for bits in used {
-            let rate = f64::from_bits(bits);
-            let d = design(&spec, rate).map_err(|e| {
-                XcorrError::invalid(format!("filter at sampling rate {rate} Hz: {e}"))
-            })?;
-            call.filters.push((bits, d.sos));
-        }
-        let kept = keys.iter().fold(0usize, |acc, &(t, c)| {
-            let (s, e) = call.span(t, c);
-            acc.saturating_add((e - s + 1).max(0) as usize)
-        });
-        check_samples(kept, MAX_SAMPLES)?;
-    }
     let slots: Vec<Slot<'_>> = keys.par_iter().map(|&(t, c)| call.slot(t, c)).collect();
     let mut lengths: Vec<usize> = keys
         .iter()
@@ -973,43 +820,24 @@ mod tests {
     }
 
     #[test]
-    fn filtered_and_long_windows() {
+    fn noisy_and_long_windows() {
         let rate = 100.0;
         let a = wavelet(3000, rate, 15.0, 4.0, 0.05, 3);
         let b = wavelet(3000, rate, 15.0 - 0.0421, 4.0, 0.05, 4);
         let case = Case::pair(a, b, rate, 1500.0, 1500.0);
-        let filtered = Params {
-            freqmin: Some(1.0),
-            freqmax: Some(10.0),
-            ..params()
-        };
-        let m = case.run(&filtered).unwrap();
+        let m = case.run(&params()).unwrap();
         assert_eq!(m.status, vec![0]);
         assert!((m.lag[0] + 0.0421).abs() < 0.05 / rate, "{}", m.lag[0]);
-        // Highpass, lowpass and causal filters, and long windows (the FFT:
-        // 1201 samples times 401 lags).
-        for p in [
-            Params {
-                freqmin: Some(1.0),
-                ..params()
-            },
-            Params {
-                freqmax: Some(10.0),
-                zerophase: false,
-                padding: Some(2.0),
-                ..params()
-            },
-            Params {
-                pre: 6.0,
-                post: 6.0,
-                max_lag: 2.0,
-                ..params()
-            },
-        ] {
-            let m = case.run(&p).unwrap();
-            assert_eq!(m.status, vec![0], "{p:?}");
-            assert!((m.lag[0] + 0.0421).abs() < 0.1 / rate, "{p:?} {}", m.lag[0]);
-        }
+        // Long windows (the FFT: 1201 samples times 401 lags).
+        let long = Params {
+            pre: 6.0,
+            post: 6.0,
+            max_lag: 2.0,
+            ..params()
+        };
+        let m = case.run(&long).unwrap();
+        assert_eq!(m.status, vec![0]);
+        assert!((m.lag[0] + 0.0421).abs() < 0.1 / rate, "{}", m.lag[0]);
         assert!(Method::Auto.fft(1201, 401));
     }
 
@@ -1135,22 +963,21 @@ mod tests {
         let mut c = Case::pair(a.clone(), b.clone(), rate, 100.0, 100.0);
         c.rates[1] = 2.0 * rate;
         assert_eq!(status(&c, &p), Status::RatesDiffer as i64);
-        // NaN in the window; with a filter, NaN in the padding too.
+        // NaN in the window; in the search span (samples 86 to 114) of the
+        // searched trace only, not the template's window (90 to 110); and
+        // outside both.
         let mut nan = b.clone();
         nan[100] = f64::NAN;
         let c = Case::pair(a.clone(), nan, rate, 100.0, 100.0);
         assert_eq!(status(&c, &p), Status::NotFinite as i64);
-        let mut nan = a.clone();
-        nan[80] = f64::NAN;
-        let c = Case::pair(nan.clone(), b.clone(), rate, 100.0, 100.0);
-        assert_eq!(status(&c, &p), 0);
-        let filtered = Params {
-            freqmin: Some(1.0),
-            ..params()
-        };
-        assert_eq!(status(&c, &filtered), Status::NotFinite as i64);
-        let c = Case::pair(b.clone(), nan, rate, 100.0, 100.0);
-        assert_eq!(status(&c, &filtered), Status::NotFinite as i64);
+        for (k, searched) in [(88, Status::NotFinite as i64), (80, 0)] {
+            let mut nan = a.clone();
+            nan[k] = f64::NAN;
+            let c = Case::pair(nan.clone(), b.clone(), rate, 100.0, 100.0);
+            assert_eq!(status(&c, &p), 0, "{k}");
+            let c = Case::pair(b.clone(), nan, rate, 100.0, 100.0);
+            assert_eq!(status(&c, &p), searched, "{k}");
+        }
         // Flat.
         let c = Case::pair(vec![1.0; 200], b.clone(), rate, 100.0, 100.0);
         assert_eq!(status(&c, &p), Status::Flat as i64);
@@ -1262,11 +1089,7 @@ mod tests {
             i2,
             tt: None,
         };
-        let p = Params {
-            freqmin: Some(1.0),
-            freqmax: Some(8.0),
-            ..params()
-        };
+        let p = params();
         let run = |threads| {
             rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
@@ -1328,50 +1151,6 @@ mod tests {
                 },
                 "not both be 0",
             ),
-            (
-                Params {
-                    padding: Some(-1.0),
-                    ..params()
-                },
-                "padding must be",
-            ),
-            (
-                Params {
-                    freqmin: Some(0.0),
-                    ..params()
-                },
-                "freqmin must be",
-            ),
-            (
-                Params {
-                    freqmax: Some(f64::NAN),
-                    ..params()
-                },
-                "freqmax must be",
-            ),
-            (
-                Params {
-                    freqmin: Some(3.0),
-                    freqmax: Some(2.0),
-                    ..params()
-                },
-                "must be below freqmax",
-            ),
-            (
-                Params {
-                    corners: 0,
-                    ..params()
-                },
-                "corners must be",
-            ),
-            // Highpass above Nyquist at 10 Hz.
-            (
-                Params {
-                    freqmin: Some(6.0),
-                    ..params()
-                },
-                "filter at sampling rate 10 Hz",
-            ),
         ] {
             assert!(err(&case, &p).contains(msg), "{msg}: {}", err(&case, &p));
         }
@@ -1392,43 +1171,12 @@ mod tests {
         let mut c = Case::pair(a.clone(), a, 10.0, 50.0, 50.0);
         c.tt = Some((array![1.0, 2.0], array![1.0, 2.0]));
         assert!(err(&c, &p).contains("travel_time_1 has 2 values"));
-        assert!(
-            check_samples(10, 9)
-                .unwrap_err()
-                .to_string()
-                .contains("10 samples")
-        );
-        assert!(check_samples(9, 9).is_ok());
     }
 
     #[test]
     fn parameters() {
         let p = Params::default();
         assert!(p.validate().is_ok());
-        assert_eq!(p.filter(), None);
-        assert_relative_eq!(p.padding_seconds(), 0.0);
-        let bp = Params {
-            freqmin: Some(2.0),
-            freqmax: Some(8.0),
-            ..Params::default()
-        };
-        assert_relative_eq!(bp.padding_seconds(), 1.5);
-        assert_eq!(bp.filter().unwrap().band, Band::Bandpass(2.0, 8.0));
-        let lp = Params {
-            freqmax: Some(4.0),
-            padding: Some(0.1),
-            ..Params::default()
-        };
-        assert_eq!(lp.filter().unwrap().band, Band::Lowpass(4.0));
-        assert_relative_eq!(lp.padding_seconds(), 0.1);
-        assert_relative_eq!(
-            Params {
-                freqmax: Some(4.0),
-                ..Params::default()
-            }
-            .padding_seconds(),
-            0.75
-        );
         for name in Combine::NAMES {
             assert_eq!(Combine::from_name(name).unwrap().name(), name);
         }
@@ -1478,7 +1226,6 @@ mod tests {
             i2 in -10.0..90.0f64,
             pre in 0.0..2.0f64,
             max_lag in 0.0..1.0f64,
-            filtered in any::<bool>(),
             combine in prop_oneof![Just(Combine::Mean), Just(Combine::Best)],
         ) {
             let case = Case::pair(data.clone(), data, rate, i1, i2);
@@ -1486,7 +1233,6 @@ mod tests {
                 pre,
                 post: 0.3,
                 max_lag,
-                freqmax: filtered.then_some(0.2 * rate),
                 combine,
                 ..Params::default()
             };

@@ -41,13 +41,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "grid_header"
-path = "fuzz_targets/grid_header.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "scatter"
 path = "fuzz_targets/scatter.rs"
 test = false
@@ -83,15 +76,15 @@ doc = false
 bench = false
 
 [[bin]]
-name = "projection"
-path = "fuzz_targets/projection.rs"
+name = "plfd"
+path = "fuzz_targets/plfd.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "plfd"
-path = "fuzz_targets/plfd.rs"
+name = "velocity_model"
+path = "fuzz_targets/velocity_model.rs"
 test = false
 doc = false
 bench = false

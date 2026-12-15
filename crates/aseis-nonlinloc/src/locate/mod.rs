@@ -16,13 +16,13 @@ use aseis_core::rng::Rng;
 use ndarray::ArrayView1;
 use rayon::prelude::*;
 
+use crate::GridGeometry;
+use crate::Projection;
 use crate::angles::resolve_2d_azimuth;
 use crate::error::{Result, invalid};
-use crate::geometry::GridGeometry;
 use crate::grid::TravelTimeGrid;
 use crate::grid2time::{Station, TimeGridMode};
 use crate::obs::PhaseIds;
-use crate::projection::MapProjection;
 use eval::{ArrivalData, Evaluator};
 use octree::OctTree;
 pub use output::Locations;
@@ -265,7 +265,7 @@ pub struct LocateConfig {
     /// Compute take-off angles (`LOCANGLES ANGLES_YES`).
     pub angles: bool,
     /// Projection of the rectangular coordinates (`TRANS`).
-    pub projection: MapProjection,
+    pub projection: Projection,
     /// Station corrections (`LOCDELAY`).
     pub delays: Vec<StationDelay>,
     /// Excluded station-phases (`LOCEXCLUDE`).
@@ -319,7 +319,7 @@ impl LocateConfig {
             duplicates: DuplicatePolicy::RejectAll,
             use_prior_weights: true,
             angles: true,
-            projection: MapProjection::none(),
+            projection: Projection::identity(),
             delays: Vec::new(),
             exclude: Vec::new(),
             seed: 0,
@@ -1601,9 +1601,9 @@ impl Ctx<'_, '_> {
                 weight: w.weight,
                 station: grids[w.grid].station.position(),
                 distance: w.dist,
-                azimuth: proj.rect_to_geog_angle(w.azim),
+                azimuth: proj.rect_to_geog_azimuth(w.azim),
                 ray_azimuth: if w.ray.0 >= 0.0 {
-                    proj.rect_to_geog_angle(w.ray.0)
+                    proj.rect_to_geog_azimuth(w.ray.0)
                 } else {
                     f64::NAN
                 },

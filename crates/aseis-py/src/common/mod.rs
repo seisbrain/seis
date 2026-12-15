@@ -41,7 +41,7 @@
 //!   onto these helpers and onto ``aseis_core::time``; no program uses it.
 
 mod grid;
-mod proj;
+pub(crate) mod proj;
 
 use std::collections::HashMap;
 use std::fmt::Display;

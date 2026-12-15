@@ -3,8 +3,8 @@
 //! `CalcErrorEllipsoid`, `CalcHorizontalErrorEllipse`,
 //! `nllEllipsiod2QMLConfidenceEllipsoid`).
 
-use crate::angles::{fold180, wrap360};
 use crate::error::{NllError, Result};
+use aseis_core::geo::{fold180, wrap360};
 
 /// 68% confidence delta chi-square, 3 degrees of freedom.
 pub const DELTA_CHI_SQR_68_3: f64 = 3.53;

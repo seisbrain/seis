@@ -62,10 +62,12 @@ __all__ = [
     "interpolate",
     "interpolate_latlon",
     "make_grid",
+    "nll_arrays",
     "pack_angles",
     "projection_of",
     "read_grid",
     "station_label",
+    "time_dataset",
     "travel_time",
     "unpack_angles",
     "write_grid",
@@ -310,8 +312,14 @@ def projection_of(grid) -> Projection | None:
     return None if text is None else Projection.from_string(text)
 
 
-def _rust(da: xr.DataArray):
-    """``(values, origin, spacing)`` of a checked grid as NonLinLoc's 3D grid."""
+def nll_arrays(da: xr.DataArray):
+    """
+    ``(values, origin, spacing)`` of a checked grid in NonLinLoc's 3D layout:
+    the values themselves (a 2D grid with a leading axis of one node added,
+    as a view) and the origin and spacing (km) of x, y and depth (of a 2D
+    grid's header x axis, ``attrs['x0']`` and ``attrs['dx']``, and its
+    distance and depth).
+    """
     values = np.asarray(da.data)  # the numpy array itself (check_grid)
     origin, spacing, _ = geometry(da)
     if da.dims == DIMS_2D:
@@ -368,7 +376,7 @@ def interpolate(grid: xr.DataArray, *coords, _debug_input_addresses: bool = Fals
     if len(coords) != da.ndim:
         raise ValueError(f"{grid_type} grids take {da.ndim} coordinates {da.dims}")
     pts, shape = _points(*coords)
-    values, origin, spacing = _rust(da)
+    values, origin, spacing = nll_arrays(da)
     if da.ndim == 2:
         pts = [np.broadcast_to(origin[0], pts[0].shape), *pts]
     out = _common.grid_interpolate(
@@ -419,9 +427,9 @@ def travel_time(grid, x, y, depth, *, with_angles: bool = False):
         if angles is None:
             raise ValueError("the grid has no angles (a Dataset with an 'angles' grid)")
         # a Dataset's variables share their coordinates, so the shapes agree
-        packed = _rust(angles)[0]
+        packed = nll_arrays(angles)[0]
     pts, shape = _points(x, y, depth)
-    values, origin, spacing = _rust(times)
+    values, origin, spacing = nll_arrays(times)
     out = _common.grid_travel_times(
         values,
         origin,
@@ -446,7 +454,7 @@ def _projection_arg(da: xr.DataArray) -> Projection | None:
 
 
 def _header_args(da: xr.DataArray):
-    values, origin, spacing = _rust(da)
+    values, origin, spacing = nll_arrays(da)
     source = None
     if da.attrs["grid_type"] in _SOURCE_TYPES:
         source = (da.attrs["station"], *_floats("source", da.attrs["source"], 3))
@@ -585,8 +593,8 @@ def _read_one(root: Path, mmap: bool, phase: str | None) -> xr.DataArray:
     )
 
 
-def _check_companion(time, angles, root: Path, aroot: Path) -> None:
-    """The angle grid read with a time grid must be on the same nodes."""
+def _check_companion(time, angles, what: str) -> None:
+    """The angle grid of a time grid (``what``) must be on the same nodes."""
     want = time.attrs["grid_type"].replace("TIME", "ANGLE")
     same = (
         angles.attrs["grid_type"] == want
@@ -598,8 +606,8 @@ def _check_companion(time, angles, root: Path, aroot: Path) -> None:
     )
     if not same:
         raise ValueError(
-            f"{aroot} is not on the nodes of {root} (grid type, origin, spacing, "
-            "shape, projection and source must match)"
+            f"{what} (grid type, origin, spacing, shape, projection and source "
+            "must match)"
         )
 
 
@@ -626,12 +634,31 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
         aroot = root.with_suffix(".angle")
         if aroot.with_name(aroot.name + ".hdr").exists():
             angles = _read_one(aroot, mmap, phase)
-            _check_companion(da, angles, root, aroot)
-            keep = ("projection", "nll_transform", "station", "source", "phase")
-            keep += ("x0", "dx")
-            attrs = {k: da.attrs[k] for k in keep if k in da.attrs}
-            return xr.Dataset({"time": da, "angles": angles}, attrs=attrs)
+            _check_companion(da, angles, f"{aroot} is not on the nodes of {root}")
+            return xr.Dataset({"time": da, "angles": angles}, attrs=_time_attrs(da))
     return da
+
+
+def time_dataset(time: xr.DataArray, angles: xr.DataArray) -> xr.Dataset:
+    """
+    A travel-time grid with take-off angles: a Dataset of a ``TIME`` or
+    ``TIME2D`` grid ``time`` and the packed ``ANGLE``/``ANGLE2D`` grid
+    ``angles`` on the same nodes, with the time grid's projection, source
+    and 2D header attrs. The angle grid must be the time grid's: its
+    ``ANGLE`` type, on the same nodes, with the same projection and source.
+    """
+    check_grid(time)
+    check_grid(angles)
+    if not time.attrs["grid_type"].startswith("TIME"):
+        raise ValueError("time must be a TIME or TIME2D grid")
+    _check_companion(time, angles, "the angle grid is not on the time grid's nodes")
+    return xr.Dataset({"time": time, "angles": angles}, attrs=_time_attrs(time))
+
+
+def _time_attrs(time: xr.DataArray) -> dict:
+    """The attrs of a travel-time Dataset: those of its time grid."""
+    keep = ("projection", "nll_transform", "station", "source", "phase", "x0", "dx")
+    return {k: time.attrs[k] for k in keep if k in time.attrs}
 
 
 def unpack_angles(grid) -> xr.Dataset:
@@ -648,7 +675,7 @@ def unpack_angles(grid) -> xr.Dataset:
     check_grid(da)
     if not da.attrs["grid_type"].startswith("ANGLE"):
         raise ValueError("unpack_angles needs an ANGLE or ANGLE2D grid")
-    values = _rust(da)[0]
+    values = nll_arrays(da)[0]
     azimuth, dip, quality = _common.unpack_angles(values)
     if da.ndim == 2:
         azimuth, dip, quality = azimuth[0], dip[0], quality[0]

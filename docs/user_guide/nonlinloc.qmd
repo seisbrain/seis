@@ -5,7 +5,7 @@ tbl-colwidths: [24, 22, 16, 38]
 
 Probabilistic location: each hypocenter with its full uncertainty, from a likelihood map over a search volume [@lomax2000; @lomax2009]. One call builds the grids and locates every event.
 
-**Original:** NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time, NLLoc), Anthony Lomax, GPL-3 · **Not included:** 3D velocity models, NonLinLoc's other programs · [Differences](#differences-from-the-original)
+**Original:** NonLinLoc 7.1.07 (Vel2Grid for 1D models, Grid2Time, NLLoc), Anthony Lomax, GPL-3 · **Not included:** NonLinLoc's other programs (3D models come as model grids, not from Vel2Grid3D) · [Differences](#differences-from-the-original)
 
 ## Example
 
@@ -79,9 +79,80 @@ top.legend(fontsize=8, frameon=False)
 plt.show()
 ```
 
+## 3D velocity models
+
+A 3D model is an xarray Dataset of `vp` and `vs` on cubic cells, in a map projection (`aseis.core.velocity.velocity_grid`, or `VelocityModel.to_grid` of a layered model). The `synthetic3d` example's picks come from such a model, 5% slower in the west and 5% faster in the east. Pass it as the velocity model: the travel-time grids are computed on its nodes and the search covers its volume.
+
+```{python}
+ex3 = examples.load("synthetic3d")
+located = nll.locate(ex3.catalog, ex3.inventory, velocity_model=ex3.model)
+o, t = located[0].preferred_origin(), ex3.truth.iloc[0]
+print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(f"RMS {o.quality.standard_error * 1000:.1f} ms")
+```
+
+The layered model alone misplaces the same events by about 1 km:
+
+```{python}
+located_1d = nll.locate(ex3.catalog, ex3.inventory, ex.model)
+o1 = located_1d[0].preferred_origin()
+print(f"RMS {o1.quality.standard_error * 1000:.0f} ms")
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Two maps of the P velocity at 10 km depth: the whole model with the stations and events, and a close-up of the true epicenters with those located in the 3D model (on them) and in the layered model (about 1 km east)."
+import numpy as np
+
+from aseis.core.proj import Projection
+
+frame = Projection.from_string(ex3.model.attrs["projection"])
+
+
+def east_north(lat, lon):
+    return frame.to_xy(np.asarray(lat, float), np.asarray(lon, float))
+
+
+fig, (full, zoom) = plt.subplots(1, 2, figsize=(8.5, 3.8), layout="constrained")
+vp = ex3.model["vp"].sel(depth=10.0)
+for ax in (full, zoom):
+    mesh = ax.pcolormesh(vp["x"], vp["y"], vp.T, cmap="RdBu", shading="nearest")
+    ax.set(xlabel="East (km)", aspect="equal")
+fig.colorbar(mesh, ax=zoom, label="Vp at 10 km depth (km/s)")
+sta = [s for net in ex3.inventory for s in net]
+full.scatter(
+    *east_north([s.latitude for s in sta], [s.longitude for s in sta]),
+    marker="^", c="k", s=30, label="stations",
+)
+full.scatter(
+    *east_north(ex3.truth["latitude"], ex3.truth["longitude"]), s=8, c="k",
+    label="events",
+)
+full.add_patch(plt.Rectangle((-10, -8), 20, 12, fill=False, ls="--"))
+full.set(ylabel="North (km)", title="Model and stations")
+full.legend(fontsize=8, frameon=False, loc="lower left")
+zoom.scatter(
+    *east_north(ex3.truth["latitude"], ex3.truth["longitude"]),
+    s=60, facecolors="none", edgecolors="k", label="true",
+)
+for cat, colour, label in (
+    (located, "#b4441f", "3D model"),
+    (located_1d, "0.2", "layered model"),
+):
+    origins = [e.preferred_origin() for e in cat]
+    zoom.scatter(
+        *east_north([o.latitude for o in origins], [o.longitude for o in origins]),
+        s=14, c=colour, label=label,
+    )
+zoom.set(xlim=(-10, 10), ylim=(-8, 4), title="Located epicenters")
+zoom.legend(fontsize=8, frameon=False, loc="lower right")
+plt.show()
+```
+
 ## From NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_grids(directory=...)` and `write_obs`:
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The files were written from the example data with `travel_time_grids(directory=...)` and `write_obs`:
 
 ```{python}
 #| echo: false
@@ -122,15 +193,19 @@ nll.write_obs(
 # The search grid of aseis.nonlinloc.locate with these grids: 1 km nodes
 # from the stations' box minus 30 km to within the box plus 30 km, and from
 # the grids' top to within their bottom.
-xs, ys = [g.source.x for g in grids], [g.source.y for g in grids]
+from aseis.core.grid import geometry, projection_of
+
+first = next(iter(grids.values()))
+xs = [g.attrs["source"][0] for g in grids.values()]
+ys = [g.attrs["source"][1] for g in grids.values()]
 x0, y0 = min(xs) - 30, min(ys) - 30
 nx = int(max(xs) + 30 - x0) + 1
 ny = int(max(ys) + 30 - y0) + 1
-z0 = grids[0].origin[2]
-nz = int(grids[0].origin[2] + (grids[0].shape[2] - 1) * grids[0].spacing[2] - z0) + 1
+(_, z0), (_, dz), (_, n) = geometry(first)
+nz = int((n - 1) * dz) + 1
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321
-TRANS {grids[0].projection.trans}
+TRANS {projection_of(first).trans}
 LOCFILES ./picks.obs NLLOC_OBS ./time/aseis ./loc/aseis
 LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1
 LOCGRID {nx} {ny} {nz} {x0} {y0} {z0} 1.0 1.0 1.0 PROB_DENSITY SAVE
@@ -147,13 +222,15 @@ LOCANGLES ANGLES_YES 5
 ```{python}
 from glob import glob
 
+from aseis.core.grid import read_grid
+
 control = nll.control_inputs("nlloc.in")
 picks = nll.obs_inputs(
     "picks.obs",
     qual2err=control["qual2err"],
     phase_ids=control["phase_ids"],
 )
-grids = [nll.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
+grids = [read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
 out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(
     f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
@@ -186,14 +263,14 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 ::: {.callout-note collapse="true" title="All 32 options of locate"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `velocity_model` | None | `LAYER` | 1D model, if no `grids`. |
+| `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset, if no `grids`. |
 | `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
-| `projection` | from `grids`, else azimuthal equidistant | `TRANS` | `Projection` or `TRANS` string. |
-| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in km. |
-| `grid_spacing` | 0.5 | `VGGRID` `dx` | Computed grid spacing (km). |
+| `projection` | from `grids` or a 3D model, else azimuthal equidistant | `TRANS` | `Projection` or `TRANS` string. |
+| `search_grid` | covers all stations, or a 3D model | `LOCGRID` | `(shape, origin, spacing)` in km. |
+| `grid_spacing` | 0.5 | `VGGRID` `dx` | Computed grid spacing (km); 1D models. |
 | `search_spacing` | 1.0 | `LOCGRID` `dx` | Automatic search grid spacing (km). |
-| `margin` | 30.0 | `LOCGRID` extent | Search grid margin around stations (km); nodes stay within it. |
-| `max_depth` | 40.0, or shallowest grid bottom | `LOCGRID` `z_num` | Search grid bottom (km). |
+| `margin` | 30.0 | `LOCGRID` extent | Search grid margin around stations (km); nodes stay within it; 1D models. |
+| `max_depth` | 40.0, or shallowest grid or 3D model bottom | `LOCGRID` `z_num` | Search grid bottom (km). |
 | `pick_uncertainty` | 0.05 | `NLLOC_OBS` `ErrMag` | Error of picks without one (s). |
 | `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
 | `search` | `"octree"` | `LOCSEARCH OCT`/`GRID` | `"octree"` or `"grid"` (exhaustive). |
@@ -225,14 +302,14 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 ::: {.callout-note collapse="true" title="All 13 options of travel_time_grids"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `projection` | azimuthal equidistant | `TRANS` | Map projection. |
+| `projection` | azimuthal equidistant, or a 3D model's | `TRANS` | Map projection. |
 | `phases` | `("P", "S")` | `VGTYPE` | Phases to compute. |
-| `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing (km). |
-| `margin` | 30.0 | `VGGRID` extent | Margin around stations (km). |
-| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km). |
-| `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km). |
-| `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level). |
-| `mode` | `"2D"` | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
+| `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing (km); 1D models. |
+| `margin` | 30.0 | `VGGRID` extent | Margin around stations (km); 1D models. |
+| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km); 1D models. |
+| `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km); 1D models. |
+| `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level); 1D models. |
+| `mode` | `"2D"` (`"3D"` with a 3D model) | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
 | `angles` | `True` | `GTMODE` `ANGLES_YES` | Take-off angle grids too. |
 | `labels` | all stations | `GTSRCE` | Only these labels; sized from all stations. |
 | `directory` | None | `GTFILES` | Write grids there; return them memory-mapped. |
@@ -254,6 +331,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **No fixed array limits**; several undefined or looping cases are fixed.
+- **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 km, 0.4 m at 1000 km) and has a domain; degenerate `LAMBERT` cones are refused.
 - **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).
 
 ## References

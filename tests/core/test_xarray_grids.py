@@ -66,41 +66,31 @@ def nll_grids():
     inv = Inventory(networks=[Network("XX", stations=stations)], source="t")
     out = {}
     for mode in ("2D", "3D"):
-        out[mode] = nll.travel_time_grids(
-            inv,
-            DEFAULT_MODEL,
-            projection=FRAME,
-            mode=mode,
-            grid_spacing=0.5,
-            max_depth=8.0,
-            margin=4.0,
+        out[mode] = list(
+            nll.travel_time_grids(
+                inv,
+                DEFAULT_MODEL,
+                projection=FRAME,
+                mode=mode,
+                grid_spacing=0.5,
+                max_depth=8.0,
+                margin=4.0,
+            ).values()
         )
     return out
 
 
-def as_dataset(g) -> xr.Dataset:
-    """The xarray form of a NonLinLoc ``Grid`` with angles."""
-    two_d = g.grid_type == "TIME2D"
-    origin, spacing = (g.origin[1:], g.spacing[1:]) if two_d else (g.origin, g.spacing)
-    attrs = dict(
-        station=g.source.label,
-        source=tuple(g.source[1:]),
-        phase=g.phase,
-        projection=g.projection.trans,
-    )
-    if two_d:
-        attrs["x0"] = g.origin[0]
-    grids = {
-        name: G.make_grid(
-            a.data[0] if two_d else a.data,
-            origin=origin,
-            spacing=spacing,
-            grid_type=a.grid_type,
-            **attrs,
-        )
-        for name, a in (("time", g), ("angles", g.angles))
-    }
-    return xr.Dataset(grids)
+def decode_angles(packed: np.ndarray):
+    """NonLinLoc's angle words decoded bit by bit (``GetTakeOffAngles``):
+    azimuth (65535: -1), dip and quality."""
+    bits = packed.view(np.uint32)
+    hi, lo = bits >> 16, bits & 0xFFFF
+    az = np.where(hi == 65535, -1.0, hi / 10.0)
+    dip = (lo // 16) / 10.0
+    # NonLinLoc's null angles (azimuth 400, dip 200) of edge nodes: NaN
+    null = bits == (4000 << 16) | (2000 * 16)
+    az[null] = dip[null] = np.nan
+    return az, dip, (lo % 16).astype(np.int64)
 
 
 class TestMakeAndCheck:
@@ -402,46 +392,54 @@ class TestInterpolate:
 class TestTravelTime:
     @pytest.mark.parametrize("mode", ["2D", "3D"])
     def test_matches_nonlinloc_grids(self, nll_grids, mode):
-        """The xarray form gives the bits of NonLinLoc's Grid."""
+        """NonLinLoc's grids: node values at nodes, the same times with and
+        without angles."""
         rng = np.random.default_rng(3)
-        for g in nll_grids[mode]:
-            ds = as_dataset(g)
-            sx, sy = g.source.x, g.source.y
+        for ds in nll_grids[mode]:
+            sx, sy, _ = ds.attrs["source"]
             x, y = sx + rng.uniform(-5, 5, 50), sy + rng.uniform(-5, 5, 50)
             z = rng.uniform(-0.5, 8, 50)
-            ref = g.travel_time(x, y, z, with_angles=True)
             out = G.travel_time(ds, x, y, z, with_angles=True)
-            assert set(out) == set(ref)
-            for k in ref:
-                np.testing.assert_array_equal(out[k], ref[k])
+            assert set(out) == {"time", "ray_azimuth", "takeoff_angle", "ray_quality"}
+            assert np.isfinite(out["time"]).mean() > 0.5
             np.testing.assert_array_equal(
-                G.travel_time(ds["time"], x, y, z), ref["time"]
+                G.travel_time(ds["time"], x, y, z), out["time"]
             )
-            np.testing.assert_array_equal(G.travel_time(ds, x, y, z), ref["time"])
+            np.testing.assert_array_equal(G.travel_time(ds, x, y, z), out["time"])
+            t = ds["time"]
+            if mode == "3D":
+                i, j, k = 3, 5, 4
+                node = (t["x"].values[i], t["y"].values[j], t["depth"].values[k])
+                assert G.travel_time(ds, *node) == t.values[i, j, k]
+            else:
+                j, k = 5, 4
+                node = (sx + t["distance"].values[j], sy, t["depth"].values[k])
+                assert G.travel_time(ds, *node) == t.values[j, k]
 
     def test_errors(self, nll_grids):
-        ds = as_dataset(nll_grids["3D"][0])
+        ds = nll_grids["3D"][0]
         with pytest.raises(ValueError, match="no angles"):
             G.travel_time(ds["time"], 0.0, 0.0, 0.0, with_angles=True)
         with pytest.raises(ValueError, match="TIME or TIME2D"):
             G.travel_time(linear(), 0.0, 0.0, 0.0)
 
     def test_dataset_projection(self, nll_grids):
-        ds = as_dataset(nll_grids["3D"][0])
-        assert "projection" not in ds.attrs
+        ds = nll_grids["3D"][0]
         assert G.projection_of(ds) == Projection.from_trans(FRAME)
+        assert G.projection_of(ds.drop_attrs()) is None
+        assert G.projection_of(xr.Dataset({"time": ds["time"]})) == G.projection_of(ds)
         assert G.geometry(ds) == G.geometry(ds["time"])
 
     def test_unpack_angles(self, nll_grids):
         for mode in ("2D", "3D"):
-            g = next(iter(nll_grids[mode]))
-            ds = as_dataset(g)
+            ds = nll_grids[mode][0]
             out = G.unpack_angles(ds)
             name = "azimuth_flag" if mode == "2D" else "azimuth"
             assert set(out.data_vars) == {name, "dip", "quality"}
-            az, dip, q = g.angles.angle_values()
+            az, dip, q = decode_angles(ds["angles"].values)
+            assert (q > 0).any()
+            np.testing.assert_array_equal(out["dip"].values, dip)
             if mode == "2D":
-                az, dip, q = az[0], dip[0], q[0]
                 assert set(np.unique(out[name].values[q > 0])) <= {-1.0, 1.0}
             np.testing.assert_array_equal(out[name].values, az)
             np.testing.assert_array_equal(out["quality"].values, q)
@@ -454,6 +452,23 @@ class TestTravelTime:
             )
         with pytest.raises(ValueError, match="ANGLE"):
             G.unpack_angles(ds["time"])
+
+
+def test_time_dataset_checks_its_angles():
+    """``time_dataset`` pairs a time grid with its own angle grid only."""
+    src = dict(station="S", source=(0.0, 0.0, 0.0), phase="P")
+    time = linear(np.float32, "TIME", **src)
+    angles = linear(np.float32, "ANGLE", **src)
+    ds = G.time_dataset(time, angles)
+    assert list(ds.data_vars) == ["time", "angles"] and ds.attrs["station"] == "S"
+    assert ds.attrs["phase"] == "P" and ds["time"].shape == time.shape
+    shifted = angles.assign_coords(x=angles["x"] + SPACING[0])
+    other = linear(np.float32, "ANGLE", **{**src, "station": "T"})
+    for bad in (shifted, other, linear(np.float32, "TIME", **src)):
+        with pytest.raises(ValueError, match="not on the time grid's nodes"):
+            G.time_dataset(time, bad)
+    with pytest.raises(ValueError, match="TIME or TIME2D"):
+        G.time_dataset(angles, angles)
 
 
 class TestFiles:
@@ -482,29 +497,29 @@ class TestFiles:
         """R8: TIME2D/ANGLE2D keep the header's x origin in ``x0``; the
         header text round-trips exactly."""
         for mode in ("2D", "3D"):
-            g = next(iter(nll_grids[mode]))
-            label = g.source.label
-            root = tmp_path / f"m.{g.phase}.{label}.time"
-            g.write(root)
-            g.angles.write(root.with_suffix(".angle"))
+            g = nll_grids[mode][0]
+            label, phase = g.attrs["station"], g.attrs["phase"]
+            root = tmp_path / f"m.{phase}.{label}.time"
+            G.write_grid(root, g)
             ds = G.read_grid(root)
             assert isinstance(ds, xr.Dataset) and set(ds.data_vars) == {
                 "time",
                 "angles",
             }
             assert is_mapped(ds["time"].data) and is_mapped(ds["angles"].data)
-            assert ds.attrs["phase"] == g.phase and ds.attrs["station"] == label
+            assert ds.attrs["phase"] == phase and ds.attrs["station"] == label
             if mode == "2D":
                 assert ds["time"].dims == ("distance", "depth")
-                assert ds.attrs["x0"] == g.origin[0]
+                assert ds.attrs["x0"] == g.attrs["x0"] == 0.0
             hdr = root.with_name(root.name + ".hdr").read_text()
             assert G.grid_header(ds["time"]) == hdr
-            ahdr = root.with_name(f"m.{g.phase}.{label}.angle.hdr").read_text()
+            ahdr = root.with_name(f"m.{phase}.{label}.angle.hdr").read_text()
             assert G.grid_header(ds["angles"]) == ahdr
             np.testing.assert_array_equal(
                 ds["angles"].values.view(np.uint32),
-                g.angles.data.reshape(ds["angles"].shape).view(np.uint32),
+                g["angles"].values.view(np.uint32),
             )
+            np.testing.assert_array_equal(ds["time"].values, g["time"].values)
             # written back through the xarray API, byte for byte
             out = tmp_path / "copy" / root.name
             out.parent.mkdir(exist_ok=True)
@@ -525,7 +540,7 @@ class TestFiles:
             G.write_grid(tmp_path / "a", da)
         with pytest.raises(ValueError, match="NonLinLoc header"):
             G.grid_header(da)
-        ds = as_dataset(nll_grids["3D"][0])
+        ds = nll_grids["3D"][0]
         with pytest.raises(ValueError, match=r"\.time"):
             G.write_grid(tmp_path / "b", ds)
         # a Dataset without angles is written as its grid
@@ -634,7 +649,7 @@ class TestFiles:
     def test_writing_times_alone_removes_old_angles(self, tmp_path, nll_grids):
         """Codex F1: times written without angles over a root that has angle
         files from an earlier calculation are not read with those angles."""
-        ds = as_dataset(nll_grids["3D"][0])
+        ds = nll_grids["3D"][0]
         root = tmp_path / "m.P.XX_S0_--.time"
         G.write_grid(root, ds)
         assert isinstance(G.read_grid(root), xr.Dataset)
@@ -703,8 +718,7 @@ class TestFiles:
     def test_many_mapped_grids_hold_no_file_descriptors(self, tmp_path, nll_grids):
         """300 time grids with angle files stay usable with a limit of 64
         open files."""
-        g = nll_grids["3D"][0]
-        ds = as_dataset(g)
+        ds = nll_grids["3D"][0]
         for i in range(300):
             G.write_grid(tmp_path / f"g{i}.time", ds)
         code = f"""

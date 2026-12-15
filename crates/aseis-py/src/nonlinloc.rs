@@ -10,29 +10,27 @@
 //! Parameters default to ``None``, which means the Rust default (see
 //! ``DEFAULTS``). Invalid input raises ``ValueError``.
 
-use aseis_nonlinloc::angles::{self, AngleValues, TakeOff};
+use aseis_nonlinloc::angles::AngleValues;
 use aseis_nonlinloc::control::{Control, Statement, Value};
-use aseis_nonlinloc::grid::{GridValues, check_alloc};
+use aseis_nonlinloc::grid::GridValues;
 use aseis_nonlinloc::hyp::{PHASE_VALUES, parse_hyp as rs_parse_hyp};
-use aseis_nonlinloc::interp::interp_value;
-use aseis_nonlinloc::io::{FloatType, GridHeader, MappedFile, MappedValue};
 use aseis_nonlinloc::locate::{
     MAX_ARRIVALS, MAX_EVENTS, MAX_OCTREE_NODES, MAX_SCATTER, MAX_SEARCH_NODES,
 };
 use aseis_nonlinloc::{
     DuplicatePolicy, Events, Exclude, Gaussian, Gaussian2, GridGeometry, Layer, LocateConfig,
-    Locations, MAX_GRID_NODES, MapProjection, Method, ModelGridType, NllError, ObsOptions,
-    OctTreeParams, PhaseIds, Picks, Search, Station, StationDelay, TimeGridMode, TimeGridOptions,
+    Locations, MAX_GRID_NODES, Method, ModelGridType, NllError, ObsOptions, OctTreeParams,
+    PhaseIds, Picks, Projection, Search, Station, StationDelay, TimeGridMode, TimeGridOptions,
     TravelTimeGrid, WaveType,
 };
-use numpy::ndarray::{Array1, Array2, ArrayView, ArrayView1, ArrayView3};
-use numpy::{Element, IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
+use numpy::ndarray::{Array1, Array2, ArrayView3};
+use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{IntoPyDict, PyBytes, PyDict, PyList};
-use rayon::prelude::*;
+use pyo3::types::{PyBytes, PyDict, PyList};
 
-use crate::common::{Addresses, Columns, MAX_ROWS, count, detach, rows_checked, value_error, view};
+use crate::common::proj::PyProjection;
+use crate::common::{Addresses, Columns, count, detach, value_error, view};
 
 fn err<T>(msg: impl std::fmt::Display) -> PyResult<T> {
     Err(value_error(msg))
@@ -78,22 +76,14 @@ impl<'py> Grid3<'py> {
             Self::F64(a) => GridValues::F64(view(a, name)?),
         })
     }
-}
 
-fn shape_of(v: &GridValues) -> [usize; 3] {
-    v.shape()
-}
-
-/// The points `x`, `y` and `z` of an element-wise function
-/// ([`rows_checked`]: at most [`MAX_ROWS`] when every input is broadcast).
-fn points<'a>(
-    x: &'a PyReadonlyArray1<'_, f64>,
-    y: &'a PyReadonlyArray1<'_, f64>,
-    z: &'a PyReadonlyArray1<'_, f64>,
-) -> PyResult<[ArrayView1<'a, f64>; 3]> {
-    let (x, y, z) = (view(x, "x")?, view(y, "y")?, view(z, "z")?);
-    rows_checked(&[("x", &x), ("y", &y), ("z", &z)], MAX_ROWS)?;
-    Ok([x, y, z])
+    /// [`Grid3::values`], recording the data address.
+    fn values_recorded(&self, name: &str, addresses: &mut Addresses) -> PyResult<GridValues<'_>> {
+        Ok(match self {
+            Self::F32(a) => GridValues::F32(addresses.view(a, name)?),
+            Self::F64(a) => GridValues::F64(addresses.view(a, name)?),
+        })
+    }
 }
 
 // ---------------------------------------------------------------- grids
@@ -139,6 +129,41 @@ fn vel2grid<'py>(
     Ok(m.into_pyarray(py))
 }
 
+/// Model grid of a 3D velocity model: ``velocity`` (km/s, float32 or
+/// float64, shape ``(nx, ny, nz)``, any strides, borrowed) holds NonLinLoc's
+/// cell values (the velocity of the cell extending from each node in +x, +y
+/// and +z, as Vel2Grid writes them) on a grid of node ``spacing`` (km);
+/// each value is converted to ``grid_type`` as ``vel2grid`` converts its
+/// velocities (``SLOW_LEN``, the default, is ``spacing / velocity``, the
+/// model Grid2Time reads). Returns a new float64 array.
+#[pyfunction]
+#[pyo3(signature = (velocity, spacing, *, grid_type=None, _debug_input_addresses=false))]
+fn model_grid<'py>(
+    py: Python<'py>,
+    velocity: &Bound<'py, PyAny>,
+    spacing: f64,
+    grid_type: Option<&str>,
+    _debug_input_addresses: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut addresses = Addresses::new(_debug_input_addresses);
+    let v = Grid3::extract("velocity", velocity)?;
+    let values = v.values_recorded("velocity", &mut addresses)?;
+    let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
+    let m = py
+        .detach(|| aseis_nonlinloc::velocity::model_from_velocity(values, spacing, t))
+        .map_err(value_error)?
+        .into_pyarray(py)
+        .into_any();
+    if _debug_input_addresses {
+        let d = PyDict::new(py);
+        addresses.attach(&d)?;
+        return Ok((m, d.get_item("_input_addresses")?)
+            .into_pyobject(py)?
+            .into_any());
+    }
+    Ok(m)
+}
+
 type NllResult<T> = Result<T, NllError>;
 
 /// One value or a list of them.
@@ -166,14 +191,15 @@ impl<T> OneOrMany<T> {
 /// (phase-major): ``times`` (s, float32) and with angles ``angles``
 /// (packed float32 NonLinLoc words), or ``error`` (a message) for a station
 /// that failed. With ``directory`` each grid is written as it finishes, to
-/// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with the
-/// header line ``transform``, and the dict holds that ``root`` instead of
-/// arrays. ``solver`` is ``"plfd"`` (Podvin-Lecomte finite differences,
+/// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with
+/// the ``TRANSFORM`` line of ``projection`` (a ``Projection`` NonLinLoc can
+/// express; ``NONE`` without one) in the headers, and the dict holds that
+/// ``root`` instead of arrays. ``solver`` is ``"plfd"`` (Podvin-Lecomte finite differences,
 /// the original's method; the default) or ``"fmm"`` (fast marching).
 #[pyfunction]
 #[pyo3(signature = (
     model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
-    max_memory=None, directory=None, prefix=None, transform=None, solver=None,
+    max_memory=None, directory=None, prefix=None, projection=None, solver=None,
     _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -190,7 +216,7 @@ fn grid2time<'py>(
     max_memory: Option<u64>,
     directory: Option<std::path::PathBuf>,
     prefix: Option<String>,
-    transform: Option<String>,
+    projection: Option<PyRef<'py, PyProjection>>,
     solver: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
@@ -262,10 +288,7 @@ fn grid2time<'py>(
         None => each(&|_, _, r| r.map(|g| Out::Grid(Box::new(g))))?,
         Some(dir) => {
             let prefix = prefix.unwrap_or_else(|| "aseis".into());
-            let transform = transform.unwrap_or_else(|| "TRANSFORM  NONE".into());
-            if !transform.starts_with("TRANSFORM") || transform.contains('\n') {
-                return err("transform must be one TRANSFORM line");
-            }
+            let transform = transform_line(projection.as_deref())?;
             for name in [prefix.as_str()]
                 .into_iter()
                 .chain(phases.iter().map(String::as_str))
@@ -334,156 +357,32 @@ fn grid2time<'py>(
     Ok(list)
 }
 
+/// The ``TRANSFORM`` line of grid headers for ``projection`` (``NONE``
+/// without one).
+fn transform_line(projection: Option<&PyProjection>) -> PyResult<String> {
+    let Some(p) = projection else {
+        return Ok("TRANSFORM  NONE".into());
+    };
+    p.inner.nll_transform_line().ok_or_else(|| {
+        value_error(format!(
+            "projection {} cannot be written in a NonLinLoc header (PROJ or custom \
+             ellipsoid, aeqd or merc, or an origin outside NonLinLoc's ranges)",
+            p.inner
+        ))
+    })
+}
+
+/// A shared ``Projection`` (the identity for ``TRANS NONE``, so passing it
+/// on keeps the frame).
+fn projection_object(p: Projection) -> PyProjection {
+    PyProjection { inner: p }
+}
+
 fn parse_mode(m: &str) -> PyResult<TimeGridMode> {
     match m {
         "2D" | "GRID2D" => Ok(TimeGridMode::Grid2D),
         "3D" | "GRID3D" => Ok(TimeGridMode::Grid3D),
         _ => err(format!("mode {m:?} is not \"2D\" or \"3D\"")),
-    }
-}
-
-/// Trilinear interpolation of a float32 or float64 grid ``data`` at the
-/// points ``(x, y, z)`` (km); NaN outside the grid or next to NaN nodes.
-#[pyfunction]
-fn interpolate<'py>(
-    py: Python<'py>,
-    data: Bound<'py, PyAny>,
-    origin: Vec<f64>,
-    spacing: Vec<f64>,
-    x: PyReadonlyArray1<'py, f64>,
-    y: PyReadonlyArray1<'py, f64>,
-    z: PyReadonlyArray1<'py, f64>,
-) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let data = Grid3::extract("data", &data)?;
-    let v = data.values("data")?;
-    let s = shape_of(&v);
-    let g = geometry(s.iter().map(|&n| n as i64).collect(), origin, spacing)?;
-    let [x, y, z] = points(&x, &y, &z)?;
-    let out: Vec<f64> = detach(py, || {
-        (0..x.len())
-            .into_par_iter()
-            .map(|i| interp_value(&g, |n| v.get(n), [x[i], y[i], z[i]]))
-            .collect()
-    })?;
-    Ok(out.into_pyarray(py))
-}
-
-/// Travel times (s) from a float32 or float64 time grid with source
-/// ``source`` (x, y, z km) to the points ``(x, y, z)``, as NLLoc reads them
-/// (2D grids by epicentral distance). NaN outside the grid or where a
-/// neighbouring node has no time. With a packed ``angles`` grid (float32,
-/// same shape) also returns the take-off ``ray_azimuth``,
-/// ``takeoff_angle`` (deg; NaN outside the grid and at its edge nodes,
-/// whose angles are null) and ``ray_quality``.
-#[pyfunction]
-#[pyo3(signature = (times, origin, spacing, source, x, y, z, *, mode, angles=None))]
-#[allow(clippy::too_many_arguments)]
-fn travel_times<'py>(
-    py: Python<'py>,
-    times: Bound<'py, PyAny>,
-    origin: Vec<f64>,
-    spacing: Vec<f64>,
-    source: Vec<f64>,
-    x: PyReadonlyArray1<'py, f64>,
-    y: PyReadonlyArray1<'py, f64>,
-    z: PyReadonlyArray1<'py, f64>,
-    mode: &str,
-    angles: Option<PyReadonlyArray3<'py, f32>>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let times = Grid3::extract("times", &times)?;
-    let tv = times.values("times")?;
-    let s = shape_of(&tv);
-    let g = geometry(s.iter().map(|&n| n as i64).collect(), origin, spacing)?;
-    let src = arr3("source", source)?;
-    let av = match &angles {
-        Some(a) => Some(AngleValues::Packed(view(a, "angles")?)),
-        None => None,
-    };
-    let grid = TravelTimeGrid::new(
-        Station {
-            label: String::new(),
-            x: src[0],
-            y: src[1],
-            z: src[2],
-        },
-        "",
-        parse_mode(mode)?,
-        g,
-        tv,
-        av,
-    )
-    .map_err(value_error)?;
-    let [x, y, z] = points(&x, &y, &z)?;
-    let n = x.len();
-    let two_d = grid.mode == TimeGridMode::Grid2D;
-    let res: Vec<(f64, TakeOff)> = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let t = grid.travel_time(x[i], y[i], z[i]).unwrap_or(f64::NAN);
-                let mut a = grid
-                    .take_off(x[i], y[i], z[i])
-                    .unwrap_or(angles::NULL_ANGLES)
-                    .or_nan();
-                if two_d && a.azimuth.is_finite() {
-                    // the 2D grid stores a toward/away flag (as NLLoc)
-                    let toward = grid.station.azimuth_from(x[i], y[i]);
-                    a.azimuth = angles::resolve_2d_azimuth(a.azimuth, toward);
-                }
-                (t, a)
-            })
-            .collect()
-    })?;
-    let d = Columns::new(py);
-    d.put("time", res.iter().map(|r| r.0).collect())?;
-    if grid.angles.is_some() {
-        d.put("ray_azimuth", res.iter().map(|r| r.1.azimuth).collect())?
-            .put("takeoff_angle", res.iter().map(|r| r.1.dip).collect())?
-            .put("ray_quality", res.iter().map(|r| r.1.quality).collect())?;
-    }
-    Ok(d.into_dict())
-}
-
-/// Unpack a NonLinLoc angle grid (float32 words) into ``ray_azimuth``,
-/// ``takeoff_angle`` (deg; azimuth -1 for reversed 2D rays, NaN for the
-/// null angles of edge nodes) and ``ray_quality`` arrays of the same shape.
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn unpack_angles<'py>(
-    py: Python<'py>,
-    packed: PyReadonlyArray3<'py, f32>,
-) -> PyResult<(
-    Bound<'py, numpy::PyArray3<f64>>,
-    Bound<'py, numpy::PyArray3<f64>>,
-    Bound<'py, numpy::PyArray3<i64>>,
-)> {
-    let p = view(&packed, "packed")?;
-    let (nx, ny, nz) = p.dim();
-    check_alloc([nx, ny, nz], "angle").map_err(value_error)?;
-    let (a, d, q) = py.detach(|| angles::unpack_split(p));
-    Ok((a.into_pyarray(py), d.into_pyarray(py), q.into_pyarray(py)))
-}
-
-/// Pack ``ray_azimuth``, ``takeoff_angle`` (deg) and ``ray_quality`` (0-15)
-/// into NonLinLoc angle words (float32); 0.1 deg resolution.
-#[pyfunction]
-fn pack_angles<'py>(
-    py: Python<'py>,
-    ray_azimuth: PyReadonlyArray3<'py, f64>,
-    takeoff_angle: PyReadonlyArray3<'py, f64>,
-    ray_quality: PyReadonlyArray3<'py, i64>,
-) -> PyResult<Bound<'py, numpy::PyArray3<f32>>> {
-    let (a, d, q) = (
-        view(&ray_azimuth, "ray_azimuth")?,
-        view(&takeoff_angle, "takeoff_angle")?,
-        view(&ray_quality, "ray_quality")?,
-    );
-    let (nx, ny, nz) = a.dim();
-    check_alloc([nx, ny, nz], "angle").map_err(value_error)?;
-    let out = py.detach(|| angles::pack_split(a, d, q));
-    match out {
-        Some(o) => Ok(o.into_pyarray(py)),
-        None => err("ray_azimuth, takeoff_angle and ray_quality must have the same shape"),
     }
 }
 
@@ -552,7 +451,7 @@ fn locate<'py>(
     use_prior_weights: Option<bool>,
     angles: Option<bool>,
     phase_ids: Option<Vec<(String, Vec<String>)>>,
-    projection: Option<&str>,
+    projection: Option<PyRef<'py, PyProjection>>,
     delays: Option<Vec<(String, String, f64)>>,
     exclude: Option<Vec<(String, String)>>,
     seed: Option<i64>,
@@ -649,8 +548,8 @@ fn locate<'py>(
         }
         c.phase_ids = p;
     }
-    if let Some(t) = projection {
-        c.projection = MapProjection::parse(t).map_err(value_error)?;
+    if let Some(p) = projection {
+        c.projection = p.inner.clone();
     }
     if let Some(d) = delays {
         c.delays = d
@@ -720,7 +619,7 @@ fn locate<'py>(
     for i in 0..k {
         let name = format!("grid_times[{i}]");
         let times = arrays[i].values(&name)?;
-        let s = shape_of(&times);
+        let s = times.shape();
         let geo = GridGeometry::new(
             s,
             [go[[i, 0]], go[[i, 1]], go[[i, 2]]],
@@ -830,171 +729,6 @@ fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
 }
 
 // ---------------------------------------------------------------- files
-
-fn header_dict<'py>(py: Python<'py>, h: &GridHeader) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new(py);
-    let g = &h.geometry;
-    d.set_item("shape", (g.shape[0], g.shape[1], g.shape[2]))?;
-    d.set_item("origin", (g.origin[0], g.origin[1], g.origin[2]))?;
-    d.set_item("spacing", (g.spacing[0], g.spacing[1], g.spacing[2]))?;
-    d.set_item("grid_type", &h.grid_type)?;
-    d.set_item("float_type", h.float_type.as_str())?;
-    d.set_item(
-        "source",
-        h.source.as_ref().map(|s| (s.label.clone(), s.x, s.y, s.z)),
-    )?;
-    // ``TRANSFORM  NONE`` (written for grids without a projection) and a
-    // missing line both mean no projection
-    let proj = match &h.transform {
-        Some(t) => Some(
-            MapProjection::from_transform(t)
-                .map_err(value_error)?
-                .trans_args(),
-        ),
-        None => None,
-    }
-    .filter(|p| p != "NONE");
-    d.set_item("projection", proj)?;
-    Ok(d)
-}
-
-/// Owner of a memory map behind the arrays of ``map_grid`` (their
-/// ``base``).
-#[pyclass(frozen, module = "aseis._aseis.nonlinloc")]
-struct MappedBuffer {
-    map: MappedFile,
-}
-
-fn mapped<'py, T: MappedValue + Element>(
-    owner: Bound<'py, MappedBuffer>,
-    shape: [usize; 3],
-) -> PyResult<Bound<'py, PyAny>> {
-    let py = owner.py();
-    let n = shape.iter().product();
-    let a = {
-        let vals = owner.get().map.values::<T>(n).map_err(value_error)?;
-        let v = ArrayView::from_shape(shape, vals)
-            .map_err(|e| PyValueError::new_err(format!("shape {shape:?}: {e}")))?;
-        // SAFETY: the map lives as long as `owner`, the array's base, and
-        // is never remapped; the array is made read-only below because the
-        // pages are.
-        unsafe { numpy::PyArray3::<T>::borrow_from_array(&v, owner.clone().into_any()) }
-    };
-    a.call_method("setflags", (), Some(&[("write", false)].into_py_dict(py)?))?;
-    Ok(a.into_any())
-}
-
-/// Read-only array of shape ``shape`` memory-mapped from the start of the
-/// file ``path``: little-endian ``FLOAT`` (float32) or ``DOUBLE``
-/// (float64) values. The file is closed once mapped, so on Linux and macOS
-/// maps hold no file descriptors (on Windows each holds a file handle, of
-/// which there is no small limit); the map is released with the last
-/// array using it.
-#[pyfunction]
-fn map_grid<'py>(
-    py: Python<'py>,
-    path: std::path::PathBuf,
-    shape: Vec<i64>,
-    float_type: &str,
-) -> PyResult<Bound<'py, PyAny>> {
-    let s = arr3("shape", shape)?;
-    let shape = [
-        count("shape", s[0])?,
-        count("shape", s[1])?,
-        count("shape", s[2])?,
-    ];
-    check_alloc(shape, "mapped").map_err(value_error)?;
-    let ft = match float_type {
-        "FLOAT" => FloatType::Float,
-        "DOUBLE" => FloatType::Double,
-        _ => return err(format!("float_type {float_type:?} is not FLOAT or DOUBLE")),
-    };
-    let map = py.detach(|| MappedFile::open(&path)).map_err(|e| match e {
-        NllError::Io(io) => PyErr::from(io),
-        e => value_error(e),
-    })?;
-    let owner = Bound::new(py, MappedBuffer { map })?;
-    match ft {
-        FloatType::Float => mapped::<f32>(owner, shape),
-        FloatType::Double => mapped::<f64>(owner, shape),
-    }
-}
-
-/// Put written temporary files in place as a group: ``files`` holds
-/// ``(path, temporary)`` pairs; the old files are moved aside, the
-/// temporaries renamed over the paths and the old files deleted, and on a
-/// failure the old files are put back and the temporaries removed
-/// (``aseis_nonlinloc::io::replace_files``). Renames and deletes are
-/// Rust's: on Windows, where ``os.replace`` cannot replace a file that is
-/// open or memory-mapped, they fall back to POSIX semantics (NTFS,
-/// Windows 10 1607 or later); maps of the old files stay valid, as on
-/// Linux and macOS.
-#[pyfunction]
-fn replace_files(
-    py: Python<'_>,
-    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
-) -> PyResult<()> {
-    Ok(py.detach(|| aseis_nonlinloc::io::replace_files(&files))?)
-}
-
-/// Parse a grid header (``.hdr`` text) into a dict: ``shape``, ``origin``,
-/// ``spacing`` (km), ``grid_type``, ``float_type`` (``FLOAT`` or
-/// ``DOUBLE``), ``source`` (label, x, y, z) or None, ``projection`` (TRANS
-/// arguments) or None (also for ``TRANSFORM  NONE``).
-#[pyfunction]
-fn parse_grid_header<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let h = GridHeader::parse(text).map_err(value_error)?;
-    header_dict(py, &h)
-}
-
-/// Grid header text (the inverse of ``parse_grid_header``).
-#[pyfunction]
-#[pyo3(signature = (shape, origin, spacing, grid_type, *, float_type=None, source=None, projection=None))]
-fn format_grid_header(
-    shape: Vec<i64>,
-    origin: Vec<f64>,
-    spacing: Vec<f64>,
-    grid_type: &str,
-    float_type: Option<&str>,
-    source: Option<(String, f64, f64, f64)>,
-    projection: Option<&str>,
-) -> PyResult<String> {
-    let geometry = geometry(shape, origin, spacing)?;
-    let float_type = match float_type.unwrap_or("FLOAT") {
-        "FLOAT" => FloatType::Float,
-        "DOUBLE" => FloatType::Double,
-        f => return err(format!("float_type {f:?} is not FLOAT or DOUBLE")),
-    };
-    if !aseis_nonlinloc::io::GRID_TYPES.contains(&grid_type) {
-        return err(format!("unknown grid type {grid_type:?}"));
-    }
-    if GridHeader::needs_source(grid_type) != source.is_some() {
-        return err(format!(
-            "grid type {grid_type} {} a source",
-            if source.is_some() {
-                "takes no"
-            } else {
-                "needs"
-            }
-        ));
-    }
-    let transform = match projection {
-        Some(t) => Some(
-            MapProjection::parse(t)
-                .map_err(value_error)?
-                .transform_string(),
-        ),
-        None => None,
-    };
-    let h = GridHeader {
-        geometry,
-        grid_type: grid_type.to_string(),
-        float_type,
-        source: source.map(|(label, x, y, z)| Station { label, x, y, z }),
-        transform,
-    };
-    Ok(h.format())
-}
 
 /// Parse a NonLinLoc scatter file's bytes: ``(prob_max, samples)`` with
 /// samples ``(n, 4)``: x, y, z (km), pdf value.
@@ -1456,7 +1190,7 @@ fn control_inputs<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
     )?;
     d.set_item(
         "projection",
-        c.projection().map_err(value_error)?.trans_args(),
+        projection_object(c.projection().map_err(value_error)?),
     )?;
     d.set_item("qual2err", c.qual2err())?;
     let ids: Vec<(String, Vec<String>)> = c
@@ -1527,7 +1261,7 @@ fn config_kwargs<'py>(py: Python<'py>, c: &LocateConfig) -> PyResult<Bound<'py, 
     d.set_item("use_prior_weights", c.use_prior_weights)?;
     d.set_item("angles", c.angles)?;
     d.set_item("phase_ids", c.phase_ids.entries().to_vec())?;
-    d.set_item("projection", c.projection.trans_args())?;
+    d.set_item("projection", projection_object(c.projection.clone()))?;
     d.set_item(
         "delays",
         c.delays
@@ -1546,77 +1280,6 @@ fn config_kwargs<'py>(py: Python<'py>, c: &LocateConfig) -> PyResult<Bound<'py, 
     d.set_item("keep_scatter", c.keep_scatter)?;
     d.set_item("keep_pdf", c.keep_pdf)?;
     d.set_item("legacy_nonlinloc", c.legacy_nonlinloc)?;
-    Ok(d)
-}
-
-// ---------------------------------------------------------------- projections
-
-/// Rectangular coordinates (km) of ``lat``, ``lon`` (deg) in the
-/// projection given by ``TRANS`` arguments (``SIMPLE``, ``SDC``,
-/// ``AZIMUTHAL_EQUIDIST``, ``NONE``).
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn project<'py>(
-    py: Python<'py>,
-    projection: &str,
-    latitude: PyReadonlyArray1<'py, f64>,
-    longitude: PyReadonlyArray1<'py, f64>,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-    let p = MapProjection::parse(projection).map_err(value_error)?;
-    let (la, lo) = (view(&latitude, "latitude")?, view(&longitude, "longitude")?);
-    rows_checked(&[("latitude", &la), ("longitude", &lo)], MAX_ROWS)?;
-    let xy: Vec<(f64, f64)> = detach(py, || {
-        (0..la.len())
-            .into_par_iter()
-            .map(|i| p.to_xy(la[i], lo[i]))
-            .collect()
-    })?;
-    let (x, y): (Vec<f64>, Vec<f64>) = xy.into_iter().unzip();
-    Ok((x.into_pyarray(py), y.into_pyarray(py)))
-}
-
-/// Latitude and longitude (deg) of rectangular ``x``, ``y`` (km); the
-/// inverse of ``project``.
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn unproject<'py>(
-    py: Python<'py>,
-    projection: &str,
-    x: PyReadonlyArray1<'py, f64>,
-    y: PyReadonlyArray1<'py, f64>,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-    let p = MapProjection::parse(projection).map_err(value_error)?;
-    let (x, y) = (view(&x, "x")?, view(&y, "y")?);
-    rows_checked(&[("x", &x), ("y", &y)], MAX_ROWS)?;
-    let ll: Vec<(f64, f64)> = detach(py, || {
-        (0..x.len())
-            .into_par_iter()
-            .map(|i| p.to_latlon(x[i], y[i]))
-            .collect()
-    })?;
-    let (la, lo): (Vec<f64>, Vec<f64>) = ll.into_iter().unzip();
-    Ok((la.into_pyarray(py), lo.into_pyarray(py)))
-}
-
-/// Description of a projection given by ``TRANS`` arguments or a
-/// ``TRANSFORM`` line: ``name``, ``origin`` (lat, lon), ``rotation`` (deg
-/// clockwise), ``ellipsoid`` (or None), ``trans`` (normalized TRANS
-/// arguments) and ``transform`` (the header line).
-#[pyfunction]
-fn projection_info<'py>(py: Python<'py>, projection: &str) -> PyResult<Bound<'py, PyDict>> {
-    let p = if projection.trim_start().starts_with("TRANSFORM") {
-        MapProjection::from_transform(projection)
-    } else {
-        MapProjection::parse(projection)
-    }
-    .map_err(value_error)?;
-    let d = PyDict::new(py);
-    d.set_item("name", p.name())?;
-    d.set_item("origin", p.origin())?;
-    d.set_item("rotation", p.rotation())?;
-    d.set_item("ellipsoid", p.ellipsoid())?;
-    d.set_item("trans", p.trans_args())?;
-    d.set_item("transform", p.transform_string())?;
     Ok(d)
 }
 
@@ -1683,17 +1346,9 @@ fn control_fields(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(vel2grid, m)?)?;
+    m.add_function(wrap_pyfunction!(model_grid, m)?)?;
     m.add_function(wrap_pyfunction!(grid2time, m)?)?;
-    m.add_function(wrap_pyfunction!(interpolate, m)?)?;
-    m.add_function(wrap_pyfunction!(travel_times, m)?)?;
-    m.add_function(wrap_pyfunction!(unpack_angles, m)?)?;
-    m.add_function(wrap_pyfunction!(pack_angles, m)?)?;
     m.add_function(wrap_pyfunction!(locate, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_grid_header, m)?)?;
-    m.add_function(wrap_pyfunction!(map_grid, m)?)?;
-    m.add_function(wrap_pyfunction!(replace_files, m)?)?;
-    m.add_class::<MappedBuffer>()?;
-    m.add_function(wrap_pyfunction!(format_grid_header, m)?)?;
     m.add_function(wrap_pyfunction!(parse_scatter, m)?)?;
     m.add_function(wrap_pyfunction!(format_scatter, m)?)?;
     m.add_function(wrap_pyfunction!(parse_obs, m)?)?;
@@ -1703,13 +1358,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_control, m)?)?;
     m.add_function(wrap_pyfunction!(format_control, m)?)?;
     m.add_function(wrap_pyfunction!(control_inputs, m)?)?;
-    m.add_function(wrap_pyfunction!(project, m)?)?;
-    m.add_function(wrap_pyfunction!(unproject, m)?)?;
-    m.add_function(wrap_pyfunction!(projection_info, m)?)?;
     m.add_function(wrap_pyfunction!(_data_address, m)?)?;
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("CONTROL_FIELDS", control_fields(m.py())?)?;
-    m.add("GRID_TYPES", aseis_nonlinloc::io::GRID_TYPES.to_vec())?;
     let py = m.py();
     let names = |pairs: Vec<(i64, &'static str)>| -> PyResult<Bound<'_, PyDict>> {
         let d = PyDict::new(py);

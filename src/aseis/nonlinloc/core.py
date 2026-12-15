@@ -12,19 +12,30 @@ z depth below sea level) and float seconds since 1970-01-01.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
+import xarray as xr
 
 from aseis._aseis import nonlinloc as _nll
 from aseis.core import tables as T
 from aseis.core import warnings as aw
+from aseis.core.grid import (
+    check_grid,
+    geometry,
+    make_grid,
+    nll_arrays,
+    projection_of,
+    read_grid,
+    station_label,
+    time_dataset,
+)
 from aseis.core.params import Defaults
+from aseis.core.proj import Projection, as_projection
 from aseis.core.stations import StationsLike, channel_table
-from aseis.core.velocity import VelocityModel
-from aseis.nonlinloc._grid import Grid, Projection, as_projection, read_grid
+from aseis.core.velocity import VelocityModel, check_velocity_grid
 
 PROGRAM = "nonlinloc"
 
@@ -134,27 +145,6 @@ def stream_id(resource_id) -> int:
     return T.stream_id(resource_id)
 
 
-def station_label(network: str, station: str, location: str = "") -> str:
-    """
-    Return the station label of a travel-time grid, ``NET_STA_LOC``.
-
-    Parameters
-    ----------
-    network : str
-        Network code.
-    station : str
-        Station code.
-    location : str, default ""
-        Location code; empty becomes ``--``.
-
-    Returns
-    -------
-    str
-        The label, e.g. ``"XX_STA_--"``.
-    """
-    return f"{network}_{station}_{location or '--'}"
-
-
 def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
     """
     Azimuthal equidistant projection around the mean position; the mean
@@ -162,7 +152,9 @@ def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
     """
     rad = np.radians(lon)
     centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.azimuthal_equidistant(float(lat.mean()), centre)
+    return Projection.from_trans(
+        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
+    )
 
 
 def _default(name: str, value):
@@ -212,9 +204,97 @@ def _station_rows(stations: StationsLike):
     return rows
 
 
+#: Keywords that size the grids of a 1D model; a 3D model's grids are on
+#: its own nodes.
+_SIZING = ("grid_spacing", "margin", "max_distance", "max_depth", "top")
+
+#: Velocity variable of each phase of a 3D model.
+_MODEL_VARIABLE = {"P": "vp", "S": "vs"}
+
+
+def _time_grid(r: dict, mode, origin, spacing, projection, attrs):
+    """The ``TIME``/``TIME2D`` grid (a Dataset with angles) of one result."""
+    kw = dict(origin=origin, spacing=spacing, projection=projection, **attrs)
+    two = ""
+    times, angles = r["times"], r.get("angles")
+    if mode == "2D":
+        # a 2D grid keeps its header x axis (one node) in x0 and dx
+        two = "2D"
+        kw.update(origin=origin[1:], spacing=spacing[1:])
+        kw.update(x0=float(origin[0]), dx=float(spacing[0]))
+        times = times[0]
+        angles = None if angles is None else angles[0]
+    t = make_grid(times, grid_type=f"TIME{two}", **kw)
+    if angles is None:
+        return t
+    return time_dataset(t, make_grid(angles, grid_type=f"ANGLE{two}", **kw))
+
+
+def _velocity_model(model, projection):
+    """
+    ``(model, origin, spacing, shape, frame)`` of a 3D velocity model: checked
+    (:func:`aseis.core.velocity.check_velocity_grid`) within the node
+    limit, every variable in the model's frame (which ``projection``, if
+    given, must be), and cubic cells to rounding of the node coordinates,
+    whose common spacing is returned for all three axes.
+    """
+    limit = DEFAULTS["limits"]["max_grid_nodes"]
+    if isinstance(model, xr.Dataset) and any(
+        v.size > limit for v in model.data_vars.values()
+    ):
+        raise ValueError(f"the 3D velocity model has more than {limit} nodes")
+    model = check_velocity_grid(model)
+    # variables without a grid_type are velocity grids (check_velocity_grid)
+    model = model.assign(
+        {
+            name: v.assign_attrs(grid_type="VELOCITY")
+            for name, v in model.data_vars.items()
+            if "grid_type" not in v.attrs
+        }
+    )
+    frame = projection_of(model)
+    assert frame is not None  # (check_velocity_grid)
+    for name, v in model.data_vars.items():
+        own = projection_of(v)
+        if own is not None and own != frame:
+            raise ValueError(
+                f"{name} is in projection {own.to_string()!r}, not the model's "
+                f"{frame.to_string()!r}"
+            )
+    if projection is not None and as_projection(projection) != frame:
+        raise ValueError(
+            f"projection {projection!r} is not the frame of the 3D velocity model "
+            f"({model.attrs['projection']!r}); leave it out"
+        )
+    origin, spacing, shape = geometry(model["vp"])
+    # spacings inferred from node coordinates differ in the last bits
+    if not np.allclose(spacing, spacing[0], rtol=1e-9, atol=0.0):
+        raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")
+    return model, list(origin), [spacing[0]] * 3, list(shape), frame
+
+
+def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
+    """``(models, origin, spacing, projection)`` of a 3D velocity model."""
+    model, origin, spacing, _, frame = _velocity_model(model, projection)
+    if mode != "3D":
+        raise ValueError(
+            "a 3D velocity model needs mode='3D' (2D grids assume a 1D model)"
+        )
+    models = []
+    for phase in phases:
+        name = _MODEL_VARIABLE.get(phase)
+        if name is None:
+            raise ValueError(f"phase must be 'P' or 'S', got {phase!r}")
+        if name not in model.data_vars:
+            raise ValueError(f"phase {phase} needs {name} in the 3D velocity model")
+        # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
+        models.append(_nll.model_grid(model[name].data, spacing[0]))
+    return models, origin, spacing, frame
+
+
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: VelocityModel,
+    velocity_model: VelocityModel | xr.Dataset,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -229,49 +309,55 @@ def travel_time_grids(
     directory=None,
     max_memory: int | None = None,
     solver: str | None = None,
-) -> list[Grid]:
+) -> dict[tuple[str, str], xr.DataArray | xr.Dataset]:
     """
-    Compute travel-time grids of a 1D velocity model for each station and phase.
+    Compute travel-time grids for each station and phase.
 
-    This is NonLinLoc's Vel2Grid and Grid2Time in one call. Two solvers
-    compute the times (``solver``), neither reproducing Grid2Time's numbers
-    exactly (see Notes). To reproduce NLLoc numbers, compute the grids with
-    NonLinLoc's Grid2Time and read them with :func:`read_grid`.
+    This is NonLinLoc's Vel2Grid and Grid2Time in one call, for a 1D model
+    or a 3D model grid. Two solvers compute the times (``solver``), neither
+    reproducing Grid2Time's numbers exactly (see Notes). To reproduce NLLoc
+    numbers, compute the grids with NonLinLoc's Grid2Time and read them
+    with :func:`aseis.core.grid.read_grid`.
 
     Parameters
     ----------
     stations : Inventory or DataFrame
         Station coordinates (see :func:`aseis.core.channel_table`); one
         grid per network, station and location, labelled ``NET_STA_LOC``
-        (:func:`station_label`), at the first channel's coordinates
-        (elevation and burial depth honoured).
-    velocity_model : VelocityModel
+        (:func:`aseis.core.grid.station_label`), at the first channel's
+        coordinates (elevation and burial depth honoured).
+    velocity_model : VelocityModel or xarray.Dataset
         Layered model, depths in km below sea level; the top layer is
-        extended up to the highest station.
+        extended up to the highest station. Or a 3D model grid
+        (:func:`aseis.core.velocity.velocity_grid`, equal spacings on all
+        axes): the grids are on its nodes and in its frame (see Notes).
     projection : Projection or str, optional
-        Map projection (or TRANS string) of the rectangular frame; by
-        default azimuthal equidistant around the mean station position.
+        Map projection (:class:`aseis.core.proj.Projection` or its text) of
+        the rectangular frame; by default azimuthal equidistant around the
+        mean station position, or the frame of a 3D model (any other is a
+        ``ValueError``).
     phases : sequence of str, default ("P", "S")
         Phases to compute: ``"P"`` and/or ``"S"``.
     grid_spacing : float, default 0.5
-        Node spacing (km).
+        Node spacing (km); 1D models only.
     margin : float, default 30.0
         Horizontal margin (km) around the stations; the grids cover the
         stations plus ``margin``, which holds the default search grid of
         :func:`locate` (2D grids reach from each station to the far
-        corners of that box).
+        corners of that box); 1D models only.
     max_distance : float, optional
         Reach (km) of 2D grids from each station, instead of ``margin``.
     max_depth : float, default 40.0
-        Bottom of the grids (km below sea level).
+        Bottom of the grids (km below sea level); 1D models only.
     top : float, optional
         Top of the grids (km below sea level, negative above); the grids
         always reach one node above the highest station, so a deeper
-        ``top`` has no effect.
-    mode : str, default "2D"
+        ``top`` has no effect; 1D models only.
+    mode : str, default "2D" ("3D" with a 3D model)
         ``"2D"`` (distance-depth grids, enough for a 1D model) or ``"3D"``.
     angles : bool, default True
-        Also compute take-off angles (attached as ``grid.angles``).
+        Also compute take-off angles (packed, see
+        :func:`aseis.core.grid.unpack_angles`).
     labels : sequence of str, optional
         Compute the grids of these station labels only; they are still
         sized, and the default projection centred, from all ``stations``.
@@ -288,13 +374,13 @@ def travel_time_grids(
 
     Returns
     -------
-    list of Grid
-        One ``TIME2D`` or ``TIME`` grid per station and phase, with
-        ``source``, ``phase``, ``projection`` and ``angles``. Stations
-        whose grid fails (e.g. below the grid) are left out with a
-        :class:`GridFailedWarning`. Results share unchanged objects with
-        the input; deepcopy to edit them (a given :class:`Projection` is
-        the grids' own ``projection``).
+    dict
+        ``{(label, phase): grid}``: a ``TIME2D`` or ``TIME`` grid
+        (:mod:`aseis.core.grid`) per station and phase with ``station``,
+        ``source``, ``phase`` and ``projection`` attrs, or with ``angles`` a
+        Dataset of ``time`` and packed ``angles``. Stations whose grid
+        fails (e.g. below the grid, or outside a 3D model) are left out
+        with a :class:`GridFailedWarning`.
 
     Notes
     -----
@@ -319,12 +405,45 @@ def travel_time_grids(
       from Grid2Time by at most 0.7% (2D) and 1.2% (3D) of the travel
       time, 1.4% with a low-velocity zone.
 
+    A 3D model holds cell values, as NonLinLoc's model grids do: the value
+    at a node is the velocity of the cell that extends from it in +x, +y
+    and +depth. Each is converted to Grid2Time's slowness times length
+    (``spacing / velocity``) and the times are computed on the model's
+    nodes, so a 1D model sampled with
+    :meth:`aseis.core.velocity.VelocityModel.to_grid` on the nodes of a 1D
+    call's 3D grids gives those grids exactly. ``grid_spacing``,
+    ``margin``, ``max_distance``, ``max_depth`` and ``top`` are refused
+    with a 3D model, and so is ``mode="2D"``. A station outside the model
+    fails with a :class:`GridFailedWarning`.
+
     ``max_memory`` counts each station running as 20 bytes per travel-time
     grid node plus 3.6 MB for the refined grid around the station in 3D
     with ``"fmm"``, and 8 bytes per node, 12 per node of a 2D grid, plus a
     few MB with ``"plfd"``. Finished grids are not counted; with
     ``directory`` they are not held in memory either.
     """
+    three_d = isinstance(velocity_model, xr.Dataset)
+    if three_d:
+        given = [
+            n
+            for n, v in zip(
+                _SIZING,
+                (grid_spacing, margin, max_distance, max_depth, top),
+                strict=True,
+            )
+            if v is not None
+        ]
+        if given:
+            raise ValueError(
+                f"{', '.join(given)}: a 3D velocity model's grids are on its own "
+                "nodes; leave these out"
+            )
+        mode = "3D" if mode is None else mode
+    elif not isinstance(velocity_model, VelocityModel):
+        raise ValueError(
+            "velocity_model is a VelocityModel or a 3D model grid "
+            f"(xarray.Dataset), not {type(velocity_model).__name__}"
+        )
     spacing = float(_default("grid_spacing", grid_spacing))
     margin = float(_default("margin", margin))
     max_depth = float(_default("max_depth", max_depth))
@@ -336,6 +455,13 @@ def travel_time_grids(
         raise ValueError(f"max_memory must be >= 0, got {max_memory}")
     if mode not in ("2D", "3D"):
         raise ValueError(f"mode must be '2D' or '3D', got {mode!r}")
+    phases = list(phases)
+    if not phases:
+        raise ValueError("no phases")
+    if three_d:
+        models, origin, spacings, projection = _model_inputs(
+            velocity_model, phases, projection, mode
+        )
     if directory is not None:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -361,6 +487,65 @@ def travel_time_grids(
     projection = as_projection(projection)
     assert projection is not None  # (not None in, not None out)
     x, y = projection.to_xy(lat, lon)
+    outside = [k for k, a, b in zip(rows, x, y, strict=True) if not np.isfinite(a + b)]
+    if outside:
+        raise ValueError(
+            f"stations outside the domain of projection {projection.to_string()!r}: "
+            f"{outside}"
+        )
+    xyz = np.column_stack([x, y, z])[np.isin(list(rows), lab)]
+    if not three_d:
+        model = cast(VelocityModel, velocity_model)
+        models, origin, spacings = _layer_inputs(
+            model, x, y, z, phases, spacing, margin, max_distance, max_depth, top, mode
+        )
+    res = _nll.grid2time(
+        models,
+        origin,
+        spacings,
+        lab,
+        xyz,
+        phase=phases,
+        mode=mode,
+        angles=angles,
+        max_memory=max_memory,
+        directory=None if directory is None else str(directory),
+        projection=projection,
+        solver=solver,
+    )
+    jobs = [
+        (phase, label, sxyz)
+        for phase in phases
+        for label, sxyz in zip(lab, xyz, strict=True)
+    ]
+    out, failed = {}, []
+    for (phase, label, sxyz), r in zip(jobs, res, strict=True):
+        if "error" in r:
+            failed.append(f"{label} {phase}: {r['error']}")
+            continue
+        if "root" in r:
+            out[label, phase] = read_grid(r["root"] + ".time", phase=phase)
+            continue
+        attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
+        out[label, phase] = _time_grid(r, mode, origin, spacings, projection, attrs)
+    _warn(GridFailedWarning, "travel-time grid(s) failed", failed)
+    return out
+
+
+def _layer_inputs(
+    model: VelocityModel,
+    x,
+    y,
+    z,
+    phases,
+    spacing,
+    margin,
+    max_distance,
+    max_depth,
+    top,
+    mode,
+):
+    """``(models, origin, spacing)`` of the grids of a 1D model around the stations."""
     z_top = math.floor(z.min() / spacing) * spacing - spacing
     if top is not None:
         z_top = min(z_top, math.floor(float(top) / spacing) * spacing)
@@ -388,95 +573,83 @@ def travel_time_grids(
         ny = math.ceil((y.max() + margin - y0) / spacing) + 1
         shape = [nx, ny, nz]
         origin = [x0, y0, z_top]
-    layers = _layers(velocity_model, z_top)
-    xyz = np.column_stack([x, y, z])[np.isin(list(rows), lab)]
-    phases = list(phases)
-    if not phases:
-        raise ValueError("no phases")
+    layers = _layers(model, z_top)
     # all phases in one call: their stations share the threads
     models = [
         _nll.vel2grid(layers, shape, origin, [spacing] * 3, wave=phase)
         for phase in phases
     ]
-    res = _nll.grid2time(
-        models,
-        origin,
-        [spacing] * 3,
-        lab,
-        xyz,
-        phase=phases,
-        mode=mode,
-        angles=angles,
-        max_memory=max_memory,
-        directory=None if directory is None else str(directory),
-        transform=projection.transform,
-        solver=solver,
-    )
-    jobs = [
-        (phase, label, sxyz)
-        for phase in phases
-        for label, sxyz in zip(lab, xyz, strict=True)
-    ]
-    out, failed = [], []
-    two = "2D" if mode == "2D" else ""
-    for (phase, label, sxyz), r in zip(jobs, res, strict=True):
-        if "error" in r:
-            failed.append(f"{label} {phase}: {r['error']}")
-            continue
-        if "root" in r:
-            out.append(read_grid(r["root"] + ".time", phase=phase))
-            continue
-        src = (label, *map(float, sxyz))
-        ang = None
-        if angles:
-            ang = Grid(
-                r["angles"],
-                origin,
-                [spacing] * 3,
-                f"ANGLE{two}",
-                projection=projection,
-                source=src,
-                phase=phase,
-            )
-        out.append(
-            Grid(
-                r["times"],
-                origin,
-                [spacing] * 3,
-                f"TIME{two}",
-                projection=projection,
-                source=src,
-                phase=phase,
-                angles=ang,
-            )
-        )
-    _warn(GridFailedWarning, "travel-time grid(s) failed", failed)
-    return out
+    return models, origin, [spacing] * 3
 
 
 # ------------------------------------------------------------- locate
 
 
-def _grid_inputs(grids: Sequence[Grid]) -> dict:
-    """The parallel ``grid_*`` lists of the binding."""
-    sources = []
-    for g in grids:
-        if not g.grid_type.startswith("TIME") or g.source is None or g.phase is None:
+def _grid_list(grids) -> list:
+    """The grids of a ``{key: grid}`` mapping or an iterable of grids."""
+    if isinstance(grids, xr.DataArray | xr.Dataset):
+        raise ValueError(
+            "grids is a mapping or a sequence of travel-time grids, not one grid"
+        )
+    items = list(grids.values() if isinstance(grids, Mapping) else grids)
+    for g in items:
+        if not isinstance(g, xr.DataArray | xr.Dataset):
             raise ValueError(
-                f"{g!r}: locate needs TIME/TIME2D grids with a source and a phase"
+                f"a travel-time grid is an xarray DataArray or Dataset, not "
+                f"{type(g).__name__}"
             )
-        sources.append(g.source)
+        check_grid(g)
+    return items
+
+
+def _time_and_angles(g) -> tuple[xr.DataArray, xr.DataArray | None]:
+    """The time grid and the packed angle grid (or None) of a travel-time grid."""
+    if isinstance(g, xr.DataArray):
+        return g, None
+    if "time" not in g.data_vars:
+        raise ValueError("a travel-time Dataset needs a 'time' grid")
+    return g["time"], g.get("angles")
+
+
+def _grid_phase(g):
+    """The phase of a travel-time grid: of its time grid, else its own."""
+    return _time_and_angles(g)[0].attrs.get("phase", g.attrs.get("phase"))
+
+
+def _grid_inputs(grids) -> dict:
+    """The parallel ``grid_*`` lists of the binding."""
+    times, angles, labels, phases, modes, origins, spacings, sources = (
+        [] for _ in range(8)
+    )
+    for g in _grid_list(grids):
+        t, a = _time_and_angles(g)
+        kind = t.attrs["grid_type"]
+        phase = _grid_phase(g)
+        if kind not in ("TIME", "TIME2D") or not isinstance(phase, str):
+            raise ValueError(
+                f"locate needs TIME/TIME2D grids with a station, a source and a "
+                f"phase; got a {kind} grid with phase {phase!r}"
+            )
+        if a is not None and a.attrs["grid_type"] != kind.replace("TIME", "ANGLE"):
+            raise ValueError(f"the angles of a {kind} grid must be its ANGLE grid")
+        values, origin, spacing = nll_arrays(t)
+        times.append(values)
+        angles.append(None if a is None else nll_arrays(a)[0])
+        labels.append(t.attrs["station"])
+        phases.append(phase)
+        modes.append("2D" if t.ndim == 2 else "3D")
+        origins.append(origin)
+        spacings.append(spacing)
+        sources.append(t.attrs["source"])
     return {
-        "grid_times": [g.data for g in grids],
-        "grid_station": [s.label for s in sources],
-        "grid_phase": [g.phase for g in grids],
-        "grid_mode": ["2D" if g.is_2d else "3D" for g in grids],
-        "grid_origin": np.array([g.origin for g in grids], dtype=float).reshape(-1, 3),
-        "grid_spacing": np.array([g.spacing for g in grids], dtype=float).reshape(
-            -1, 3
-        ),
-        "grid_source": np.array([s[1:] for s in sources], dtype=float).reshape(-1, 3),
-        "grid_angles": [None if g.angles is None else g.angles.data for g in grids],
+        "grid_times": times,
+        "grid_station": labels,
+        "grid_phase": phases,
+        "grid_mode": modes,
+        "grid_origin": np.array(origins, dtype=float).reshape(-1, 3),
+        "grid_spacing": np.array(spacings, dtype=float).reshape(-1, 3),
+        "grid_source": np.array(sources, dtype=float).reshape(-1, 3),
+        "grid_angles": angles,
     }
 
 
@@ -486,7 +659,7 @@ def locate_arrays(
     time,
     error,
     offsets,
-    grids: Sequence[Grid],
+    grids,
     search_grid,
     *,
     weight=None,
@@ -523,7 +696,7 @@ def locate_arrays(
     Parameters
     ----------
     station : sequence of str
-        Station label of each pick, matching a grid's ``source.label``.
+        Station label of each pick, matching a grid's ``station`` attr.
     phase : sequence of str
         Phase of each pick, mapped to a grid phase with ``phase_ids``; a
         leading ``*`` gives the pick zero weight and ``$`` phases are
@@ -535,10 +708,13 @@ def locate_arrays(
     offsets : array_like of int
         Length events + 1: picks ``offsets[i]:offsets[i + 1]`` are event
         ``i``.
-    grids : sequence of Grid
-        Travel-time grids (``TIME``/``TIME2D`` with source and phase;
-        float32 or float64 data, e.g. memory-mapped, used without copying),
-        with optional angle grids.
+    grids : mapping or iterable of grids
+        Travel-time grids (:mod:`aseis.core.grid`), e.g. the result of
+        :func:`travel_time_grids` or grids read with
+        :func:`aseis.core.grid.read_grid`: ``TIME``/``TIME2D`` DataArrays
+        with ``station``, ``source`` and ``phase`` attrs, or Datasets of
+        ``time`` and packed ``angles``; float32 or float64 values of any
+        strides (e.g. memory-mapped) are used without copying.
     search_grid : tuple
         ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; km, z
         depth below sea level). Every grid of a pick must cover it, or the
@@ -590,8 +766,9 @@ def locate_arrays(
         ``LOCPHASEID`` ``(phase, [codes])`` pairs; by default P: ``P p Pn
         Pg``, S: ``S s Sn Sg``.
     projection : Projection or str, optional
-        Map projection (or TRANS string) from the rectangular frame to
-        latitudes and longitudes, normally that of the grids; see Notes.
+        Map projection (:class:`aseis.core.proj.Projection` or its text)
+        from the rectangular frame to latitudes and longitudes, normally
+        that of the grids; see Notes.
     delays : sequence of (str, str, float), default ()
         ``LOCDELAY`` ``(station, phase, delay s)``, subtracted from the pick
         times.
@@ -655,10 +832,10 @@ def locate_arrays(
     ``search_grid`` coverage: a 2D grid must reach the search grid's far
     corners from its station, and its top and bottom.
 
-    ``projection``: without one (None or ``"NONE"``) the location is in the
-    rectangular frame only: ``latitude``, ``longitude`` and
-    ``expectation_latlon`` are NaN (NLLoc's ``TRANS NONE`` writes y and x
-    there) and azimuths are clockwise from the y axis. Ellipse and
+    ``projection``: without one (None or ``"NONE"``, the identity) the
+    location is in the rectangular frame only: ``latitude``, ``longitude``
+    and ``expectation_latlon`` are NaN (NLLoc's ``TRANS NONE`` writes y and
+    x there) and azimuths are clockwise from the y axis. Ellipse and
     ellipsoid azimuths are always in the rectangular frame (clockwise from
     its y axis), whereas ``arrival_azimuth`` and ``arrival_ray_azimuth``
     are geographic.
@@ -703,7 +880,7 @@ def locate_arrays(
         "use_prior_weights": use_prior_weights,
         "angles": angles,
         "phase_ids": phase_ids,
-        "projection": None if projection is None else projection.trans,
+        "projection": projection,
         "delays": delays,
         "exclude": exclude,
         "seed": seed,
@@ -724,7 +901,7 @@ def locate_arrays(
         search_spacing=[float(v) for v in spacing],
         **kwargs,
     )
-    if projection is None or projection.name == "NONE":
+    if projection is None or projection.kind == "identity":
         # no map projection: NLLoc's TRANS NONE puts y and x there
         for key in ("latitude", "longitude", "expectation_latlon"):
             out[key].fill(np.nan)
@@ -734,7 +911,7 @@ def locate_arrays(
     return out
 
 
-def pdf_grid(result: dict, event: int, search_grid) -> Grid:
+def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.DataArray:
     """
     Return the grid-search pdf of one event as a ``PROB_DENSITY`` grid.
 
@@ -747,11 +924,14 @@ def pdf_grid(result: dict, event: int, search_grid) -> Grid:
         Event index in ``result``.
     search_grid : tuple
         The ``(shape, origin, spacing)`` search grid of that call.
+    projection : Projection or str, optional
+        The frame of the search grid, stored in the grid's attrs.
 
     Returns
     -------
-    Grid
-        ln pdf at each search node (NaN where a pick has no travel time).
+    xarray.DataArray
+        A ``PROB_DENSITY`` grid (:mod:`aseis.core.grid`): ln pdf at each
+        search node (NaN where a pick has no travel time).
 
     Raises
     ------
@@ -764,9 +944,10 @@ def pdf_grid(result: dict, event: int, search_grid) -> Grid:
         raise ValueError(
             "the result has no grid-search pdf for this event (keep_pdf, search='grid')"
         )
-    return Grid(
+    return make_grid(
         np.ascontiguousarray(rows[:, 6]).reshape(tuple(shape)),
-        origin,
-        spacing,
-        "PROB_DENSITY",
+        origin=origin,
+        spacing=spacing,
+        grid_type="PROB_DENSITY",
+        projection=projection,
     )

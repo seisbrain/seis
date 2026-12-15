@@ -8,6 +8,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+import xarray as xr
 from aseis._aseis import nonlinloc as _nll
 from nll_helpers import (
     MODEL,
@@ -24,8 +25,10 @@ from obspy.core.event import Event, Pick, QuantityError, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
 
 from aseis import nonlinloc as nll
+from aseis.core import grid as G
 from aseis.core import warnings as aw
 from aseis.core.params import Defaults
+from aseis.core.proj import Projection, as_projection
 from aseis.core.velocity import VelocityModel
 from aseis.nonlinloc._catalog import _search_grid
 from aseis.testing import make_synthetic_dataset
@@ -318,11 +321,11 @@ def test_nothing_to_locate(synthetic):
 def test_given_grids_and_their_projection(synthetic):
     """Grids carry the projection; locate uses it, and refuses a mix."""
     ds = synthetic
-    proj = nll.Projection.azimuthal_equidistant(40.0, -120.0, rotation=20.0)
+    proj = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 20.0")
     grids = nll.travel_time_grids(
         ds.inventory, ds.model, projection=proj, max_distance=150.0, max_depth=40.0
     )
-    assert len(grids) == 32 and {g.phase for g in grids} == {"P", "S"}
+    assert len(grids) == 32 and {p for _, p in grids} == {"P", "S"}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         cat = nll.locate(ds.catalog, ds.inventory, grids=grids)
@@ -333,40 +336,33 @@ def test_given_grids_and_their_projection(synthetic):
             < 0.1
         )
         assert proj.trans in o.comments[-1].text
-    # rotated frame: the east-north errors are those of the rotated
-    # covariance; the ellipsoid azimuth is geographic
-    other = [
-        *grids[:-1],
-        nll.Grid(
-            grids[-1].data,
-            grids[-1].origin,
-            grids[-1].spacing,
-            "TIME2D",
-            projection=PROJECTION,
-            source=grids[-1].source,
-            phase="S",
-        ),
-    ]
+    # the grids as a list and as the mapping locate alike
+    as_list = nll.locate(ds.catalog[:1], ds.inventory, grids=list(grids.values()))
+    assert as_list[0].preferred_origin().latitude == cat[0].preferred_origin().latitude
+    keys = list(grids)
+
+    def framed(g, projection):
+        """``g`` in another frame (or none): attrs only, same values."""
+        out = g.copy()
+        for v in (out, *out.data_vars.values()):
+            v.attrs.pop("nll_transform", None)
+            v.attrs.pop("projection", None)
+            if projection is not None:
+                v.attrs["projection"] = as_projection(projection).to_string()
+        return out
+
+    other = dict(grids)
+    other[keys[-1]] = framed(grids[keys[-1]], PROJECTION)
     with pytest.raises(ValueError, match="different projections"):
         nll.locate(ds.catalog, ds.inventory, grids=other)
-
-    def bare(g, projection=None):
-        return nll.Grid(
-            g.data,
-            g.origin,
-            g.spacing,
-            g.grid_type,
-            projection=projection,
-            source=g.source,
-            phase=g.phase,
-        )
-
     # grids with and without a projection
+    other[keys[-1]] = framed(grids[keys[-1]], None)
     with pytest.raises(ValueError, match="different projections"):
-        nll.locate(ds.catalog, ds.inventory, grids=[*grids[:-1], bare(grids[-1])])
-    # TRANSFORM NONE grids (None or "NONE"): an explicit projection is needed
+        nll.locate(ds.catalog, ds.inventory, grids=other)
+    # TRANSFORM NONE grids (no projection or the identity): an explicit
+    # projection is needed
     for p in (None, "NONE"):
-        none = [bare(g, p) for g in grids]
+        none = [framed(g, p) for g in grids.values()]
         with pytest.raises(ValueError, match="no map projection"):
             nll.locate(ds.catalog, ds.inventory, grids=none)
         cat = nll.locate(ds.catalog[:1], ds.inventory, grids=none, projection=proj)
@@ -378,6 +374,22 @@ def test_given_grids_and_their_projection(synthetic):
         nll.locate(ds.catalog, ds.inventory, grids=grids, projection=PROJECTION)
     with pytest.raises(ValueError, match="velocity_model or grids"):
         nll.locate(ds.catalog, ds.inventory)
+    # not grids
+    for bad, match in (
+        (grids[keys[0]], "not one grid"),
+        ([np.zeros(3)], "DataArray or Dataset"),
+        ([grids[keys[0]]["angles"]], "TIME/TIME2D"),
+        ([grids[keys[0]].drop_vars("time")], "'time' grid"),
+        ([grids[keys[0]].assign(angles=grids[keys[0]]["time"])], "ANGLE"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            nll.locate(ds.catalog, ds.inventory, grids=bad)
+    # a PROJ frame (no NonLinLoc form) is named by its text in the comments
+    tm = Projection.from_proj("tmerc", "WGS84", 40.0, -120.0)
+    cat = nll.locate(
+        ds.catalog[:1], ds.inventory, grids=[framed(g, tm) for g in grids.values()]
+    )
+    assert tm.to_string() in cat[0].preferred_origin().comments[-1].text
 
 
 def _true_gap(lat, lon, inventory) -> float:
@@ -455,14 +467,15 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
     ds = synthetic
     kw = dict(mode=mode, grid_spacing=1.0, phases=["P", "S"])
     every = nll.travel_time_grids(ds.inventory, ds.model, **kw)
-    labels = sorted({g.source.label for g in every})[:3]
+    labels = sorted({label for label, _ in every})[:3]
     some = nll.travel_time_grids(ds.inventory, ds.model, labels=labels, **kw)
-    same = [g for g in every if g.source.label in labels]
-    assert len(some) == len(same) == 6
-    for a, b in zip(some, same, strict=True):
-        assert (a.source, a.phase, a.projection) == (b.source, b.phase, b.projection)
-        assert (a.shape, a.origin) == (b.shape, b.origin)
-        np.testing.assert_array_equal(a.data, b.data)
+    same = {k: g for k, g in every.items() if k[0] in labels}
+    assert len(some) == len(same) == 6 and list(some) == list(same)
+    for k, a in some.items():
+        b = same[k]
+        assert a.attrs == b.attrs and a["time"].attrs == b["time"].attrs
+        assert G.geometry(a) == G.geometry(b)
+        np.testing.assert_array_equal(a["time"].values, b["time"].values)
     # events picked only at those stations
     cat = ds.catalog.copy()
     for event in cat:
@@ -536,7 +549,7 @@ def test_search_grid_above_the_travel_time_grids():
     as ``grid_too_small``, and the event is not located for that reason."""
     grids = small_grids()
     arrays = pick_arrays(grids, [(2.0, -1.5, 6.0)], [500.0])
-    top = min(g.origin[2] for g in grids)
+    top = min(G.geometry(g)[0][-1] for g in grids.values())
     high = (SEARCH[0], [*SEARCH[1][:2], top - 2.0], SEARCH[2])
     res = nll.locate_arrays(**arrays, grids=grids, search_grid=high)
     assert nll.REASONS[int(res["reason"][0])] == "grid_too_small"
@@ -553,19 +566,13 @@ def test_phase_codes_select_grids(synthetic):
     grids = nll.travel_time_grids(
         ds.inventory, ds.model, projection=PROJECTION, max_distance=150.0
     )
-    pn = [
-        nll.Grid(
-            g.data - np.float32(0.5),
-            g.origin,
-            g.spacing,
-            g.grid_type,
-            projection=g.projection,
-            source=g.source,
-            phase="Pn",
+    pn = {
+        (label, "Pn"): (g["time"] - np.float32(0.5)).assign_attrs(
+            g["time"].attrs, phase="Pn"
         )
-        for g in grids
-        if g.phase == "P"
-    ]
+        for (label, phase), g in grids.items()
+        if phase == "P"
+    }
     cat = ds.catalog.copy()
     event = cat[0]
     p = next(p for p in event.picks if p.phase_hint == "P")
@@ -575,7 +582,7 @@ def test_phase_codes_select_grids(synthetic):
     p.phase_hint = "Pn"
     p.time -= 0.5
     event.picks.append(pg)
-    out = nll.locate(cat[:1], ds.inventory, grids=grids + pn)
+    out = nll.locate(cat[:1], ds.inventory, grids={**grids, **pn})
     res = {
         str(a.pick_id): (a.phase, a.time_residual, a.time_weight)
         for a in out[0].preferred_origin().arrivals
@@ -610,7 +617,7 @@ def test_rotation_does_not_change_geographic_results(synthetic):
         e.picks = [p for p in e.picks if p.waveform_id.station_code in east]
     out = []
     for rot in (0.0, 30.0):
-        proj = nll.Projection.azimuthal_equidistant(40.0, -120.0, rotation=rot)
+        proj = Projection.from_trans(f"AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 {rot}")
         grids = nll.travel_time_grids(
             ds.inventory, ds.model, projection=proj, max_distance=150.0, max_depth=30.0
         )
@@ -666,16 +673,19 @@ def test_travel_time_grids_options():
         phases=["P"],
         labels=["XX_S00_--", "XX_S01_--"],
     )
-    assert [g.source.label for g in g3] == ["XX_S00_--", "XX_S01_--"]
-    g = g3[0]
-    assert g.grid_type == "TIME" and g.angles is None and g.phase == "P"
-    assert g.source.z == pytest.approx(-0.3)  # 300 m elevation
-    assert g.origin[2] <= -0.3 and g.shape[0] > 2
+    assert list(g3) == [("XX_S00_--", "P"), ("XX_S01_--", "P")]
+    g = g3["XX_S00_--", "P"]
+    assert g.attrs["grid_type"] == "TIME" and g.attrs["phase"] == "P"
+    assert isinstance(g, xr.DataArray)  # no angles
+    sx, sy, sz = g.attrs["source"]
+    assert sz == pytest.approx(-0.3)  # 300 m elevation
+    origin, _, shape = G.geometry(g)
+    assert origin[2] <= -0.3 and shape[0] > 2
     # interpolated between the nodes around the source (1 km apart, 5 km/s)
-    t = g.travel_time(g.source.x, g.source.y, g.source.z)
-    assert 0 <= t[0] < math.sqrt(3) / 5
-    t = g.travel_time(g.source.x + 3.0, g.source.y + 4.0, 0.0)
-    assert t[0] == pytest.approx(5.0 / 5.0, rel=0.02)
+    t = G.travel_time(g, sx, sy, sz)
+    assert 0 <= t < math.sqrt(3) / 5
+    t = G.travel_time(g, sx + 3.0, sy + 4.0, 0.0)
+    assert t == pytest.approx(5.0 / 5.0, rel=0.02)
     with pytest.raises(ValueError, match="mode"):
         nll.travel_time_grids(sta, MODEL, mode="1D")
     with pytest.raises(ValueError, match=r"not among the stations: \['nope'\]"):
@@ -692,9 +702,22 @@ def test_travel_time_grids_options():
     # default projection: centred on the stations
     g = nll.travel_time_grids(
         sta, MODEL, max_depth=5.0, grid_spacing=1.0, phases=["S"]
-    )[0]
-    assert g.projection.name == "AZIMUTHAL_EQUIDIST"
-    assert g.projection.origin == pytest.approx((40.0, -120.0), abs=0.05)
+    )["XX_S00_--", "S"]
+    p = G.projection_of(g)
+    assert p.kind == "aeqd_sphere" and p.rotation == 0.0
+    assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
+    with pytest.raises(ValueError, match="VelocityModel"):
+        nll.travel_time_grids(sta, "model")
+    # transverse Mercator: stations beyond its domain (85 degrees from the
+    # central meridian on the equator) are refused
+    tm = Projection.from_trans("TRANS_MERC WGS-84 40 -120 0")
+    assert len(nll.travel_time_grids(sta, MODEL, projection=tm, max_depth=5.0)) == 16
+    with pytest.raises(ValueError, match=r"domain .*\['XX_S00_--'\]"):
+        nll.travel_time_grids(
+            sta.assign(latitude=[0.0] + [40.0] * 7, longitude=[-35.0] + [-120.0] * 7),
+            MODEL,
+            projection=tm,
+        )
 
 
 def test_travel_time_grids_solvers(tmp_path):
@@ -710,12 +733,12 @@ def test_travel_time_grids_solvers(tmp_path):
     by_solver = {}
     for solver in ("fmm", "plfd"):
         grids = nll.travel_time_grids(sta, MODEL, solver=solver, **kw)
-        assert [g.phase for g in grids] == ["P"] * 8 + ["S"] * 8
-        assert [g.source[0] for g in grids] == labels * 2
+        assert list(grids) == [(k, p) for p in "PS" for k in labels]
         by_solver[solver] = grids
-    for a, b in zip(by_solver["fmm"], by_solver["plfd"], strict=True):
-        assert np.max(np.abs(a.data - b.data) / (1 + b.data)) < 0.02
-        assert np.any(a.data != b.data)
+    for k, a in by_solver["fmm"].items():
+        a, b = a["time"].values, by_solver["plfd"][k]["time"].values
+        assert np.max(np.abs(a - b) / (1 + b)) < 0.02
+        assert np.any(a != b)
     out = tmp_path / "grids"
     for bad, match in [({"solver": "PLFD"}, "solver"), ({"mode": "4D"}, "mode")]:
         with pytest.raises(ValueError, match=match):
@@ -763,22 +786,25 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     names = sorted(p.name for p in (tmp_path / "grids").iterdir())
     assert "aseis.P.XX_S00_--.time.buf" in names
     assert "aseis.S.XX_S06_--.angle.hdr" in names and len(names) == 4 * len(files)
-    by_key = {(g.phase, g.source.label): g for g in mem}
-    for g in files:
-        assert is_mapped(g.data) and is_mapped(g.angles.data)
-        m = by_key[g.phase, g.source.label]
-        assert g.grid_type == m.grid_type == "TIME2D"
-        assert g.projection == m.projection and g.source.label == m.source.label
+    for k, g in files.items():
+        t, a = g["time"], g["angles"]
+        assert is_mapped(t.values) and is_mapped(a.values)
+        m = mem[k]
+        assert t.attrs["grid_type"] == m["time"].attrs["grid_type"] == "TIME2D"
+        assert G.projection_of(g) == G.projection_of(m) == PROJECTION
+        assert g.attrs["station"] == m.attrs["station"] == k[0]
+        assert g.attrs["phase"] == k[1]
         # headers keep 6 decimals, as Grid2Time's
-        assert g.source[1:] == pytest.approx(m.source[1:], abs=1e-6)
-        np.testing.assert_array_equal(g.data, m.data)
+        assert g.attrs["source"] == pytest.approx(m.attrs["source"], abs=1e-6)
+        assert G.geometry(g) == G.geometry(m)
+        np.testing.assert_array_equal(t.values, m["time"].values)
         np.testing.assert_array_equal(
-            g.angles.data.view(np.uint32), m.angles.data.view(np.uint32)
+            a.values.view(np.uint32), m["angles"].values.view(np.uint32)
         )
     # rerun into the same directory without angles: the old angle grids go
     kw_plain = {**kw, "angles": False}
     again = nll.travel_time_grids(sta, MODEL, directory=tmp_path / "grids", **kw_plain)
-    assert all(g.angles is None for g in again)
+    assert all(isinstance(g, xr.DataArray) for g in again.values())
     assert not list((tmp_path / "grids").glob("*.angle.*"))
     with pytest.raises(ValueError, match="max_memory"):
         nll.travel_time_grids(sta, MODEL, max_memory=-1, **kw)
@@ -791,10 +817,11 @@ def test_travel_time_grids_to_a_directory(tmp_path):
 
 def test_dataframe_stations_with_locations():
     sta = stations().assign(location="00", channel="HHZ", depth=0.0)
-    (g,) = nll.travel_time_grids(
+    ((key, g),) = nll.travel_time_grids(
         sta, MODEL, labels=["XX_S03_00"], phases=["P"], max_depth=5.0
-    )
-    assert g.source.label == nll.station_label("XX", "S03", "00") == "XX_S03_00"
+    ).items()
+    assert key == ("XX_S03_00", "P")
+    assert g.attrs["station"] == nll.station_label("XX", "S03", "00") == "XX_S03_00"
     assert nll.station_label("XX", "S03") == "XX_S03_--"
 
 
@@ -819,15 +846,22 @@ def test_grid_search_pdf_and_arrays(synthetic):
     zs = np.unique(res["pdf"][:, 2])
     grid = ((len(xs), len(ys), len(zs)), (xs[0], ys[0], zs[0]), (2.0, 2.0, 2.0))
     pdf = nll.pdf_grid(res, 0, grid)
-    assert pdf.grid_type == "PROB_DENSITY" and pdf.shape == grid[0]
-    i = np.unravel_index(np.nanargmax(pdf.data), pdf.shape)
-    np.testing.assert_allclose(pdf.position(*i), res["hypocenter"][0], atol=1e-9)
+    assert pdf.attrs["grid_type"] == "PROB_DENSITY" and pdf.shape == grid[0]
+    assert G.geometry(pdf) == (grid[1], grid[2], grid[0])
+    assert G.projection_of(pdf) is None
+    i = np.unravel_index(np.nanargmax(pdf.values), pdf.shape)
+    best = [float(pdf[d].values[k]) for d, k in zip(pdf.dims, i, strict=True)]
+    np.testing.assert_allclose(best, res["hypocenter"][0], atol=1e-9)
     with pytest.raises(ValueError, match="no grid-search pdf"):
         nll.pdf_grid(res, 1, grid)
     # ln pdf normalized to unit integral
     dv = 2.0**3
-    assert np.nansum(np.exp(pdf.data)) * dv == pytest.approx(1.0, rel=1e-9)
-    assert np.nanmax(np.exp(pdf.data)) == pytest.approx(res["prob_max"][0], rel=1e-9)
+    assert np.nansum(np.exp(pdf.values)) * dv == pytest.approx(1.0, rel=1e-9)
+    assert np.nanmax(np.exp(pdf.values)) == pytest.approx(res["prob_max"][0], rel=1e-9)
+    # in a frame
+    framed = nll.pdf_grid(res, 0, grid, projection=PROJECTION)
+    assert G.projection_of(framed) == PROJECTION
+    np.testing.assert_array_equal(framed.values, pdf.values)
 
 
 def _scatter_checks(res, search_grid=None):
@@ -964,9 +998,9 @@ def test_station_frame_dataframe():
         labels=["XX_S00_--"],
         phases=["P"],
         max_depth=5.0,
-    )
-    assert g.source.z == pytest.approx(-0.2)
-    assert math.isfinite(g.travel_time(0.0, 0.0, 3.0)[0])
+    ).values()
+    assert g.attrs["source"][2] == pytest.approx(-0.2)
+    assert math.isfinite(G.travel_time(g, 0.0, 0.0, 3.0))
 
 
 def test_copy_or_inplace(synthetic):
@@ -1024,7 +1058,7 @@ def test_networks_across_the_antimeridian():
     centre = nll.core._centre_projection(
         np.array([0.0, 0.0]), np.array([179.0, -179.0])
     )
-    assert abs(abs(centre.origin[1]) - 180.0) < 1e-9
+    assert abs(abs(centre.longitude) - 180.0) < 1e-9
     # a dataset at longitude 0 turned by 179.95 degrees (picks unchanged)
     ds = make_synthetic_dataset(n_events=2, center=(-17.0, 0.0), seed=4)
 

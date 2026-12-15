@@ -1,11 +1,11 @@
 //! NonLinLoc Hypocenter-Phase ("hyp") output (`_WriteLocation`,
 //! `WriteArrival` with `NLL_FORMAT_VER_2`).
 
-use crate::angles::fold180;
+use crate::GridGeometry;
 use crate::cfmt::{e, lg};
-use crate::geometry::GridGeometry;
 use crate::locate::{EventLocation, Status, stats::qml_confidence_ellipsoid};
 use crate::obs::Arrival;
+use aseis_core::geo::fold180;
 use aseis_core::time::{CivilTime, days_from_civil};
 
 /// Run metadata written to a hyp file.
@@ -21,7 +21,7 @@ pub struct HypMeta {
     pub comment: String,
     /// Search grid (`GRID` line).
     pub grid: GridGeometry,
-    /// `TRANSFORM ...` line (see [`crate::MapProjection::transform_string`]).
+    /// `TRANSFORM ...` line (see [`crate::Projection::nll_transform_line`]).
     pub transform: String,
 }
 
@@ -426,7 +426,7 @@ END_NLLOC
             ("SIGNATURE".to_string(), "aseis   obs:./obs.nll".to_string())
         );
         let tr = e.text.iter().find(|t| t.0 == "TRANSFORM").unwrap();
-        assert!(crate::MapProjection::from_transform(&tr.1).is_ok());
+        assert!(crate::Projection::from_nll_transform(&tr.1).is_ok());
         assert_eq!(e.phases.len(), 1);
         let (a, v) = &e.phases[0];
         assert_eq!((a.station.as_str(), a.phase.as_str()), ("STA6", "P"));
@@ -480,7 +480,7 @@ END_NLLOC
             signature: "sig".into(),
             comment: "c".into(),
             grid: geo,
-            transform: crate::MapProjection::none().transform_string(),
+            transform: "TRANSFORM  NONE".to_string(),
         };
         let picks = vec![Arrival::new("A", "P", 18262, 1.5, 0.1)];
         loc.arrivals.push(crate::LocatedArrival {

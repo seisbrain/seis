@@ -1,86 +1,29 @@
-//! Grid values borrowed from the caller, travel-time grid views and the
-//! memory limits of the crate.
-//!
-//! Large read-only grids are never copied: [`GridValues`] borrows `f32`
-//! (the NonLinLoc file type, e.g. a memory-mapped `.buf`) or `f64` arrays
-//! with any strides, and all arithmetic is in `f64`.
+//! Travel-time grid views and the memory limit of the crate. Grid values
+//! are borrowed without a copy ([`GridValues`], shared with
+//! [`aseis_core::grid`]): `f32` (the NonLinLoc file type, e.g. a
+//! memory-mapped `.buf`) or `f64` arrays with any strides, all arithmetic
+//! in `f64`.
 
-use ndarray::{Array3, ArrayView3};
-
+use crate::GridGeometry;
 use crate::angles::{AngleValues, TakeOff, interp_angles};
 use crate::error::{NllError, Result};
-use crate::geometry::GridGeometry;
 use crate::grid2time::{Station, TimeGridMode};
 use crate::interp::{interp3, locate_cell};
 
-/// Largest number of nodes of a grid this crate allocates (model grids,
-/// travel-time grids, grids read into memory): 2^27 nodes, 1 GiB of `f64`.
-pub const MAX_GRID_NODES: usize = 1 << 27;
+pub use aseis_core::grid::{GridValues, MAX_GRID_NODES};
 
-/// Check that a grid of `shape` may be allocated (see [`MAX_GRID_NODES`])
-/// and return its number of nodes. Empty axes count as 1 in the check, so
-/// an empty grid cannot have other axes beyond the limit (which ndarray
-/// refuses).
+/// Check that a grid of `shape` may be allocated (at most
+/// [`MAX_GRID_NODES`] nodes, the limit of model grids, travel-time grids
+/// and grids read into memory) and return its number of nodes
+/// ([`aseis_core::grid::check_alloc`]).
 pub fn check_alloc(shape: [usize; 3], what: &str) -> Result<usize> {
-    let fits = shape
-        .iter()
-        .try_fold(1usize, |a, &n| a.checked_mul(n.max(1)))
-        .is_some_and(|n| n <= MAX_GRID_NODES);
-    if !fits {
-        return Err(NllError::InvalidParameter(format!(
-            "{what} grid {shape:?} has more than {MAX_GRID_NODES} nodes"
-        )));
-    }
-    Ok(shape.iter().product())
-}
-
-/// Scalar grid values: `f32` or `f64`, borrowed.
-#[derive(Clone, Copy, Debug)]
-pub enum GridValues<'a> {
-    /// Single precision (NonLinLoc `FLOAT` files).
-    F32(ArrayView3<'a, f32>),
-    /// Double precision.
-    F64(ArrayView3<'a, f64>),
-}
-
-impl<'a> From<ArrayView3<'a, f64>> for GridValues<'a> {
-    fn from(a: ArrayView3<'a, f64>) -> Self {
-        GridValues::F64(a)
-    }
-}
-
-impl<'a> From<ArrayView3<'a, f32>> for GridValues<'a> {
-    fn from(a: ArrayView3<'a, f32>) -> Self {
-        GridValues::F32(a)
-    }
-}
-
-impl GridValues<'_> {
-    /// Shape `[nx, ny, nz]`.
-    pub fn shape(&self) -> [usize; 3] {
-        let d = match self {
-            GridValues::F32(a) => a.dim(),
-            GridValues::F64(a) => a.dim(),
-        };
-        [d.0, d.1, d.2]
-    }
-
-    /// Value at a node, in `f64`.
-    #[inline]
-    pub fn get(&self, i: [usize; 3]) -> f64 {
-        match self {
-            GridValues::F32(a) => f64::from(a[i]),
-            GridValues::F64(a) => a[i],
-        }
-    }
-
-    /// Owned `f64` copy.
-    pub fn to_f64(&self) -> Array3<f64> {
-        match self {
-            GridValues::F32(a) => a.mapv(f64::from),
-            GridValues::F64(a) => a.to_owned(),
-        }
-    }
+    aseis_core::grid::check_alloc(shape, MAX_GRID_NODES, what)
+        .ok()
+        .ok_or_else(|| {
+            NllError::InvalidParameter(format!(
+                "{what} grid {shape:?} has more than {MAX_GRID_NODES} nodes"
+            ))
+        })
 }
 
 /// A travel-time grid of one station and phase, borrowing its arrays
@@ -196,6 +139,7 @@ impl<'a> TravelTimeGrid<'a> {
 mod tests {
     use super::*;
     use crate::angles::AngleGrid;
+    use ndarray::Array3;
 
     fn sta() -> Station {
         Station {

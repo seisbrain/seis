@@ -34,6 +34,27 @@ pub enum NllError {
     Io(#[from] std::io::Error),
 }
 
+impl From<aseis_core::grid::GridError> for NllError {
+    /// Grid errors keep their kind: invalid grids, header parse errors
+    /// (with the line), I/O; a projection error is an invalid parameter.
+    fn from(e: aseis_core::grid::GridError) -> Self {
+        use aseis_core::grid::GridError as G;
+        match e {
+            G::InvalidGrid(m) => NllError::InvalidGrid(m),
+            G::Parse { line, message } => NllError::Parse { line, message },
+            G::Io(e) => NllError::Io(e),
+            G::Proj(e) => e.into(),
+        }
+    }
+}
+
+impl From<aseis_core::proj::ProjError> for NllError {
+    /// A projection (`TRANS`) error is an invalid parameter.
+    fn from(e: aseis_core::proj::ProjError) -> Self {
+        NllError::InvalidParameter(format!("TRANS: {e}"))
+    }
+}
+
 /// Result alias of the crate.
 pub type Result<T> = std::result::Result<T, NllError>;
 

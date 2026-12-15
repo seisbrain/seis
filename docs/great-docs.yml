@@ -151,12 +151,9 @@ reference:
         - nonlinloc.locate
         - nonlinloc.locate_arrays
         - nonlinloc.travel_time_grids
-        - nonlinloc.Grid
-        - nonlinloc.Projection
+        - nonlinloc.pdf_grid
     - subtitle: NonLinLoc files
       contents:
-        - nonlinloc.read_grid
-        - nonlinloc.write_grid
         - nonlinloc.control_inputs
         - nonlinloc.parse_obs
         - nonlinloc.obs_inputs
@@ -222,6 +219,22 @@ reference:
         - core.station_table
         - core.channel_table
         - core.pick_table
+    - title: Grids, projections and 3D models
+      desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.
+      contents:
+        - core.velocity.velocity_grid
+        - core.velocity.check_velocity_grid
+        - core.proj.as_projection
+        - core.grid.make_grid
+        - core.grid.read_grid
+        - core.grid.write_grid
+        - core.grid.check_grid
+        - core.grid.time_dataset
+        - core.grid.interpolate
+        - core.grid.interpolate_latlon
+        - core.grid.travel_time
+        - core.grid.station_label
+        - core.grid.projection_of
     - title: Examples
       desc: Example datasets for trying out the programs.
       contents:

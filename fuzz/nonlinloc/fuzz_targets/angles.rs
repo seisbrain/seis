@@ -1,20 +1,17 @@
 #![no_main]
-//! Packed take-off angle words: unpack, pack, and angle grids from
-//! arbitrary travel times.
+//! Angle grids from arbitrary travel times (Grid2Time's angle grids; the
+//! packed words themselves are fuzzed in `fuzz/core`).
 
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::angles::{angles_from_times, pack, pack_split, unpack, unpack_split};
+use aseis_nonlinloc::angles::{angles_from_times, pack_split, unpack_split};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
-    let word = f32::from_le_bytes([b.u8(), b.u8(), b.u8(), b.u8()]);
-    let a = unpack(word);
-    let _ = unpack(pack(a));
     let shape = (1 + b.below(4), 1 + b.below(6), 1 + b.below(6));
     let n = shape.0 * shape.1 * shape.2;
     let times =

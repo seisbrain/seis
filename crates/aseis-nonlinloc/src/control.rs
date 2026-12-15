@@ -7,15 +7,15 @@
 //! that do not parse) keep their text as a single `text` field and are
 //! written back unchanged.
 
+use crate::GridGeometry;
+use crate::Projection;
 use crate::error::{NllError, Result, parse_err};
-use crate::geometry::GridGeometry;
 use crate::grid2time::{Station, TimeGridMode};
 use crate::locate::{
     DuplicatePolicy, Exclude, Gaussian, Gaussian2, LocateConfig, Method, OctTreeParams, Search,
     StationDelay,
 };
 use crate::obs::PhaseIds;
-use crate::projection::MapProjection;
 use crate::velocity::Layer;
 
 /// Field type of a statement schema.
@@ -369,10 +369,10 @@ impl Control {
     }
 
     /// `TRANS` projection (`NONE` if absent).
-    pub fn projection(&self) -> Result<MapProjection> {
+    pub fn projection(&self) -> Result<Projection> {
         match self.last("TRANS") {
-            None => Ok(MapProjection::none()),
-            Some(s) => MapProjection::parse(&s.text()["TRANS".len()..]),
+            None => Ok(Projection::identity()),
+            Some(s) => Ok(Projection::from_nll_trans(&s.text()["TRANS".len()..])?),
         }
     }
 
@@ -435,7 +435,9 @@ impl Control {
                         y: c[1],
                         z: c[2] - c[3],
                     }),
-                    "LATLON" => Ok(Station::from_latlon(label, c[0], c[1], c[2], c[3], &proj)),
+                    "LATLON" => Ok(crate::station_from_latlon(
+                        label, c[0], c[1], c[2], c[3], &proj,
+                    )),
                     t => Err(NllError::InvalidParameter(format!(
                         "GTSRCE type {t} not supported"
                     ))),
@@ -585,11 +587,11 @@ fn grid(s: &Statement) -> Result<GridGeometry> {
     let n = |k: &str| -> Result<usize> {
         usize::try_from(s.int(k)?).map_err(|_| missing(&s.keyword, k))
     };
-    GridGeometry::new(
+    Ok(GridGeometry::new(
         [n("x_num")?, n("y_num")?, n("z_num")?],
         [s.num("x_orig")?, s.num("y_orig")?, s.num("z_orig")?],
         [s.num("dx")?, s.num("dy")?, s.num("dz")?],
-    )
+    )?)
 }
 
 #[cfg(test)]
@@ -685,7 +687,7 @@ LOCTOPO_SURFACE topo.grd 1
         assert!(c.model_grid().is_err());
         assert!(c.time_mode().is_err());
         assert!(c.locate_config().is_err());
-        assert_eq!(c.projection().unwrap(), MapProjection::none());
+        assert_eq!(c.projection().unwrap(), Projection::identity());
         assert!(c.phase_ids().is("Pn", "P"));
         assert!(c.qual2err().is_none());
         let base =
@@ -717,5 +719,43 @@ LOCTOPO_SURFACE topo.grd 1
         assert_eq!(fmt_f(1e300), "1e300");
         assert_eq!(fmt_f(-2.5e-7), "-2.5e-7");
         assert_eq!(fmt_f(f64::NAN), "NaN");
+    }
+
+    /// `TRANS LAMBERT` and `TRANS_MERC` (the shared projection): a
+    /// degenerate Lambert cone is refused, where the original computes
+    /// garbage; a transverse Mercator point beyond the series' domain is
+    /// not finite (an error for a station), where the original's series
+    /// silently degrades.
+    #[test]
+    fn lambert_and_trans_merc() {
+        let p = |t: &str| {
+            Control::parse(&format!("TRANS {t}\n"))
+                .unwrap()
+                .projection()
+        };
+        let lcc = p("LAMBERT WGS-84 35 -118 33.5 36.5 -15").unwrap();
+        let (x, y) = lcc.to_xy(35.5, -117.5);
+        // pinned; tests/grids.rs checks LAMBERT against Grid2Time's headers
+        assert!((x - 29.4234153).abs() < 1e-6 && (y - 65.4120516).abs() < 1e-6);
+        for degenerate in [
+            "LAMBERT WGS-84 0 0 -10 10 0",
+            "LAMBERT WGS-84 0 0 -0.01 0.02 0",
+        ] {
+            let e = p(degenerate).unwrap_err().to_string();
+            assert!(e.contains("TRANS") && e.contains("parallels"), "{e}");
+        }
+        let tm = p("TRANS_MERC WGS-84 0 0 0").unwrap();
+        let (x, y) = tm.to_xy(0.0, 85.0);
+        assert!(!x.is_finite() && !y.is_finite());
+        let st = Control::parse(
+            "TRANS TRANS_MERC WGS-84 0 0 0\nGTSRCE FAR LATLON 0 85 0 0\nGTSRCE NEAR LATLON 0 1 0 0\n",
+        )
+        .unwrap()
+        .stations()
+        .unwrap();
+        assert!(!st[0].x.is_finite() && st[1].x.is_finite());
+        assert!(tm.to_xy(0.0, 60.0).0.is_finite());
+        let utm = p("TRANS_MERC WGS-84 35 -118 0 1 500000 0.9996").unwrap();
+        assert!((utm.to_xy(35.0, -118.0).0 - 500.0).abs() < 1e-9);
     }
 }

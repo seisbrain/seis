@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use aseis_core::rng::Rng;
 
 use super::OctTreeParams;
-use crate::geometry::GridGeometry;
+use crate::GridGeometry;
 
 /// A cell of the oct-tree.
 #[derive(Clone, Debug)]

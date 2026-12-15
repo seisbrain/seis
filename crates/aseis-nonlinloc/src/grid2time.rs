@@ -4,59 +4,32 @@
 use ndarray::{Array3, ArrayView3, s};
 use rayon::prelude::*;
 
+use crate::GridGeometry;
+use crate::Projection;
 use crate::angles::{AngleGrid, angles_from_times};
 use crate::error::{NllError, Result};
-use crate::geometry::GridGeometry;
 use crate::grid::{GridValues, TravelTimeGrid, check_alloc};
-use crate::projection::MapProjection;
 
-/// A station (Grid2Time source, `GTSRCE`) in rectangular coordinates (km).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Station {
-    /// Station label (time grid file label).
-    pub label: String,
-    /// East (km).
-    pub x: f64,
-    /// North (km).
-    pub y: f64,
-    /// Depth (km, positive down; negative above sea level).
-    pub z: f64,
-}
+/// A station (Grid2Time source, `GTSRCE`) in rectangular coordinates (km):
+/// the source of a grid header ([`aseis_core::grid::Source`]).
+pub type Station = aseis_core::grid::Source;
 
-impl Station {
-    /// Station from geographic coordinates (`GTSRCE label LATLON lat lon
-    /// depth elev`): `z = depth - elevation` (km).
-    pub fn from_latlon(
-        label: &str,
-        lat: f64,
-        lon: f64,
-        depth: f64,
-        elevation: f64,
-        proj: &MapProjection,
-    ) -> Self {
-        let (x, y) = proj.to_xy(lat, lon);
-        Self {
-            label: label.to_string(),
-            x,
-            y,
-            z: depth - elevation,
-        }
-    }
-
-    /// Coordinates `[x, y, z]` (km).
-    pub fn position(&self) -> [f64; 3] {
-        [self.x, self.y, self.z]
-    }
-
-    /// Epicentral distance (km) from the station to `(x, y)` (`GetEpiDist`).
-    pub fn distance(&self, x: f64, y: f64) -> f64 {
-        ((x - self.x).powi(2) + (y - self.y).powi(2)).sqrt()
-    }
-
-    /// Azimuth (deg, rectangular frame) from `(x, y)` to the station
-    /// (`GetEpiAzim`).
-    pub fn azimuth_from(&self, x: f64, y: f64) -> f64 {
-        crate::angles::wrap360((self.x - x).atan2(self.y - y).to_degrees())
+/// Station from geographic coordinates (`GTSRCE label LATLON lat lon depth
+/// elev`): `z = depth - elevation` (km).
+pub fn station_from_latlon(
+    label: &str,
+    lat: f64,
+    lon: f64,
+    depth: f64,
+    elevation: f64,
+    proj: &Projection,
+) -> Station {
+    let (x, y) = proj.to_xy(lat, lon);
+    Station {
+        label: label.to_string(),
+        x,
+        y,
+        z: depth - elevation,
     }
 }
 
@@ -442,7 +415,7 @@ mod tests {
         assert_eq!(a.azimuth, 1.0);
         assert!(a.dip > 90.0, "source below the station: ray goes up");
         assert_eq!(
-            Station::from_latlon("X", 0.0, 0.0, 1.0, 0.25, &MapProjection::none()).z,
+            station_from_latlon("X", 0.0, 0.0, 1.0, 0.25, &Projection::identity()).z,
             0.75
         );
         assert!((stas[0].azimuth_from(3.0, 0.0) - 0.0).abs() < 1e-12);

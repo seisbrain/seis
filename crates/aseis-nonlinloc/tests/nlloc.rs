@@ -12,13 +12,15 @@ use aseis_nonlinloc::control::Control as Ctl;
 use aseis_nonlinloc::hyp::{HypMeta, format_hyp, parse_hyp, value};
 use aseis_nonlinloc::io::{read_scatter, read_time_grid};
 use aseis_nonlinloc::{
-    EventLocation, Events, MapProjection, ModelGridType, ObsOptions, Observations, Solver, Station,
+    EventLocation, Events, ModelGridType, ObsOptions, Observations, Projection, Solver, Station,
     TimeGrid, TimeGridOptions, TravelTimeGrid, WaveType, grid2time, locate_events, parse_nlloc_obs,
     vel2grid,
 };
 use common::*;
 
 const TRANS: &str = "AZIMUTHAL_EQUIDIST WGS-84 35.0 -118.0 0.0";
+/// A rotated transverse Mercator frame (Krueger's series, PORTING).
+const TRANS_MERC: &str = "TRANS_MERC WGS-84 35 -118 20";
 /// 2020-01-01T00:00:00 (the picks' day) in seconds since 1970.
 const DAY: f64 = 1_577_836_800.0;
 
@@ -53,6 +55,8 @@ fn obs_text(grids: &[TimeGrid]) -> String {
 /// per-event hyp files.
 struct Reference {
     dir: PathBuf,
+    /// The `TRANS` arguments of the run.
+    trans: &'static str,
     control: Ctl,
     grids: Vec<TimeGrid>,
     obs: Observations,
@@ -64,6 +68,17 @@ struct Reference {
 /// Run Vel2Grid, Grid2Time and NLLoc on the standard model and stations
 /// with the location statements `loc` and read back their results.
 fn run_reference(name: &str, vggrid: &str, gtmode: &str, loc: &[&str]) -> Option<Reference> {
+    run_reference_in(TRANS, name, vggrid, gtmode, loc)
+}
+
+/// [`run_reference`] in the frame of the `TRANS` arguments `trans`.
+fn run_reference_in(
+    trans: &'static str,
+    name: &str,
+    vggrid: &str,
+    gtmode: &str,
+    loc: &[&str],
+) -> Option<Reference> {
     let bin = bin_dir()?;
     let dir = workdir(name);
     let mut lines = vec![
@@ -78,7 +93,7 @@ fn run_reference(name: &str, vggrid: &str, gtmode: &str, loc: &[&str]) -> Option
     ];
     lines.extend_from_slice(loc);
     let ctl = Control {
-        trans: TRANS.into(),
+        trans: trans.into(),
         vggrid: vggrid.into(),
         layers: layers(),
         gtmode: gtmode.into(),
@@ -139,6 +154,7 @@ fn run_reference(name: &str, vggrid: &str, gtmode: &str, loc: &[&str]) -> Option
     Some(Reference {
         roots,
         dir,
+        trans,
         control,
         grids,
         obs,
@@ -459,6 +475,47 @@ fn grid_gau_analytic_3d_matches_original() {
     std::fs::remove_dir_all(&r.dir).unwrap();
 }
 
+/// The grid search of `grid_gau_analytic_3d_matches_original` in a rotated
+/// TRANS_MERC frame: the same deterministic node and statistics, and the
+/// hyp file's geographic values (Krueger's inverse against the original's
+/// series, 1e-6 deg printed) and TRANSFORM line.
+#[test]
+fn grid_gau_analytic_3d_trans_merc_matches_original() {
+    let Some(r) = run_reference_in(
+        TRANS_MERC,
+        "loc3d_tmerc",
+        "81 81 41 -20.0 -20.0 -2.0 0.5 0.5 0.5 SLOW_LEN",
+        "GRID3D ANGLES_YES",
+        GRID_3D,
+    ) else {
+        return;
+    };
+    let tol = Tol {
+        hypo: 0.0,
+        ot: 2e-3,
+        rms: 2e-3,
+        expect_sd: 1e-3,
+        var: 2e-3,
+        var_abs: 0.0,
+        tt: 2e-3,
+        angle: 0.1,
+    };
+    let proj = Projection::from_nll_trans(TRANS_MERC).unwrap();
+    for (i, (l, h)) in locate_with(&r, &r.grids, true)
+        .iter()
+        .zip(&r.hyp)
+        .enumerate()
+    {
+        compare(&format!("tmerc ev{i}"), h, &r.obs, l, &tol);
+        compare_hyp_text(&format!("tmerc ev{i}"), h, &r, l);
+        let (lat, lon) = proj.to_latlon(l.hypocenter[0], l.hypocenter[1]);
+        let geo = |k| value(h, "GEOGRAPHIC", k).unwrap();
+        close(&format!("tmerc ev{i} lat"), lat, geo("Lat"), 1.5e-6);
+        close(&format!("tmerc ev{i} lon"), lon, geo("Long"), 1.5e-6);
+    }
+    std::fs::remove_dir_all(&r.dir).unwrap();
+}
+
 /// The hyp writer against the original's file: the same lines with the
 /// same keywords, and numbers equal to the printed precision except for
 /// those that depend on the run (file names, dates, search statistics).
@@ -470,7 +527,10 @@ fn compare_hyp_text(name: &str, reference: &str, r: &Reference, loc: &EventLocat
         signature: "aseis".into(),
         comment: "differential test".into(),
         grid: cfg.grid,
-        transform: MapProjection::parse(TRANS).unwrap().transform_string(),
+        transform: Projection::from_nll_trans(r.trans)
+            .unwrap()
+            .nll_transform_line()
+            .unwrap(),
     };
     let ours = format_hyp(loc, &r.obs.arrivals, &meta, true);
     let skip = [

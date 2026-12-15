@@ -81,7 +81,8 @@ pub fn write_values(
 }
 
 /// Write `root.hdr` and `root.buf` in the header's float type, streaming
-/// the values (no copy of the grid; see [`replace_file`]).
+/// the values (no copy of the grid), and replace the two files as a pair
+/// ([`replace_files`]): a failed write leaves the old pair.
 pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result<()> {
     if data.shape() != header.geometry.shape {
         return Err(GridError::InvalidGrid(format!(
@@ -90,10 +91,17 @@ pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result
             header.geometry.shape
         )));
     }
-    replace_file(&with_ext(root, ".hdr"), header.format().as_bytes())?;
-    replace_file_with(&with_ext(root, ".buf"), |w| {
-        write_values(w, data, header.float_type)
-    })
+    let buf = with_ext(root, ".buf");
+    let hdr = with_ext(root, ".hdr");
+    let tmp_buf = write_temporary(&buf, |w| write_values(w, data, header.float_type))?;
+    let tmp_hdr = match write_temporary(&hdr, |w| w.write_all(header.format().as_bytes())) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_buf);
+            return Err(e);
+        }
+    };
+    Ok(replace_files(&[(buf, tmp_buf), (hdr, tmp_hdr)])?)
 }
 
 /// Size (bytes) of the buffer that [`write_grid`] writes values through,
@@ -112,24 +120,100 @@ pub fn replace_file_with(
     path: &Path,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> Result<()> {
+    // one file: a direct rename, atomic where the OS makes it so
+    let tmp = write_temporary(path, write)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.into()
+    })
+}
+
+/// A name next to `path`, unique in this process.
+fn temporary_name(path: &Path, tag: &str) -> PathBuf {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".tmp{}-{k}", std::process::id()));
-    let tmp = path.with_file_name(name);
-    let out = std::fs::File::create(&tmp)
-        .and_then(|f| {
-            let mut w = std::io::BufWriter::with_capacity(WRITE_BUFFER, f);
-            write(&mut w)?;
-            w.into_inner()
-                .map_err(std::io::IntoInnerError::into_error)?;
-            Ok(())
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if out.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    name.push(format!(".{tag}{}-{k}", std::process::id()));
+    path.with_file_name(name)
+}
+
+/// Write a new file next to `path` through a [`WRITE_BUFFER`]-byte buffer
+/// and return its name; nothing is left behind on an error.
+pub fn write_temporary(
+    path: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> Result<PathBuf> {
+    let tmp = temporary_name(path, "tmp");
+    let out = std::fs::File::create(&tmp).and_then(|f| {
+        let mut w = std::io::BufWriter::with_capacity(WRITE_BUFFER, f);
+        write(&mut w)?;
+        w.into_inner()
+            .map_err(std::io::IntoInnerError::into_error)?;
+        Ok(())
+    });
+    match out {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e.into())
+        }
     }
-    Ok(out?)
+}
+
+/// Put the written temporaries of `(path, temporary)` pairs in place as a
+/// group: move the old files aside, rename the temporaries over the paths,
+/// then delete the old files. On a failure (a path that is a directory
+/// fails before anything moves) the old files are put back, as far as
+/// they can be, and the temporaries removed; the first error is returned.
+/// `std::fs::rename` and `remove_file` fall back to POSIX semantics on
+/// Windows, so a memory-mapped old file is replaced and its maps stay
+/// valid, as on Linux and macOS. Not guarded: a crash between the renames
+/// (the old files stay under temporary names) and concurrent writers to
+/// the same paths, whose files can mix.
+pub fn replace_files(files: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+    let mut aside = Vec::new();
+    let mut placed = Vec::new();
+    let mut step = || -> std::io::Result<()> {
+        for (path, _) in files {
+            if path.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::IsADirectory,
+                    format!("{} is a directory", path.display()),
+                ));
+            }
+        }
+        for (path, _) in files {
+            if path.exists() {
+                let old = temporary_name(path, "old");
+                std::fs::rename(path, &old)?;
+                aside.push((path, old));
+            }
+        }
+        for (path, tmp) in files {
+            std::fs::rename(tmp, path)?;
+            placed.push(path);
+        }
+        Ok(())
+    };
+    if let Err(e) = step() {
+        // best effort: the first error is the one returned
+        for path in &placed {
+            let _ = std::fs::remove_file(path);
+        }
+        for (path, old) in &aside {
+            let _ = std::fs::rename(old, path);
+        }
+        for (_, tmp) in files {
+            let _ = std::fs::remove_file(tmp);
+        }
+        return Err(e);
+    }
+    // The new files are in place; an old file whose delete is refused
+    // stays under its temporary name rather than failing the write.
+    for (_, old) in &aside {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 /// A read-only memory map of a whole file. The file is closed once mapped,
@@ -249,6 +333,46 @@ mod tests {
         let failing = replace_file_with(&dir.join("f.buf"), |_| Err(std::io::Error::other("x")));
         assert!(matches!(failing, Err(GridError::Io(_))));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A group replacement that fails part way puts the old files back and
+    /// leaves nothing else; one that succeeds deletes the old files.
+    #[test]
+    fn failed_group_replacement_restores_the_old_files() {
+        let dir = tmp("group");
+        let (a, b) = (dir.join("g.buf"), dir.join("g.hdr"));
+        std::fs::write(&a, b"old a").unwrap();
+        std::fs::write(&b, b"old b").unwrap();
+        let ta = write_temporary(&a, |w| w.write_all(b"new a")).unwrap();
+        // the second temporary is missing: its rename fails after the
+        // first new file is in place
+        let missing = dir.join("never-written");
+        assert!(replace_files(&[(a.clone(), ta), (b.clone(), missing)]).is_err());
+        assert_eq!(std::fs::read(&a).unwrap(), b"old a");
+        assert_eq!(std::fs::read(&b).unwrap(), b"old b");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let ta = write_temporary(&a, |w| w.write_all(b"new a")).unwrap();
+        let tb = write_temporary(&b, |w| w.write_all(b"new b")).unwrap();
+        replace_files(&[(a.clone(), ta), (b.clone(), tb)]).unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), b"new a");
+        assert_eq!(std::fs::read(&b).unwrap(), b"new b");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        // a failed temporary write leaves nothing
+        assert!(write_temporary(&a, |_| Err(std::io::Error::other("disk full"))).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        // a grid whose header cannot be written leaves the old pair
+        std::fs::create_dir(dir.join("d.hdr")).unwrap();
+        let h = GridHeader {
+            geometry: GridGeometry::new([1, 1, 1], [0.0; 3], [1.0; 3]).unwrap(),
+            grid_type: "VELOCITY".into(),
+            float_type: FloatType::Float,
+            source: None,
+            transform: None,
+        };
+        let one = ndarray::Array3::<f64>::zeros((1, 1, 1));
+        assert!(write_grid(&dir.join("d"), &h, &GridValues::F64(one.view())).is_err());
+        assert!(!dir.join("d.buf").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

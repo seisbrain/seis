@@ -11,7 +11,6 @@ import sys
 import numpy as np
 import pytest
 from aseis._aseis import growclust as _gc
-from aseis._aseis import nonlinloc as _nll
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -45,16 +44,14 @@ def _same(a, b):
 
 
 @pytest.mark.parametrize("trans", NLL_TRANS[:5])
-def test_nonlinloc_kinds_match_the_nonlinloc_binding(trans):
-    """The shared projection gives the bits of NonLinLoc's own."""
+def test_nonlinloc_kinds_round_trip(trans):
+    """NonLinLoc's kinds (NonLinLoc's own projection since it moved here;
+    against the C original in ``crates/aseis-nonlinloc/tests/grids.rs``)."""
     p = Projection.from_trans(trans)
     x, y = p.to_xy(LAT, LON)
-    rx, ry = _nll.project(trans, LAT, LON)
-    assert _same(x, rx) and _same(y, ry)
     lat, lon = p.to_latlon(x, y)
-    rlat, rlon = _nll.unproject(trans, x, y)
-    assert _same(lat, rlat) and _same(lon, rlon)
     np.testing.assert_allclose(lat, LAT, atol=1e-6)
+    np.testing.assert_allclose(lon, LON, atol=1e-6)
     assert p.trans is not None and Projection.from_trans(p.trans) == p
     assert Projection.from_trans(p.transform) == p
     assert p.ellipsoid_table in ("nonlinloc", None)

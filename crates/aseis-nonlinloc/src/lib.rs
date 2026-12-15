@@ -52,30 +52,32 @@ pub mod control;
 mod eikonal;
 pub mod error;
 pub mod fmm;
-pub mod geometry;
 pub mod grid;
 pub mod grid2time;
 pub mod hyp;
-pub mod interp;
 pub mod io;
 pub mod locate;
 pub mod obs;
 pub mod plfd;
-pub mod projection;
 pub mod velocity;
 
 #[cfg(test)]
 mod testutil;
 
+pub use aseis_core::grid::GridGeometry;
+/// Trilinear interpolation with NonLinLoc's rules (shared).
+pub use aseis_core::grid::interp;
+/// Map projections (`TRANS`; shared).
+pub use aseis_core::proj::Projection;
 pub use error::{NllError, Result};
-pub use geometry::GridGeometry;
 pub use grid::{GridValues, MAX_GRID_NODES, TravelTimeGrid};
-pub use grid2time::{Solver, Station, TimeGrid, TimeGridMode, TimeGridOptions, grid2time};
+pub use grid2time::{
+    Solver, Station, TimeGrid, TimeGridMode, TimeGridOptions, grid2time, station_from_latlon,
+};
 pub use locate::{
     DropReason, DuplicatePolicy, EventLocation, Events, Exclude, Gaussian, Gaussian2, IgnoreReason,
     LocateConfig, LocatedArrival, Locations, Method, OctTreeParams, Picks, Reason, Search,
     StationDelay, Status, locate, locate_events,
 };
 pub use obs::{Arrival, ObsOptions, Observations, PhaseIds, PickColumns, parse_nlloc_obs};
-pub use projection::MapProjection;
 pub use velocity::{Layer, ModelGridType, WaveType, vel2grid};

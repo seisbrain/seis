@@ -194,8 +194,8 @@ def test_control_inputs_pass_to_locate_arrays():
     assert list(res["status"]) == [0] and len(res["dropped_pick"]) == 0
     np.testing.assert_allclose(res["hypocenter"][0], truth, atol=0.2)
     lat, lon = PROJECTION.to_latlon(*res["hypocenter"][0, :2])
-    assert res["latitude"][0] == pytest.approx(lat[0], abs=1e-9)
-    assert res["longitude"][0] == pytest.approx(lon[0], abs=1e-9)
+    assert res["latitude"][0] == pytest.approx(float(lat), abs=1e-9)
+    assert res["longitude"][0] == pytest.approx(float(lon), abs=1e-9)
 
 
 def test_obs_round_trip(tmp_path):

@@ -7,7 +7,7 @@ From waveforms to picks, association, location, relocation and focal mechanisms,
 ::: {.gd-cta-grid .aseis-programs}
 [[Waveforms]{.gd-cta-title} [Process · ObsPy Trace and Stream in Rust]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
 
-[[Responses]{.gd-cta-title} [Process · remove_response without evalresp]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
+[[Responses]{.gd-cta-title} [Process · StationXML and remove_response in Rust]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
 
 [[Pick]{.gd-cta-title} [Pick · STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
 

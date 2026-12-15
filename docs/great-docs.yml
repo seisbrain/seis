@@ -90,9 +90,11 @@ reference:
         - waveform.read
         - waveform.from_obspy
         - waveform.to_obspy
-    - title: Instrument responses
-      desc: ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
+    - title: Inventories and instrument responses
+      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
       contents:
+        - inventory.read_inventory
+        - inventory.Inventory
         - inventory.response_spectrum
         - inventory.fft_frequencies
         - inventory.ResponseWarning

@@ -1,5 +1,8 @@
-"""Instrument responses: fast evaluation of ObsPy ``Response`` objects in
-Rust.
+"""Inventories and instrument responses in Rust.
+
+:func:`read_inventory` reads FDSN StationXML with a Rust reader into a
+lazy :class:`Inventory` (an ``obspy.Inventory`` whose ObsPy objects are
+built when first used; see :mod:`aseis.inventory._inventory`).
 
 :func:`response_spectrum` evaluates responses as ObsPy's
 ``Response.get_evalresp_response_for_frequencies`` (evalresp) does, many
@@ -23,8 +26,15 @@ from aseis.inventory._compile import (
     compile_responses,
     warn_diagnostics,
 )
+from aseis.inventory._inventory import Inventory, read_inventory
 
-__all__ = ["ResponseWarning", "fft_frequencies", "response_spectrum"]
+__all__ = [
+    "Inventory",
+    "ResponseWarning",
+    "fft_frequencies",
+    "read_inventory",
+    "response_spectrum",
+]
 
 
 def fft_frequencies(t_samp: float, nfft: int) -> np.ndarray:

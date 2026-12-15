@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use aseis_response::ResponseError;
 use aseis_response::deconvolve::{Removal, RemoveOptions, TraceSpec};
 use aseis_response::grid::Grid;
+use aseis_response::model::codes::*;
 use aseis_response::model::{
     C, CfTransfer, Filter, PzTransfer, Response, Sensitivity, Stage, Symmetry,
 };
@@ -27,20 +28,6 @@ use pyo3::types::{PyDict, PyList};
 
 use crate::common::{MAX_ROWS, Strings, array_arg, value_error, view};
 use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};
-
-/// Stage kinds of the ``kind`` column.
-const GAIN: i64 = 0;
-const PZ_LAPLACE_RADIANS: i64 = 1;
-const PZ_LAPLACE_HERTZ: i64 = 2;
-const PZ_DIGITAL: i64 = 3;
-const CF_ANALOG_RADIANS: i64 = 4;
-const CF_ANALOG_HERTZ: i64 = 5;
-const CF_DIGITAL: i64 = 6;
-const FIR_NONE: i64 = 7;
-const FIR_ODD: i64 = 8;
-const FIR_EVEN: i64 = 9;
-const LIST: i64 = 10;
-const POLYNOMIAL: i64 = 11;
 
 fn column<'py, T: numpy::Element>(
     d: &Bound<'py, PyDict>,

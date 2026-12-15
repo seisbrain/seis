@@ -239,7 +239,7 @@ pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
 
 /// The number of threads of aseis's pool, asked once per process (a forked
 /// child builds its own pool, which may have another size).
-fn pool_threads(py: Python<'_>) -> PyResult<usize> {
+pub(crate) fn pool_threads(py: Python<'_>) -> PyResult<usize> {
     static THREADS: std::sync::Mutex<Option<(u32, usize)>> = std::sync::Mutex::new(None);
     let pid = std::process::id();
     let cached = *THREADS

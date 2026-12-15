@@ -1,0 +1,45 @@
+# Porting notes: ObsPy's StationXML reader to Rust
+
+The original is ObsPy 1.5.2's FDSN StationXML reader (`obspy/io/stationxml/core.py`: `_read_stationxml`, `_read_network`, `_read_station`, `_read_channel`, `_read_response`, `_read_response_stage`, `_read_floattype`, `_read_floattype_list`, `_tag2obj`, `_attr2obj` and the helpers they call), the setters of the objects it builds (`obspy/core/inventory/*.py`, `obspy/core/util/obspy_types.py`) and `Response._attempt_to_fix_units`; LGPL-3.0. Attribution is in `src/lib.rs`. Behaviour not evident from the code was probed through ObsPy's public `read_inventory`.
+
+## What is ported
+
+| Original | Rust | Python |
+|---|---|---|
+| Codes, epochs, coordinates, azimuth, dip and sample rate of networks, stations and channels; ObsPy's dropping of channels without complete coordinates (with its warning) and skipping of channels without attributes | `parse::parse`, `model::Document` | `aseis.inventory._inventory._Source` |
+| Every response as ObsPy reads it: sensitivity, instrument polynomial, stages of every type with ObsPy's precedence (poles and zeros, coefficients, response list, FIR, polynomial), gains, decimations, units after `_attempt_to_fix_units` | `parse::parse`, `model::Response` | |
+| ObsPy's checks that raise while reading (codes, station coordinates and site, bounded values such as `Latitude`, stage numbers, transfer function types, e-mail and phone patterns, negative counts and comment ids, operators without an agency, identifiers, data availability, numbers in lists, calibration dates) | `parse.rs` (`ErrorKind::Invalid`) | `read_inventory` falls back to ObsPy, which raises its own error |
+| The response columns `aseis.inventory._compile.compile_responses` builds from ObsPy `Response` objects | `compile::compile` (for `compile::compilable` responses) | `aseis.inventory._compile.compile_any` |
+| `Inventory.get_response`'s epoch match (inclusive, open ends, first match wins, `UTCDateTime` comparison at microsecond precision) | `index::Index` | `_View.finder` |
+
+Everything else in a document (descriptions, comments, equipment, operators, extra namespaces, ...) is checked where ObsPy warns or raises, and built by ObsPy's own reader functions on the XML of the network, station or channel concerned (`lib.rs::fragment`) when the inventory's ObsPy objects are first used.
+
+Stations are read in parallel on the current rayon pool when asked (`aseis._aseis.stationxml.parse` asks for documents of 4 MiB or more): a first pass reads the networks and records the byte range and namespace bindings of each station, then each station is read on its own. The result is identical for any thread count; on an error the document is read again sequentially, so that the error reported is the first in document order (`src/tests.rs::parallel_errors_are_the_first_in_order`, `tests/roundtrip.rs`, `tests/inventory/test_stationxml_bindings.py::test_thread_count_does_not_change_the_document`).
+
+## Values
+
+- Numbers follow Python's `float()` and `int()` on `str` (underscores, `inf`, `nan`, surrounding whitespace), exactly for ASCII text (`text.rs`). Element text follows lxml's `element.text` (the text before the first child node; CDATA and references included).
+- Dates `YYYY-MM-DD` and `YYYY-MM-DDThh:mm:ss[.ffffff][Z]` are converted in Rust to nanoseconds as `UTCDateTime` converts them (`time.rs`, checked against `UTCDateTime` in `test_stationxml_bindings.py::test_dates_like_utcdatetime`); every other form is left as text and converted by Python with `UTCDateTime`, with `_attr2obj`'s rule (`None` when it raises).
+- `-0.0` in a pole or zero is read as `+0.0` (ObsPy's `real or 0`).
+
+## Strictness: what is left to ObsPy
+
+The reader never guesses. Where ObsPy would warn, or where its outcome depends on something this reader does not reproduce, the reader returns `ErrorKind::Unsupported` and `aseis.read_inventory` reads the document with ObsPy (`src/tests.rs::unsupported_left_to_obspy`):
+
+- encodings other than UTF-8, ISO-8859-1 (and its aliases) and ASCII; UTF-16; XML 1.1; documents with a DTD;
+- a root in another StationXML namespace than `http://www.fdsn.org/xml/station/1` (ObsPy reads none of its elements);
+- values ObsPy warns about and drops (`_read_floattype` on text that is not a number, or NaN);
+- non-ASCII numbers and codes (Python's Unicode digits and whitespace), integers beyond 64 bits;
+- identifiers and `sourceID` attributes that are not URIs (ObsPy warns), and transfer function types with non-ASCII text;
+- poles and zeros without a `NormalizationFactor` (ObsPy 1.5 calculates one with numpy, or raises for digital stages), and NaN in coefficient lists (ObsPy raises);
+- `Comment` ids beyond 64 bits (ObsPy raises for negative ones), and comments, processing instructions or elements without a namespace inside an element of another namespace (ObsPy's `_read_extra` raises).
+
+`aseis.read_inventory` also leaves to ObsPy: other formats and levels, URLs, several files, compressed files, and StationXML without `schemaVersion` when the format is detected (ObsPy's detection refuses it).
+
+## Leniency: what lxml refuses and this reader reads
+
+The reader checks well-formedness as lxml does for everything it reads or skips: matching tags; names (ASCII characters, the first character, one `:` at most); attributes (white space between them, no `<`, no duplicates, also after namespace resolution); namespace declarations (declared prefixes, the reserved `xml` and `xmlns` prefixes and namespaces, no empty namespace for a prefix); references; comments; processing instructions; `]]>` in character data; characters (one pass over the document); the prolog and the epilog (`src/tests.rs::malformed_and_not_stationxml`, `allowed_characters`). It is not a validating parser. What it does not check: non-ASCII characters in names (lxml refuses a few, such as `×`), and lxml's size limits (text nodes over 10 MB, nesting deeper than 256, which lxml refuses without `huge_tree`). Such documents are read here and refused by ObsPy (`tests/inventory/test_read_inventory.py::test_leniency_is_documented`); building the ObsPy objects of the part concerned then raises lxml's error.
+
+## Deviations
+
+None in values: a document is read either as ObsPy reads it or not at all. The differences of the lazy inventory (when warnings and errors about parts the reader does not keep are raised) are documented in `docs/user_guide/inventory.qmd`.

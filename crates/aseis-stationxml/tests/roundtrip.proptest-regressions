@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d7926e38d4703155de10450ecfbe6ccdc95372c24021449dad73c5d97ade8bf2 # shrinks to d = GenDoc { prefix: false, networks: [("", [GenStation { code: "", lat: 0.0, channels: [GenChannel { code: "", location: "", start: None, coords: [0.0, 0.0, 0.0, 0.0], azimuth: None, rate: None, stages: None }] }])] }

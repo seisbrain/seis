@@ -23,6 +23,7 @@ mod nonlinloc;
 mod pick;
 mod pyocto;
 mod response;
+mod stationxml;
 mod waveform;
 
 fn add_submodule(
@@ -53,6 +54,7 @@ fn _aseis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "pick", pick::register)?;
     add_submodule(m, "pyocto", pyocto::register)?;
     add_submodule(m, "response", response::register)?;
+    add_submodule(m, "stationxml", stationxml::register)?;
     add_submodule(m, "waveform", waveform::register)?;
     Ok(())
 }

@@ -7,6 +7,35 @@ use crate::units::Unit;
 /// A complex number.
 pub type C = rustfft::num_complex::Complex64;
 
+/// The stage kind codes of the columnar response format of the bindings
+/// (``aseis._aseis.response``), shared by every producer of those columns.
+pub mod codes {
+    /// A gain-only stage.
+    pub const GAIN: i64 = 0;
+    /// Poles and zeros, ``LAPLACE (RADIANS/SECOND)``.
+    pub const PZ_LAPLACE_RADIANS: i64 = 1;
+    /// Poles and zeros, ``LAPLACE (HERTZ)``.
+    pub const PZ_LAPLACE_HERTZ: i64 = 2;
+    /// Poles and zeros, ``DIGITAL (Z-TRANSFORM)``.
+    pub const PZ_DIGITAL: i64 = 3;
+    /// Coefficients, ``ANALOG (RADIANS/SECOND)``.
+    pub const CF_ANALOG_RADIANS: i64 = 4;
+    /// Coefficients, ``ANALOG (HERTZ)``.
+    pub const CF_ANALOG_HERTZ: i64 = 5;
+    /// Coefficients, ``DIGITAL``.
+    pub const CF_DIGITAL: i64 = 6;
+    /// FIR, symmetry ``NONE``.
+    pub const FIR_NONE: i64 = 7;
+    /// FIR, symmetry ``ODD``.
+    pub const FIR_ODD: i64 = 8;
+    /// FIR, symmetry ``EVEN``.
+    pub const FIR_EVEN: i64 = 9;
+    /// A response list.
+    pub const LIST: i64 = 10;
+    /// A polynomial.
+    pub const POLYNOMIAL: i64 = 11;
+}
+
 /// The overall sensitivity of a response (StationXML
 /// ``InstrumentSensitivity``).
 #[derive(Debug, Clone, Copy, PartialEq)]

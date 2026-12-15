@@ -16,11 +16,12 @@ from obspy.core.inventory import PolynomialResponseStage, Response
 from aseis._aseis import response as _rs
 from aseis.inventory._compile import (
     Unrecognised,
-    compile_responses,
+    compile_any,
     resolve,
     warn,
     warn_diagnostics,
 )
+from aseis.inventory._inventory import RustResponse
 from aseis.waveform import _core
 
 _EVALRESP_KWARGS = frozenset(
@@ -103,6 +104,11 @@ def _sensitivity(r: Response, tr_id: str) -> Any:
     promotion of the division depends on it); for a polynomial first
     stage without one, recalculated on a copy (ObsPy stores it in the
     user's response)."""
+    if isinstance(r, RustResponse):
+        value = r.sensitivity()
+        if value is None:
+            raise ValueError(f"{tr_id}: the response has no instrument sensitivity")
+        return value
     if (
         r.response_stages
         and isinstance(r.response_stages[0], PolynomialResponseStage)
@@ -118,6 +124,9 @@ def _sensitivity(r: Response, tr_id: str) -> Any:
 def _polynomial(r: Response, tr: obspy.Trace, no_gain: list[str]):
     """ObsPy's polynomial paths as a function of the data, or ``None``
     for the frequency-domain path."""
+    if isinstance(r, RustResponse):
+        # (Only responses with a first stage that is not a polynomial.)
+        return None
     if not r.response_stages:
         if r.instrument_polynomial:
             coefficients = r.instrument_polynomial.coefficients
@@ -176,6 +185,7 @@ def guarded(obj, inventory, run):
     saved = [
         (r, s, None if s is None else (s.value, s.frequency))
         for r in responses
+        if not isinstance(r, RustResponse)
         for s in [r.instrument_sensitivity]
     ]
     try:
@@ -254,7 +264,7 @@ def remove_response(
             arrays.append(data)
         res = _rs.remove_response_arrays(
             arrays,
-            compile_responses(
+            compile_any(
                 [responses[k] for k in used], [first[k] for k in used], start, end
             ),
             np.array([position[which[i]] for i in rest], dtype=np.int64),

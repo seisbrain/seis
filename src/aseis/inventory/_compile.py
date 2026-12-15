@@ -22,13 +22,15 @@ from obspy.core.inventory import (
 
 __all__ = [
     "ResponseWarning",
+    "compile_any",
     "compile_responses",
     "resolve",
     "warn",
     "warn_diagnostics",
 ]
 
-# Stage kinds of the ``kind`` column (crates/aseis-py/src/response.rs).
+# Stage kinds of the ``kind`` column (``codes`` in
+# crates/aseis-response/src/model.rs).
 _GAIN = 0
 _PZ = {"LAPLACE (RADIANS/SECOND)": 1, "LAPLACE (HERTZ)": 2, "DIGITAL (Z-TRANSFORM)": 3}
 _PZ_DIGITAL = 3
@@ -234,6 +236,64 @@ def compile_responses(
     return out
 
 
+# Offsets columns and the column each indexes.
+_OFFSETS = {
+    "response_offsets": "kind",
+    "coefficient_offsets": "coefficients",
+    "denominator_offsets": "denominators",
+    "zero_offsets": "zeros",
+    "pole_offsets": "poles",
+    "list_offsets": "list_frequency",
+}
+
+
+def _concat(parts: list[dict]) -> dict:
+    """The columns of several :func:`compile_responses` results, in order."""
+    out: dict[str, Any] = {}
+    for k in parts[0]:
+        if k == "input_units":
+            out[k] = [u for p in parts for u in p[k]]
+        elif k in _OFFSETS:
+            pieces, base = [parts[0][k][:1]], 0
+            for p in parts:
+                pieces.append(p[k][1:] + base)
+                base += len(p[_OFFSETS[k]])
+            out[k] = np.concatenate(pieces)
+        else:
+            out[k] = np.concatenate([p[k] for p in parts])
+    return out
+
+
+def compile_any(
+    responses: Sequence[Any],
+    names: Sequence[str],
+    start_stage: int | None = None,
+    end_stage: int | None = None,
+) -> dict:
+    """:func:`compile_responses` of ObsPy ``Response`` objects and of
+    responses of aseis's lazy inventories (compiled from the document)."""
+    from aseis.inventory._inventory import RustResponse
+
+    runs: list[tuple[Any, list, list]] = []
+    for r, name in zip(responses, names, strict=True):
+        source = r.source if isinstance(r, RustResponse) else None
+        if not runs or runs[-1][0] is not source:
+            runs.append((source, [], []))
+        runs[-1][1].append(r)
+        runs[-1][2].append(name)
+    parts = [
+        compile_responses(items, labels, start_stage, end_stage)
+        if source is None
+        else source.doc.response_columns(
+            np.array([r.index for r in items], dtype=np.int64), start_stage, end_stage
+        )
+        for source, items, labels in runs
+    ]
+    if len(parts) == 1:
+        return parts[0]
+    return _concat(parts)
+
+
 # --------------------------------------------------------------------------
 # finding each trace's response
 # --------------------------------------------------------------------------
@@ -247,7 +307,7 @@ def _inventories(inventory: Any) -> list:
     if isinstance(inventory, Inventory | Network):
         return [inventory]
     if isinstance(inventory, str):
-        from obspy import read_inventory
+        from aseis.inventory._inventory import read_inventory
 
         return [read_inventory(inventory)]
     try:
@@ -264,23 +324,44 @@ def _inventories(inventory: Any) -> list:
     return out
 
 
-def _index(inventories: list, wanted: set) -> dict:
-    """``{(net, sta, loc, cha): [(start, end, response), ...]}`` in
-    inventory order, for the wanted ids."""
+def _index(inv: Any, wanted: set) -> dict:
+    """``{(net, sta, loc, cha): [(start, end, response), ...]}`` of an
+    inventory or network in order, for the wanted ids."""
     nets = {k[0] for k in wanted}
     index: dict[tuple, list] = {}
-    for inv in inventories:
-        for net in [inv] if isinstance(inv, Network) else inv.networks:
-            if net.code not in nets:
-                continue
-            for sta in net.stations:
-                for cha in sta.channels:
-                    key = (net.code, sta.code, cha.location_code, cha.code)
-                    if key in wanted and cha.response is not None:
-                        index.setdefault(key, []).append(
-                            (cha.start_date, cha.end_date, cha.response)
-                        )
+    for net in [inv] if isinstance(inv, Network) else inv.networks:
+        if net.code not in nets:
+            continue
+        for sta in net.stations:
+            for cha in sta.channels:
+                key = (net.code, sta.code, cha.location_code, cha.code)
+                if key in wanted and cha.response is not None:
+                    index.setdefault(key, []).append(
+                        (cha.start_date, cha.end_date, cha.response)
+                    )
     return index
+
+
+def _finder(inv: Any, wanted: set, traces: Sequence[Any]):
+    """``find(i, key, t)``: the responses of ``inv`` matching trace ``i``
+    (SEED id ``key``, start ``t``) in order (a lazy aseis inventory looks
+    them up in its document)."""
+    from aseis.inventory._inventory import Inventory as Lazy
+    from aseis.inventory._inventory import _view
+
+    view = _view(inv) if isinstance(inv, Lazy) else None
+    if view is not None:
+        return view.finder(list(traces))
+    index = _index(inv, wanted)
+
+    def find(i: int, key: tuple, t: Any) -> list:
+        return [
+            r
+            for start, end, r in index.get(key, ())
+            if (start is None or start <= t) and (end is None or end >= t)
+        ]
+
+    return find
 
 
 def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str]]:
@@ -318,16 +399,12 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
                 )
             add(r)
         return responses, which, several
-    inventories = _inventories(inventory)
     keys = [tuple(tr.id.split(".")) for tr in traces]
-    index = _index(inventories, {k for k in keys if len(k) == 4})
-    for tr, key in zip(traces, keys, strict=True):
+    wanted = {k for k in keys if len(k) == 4}
+    finders = [_finder(inv, wanted, traces) for inv in _inventories(inventory)]
+    for i, (tr, key) in enumerate(zip(traces, keys, strict=True)):
         t = tr.stats.starttime
-        matches = [
-            r
-            for start, end, r in index.get(key, ())
-            if (start is None or start <= t) and (end is None or end >= t)
-        ]
+        matches = [r for find in finders for r in find(i, key, t)]
         if not matches:
             raise ValueError(
                 f"No matching response information found for {tr.id} at {t}."

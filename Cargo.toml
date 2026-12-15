@@ -11,6 +11,7 @@ members = [
   "crates/aseis-pyocto",
   "crates/aseis-py",
   "crates/aseis-response",
+  "crates/aseis-stationxml",
   "crates/aseis-waveform",
 ]
 exclude = ["fuzz"]
@@ -31,6 +32,7 @@ geographiclib-rs = { version = "0.2", default-features = false }
 memmap2 = "0.9"
 realfft = "3.5"
 rustfft = "6.4"
+quick-xml = "0.42"
 
 [profile.release]
 lto = "thin"

@@ -20,7 +20,9 @@ when built locally, as oracles for testing the rewrites.
 :mod:`aseis.waveform` runs ObsPy's trace processing in Rust; its
 :class:`~aseis.waveform.Trace`, :class:`~aseis.waveform.Stream` and
 :func:`~aseis.waveform.read` are also ``aseis.Trace``, ``aseis.Stream`` and
-``aseis.read`` (imported on first use).
+``aseis.read``; :mod:`aseis.inventory`'s :class:`~aseis.inventory.Inventory`
+and :func:`~aseis.inventory.read_inventory` are ``aseis.Inventory`` and
+``aseis.read_inventory`` (imported on first use).
 """
 
 from importlib.metadata import version as _version
@@ -36,19 +38,25 @@ from aseis.core.programs import (
 from aseis.core.velocity import VelocityModel
 
 _WAVEFORM = ("Stream", "Trace", "read")
+_INVENTORY = ("Inventory", "read_inventory")
 
 
 def __getattr__(name: str):
-    # aseis.Trace, aseis.Stream and aseis.read, without importing ObsPy's
-    # waveform machinery when aseis is imported.
+    # aseis.Trace, aseis.Stream, aseis.read, aseis.Inventory and
+    # aseis.read_inventory, without importing ObsPy when aseis is imported.
     if name in _WAVEFORM:
         from aseis import waveform
 
         return getattr(waveform, name)
+    if name in _INVENTORY:
+        from aseis import inventory
+
+        return getattr(inventory, name)
     raise AttributeError(f"module 'aseis' has no attribute {name!r}")
 
 
 __all__ = [
+    "Inventory",
     "ProgramError",
     "ProgramNotFoundError",
     "Stream",
@@ -58,4 +66,5 @@ __all__ = [
     "available_programs",
     "program_path",
     "read",
+    "read_inventory",
 ]

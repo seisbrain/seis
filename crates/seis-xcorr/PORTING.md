@@ -34,3 +34,5 @@ Splitting the one function into `cluster` and `align` (the walk, which reads the
 ## Speed
 
 Pairs run in parallel (rayon), each thread with its own FFT plans; the linkage and the walk are `O(n^2)`. 500 traces of 2000 samples at 100 Hz, `max_lag` 1 s (124,750 pairs): 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage` (best of 3; the machine was shared). Each pair computes three FFTs; caching each trace's spectrum would save two where the traces share one geometry.
+
+Short windows (fewer than 2^15 template samples times lags, `correlate::FFT_WORK`) are correlated directly. The direct method computes 16 lags at a time, then 4, then one, keeping each lag's sums in a vector lane, instead of one long chain of dependent additions per lag. Each sum is still added in the same order, so the results are identical bit for bit (`correlate::tests::grouped_lags_add_up_exactly_as_one_by_one`). This made the pairs of 300 traces of 400 samples at 100 Hz, `max_lag` 0.5 s (44,850 pairs, the benchmark's `wf.cluster` case), 5.5 times faster: 0.58 s instead of 3.15 s on one thread.

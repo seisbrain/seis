@@ -113,6 +113,37 @@ def test_tables_with_events_interleaved(dataset):
         np.testing.assert_array_equal(located(run(shuffled, dataset)), want)
 
 
+def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
+    # The engine's readings come with their rows of the pick table; the
+    # reference wrapper's are found by event and pick id. Both give the
+    # same rows, including with a pick skipped by the time window.
+    cat = dataset.catalog.copy()
+    event = cat[1]
+    late = Pick(
+        time=event.picks[0].time + 700.0,
+        phase_hint="P",
+        waveform_id=WaveformStreamID("XX", "S000", "", "HHN"),
+    )
+    event.picks.insert(3, late)
+    seen, results = [], _catalog.results
+
+    def both(inputs, solutions, readings, **kwargs):
+        assert kwargs["pick_rows"] is not None
+        out = results(inputs, solutions, readings, **kwargs)
+        by_id = results(inputs, solutions, readings, **{**kwargs, "pick_rows": None})
+        new = ["resource_id", "origin_id", "creation_time"]  # (made anew)
+        for name, frame in out.items():
+            ours = frame.drop(columns=new, errors="ignore")
+            assert ours.equals(by_id[name].drop(columns=new, errors="ignore"))
+        seen.append(len(readings["event"]))
+        return out
+
+    monkeypatch.setattr(_catalog, "results", both)
+    with pytest.warns(PickSkippedWarning):
+        run(cat, dataset)
+    assert seen == [sum(len(ev.picks) for ev in cat) - 1]
+
+
 #: S times after the P's minute at both ends of the card's F5.2 seconds
 #: field and one centisecond beyond, with whether the S is on its P's card.
 CARD_ENDS = {999.99: True, 1000.0: False, -99.99: True, -100.0: False}

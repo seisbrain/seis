@@ -4,6 +4,7 @@ ObsPy) and the calls into `seis._seis.response`."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import os
@@ -177,10 +178,10 @@ def guarded(obj, inventory, run):
     the overall sensitivities of the responses it uses: ObsPy stores a
     recalculated one in a polynomial response."""
     traces = list(obj) if isinstance(obj, obspy.Stream) else [obj]
-    try:
-        responses = resolve(traces, inventory)[0]
-    except (Unrecognised, ValueError, TypeError):
-        responses = []
+    responses = []
+    for tr in traces:  # (one at a time: ObsPy's code may fail on a later one)
+        with contextlib.suppress(Unrecognised, ValueError, TypeError):
+            responses += resolve([tr], inventory)[0]
     saved = [
         (r, s, None if s is None else (s.value, s.frequency))
         for r in responses

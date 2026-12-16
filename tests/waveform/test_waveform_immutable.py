@@ -219,8 +219,10 @@ def test_waveform_producers_return_immutable_seis_objects():
         "characteristic": pick.characteristic(st, "classic", sta=0.5, lta=5.0),
         "wood_anderson": src.wood_anderson(st, motion="velocity"),
         "make_source": ex.make_source(1, 2).stream,
-        "make_dvv_pair": Stream([ex.make_dvv_pair()[0], *ex.make_dvv_pair()[1]]),
     }
+    reference, current = ex.make_dvv_pair()
+    assert type(reference) is Trace and not reference.data.flags.writeable
+    outs["make_dvv_pair"] = current
     assert snapshot(st) == before
     for name, out in outs.items():
         assert type(out) is Stream and len(out), name
@@ -228,3 +230,77 @@ def test_waveform_producers_return_immutable_seis_objects():
         assert not any(tr.data.flags.writeable for tr in out), name
         with pytest.raises(ValueError, match="read-only"):
             out[0].data[0] = 1.0
+
+
+@pytest.mark.parametrize("obj", ["trace", "stream"])
+def test_options_obspy_ignores_or_changes(obj):
+    # inplace is gone even where ObsPy's method ignores unknown options,
+    # and ObsPy's code gets copies of dict options it changes.
+    x = example() if obj == "stream" else example()[0]
+    for name, args in (("integrate", ()), ("interpolate", (50.0,))):
+        with pytest.raises(TypeError, match="inplace"):
+            getattr(x, name)(*args, inplace=True)
+    seedresp = {}
+    with pytest.raises(Exception):  # noqa: B017 (ObsPy: no filename)
+        x.simulate(seedresp=seedresp)
+    assert seedresp == {}
+
+
+def test_writers_get_copies(tmp_path):
+    # GSE2 compresses the samples in place (in C, past the read-only flag)
+    # and SEG-Y adds headers to the stats; the input stays as it was.
+    tr = Trace(np.arange(1000, dtype=np.int32), header={"station": "A"})
+    st = Stream([tr])
+    before = snapshot(st)
+    for x in (tr, st):
+        x.write(str(tmp_path / "a.gse2"), format="GSE2", inplace=True)
+        assert snapshot(st) == before
+    tr = Trace(
+        np.arange(1000, dtype=np.float32),
+        header={"station": "A", "sampling_rate": 100.0},
+    )
+    st = Stream([tr])
+    before = snapshot(st)
+    for x in (tr, st):
+        x.write(str(tmp_path / "a.segy"), format="SEGY")
+        assert snapshot(st) == before and "segy" not in tr.stats
+    back = seis.read(str(tmp_path / "a.gse2"))
+    np.testing.assert_array_equal(back[0].data, np.arange(1000))
+
+
+def test_header_only_traces_keep_their_length(tmp_path):
+    path = str(tmp_path / "a.mseed")
+    example().write(path, format="MSEED")
+    ref = obspy.read(path, headonly=True)
+    st = seis.read(path, headonly=True)
+    for got in (st, st.copy(), Stream(list(st)), st.reverse()):
+        assert [tr.stats.npts for tr in got] == [tr.stats.npts for tr in ref]
+        assert [tr.stats.endtime for tr in got] == [tr.stats.endtime for tr in ref]
+
+
+def test_masked_arrays_stay_read_only():
+    data = np.ma.masked_array(np.arange(5, dtype=np.int16))  # np.ma.nomask
+    tr = Trace(data)
+    with pytest.raises(ValueError, match="read-only"):
+        tr.data[1] = np.ma.masked
+    assert data._fill_value is None  # the caller's fill value is not set
+    hard = np.ma.masked_array(np.arange(5.0), mask=[0, 1, 0, 0, 0], hard_mask=True)
+    tr = Trace(hard, header={"station": "A"})
+    assert tr.data.hardmask and tr.data.mask.tolist() == hard.mask.tolist()
+
+
+def test_new_streams_have_their_own_headers():
+    st = example()
+    news = (st.reverse(), st.sort(), st.append(st[0]), st.copy(), st[:2], st + st)
+    for out in (*news, st.select(component="Z")):
+        out[0].stats.station = "CHANGED"
+        out[0].data = np.zeros(3)
+        assert not any(tr.stats.station == "CHANGED" for tr in st)
+        assert all(tr.stats.npts == 3000 for tr in st)
+
+
+def test_new_streams_have_their_own_attributes():
+    st = example()
+    st.extra = {"a": [1]}
+    for out in (st.copy(), st.detrend(), st.reverse()):
+        assert out.extra == st.extra and out.extra is not st.extra

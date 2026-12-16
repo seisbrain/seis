@@ -347,6 +347,24 @@ def test_fallbacks_do_not_modify_the_inventory():
     assert pickle.dumps(inv) != before  # (ObsPy does modify it)
 
 
+def test_a_failing_fallback_does_not_modify_the_inventory():
+    """ObsPy's code changes the first trace's response before failing on a
+    trace without one; seis restores it all the same."""
+    _require_data()
+    inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
+    before = pickle.dumps(inv)
+    st = aw.from_obspy(polynomial_stream())
+    other = st[0].copy()
+    other.stats.station = "NONE"
+    st = st.append(other)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for method in ("remove_response", "remove_sensitivity"):
+            with pytest.raises(ValueError):
+                getattr(st, method)(inv, legacy_obspy=True)
+            assert pickle.dumps(inv) == before, method
+
+
 def test_errors_name_the_trace_and_skip_unselected_stages():
     """A stage ObsPy cannot use fails only when it is selected, and the
     error names the trace."""

@@ -102,7 +102,7 @@ To keep SeisBench's own output, call the model and convert:
 ```python
 import seis.waveform as wf
 
-plain = wf.to_obspy(st)  # an seis Stream as ObsPy's (no copy); SeisBench needs one
+plain = wf.to_obspy(st)  # an seis Stream as ObsPy's, writable copies; SeisBench needs one
 output = model.classify(plain)
 picks = asb.picks_table(output.picks)
 cf = asb.annotations(model.annotate(plain))

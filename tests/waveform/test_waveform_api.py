@@ -178,11 +178,7 @@ def test_stream_input_unchanged(name, args, kwargs):
         assert all(a is not b and not np.shares_memory(a.data, b.data) for b in st)
 
 
-@pytest.mark.parametrize(
-    ("name", "args", "kwargs"),
-    # (ObsPy's integrate takes and ignores any keyword.)
-    [m for m in METHODS + STREAM_ONLY if m[0] != "integrate"],
-)
+@pytest.mark.parametrize(("name", "args", "kwargs"), METHODS + STREAM_ONLY)
 def test_inplace_is_gone(name, args, kwargs):
     st = merge_stream() if name == "merge" else from_obspy(stream(3, 400))
     objs = [st] if (name, args, kwargs) in STREAM_ONLY else [st, st[0]]
@@ -228,8 +224,8 @@ def test_copies_share_the_read_only_data():
     st = from_obspy(stream(2, 50))
     cp = st.copy()
     for a, b in zip(cp, st, strict=True):
-        assert a is not b and a.stats is not b.stats and a.data is not b.data
-        assert np.shares_memory(a.data, b.data)
+        assert a is not b and a.stats is not b.stats
+        assert np.shares_memory(a.data, b.data) and not a.data.flags.writeable
     deep = copy.deepcopy(st)
     assert not any(
         np.shares_memory(a.data, b.data) for a, b in zip(deep, st, strict=True)

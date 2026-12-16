@@ -363,7 +363,9 @@ ObsPy's methods change the trace or stream they are called on and return it. sei
 
 Read-only data also makes sharing safe, which pays for the copies: `copy()` shares the samples, `trim` and `slice` without padding return views, and `merge` and `Stream.__init__` share the data of traces they leave as they are. Assigning `tr.data = x` stores a read-only view of `x` (`x` itself keeps its flag), so `tr.data = tr.data * 2` is the way to change samples. The methods ObsPy chains (`sort`, `append`, `extend`, `insert`, `remove`, `reverse`, `clear`, `cutout`, `+=`) return a new stream too; `pop`, `st[i] = tr` and `del st[i]`, which return no stream, edit the list as Python's lists do.
 
-The cost is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on an seis Stream it silently does nothing, and code that writes into `tr.data` raises. Hand such code `wf.to_obspy(st)`: plain ObsPy objects with writable copies of the data (one copy of every sample).
+The cost is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on an seis Stream it silently does nothing, and code that writes into `tr.data` raises (ObsPy's `PPSD.add` of gappy data, `obspy.realtime`). Hand such code `wf.to_obspy(st)`: plain ObsPy objects with writable copies of the data (one copy of every sample).
+
+The guarantee covers what seis does, not what other code does with the arrays. A trace built from your array (`seis.Trace(x)`, `tr.data = x`, `wf.from_obspy`) holds a read-only view of it without copying, so writing to `x` itself still changes the trace; pass `x.copy()` to cut the link. ObsPy's own functions given an seis object may still change it as they would an ObsPy one (`Stream.get_gaps` sorts and restores it; `obspy.signal.polarization` sorts the stream it is given): seis lets ObsPy's code get the change in place it expects, so that it keeps working.
 
 ### Other differences
 

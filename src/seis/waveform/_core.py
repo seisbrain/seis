@@ -98,12 +98,16 @@ def _read_only(data: np.ndarray) -> np.ndarray:
     """A read-only view of ``data`` (of its data and mask for a masked
     array); ``data`` itself, and its flags, are not changed."""
     if isinstance(data, np.ma.MaskedArray):
-        mask = np.ma.getmask(data)
-        if isinstance(mask, np.ndarray):  # not np.ma.nomask
-            mask = _read_only(mask)
-        return np.ma.MaskedArray(
-            _read_only(np.ma.getdata(data)), mask=mask, fill_value=data.fill_value
+        # A read-only mask, all False for np.ma.nomask (numpy would make a
+        # writable one for the first masked sample); the fill value and
+        # hard mask kept, the caller's fill value not set.
+        out = np.ma.MaskedArray(
+            _read_only(np.ma.getdata(data)),
+            mask=_read_only(np.ma.getmaskarray(data)),
+            fill_value=data._fill_value,
+            hard_mask=data.hardmask,
         )
+        return out
     view = data.view()
     view.flags.writeable = False
     return view
@@ -230,6 +234,7 @@ def _fallback(
     object during the call, so ObsPy's code runs all the way down; traces
     ObsPy creates come back as seis traces, every array read-only.
     """
+    kwargs = _options(name, kwargs or {})
     target = obj.copy()
     is_stream = isinstance(target, obspy.Stream)
     traces = list(target) if is_stream else [target]
@@ -241,12 +246,28 @@ def _fallback(
             tr.data = tr.data.copy()
         if is_stream:
             target.__class__ = obspy.Stream
-        out = getattr(target, name)(*args, **(kwargs or {}))
+        out = getattr(target, name)(*args, **kwargs)
     finally:
         target.__class__ = container
         for tr in traces:
             tr.__class__ = classes[id(tr)]
     return _as_seis(out if result else target)
+
+
+def _options(name: str, options: dict) -> dict:
+    """``options`` for ObsPy's method ``name``: ``TypeError`` for
+    ``inplace`` (removed: seis objects are immutable, even where ObsPy's
+    method ignores unknown options), and copies of dicts and lists, which
+    ObsPy's code may change (``simulate(seedresp=...)``)."""
+    if "inplace" in options and name != "write":  # (a GSE2 writer option)
+        raise TypeError(
+            f"{name}() got an unexpected keyword argument 'inplace': seis objects "
+            "are immutable; use the returned object"
+        )
+    return {
+        k: copy.deepcopy(v) if isinstance(v, dict | list) else v
+        for k, v in options.items()
+    }
 
 
 def _as_seis(obj: Any) -> Any:
@@ -263,9 +284,11 @@ def _as_seis(obj: Any) -> Any:
 
 
 def _own(tr: obspy.Trace) -> None:
+    """Make ``tr`` an seis `Trace` with read-only data, keeping its stats
+    (``npts`` of a header-only trace too)."""
     if not isinstance(tr, Trace):
         tr.__class__ = Trace
-    tr.data = tr.data
+    object.__setattr__(tr, "data", _read_only(tr.data))
 
 
 def _odd_precision(*times: Any) -> bool:
@@ -506,7 +529,8 @@ def _calculus(traces, name, method, options):
     # masked samples integrated as numbers) come from its code.
     if not _supported(traces, masked=False):
         return None
-    # (ObsPy's cumtrapz takes and ignores any option.)
+    # (ObsPy's cumtrapz takes and ignores any option, but not inplace.)
+    _options(name, options)
     if name == "differentiate":
         ok = method.lower() == "gradient" and not options
     else:
@@ -1440,10 +1464,33 @@ class Trace(obspy.Trace):
         Trace
             The copy.
         """
-        new = _derive(self, self.data)
+        new = _view_as(self, type(self), self.data)
         if _obspy_caller():
             _thaw(new)  # ObsPy's code copies to change the copy in place.
         return new
+
+    def write(self, filename, format=None, **kwargs):
+        """Write the trace to a file with ObsPy's writers.
+
+        ObsPy's writer gets a copy with writable data: some writers change
+        the trace they are given (GSE2 compresses the samples in place,
+        SEG-Y adds headers to the stats). This trace is unchanged.
+
+        Parameters
+        ----------
+        filename : str or file-like
+            The file to write.
+        format : str, optional
+            The format, as in `obspy.core.trace.Trace.write()`.
+        **kwargs
+            The writer's options.
+
+        Returns
+        -------
+        None
+            Nothing; the file is written.
+        """
+        _fallback(self, "write", (filename, format), kwargs, result=True)
 
     # ----------------------------------------------------------------------
     # ObsPy's other methods that change a trace, on a copy
@@ -1654,8 +1701,12 @@ class Stream(obspy.Stream):
     """
 
     def _new(self, traces):
-        """A new stream (a shallow copy of this one) of ``traces``."""
-        new = copy.copy(self)
+        """A new stream of ``traces``, with copies of this one's other
+        attributes."""
+        new = object.__new__(type(self))
+        for k, v in self.__dict__.items():
+            if k != "traces":
+                object.__setattr__(new, k, copy.deepcopy(v))
         new.traces = list(traces)
         return new
 
@@ -2299,6 +2350,29 @@ class Stream(obspy.Stream):
                 _thaw(tr)  # ObsPy's code copies to change the copy in place.
         return new
 
+    def write(self, filename, format=None, **kwargs):
+        """Write the stream to a file with ObsPy's writers.
+
+        ObsPy's writer gets a copy with writable data: some writers change
+        the stream they are given (GSE2 compresses the samples in place,
+        SEG-Y adds headers to the stats). This stream is unchanged.
+
+        Parameters
+        ----------
+        filename : str or file-like
+            The file to write.
+        format : str, optional
+            The format, as in `obspy.core.stream.Stream.write()`.
+        **kwargs
+            The writer's options.
+
+        Returns
+        -------
+        None
+            Nothing; the file is written.
+        """
+        _fallback(self, "write", (filename, format), kwargs, result=True)
+
     def __setitem__(self, index, trace):
         # (Changes the list, as Python's lists do; a plain ObsPy trace is
         # held as a seis view of it.)
@@ -2315,11 +2389,43 @@ class Stream(obspy.Stream):
         """ObsPy's list method ``name`` on a new stream of these traces."""
         new = self._new(self.traces)
         getattr(obspy.Stream, name)(new, *args)
-        new.traces = [_as_trace(tr) for tr in new.traces]
+        new.traces = _copies(new.traces)
         return new
 
     def __iadd__(self, other):
         return _returned(self, self._listed("__iadd__", other), thaw=False)
+
+    def __add__(self, other):
+        return self._listed("__iadd__", other)
+
+    def __getitem__(self, index):
+        out = super().__getitem__(index)
+        if isinstance(index, slice) and not _obspy_caller():
+            return self._new(_copies(out.traces))
+        return out
+
+    def select(self, *args, **kwargs):
+        """Return a new stream of the traces that match.
+
+        The traces are copies (their own stats, the data shared,
+        read-only). See `obspy.core.stream.Stream.select()`.
+
+        Parameters
+        ----------
+        *args
+            As in ObsPy.
+        **kwargs
+            As in ObsPy (``network``, ``station``, ``component``, ...).
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        out = super().select(*args, **kwargs)
+        if _obspy_caller():  # ObsPy's code may change the traces it selects.
+            return out
+        return self._new(_copies(out.traces))
 
     def __mul__(self, num):
         return _as_seis(super().__mul__(num))
@@ -2728,6 +2834,13 @@ def _view_as(tr: obspy.Trace, cls: type[obspy.Trace], data: np.ndarray) -> obspy
             v = copy.deepcopy(v)
         object.__setattr__(new, k, v)
     return new
+
+
+def _copies(traces) -> list[Trace]:
+    """Copies of ``traces`` as seis traces: their own stats and other
+    attributes, the data shared, read-only (so that editing the headers of
+    a new stream leaves those of the one it came from)."""
+    return [_view_as(tr, Trace, _read_only(tr.data)) for tr in traces]
 
 
 def _as_trace(tr):

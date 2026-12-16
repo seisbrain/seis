@@ -470,6 +470,4 @@ def test_dt_cc_round_trip(measured, tmp_path):
     )
     gc = grow.io.read_differential_times(path, 12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
-    np.testing.assert_allclose(
-        travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6
-    )
+    np.testing.assert_allclose(travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6)

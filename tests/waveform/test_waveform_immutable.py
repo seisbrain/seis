@@ -26,8 +26,8 @@ PAZ = {
     "sensitivity": 1.0,
 }
 
-# Methods whose purpose is to change the list of traces and that return no
-# stream: they change it, as Python's lists do (see the Stream docstring).
+# Methods whose purpose is to change the list of traces: they raise
+# TypeError, as for a tuple (test_list_edits_raise_like_a_tuple).
 LIST_EDITS = {"pop", "__setitem__", "__delitem__"}
 # Methods that only check the object and return it as it is.
 CHECKS = {"verify"}
@@ -173,15 +173,33 @@ def test_every_public_method_leaves_its_input_unchanged(kind, tmp_path):
             assert isinstance(result, Stream), (name, type(result))
 
 
-def test_list_edits_change_the_list_only():
+def test_list_edits_raise_like_a_tuple():
     st = example()
+    before = snapshot(st)
+    edits = [
+        lambda: st.pop(),
+        lambda: st.pop(0),
+        lambda: st.__setitem__(0, st[1]),
+        lambda: st.__setitem__(slice(0, 1), [st[1]]),
+        lambda: st.__delitem__(0),
+    ]
+    for edit in edits:
+        with pytest.raises(TypeError, match="seis streams are immutable"):
+            edit()
+    assert snapshot(st) == before
+    # ObsPy's own code still edits the list; plain traces become seis views.
     data = [tr.data for tr in st]
-    first = st.pop(0)
-    assert len(st) == 2 and first.data is data[0]
-    st[0] = obspy.Trace(np.arange(5.0))
-    assert type(st[0]) is Trace and not st[0].data.flags.writeable
-    del st[0]
-    assert len(st) == 1 and st[0].data is data[2]
+    ns = {"__name__": "obspy.fake", "st": st, "obspy": obspy, "np": np}
+    exec(
+        "first = st.pop(0)\n"
+        "st[0] = obspy.Trace(np.arange(5.0))\n"
+        "st[1:] = [obspy.Trace(np.arange(3.0))]\n"
+        "del st[0]\n",
+        ns,
+    )
+    assert ns["first"].data is data[0]
+    assert len(st) == 1 and type(st[0]) is Trace and len(st[0].data) == 3
+    assert not st[0].data.flags.writeable
 
 
 def test_split_masked_and_views_keep_attributes():

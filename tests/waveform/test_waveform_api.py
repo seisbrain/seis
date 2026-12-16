@@ -124,9 +124,6 @@ def test_plain_obspy_traces_in_a_stream_are_held_as_seis_traces():
     st = Stream([plain, Trace(np.arange(5.0))])
     assert all(type(tr) is Trace for tr in st)
     assert np.shares_memory(st[0].data, plain.data) and plain.data.flags.writeable
-    st[0] = trace(5, 1)
-    st[1:] = [trace(5, 2)]
-    assert all(type(tr) is Trace for tr in st)
     assert all(type(tr) is Trace for tr in st.detrend())
 
 

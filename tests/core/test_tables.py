@@ -960,7 +960,8 @@ class TestMappingInput:
     def test_repr_and_copy(self, full_tables):
         assert "picks=9" in repr(full_tables)
         c = full_tables.copy()
-        assert c is not full_tables and c.picks is full_tables.picks
+        assert c is not full_tables and c.picks is not full_tables.picks
+        pd.testing.assert_frame_equal(c.picks, full_tables.picks)
 
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):
@@ -1101,7 +1102,8 @@ class TestResults:
     def test_attach(self, full_tables):
         results = _results(full_tables)
         out = T.attach(full_tables, results)
-        assert out is not full_tables and out.picks is full_tables.picks
+        assert out is not full_tables and out.picks is not full_tables.picks
+        pd.testing.assert_frame_equal(out.picks, full_tables.picks)
         assert len(out.origins) == len(full_tables.origins) + 3
         new = results["origins"]["resource_id"].tolist()
         assert out.events["preferred_origin_id"].tolist() == new
@@ -2964,3 +2966,14 @@ def test_relink_with_random_sharing(rnd):
                 old_event.origins[0].arrivals[0],
             )
             assert all(a is b for a, b in zip(handles, now, strict=True))
+
+
+def test_copies_and_attached_tables_own_their_frames():
+    t = T.EventTables(picks=pd.DataFrame({"event_id": ["e"], "time": [0.0]}))
+    new = T.attach(t, {})
+    for other in (t.copy(), new):
+        for name, frame in other.as_dict().items():
+            assert frame is not getattr(t, name)
+        other.picks.loc[0, "station"] = "CHANGED"
+        other.events["extra"] = 1
+    assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events

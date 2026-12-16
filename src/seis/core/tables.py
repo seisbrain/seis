@@ -273,13 +273,24 @@ class EventTables:
         return {name: getattr(self, name) for name in TABLES}
 
     def copy(self) -> EventTables:
-        """A new container holding the same DataFrames (not copied)."""
-        return EventTables._trusted(self.as_dict(), self.unread)
+        """A new container of copies of the DataFrames.
+
+        The copies are cheap: pandas copies on write, so they share the
+        data until one of them is changed, and changing one leaves the
+        other as it was.
+        """
+        return EventTables._trusted(_copies(self.as_dict()), self.unread)
 
     def __repr__(self) -> str:
         counts = ", ".join(f"{k}={len(v)}" for k, v in self.as_dict().items())
         unread = f", unread={sorted(self.unread)}" if self.unread else ""
         return f"EventTables({counts}{unread})"
+
+
+def _copies(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Copies of ``frames``, cheap under pandas' copy on write: editing one
+    leaves the frame it came from."""
+    return {k: v.copy(deep=False) for k, v in frames.items()}
 
 
 # ------------------------------------------------------------ normalization
@@ -1297,8 +1308,8 @@ def _attach(tables: EventTables, new: dict) -> EventTables:
         if unknown_events.any():
             bad = df.loc[unknown_events, "event_id"].unique()[:5].tolist()
             raise ValueError(f"{name} results for unknown events {bad}")
-    frames = tables.as_dict()
-    events = frames["events"]
+    frames = _copies(tables.as_dict())
+    events = given = frames["events"]
     notes = new.get("events")
     if notes is not None and len(notes):
         events = events.copy()
@@ -1328,7 +1339,7 @@ def _attach(tables: EventTables, new: dict) -> EventTables:
     frames["events"] = events
     _check_new_links(tables, new)
     for name, column in PREFERRED.items():
-        if name in new or events is not tables.events:
+        if name in new or events is not given:
             frames[name] = _set_preferred(frames[name], events, column)
     return EventTables._trusted(frames, tables.unread)
 

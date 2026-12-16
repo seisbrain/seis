@@ -89,13 +89,13 @@ Set `tolerance` and `pick_match_tolerance` from how well the model and the locat
 
 ## Run PyOcto scripts
 
-Scripts written for PyOcto run unchanged with one line changed:
+Scripts written for PyOcto run with one line changed (and the results of `transform_stations` and `transform_events` kept, see below):
 
 ```python
 import seis.associate.octo.compat as pyocto  # in place of: import pyocto
 ```
 
-`OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted to seis projections. seis's own models (in m) go to `octo.associate` and `octo.associate_tables`.
+`OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted to seis projections. As everywhere in seis, `transform_stations` and `transform_events` return a new table instead of changing the one they are given: write `stations = associator.transform_stations(stations)`. seis's own models (in m) go to `octo.associate` and `octo.associate_tables`.
 
 ## Coming from PyOcto
 
@@ -107,6 +107,7 @@ import seis.associate.octo.compat as pyocto  # in place of: import pyocto
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
 | a search above a station's table runs with no travel times there | `associate` raises; `OctoAssociator` keeps PyOcto's behaviour |
 | a rare cache bug regroups a few events | fixed; `legacy_pyocto=True` reproduces PyOcto exactly |
+| `transform_stations`, `transform_events` add columns in place | return a new table; keep the result |
 
 Details: [About Octo](../about/octo.qmd).
 

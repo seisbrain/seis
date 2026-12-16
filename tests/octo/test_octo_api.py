@@ -1244,13 +1244,18 @@ class TestOctoAssociator:
             60,
         )
         assert assoc.xlim[0] < 0 < assoc.xlim[1]
+        before = stations.copy()
         st = assoc.transform_stations(stations)
+        pd.testing.assert_frame_equal(stations, before)  # a new table
         assert st["z"].tolist() == [-1.0, 0.0]
-        ev = pd.DataFrame({"x": st["x"], "y": st["y"], "z": [5.0, 6.0]})
-        ev = assoc.transform_events(ev)
+        ev0 = pd.DataFrame({"x": st["x"], "y": st["y"], "z": [5.0, 6.0]})
+        ev = assoc.transform_events(ev0)
+        assert list(ev0.columns) == ["x", "y", "z"]
         np.testing.assert_allclose(ev["latitude"], stations["latitude"], atol=1e-9)
         np.testing.assert_allclose(ev["longitude"], stations["longitude"], atol=1e-9)
-        assert assoc.transform_events(ev.iloc[:0]).empty
+        empty = ev.iloc[:0]
+        assert assoc.transform_events(empty).empty
+        assert assoc.transform_events(empty) is not empty
         bare = _assoc()
         with pytest.raises(ValueError, match="CRS is not set"):
             bare.transform_stations(stations)

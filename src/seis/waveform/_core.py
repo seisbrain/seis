@@ -1671,8 +1671,8 @@ class Stream(obspy.Stream):
     (``resample``, ``rotate``, ``stack``, ...), and those that change the
     list of traces and return it (``append``, ``extend``, ``insert``,
     ``remove``, ``reverse``, ``sort``, ``clear``, ``cutout``, ``+=``).
-    ``pop``, ``st[i] = tr`` and ``del st[i]``, which return no stream,
-    change the list as Python's lists do. Traces' data is read-only.
+    ``pop``, ``st[i] = tr`` and ``del st[i]`` raise ``TypeError``, as for a
+    tuple. Traces' data is read-only.
     ``detrend``, ``taper``, ``filter``, ``differentiate``, ``integrate``,
     ``normalize``, ``trim``, ``merge``, ``remove_response`` and
     ``remove_sensitivity`` run in Rust and take ``legacy_obspy=False``:
@@ -2374,13 +2374,58 @@ class Stream(obspy.Stream):
         _fallback(self, "write", (filename, format), kwargs, result=True)
 
     def __setitem__(self, index, trace):
-        # (Changes the list, as Python's lists do; a plain ObsPy trace is
-        # held as a seis view of it.)
+        # Immutable, as a tuple (ObsPy's own code still edits the list; a
+        # plain ObsPy trace is then held as a seis view of it).
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: 'st[i] = trace' would change the "
+                "stream; build a new one, e.g. wf.Stream([*st[:i], trace, "
+                "*st[i + 1:]])"
+            )
         if isinstance(index, slice):
             trace = [_as_trace(tr) for tr in trace]
         else:
             trace = _as_trace(trace)
         super().__setitem__(index, trace)
+
+    def __delitem__(self, index):
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: 'del st[i]' would change the stream; "
+                "select the traces to keep instead, e.g. st[:i] + st[i + 1:] or "
+                "st.select(...)"
+            )
+        return super().__delitem__(index)
+
+    def pop(self, index=-1):
+        """Not supported: seis streams are immutable.
+
+        Use ``st[i]`` for a trace and ``st[:i] + st[i + 1:]`` or
+        ``st.select(...)`` for the others. ObsPy's own code calling it gets
+        ObsPy's ``pop``.
+
+        Parameters
+        ----------
+        index : int, default -1
+            As in ObsPy.
+
+        Returns
+        -------
+        Trace
+            The trace removed, for ObsPy's own code only.
+
+        Raises
+        ------
+        TypeError
+            Always, outside ObsPy's code.
+        """
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: pop() would change the stream; use "
+                "st[i] for the trace and st[:i] + st[i + 1:] or st.select(...) "
+                "for the others"
+            )
+        return super().pop(index)
 
     # ----------------------------------------------------------------------
     # ObsPy's methods that change the list of traces and return it

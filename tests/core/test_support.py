@@ -404,7 +404,8 @@ class TestVelocity:
         depth, vp = np.array([0.0, 4.0]), np.array([5.0, 6.0])
         vs = vp / 1.7
         m = layered_model(depth, vp, vs)
-        assert m["vp"].values is vp and m["vs"].values is vs
+        for got, given in ((m["vp"].values, vp), (m["vs"].values, vs)):
+            assert np.shares_memory(got, given) and not got.flags.writeable
         assert velocity.check_layered_model(m) is m
         # other dtypes and strides are converted, in a copy
         ints = xr.Dataset(

@@ -112,7 +112,8 @@ Every option, with its unit, is in [`seis.source.hash.focal_mechanisms`](../refe
 ```{python}
 inputs = ahash.focal_mechanism_inputs(located, ex.inventory, ex.model)
 out = ahash.focal_mechanisms_arrays(**inputs)
-print(out["event_id"][0], out["quality"][0], out["probability"][0], out["takeoff_gap"][0])
+print(out["event_id"][0], out["quality"][0],  # text: pyarrow strings
+      f"probability {out['probability'][0]:.2f}, takeoff gap {out['takeoff_gap'][0]:.1f} deg")
 ```
 
 Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`. Per solution (`solution_event`): the planes, `probability`, plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio`, `solution_quality`.

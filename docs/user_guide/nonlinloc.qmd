@@ -93,7 +93,27 @@ o, t = located[0].preferred_origin(), ex3.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m), RMS {o.quality.standard_error * 1000:.1f} ms")
 ```
 
-The layered model alone misplaces these events by about 1000 m.
+The layered model alone misplaces these events by about 1000 m:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Distance from the truth, 3D and layered model"
+import numpy as np
+
+
+def error(catalog):
+    """Distance (m) of each preferred origin from the true hypocentre."""
+    o = core.to_tables(catalog).origins.query("preferred").set_index("event_id")
+    t = ex3.truth.set_index("event_id").loc[o.index]
+    east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude)) * 111_195
+    north = (o.latitude - t.latitude) * 111_195
+    return np.sqrt(east**2 + north**2 + (o.depth - t.depth) ** 2)
+
+
+layered = nll.locate(ex3.catalog, ex3.inventory, ex.model)  # the 1D example model
+print(f"median error: 3D model {error(located).median():.0f} m, "
+      f"layered model {error(layered).median():.0f} m")
+```
 
 ## Locate from NonLinLoc files
 
@@ -273,7 +293,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `sigma_time` | 0.2 | Model error added to pick errors (s). |
 | `pick_uncertainty` | 0.05 | Error of picks without one (s). |
 | `vp_vs_ratio` | None | S times from the P grids times this ratio; None uses S grids ([with both](../about/nonlinloc.qmd#s-picks-with-a-vpvs-ratio)). |
-| `solver` | `"plfd"` | `"plfd"` or `"fmm"` for grids computed from `velocity_model`. |
+| `solver` | `"plfd"` | `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching) for grids computed from `velocity_model`. |
 | `seed` | 0 | Seed of the pdf samples. |
 
 All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd) (`travel_time_angle_grids` takes the same). NonLinLoc control statements and their keywords: [About NonLinLoc](../about/nonlinloc.qmd#control-statements-and-keywords).

@@ -2,7 +2,7 @@
 title: "Octo"
 ---
 
-Octo groups the P and S picks of a continuous pick stream into events. It is based on PyOcto [@munchmeyer2024pyocto]. Background, validation and licence: [About Octo](../about/octo.qmd).
+Octo groups the P and S picks of a continuous pick stream into events: it searches space and time for the origins that explain the most picks, splitting the search volume into ever smaller boxes (an octree), as PyOcto does [@munchmeyer2024pyocto], whose Rust port it is. Background, validation and licence: [About Octo](../about/octo.qmd).
 
 ## Associate a pick table
 
@@ -14,6 +14,7 @@ from seis import core, examples
 ds = examples.make_synthetic()
 picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
 events = octo.associate(picks, ds.inventory, ds.model, zlim=(0, 30000.0),
+                        # stricter than the defaults (3): 4 or more stations with P, S and both
                         n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
 located = hypo.locate(events, ds.inventory, ds.model)
@@ -83,7 +84,7 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 | `n_picks`, `n_p_picks`, `n_s_picks`, `n_p_and_s_picks` | 10, 3, 3, 3 | Fewest picks, and stations with P, S and both, for an event. |
 | `association_cutoff_distance`, `location_cutoff_distance` | None | Only stations this close (m) take part. |
 | `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
-| `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models. |
+| `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
 
 Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `zlim` bounds the association only: a locator run afterwards can move depths outside it. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
 

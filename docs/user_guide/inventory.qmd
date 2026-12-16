@@ -30,7 +30,13 @@ Every trace is checked before any is changed: a trace without a matching respons
 
 ## Read StationXML
 
-`seis.read_inventory` takes what `obspy.read_inventory` takes and returns an `seis.Inventory`, a subclass of ObsPy's `Inventory`, equal to ObsPy's result:
+`seis.read_inventory` takes what `obspy.read_inventory` takes (a path, URL, file object or bytes) and returns a `seis.Inventory`, a subclass of ObsPy's `Inventory`:
+
+```python
+inv = seis.read_inventory("stations.xml")
+```
+
+The result equals ObsPy's. Here the example inventory, written to StationXML in memory, is read both ways:
 
 ```{python}
 import io
@@ -38,7 +44,7 @@ import io
 xml = io.BytesIO()
 inv.write(xml, format="STATIONXML")
 lazy = seis.read_inventory(xml.getvalue())
-print(type(lazy).__name__, len(lazy), lazy.get_contents()["channels"][:2])
+print(type(lazy).__name__, len(lazy), sorted(set(lazy.get_contents()["channels"]))[:3])
 print("equal to ObsPy's:", lazy == obspy.read_inventory(io.BytesIO(xml.getvalue())))
 ```
 

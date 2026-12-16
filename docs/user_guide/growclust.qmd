@@ -67,8 +67,13 @@ grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
 # One row per event, with its cluster size (relocate_tables).
 events = locate.events_table(ex3.catalog)
 three_d = grow.relocate_tables(events, ex3.inventory, differential_times=dt3, grids=grids)
-three_d[["event_id", "cluster_size", "depth"]].head(3)
+truth = ex3.truth.set_index("event_id")["depth"]
+three_d.assign(true_depth=three_d["event_id"].map(truth))[
+    ["event_id", "cluster_size", "depth", "true_depth"]
+].head(3)
 ```
+
+Relative relocation keeps the starting catalog's offset from the truth (here a few hundred metres in depth): it sharpens the cluster's shape, not its absolute position. [About GrowClust](../about/growclust.qmd) compares 3D and 1D relocations.
 
 - `labels=` skips stations that no differential time uses; `directory=` writes the grids as NonLinLoc files and returns them memory-mapped, for reuse (`seis.io.read_grid`). A 3D model passed as `velocity_model` raises `ValueError` naming these calls.
 - Grids from elsewhere go in the same way, keyed by station label and phase as `travel_time_grids` returns them; their projection is the relocation frame.
@@ -173,14 +178,14 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 import numpy as np
 import pandas as pd
 
-from seis.core import channel_table
+from seis.core import channel_table, times
 
 events = locate.events_table(located)
 stations = channel_table(ex.inventory).drop_duplicates(["network", "station"])
 event = pd.Index(events["event_id"])
 station = pd.MultiIndex.from_frame(stations[["network", "station"]])
 arrays = dict(
-    time=events["time"].astype("datetime64[ns]").astype("int64").to_numpy() / 1e9,
+    time=times.epoch_seconds(events["time"]),  # s since 1970
     latitude=events["latitude"],
     longitude=events["longitude"],
     depth=events["depth"],

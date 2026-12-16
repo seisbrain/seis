@@ -60,6 +60,11 @@ quarto:
       css: [assets/seis.css]
       include-after-body: [assets/mobile-toc.html]
       toc-depth: 3
+      # KaTeX pinned (Quarto's default loads katex@latest): a KaTeX release
+      # cannot change how the equations render until this line does.
+      html-math-method:
+        method: katex
+        url: https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/
 
 user_guide:
   - section: Get started

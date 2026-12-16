@@ -93,7 +93,7 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 | Travel times, `"plfd"` | within 1.0% of Grid2Time's (mean 0.1%) on the test models |
 | Travel times, `"fmm"` | within 1.4% of Grid2Time's; closer to exact solutions on most test models |
 | NLLoc locations on Grid2Time's own grids | grid-search and oct-tree maximum-likelihood hypocenters identical |
-| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 0.03 km, depths within 16 m (`"plfd"`) or 32 m (`"fmm"`) |
+| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 30 m, depths within 16 m (`"plfd"`) or 32 m (`"fmm"`) |
 
 `"plfd"` is the default because it is closer to Grid2Time and 6-8 times as fast as `"fmm"` in 3D (2.5-3 times in 2D). For NLLoc's exact numbers, compute the grids with Grid2Time and read them with `seis.io.read_grid`. Every tolerance, with its measured value and reason: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#differential-tests).
 

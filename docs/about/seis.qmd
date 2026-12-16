@@ -2,7 +2,7 @@
 title: "About seis"
 ---
 
-seis, the Seismic Environment of Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program. An agent layer on top of seis will come as a separate package, `aseis` (Agentic SEIS).
+seis, the Seismic Environment of Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program.
 
 ## How it is made
 
@@ -21,7 +21,7 @@ Validate seis's results before serious use.
 - **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. `seis.test.test()` runs one such case through every program to check an installation. Each about page lists what is not included.
 - **What to check:** run your own data through seis and through a trusted solution (the original program, `seis.test.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
 
-`seis.test.reference` runs the compiled original programs for such comparisons. seis does not ship them; most users do not need it.
+`seis.test.reference` runs the compiled original programs for such comparisons (it needs the originals built from a source checkout: [Running the tests](../developers/tests.qmd)). seis does not ship them; most users do not need it.
 
 ## Licences
 

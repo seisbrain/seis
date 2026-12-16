@@ -371,23 +371,35 @@ _STATION_LEVEL = ("hypodd", "growclust")
 
 def test_receivers_are_in_the_epoch_of_the_pick(prog):
     """
-    A station that moved: its earlier epoch, listed first and 1 degree
-    away, is not used for picks of the later one (finding 11).
+    Stations that moved: each one's earlier epoch, listed first and at
+    another station's position (so that the network's extent, which sizes
+    NonLinLoc's grids, is the same), is not used for picks of the later
+    one (finding 11).
     """
     if prog.package.rsplit(".", 1)[-1] in _STATION_LEVEL:
         pytest.skip("one position per station: the first listed, with a warning")
     table = channel_table(prog.data().inventory)
+    sites = table.drop_duplicates("station").set_index("station")
+    elsewhere = dict(zip(sites.index, np.roll(sites.index, 1), strict=True))
+    before = sites.loc[table["station"].map(elsewhere)]
     moved = pd.concat(
         [
-            table.assign(latitude=table["latitude"] + 1.0, end_date=_MOVED),
+            table.assign(
+                latitude=before["latitude"].to_numpy(),
+                longitude=before["longitude"].to_numpy(),
+                end_date=_MOVED,
+            ),
             table.assign(start_date=_MOVED),
         ],
         ignore_index=True,
     )
-    assert_same_summary(
+    (values, times), (want, want_times) = (
         prog.summary(_run_with_stations(prog, moved)),
         prog.summary(_run_with_stations(prog, table)),
     )
+    # (NonLinLoc's projection centre sums the positions of every row)
+    np.testing.assert_allclose(values, want, rtol=1e-12)
+    assert (np.abs(times - want_times) < 1000).all()
 
 
 #: When the stations of `test_receivers_are_in_the_epoch_of_the_pick` moved

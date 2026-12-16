@@ -151,7 +151,7 @@ def _station_rows(stations) -> pd.DataFrame:
                 depth = getattr(item, "depth", None) or 0.0
                 rows.setdefault(
                     (_code(net.code), _code(sta.code)),
-                    (item.latitude, item.longitude, item.elevation - depth),
+                    (item.latitude, item.longitude, _number(item.elevation) - depth),
                 )
     elif isinstance(stations, pd.DataFrame):
         for r in stations.itertuples(index=False):
@@ -159,7 +159,7 @@ def _station_rows(stations) -> pd.DataFrame:
             depth = 0.0 if pd.isna(depth) else depth
             rows.setdefault(
                 (_code(r.network), _code(r.station)),
-                (r.latitude, r.longitude, r.elevation - depth),
+                (r.latitude, r.longitude, _number(r.elevation) - depth),
             )
     else:
         raise TypeError("stations must be an obspy Inventory or a pandas DataFrame")

@@ -231,7 +231,9 @@ def test_copies_share_the_read_only_data():
         assert a is not b and a.stats is not b.stats and a.data is not b.data
         assert np.shares_memory(a.data, b.data)
     deep = copy.deepcopy(st)
-    assert not any(np.shares_memory(a.data, b.data) for a, b in zip(deep, st))
+    assert not any(
+        np.shares_memory(a.data, b.data) for a, b in zip(deep, st, strict=True)
+    )
 
 
 def test_traces_sharing_data():
@@ -301,7 +303,9 @@ def test_obspy_round_trip():
     plain[0].data *= 2.0
     assert snapshot(st) == before
     back = from_obspy(plain)
-    assert all(np.shares_memory(a.data, b.data) for a, b in zip(back, plain))
+    assert all(
+        np.shares_memory(a.data, b.data) for a, b in zip(back, plain, strict=True)
+    )
     assert not any(t.data.flags.writeable for t in back)
     assert all(t.data.flags.writeable for t in plain)
     assert_same(back, plain)

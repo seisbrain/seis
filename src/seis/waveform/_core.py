@@ -1365,8 +1365,8 @@ class Trace(obspy.Trace):
     # ----------------------------------------------------------------------
     # read-only data, copies
 
-    def __init__(self, data=np.array([]), header=None):
-        super().__init__(data=data, header=header)
+    def __init__(self, data=None, header=None):
+        super().__init__(np.array([]) if data is None else data, header)
         # (ObsPy stores the data without __setattr__, keeping stats.npts.)
         object.__setattr__(self, "data", _read_only(self.data))
 

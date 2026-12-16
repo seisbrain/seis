@@ -30,8 +30,16 @@ namespaces, by task (with the alias the documentation imports them as):
 """
 
 from importlib.metadata import version as _version
+from typing import TYPE_CHECKING
 
 from seis import _lazy
+
+if TYPE_CHECKING:  # the lazy names below, for type checkers
+    from seis.inventory import Inventory as Inventory
+    from seis.inventory import read_inventory as read_inventory
+    from seis.waveform import Stream as Stream
+    from seis.waveform import Trace as Trace
+    from seis.waveform import read as read
 
 __version__ = _version("seis")
 

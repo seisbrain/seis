@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
-from obspy.core.event import Event, Origin
+from obspy.core.event import Arrival, Event, Origin
 from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
@@ -1078,8 +1078,8 @@ def test_pick_weight_change_is_announced_once(dataset, monkeypatch):
 
 def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     """The table relocation reads no picks; the catalog relocation reads
-    them (its new origins carry the arrivals), and an object result keeps
-    the catalog's picks. ph2dt reads them."""
+    them only when there are arrivals to carry to the new origins, and an
+    object result keeps the catalog's picks. ph2dt reads them."""
     from seis.core import tables as T
 
     dt = hypodd.catalog_differential_times(
@@ -1097,9 +1097,21 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     kw = dict(differential_times=dt, iterations=PLAIN, **SMALL)
     args = (dataset.inventory, dataset.model)
     hypodd.relocate_tables(dataset.catalog, *args, **kw)
+    assert not any(o.arrivals for e in dataset.catalog for o in e.origins)
     out = hypodd.relocate(dataset.catalog, *args, **kw)
-    assert read == [False, True]
+    assert read == [False, False]
+    assert not any(o.arrivals for e in out for o in e.origins)
     assert [len(e.picks) for e in out] == [len(e.picks) for e in dataset.catalog]
+    # With an arrival to carry, a catalog relocation reads the picks.
+    cat = dataset.catalog.copy()
+    origin = cat[0].preferred_origin()
+    origin.arrivals.append(Arrival(pick_id=cat[0].picks[0].resource_id, phase="P"))
+    read.clear()
+    out = hypodd.relocate(cat, *args, **kw)
+    assert read == [True]
+    assert [a.pick_id for a in out[0].preferred_origin().arrivals] == [
+        cat[0].picks[0].resource_id
+    ]
     read.clear()
     out = hypodd.relocate(tables, *args, **kw)
     assert read == [True]

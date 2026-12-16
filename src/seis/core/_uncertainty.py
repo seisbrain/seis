@@ -17,6 +17,13 @@ import numpy as np
 #: level of a one-sigma uncertainty).
 ONE_SIGMA = 68.27
 
+#: The exact level of one sigma (%), 100 erf(1 / sqrt(2)).
+_EXACT_ONE_SIGMA = 68.26894921370859
+
+#: Levels (%) this close to one sigma's are one sigma, as rounded in
+#: catalogs (68.27, NonLinLoc's 68.3): their uncertainties stay unchanged.
+ONE_SIGMA_TOLERANCE = 0.05
+
 #: The confidence level (%) of a median absolute deviation: half the
 #: values lie within one MAD of the median, so a MAD is the half-width of
 #: the central 50% interval (a Gaussian's is 0.6745 sigma: sigma is 1.4826
@@ -31,15 +38,17 @@ def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
 
     An uncertainty at level p is taken as the half-width of a Gaussian's
     central p% interval and divided by its normal quantile (1.959964 at
-    95%, 1 at 68.27%, 0.674490 at 50%, so a median absolute deviation
-    becomes 1.4826 times itself). An uncertainty without a level (NaN), or
-    with one outside (0, 100), is taken as one standard deviation. NaN
-    uncertainties stay NaN.
+    95%, 0.674490 at 50%, so a median absolute deviation becomes 1.4826
+    times itself). An uncertainty at a one-sigma level as catalogs round
+    it (68.27, 68.3; within `ONE_SIGMA_TOLERANCE` of 68.2689), without a
+    level (NaN), or with one outside (0, 100), is taken as one standard
+    deviation, unchanged. NaN uncertainties stay NaN.
     """
     value = np.asarray(uncertainty, dtype=np.float64)
     level = np.asarray(confidence_level, dtype=np.float64)
     value, level = np.broadcast_arrays(value, level)
-    known = (level > 0.0) & (level < 100.0)
+    one = np.abs(level - _EXACT_ONE_SIGMA) <= ONE_SIGMA_TOLERANCE
+    known = (level > 0.0) & (level < 100.0) & ~one
     factor = np.ones(value.shape)
     levels, where = np.unique(level[known], return_inverse=True)
     quantiles = np.array(
@@ -49,4 +58,4 @@ def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
     return value / factor
 
 
-__all__ = ["MAD_LEVEL", "ONE_SIGMA", "standard_deviation"]
+__all__ = ["MAD_LEVEL", "ONE_SIGMA", "ONE_SIGMA_TOLERANCE", "standard_deviation"]

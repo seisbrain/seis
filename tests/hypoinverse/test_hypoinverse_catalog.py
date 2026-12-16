@@ -388,11 +388,17 @@ def test_nan_and_infinite_uncertainties(dataset):
     picks[10].time_errors = QuantityError(lower_uncertainty=0.3)  # code 3
     picks[12].time_errors = QuantityError(lower_uncertainty=0.9, upper_uncertainty=0.0)
     picks[14].time_errors = QuantityError(lower_uncertainty=-0.1, upper_uncertainty=1)
+    picks[16].time = None  # left out, in the same warning
     with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
         origin = run(cat, dataset)[0].preferred_origin()
+    assert len(record) == 1
     message = str(record[0].message)
-    assert message.startswith("3 pick(s)")
-    assert all(ids[k] in message for k in (2, 4, 14))
+    assert message.startswith("4 pick(s)")
+    assert all(ids[k] in message for k in (2, 4, 14, 16))
+    assert (
+        f"{ids[16]} (no time)" in message
+        and f"{ids[2]} (time uncertainty inf)" in message
+    )
     weight = {str(a.pick_id): a.time_weight for a in origin.arrivals}
     before = {str(a.pick_id): a.time_weight for a in base.arrivals}
     for k in (2, 4, 14):
@@ -489,3 +495,22 @@ def test_errors_are_one_sigma(dataset):
     assert origin.depth_errors.confidence_level == 68.27
     assert origin.origin_uncertainty.horizontal_uncertainty > 0
     assert origin.origin_uncertainty.confidence_level == 68.27
+
+
+def test_unsolved_depth_has_no_uncertainty(dataset):
+    """A held depth has Hypoinverse's placeholder error (31.6 km, from a
+    variance of 999 km²), which is not an uncertainty: the catalog gives
+    none, so HASH takes its default instead (the raw ERZ stays in
+    `locate_arrays`)."""
+    from seis.locate.hypoinverse._catalog import UNSOLVED_ERROR, solved
+
+    origin = run(dataset.catalog[:1], dataset, fix_depth=True)[0].preferred_origin()
+    assert origin.depth_errors.uncertainty is None
+    assert origin.depth_errors.confidence_level is None
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    np.testing.assert_array_equal(
+        solved([UNSOLVED_ERROR, 31610.0, 31600.0, np.nan, 500.0]),
+        [False, False, False, False, True],
+    )
+    for event in run(dataset.catalog, dataset, fix_depth=True):
+        assert event.preferred_origin().depth_errors.uncertainty is None

@@ -19,6 +19,7 @@ from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, layered_model, require_1d
+from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import (
     SKIPPED,
@@ -750,11 +751,14 @@ def _run(
 ):
     """Collect, relocate and tabulate; see `relocate_tables()`. Returns the
     inputs and the table. The picks are read only when ``keep_picks`` (an
-    output built from the tables)."""
+    output with arrivals, built from the tables) and the catalog has
+    arrivals to carry (`read_arrivals()`), after the parameters are
+    checked."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     velocity_model = model_path(velocity_model)
     table = _check(opt, velocity_model)
-    inputs = collect(catalog, stations, velocity_model, read_picks=keep_picks)
+    read = keep_picks and read_arrivals(catalog)
+    inputs = collect(catalog, stations, velocity_model, read_picks=read)
     n = len(inputs.event_ids)
     solver = opt["solver"]
     if solver is None:

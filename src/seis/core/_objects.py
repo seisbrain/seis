@@ -621,11 +621,36 @@ def _extra_fields(extra) -> dict[str, float]:
 
 def _tagged(text: str) -> tuple[str, float] | None:
     """The field and value of a comment text holding one of seis's own
-    fields (``"seis:<name>=<value>"``), else None."""
+    fields (``"seis:<name>=<value>"`` with a number), else None (a comment
+    like any other)."""
     if not text.startswith(OWN_FIELD_TAG):
         return None
     name, sep, value = text[len(OWN_FIELD_TAG) :].partition("=")
-    return (name, _own_value(value)) if sep and name in OWN_ARRIVAL_FIELDS else None
+    if not sep or name not in OWN_ARRIVAL_FIELDS:
+        return None
+    try:
+        return name, float(value)
+    except ValueError:
+        return None
+
+
+def _comment_fields(texts) -> tuple[list[bool], dict[str, float]]:
+    """Which comment ``texts`` hold one of seis's own fields (`_tagged()`),
+    and the fields' values: the first that is not NaN of each."""
+    tags = [_tagged(t or "") for t in texts]
+    values: dict[str, float] = {}
+    for tag in tags:
+        if tag is not None and np.isnan(values.get(tag[0], np.nan)):
+            values[tag[0]] = tag[1]
+    return [t is not None for t in tags], values
+
+
+def _fill(own: dict[str, float], values: dict[str, float]) -> None:
+    """Fill the fields of ``own`` that are missing or NaN from ``values``:
+    an ObsPy ``extra`` first, then a comment."""
+    for name, value in values.items():
+        if np.isnan(own.get(name, np.nan)):
+            own[name] = value
 
 
 def own_text(name: str, value: float) -> str:
@@ -649,14 +674,15 @@ def _own_fields(objs, comments) -> dict[str, np.ndarray]:
         for name, value in _extra_fields(extras[i]).items():
             out[name][i] = value
     for i in [i for i, texts in enumerate(comments) if texts]:
-        kept = []
-        for text in comments[i]:
-            found = _tagged(text)
-            if found is None:
-                kept.append(text)
-            elif np.isnan(out[found[0]][i]):
-                out[found[0]][i] = found[1]
-        comments[i] = tuple(kept)
+        tagged, values = _comment_fields(comments[i])
+        if values:
+            comments[i] = tuple(
+                t for t, x in zip(comments[i], tagged, strict=True) if not x
+            )
+            own = {name: out[name][i] for name in OWN_ARRIVAL_FIELDS}
+            _fill(own, values)
+            for name, value in own.items():
+                out[name][i] = value
     return out
 
 
@@ -1098,12 +1124,12 @@ class Converter:
         own = _extra_fields(extra) if extra else {}
         if not self.to_pydantic:
             comments = out.__dict__["comments"]
-            tagged = [(c, _tagged(c.text or "")) for c in comments]
-            if any(t is not None for _, t in tagged):
-                comments[:] = [c for c, t in tagged if t is None]
-                for _, t in tagged:
-                    if t is not None:
-                        own.setdefault(*t)
+            tagged, values = _comment_fields([c.text for c in comments])
+            if values:
+                comments[:] = [
+                    c for c, x in zip(comments, tagged, strict=True) if not x
+                ]
+                _fill(own, values)
         for name, value in own.items():
             if not np.isnan(value):
                 self.k.set_own(out, name, value)

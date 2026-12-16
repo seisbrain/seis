@@ -153,7 +153,8 @@ class EventTables:
     ``confidence_level`` of the horizontal one, in %) says what it is; seis's
     programs record it: 68.27 for one sigma (Hypoinverse, NonLinLoc), 95
     for HypoDD's 1.96 sigma, 50 for GrowClust's bootstrap median absolute
-    deviation (the half-width of the central half). A program that needs a
+    deviations of depth and time (the half-width of the central half; its
+    horizontal one, a quadrature sum of two, has none). A program that needs a
     standard deviation (HASH) divides a value by the Gaussian half-width of
     its level (1.96 at 95%, 0.6745 at 50%) and takes a value without a
     level as one standard deviation.

@@ -427,16 +427,9 @@ def collect(
         sorted(set(seed_ids(picks[~found]))),
         noun="channel(s)",
     )
-    untimed = picks.loc[found & ~timed, "resource_id"].tolist()
-    aw.warn_events(
-        PickSkippedWarning,
-        "without a time left out",
-        untimed,
-        noun="pick(s)",
-        count=len(untimed),
-    )
-    invalid = [
-        f"{r} ({u})"
+    skipped = [f"{r} (no time)" for r in picks.loc[found & ~timed, "resource_id"]]
+    skipped += [
+        f"{r} (time uncertainty {u})"
         for r, u in zip(
             picks.loc[found & timed & bad, "resource_id"],
             unc[found & timed & bad],
@@ -445,10 +438,10 @@ def collect(
     ]
     aw.warn_events(
         PickSkippedWarning,
-        "with an infinite or negative time uncertainty left out",
-        invalid,
+        "without a time or with an infinite or negative time uncertainty left out",
+        skipped,
         noun="pick(s)",
-        count=len(invalid),
+        count=len(skipped),
     )
     duplicates = usable[dup]
     aw.warn_events(
@@ -630,6 +623,21 @@ def _per_origin(origin: np.ndarray, n: int, mask=None, *keys) -> np.ndarray:
     return np.bincount(origin, minlength=n).astype(np.float64)
 
 
+#: The error (m) Hypoinverse gives a parameter it did not solve for (a
+#: held depth, a fixed hypocentre or origin time): the square root of the
+#: placeholder variance of 999 km² (``hysol.for``, `solve.rs`), not an
+#: uncertainty. Phase files print it as 31.61 km, hence the tolerance.
+UNSOLVED_ERROR = 999.0**0.5 * 1000.0
+UNSOLVED_TOLERANCE = 10.0
+
+
+def solved(error) -> np.ndarray:
+    """Whether each ERH or ERZ (m) is an uncertainty: finite and not
+    `UNSOLVED_ERROR`."""
+    e = np.asarray(error, dtype=np.float64)
+    return np.isfinite(e) & ~(np.abs(e - UNSOLVED_ERROR) <= UNSOLVED_TOLERANCE)
+
+
 def results(
     inputs: Inputs, solutions: dict, readings: dict, *, held_depth=None
 ) -> dict[str, pd.DataFrame]:
@@ -639,7 +647,8 @@ def results(
     ``readings`` (`READING_COLUMNS`): each origin (depth in m below
     sea level, depth and horizontal uncertainties in m; depth type
     ``"operator assigned"`` where ``held_depth`` (one bool per solution),
-    else ``"from location"``)
+    else ``"from location"``; no uncertainty for a parameter Hypoinverse
+    did not solve for, `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
     picks (residual, weight, distance in degrees, azimuth and takeoff
     angle), quality (phase and station counts of the arrivals, those with
@@ -690,15 +699,15 @@ def results(
             "operator assigned",
             "from location",
         ).astype(object),
-        depth_uncertainty=np.where(np.isfinite(erz), erz, np.nan),
-        depth_confidence_level=np.where(np.isfinite(erz), ONE_SIGMA, np.nan),
-        horizontal_uncertainty=np.where(np.isfinite(erh), erh, np.nan),
-        preferred_description=np.where(
-            np.isfinite(erh), "horizontal uncertainty", ""
-        ).astype(object),
         # (ERH and ERZ: the largest projections of the principal standard
-        # errors, one sigma)
-        confidence_level=np.where(np.isfinite(erh), ONE_SIGMA, np.nan),
+        # errors, one sigma; not where a parameter was not solved for)
+        depth_uncertainty=np.where(solved(erz), erz, np.nan),
+        depth_confidence_level=np.where(solved(erz), ONE_SIGMA, np.nan),
+        horizontal_uncertainty=np.where(solved(erh), erh, np.nan),
+        preferred_description=np.where(
+            solved(erh), "horizontal uncertainty", ""
+        ).astype(object),
+        confidence_level=np.where(solved(erh), ONE_SIGMA, np.nan),
         associated_phase_count=_per_origin(origin, n),
         used_phase_count=_per_origin(origin, n, used),
         associated_station_count=_per_origin(origin, n, None, net, sta),

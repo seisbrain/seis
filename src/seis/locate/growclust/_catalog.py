@@ -19,7 +19,7 @@ from seis.core._params import reject_unknown
 from seis.core._uncertainty import MAD_LEVEL
 from seis.core.select import reference_origins
 from seis.core.stations import StationsLike, channel_table
-from seis.locate._relocated import carried_arrivals
+from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust.core import (
     _GRID_KEYWORDS,
     _KEYWORDS,
@@ -108,9 +108,11 @@ def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         relocated row: the location (depth in m below sea level),
         ``depth_type`` "from location", the RMS residual as
         ``standard_error``, the bootstrap MAD uncertainties (horizontal and
-        depth in m, time in s; NaN without them) at the confidence level 50
-        (a MAD is the half-width of the central half of the bootstrap
-        locations; a Gaussian's is 0.6745 sigma) and a comment with the
+        depth in m, time in s; NaN without them), depth and time at the
+        confidence level 50 (a MAD is the half-width of the central half of
+        the bootstrap locations; a Gaussian's is 0.6745 sigma), horizontal
+        without one (the quadrature sum of the east and north MADs, which
+        is no percentile of the horizontal offsets), and a comment with the
         cluster number and size and the pair and differential-time counts
         and residuals. Each becomes its event's preferred origin.
     """
@@ -137,7 +139,7 @@ def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         preferred_description=np.where(
             np.isfinite(h), "horizontal uncertainty", ""
         ).astype(object),
-        confidence_level=at_mad(h),
+        # (hypot of two MADs: no confidence level)
         depth_uncertainty=z,
         depth_confidence_level=at_mad(z),
         time_uncertainty=t,
@@ -296,11 +298,12 @@ def relocate(
         counts and residuals in a comment, the RMS residual as
         ``quality.standard_error``, with enough bootstrap resamples the MAD
         uncertainties (horizontal in ``origin_uncertainty``, depth and time
-        errors; confidence level 50), and the arrivals of the origin it
-        started from: their picks, phases and weights, with the distances
-        and azimuths from the new epicentre (no takeoff angles or
-        residuals, which belong to the old hypocentre; trace new rays, e.g.
-        with `seis.source.hash.focal_mechanisms()`'s ``velocity_models``).
+        errors; depth and time at confidence level 50), and the arrivals of
+        the origin it started from: their picks, phases and weights, with
+        the distances and azimuths from the new epicentre (no takeoff
+        angles or residuals, which belong to the old hypocentre; trace new
+        rays, e.g. with `seis.source.hash.focal_mechanisms()`'s
+        ``velocity_models``).
         Other events keep their origins.
 
     Raises
@@ -405,7 +408,7 @@ def relocate(
     _check_sizes(_n_events(catalog), None, len(differential_times), config)
 
     # GrowClust reads no picks, but the new origins carry the arrivals.
-    tables = T.to_tables(catalog)
+    tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
     channels = channel_table(stations)
     table = relocate_tables(
         _events(tables),

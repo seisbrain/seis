@@ -121,8 +121,10 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     """A reference origin time outside datetime64[ns] leaves its event out
     with the shared ``EventSkippedWarning`` and unchanged (before: pandas'
     ``OutOfBoundsDatetime``); an unused origin or pick out of range is
-    dropped with ``TimeOutOfRangeWarning`` and changes nothing, and an
-    object output keeps it."""
+    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Without
+    arrivals to carry, picks are not read (``to_tables(...,
+    read_picks=False)``): one out of range is not even seen, and the
+    output keeps it."""
     cat = dataset.catalog.copy()
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
@@ -134,7 +136,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     cat = dataset.catalog.copy()
     cat[0].picks[0].time = UTCDateTime(1500, 1, 1)
     cat[1].origins.insert(0, Origin(time=UTCDateTime(1500, 1, 1)))
-    with pytest.warns(aw.TimeOutOfRangeWarning, match="^2 pick.*: origins .*picks "):
+    with pytest.warns(aw.TimeOutOfRangeWarning, match="^1 pick.*: origins "):
         rows, _ = run(cat, dataset, dts)
     assert rows == run(dataset.catalog, dataset, dts)[0]
     with pytest.warns(aw.TimeOutOfRangeWarning):
@@ -256,8 +258,9 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
-    """A repeated origin or pick id warns (``DuplicateWarning``) and
-    changes nothing."""
+    """A repeated origin id warns (``DuplicateWarning``); a repeated pick
+    id is not seen, since picks are not read without arrivals to carry,
+    and both change nothing."""
     cat = dataset.catalog.copy()
     cat[2].origins.insert(0, cat[2].origins[0].copy())
     with pytest.warns(aw.DuplicateWarning, match="repeat a resource id"):
@@ -265,7 +268,8 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     assert rows == clean[0]
     cat = dataset.catalog.copy()
     cat[2].picks.append(cat[2].picks[0].copy())
-    with pytest.warns(aw.DuplicateWarning, match="repeat a resource id.*picks"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
 
@@ -751,6 +755,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     takeoff angle or residual), so phases resolved from arrivals survive
     relocation. HASH then asks for rays, and traces them in 1D models.
     """
+    from obspy.core.event import ResourceIdentifier
     from shared import check_carried_arrivals
 
     import seis.locate.hypoinverse as hypo
@@ -761,15 +766,23 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     for event in located:
         for pick in event.picks:  # phases only from the arrivals
             pick.phase_hint = None
+    # Two arrivals of one pick (e.g. Pg and Pn) are both carried, in order.
+    first = located[0].preferred_origin()
+    twin = first.arrivals[0].copy()
+    twin.resource_id = ResourceIdentifier()
+    twin.phase, twin.time_weight = first.arrivals[0].phase + "n", 0.4
+    first.arrivals.append(twin)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UnusableEventWarning)
         out = relocate(
             located, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
     assert check_carried_arrivals(located, out, dataset.inventory) == len(out)
+    assert out[0].preferred_origin().arrivals[-1].phase == twin.phase
     picks = phase_picks(to_tables(out))
     assert len(picks) == sum(len(e.picks) for e in out)
-    # Uncertainties are bootstrap MADs, at the 50% confidence level.
+    # Uncertainties are bootstrap MADs, of depth and time at the 50%
+    # confidence level; the horizontal one (hypot of two MADs) has none.
     boot = relocate(
         located,
         dataset.inventory,
@@ -781,7 +794,9 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     origin = boot[0].preferred_origin()
     assert origin.depth_errors.uncertainty > 0
     assert origin.depth_errors.confidence_level == 50.0
-    assert origin.origin_uncertainty.confidence_level == 50.0
+    assert origin.time_errors.confidence_level == 50.0
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    assert origin.origin_uncertainty.confidence_level is None
     with pytest.warns(ahash.MissingRayWarning, match="give stations and velocity"):
         ahash.focal_mechanisms(out, n_trials=1)
     with warnings.catch_warnings():

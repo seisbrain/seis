@@ -1028,9 +1028,10 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     Notes
     -----
     A pick's trace is a trace of its station whose location and band and
-    instrument codes are the pick's (where the pick has them) and that
-    holds the pick's time (of overlapping traces, the one in which the
-    pick is farthest from the ends), as `polarity()` finds it. Its
+    instrument codes are the pick's (where the pick has them; a trace of
+    exactly the pick's location, an empty one too, before any other) and
+    that holds the pick's time (of overlapping traces, the one in which
+    the pick is farthest from the ends), as `polarity()` finds it. Its
     component is the pick's own (the last letter of a three-letter
     channel code); a pick without one is refined on the first component
     holding it of those of its phase hint in `seis.waveform.CHANNELS`

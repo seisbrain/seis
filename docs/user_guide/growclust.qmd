@@ -158,7 +158,7 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 
 - Clustered events get a new preferred origin; others are unchanged.
 - `quality.standard_error`: RMS residual (s); a comment gives the cluster, counts and P and S RMS.
-- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s), at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors).
+- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
 - The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
 - `relocate_tables(grow.events_table(catalog), ...)`: one row per event.
 - Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.

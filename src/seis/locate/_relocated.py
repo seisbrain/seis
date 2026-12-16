@@ -30,15 +30,18 @@ def carried_arrivals(
     Each new origin of ``origins`` (``event_id``, ``resource_id``,
     ``latitude``, ``longitude``; one per event) gets a copy of each arrival
     of its event's reference origin in ``tables`` (the origin the
-    relocation started from): its pick, phase and time weight, with the
+    relocation started from; several of one pick too, e.g. Pg and Pn), in
+    their order: its pick, phase and time weight, with the
     epicentral distance (degrees) and azimuth recomputed from the new
     epicentre to the pick's station (by channel, else the station's first
     channel; NaN without coordinates). Take-off angles and residuals are
     left empty: those of the old hypocentre do not hold at the new one.
     """
-    arr = _reference_arrivals(tables)
+    arr = _reference_arrivals(tables, one_per_pick=False)
     new = pd.Index(origins["event_id"]).get_indexer(arr["event_id"])
     arr, new = arr[new >= 0], new[new >= 0]
+    if not len(arr):
+        return T.new_rows("arrivals", program, event_id=np.array([], dtype=object))
     picks = tables.picks
     pick = pd.Index(keys(picks, "event_id", "resource_id")).get_indexer(
         keys(arr, "event_id", "pick_id")
@@ -67,4 +70,13 @@ def carried_arrivals(
     )
 
 
-__all__ = ["carried_arrivals"]
+def read_arrivals(catalog) -> bool:
+    """Whether to read the picks of ``catalog`` (`seis.core.tables.to_tables()`
+    ``read_picks``) for `carried_arrivals()`: tables always (they are at
+    hand), objects only when an origin has arrivals to carry."""
+    if T.object_kind(catalog) == "tables":
+        return True
+    return any(o.arrivals for e in T.events_of(catalog) for o in e.origins)
+
+
+__all__ = ["carried_arrivals", "read_arrivals"]

@@ -395,6 +395,35 @@ def test_spectral_magnitudes_check_every_parameter_they_use(change):
         asrc.spectral_magnitudes(d.catalog, fits, par)
 
 
+def test_spectral_magnitudes_use_the_checked_parameters():
+    """The magnitudes are the parameters as checked: numeric event ids of
+    string ones (``1`` of ``"1"``) still reach their events, a station
+    count must be equal, not close, and a negative outlier limit is refused
+    as by source_parameters()."""
+    d = dataset()
+    fits = s_fits()
+    ids = {e: str(k + 1) for k, e in enumerate(fits["event_id"].unique())}
+    tables = T.to_tables(d.catalog).as_dict()
+    for name, df in tables.items():
+        if "event_id" in df.columns:
+            tables[name] = df.assign(event_id=df["event_id"].replace(ids))
+    renamed = fits.assign(event_id=fits["event_id"].map(ids))
+    par = asrc.source_parameters(renamed)
+    numeric = par.assign(event_id=par["event_id"].astype(int))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = asrc.spectral_magnitudes(tables, renamed, numeric)
+    mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
+    assert mw["event_id"].tolist() == ["1", "2"]
+    np.testing.assert_allclose(mw["mag"], par["mw"])
+    near = par.astype({"mw_stations": float})
+    near.loc[0, "mw_stations"] -= 1e-10
+    with pytest.raises(ValueError, match="mw_stations differs"):
+        asrc.spectral_magnitudes(tables, renamed, near)
+    with pytest.raises(ValueError, match="n_iqr must be non-negative"):
+        asrc.spectral_magnitudes(tables, renamed, par.assign(n_iqr=-np.inf))
+
+
 def test_geometry_uses_the_instrument_and_its_burial_depth():
     """A combined channel (``HHH``) takes the coordinates of its own
     instrument, not the station's first channel, and the depth below the

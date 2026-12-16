@@ -1548,6 +1548,27 @@ class TestOwnFields:
         assert arrival.extra.takeoff_azimuth.value == 7.0
         assert [c.text for c in arrival.comments] == texts[1:]
 
+    def test_every_path_reads_tags_alike(self):
+        # A tag without a number is a comment like any other, on every path;
+        # of several tags the first number counts (a NaN one carries none),
+        # read directly or through ObsPy and back.
+        bad = ["seis:takeoff_azimuth=north", "seis:takeoff_azimuth="]
+        texts = ["seis:takeoff_azimuth=nan", *bad, "seis:takeoff_azimuth=10"]
+        event = _arrival_event(comments=texts)
+        pyd = T.to_pydantic(event)
+        obs = T.to_obspy(pyd)
+        arrival = obs.origins[0].arrivals[0]
+        assert [c.text for c in arrival.comments] == bad
+        for kind in (event, pyd, obs, T.to_pydantic(obs)):
+            t = T.to_tables(kind)
+            assert t.arrivals["takeoff_azimuth"].tolist() == [10.0]
+            assert t.arrivals["comments"].tolist() == [tuple(bad)]
+        # A NaN extra leaves the comment's number.
+        mixed = _arrival_event(_own("north"), comments=texts[-1:])
+        assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
+        arrival = T.to_obspy(T.to_pydantic(mixed)).origins[0].arrivals[0]
+        assert arrival.extra.takeoff_azimuth.value == 10.0
+
 
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its
 # waveform ids (the comparison's doing, not the tables').

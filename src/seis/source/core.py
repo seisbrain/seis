@@ -1159,10 +1159,12 @@ def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
     redo = again.set_index("event_id").loc[ids]
     for name in _MAGNITUDE_FIELDS:
         mine = parameters[name].to_numpy(dtype=np.float64)
+        # (Station counts are counts: equal, not close.)
+        rtol = 0.0 if name.endswith("_stations") else 1e-9
         if not np.allclose(
             redo[name].to_numpy(dtype=np.float64),
             mine,
-            rtol=1e-9,
+            rtol=rtol,
             atol=0.0,
             equal_nan=True,
         ):
@@ -1223,13 +1225,14 @@ def spectral_magnitudes(
     limit = pd.unique(parameters["n_iqr"].to_numpy(dtype=np.float64))
     if len(limit) > 1:
         raise ValueError("parameters must come from one source_parameters() call")
-    k = None if not len(limit) or np.isinf(limit[0]) else float(limit[0])
-    good, again, weights = _averages(fits, k)
+    good, again, weights = _averages(fits, _n_iqr(limit[0]) if len(limit) else None)
     _check_parameters(parameters, again)
     T.check_input(catalog, inplace=inplace)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
-    par = parameters[parameters["event_id"].isin(refs.index)]
+    # The magnitudes are the recomputed parameters (event ids as str, as
+    # the tables', counts as int), which the check found equal.
+    par = again[again["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
     aw.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))

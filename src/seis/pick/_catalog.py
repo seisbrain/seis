@@ -130,7 +130,9 @@ def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
     first of its component ``letters`` (a str per row) with a trace of
     the pick's station, location and band and instrument codes (where the
     pick has them) that holds the pick's time (`_Lookup`, as
-    `seis.waveform.correlation_differential_times()` finds them).
+    `seis.waveform.correlation_differential_times()` finds them); a trace
+    of exactly the pick's location (an empty one too) before one of
+    another location for a pick without one.
     Returns the rows found, their traces (positions in ``traces``) and
     sample positions (fractional), and the rows without one.
     """
@@ -143,8 +145,12 @@ def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
     found, trace, index, missing = [], [], [], []
     for i, wanted in zip(rows, letters, strict=True):
         k, x = -1, np.nan
-        for letter in "" if np.isnat(times[i]) else wanted:
-            k, x = lookup.find((net[i], sta[i], loc[i], cha[i], ns[i]), letter)
+        pick = (net[i], sta[i], loc[i], cha[i], ns[i])
+        # A trace of the pick's own location first (an empty location is a
+        # location too), then of any location where the pick has none.
+        tries = [(c, exact) for exact in (True, False) for c in wanted]
+        for letter, exact in [] if np.isnat(times[i]) else tries:
+            k, x = lookup.find(pick, letter, exact_location=exact)
             if k >= 0:
                 break
         if k < 0:

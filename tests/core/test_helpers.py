@@ -961,11 +961,13 @@ def test_standard_deviation_of_uncertainties():
     from seis.core._uncertainty import MAD_LEVEL, ONE_SIGMA, standard_deviation
 
     got = standard_deviation(
-        [1959.964, 1.0, 1.0, 2.0, 3.0, 4.0, np.nan],
-        [95.0, MAD_LEVEL, ONE_SIGMA, np.nan, 100.0, 0.0, 95.0],
+        [1959.964, 1.0, 1.0, 2.0, 3.0, 4.0, np.nan, 5.0],
+        [95.0, MAD_LEVEL, ONE_SIGMA, np.nan, 100.0, 0.0, 95.0, 68.3],
     )
+    # One-sigma levels as catalogs round them leave the value exactly.
+    assert got[2] == 1.0 and got[7] == 5.0
     np.testing.assert_allclose(
-        got, [1000.0, 1.482602, 1.0, 2.0, 3.0, 4.0, np.nan], rtol=1e-6
+        got, [1000.0, 1.482602, 1.0, 2.0, 3.0, 4.0, np.nan, 5.0], rtol=1e-6
     )
     assert standard_deviation(5.0, np.nan) == 5.0
     assert standard_deviation([], []).shape == (0,)

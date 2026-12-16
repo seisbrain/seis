@@ -248,6 +248,33 @@ def test_refine_finds_traces_as_polarity_does():
         ap.refine(st, base.drop(columns="time"))
 
 
+def test_refine_prefers_the_pick_location():
+    """An empty location is a location: of colocated instruments a pick on
+    XX.A..HHZ is refined on that trace whatever the stream order, and on
+    the other location's only when its own is missing."""
+    early, late = onset_signal(6, at=2500), onset_signal(7, at=2530)
+    blank = trace("HHZ", early)
+    other = trace("HHZ", late)
+    other.stats.location = "01"
+    pick = pd.DataFrame(
+        {
+            "network": ["XX"],
+            "station": ["A"],
+            "location": [""],
+            "channel": ["HHZ"],
+            "phase_hint": ["P"],
+            "time": [T0.ns + int(25.1e9)],
+        }
+    ).astype({"time": "datetime64[ns]"})
+    got = [
+        seconds(ap.refine(Stream(t), pick))[0] for t in ([blank, other], [other, blank])
+    ]
+    np.testing.assert_allclose(got, [25.0, 25.0], atol=0.02)
+    np.testing.assert_allclose(
+        seconds(ap.refine(Stream([other]), pick)), 25.3, atol=0.02
+    )
+
+
 def test_refine_arrays():
     x = onset_signal(4)
     # The wavelet is 0 at sample 3000 (a sine), so it starts at 3001.

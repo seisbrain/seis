@@ -1,5 +1,5 @@
 # Build the documentation with great-docs and publish it to GitHub Pages.
-# The API reference imports aseis, so the extension is built first.
+# The API reference imports seis, so the extension is built first.
 name: docs
 
 on:
@@ -48,10 +48,10 @@ jobs:
         with:
           cache-on-failure: true
 
-      - name: Install aseis and great-docs
+      - name: Install seis and great-docs
         run: |
           python -m pip install --upgrade pip
-          # Editable: executed pages may import aseis from src/, so the
+          # Editable: executed pages may import seis from src/, so the
           # compiled extension must sit there too.
           python -m pip install -e . matplotlib "great-docs==${GREAT_DOCS_VERSION}"
 

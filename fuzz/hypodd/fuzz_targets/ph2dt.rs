@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypodd::ph2dt::{Ph2dtConfig, ph2dt};
+use seis_hypodd::ph2dt::{Ph2dtConfig, ph2dt};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

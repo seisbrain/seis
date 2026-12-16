@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use aseis_hypoinverse::{
+use seis_hypoinverse::{
     GradientOverHalfspace, LayeredModel, LinearGradient, TableGrid, TravelTimeTable, VelocityModel,
 };
 use ndarray::Array2;

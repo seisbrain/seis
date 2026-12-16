@@ -1,0 +1,418 @@
+"""
+Vectorized selections on event tables (`seis.core.tables`): the
+reference origin of each event, first-arrival P and S phases
+(`FIRST_ARRIVALS`), polarity codes, pick times
+relative to a per-event reference, and picks joined to station coordinates.
+
+A typical pick input for a program::
+
+    from seis.core import select, tables
+
+    t = tables.to_tables(catalog)
+    origins = select.preferred_origins(t)                     # one per event
+    picks = select.phase_picks(t)                             # P and S only
+    picks = select.join_stations(picks, stations)             # + coordinates
+    picks["t"] = select.relative_seconds(picks, origins)      # s after origin
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+
+from seis.core._keys import isin, keys
+from seis.core.stations import StationsLike, channel_table, first_channels
+from seis.core.times import seconds_since
+
+
+def preferred_origins(tables) -> pd.DataFrame:
+    """
+    One origin per event that has any: the preferred one, else the last
+    one listed (as ``Event.preferred_origin`` falls back in obsplus), in
+    the order of the events table. The index is the event id.
+    """
+    origins = tables.origins
+    if not len(origins):
+        return origins.set_index("event_id", drop=False)
+    out = origins.iloc[_preferred_rows(origins)]
+    events = pd.Index(tables.events["event_id"])
+    out = out.iloc[np.argsort(events.get_indexer(out["event_id"]), kind="stable")]
+    return out.set_index("event_id", drop=False)
+
+
+def _preferred_rows(rows: pd.DataFrame) -> np.ndarray:
+    """
+    The position in ``rows`` (``event_id`` and ``preferred`` columns) of
+    one row per event id, in event-id order: its preferred row, else the
+    last one listed.
+    """
+    order = pd.DataFrame(
+        {
+            "event_id": rows["event_id"].to_numpy(),
+            "rank": np.where(rows["preferred"].to_numpy(), 1, 0),
+            "pos": np.arange(len(rows)),
+        }
+    ).sort_values(["event_id", "rank", "pos"])
+    return order.drop_duplicates("event_id", keep="last")["pos"].to_numpy()
+
+
+def reference_origins(tables) -> pd.DataFrame:
+    """
+    The reference origin (`preferred_origins()`) of each row of
+    ``tables.events``, in that order and with a default index: missing
+    values (NaN, NaT) where an event has none, its ``event_id`` in every
+    row, and a bool column ``found`` (whether the event has one).
+    """
+    ids = tables.events["event_id"]
+    ref = preferred_origins(tables)
+    pos = pd.Index(ref.index).get_indexer(ids)
+    out = ref.reindex(pd.Index(ids)).reset_index(drop=True)
+    out["event_id"] = ids.to_numpy()
+    out["found"] = pos >= 0
+    return out
+
+
+#: The phase hints (stripped of surrounding whitespace) that count as a
+#: first arrival, and their kind: the bare letter in either case (``P``,
+#: ``p``, ``S``, ``s``), and the capital letter with a crustal-path suffix
+#: ``g``, ``n``, ``b`` or ``*`` in either case (``Pg``, ``Pn``, ``Pb``,
+#: ``P*``, ``PG``...). Every other hint is no first arrival: depth phases
+#: (lowercase-first, ``pP``, ``sP``, ``sS``, also ``pg``), reflected,
+#: multiple and core phases (``PP``, ``PcP``, ``ScS``, ``PKP``), and any
+#: other text (``P1``, ``Lg``). All five programs locate or relate events
+#: from local and regional first arrivals, so those picks are left out.
+FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
+    f"{kind}{suffix}": kind for kind in "PS" for suffix in "gnbGNB*"
+}
+
+
+def phase_kind(hints) -> np.ndarray:
+    """
+    ``"P"``, ``"S"`` or ``""`` for each phase hint: its kind in
+    `FIRST_ARRIVALS` once stripped of surrounding whitespace, else
+    "" (``pP``, ``PKP``, empty or missing hints...).
+    """
+    codes, kinds = phase_kind_codes(hints)
+    return kinds[codes]
+
+
+def phase_kind_codes(hints) -> tuple[np.ndarray, np.ndarray]:
+    """
+    `phase_kind()` factorized: ``(codes, kinds)`` with
+    ``kinds[codes]`` the phase kind of each hint, worked out once per
+    distinct hint (a missing hint has code -1, the last kind, "").
+    """
+    if not isinstance(hints, pd.Series | pd.Index | pd.api.extensions.ExtensionArray):
+        hints = np.asarray(hints, dtype=object)
+    arrow = _arrow_strings(hints)
+    if arrow is not None:
+        return _arrow_phase_codes(arrow)
+    codes, uniques = pd.factorize(hints)
+    text = pd.Series(np.asarray(uniques, dtype=object), dtype=object).astype(str)
+    kinds = text.str.strip().map(FIRST_ARRIVALS).fillna("").to_numpy(dtype=object)
+    return codes, np.append(kinds, "").astype(object)
+
+
+def _arrow_strings(values):
+    """The one pyarrow string array behind ``values`` (pandas ``str``), else None."""
+    array = getattr(values, "array", values)
+    if not (
+        isinstance(array.dtype, pd.StringDtype) and array.dtype.storage == "pyarrow"
+    ):
+        return None
+    chunked = array.__arrow_array__()
+    return chunked.combine_chunks() if chunked.num_chunks != 1 else chunked.chunk(0)
+
+
+#: The kinds that `_arrow_phase_codes()` codes refer to.
+_KINDS = np.array(["P", "S", ""], dtype=object)
+
+
+def _byte_tables() -> np.ndarray:
+    """
+    `FIRST_ARRIVALS` as codes into `_KINDS` by a hint's length
+    (0, 1, 2, or 3 for longer), first byte and last byte, flattened
+    (``length << 16 | first << 8 | last``), or 3 where the hint starts or
+    ends with a byte that may be stripped (ASCII whitespace as
+    ``str.strip`` takes it, and every non-ASCII byte, which may belong to
+    a Unicode space): those take the general rule.
+    """
+    codes = np.full((4, 256, 256), 2, np.int8)
+    for hint, kind in FIRST_ARRIVALS.items():
+        b = hint.encode("ascii")
+        codes[len(b), b[0], b[-1]] = "PS".index(kind)
+    strip = np.zeros(256, bool)
+    strip[[ord(c) for c in " \t\n\v\f\r\x1c\x1d\x1e\x1f"]] = True
+    strip[0x80:] = True
+    edge = strip[:, None] | strip[None, :]
+    codes[2:][:, edge] = 3  # (one byte: stripped empty, or not UTF-8)
+    return codes.ravel()
+
+
+_BYTE_CODES = _byte_tables()
+
+
+def _arrow_phase_codes(array) -> tuple[np.ndarray, np.ndarray]:
+    """
+    `phase_kind_codes()` of a pyarrow string array from the bytes of
+    each string (no Python object per row): its length, first and last
+    byte give its code (`_byte_tables()`); only hints that start or
+    end with a byte that may be stripped take the general rule, once per
+    distinct hint.
+    """
+    n = len(array)
+    _, offsets_buf, data_buf = array.buffers()
+    width = np.int64 if pa.types.is_large_string(array.type) else np.int32
+    offsets = np.frombuffer(offsets_buf, dtype=width)[
+        array.offset : array.offset + n + 1
+    ]
+    data = np.frombuffer(data_buf, dtype=np.uint8) if data_buf is not None else None
+    if data is None or not len(data):
+        return np.full(n, 2, np.int8), _KINDS
+    # key = min(length, 3) << 16 | first byte << 8 | last byte, in place.
+    key = np.diff(offsets)
+    np.minimum(key, 3, out=key)
+    if array.null_count:  # (a null's bytes, if any, are not its value)
+        key *= array.is_valid().to_numpy(zero_copy_only=False)
+    key = key.astype(np.int32)
+    np.left_shift(key, 16, out=key)
+    # (Gathered without a mask, clipped: the bytes of an empty string are
+    # not used.)
+    key |= np.left_shift(data.take(offsets[:-1], mode="clip"), 8, dtype=np.int32)
+    key |= data.take(offsets[1:] - 1, mode="clip")
+    codes = _BYTE_CODES.take(key)
+    other = np.flatnonzero(codes == 3)
+    if len(other):
+        hints = array.take(pa.array(other)).dictionary_encode()
+        kinds = phase_kind(np.asarray(hints.dictionary.to_pylist(), dtype=object))
+        lookup = np.where(kinds == "P", 0, np.where(kinds == "S", 1, 2))
+        codes[other] = lookup[hints.indices.to_numpy()]
+    return codes, _KINDS
+
+
+def pick_weights(time_weight) -> np.ndarray:
+    """
+    A pick's weight (float64): its arrival's ``time_weight`` where finite,
+    else 1.0 (seis's one catalog weight rule).
+    """
+    w = np.asarray(time_weight, dtype=np.float64)
+    return np.where(np.isfinite(w), w, 1.0)
+
+
+#: Integer codes of pick polarities.
+POLARITY_CODES = {"positive": 1, "negative": -1, "undecidable": 0, "": 0}
+
+
+def polarity_codes(polarity) -> np.ndarray:
+    """+1 (positive), -1 (negative) or 0 (undecidable or missing), int8."""
+    values = pd.Series(np.asarray(polarity, dtype=object)).fillna("").astype(str)
+    return values.map(POLARITY_CODES).fillna(0).to_numpy(dtype=np.int8)
+
+
+def derived_uncertainty(uncertainty, lower, upper) -> np.ndarray:
+    """
+    One time uncertainty per pick from its QuantityError fields (float64
+    arrays, NaN where missing): ``uncertainty`` where it is not NaN, else
+    the mean of ``lower`` and ``upper`` when both are given, else the one
+    that is given, else NaN. NaN therefore means missing, never invalid.
+
+    Values are not validated here, but an invalid one is never hidden: a
+    negative bound (including -inf) makes the result the smaller bound
+    (negative), not a mean that may look valid (-0.1 and 0.3 give -0.1,
+    not 0.1; +inf and -inf give -inf, not NaN), and a +inf bound gives
+    +inf. A program that rejects negative or infinite uncertainties thus
+    sees every pick that has one.
+    """
+    unc = np.asarray(uncertainty, dtype=np.float64)
+    lo = np.asarray(lower, dtype=np.float64)
+    hi = np.asarray(upper, dtype=np.float64)
+    has_lo, has_hi = ~np.isnan(lo), ~np.isnan(hi)
+    with np.errstate(invalid="ignore"):  # (inf and -inf: NaN, replaced below)
+        # Halves first: the sum of two large finite values would overflow.
+        mean = 0.5 * lo + 0.5 * hi
+    mean = np.where((lo < 0) | (hi < 0), np.minimum(lo, hi), mean)
+    side = np.where(has_lo & has_hi, mean, np.where(has_lo, lo, hi))
+    return np.where(np.isnan(unc), side, unc)
+
+
+def _reference_arrivals(tables) -> pd.DataFrame:
+    """
+    The arrivals of each event's reference origin (`preferred_origins()`),
+    the last one of each event and pick.
+    """
+    arrivals = tables.arrivals
+    if not len(arrivals):
+        return arrivals
+    ref = preferred_origins(tables)
+    # (event, origin) keys: origin ids may repeat across events.
+    arr = arrivals[
+        isin(
+            keys(arrivals, "event_id", "origin_id"),
+            keys(ref, "event_id", "resource_id"),
+        )
+    ]
+    # Arrivals name picks of their own event only.
+    return arr.drop_duplicates(["event_id", "pick_id"], keep="last")
+
+
+def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataFrame:
+    """
+    The picks of the given phases, with a ``phase`` column (P or S, by
+    `phase_kind()`: first arrivals only, so ``pP``, ``PKP`` and other
+    hints outside `FIRST_ARRIVALS` are left out). A pick without a
+    phase hint takes the phase of an arrival of its event's reference
+    origin (`preferred_origins()`) that uses it, written into its
+    ``phase_hint``; with ``arrivals`` that arrival's ``time_weight`` and
+    ``arrival_id`` are joined too (NaN and "" without one). Picks without
+    a station code are dropped.
+
+    The time errors are those of the picks table, as given
+    (``uncertainty``, ``lower_uncertainty``, ``upper_uncertainty``, NaN
+    where missing), for a program that keeps its own rule; the column
+    ``derived_uncertainty`` holds one value per pick by the shared rule
+    (`derived_uncertainty()`: the uncertainty, else the mean of both
+    bounds, else the one bound given, else NaN for missing; a negative or
+    infinite value given stays visible as negative or infinite).
+    """
+    picks = tables.picks
+    hint = picks["phase_hint"].to_numpy(dtype=object)
+    weight = np.full(len(picks), np.nan)
+    arrival_id = np.full(len(picks), "", dtype=object)
+    if len(tables.arrivals):
+        arr = _reference_arrivals(tables)
+        pos = pd.Index(keys(arr, "event_id", "pick_id")).get_indexer(
+            keys(picks, "event_id", "resource_id")
+        )
+        hit = pos >= 0
+        missing = hit & (hint == "")
+        hint = hint.copy()
+        hint[missing] = arr["phase"].to_numpy(dtype=object)[pos[missing]]
+        if arrivals:
+            weight[hit] = arr["time_weight"].to_numpy()[pos[hit]]
+            arrival_id[hit] = arr["resource_id"].to_numpy(dtype=object)[pos[hit]]
+    kind = phase_kind(hint)
+    keep = np.isin(kind, list(phases)) & (picks["station"].to_numpy(dtype=object) != "")
+    out = picks[keep].copy()
+    out["derived_uncertainty"] = derived_uncertainty(
+        out["uncertainty"].to_numpy(dtype=np.float64),
+        out["lower_uncertainty"].to_numpy(dtype=np.float64),
+        out["upper_uncertainty"].to_numpy(dtype=np.float64),
+    )
+    out["phase_hint"] = pd.array(hint[keep].astype(str), dtype="str")
+    out["phase"] = pd.array(kind[keep].astype(str), dtype="str")
+    if arrivals:
+        out["time_weight"] = weight[keep]
+        out["arrival_id"] = pd.array(arrival_id[keep], dtype="str")
+    return out.reset_index(drop=True)
+
+
+def event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
+    """
+    `phase_picks()` with ``event``, the row in ``tables.events`` of each
+    pick's event, and ``listed``, the pick's position in the picks table:
+    sorted by event, each event's picks in table order (a stable sort).
+    """
+    picks = phase_picks(tables, phases, arrivals=arrivals)
+    picks["event"] = pd.Index(tables.events["event_id"]).get_indexer(picks["event_id"])
+    picks = picks.assign(listed=np.arange(len(picks)))
+    return picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
+
+
+def offsets(event, n_events: int) -> np.ndarray:
+    """
+    The int64 offsets of rows grouped by event: rows of event ``i`` are
+    ``offsets[i]:offsets[i + 1]`` when ``event`` (each row's event, 0 to
+    ``n_events - 1``) is sorted.
+    """
+    counts = np.bincount(np.asarray(event, dtype=np.int64), minlength=n_events)
+    return np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+
+
+def relative_seconds(rows: pd.DataFrame, reference, column: str = "time") -> np.ndarray:
+    """
+    Seconds of ``rows[column]`` after the reference time of each row's
+    event (exact to the nanosecond before the conversion to float).
+    ``reference`` maps event ids to times: a DataFrame indexed by event id
+    with a ``time`` column (e.g. `preferred_origins()`), or a Series.
+    Rows of events without a reference give NaN.
+    """
+    ref = reference["time"] if isinstance(reference, pd.DataFrame) else reference
+    pos = pd.Index(ref.index).get_indexer(rows["event_id"])
+    times = np.append(
+        np.asarray(ref.to_numpy(), dtype="datetime64[ns]"), np.datetime64("NaT", "ns")
+    )
+    ref_times = times[pos]  # -1 (no reference) picks the NaT appended last
+    return seconds_since(rows[column].to_numpy(), ref_times)
+
+
+#: The channel columns of picks and stations.
+NSLC = ("network", "station", "location", "channel")
+
+
+def seed_ids(rows: pd.DataFrame) -> pd.Series:
+    """``NET.STA.LOC.CHA`` of each row (with `NSLC` columns)."""
+    net, sta, loc, cha = (rows[c] for c in NSLC)
+    return net + "." + sta + "." + loc + "." + cha
+
+
+def join_stations(
+    rows: pd.DataFrame, stations: StationsLike, *, how: str = "inner"
+) -> pd.DataFrame:
+    """
+    ``rows`` (with network, station, location and channel columns) joined
+    to station coordinates (latitude, longitude, elevation in m, depth in
+    m): by channel, else by station (its first channel), so a station-level
+    inventory serves picks of any channel. ``how="inner"`` drops rows
+    without coordinates (see `missing_stations()` to warn about them),
+    ``"left"`` keeps them with NaN. ``stations`` may be a channel table
+    (`seis.core.stations.channel_table()`), used as is: build it once
+    for several joins.
+    """
+    if how not in ("inner", "left"):
+        raise ValueError(f"how must be 'inner' or 'left', not {how!r}")
+    chan = channel_table(stations)
+    coords = ["latitude", "longitude", "elevation", "depth"]
+    nslc = ("network", "station", "location", "channel")
+    pos = pd.Index(keys(chan, *nslc)).get_indexer(keys(rows, *nslc))
+    first = first_channels(chan)
+    pos_sta = pd.Index(keys(first, "network", "station")).get_indexer(
+        keys(rows, "network", "station")
+    )
+    out = rows.copy()
+    for col in coords:
+        # Index -1 (not found) picks the NaN appended last.
+        by_chan = np.append(chan[col].to_numpy(dtype=np.float64), np.nan)[pos]
+        by_sta = np.append(first[col].to_numpy(dtype=np.float64), np.nan)[pos_sta]
+        out[col] = np.where(pos >= 0, by_chan, by_sta)
+    if how == "inner":
+        out = out[(pos >= 0) | (pos_sta >= 0)].reset_index(drop=True)
+    return out
+
+
+def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
+    """``NET.STA`` codes of ``rows`` without coordinates in ``stations``."""
+    joined = join_stations(rows, stations, how="left")
+    lost = joined[joined["latitude"].isna()]
+    return list(dict.fromkeys(lost["network"] + "." + lost["station"]))
+
+
+__all__ = [
+    "FIRST_ARRIVALS",
+    "NSLC",
+    "POLARITY_CODES",
+    "derived_uncertainty",
+    "event_picks",
+    "join_stations",
+    "missing_stations",
+    "offsets",
+    "phase_kind",
+    "phase_kind_codes",
+    "phase_picks",
+    "pick_weights",
+    "polarity_codes",
+    "preferred_origins",
+    "reference_origins",
+    "relative_seconds",
+    "seed_ids",
+]

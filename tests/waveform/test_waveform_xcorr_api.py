@@ -1,4 +1,4 @@
-"""`aseis.waveform.correlation_differential_times` and its array form:
+"""`seis.waveform.correlation_differential_times` and its array form:
 synthetic truth, ObsPy's cross-correlation functions as the oracle, the
 relocation programs' inputs, and dt.cc files."""
 
@@ -17,11 +17,11 @@ from obspy.signal.cross_correlation import (
 )
 from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
 
-import aseis
-import aseis.growclust as grow
-import aseis.hypodd as hdd
-import aseis.waveform as wf
-from aseis.core.relative import (
+import seis
+import seis.locate.growclust as grow
+import seis.locate.hypodd as hdd
+import seis.waveform as wf
+from seis.core._relative import (
     DT_ALL_COLUMNS,
     catalog_differential_times,
     check_differential_times,
@@ -39,7 +39,7 @@ def arrays(a, b, i1=300.0, i2=300.0, **kw):
 
 def bandpass(x, freqmin=1.0, freqmax=15.0):
     """``x`` (at `RATE`) through a zero-phase Butterworth bandpass."""
-    tr = aseis.Trace(x, header={"sampling_rate": RATE})
+    tr = seis.Trace(x, header={"sampling_rate": RATE})
     return tr.filter("bandpass", freqmin=freqmin, freqmax=freqmax, zerophase=True).data
 
 
@@ -378,7 +378,7 @@ def measured():
 
 
 def test_growclust_and_hypodd_take_the_table(measured):
-    from aseis.testing import DEFAULT_MODEL
+    from seis.examples import DEFAULT_MODEL
 
     catalog, inv, dt = measured
     events = grow.events_table(catalog)

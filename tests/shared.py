@@ -3,7 +3,7 @@
 ``tests/`` is on ``sys.path`` (pytest puts the directory of
 ``tests/conftest.py`` there), and no test directory has a module of this
 name, so every directory imports the same module. Helpers that ship in the
-wheel belong in :mod:`aseis.testing` instead; these need pytest or
+wheel belong in :mod:`seis.test` instead; these need pytest or
 hypothesis.
 """
 
@@ -26,8 +26,8 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
-from aseis.core.programs import PROGRAMS, available_programs
-from aseis.reference.pyocto import VERSION as PYOCTO_VERSION
+from seis.test.reference._programs import PROGRAMS, available_programs
+from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
 # --------------------------------------------------------------------------
 # environment switches, oracles and markers
@@ -39,9 +39,9 @@ _ON = ("1", "true", "yes", "on")
 
 def env_flag(name: str) -> bool:
     """
-    Whether the environment switch ``name`` (``ASEIS_SLOW_TESTS``,
-    ``ASEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
-    as ``aseis_core::env::flag`` in Rust: off when unset, empty, ``0``,
+    Whether the environment switch ``name`` (``SEIS_SLOW_TESTS``,
+    ``SEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
+    as ``seis_core::env::flag`` in Rust: off when unset, empty, ``0``,
     ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
     (case-insensitive, surrounding ASCII whitespace ignored); any other value
     raises ``ValueError``, so a misspelled switch cannot silently skip.
@@ -76,16 +76,16 @@ ORACLE_REQUIREMENTS = {"sourcespec": ("six",)}
 #: The HypoDD example data (``hypodd_examples``) is an oracle too.
 HYPODD_EXAMPLES = "hypodd_examples"
 
-#: SeisDvv.jl, run through Julia (`aseis.reference.dvv`), is the oracle of
-#: the dv/v measurements: ``ASEIS_SEISDVV_PROJECT`` names its pinned Julia
-#: project and ``ASEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
+#: SeisDvv.jl, run through Julia (`seis.test.reference.dvv`), is the oracle of
+#: the dv/v measurements: ``SEIS_SEISDVV_PROJECT`` names its pinned Julia
+#: project and ``SEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
 SEISDVV = "seisdvv"
 
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
-    (:data:`aseis.core.programs.PROGRAMS`, built by
-    ``scripts/build_reference.sh`` and found through ``ASEIS_BIN_DIR``),
+    (:data:`seis.test.reference._programs.PROGRAMS`, built by
+    ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES` or :data:`SEISDVV`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
@@ -99,13 +99,13 @@ def requires_reference(*names: str):
 
 
 def hypodd_examples() -> Path | None:
-    """The HypoDD example data: ``ASEIS_HYPODD_EXAMPLES``, else the
-    examples of the HypoDD build next to a directory of ``ASEIS_BIN_DIR``
-    (``build/reference/aseis/bin``)."""
+    """The HypoDD example data: ``SEIS_HYPODD_EXAMPLES``, else the
+    examples of the HypoDD build next to a directory of ``SEIS_BIN_DIR``
+    (``build/reference/seis/bin``)."""
     candidates = []
-    if os.environ.get("ASEIS_HYPODD_EXAMPLES"):
-        candidates.append(Path(os.environ["ASEIS_HYPODD_EXAMPLES"]))
-    for directory in os.environ.get("ASEIS_BIN_DIR", "").split(os.pathsep):
+    if os.environ.get("SEIS_HYPODD_EXAMPLES"):
+        candidates.append(Path(os.environ["SEIS_HYPODD_EXAMPLES"]))
+    for directory in os.environ.get("SEIS_BIN_DIR", "").split(os.pathsep):
         if directory:
             root = Path(directory).resolve().parent.parent
             candidates.append(root / "cmake/_deps/hypodd_upstream-src/examples")
@@ -127,9 +127,9 @@ def missing_oracles(names) -> list[str]:
     programs = sorted({n for n in names if n in PROGRAMS} - set(have))
     if programs:
         problems.append(
-            f"reference programs {programs} are not in ASEIS_BIN_DIR="
-            f"{os.environ.get('ASEIS_BIN_DIR', '(unset)')}: build them with "
-            "scripts/build_reference.sh and set ASEIS_BIN_DIR to the directory "
+            f"reference programs {programs} are not in SEIS_BIN_DIR="
+            f"{os.environ.get('SEIS_BIN_DIR', '(unset)')}: build them with "
+            "scripts/build_reference.sh and set SEIS_BIN_DIR to the directory "
             "it prints"
         )
     for name, version in ORACLE_PACKAGES.items():
@@ -146,12 +146,12 @@ def missing_oracles(names) -> list[str]:
             )
     if HYPODD_EXAMPLES in names and hypodd_examples() is None:
         problems.append(
-            "the HypoDD example data is missing: set ASEIS_HYPODD_EXAMPLES to its "
+            "the HypoDD example data is missing: set SEIS_HYPODD_EXAMPLES to its "
             "examples directory (the one holding example1), or build HypoDD with "
-            "scripts/build_reference.sh and set ASEIS_BIN_DIR"
+            "scripts/build_reference.sh and set SEIS_BIN_DIR"
         )
     if SEISDVV in names:
-        from aseis.reference import dvv
+        from seis.test.reference import dvv
 
         if not dvv.have_seisdvv():
             problems.append(
@@ -163,9 +163,9 @@ def missing_oracles(names) -> list[str]:
 
 
 #: Marks tests that take minutes or gigabytes; they run with
-#: ``ASEIS_SLOW_TESTS=1``.
+#: ``SEIS_SLOW_TESTS=1``.
 slow = pytest.mark.skipif(
-    not env_flag("ASEIS_SLOW_TESTS"), reason="slow test (set ASEIS_SLOW_TESTS=1)"
+    not env_flag("SEIS_SLOW_TESTS"), reason="slow test (set SEIS_SLOW_TESTS=1)"
 )
 
 # --------------------------------------------------------------------------
@@ -382,9 +382,9 @@ def spy_arrays(spied: str, call, *args, also=None, **kwargs):
 
 
 def as_kind(obj, kind: str):
-    """``obj`` (anything :func:`aseis.core.to_tables` reads) as ``kind``:
+    """``obj`` (anything :func:`seis.core.to_tables` reads) as ``kind``:
     ``"obspy"``, ``"pydantic"`` or ``"tables"``."""
-    from aseis.core import tables as T
+    from seis.core import tables as T
 
     convert = {"obspy": T.to_obspy, "pydantic": T.to_pydantic, "tables": T.to_tables}
     return convert[kind](obj)

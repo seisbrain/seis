@@ -3,7 +3,7 @@
 
 mod common;
 
-use aseis_source::stats::summarize_groups;
+use seis_source::stats::summarize_groups;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;

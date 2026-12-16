@@ -1,4 +1,4 @@
-"""Grids as xarray DataArrays (``aseis.core.grid``)."""
+"""Grids as xarray DataArrays (``seis.core.grid``)."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ import sys
 import numpy as np
 import pytest
 import xarray as xr
-from aseis._aseis import common as _common
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from seis._seis import common as _common
 
-import aseis.nonlinloc as nll
-from aseis.core import grid as G
-from aseis.core.proj import Projection
-from aseis.testing import DEFAULT_MODEL
+import seis.locate.nonlinloc as nll
+from seis.core import grid as G
+from seis.core.proj import Projection
+from seis.examples import DEFAULT_MODEL
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 ORIGIN, SPACING = (-1.0, 2.0, 0.5), (0.5, 1.0, 0.25)
@@ -723,7 +723,7 @@ class TestFiles:
             G._write_grid(ds, tmp_path / f"g{i}.time")
         code = f"""
 import resource
-from aseis.core import grid as G
+from seis.core import grid as G
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 grids = [G._read_grid({str(tmp_path)!r} + f"/g{{i}}.time") for i in range(300)]
 def total(g):
@@ -740,7 +740,7 @@ print("ok")
 def test_interpolate_is_the_same_for_any_thread_count():
     code = """
 import hashlib, numpy as np
-from aseis.core import grid as G
+from seis.core import grid as G
 rng = np.random.default_rng(5)
 data = rng.uniform(0, 10, (40, 50, 60))
 data[rng.uniform(size=data.shape) < 0.01] = np.nan

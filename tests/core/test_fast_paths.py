@@ -21,9 +21,10 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
-from aseis.core import relative, select, times
-from aseis.core import tables as T
-from aseis.core import warnings as aw
+from seis.core import _relative as relative
+from seis.core import select, times
+from seis.core import tables as T
+from seis.core import warnings as aw
 
 
 def _phase_rule(hints) -> np.ndarray:

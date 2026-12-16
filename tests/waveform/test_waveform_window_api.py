@@ -1,4 +1,4 @@
-"""``aseis.waveform.cluster`` and ``trim_to``: synthetic truth, pick
+"""``seis.waveform.cluster`` and ``trim_to``: synthetic truth, pick
 matching, windows, warnings, the results of the former
 ``align_similarity`` bit for bit, and the SciPy and ObsPy oracles."""
 
@@ -19,8 +19,8 @@ from scipy.cluster.hierarchy import dendrogram, fcluster
 from scipy.cluster.hierarchy import linkage as scipy_linkage
 from shared import env_flag
 
-import aseis
-import aseis.waveform as wf
+import seis
+import seis.waveform as wf
 
 RATE = 100.0
 T0 = UTCDateTime(2024, 3, 1, 12, 0, 0, 123456)
@@ -40,7 +40,7 @@ def trace(data, start=T0, station="A", channel="HHZ", location="", network="XX")
         "sampling_rate": RATE,
         "starttime": start,
     }
-    return aseis.Trace(np.asarray(data, dtype=np.float64), header=header)
+    return seis.Trace(np.asarray(data, dtype=np.float64), header=header)
 
 
 def pick_row(time, station="A", channel="HHZ", phase="P", event="e0", location=""):
@@ -64,7 +64,7 @@ def events_stream(n=4, seed=0):
     from their P picks, with P and S picks."""
     rng = np.random.default_rng(seed)
     t = np.arange(1000) / RATE
-    st, picks, truth = aseis.Stream(), [], {}
+    st, picks, truth = seis.Stream(), [], {}
     for k in range(n):
         start = T0 + 86400 * k + rng.uniform(0, 1)
         at = 2.0 + rng.uniform(0, 3)
@@ -92,7 +92,7 @@ def test_trim_to_picks_cuts_windows_at_true_times():
     st, picks, truth = events_stream()
     before = [(tr.stats.starttime, tr.data.copy()) for tr in st]
     out = wf.trim_to(st, picks, pre=1.0, post=2.0)
-    assert isinstance(out, aseis.Stream) and len(out) == len(st)
+    assert isinstance(out, seis.Stream) and len(out) == len(st)
     for tr, orig in zip(out, st, strict=True):
         w = tr.stats.window
         pick = truth[w.event_id]
@@ -106,7 +106,7 @@ def test_trim_to_picks_cuts_windows_at_true_times():
         late = (tr.stats.starttime.ns - pick.ns) / 1e9 + 1.0
         assert late == pytest.approx(w.offset, abs=1e-9)
         assert w.pick_id.endswith("/A/HHZ/P")
-        assert tr.stats.processing[-1].startswith("aseis ")
+        assert tr.stats.processing[-1].startswith("seis ")
         assert "trim_to(event_id=" in tr.stats.processing[-1]
         assert "::pre=1.0::reference_time=" in tr.stats.processing[-1]
     # The input is unchanged.
@@ -166,7 +166,7 @@ def test_windows_at_high_rates_are_exact():
 def test_catalog_input_and_arrival_phases():
     """An ObsPy catalog; a pick without a phase hint takes its arrival's."""
     t = np.arange(600) / RATE
-    cat, st = Catalog(), aseis.Stream()
+    cat, st = Catalog(), seis.Stream()
     for k in range(2):
         start = T0 + 1000 * k
         p_time = start + 2.5 + 0.3 * k
@@ -209,7 +209,7 @@ def test_matching_by_seed_id_band_location_and_time():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", wf.MissingWindowWarning)
-        out = wf.trim_to(aseis.Stream(traces), picks, pre=0.1, post=0.1)
+        out = wf.trim_to(seis.Stream(traces), picks, pre=0.1, post=0.1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (2 without a P pick in their time span): "
@@ -232,7 +232,7 @@ def test_matching_by_seed_id_band_location_and_time():
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", wf.MissingWindowWarning)
-        only = wf.trim_to(aseis.Stream(traces), loc, pre=0.1, post=0.1)
+        only = wf.trim_to(seis.Stream(traces), loc, pre=0.1, post=0.1)
     assert [tr.stats.location for tr in only] == ["10"]
 
 
@@ -253,7 +253,7 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", wf.MissingWindowWarning)
-        out = wf.trim_to(aseis.Stream([long, short, edge]), picks, pre=0.3, post=1)
+        out = wf.trim_to(seis.Stream([long, short, edge]), picks, pre=0.3, post=1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (1 with P picks of more than one event; 1 with a "
@@ -281,7 +281,7 @@ def test_one_warning_for_all_reasons_and_any_channel_counts():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", wf.MissingWindowWarning)
-        out = wf.trim_to(aseis.Stream(traces), picks, pre=0.1, post=0.1)
+        out = wf.trim_to(seis.Stream(traces), picks, pre=0.1, post=0.1)
     assert len(out) == 0
     [w] = rec
     assert str(w.message) == (
@@ -305,7 +305,7 @@ def test_trim_to_errors():
     # No picks at all: every trace warned about and dropped.
     with pytest.warns(wf.MissingWindowWarning, match="3 trace"):
         assert len(wf.trim_to(st, picks.iloc[:0], pre=1, post=1)) == 0
-    assert len(wf.trim_to(aseis.Stream(), picks, pre=1, post=1)) == 0
+    assert len(wf.trim_to(seis.Stream(), picks, pre=1, post=1)) == 0
     # A clustering: of this stream only, and without phase.
     z = st.select(channel="HHZ")
     ds = wf.cluster(z)
@@ -339,11 +339,11 @@ def test_trim_to_errors():
     with pytest.raises(ValueError, match=r"has 50\.0 Hz but the clustering 100\.0"):
         wf.trim_to(resampled, ds, pre=1, post=1)
     # Duplicate ids: the start times keep the traces apart, in order.
-    two = aseis.Stream([z[0], z[0].copy()])
+    two = seis.Stream([z[0], z[0].copy()])
     two[1].stats.starttime += 1
     pair = wf.cluster(two)
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
-        wf.trim_to(aseis.Stream([two[1], two[0]]), pair, pre=1, post=1)
+        wf.trim_to(seis.Stream([two[1], two[0]]), pair, pre=1, post=1)
     assert len(wf.trim_to(two, pair, pre=-1, post=2)) == 2
 
 
@@ -354,7 +354,7 @@ def shifted_stream(arrivals, n=1000, noise=0.02, seed=0, starts=None, freq=5.0):
     rng = np.random.default_rng(seed)
     t = np.arange(n) / RATE
     starts = np.zeros(len(arrivals)) if starts is None else starts
-    return aseis.Stream(
+    return seis.Stream(
         [
             trace(
                 wavelet(t, at, freq) + noise * rng.standard_normal(n),
@@ -489,7 +489,7 @@ def test_min_cc_splits_clusters_and_lone_traces_keep_their_times():
     data = [wavelet(t, 4.0 + 0.03 * k) for k in range(4)]
     data += [-wavelet(t, 5.0 - 0.04 * k, freq=11.0) for k in range(3)]
     data.insert(3, 0.3 * rng.standard_normal(t.size))
-    st = aseis.Stream([trace(x, station=f"S{k}") for k, x in enumerate(data)])
+    st = seis.Stream([trace(x, station=f"S{k}") for k, x in enumerate(data)])
     ds = wf.cluster(st, max_lag=0.5, min_cc=0.8)
     assert list(ds.cluster.values) == [0, 0, 0, 1, 0, 2, 2, 2]
     assert ds.time_shift.values[3] == 0.0 and np.isnan(ds.stack_cc.values[3])
@@ -509,7 +509,7 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
     rng = np.random.default_rng(4)
     lengths = [900, 700, 1000, 800]
     arrivals = [4.0, 4.07, 3.95, 4.12]
-    st = aseis.Stream()
+    st = seis.Stream()
     for k, (n, at) in enumerate(zip(lengths, arrivals, strict=True)):
         t = np.arange(n) / RATE
         x = wavelet(t, at) + 0.1 * rng.standard_normal(n)
@@ -553,7 +553,7 @@ GOLDEN_STACK_CC = [
 #: Bit for bit only where the goldens were recorded (numpy's exp and cos
 #: differ in the last bits elsewhere), as for every exact golden.
 EXACT = (
-    env_flag("ASEIS_GOLDEN_EXACT")
+    env_flag("SEIS_GOLDEN_EXACT")
     and sys.platform == "linux"
     and platform.machine() == "x86_64"
 )
@@ -566,7 +566,7 @@ def test_same_bits_as_align_similarity(linkage):
     (on the same start times: then relative to the first trace's)."""
     rng = np.random.default_rng(11)
     t = np.arange(400) / 100.0
-    st = aseis.Stream()
+    st = seis.Stream()
     for k in range(10):
         at = 2.0 + rng.uniform(-0.2, 0.2)
         freq, sign = (4.0, 1.0) if k % 4 else (8.0, -1.0)
@@ -574,7 +574,7 @@ def test_same_bits_as_align_similarity(linkage):
         x = x * np.cos(2 * np.pi * freq * (t - at))
         x = x + 0.05 * rng.standard_normal(t.size)
         start = UTCDateTime(2024, 1, 1) + 0.0007 * k
-        st += aseis.Trace(
+        st += seis.Trace(
             x,
             header={
                 "network": "XX",
@@ -605,14 +605,14 @@ def test_same_bits_as_align_similarity(linkage):
 
 
 def test_cluster_edge_cases():
-    empty = wf.cluster(aseis.Stream())
+    empty = wf.cluster(seis.Stream())
     assert empty.sizes["trace"] == 0 and empty.linkage.shape == (0, 4)
     assert np.isnan(empty.attrs["sampling_rate"])
     one = wf.cluster(trace(np.arange(10.0)))
     assert one.time_shift.values[0] == 0.0 and one.cluster.values[0] == 0
     # Traces count from their start times, wherever those are: these, a
     # minute apart, are compared.
-    st = aseis.Stream(
+    st = seis.Stream(
         [
             trace(
                 np.random.default_rng(k).normal(size=100), T0 + 60 * k, station=f"S{k}"
@@ -650,7 +650,7 @@ def test_cluster_errors_name_the_traces():
     st[0].data = np.ma.masked_array(st[0].data, mask=st[0].data > 0.5)
     with pytest.raises(ValueError, match="masked"):
         wf.cluster(st)
-    many = aseis.Stream(
+    many = seis.Stream(
         [trace(np.full(10, np.inf), station=f"Q{k:02d}") for k in range(23)]
     )
     with pytest.raises(ValueError, match=r"Q19\.\.HHZ and 3 more;"):

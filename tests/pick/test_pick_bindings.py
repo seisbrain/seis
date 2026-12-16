@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.pick`` bindings: zero copy, validation, fuzzing and
+"""The ``seis._seis.pick`` bindings: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -8,14 +8,14 @@ import sys
 
 import numpy as np
 import pytest
-from aseis._aseis import pick as _pick
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pick_helpers import RATE, onset_signal, three_component
+from seis._seis import pick as _pick
+from seis._seis.common import _data_address
 from shared import fresh_value_error, run_with_threads
 
-from aseis.testing import assert_runs_on_aseis_pool
+from seis.test import assert_runs_on_seis_pool
 
 X = onset_signal(0, n=3000, at=2000)
 Z, N, E = three_component(1, n=3000, p=1200, s=2000)
@@ -84,7 +84,7 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
     np.testing.assert_array_equal(both[1], _pick.characteristic([X], R, "classic")[0])
     # (In a fresh interpreter: a copy of the rates would abort the process.)
     message = fresh_value_error(
-        "import numpy as np\nfrom aseis._aseis import pick\n"
+        "import numpy as np\nfrom seis._seis import pick\n"
         "rates = np.broadcast_to(100.0, (1 << 40,))\n"
         "pick.characteristic([np.zeros(100)], rates, 'classic')"
     )
@@ -304,7 +304,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from pick_helpers import onset_signal, three_component
-from aseis._aseis import pick as p
+from seis._seis import pick as p
 xs = [onset_signal(s, n=8000, at=3000 + 100 * s) for s in range(12)]
 r = np.full(12, 100.0)
 out = [p.characteristic(xs, r, m) for m in p.METHODS]
@@ -334,10 +334,10 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
-    assert_runs_on_aseis_pool(
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import aseis.pick as ap\n"
+        "import seis.pick as ap\n"
         "x = np.random.default_rng(0).normal(size=(8, 5000))\n"
         "ap.characteristic_arrays(x, 100.0, 'classic')\n"
         "ap.filterpicker_arrays(x, 100.0)\n"

@@ -1,7 +1,7 @@
-"""GrowClust3D through ``aseis.growclust``: 3-D travel-time grids
-(``aseis.core.grid`` DataArrays) in a laterally heterogeneous medium against
+"""GrowClust3D through ``seis.locate.growclust``: 3-D travel-time grids
+(``seis.core.grid`` DataArrays) in a laterally heterogeneous medium against
 a 1-D approximation, NonLinLoc grid files, station labels, projections
-(the shared ``aseis.core.proj.Projection``, ``legacy_growclust``) and the
+(the shared ``seis.core.proj.Projection``, ``legacy_growclust``) and the
 ``relocate_3d`` binding."""
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from collections import Counter
 import numpy as np
 import pytest
 import xarray as xr
-from aseis._aseis import growclust as _gc
 from growclust_helpers import (
     VP,
     VPVS,
@@ -26,12 +25,13 @@ from growclust_helpers import (
 )
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import growclust as _gc
 
-import aseis.io as aio
-from aseis.core.grid import make_grid, station_label
-from aseis.core.proj import Projection
-from aseis.core.velocity import layered_model
-from aseis.growclust import (
+import seis.io as aio
+from seis.core.grid import make_grid, station_label
+from seis.core.proj import Projection
+from seis.core.velocity import layered_model
+from seis.locate.growclust import (
     DEFAULTS,
     GridSourceWarning,
     MissingStationWarning,
@@ -373,7 +373,7 @@ def write_nll(
 
 
 def test_nonlinloc_grid_files(tmp_path, data):
-    """NonLinLoc TIME files (as Grid2Time or aseis.io.write_grid write
+    """NonLinLoc TIME files (as Grid2Time or seis.io.write_grid write
     them) read memory-mapped, in NonLinLoc's own frame by default and
     in GrowClust3D's with legacy_growclust."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
@@ -465,10 +465,10 @@ def test_nonlinloc_grid_files(tmp_path, data):
     ],
 )
 # (one distance grid serves every station, so its source is not theirs)
-@pytest.mark.filterwarnings("ignore::aseis.growclust.GridSourceWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.growclust.GridSourceWarning")
 def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     """NonLinLoc's AZIMUTHAL_EQUIDIST, SIMPLE and SDC grids (refused before
-    aseis shared its projections) relocate in NonLinLoc's own formulas;
+    seis shared its projections) relocate in NonLinLoc's own formulas;
     GrowClust3D reads AZIMUTHAL_EQUIDIST as PROJ's aeqd and refuses the
     others (PORTING.md, deviation 41)."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
@@ -507,7 +507,7 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
 
 def test_projection_pins():
     """The shared projection reproduces GrowClust3D's PROJ frames: PROJ 9
-    through GrowClust3D's Proj.jl (see aseis-core's projection tests), in
+    through GrowClust3D's Proj.jl (see seis-core's projection tests), in
     m (the km pins times 1000, to 1 um)."""
     p = Projection.from_proj("tmerc", "WGS84", 39.665, -119.69, 0.0)
     x, y = p.to_xy(np.array([38.1]), np.array([-118.2]))

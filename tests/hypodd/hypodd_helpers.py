@@ -9,9 +9,9 @@ from functools import cache
 import numpy as np
 from obspy.core.event import Arrival, Origin
 
-from aseis.core.velocity import layered_model
-from aseis.hypodd._catalog import catalog_picks, collect
-from aseis.testing import make_synthetic_dataset
+from seis.core.velocity import layered_model
+from seis.examples import make_synthetic
+from seis.locate.hypodd._catalog import catalog_picks, collect
 
 #: ph2dt parameters for the small synthetic catalogs.
 PH = dict(min_links=2, min_observations=4, max_distance=200000.0)
@@ -44,13 +44,13 @@ def relative(catalog, truth):
 @cache
 def exact_dataset():
     """Twelve events with exact picks."""
-    return make_synthetic_dataset(n_events=12, seed=3)
+    return make_synthetic(n_events=12, seed=3)
 
 
 @cache
 def noisy_dataset():
     """Twelve events with 10 ms pick noise."""
-    return make_synthetic_dataset(n_events=12, pick_noise=0.01, seed=3)
+    return make_synthetic(n_events=12, pick_noise=0.01, seed=3)
 
 
 @cache
@@ -130,8 +130,8 @@ def write_hypodd_files(
     """
     import pandas as pd
 
-    import aseis.hypodd as hypodd
-    from aseis.hypodd import io
+    import seis.locate.hypodd as hypodd
+    from seis.locate.hypodd import io
 
     inputs, picks, _ = synthetic_arrays()
     model = exact_dataset().model
@@ -188,7 +188,7 @@ def file_arrays(directory) -> dict:
     parameters of relocate_arrays, by the readers alone."""
     import pandas as pd
 
-    from aseis.hypodd import io
+    from seis.locate.hypodd import io
 
     inp = io.read_hypodd_inp(directory / "hypoDD.inp")
     stations = io.read_stations(directory / "station.dat")
@@ -235,9 +235,9 @@ def relocate_in_file_frame(directory, kinds=("cc", "ct")) -> dict:
     the files of :func:`write_hypodd_files` in ``directory``, layer tops as
     in hypoDD.inp, with the data ``kinds`` given: the frame of the Rust
     oracle tests and of the original program."""
-    from aseis._aseis import hypodd as _hypodd
+    from seis._seis import hypodd as _hypodd
 
-    from aseis.hypodd import io
+    from seis.locate.hypodd import io
 
     arrays = file_arrays(directory)
     model = arrays.pop("velocity_model")

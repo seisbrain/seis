@@ -3,8 +3,8 @@
 //! formatting and every derived input must return a value or an error,
 //! never panic; formatted text parses back to the same statements.
 
-use aseis_nonlinloc::NllError;
-use aseis_nonlinloc::control::Control;
+use seis_nonlinloc::NllError;
+use seis_nonlinloc::control::Control;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

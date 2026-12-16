@@ -1,6 +1,6 @@
-"""Differential tests of aseis.waveform against ObsPy 1.5.2 and SciPy.
+"""Differential tests of seis.waveform against ObsPy 1.5.2 and SciPy.
 
-Each test runs the same method with the same arguments on an aseis object
+Each test runs the same method with the same arguments on an seis object
 and on a plain ObsPy copy, and compares data, dtype, masks, start time,
 length and ``stats.processing`` (``assert_same``).
 
@@ -21,7 +21,7 @@ Tolerances (relative to the largest absolute reference sample):
 - 1e-12: ``detrend`` linear (a closed-form least-squares line against
   LAPACK's ``gelsd`` in ``scipy.signal.detrend``; both are backward
   stable, measured differences 2e-16).
-- 1e-9: ``detrend`` polynomial up to order 5 (aseis projects on
+- 1e-9: ``detrend`` polynomial up to order 5 (seis projects on
   orthonormal discrete polynomials, numpy's ``polyfit`` solves a scaled
   Vandermonde system whose condition number grows like ``n**order``;
   measured differences up to 1e-11 at order 5 on 10^4 samples).
@@ -30,18 +30,18 @@ Tolerances (relative to the largest absolute reference sample):
   ``i0`` against Cephes: a few ulp).
 - float32 data: 8 float32 ulps (9.5e-7): ObsPy keeps float32 data in
   float32 and computes some steps (SciPy's ``lstsq``, numpy's float32
-  sums) in float32, aseis computes in float64 and rounds once.
+  sums) in float32, seis computes in float64 and rounds once.
 """
 
 from __future__ import annotations
 
 import warnings
 
-import aseis._aseis.waveform as rs
 import numpy as np
 import obspy
 import pytest
 import scipy.signal
+import seis._seis.waveform as rs
 from obspy import UTCDateTime
 from waveform_helpers import (
     DTYPES,
@@ -54,16 +54,16 @@ from waveform_helpers import (
     trace,
 )
 
-from aseis.waveform import Stream, Trace, from_obspy
+from seis.waveform import Stream, Trace, from_obspy
 
 
 def both(obj):
-    """(aseis copy, ObsPy copy) of an ObsPy object."""
+    """(seis copy, ObsPy copy) of an ObsPy object."""
     return from_obspy(obj.copy()), obj.copy()
 
 
 def run(obj, name, /, *args, **kwargs):
-    """Apply method ``name`` to an aseis and an ObsPy copy; returns both
+    """Apply method ``name`` to an seis and an ObsPy copy; returns both
     results (ObsPy's methods return ``self`` or, ``slice``, a new
     object)."""
     ours, ref = both(obj)
@@ -255,7 +255,7 @@ def test_filter_real_stream():
 
 
 def test_filter_empty_trace():
-    # Deviation: SciPy's sosfilt fails on empty data inside ObsPy; aseis
+    # Deviation: SciPy's sosfilt fails on empty data inside ObsPy; seis
     # returns the empty trace.
     tr = trace(0, 0)
     with pytest.raises(ValueError, match="cannot reshape"):
@@ -362,7 +362,7 @@ def test_stream_normalize(global_max, dtype):
     assert_same(out, ref, 0.0)
 
 
-LONG = 300_000  # above two pieces of a split trace (aseis_waveform::par)
+LONG = 300_000  # above two pieces of a split trace (seis_waveform::par)
 
 
 @pytest.mark.parametrize("inplace", [False, True])
@@ -601,7 +601,7 @@ def merged(st):
     """Merge output in a fixed order. ObsPy restores the input order with
     ``id()`` of the input traces, and CPython reuses the ids of traces
     freed while merging, so where ObsPy puts merged traces varies from
-    run to run (aseis puts them first, as ObsPy intends; see
+    run to run (seis puts them first, as ObsPy intends; see
     ``test_merge_order``)."""
     return obspy.Stream(
         sorted(st, key=lambda t: (t.id, t.stats.starttime.ns, t.stats.npts))
@@ -743,13 +743,13 @@ def test_merge_real_stream_pieces():
 
 
 # --------------------------------------------------------------------------
-# deviations from ObsPy (see crates/aseis-waveform/PORTING.md)
+# deviations from ObsPy (see crates/seis-waveform/PORTING.md)
 # --------------------------------------------------------------------------
 
 
 def test_detrend_simple_single_sample():
     # ObsPy divides by n - 1 = 0 and returns NaN; the line through one
-    # sample is the sample itself, so aseis returns 0.
+    # sample is the sample itself, so seis returns 0.
     tr = obspy.Trace(np.array([3.0]))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -763,7 +763,7 @@ def test_detrend_simple_single_sample():
 
 def test_integrate_integers_do_not_overflow():
     # ObsPy integrates int32 data with an int32 cumulative sum that wraps
-    # around; aseis sums in float64.
+    # around; seis sums in float64.
     tr = obspy.Trace(np.full(1000, 2**30, dtype=np.int32))
     ref = tr.copy().integrate()
     out = from_obspy(tr).integrate()

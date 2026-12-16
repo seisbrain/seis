@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.xcorr`` binding: zero copy, validation, fuzzing and
+"""The ``seis._seis.xcorr`` binding: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -8,15 +8,15 @@ import sys
 
 import numpy as np
 import pytest
-from aseis._aseis import xcorr as _xcorr
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import xcorr as _xcorr
+from seis._seis.common import _data_address
 from shared import fresh_value_error, run_with_threads
 from waveform_helpers import RATE, shifted_pair
 
-import aseis.waveform as wf
-from aseis.testing import assert_runs_on_aseis_pool
+import seis.waveform as wf
+from seis.test import assert_runs_on_seis_pool
 
 A, B = shifted_pair(0.013, noise=0.05)
 T1 = np.array([[0, 1], [1, -1]], dtype=np.int64)
@@ -103,7 +103,7 @@ def test_binding_errors():
         _xcorr.measure([A, B], r[:1], T1, I1, T2, I2)
     # (In a fresh interpreter: a copy of the rates would abort the process.)
     message = fresh_value_error(
-        "import numpy as np\nfrom aseis._aseis import xcorr\n"
+        "import numpy as np\nfrom seis._seis import xcorr\n"
         "rates = np.broadcast_to(100.0, (1 << 40,))\n"
         "i, f = np.zeros(1, np.int64), np.zeros(1)\n"
         "xcorr.measure([np.zeros(100)], rates, i, f, i, f)"
@@ -217,7 +217,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from waveform_helpers import shifted_pair
-from aseis._aseis import xcorr as x
+from seis._seis import xcorr as x
 traces = []
 for k in range(16):
     traces.extend(shifted_pair(0.003 * k, noise=0.1, seed=k, n=1200, at=6.0))
@@ -244,10 +244,10 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
-    assert_runs_on_aseis_pool(
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import aseis.waveform as wf\n"
+        "import seis.waveform as wf\n"
         "x = np.random.default_rng(0).normal(size=(8, 3000))\n"
         "t = np.arange(8)\n"
         "wf.correlation_differential_times_arrays(\n"

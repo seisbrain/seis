@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hash::prob::{mech_avg, mech_prob};
+use seis_hash::prob::{mech_avg, mech_prob};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array2;

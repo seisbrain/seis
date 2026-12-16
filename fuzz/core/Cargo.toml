@@ -1,5 +1,5 @@
 [package]
-name = "aseis-core-fuzz"
+name = "seis-core-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
-aseis-core = { path = "../../crates/aseis-core" }
+seis-core = { path = "../../crates/seis-core" }
 
 # Not part of the main workspace.
 [workspace]

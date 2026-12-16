@@ -5,7 +5,7 @@
 
 mod common;
 
-use aseis_growclust::{Config, Phase, TravelTimeTables, VelocityModel, VzModelType};
+use seis_growclust::{Config, Phase, TravelTimeTables, VelocityModel, VzModelType};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

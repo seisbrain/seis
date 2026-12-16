@@ -1,4 +1,4 @@
-"""The rewrite against the original HASH (``aseis.reference.hash``)."""
+"""The rewrite against the original HASH (``seis.test.reference.hash``)."""
 
 from __future__ import annotations
 
@@ -14,20 +14,20 @@ from hash_helpers import add_arrivals, preferred, rotation, shifted, true_origin
 from obspy.core.event import OriginUncertainty
 from shared import requires_reference
 
-from aseis.core.params import Defaults
-from aseis.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
-from aseis.io import hash as hio
-from aseis.reference.hash import focal_mechanisms as reference
-from aseis.testing import make_synthetic_dataset
+from seis.core._params import Defaults
+from seis.examples import make_synthetic
+from seis.io import hash as hio
+from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
+from seis.test.reference.hash import focal_mechanisms as reference
 
-pytestmark = requires_reference("hash_aseis")
+pytestmark = requires_reference("hash_seis")
 
 MECHANISM = (120.0, 50.0, -60.0)
 
 
 @pytest.fixture(scope="module")
 def dataset():
-    ds = make_synthetic_dataset(
+    ds = make_synthetic(
         n_events=24,
         n_stations=24,
         mechanism=MECHANISM,
@@ -77,14 +77,14 @@ def run_both(ds, **kw):
 
 
 def test_defaults_come_from_the_port(dataset, monkeypatch):
-    """The oracle's defaults are the port's: aseis.hash.DEFAULTS."""
+    """The oracle's defaults are the port's: seis.source.hash.DEFAULTS."""
     port = inspect.signature(focal_mechanisms).parameters
     ref = inspect.signature(reference).parameters
     shared = set(port) & set(ref)
     assert {"n_trials", "azimuth_uncertainty", "takeoff_uncertainty"} <= shared
     assert all(ref[name].default == port[name].default for name in shared)
-    # Changed defaults reach hash_aseis.
-    mod = importlib.import_module("aseis.reference.hash.core")
+    # Changed defaults reach hash_seis.
+    mod = importlib.import_module("seis.test.reference.hash.core")
     changed = dict(
         min_observations=7,
         max_azimuthal_gap=80.0,
@@ -213,7 +213,7 @@ def test_depths_below_sea_level(dataset):
 
 def test_example1_from_the_files():
     """HASH's example 1 (hash_driver1, example1.inp) from its input files,
-    read with aseis.io.hash, against the vendored example1.out: the
+    read with seis.io.hash, against the vendored example1.out: the
     polarity counts exactly, and the preferred mechanisms within the
     Monte-Carlo noise of the two random generators (as test_mc's tolerance:
     median rotation at most 10 degrees, at most 2 of 24 events beyond 25)."""

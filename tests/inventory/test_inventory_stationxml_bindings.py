@@ -1,4 +1,4 @@
-"""The aseis._aseis.stationxml bindings: zero copy, validation, dates,
+"""The seis._seis.stationxml bindings: zero copy, validation, dates,
 fuzzing with malformed documents and thread-count determinism."""
 
 from __future__ import annotations
@@ -9,9 +9,9 @@ import pickle
 import sys
 import warnings
 
-import aseis._aseis.stationxml as sx
 import numpy as np
 import pytest
+import seis._seis.stationxml as sx
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
@@ -26,8 +26,8 @@ from stationxml_helpers import (
     station,
 )
 
-from aseis.inventory._inventory import _time_ns
-from aseis.testing import assert_runs_on_aseis_pool
+from seis.inventory._inventory import _time_ns
+from seis.test import assert_runs_on_seis_pool
 
 
 def address(b: bytes) -> int:
@@ -102,7 +102,7 @@ def test_channel_indices_are_read_with_their_strides():
         (lambda d: d.fragment("network", 5), "network index 5"),
         (lambda d: d.fragment("thing", 0), "unknown part"),
         (lambda d: d.sensitivities(np.array([7])), "channel index 7"),
-        (lambda d: d.response_columns(np.array([3])), "no response aseis compiles"),
+        (lambda d: d.response_columns(np.array([3])), "no response seis compiles"),
         (lambda d: d.response_columns(np.array([-2])), "channel index -2"),
         (lambda d: d.lookup(["A.B.C.D"], [1, 2]), "1 ids for 2 times"),
         (lambda d: d.resolve_times([None]), "1 values for 0 dates"),
@@ -217,7 +217,7 @@ def test_fuzz_parse(data):
 @given(broken_documents())
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 def test_fuzz_read_inventory(data):
-    # aseis.read_inventory raises what ObsPy raises, with the same warnings,
+    # seis.read_inventory raises what ObsPy raises, with the same warnings,
     # or returns an equal inventory, whose ObsPy objects are then built
     # without warnings.
     a, wa, b, wb = read_both(io.BytesIO(data))
@@ -307,12 +307,12 @@ def test_thread_count_does_not_change_the_document():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
+def test_runs_on_the_seis_pool():
     here = os.path.dirname(os.path.abspath(__file__))
-    assert_runs_on_aseis_pool(
+    assert_runs_on_seis_pool(
         f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
         "from test_inventory_stationxml_bindings import big_document\n"
-        "import aseis._aseis.stationxml as sx\n"
+        "import seis._seis.stationxml as sx\n"
         "sx.parse(big_document(), parallel=True)\n",
         threads=3,
     )

@@ -4,7 +4,7 @@ every parser (valid text with at most one aspect perturbed: never a crash,
 only ``ValueError``; on a seeded sample the success path is reached often).
 
 The files in ``data/`` were written by the original programs (Vel2Grid,
-Grid2Time and NLLoc v7.1.07) for ``aseis.testing.make_synthetic_dataset``
+Grid2Time and NLLoc v7.1.07) for ``seis.examples.make_synthetic``
 and cut to a few lines.
 """
 
@@ -16,13 +16,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from aseis._aseis import nonlinloc as _nll
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from nll_helpers import PROJECTION, Draws, pick_arrays, small_grids
+from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED
 
-from aseis import nonlinloc as nll
+from seis.locate import nonlinloc as nll
 
 DATA = Path(__file__).parent / "data"
 HYP = (DATA / "event.hyp").read_text()
@@ -55,7 +55,7 @@ def test_hyp():
     (h,) = nll.parse_hyp(text=HYP)
     v = h["values"]
     assert h["status"] == "LOCATED" and h["status_comment"] == "Location completed."
-    assert h["file_root"] == "./loc/aseis.20240501.120056_1.grid0"
+    assert h["file_root"] == "./loc/seis.20240501.120056_1.grid0"
     # lengths in m, covariances in m^2; counts and ratios as written
     assert v["HYPOCENTER.x"] == pytest.approx(4833.81, rel=1e-15)
     assert v["QUALITY.Nphs"] == 32 and v["VPVSRATIO.VpVsRatio"] == 1.75

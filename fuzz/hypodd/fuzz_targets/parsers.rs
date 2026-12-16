@@ -1,7 +1,7 @@
 #![no_main]
 //! Every file parser on arbitrary text, and the writers on what parses.
 
-use aseis_hypodd::{control, io, output};
+use seis_hypodd::{control, io, output};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
 

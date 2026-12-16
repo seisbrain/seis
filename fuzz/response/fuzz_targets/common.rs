@@ -7,11 +7,11 @@ include!("../../support/bytes.rs");
 include!("../../support/special.rs");
 include!("../../support/vec.rs");
 
-use aseis_response::model::{
+use seis_response::model::{
     C, CfTransfer, Filter, PzTransfer, Response, Sensitivity, Stage, Symmetry,
 };
-use aseis_response::plan::{Options, Output};
-use aseis_response::units::Unit;
+use seis_response::plan::{Options, Output};
+use seis_response::units::Unit;
 
 const UNITS: [&str; 8] = ["M/S", "M", "M/S**2", "NM/S", "PA", "V", "COUNTS", "FOO"];
 

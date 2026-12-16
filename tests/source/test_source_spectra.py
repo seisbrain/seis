@@ -1,4 +1,4 @@
-"""aseis.source.spectra: windows, spectra of synthetic Brune pulses and
+"""seis.source.spectra: windows, spectra of synthetic Brune pulses and
 the Dataset."""
 
 from __future__ import annotations
@@ -8,9 +8,9 @@ import pytest
 from obspy import Stream
 from source_helpers import FC, T_STAR, dataset, s_spectra
 
-import aseis.source as asrc
-from aseis.core import tables as T
-from aseis.source import core
+import seis.source as asrc
+from seis.core import tables as T
+from seis.source import core
 
 
 def brune_displacement(f, m0_over_c, fc, t_star):

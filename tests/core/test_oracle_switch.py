@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import shared
 
-from aseis.core import programs
+from seis.test.reference import _programs as programs
 
 TESTS = Path(__file__).resolve().parents[1]
 
@@ -42,7 +42,7 @@ def test_skipped():
 
 def run_suite(tmp_path, *args, bin_dir, files=None):
     """pytest in a fresh interpreter on a copy of ``tests/conftest.py`` and
-    ``tests/shared.py`` with ``files`` (path: text), ``ASEIS_BIN_DIR`` set
+    ``tests/shared.py`` with ``files`` (path: text), ``SEIS_BIN_DIR`` set
     to ``bin_dir``."""
     root = tmp_path / "suite"
     for name in ("conftest.py", "shared.py"):
@@ -55,8 +55,8 @@ def run_suite(tmp_path, *args, bin_dir, files=None):
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
-    env = dict(os.environ, ASEIS_BIN_DIR=str(bin_dir))
-    env.pop("ASEIS_HYPODD_EXAMPLES", None)
+    env = dict(os.environ, SEIS_BIN_DIR=str(bin_dir))
+    env.pop("SEIS_HYPODD_EXAMPLES", None)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-rs", "-p", "no:cacheprovider", *args],
         cwd=root,
@@ -110,8 +110,8 @@ def test_oracle_tests_outside_their_directory_fail(tmp_path):
 
 
 def test_missing_oracles(tmp_path, monkeypatch):
-    monkeypatch.setenv("ASEIS_BIN_DIR", str(tmp_path))
-    monkeypatch.delenv("ASEIS_HYPODD_EXAMPLES", raising=False)
+    monkeypatch.setenv("SEIS_BIN_DIR", str(tmp_path))
+    monkeypatch.delenv("SEIS_HYPODD_EXAMPLES", raising=False)
     monkeypatch.setattr(shared, "_package_version", lambda name: None)
     problems = shared.missing_oracles(
         ["hyp2000", "NLLoc", "pyocto", "filterpicker", "hypodd_examples"]
@@ -120,7 +120,7 @@ def test_missing_oracles(tmp_path, monkeypatch):
     assert "['NLLoc', 'hyp2000']" in problems[0]
     assert "pip install pyocto==0.2.2" in problems[1]
     assert "pip install filterpicker==1.1.0" in problems[2]
-    assert "ASEIS_HYPODD_EXAMPLES" in problems[3]
+    assert "SEIS_HYPODD_EXAMPLES" in problems[3]
     # Installed at another version, a package is missing too.
     monkeypatch.setattr(shared, "_package_version", lambda name: "9.9")
     assert "found 9.9" in shared.missing_oracles(["filterpicker"])[0]
@@ -130,22 +130,22 @@ def test_missing_oracles(tmp_path, monkeypatch):
     )
     (problem,) = shared.missing_oracles(["sourcespec"])
     assert "without six" in problem and "pip install sourcespec==1.8 six" in problem
-    # Next to any directory of ASEIS_BIN_DIR, which may be shallow.
+    # Next to any directory of SEIS_BIN_DIR, which may be shallow.
     examples = tmp_path / "cmake/_deps/hypodd_upstream-src/examples"
     (examples / "example1").mkdir(parents=True)
-    bin_dirs = [os.path.abspath(os.sep), str(tmp_path / "aseis/bin")]
-    monkeypatch.setenv("ASEIS_BIN_DIR", os.pathsep.join(bin_dirs))
+    bin_dirs = [os.path.abspath(os.sep), str(tmp_path / "seis/bin")]
+    monkeypatch.setenv("SEIS_BIN_DIR", os.pathsep.join(bin_dirs))
     assert shared.hypodd_examples() == examples.resolve()
-    monkeypatch.setenv("ASEIS_HYPODD_EXAMPLES", str(examples))
+    monkeypatch.setenv("SEIS_HYPODD_EXAMPLES", str(examples))
     assert shared.hypodd_examples() == examples
     # SeisDvv.jl: a Julia project with a Manifest.toml.
-    monkeypatch.setenv("ASEIS_SEISDVV_PROJECT", str(tmp_path / "none"))
+    monkeypatch.setenv("SEIS_SEISDVV_PROJECT", str(tmp_path / "none"))
     (problem,) = shared.missing_oracles(["seisdvv"])
-    assert "ASEIS_SEISDVV_PROJECT" in problem and "setup.jl" in problem
+    assert "SEIS_SEISDVV_PROJECT" in problem and "setup.jl" in problem
     (tmp_path / "jl").mkdir()
     (tmp_path / "jl/Manifest.toml").write_text("")
-    monkeypatch.setenv("ASEIS_SEISDVV_PROJECT", str(tmp_path / "jl"))
-    monkeypatch.setenv("ASEIS_JULIA", sys.executable)
+    monkeypatch.setenv("SEIS_SEISDVV_PROJECT", str(tmp_path / "jl"))
+    monkeypatch.setenv("SEIS_JULIA", sys.executable)
     assert shared.missing_oracles(["seisdvv"]) == []
     assert shared.missing_oracles(["hypodd_examples"]) == []
     with pytest.raises(AssertionError, match="unknown oracles"):

@@ -5,7 +5,7 @@
 
 mod common;
 
-use aseis_waveform::filter::{Band, Butterworth, apply, design};
+use seis_waveform::filter::{Band, Butterworth, apply, design};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

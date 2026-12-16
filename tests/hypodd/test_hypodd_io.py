@@ -1,4 +1,4 @@
-"""Reading and writing the HypoDD files (:mod:`aseis.hypodd.io`)."""
+"""Reading and writing the HypoDD files (:mod:`seis.locate.hypodd.io`)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from hypodd_helpers import (
 )
 from obspy import UTCDateTime
 
-import aseis.hypodd as hypodd
-from aseis.core.velocity import layered_model
-from aseis.hypodd import io
+import seis.locate.hypodd as hypodd
+from seis.core.velocity import layered_model
+from seis.locate.hypodd import io
 
 
 @pytest.fixture
@@ -468,7 +468,7 @@ def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
 
 
 def test_write_hypodd_inp_distance_cutoffs(tmp_path):
-    """WDCC and WDCT are m in aseis and km in hypoDD.inp; a cutoff that is
+    """WDCC and WDCT are m in seis and km in hypoDD.inp; a cutoff that is
     not positive is off, written as hypoDD's -9 (which reads -0.009 as a
     cutoff), and reads back as -9000 m."""
     iterations = [[4, -9, -9, -9, -9, 1, 0.5, -9, 10000.0, 70]]

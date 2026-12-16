@@ -5,9 +5,9 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_core::grid::angles::{AngleValues, interp_angles, pack, resolve_2d_azimuth, unpack};
-use aseis_core::grid::interp::{interp_value, interp3, locate_cell};
-use aseis_core::grid::{GridGeometry, GridValues};
+use seis_core::grid::angles::{AngleValues, interp_angles, pack, resolve_2d_azimuth, unpack};
+use seis_core::grid::interp::{interp_value, interp3, locate_cell};
+use seis_core::grid::{GridGeometry, GridValues};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;

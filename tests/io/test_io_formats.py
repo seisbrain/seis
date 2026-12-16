@@ -1,4 +1,4 @@
-"""Round trips of every aseis.io format, at the kind level and through the
+"""Round trips of every seis.io format, at the kind level and through the
 format modules."""
 
 from __future__ import annotations
@@ -22,16 +22,16 @@ from io_helpers import (
 )
 from obspy import Inventory, read_inventory
 
-import aseis
-import aseis.io as aio
-from aseis.core.grid import check_grid
-from aseis.core.relative import check_differential_times
-from aseis.core.stations import channel_table
-from aseis.core.tables import to_tables
-from aseis.core.velocity import check_velocity_grid
-from aseis.io import _source, stationxml, table
-from aseis.io import grid as agrid
-from aseis.io import xarray as axr
+import seis
+import seis.io as aio
+from seis.core._relative import check_differential_times
+from seis.core.grid import check_grid
+from seis.core.stations import channel_table
+from seis.core.tables import to_tables
+from seis.core.velocity import check_velocity_grid
+from seis.io import _source, stationxml, table
+from seis.io import grid as agrid
+from seis.io import xarray as axr
 
 COMPRESSED = ["", ".gz", ".bz2", ".xz", *([".zst"] if _source._zstd() else [])]
 
@@ -73,7 +73,7 @@ def test_1d_velocity_model_round_trip(tmp_path, fmt):
     for name in ("depth", "vp", "vs"):
         assert same_bits(got[name].values, model[name].values)
     # a table does not store the name; NetCDF and zarr do
-    assert got.attrs["name"] == ("aseis" if fmt in ("csv", "parquet") else "crust")
+    assert got.attrs["name"] == ("seis" if fmt in ("csv", "parquet") else "crust")
     if fmt in ("nc", "zarr"):  # read whole: the file is closed
         assert isinstance(got["vp"].variable._data, np.ndarray)
 
@@ -82,7 +82,7 @@ def test_1d_velocity_models_are_written_as_float64(tmp_path):
     model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
     aio.write_velocity_model(model, tmp_path / "m.nc")
     with xr.open_dataset(tmp_path / "m.nc") as ds:
-        assert ds["vs"].dtype == np.float64 and ds.attrs["name"] == "aseis"
+        assert ds["vs"].dtype == np.float64 and ds.attrs["name"] == "seis"
 
 
 def test_bad_1d_velocity_model_file(tmp_path):
@@ -178,7 +178,7 @@ def test_3d_velocity_model_zarr_round_trip(tmp_path):
 @pytest.mark.parametrize("fmt", ["nc", "zarr"])
 def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
     if fmt == "zarr" and not axr._installed("zarr"):
-        pytest.skip("needs aseis[io] (zarr)")
+        pytest.skip("needs seis[io] (zarr)")
     path = tmp_path / f"t.{fmt}"
     aio.write_grid(time_grid(), path)
     with aio.read_grid(path) as got:
@@ -250,11 +250,11 @@ def test_zarr_module_errors(tmp_path):
 
 def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
     monkeypatch.setattr(axr, "_installed", lambda *m: False)
-    with pytest.raises(ImportError, match=r"aseis\[io\]"):
+    with pytest.raises(ImportError, match=r"seis\[io\]"):
         axr.read_netcdf(b"\x89HDF\r\n\x1a\n" + bytes(100))
-    with pytest.raises(ImportError, match=r"aseis\[io\]"):
+    with pytest.raises(ImportError, match=r"seis\[io\]"):
         axr.read_zarr(tmp_path)
-    with pytest.raises(ImportError, match=r"aseis\[io\]"):
+    with pytest.raises(ImportError, match=r"seis\[io\]"):
         axr.write_zarr(time_grid(), tmp_path / "g.zarr")
 
 
@@ -316,7 +316,7 @@ def test_stationxml_round_trip(tmp_path, compression):
     got = aio.read_stations(path)
     want = channel_table(stations())
     pd.testing.assert_frame_equal(got, want)
-    # ObsPy reads what aseis writes
+    # ObsPy reads what seis writes
     if not compression:
         inv = read_inventory(str(path))
         assert len(inv.get_contents()["channels"]) == 2
@@ -335,7 +335,7 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
     aio.write_stations(inv, tmp_path / "inv.xml")
     got = aio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
-    assert isinstance(aseis.read_inventory(tmp_path / "inv.xml"), Inventory)
+    assert isinstance(seis.read_inventory(tmp_path / "inv.xml"), Inventory)
 
 
 def test_stationxml_errors(tmp_path):

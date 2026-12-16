@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_source::peaks::{horizontals, peaks};
+use seis_source::peaks::{horizontals, peaks};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

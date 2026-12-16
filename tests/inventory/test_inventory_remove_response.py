@@ -1,4 +1,4 @@
-"""aseis.Trace/Stream.remove_response and remove_sensitivity against
+"""seis.Trace/Stream.remove_response and remove_sensitivity against
 ObsPy: bundled data, every parameter, the polynomial paths, response
 lookup, warnings, fallbacks and the deliberate differences."""
 
@@ -30,9 +30,9 @@ from inventory_helpers import (
 )
 from obspy import UTCDateTime, read, read_inventory
 
-import aseis.waveform as aw
-from aseis.inventory import ResponseWarning
-from aseis.waveform import _core
+import seis.waveform as aw
+from seis.inventory import ResponseWarning
+from seis.waveform import _core
 
 PAIRS = {
     "IU.ULN LH1": (
@@ -160,8 +160,8 @@ def test_trace_and_stream_agree():
 
 
 def both(st, inv, method="remove_response", **kw):
-    """aseis's and ObsPy's results (or their exceptions); ``inplace`` is
-    aseis's only."""
+    """seis's and ObsPy's results (or their exceptions); ``inplace`` is
+    seis's only."""
     obspy_kw = {k: v for k, v in kw.items() if k != "inplace"}
     ref = obspy_result(st, inv, method=method, **obspy_kw)
     try:
@@ -228,7 +228,7 @@ def test_stats_response_and_lookup():
 
 def test_inventory_file_is_read_first(tmp_path):
     """A file name is not an inventory: ``TypeError`` points to
-    ``aseis.read_inventory``, with which the result matches ObsPy's."""
+    ``seis.read_inventory``, with which the result matches ObsPy's."""
     rs = [seismometer(1500.0)]
     st = stream_of(rs)
     path = tmp_path / "inv.xml"
@@ -236,7 +236,7 @@ def test_inventory_file_is_read_first(tmp_path):
     s = aw.from_obspy(st)
     for inventory in (str(path), path, bytes(path)):
         for method in (s.remove_response, s.remove_sensitivity):
-            with pytest.raises(TypeError, match=r"aseis\.read_inventory\(path\)"):
+            with pytest.raises(TypeError, match=r"seis\.read_inventory\(path\)"):
                 method(inventory)
             with pytest.raises(TypeError, match="read it first"):
                 getattr(s[0], method.__name__)(inventory, legacy_obspy=True)
@@ -333,7 +333,7 @@ def test_inplace_traces_sharing_data():
 
 def test_fallbacks_do_not_modify_the_inventory():
     """ObsPy stores a recalculated sensitivity in a polynomial response;
-    aseis restores it after running ObsPy's code (masked data,
+    seis restores it after running ObsPy's code (masked data,
     legacy_obspy=True)."""
     _require_data()
     inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
@@ -368,7 +368,7 @@ def test_errors_name_the_trace_and_skip_unselected_stages():
 
 
 def test_one_sample_traces():
-    """ObsPy's taper fails on one sample (numpy broadcasting); aseis
+    """ObsPy's taper fails on one sample (numpy broadcasting); seis
     tapers it to 0."""
     rs = [seismometer(1500.0)]
     st = stream_of(rs, n=1)
@@ -542,7 +542,7 @@ def test_warnings_are_aggregated():
 
 
 def test_fallbacks_run_obspy(tmp_path):
-    """Masked or complex data, legacy_obspy=True, plots and arguments aseis
+    """Masked or complex data, legacy_obspy=True, plots and arguments seis
     does not handle run ObsPy's code: the same results or exceptions."""
     rs = [seismometer(1500.0)]
     st = stream_of(rs)

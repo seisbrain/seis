@@ -1,4 +1,4 @@
-"""Shared data for the aseis.inventory tests: ObsPy's bundled responses,
+"""Shared data for the seis.inventory tests: ObsPy's bundled responses,
 synthetic responses of every stage type and spectrum comparisons."""
 
 from __future__ import annotations
@@ -266,7 +266,7 @@ def seismometer(value: float = 1500.0, fir_taps: int = 64) -> Response:
     """A broadband velocity sensor, a digitizer gain and a long FIR filter,
     with the overall sensitivity they make. The FIR filter has no zeros on
     the unit circle: where a response is 0 to rounding, its phase is
-    rounding noise, in evalresp and in aseis alike."""
+    rounding noise, in evalresp and in seis alike."""
     taps = 0.93 ** np.arange(fir_taps)
     stages = [
         pz(1, value, 1.0, 1.0, 1.0),
@@ -309,7 +309,7 @@ def inventory_of(st, responses, start=None, end=None, extra=()):
         )
         cha.response = r
         stations.append(Station(code, 0.0, 0.0, 0.0, channels=[cha]))
-    return Inventory([Network("XX", stations=stations)], source="aseis tests")
+    return Inventory([Network("XX", stations=stations)], source="seis tests")
 
 
 def stream_like(n: int):

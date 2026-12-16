@@ -6,5 +6,5 @@ c      parameter (dang0=10.0,ncoor=4032)
 c      parameter (dang0=7.0,ncoor=10426) 
 c      parameter (dang0=5.0,ncoor=31032) 
 c      parameter (dang0=3.0,ncoor=141180) 
-c aseis: allow grid spacing down to 2 degrees
+c seis: allow grid spacing down to 2 degrees
       parameter (dang0=2.0,ncoor=472410) 

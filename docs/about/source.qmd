@@ -1,0 +1,118 @@
+---
+title: "About source parameters and magnitudes"
+---
+
+Background on `seis.source`: its method, validation and licences. To use it, see [Source parameters and magnitudes](../user-guide/source.qmd).
+
+## Based on
+
+- **Spectral source parameters:** SourceSpec 1.8 (Satriano, 2025), by Claudio Satriano, with Emanuela Matrullo and Agnes Chounet (2013–2014).
+- **Wood-Anderson simulation and local magnitude:** ObsPy 1.5.2 (`obspy.signal.invsim`: the Wood-Anderson poles and zeros, `simulate_seismometer`, `estimate_magnitude`).
+- **Horizontal peaks:** the definitions of gmprocess (USGS): larger, geometric mean, vector sum, RotD50 and RotD100 (Boore et al., 2006; Boore, 2010).
+
+## How it was made
+
+The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
+
+## Method
+
+- **Moment magnitude** (IASPEI, 2013): `Mw = (2/3)(log10 M0 − 9.1)`, M0 in N·m.
+- **Energy magnitude** (Choy & Boatwright, 1995): `Me = (2/3)(log10 Er − 4.4)`, Er in J: their regression of radiated energy on surface-wave magnitude, `log10 Er = 4.4 + 1.5 Ms`, with Me in place of Ms (Choy & Boatwright, 2012, eqs. 9–11). The GFZ and the NEIC use this form (Di Giacomo et al., 2010, eq. 3); the NEIC's earlier `(2/3) log10 Er − 2.9` rounds the constant 2.933 (0.033 lower).
+- **Spectra** (SourceSpec): each window tapered (cosine, 5% at each end), its amplitude spectrum `|DFT|·Δt` divided by `2πf` (velocity) to displacement, cut to `[freq_min, freq_max]`, smoothed over 0.2 decades in log frequency and sampled on a log grid with steps of 0.04 decades. The weight is the normalized, smoothed log10 signal-to-noise ratio. As in SourceSpec, it is set to 1e-9 at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between 1e-9 and 0.2.
+- **Source spectrum**: `M0(f) = M0 / (1 + (f/fc)^(γn))^(1/γ) · exp(−π f t*)` (Prieto et al., 2004, eq. 5), with fall-off `n` and corner sharpness `γ` fixed by the user. The default n = 2, γ = 1 is the Brune (1970) model, `M0 / (1 + (f/fc)²)`, computed as before the shapes were added, so its results are bit for bit those of the Brune-only version; n = 2, γ = 2 is Boatwright's (1980). The model is fitted in magnitude units to `(2/3)(log10(C·G(r)·U(f)) − 9.1)` with the moment coefficient `C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F R)` (Aki & Richards, 2002), free-surface factor F = 2, average radiation pattern R = 0.62 for S and 0.52 for P (Boore & Boatwright, 1984), and geometric spreading `G = r` (or Boatwright et al., 2002).
+- **Source radius**: `a = k β / fc`, k = 0.3724 for S (Brune, 1970), 0.38 for P (Kaneko & Shearer, 2014); Madariaga (1976) gives 0.21 and 0.32 (`radius_constant=`).
+- **Static stress drop** (Eshelby, 1957): `Δσ = 7 M0 / (16 a³)`, in Pa.
+- **Radiated energy** (Boatwright et al., 2002; Lancieri et al., 2012): `Er = 8π C² ρ β ∫ (2π f r U(f) exp(π f t*))² df`, the noise's integral subtracted, `C = R̄ / (R F)`, times `1 + 1/15.6` for S (or `1 + 15.6` for P; Boatwright & Choy, 1986), divided by the finite-bandwidth ratio `(2/π)(atan(fmax/fc) − (fmax/fc)/(1 + (fmax/fc)²))` (Di Bona & Rovelli, 1988; Ide & Beroza, 2001). For another shape the ratio is that shape's share of `∫ (f M0(f))² df` below fmax, the regularized incomplete beta function `I_z(3/(γn), (2n − 3)/(γn))` at `z = t/(1 + t)`, `t = (fmax/fc)^(γn)`; with n ≤ 1.5 the integral diverges and the energy is NaN with `energy_status` 5. Not positive after the noise is subtracted, it is NaN with `energy_status` 3 (see [Check the fits](../user-guide/source.qmd#quality-control)).
+- **Apparent stress** (Wyss & Brune, 1968): `σa = μ Er / M0`, `μ = ρ β²`.
+- **Event averages** (SourceSpec): weighted means with weights `1/w²` (`w` the one-sigma width, in log10 for log-averaged parameters), outliers beyond `n_iqr` interquartile ranges from the quartiles left out.
+- **Local magnitude**: `ML = log10 A + a log10(r/100) + b (r − 100) + c`, A the zero-to-peak Wood-Anderson amplitude in mm and r the hypocentral distance in km, as the formula is published (`distance` is given in m, like every length); Hutton & Boore (1987): a = 1.110, b = 0.00189, c = 3.0; Bakun & Joyner (1984): a = 1.0, b = 0.00301, c = 3.0. IASPEI (2013): `ML = log10 A + 1.11 log10 R + 0.00189 R − 2.09`, A in nm at a magnification of 1 (the simulated amplitude divided by 2080). The Wood-Anderson response is ObsPy's: poles −6.283 ± 4.7124j (period 0.8 s, damping 0.8) and static magnification 2080 (Uhrhammer & Collins, 1990).
+- **Horizontal peaks** (Boore et al., 2006; Boore, 2010): RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
+
+## ML between agencies {#ml-between-agencies}
+
+`asrc.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value Uhrhammer & Collins (1990) measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
+
+- The IASPEI (2013) standard is `ML = log10(A) + 1.11 log10(R) + 0.00189 R − 2.09`, with A in nm "measured on output from a horizontal-component instrument that is filtered so that the response of the seismograph/filter system replicates that of a Wood-Anderson standard seismograph but with a static magnification of 1" and R the hypocentral distance in km. `"iaspei_2013"` divides the simulated amplitude by 2080.
+- IASPEI calls its equation an expansion of Hutton & Boore's, and its constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800". Hutton & Boore's c = 3.0 at 2080 is −2.091 in IASPEI's form, so `"iaspei_2013"` and the default differ by 0.0009.
+- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's, Bakun & Joyner's, or IASPEI's with 2080 divided out) reads log10(2800/2080) = 0.129 higher. A difference of about 0.13 between two agencies points to the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
+
+Otherwise, ML differs between agencies because of:
+
+- the distance correction (all three curves here are Californian);
+- station corrections, which seis does not apply;
+- the amplitude: seis takes zero-to-peak, IASPEI half of peak-to-adjacent-trough;
+- the response's damping: 0.8 in ObsPy's poles, 0.7 in IASPEI's Table 1;
+- the processing before the simulation (pre-filter, band-pass, picks).
+
+## Validation
+
+- **SourceSpec:** `tests/oracle_tests/test_source.py` compares the two function by function: spectra and noise weights (to 1e-9 where the frequency grids agree), the Brune model and conversions (1e-12), the fit (on SourceSpec's own spectra: Mw within 0.001, fc within 0.5%, t* within 5e-4 s, with a misfit at least as small), the radiated energy and the event averages.
+- **ObsPy:** the Wood-Anderson simulation and `local_magnitude` are compared with ObsPy's `simulate_seismometer` and `estimate_magnitude` in `tests/source/test_source_magnitudes.py`, which runs with the rest of the tests.
+- **Synthetic truth:** on the guide's example dataset both moment magnitudes are within 0.005 of the truth, the corner frequencies within 2% and t* within 0.001 s.
+
+### Comparing with SourceSpec
+
+- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `freq_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
+- **Running the oracle tests.** `pytest tests/oracle_tests/test_source.py --oracle`, after `pip install sourcespec==1.8 six` (SourceSpec 1.8 imports `six` without requiring it). (`pytest tests --oracle` also needs the other programs' oracles.)
+- **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
+- **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
+
+### Spectral shapes {#spectral-shapes}
+
+The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` (Brune, 1970; Kaneko & Shearer, 2014; Madariaga, 1976) were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. Abercrombie (1995) found the ω⁻² model a good average for her borehole data, with real scatter in n.
+
+`n` is not fitted. Abercrombie (1995) let n vary only with Q fixed or attenuation ignored; here t* is always free, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
+
+## Differences from SourceSpec
+
+- One frequency grid for every spectrum (from `freq_min`), so spectra form one xarray Dataset.
+- Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
+- Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
+- A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
+- Given `fc_min` and `fc_max` hold; SourceSpec widens them to its starting fc.
+- The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC.
+- Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
+- A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.
+- The ML window starts `signal_pre_time` before the S pick (else P) for `ml_window_length`, with Hutton & Boore by default; SourceSpec takes it from an envelope trigger after P, with Bakun & Joyner by default.
+- Spectral shapes other than Brune's (`n=`, `gamma=`); SourceSpec fits Brune's only.
+- Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
+- More, with the original routine and the test of each, in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md).
+
+## Licence and attribution
+
+- SourceSpec is Copyright 2012–2025 Claudio Satriano, with Emanuela Matrullo and Agnes Chounet (2013–2014), under the CeCILL Free Software License Agreement v2.1, which is GPL-compatible (its Article 5.3.4).
+- The Wood-Anderson poles and zeros and the seismometer simulation are those of ObsPy 1.5.2, Copyright The ObsPy Development Team, LGPL-3.0.
+- The horizontal combinations follow the definitions of gmprocess (USGS, public domain).
+- `seis-source` is distributed under the repository's GPL-3.0-only licence.
+
+## Limits
+
+Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a finite-bandwidth correction of the radiated energy below `energy_freq_min` (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
+
+## References
+
+- Aki, K., & Richards, P. G. (2002). *Quantitative Seismology* (2nd ed.). University Science Books.
+- Abercrombie, R. E. (1995). Earthquake source scaling relationships from −1 to 5 ML using seismograms recorded at 2.5-km depth. *JGR*, 100(B12), 24015–24036. doi:10.1029/95JB02397
+- Bakun, W. H., & Joyner, W. B. (1984). The ML scale in central California. *BSSA*, 74(5), 1827–1843.
+- Boatwright, J. (1980). A spectral theory for circular seismic sources; simple estimates of source dimension, dynamic stress drop, and radiated seismic energy. *BSSA*, 70(1), 1–27.
+- Boatwright, J., & Choy, G. L. (1986). Teleseismic estimates of the energy radiated by shallow earthquakes. *JGR*, 91(B2), 2095–2112.
+- Boatwright, J., Choy, G. L., & Seekins, L. C. (2002). Regional estimates of radiated seismic energy. *BSSA*, 92(4), 1241–1255.
+- Boore, D. M. (2010). Orientation-independent, nongeometric-mean measures of seismic intensity from two horizontal components of motion. *BSSA*, 100(4), 1830–1835.
+- Boore, D. M., & Boatwright, J. (1984). Average body-wave radiation coefficients. *BSSA*, 74(5), 1615–1621.
+- Boore, D. M., Watson-Lamprey, J., & Abrahamson, N. A. (2006). Orientation-independent measures of ground motion. *BSSA*, 96(4A), 1502–1511.
+- Brune, J. N. (1970). Tectonic stress and the spectra of seismic shear waves from earthquakes. *JGR*, 75(26), 4997–5009.
+- Choy, G. L., & Boatwright, J. L. (1995). Global patterns of radiated seismic energy and apparent stress. *JGR*, 100(B9), 18205–18228.
+- Choy, G. L., & Boatwright, J. L. (2012). Radiated seismic energy and energy magnitude. In P. Bormann (Ed.), *New Manual of Seismological Observatory Practice 2 (NMSOP-2)*, Information Sheet 3.6. IASPEI, GFZ Potsdam. doi:10.2312/GFZ.NMSOP-2_IS_3.6
+- Di Bona, M., & Rovelli, A. (1988). Effects of the bandwidth limitation on stress drops estimated from integrals of the ground motion. *BSSA*, 78(5), 1818–1825.
+- Di Giacomo, D., Parolai, S., Bormann, P., Grosser, H., Saul, J., Wang, R., & Zschau, J. (2010). Suitability of rapid energy magnitude determinations for emergency response purposes. *GJI*, 180(1), 361–374. doi:10.1111/j.1365-246X.2009.04416.x
+- Eshelby, J. D. (1957). The determination of the elastic field of an ellipsoidal inclusion. *Proc. R. Soc. Lond. A*, 241, 376–396.
+- Hutton, L. K., & Boore, D. M. (1987). The ML scale in southern California. *BSSA*, 77(6), 2074–2094.
+- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://www.isc.ac.uk/docs/papers/download/Summary_WG_recommendations_20130327.pdf>
+- Ide, S., & Beroza, G. C. (2001). Does apparent stress vary with earthquake size? *GRL*, 28(17), 3349–3352.
+- Kaneko, Y., & Shearer, P. M. (2014). Seismic source spectra and estimated stress drop derived from cohesive-zone models of circular subshear rupture. *GJI*, 197(2), 1002–1015.
+- Lancieri, M., Madariaga, R., & Bonilla, F. (2012). Spectral scaling of the aftershocks of the Tocopilla 2007 earthquake in northern Chile. *GJI*, 189(1), 469–480.
+- Madariaga, R. (1976). Dynamics of an expanding circular fault. *BSSA*, 66(3), 639–666.
+- Prieto, G. A., Shearer, P. M., Vernon, F. L., & Kilb, D. (2004). Earthquake source scaling and self-similarity estimation from stacking P and S spectra. *JGR*, 109, B08310.
+- Satriano, C. (2025). SourceSpec – Earthquake source parameters from P- or S-wave displacement spectra. doi:10.5281/zenodo.3688587.
+- Uhrhammer, R. A., & Collins, E. R. (1990). Synthesis of Wood-Anderson seismograms from broadband digital records. *BSSA*, 80(3), 702–716.
+- Wyss, M., & Brune, J. N. (1968). Seismic moment, stress, and source dimensions for earthquakes in the California-Nevada region. *JGR*, 73(14), 4681–4694.

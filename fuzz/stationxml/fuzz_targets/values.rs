@@ -1,8 +1,8 @@
 //! Numbers, dates and patterns as Python and ObsPy read them.
 #![no_main]
 
-use aseis_stationxml::text::{Num, py_email, py_float, py_int, py_phone, py_strip};
-use aseis_stationxml::time::{parse_iso, round_micros};
+use seis_stationxml::text::{Num, py_email, py_float, py_int, py_phone, py_strip};
+use seis_stationxml::time::{parse_iso, round_micros};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

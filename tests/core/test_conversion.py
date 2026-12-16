@@ -24,9 +24,9 @@ from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from shared import as_kind
 
-from aseis.core import events as E
-from aseis.core import tables as T
-from aseis.core import warnings as aw
+from seis.core import _events as E
+from seis.core import tables as T
+from seis.core import warnings as aw
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -465,7 +465,7 @@ class TestIdStrings:
         """Ids become text through ``id_string`` or ``id_strings``."""
         hits = [
             hit
-            for path in [*CORE.glob("*.py"), CORE.parent / "testing.py"]
+            for path in [*CORE.glob("*.py"), CORE.parent / "examples" / "_synthetic.py"]
             for hit in _id_text_hits(path)
         ]
         assert hits == []
@@ -490,7 +490,7 @@ class TestIdStrings:
         assert len(hits) == 1 and f": {kind}: " in hits[0], hits
 
     def test_id_string(self):
-        from aseis.core._keys import id_string, id_strings
+        from seis.core._keys import id_string, id_strings
 
         assert id_string(None) == "" and id_string("smi:x") == "smi:x"
         assert id_string(ev.ResourceIdentifier("smi:x")) == "smi:x"
@@ -507,12 +507,12 @@ class TestIdStrings:
 
 
 def test_reading_tables_imports_no_obsplus():
-    """Importing aseis and reading tables imports neither obsplus nor
+    """Importing seis and reading tables imports neither obsplus nor
     pydantic (obsplus's import pulls in matplotlib and sets a pandas
     option)."""
     code = (
         "import sys, pandas as pd\n"
-        "from aseis.core import tables, select\n"
+        "from seis.core import tables, select\n"
         "picks = pd.DataFrame({'event_id': ['a'], 'time': [0.0]})\n"
         "t = tables.to_tables({'picks': picks})\n"
         "select.phase_picks(t)\n"

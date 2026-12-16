@@ -7,7 +7,7 @@
 
 mod common;
 
-use aseis_xcorr::linkage::{Method, check, linkage};
+use seis_xcorr::linkage::{Method, check, linkage};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

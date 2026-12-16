@@ -1,6 +1,6 @@
 """Responses straight from the StationXML document: the compiled columns
 equal those compiled from ObsPy's objects, and ``remove_response`` and
-``remove_sensitivity`` with an aseis inventory equal, bit for bit, the
+``remove_sensitivity`` with an seis inventory equal, bit for bit, the
 same calls with ObsPy's inventory of the same file."""
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ from stationxml_helpers import (
     stationxml_files,
 )
 
-import aseis
-from aseis.inventory._compile import compile_any, compile_responses
-from aseis.inventory._inventory import RustResponse
+import seis
+from seis.inventory._compile import compile_any, compile_responses
+from seis.inventory._inventory import RustResponse
 
 SELECTIONS = [(None, None), (1, 1), (2, None), (None, 2), (3, 5), (0, None)]
 
@@ -48,7 +48,7 @@ def corpus():
         warnings.simplefilter("ignore")
         for f in stationxml_files():
             out.append(
-                (f, obspy.read_inventory(f), aseis.read_inventory(f, _strict=True))
+                (f, obspy.read_inventory(f), seis.read_inventory(f, _strict=True))
             )
     return out
 
@@ -83,13 +83,13 @@ def test_bundled_responses_compile_unless_obspy_needs_its_objects(corpus):
     assert total > 100
 
 
-def trace_for(net, sta, cha, seed: int) -> aseis.Trace:
+def trace_for(net, sta, cha, seed: int) -> seis.Trace:
     t = cha.start_date + 86400 if cha.start_date else UTCDateTime(2020, 1, 1)
     sr = float(cha.sample_rate) if cha.sample_rate else 1.0
     header = {"network": net.code, "station": sta.code, "location": cha.location_code,
               "channel": cha.code, "starttime": t, "sampling_rate": sr}  # fmt: skip
     data = np.random.default_rng(seed).standard_normal(600)
-    return aseis.Trace(data=data, header=header)
+    return seis.Trace(data=data, header=header)
 
 
 def removed(tr, inv, method: str = "remove_response", **kwargs):
@@ -149,7 +149,7 @@ def test_remove_response_equals_obspy_inventory_path(corpus):
 
 def test_streams_of_several_inventories(corpus):
     # Traces of several files in one stream, inventories as a list (lazy
-    # and ObsPy's mixed), stage selections, a file read by aseis.
+    # and ObsPy's mixed), stage selections, a file read by seis.
     pick = [(f, a, b) for f, a, b in corpus if any(c.response for _, _, c in flat(a))][
         :6
     ]
@@ -161,17 +161,17 @@ def test_streams_of_several_inventories(corpus):
         objs.append(a)
         lazies.append(b)
         mixed.append(a if j % 2 else b)
-    st = aseis.Stream(traces)
+    st = seis.Stream(traces)
     for kw in ({}, {"start_stage": 2}, {"end_stage": 1}, {"output": "DEF"}):
         want = removed(st, objs, **kw)
         assert_same(want, removed(st, lazies, **kw), kw)
         assert_same(want, removed(st, mixed, **kw), kw)
     f, a, _ = pick[0]
-    one = aseis.Stream([tr for tr in traces if tr.stats.network == flat(a)[0][0].code])
-    # a file name is read first (``aseis.read_inventory``)
+    one = seis.Stream([tr for tr in traces if tr.stats.network == flat(a)[0][0].code])
+    # a file name is read first (``seis.read_inventory``)
     with pytest.raises(TypeError, match="read_inventory"):
         one.remove_response(f)
-    by_object, by_read = removed(one, a), removed(one, aseis.read_inventory(f))
+    by_object, by_read = removed(one, a), removed(one, seis.read_inventory(f))
     assert by_object[0].tobytes() == by_read[0].tobytes()
 
 
@@ -198,8 +198,8 @@ def test_traces_off_microsecond_precision_and_odd_ids():
     ]
     for t in times:
         # (A fresh inventory each time: no channel built by an earlier one.)
-        a, b = obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(data)
-        tr = aseis.Trace(np.arange(200.0), header={"network": "XX", "station": "AAA",
+        a, b = obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(data)
+        tr = seis.Trace(np.arange(200.0), header={"network": "XX", "station": "AAA",
                          "location": "00", "channel": "HHZ", "sampling_rate": 100,
                          "starttime": t})  # fmt: skip
         tr.stats.starttime.precision = t.precision
@@ -221,9 +221,9 @@ def test_default_precision_other_than_microseconds_is_left_to_obspy(monkeypatch)
     )
     t = UTCDateTime(2010, 1, 2)
     monkeypatch.setattr(UTCDateTime, "DEFAULT_PRECISION", 3)
-    a, b = obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(data)
+    a, b = obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(data)
     assert "_lazy" not in b.__dict__
-    tr = aseis.Trace(np.arange(200.0), header={"network": "XX", "station": "AAA",
+    tr = seis.Trace(np.arange(200.0), header={"network": "XX", "station": "AAA",
                      "location": "00", "channel": "HHZ", "sampling_rate": 100,
                      "starttime": t - 86400})  # fmt: skip
     tr.stats.starttime.precision = 6
@@ -237,16 +237,16 @@ def test_repeated_traces_compile_their_response_once():
     digital = RESPONSE.replace("LAPLACE (RADIANS/SECOND)", "DIGITAL (Z-TRANSFORM)")
     for inner in (RESPONSE, digital):
         data = document(network("XX", station("AAA", channel(inner=inner))))
-        a, b = obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(data)
+        a, b = obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(data)
         net, sta, cha = flat(a)[0]
         tr = trace_for(net, sta, cha, 0)
-        st = aseis.Stream([tr, tr.copy()])
+        st = seis.Stream([tr, tr.copy()])
         for method in ("remove_response", "remove_sensitivity"):
             got = removed(st, b, method)
             assert len(got) == 3
             assert_same(removed(st, a, method), got, (inner == digital, method))
     src = (
-        aseis.read_inventory(document(network("XX", station("AAA", channel()))))
+        seis.read_inventory(document(network("XX", station("AAA", channel()))))
         .__dict__["_lazy"]
         .source
     )
@@ -255,8 +255,8 @@ def test_repeated_traces_compile_their_response_once():
 
 def test_changed_channels_are_used():
     data = document(network("XX", station("AAA", channel())))
-    a, b = obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(data)
-    tr = aseis.Trace(np.arange(300.0), header={"network": "XX", "station": "AAA",
+    a, b = obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(data)
+    tr = seis.Trace(np.arange(300.0), header={"network": "XX", "station": "AAA",
                      "location": "00", "channel": "HHZ", "sampling_rate": 100,
                      "starttime": UTCDateTime(2012, 1, 1)})  # fmt: skip
     before = removed(tr, b)
@@ -297,7 +297,7 @@ def test_responses_left_to_obspy_objects(tmp_path):
     )
     no_sens = document(network("XX", station("AAA", channel(inner=inner))))
     for data in (path.read_bytes(), no_sens):
-        a, b = obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(data)
+        a, b = obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(data)
         for k, (net, sta, cha) in enumerate(flat(a)):
             tr = trace_for(net, sta, cha, k)
             assert_same(removed(tr, a), removed(tr, b), tr.id)
@@ -310,8 +310,8 @@ def test_responses_left_to_obspy_objects(tmp_path):
 
 def test_compile_any_joins_documents_and_objects():
     data = document(network("XX", station("AAA", channel() + channel("HHN"))))
-    b = aseis.read_inventory(data)
-    b2 = aseis.read_inventory(data)
+    b = seis.read_inventory(data)
+    b2 = seis.read_inventory(data)
     src, src2 = (x.__dict__["_lazy"].source for x in (b, b2))
     r = obspy.read_inventory(io.BytesIO(data))[0][0][0].response
     items = [RustResponse(src, 0), r, RustResponse(src, 1), RustResponse(src2, 0), r]

@@ -1,4 +1,4 @@
-"""The aseis._aseis.response bindings: zero copy, validation, fuzzing and
+"""The seis._seis.response bindings: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -7,9 +7,9 @@ import os
 import sys
 from collections import Counter
 
-import aseis._aseis.response as rs
 import numpy as np
 import pytest
+import seis._seis.response as rs
 import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -29,9 +29,9 @@ from inventory_helpers import (
 from obspy.core.inventory import Response
 from shared import run_with_threads
 
-from aseis.inventory import fft_frequencies
-from aseis.inventory._compile import compile_responses
-from aseis.testing import assert_runs_on_aseis_pool
+from seis.inventory import fft_frequencies
+from seis.inventory._compile import compile_responses
+from seis.test import assert_runs_on_seis_pool
 
 DTYPES = ("float64", "float32", "int64", "int32", "int16")
 
@@ -477,9 +477,9 @@ import pickle, sys, warnings
 import numpy as np
 warnings.simplefilter("ignore")
 from inventory_helpers import seismometer, response, response_list, gain
-from aseis.inventory import response_spectrum, fft_frequencies
-import aseis._aseis.response as rs
-from aseis.inventory._compile import compile_responses
+from seis.inventory import response_spectrum, fft_frequencies
+import seis._seis.response as rs
+from seis.inventory._compile import compile_responses
 responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
 responses.append(response([response_list(1), gain(2)], None))
 out = [response_spectrum(responses, fft_frequencies(0.005, 30000))]
@@ -504,17 +504,17 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
+def test_runs_on_the_seis_pool():
     here = os.path.dirname(os.path.abspath(__file__))
-    assert_runs_on_aseis_pool(
+    assert_runs_on_seis_pool(
         f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
         "import numpy as np\n"
         "from inventory_helpers import seismometer, stream_like\n"
-        "import aseis.waveform\n"
-        "from aseis.inventory import response_spectrum, fft_frequencies\n"
+        "import seis.waveform\n"
+        "from seis.inventory import response_spectrum, fft_frequencies\n"
         "response_spectrum([seismometer()] * 8, fft_frequencies(0.005, 100000))\n"
         "st, inv = stream_like(40)\n"
-        "aseis.waveform.from_obspy(st).remove_response(inv)\n"
-        "aseis.waveform.from_obspy(st).remove_sensitivity(inv)\n",
+        "seis.waveform.from_obspy(st).remove_response(inv)\n"
+        "seis.waveform.from_obspy(st).remove_sensitivity(inv)\n",
         threads=3,
     )

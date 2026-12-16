@@ -1,4 +1,4 @@
-"""The ObsPy-level API of :mod:`aseis.hypodd` against synthetic truth."""
+"""The ObsPy-level API of :mod:`seis.locate.hypodd` against synthetic truth."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ from obspy import UTCDateTime
 from obspy.core.event import Event, Origin
 from shared import Unreadable
 
-import aseis.hypodd as hypodd
-from aseis.core.relative import DT_COLUMNS
-from aseis.core.relative import catalog_differential_times as core_dt
-from aseis.core.stations import station_table
-from aseis.core.velocity import layered_model, layered_to_grid
+import seis.locate.hypodd as hypodd
+from seis.core._relative import DT_COLUMNS
+from seis.core._relative import catalog_differential_times as core_dt
+from seis.core.stations import station_table
+from seis.core.velocity import layered_model, layered_to_grid
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def test_relocation_recovers_relative_locations(dataset):
     assert h.max() < 45.5 and np.abs(z).max() < 182.2, (h, z)
     for event, original in zip(out, dataset.catalog, strict=True):
         origin = event.preferred_origin()
-        assert str(origin.method_id) == "smi:local/aseis/method/hypodd"
+        assert str(origin.method_id) == "smi:local/seis/method/hypodd"
         assert origin.depth_type == "from location"
         assert "HypoDD cluster 1;" in origin.comments[0].text
         # SVD (the default for small catalogs) gives errors.
@@ -184,7 +184,7 @@ def test_explicit_pair_selection_is_the_implicit_one(dataset):
     pairs ``relocate`` selected itself before (ph2dt run inside, with
     ``max_distance`` for both MAXDIST and DIST): the same rows as the pairs
     of ph2dt's arrays from the picks, relocated by ``relocate_arrays``."""
-    from aseis.hypodd._catalog import catalog_picks, collect
+    from seis.locate.hypodd._catalog import catalog_picks, collect
 
     args = (dataset.catalog, dataset.inventory, dataset.model)
     ph = dict(PH, max_neighbors=4, max_observations=12, min_weight=0.1)
@@ -321,7 +321,7 @@ def test_warnings_point_at_the_caller(dataset):
 def test_phase_and_weight_fallbacks(dataset):
     """Picks without a phase hint take their arrival's phase; a pick
     weighs the time_weight of its arrival, else 1, whatever its time
-    uncertainty (the shared rule of aseis.core.relative)."""
+    uncertainty (the shared rule of seis.core._relative)."""
     from obspy.core.event import Arrival, QuantityError
 
     kw = dict(min_links=2, min_observations=4, max_distance=200000.0)
@@ -419,8 +419,8 @@ def test_errors_reach_the_catalog(dataset):
 
 
 def test_svd_limits(dataset, monkeypatch):
-    from aseis.core.params import Defaults
-    from aseis.hypodd import core
+    from seis.core._params import Defaults
+    from seis.locate.hypodd import core
 
     def defaults(**kw):
         monkeypatch.setattr(core, "DEFAULTS", Defaults({**core.DEFAULTS, **kw}))
@@ -451,7 +451,7 @@ def test_svd_limits(dataset, monkeypatch):
 def test_dt_is_the_data(dataset):
     """Edits to ``dt`` count (and contradict the travel time columns), and
     tables with repeated index labels are read by position."""
-    from aseis.core.tables import to_tables
+    from seis.core.tables import to_tables
 
     events = to_tables(dataset.catalog)
     dt = hypodd.catalog_differential_times(
@@ -481,7 +481,7 @@ def test_dt_is_the_data(dataset):
     pd.testing.assert_frame_equal(relocate(joined), base)
     pd.testing.assert_frame_equal(relocate(joined.drop(columns=times)), base)
     # A table joined with one without travel times (as that of
-    # aseis.core.relative): rows without them use dt.
+    # seis.core._relative): rows without them use dt.
     mixed = pd.concat([halves[0], halves[1].drop(columns=times)])
     pd.testing.assert_frame_equal(relocate(mixed), base)
     # An infinite travel time is checked, not taken as missing.
@@ -493,7 +493,7 @@ def test_dt_is_the_data(dataset):
 def test_a_missing_station_code_is_no_station():
     """A row without a station code matches no station (pandas factorizes
     a missing value as -1, which must not index the last station)."""
-    from aseis.hypodd._catalog import _station_rows_of
+    from seis.locate.hypodd._catalog import _station_rows_of
 
     table = pd.DataFrame({"network": ["XX", "XX", "XX"], "station": ["B", None, "A"]})
     rows = _station_rows_of(table, [("XX", "A"), ("XX", "B")])
@@ -537,9 +537,9 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
     assert str(missing.message) == stations
 
 
-@pytest.mark.filterwarnings("ignore::aseis.hypodd.PickWeightChangeWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_negative_weights_of_the_core_table_are_named(dataset):
-    """Picks flagged by a negative weight: aseis.core.relative.
+    """Picks flagged by a negative weight: seis.core._relative.
     catalog_differential_times weighs their pairs (|w1| + |w2|) / 2, as
     ph2dt does, so its table is used whole and nothing is reported dropped.
     A table that does hold negative weights is not dropped silently either:
@@ -652,7 +652,7 @@ def test_tables_in_and_out(dataset):
     relocate of tables the same rows."""
     import obsplus
 
-    from aseis.core.tables import EventTables, to_tables
+    from seis.core.tables import EventTables, to_tables
 
     tables = to_tables(dataset.catalog)
     stations = obsplus.stations_to_df(dataset.inventory)
@@ -707,7 +707,7 @@ def test_tables_in_and_out(dataset):
 def test_table_and_type_errors(dataset):
     import obsplus
 
-    from aseis.core.tables import to_tables
+    from seis.core.tables import to_tables
 
     tables = to_tables(dataset.catalog)
     stations = obsplus.stations_to_df(dataset.inventory)
@@ -795,7 +795,7 @@ def test_inplace_and_shallow_copies(dataset, kind):
     """Results share unchanged objects with the input; deepcopy to edit
     them. Without ``inplace`` the input is unchanged; with it, the input
     itself gets the origins."""
-    from aseis.core.tables import to_pydantic
+    from seis.core.tables import to_pydantic
 
     catalog = dataset.catalog.copy()
     if kind == "pydantic":
@@ -849,7 +849,7 @@ def test_inplace_and_shallow_copies(dataset, kind):
 
 def test_inplace_tables(dataset):
     """Event tables in place: the tables themselves get the rows."""
-    from aseis.core.tables import to_tables
+    from seis.core.tables import to_tables
 
     tables = to_tables(dataset.catalog)
     n = len(tables.origins)
@@ -870,9 +870,9 @@ def test_inplace_tables(dataset):
 
 
 def test_warnings_subclass_the_shared_kinds():
-    from aseis.core import warnings as aw
+    from seis.core import warnings as aw
 
-    assert issubclass(hypodd.HypoddWarning, aw.AseisWarning)
+    assert issubclass(hypodd.HypoddWarning, aw.SeisWarning)
     assert issubclass(hypodd.EventSkippedWarning, aw.EventSkippedWarning)
     assert issubclass(hypodd.NotRelocatedWarning, aw.LocationFailedWarning)
     assert issubclass(hypodd.DataDroppedWarning, hypodd.HypoddWarning)
@@ -910,7 +910,7 @@ def test_events_and_picks_without_ids(dataset):
         pick.resource_id = None
     base = dd(hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model)
     frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
-    assert frame["event_id"][5].startswith("smi:local/aseis/event/")
+    assert frame["event_id"][5].startswith("smi:local/seis/event/")
     assert frame["relocated"].all()
     # The same relocation (the content id changes no input).
     for col in ("latitude", "longitude", "depth"):
@@ -936,18 +936,18 @@ def test_times_out_of_range(dataset):
     origin it was is left out with the shared EventSkippedWarning (before
     the migration obsplus clipped such times to 2262 and the event was
     'not relocated')."""
-    from aseis.core import warnings as aw
+    from seis.core import warnings as aw
 
     catalog = dataset.catalog.copy()
     catalog[1].picks[0].time = UTCDateTime(2300, 1, 1)
     catalog[2].origins[0].time = UTCDateTime(2300, 1, 1)
-    with pytest.warns(aw.AseisWarning) as record:
+    with pytest.warns(aw.SeisWarning) as record:
         frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
     kinds = {type(w.message) for w in record}
     assert aw.TimeOutOfRangeWarning in kinds and aw.EventSkippedWarning in kinds
     assert str(catalog[2].resource_id) not in set(frame["event_id"])
     assert len(frame) == 11 and frame["relocated"].all()
-    with pytest.warns(aw.AseisWarning):
+    with pytest.warns(aw.SeisWarning):
         out = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
     assert len(out[2].origins) == 1 and out[2].comments == []
 
@@ -956,7 +956,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     """A pick repeating a pick id of its event is left out with the shared
     DuplicateWarning (the same selection as before, which kept the first
     per station and phase)."""
-    from aseis.core import warnings as aw
+    from seis.core import warnings as aw
 
     catalog = dataset.catalog.copy()
     catalog[0].picks.append(catalog[0].picks[0].copy())
@@ -974,7 +974,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
 def test_longitudes_are_read_exactly(dataset):
     """The origins' coordinates reach HypoDD as given (obsplus's table
     changed six of these longitudes by one unit in the last place)."""
-    from aseis.hypodd._catalog import collect
+    from seis.locate.hypodd._catalog import collect
 
     inputs = collect(dataset.catalog, dataset.inventory, dataset.model)
     for k, event in enumerate(dataset.catalog):
@@ -1012,7 +1012,7 @@ def test_magnitudes_preferred_else_last(dataset):
     else its last; NaN without one."""
     from obspy.core.event import Magnitude
 
-    from aseis.hypodd._catalog import collect
+    from seis.locate.hypodd._catalog import collect
 
     catalog = dataset.catalog.copy()
     a, b = Magnitude(mag=2.5), Magnitude(mag=3.0)
@@ -1049,7 +1049,7 @@ def test_pick_weight_change_is_announced_once(dataset, monkeypatch):
     before (its uncertainty, through reference_uncertainty)."""
     from obspy.core.event import Arrival, QuantityError
 
-    from aseis.hypodd import _catalog
+    from seis.locate.hypodd import _catalog
 
     monkeypatch.setattr(_catalog, "_weight_change_shown", False)
     args = (dataset.inventory, dataset.model)
@@ -1080,7 +1080,7 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     """The relocation reads no picks, except for tables input, whose result
     carries them: an object result keeps the catalog's picks. ph2dt reads
     them."""
-    from aseis.core import tables as T
+    from seis.core import tables as T
 
     dt = hypodd.catalog_differential_times(
         dataset.catalog, dataset.inventory, dataset.model, **PH
@@ -1282,7 +1282,7 @@ def test_cluster_status_codes():
 
 
 def test_cluster_status_of_a_relocation(dataset):
-    from aseis.hypodd._catalog import catalog_picks, collect
+    from seis.locate.hypodd._catalog import catalog_picks, collect
 
     inputs = collect(dataset.catalog, dataset.inventory, dataset.model)
     cols, _ = catalog_picks(inputs)
@@ -1349,7 +1349,7 @@ def test_a_3d_velocity_model_is_refused(dataset, name):
         [0.0, 1.0],
         "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
-    match = "HypoDD supports 1D velocity models only; .*aseis.growclust.relocate"
+    match = "HypoDD supports 1D velocity models only; .*seis.locate.growclust.relocate"
     with pytest.raises(ValueError, match=match):
         getattr(hypodd, name)(
             dataset.catalog, dataset.inventory, grid, differential_times=NO_DT

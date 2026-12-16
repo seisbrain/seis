@@ -1,4 +1,4 @@
-"""Sample data of every kind for the aseis.io tests."""
+"""Sample data of every kind for the seis.io tests."""
 
 from __future__ import annotations
 
@@ -9,16 +9,16 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from aseis.core.grid import make_grid
-from aseis.core.proj import Projection
-from aseis.core.velocity import layered_model, velocity_grid
+from seis.core.grid import make_grid
+from seis.core.proj import Projection
+from seis.core.velocity import layered_model, velocity_grid
 
-#: Whether the optional ``aseis[io]`` extra is installed.
+#: Whether the optional ``seis[io]`` extra is installed.
 HAS_HDF5 = all(importlib.util.find_spec(m) for m in ("h5netcdf", "h5py"))
 HAS_ZARR = importlib.util.find_spec("zarr") is not None
 
-needs_zarr = pytest.mark.skipif(not HAS_ZARR, reason="needs aseis[io] (zarr)")
-needs_hdf5 = pytest.mark.skipif(not HAS_HDF5, reason="needs aseis[io] (h5netcdf)")
+needs_zarr = pytest.mark.skipif(not HAS_ZARR, reason="needs seis[io] (zarr)")
+needs_hdf5 = pytest.mark.skipif(not HAS_HDF5, reason="needs seis[io] (h5netcdf)")
 
 
 def stations() -> pd.DataFrame:

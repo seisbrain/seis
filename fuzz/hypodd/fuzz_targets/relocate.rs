@@ -5,11 +5,11 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypodd::cluster::DataTypes;
-use aseis_hypodd::relocate::{
+use seis_hypodd::cluster::DataTypes;
+use seis_hypodd::relocate::{
     HypoddConfig, IterationSet, PhaseSelection, Solver, StartLocations, relocate,
 };
-use aseis_hypodd::velocity::LayeredModel;
+use seis_hypodd::velocity::LayeredModel;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

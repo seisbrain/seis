@@ -16,7 +16,7 @@
 # The original programs (HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD) are
 # not built here, so differential tests against them skip; they run locally
 # (AGENTS.md). Coverage is therefore measured without them, and the reference
-# wrappers in src/aseis/reference are left out of the Python figure.
+# wrappers in src/seis/test/reference are left out of the Python figure.
 
 name: test
 
@@ -50,7 +50,7 @@ env:
   # dependencies, except on tags.
   USE_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
   # Coverage floors (lines), measured without the reference programs:
-  # Python 100% (src/aseis/reference excluded), Rust 98.97% (aseis-py
+  # Python 100% (src/seis/test/reference excluded), Rust 98.97% (seis-py
   # excluded), rounded down. AGENTS.md's per-program minimum is 90%.
   PYTHON_COVERAGE_MIN: "100"
   RUST_COVERAGE_MIN: "98"
@@ -79,7 +79,7 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # ty resolves imports against an environment with aseis's dependencies.
+      # ty resolves imports against an environment with seis's dependencies.
       - name: ty
         run: |
           uv venv --python 3.14 .venv
@@ -105,10 +105,10 @@ jobs:
           uv venv --python 3.14 .venv
           uv pip install --python .venv -e ".[test,io]"
       - name: test
-        run: .venv/bin/python -m pytest tests -q -ra -p no:cacheprovider --cov=src/aseis --cov-report=
+        run: .venv/bin/python -m pytest tests -q -ra -p no:cacheprovider --cov=src/seis --cov-report=
       - name: report
         run: |
-          .venv/bin/python -m coverage report --omit='src/aseis/reference/*' --show-missing --skip-covered \
+          .venv/bin/python -m coverage report --omit='src/seis/test/reference/*' --show-missing --skip-covered \
             --fail-under="${PYTHON_COVERAGE_MIN}" | tee coverage.txt
       - name: summary
         if: ${{ !cancelled() }}
@@ -137,11 +137,11 @@ jobs:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         if: env.USE_CACHE == 'true'
-      # aseis-py is the pyo3 binding layer, exercised from Python, not by
+      # seis-py is the pyo3 binding layer, exercised from Python, not by
       # cargo tests.
       - name: coverage
         run: |
-          cargo llvm-cov --workspace --exclude aseis-py --locked --release --summary-only \
+          cargo llvm-cov --workspace --exclude seis-py --locked --release --summary-only \
             --fail-under-lines "${RUST_COVERAGE_MIN}" | tee coverage.txt
       - name: summary
         if: ${{ !cancelled() }}
@@ -232,7 +232,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p /tmp/wheel && unzip -q -o dist/*.whl -d /tmp/wheel
-          for so in /tmp/wheel/aseis/*.so; do
+          for so in /tmp/wheel/seis/*.so; do
             archs=$(lipo -archs "$so")
             echo "$so: $archs"
             [ "$archs" = arm64 ] || { echo "::error::$so is $archs, not arm64"; exit 1; }
@@ -261,7 +261,7 @@ jobs:
           - { platform: windows-x86_64, runner: windows-2025, golden_exact: "" }
     env:
       # No reference programs in CI: their tests skip.
-      ASEIS_GOLDEN_EXACT: ${{ matrix.golden_exact }}
+      SEIS_GOLDEN_EXACT: ${{ matrix.golden_exact }}
       PYTHONUTF8: "1"
     defaults:
       run:
@@ -291,7 +291,7 @@ jobs:
           python -m pip install "${wheel}[test]"
           # Tests must import the installed wheel, never the source tree.
           rm -rf src
-          python -c "import aseis, sys; print(aseis.__file__); assert 'site-packages' in aseis.__file__"
+          python -c "import seis, sys; print(seis.__file__); assert 'site-packages' in seis.__file__"
       - name: Test
         run: python -m pytest tests -ra -p no:cacheprovider
 
@@ -319,8 +319,8 @@ jobs:
           import glob, importlib.util, os, sysconfig
           import numpy as np
           platlib = sysconfig.get_paths()["platlib"]
-          path = glob.glob(os.path.join(platlib, "aseis", "_aseis*.so"))[0]
-          spec = importlib.util.spec_from_file_location("aseis._aseis", path)
+          path = glob.glob(os.path.join(platlib, "seis", "_seis*.so"))[0]
+          spec = importlib.util.spec_from_file_location("seis._seis", path)
           m = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(m)
           z = np.zeros(1000)
@@ -338,7 +338,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      ASEIS_GOLDEN_EXACT: "1"
+      SEIS_GOLDEN_EXACT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

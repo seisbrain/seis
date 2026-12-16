@@ -9,36 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
-name = "aseis-core"
-version = "0.1.0"
-dependencies = [
- "geographiclib-rs",
- "memmap2",
- "ndarray",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-nonlinloc"
-version = "0.1.0"
-dependencies = [
- "aseis-core",
- "memmap2",
- "ndarray",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-nonlinloc-fuzz"
-version = "0.0.0"
-dependencies = [
- "aseis-nonlinloc",
- "libfuzzer-sys",
- "ndarray",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -275,6 +245,36 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "seis-core"
+version = "0.1.0"
+dependencies = [
+ "geographiclib-rs",
+ "memmap2",
+ "ndarray",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-nonlinloc"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "ndarray",
+ "rayon",
+ "seis-core",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-nonlinloc-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "ndarray",
+ "seis-nonlinloc",
 ]
 
 [[package]]

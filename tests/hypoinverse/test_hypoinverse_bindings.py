@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.hypoinverse`` bindings: zero copy, validation, file
+"""The ``seis._seis.hypoinverse`` bindings: zero copy, validation, file
 formats, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
@@ -14,18 +14,18 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 import shared
-from aseis._aseis import common
-from aseis._aseis import hypoinverse as _hyp
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
+from seis._seis import common
+from seis._seis import hypoinverse as _hyp
 from shared import run_with_threads, slow
 
-import aseis.hypoinverse as hp
-from aseis.hypoinverse import CrustModel, locate_arrays
-from aseis.hypoinverse.formats import _text_arrays
-from aseis.testing import assert_runs_on_aseis_pool
+import seis.locate.hypoinverse as hp
+from seis.locate.hypoinverse import CrustModel, locate_arrays
+from seis.locate.hypoinverse.formats import _text_arrays
+from seis.test import assert_runs_on_seis_pool
 
 TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
 
@@ -35,8 +35,8 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
-    from aseis.core.velocity import layered_model
-    from aseis.hypoinverse import _catalog
+    from seis.core.velocity import layered_model
+    from seis.locate.hypoinverse import _catalog
 
     model = layered_model(
         np.array([-1.0, 4.0, 15.0]),
@@ -1276,7 +1276,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from hypoinverse_helpers import exact_picks, layered
-from aseis.hypoinverse import locate_arrays
+from seis.locate.hypoinverse import locate_arrays
 rng = np.random.default_rng(3)
 events = [(38.5 + rng.uniform(-0.2, 0.2), -122.5 + rng.uniform(-0.2, 0.2),
            rng.uniform(2, 20), 1.6e9 + 100 * i) for i in range(40)]
@@ -1301,9 +1301,9 @@ import sys
 import numpy as np
 sys.path.insert(0, {here!r})
 from hypoinverse_helpers import EVENTS, exact_picks, layered
-from aseis._aseis import hypoinverse as _hyp
-import aseis.hypoinverse as hp
-from aseis.testing import make_synthetic_dataset
+from seis._seis import hypoinverse as _hyp
+import seis.locate.hypoinverse as hp
+from seis.examples import make_synthetic
 model = layered()
 data = exact_picks(model, EVENTS)
 out = _hyp.locate(**data, p_model=model)
@@ -1312,17 +1312,17 @@ _hyp.trial_datums(**data, p_model=model, **trials)
 model.ray(np.linspace(0, 50, 100), np.full(100, 5.0), np.zeros(100))
 x = np.full(100, 38.0)
 _hyp.distance_azimuth(x, x, x, x)
-d = make_synthetic_dataset()
+d = make_synthetic()
 hp.locate(d.catalog, d.inventory, d.model)
 """
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc")
 @pytest.mark.parametrize("threads", [1, 3])
-def test_parallel_work_runs_on_the_aseis_pool(threads):
+def test_parallel_work_runs_on_the_seis_pool(threads):
     # Every rayon entry point (locate, trial_datums, CrustModel.ray,
-    # distance_azimuth, and the catalog API) runs on aseis's pool
-    # (common::detach): the process ends with `threads` aseis-<i> threads
+    # distance_azimuth, and the catalog API) runs on seis's pool
+    # (common::detach): the process ends with `threads` seis-<i> threads
     # and no new unnamed ones (rayon's global pool would leave them).
     here = os.path.dirname(os.path.abspath(__file__))
-    assert_runs_on_aseis_pool(POOL_CODE.format(here=here), threads=threads)
+    assert_runs_on_seis_pool(POOL_CODE.format(here=here), threads=threads)

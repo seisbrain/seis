@@ -4,10 +4,10 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypoinverse::formats::{
+use seis_hypoinverse::formats::{
     Letters, TrialSource, build_dataset, read_archive, read_delays, read_stations,
 };
-use aseis_hypoinverse::{Config, CrustModel, LayeredModel, VelocityModel, locate};
+use seis_hypoinverse::{Config, CrustModel, LayeredModel, VelocityModel, locate};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

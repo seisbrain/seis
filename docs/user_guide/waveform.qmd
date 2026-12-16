@@ -2,15 +2,15 @@
 title: "Waveforms"
 ---
 
-`aseis.Trace` and `aseis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with fast processing methods; a stream's traces are processed in parallel. Background, validation and licence: [About waveform processing](about/waveform.qmd).
+`seis.Trace` and `seis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with fast processing methods; a stream's traces are processed in parallel. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
 ::: {.callout-important}
 ## Methods return new objects
 
-ObsPy's processing methods change the trace in place. aseis's return a new `Trace` or `Stream` and leave the input unchanged. Pass `inplace=True` to change the input instead.
+ObsPy's processing methods change the trace in place. seis's return a new `Trace` or `Stream` and leave the input unchanged. Pass `inplace=True` to change the input instead.
 
 ```python
-st = st.filter("bandpass", freqmin=1, freqmax=10)   # aseis
+st = st.filter("bandpass", freqmin=1, freqmax=10)   # seis
 st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
 ```
 :::
@@ -18,9 +18,9 @@ st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
 ## Process a stream
 
 ```{python}
-import aseis
+import seis
 
-st = aseis.read()  # obspy.read, as an aseis Stream (the example data)
+st = seis.read()  # obspy.read, as an seis Stream (the example data)
 out = (
     st.detrend("linear")
     .taper(0.05)
@@ -39,7 +39,7 @@ Every ObsPy method, argument, plot and writer works. `detrend`, `taper`, Butterw
 ```{python}
 import obspy
 
-import aseis.waveform as wf
+import seis.waveform as wf
 
 plain = obspy.read()
 st = wf.from_obspy(plain)       # shares the data arrays
@@ -57,7 +57,7 @@ import numpy as np
 t1 = obspy.UTCDateTime(2024, 1, 1, 0, 0, 1)
 t2 = t1 + 2.0
 for offset in (0.0, 4e-6):  # a sample grid on t1, and one 4 µs late
-    tr = aseis.Trace(np.zeros(100), header={"sampling_rate": 10.0,
+    tr = seis.Trace(np.zeros(100), header={"sampling_rate": 10.0,
                                            "starttime": t1 - 1.0 + offset})
     nearest = tr.trim(t1, t2)                          # the default
     part = tr.trim(t1, t2, nearest_sample=False)       # t1 <= t <= t2
@@ -77,11 +77,11 @@ As in ObsPy, bounds are compared after rounding to 10⁻⁷ of a sample, so on v
 x = np.random.default_rng(0).normal(size=3000)
 t0 = obspy.UTCDateTime(2024, 1, 1)
 for shift in (0.0, 1e-4):  # the second copy on the grid, or 0.1 ms (1% of a sample) late
-    a = aseis.Trace(x[:2000], header={"station": "A", "sampling_rate": 100.0,
+    a = seis.Trace(x[:2000], header={"station": "A", "sampling_rate": 100.0,
                                       "starttime": t0})
-    b = aseis.Trace(x[1500:], header={"station": "A", "sampling_rate": 100.0,
+    b = seis.Trace(x[1500:], header={"station": "A", "sampling_rate": 100.0,
                                       "starttime": t0 + 15.0 + shift})
-    pair = aseis.Stream([a, b])
+    pair = seis.Stream([a, b])
     counts = [len(pair.merge(method=-1, misalignment_threshold=m))
               for m in (0.01, 0.001)]
     print(f"shift {shift} s: traces after merge (threshold 0.01, 0.001): {counts}")
@@ -99,7 +99,7 @@ if not duplicate:
     raise ValueError("the overlap conflicts: compare the traces before choosing")
 tail = b.copy().trim(starttime=b.stats.starttime + n * b.stats.delta,
                      nearest_sample=False)
-clean = aseis.Stream([a, tail])
+clean = seis.Stream([a, tail])
 print(f"dropped {n} samples; gaps and overlaps left: {clean.get_gaps()}")
 ```
 
@@ -107,7 +107,7 @@ Samples that differ in the overlap, or masked ones (gaps a merge filled), are no
 
 ## Cross-correlation differential times
 
-`wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `grow.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
+`wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `locate.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
 
 Filter first, with `zerophase=True` so that arrivals stay near their picks, and split a stream with gaps (`st.split()`), as filters refuse masked data.
 
@@ -117,9 +117,9 @@ Filter first, with `zerophase=True` so that arrivals stay near their picks, and 
 # Synthetic waveforms stand in for your own: a 5 Hz wavelet at each P
 # arrival on HHZ and a 3 Hz one at each S arrival on HHN and HHE, with
 # noise, and picks off by 30 ms (standard deviation), as a picker's are.
-import aseis
+import seis
 import numpy as np
-from aseis import examples
+from seis import examples
 
 ex = examples.load()
 rng = np.random.default_rng(0)
@@ -129,7 +129,7 @@ def wavelet(t, freq):
     return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
 
 
-st = aseis.Stream()
+st = seis.Stream()
 for event in ex.catalog:
     start = event.preferred_origin().time - 5.0
     t = np.arange(4000) / 100.0
@@ -147,7 +147,7 @@ for event in ex.catalog:
                 network="XX", station=sta, channel=f"HH{comp}",
                 sampling_rate=100.0, starttime=start,
             )
-            st += aseis.Trace(x, header=header)
+            st += seis.Trace(x, header=header)
 catalog = ex.catalog.copy()
 for event in catalog:
     for p in event.picks:
@@ -155,13 +155,14 @@ for event in catalog:
 ```
 
 ```{python}
-import aseis.growclust as grow
-import aseis.waveform as wf
+import seis.locate.growclust as grow
+import seis.waveform as wf
 import pandas as pd
+from seis import locate
 
 filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
 cc = wf.correlation_differential_times(catalog, filtered)
-ct = grow.catalog_differential_times(catalog)
+ct = locate.catalog_differential_times(catalog)
 relocated = grow.relocate(
     catalog, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
 )
@@ -180,7 +181,7 @@ cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 
 : Measurement choices {tbl-colwidths="[16,60,24]"}
 
-A trace belongs to a pick if it matches its network, station and component letter and holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](about/waveform.qmd#cross-correlation).
+A trace belongs to a pick if it matches its network, station and component letter and holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
 
 ### Find the pairs left out
 
@@ -189,7 +190,7 @@ The table holds only the pairs measured. One `MissingWaveformWarning` counts the
 ```{python}
 import warnings
 
-partial = aseis.Stream([tr for tr in filtered
+partial = seis.Stream([tr for tr in filtered
                         if tr.stats.station != "S003" or tr.stats.channel == "HHZ"])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", wf.MissingWaveformWarning)
@@ -248,8 +249,8 @@ print(f"{len(tri)} triangles: median misfit {misfit.median() * 1e3:.2f} ms, "
 Number the events as in the event file you write with it (`aio.number_events`), then write one file per program: HypoDD reads `weight` from the third column, GrowClust reads `cc` there. dt.cc has no network column, so station codes must be unique across networks.
 
 ```python
-import aseis.hypodd as hdd
-import aseis.io as aio
+import seis.locate.hypodd as hdd
+import seis.io as aio
 
 _, ids = aio.number_events(catalog)
 numbered = cc.assign(id_1=cc.event_id_1.map(ids), id_2=cc.event_id_2.map(ids))
@@ -267,7 +268,7 @@ hdd.io.write_dt_cc("xcordata.txt", numbered.assign(weight=numbered.cc))  # GrowC
 # Synthetic traces stand in for your own: two families of events (eight
 # and four), each P arrival 4 to 8 s into its trace, and P picks off by
 # 40 ms (standard deviation).
-import aseis
+import seis
 import numpy as np
 import obspy
 import pandas as pd
@@ -282,7 +283,7 @@ def event(x, freq, sign):
     return pulse + 0.4 * coda
 
 
-st = aseis.Stream()
+st = seis.Stream()
 rows = []
 for k in range(12):
     start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
@@ -291,7 +292,7 @@ for k in range(12):
     data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
     header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
                   starttime=start)
-    st += aseis.Trace(data, header=header)
+    st += seis.Trace(data, header=header)
     rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
                      phase_hint="P",
                      time=pd.Timestamp((start + arrival + rng.normal(0, 0.04)).datetime)))
@@ -303,7 +304,7 @@ picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
 Picks come from a catalog or a pick table, matched to the traces by station (and location and channel where the pick has them) and by the time span of the trace. `pre` and `post` are seconds before and after the pick:
 
 ```{python}
-import aseis.waveform as wf
+import seis.waveform as wf
 
 windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
 print(windows[0].stats.starttime, windows[0].stats.window.reference_time)
@@ -370,7 +371,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 
 : `wf.trim_to` and `wf.cluster` keywords {tbl-colwidths="[16,16,68]"}
 
-All options: [`aseis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`aseis.waveform.cluster`](../reference/waveform.cluster.qmd). How the clustering walks the dendrogram, after Detex: [About waveform processing](about/waveform.qmd#clustering-by-similarity).
+All options: [`seis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`seis.waveform.cluster`](../reference/waveform.cluster.qmd). How the clustering walks the dendrogram, after Detex: [About waveform processing](../about/waveform.qmd#clustering-by-similarity).
 
 ## Measure velocity changes (dv/v)
 
@@ -379,16 +380,16 @@ All options: [`aseis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`as
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: a reference and current correlation functions"
-from aseis import testing
+from seis import examples
 
 # Synthetic correlation functions stand in for your own: lags -80 to 80 s at
 # 20 Hz, 0.5 to 2 Hz, and four current ones of known dv/v with noise.
 truth = [0.004, -0.002, 0.0, 0.006]
-reference, current = testing.make_dvv_pair(dvv=truth, noise=0.2, correlation=True)
+reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2, correlation=True)
 ```
 
 ```{python}
-import aseis.waveform as wf
+import seis.waveform as wf
 
 lags = dict(zero_lag="center", side="both", lag_window=(10.0, 60.0))
 stretched = wf.stretching(reference, current, freqmin=0.5, freqmax=2.0, **lags)
@@ -430,7 +431,7 @@ The reference and the current traces must have the same sampling rate and number
 
 : Which method when {tbl-colwidths="[18,82]"}
 
-How each method works: [About waveform processing](about/waveform.qmd#velocity-changes-dvv).
+How each method works: [About waveform processing](../about/waveform.qmd#velocity-changes-dvv).
 
 ### Look at the per-window delays
 
@@ -448,13 +449,13 @@ pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
 
 ## Coming from ObsPy
 
-| ObsPy | aseis |
+| ObsPy | seis |
 |---|---|
 | methods change the trace and return it | return a new object; `inplace=True` changes the input |
 | `detrend`, `taper`, `differentiate`, `integrate` of an empty trace return `None` | return the empty trace |
 | a stream method fails part way | checks every trace before changing any |
 | bad `filter` frequencies, sampling rate 0, bad `merge` method | `ValueError` before any work |
 
-`legacy_obspy=True` runs ObsPy's own code. All differences: [About waveform processing](about/waveform.qmd#differences-from-obspy).
+`legacy_obspy=True` runs ObsPy's own code. All differences: [About waveform processing](../about/waveform.qmd#differences-from-obspy).
 
 ## References

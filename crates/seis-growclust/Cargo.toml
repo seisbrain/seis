@@ -1,0 +1,25 @@
+[package]
+name = "seis-growclust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+geographiclib-rs = "0.2"
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
+approx.workspace = true
+proptest.workspace = true
+tempfile = "3"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+
+[[bench]]
+name = "engine"
+harness = false

@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 
-use aseis_response::grid::Grid;
-use aseis_response::spectrum::spectra;
+use seis_response::grid::Grid;
+use seis_response::spectrum::spectra;
 use libfuzzer_sys::fuzz_target;
 
 mod common;

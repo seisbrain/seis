@@ -9,7 +9,7 @@ include!("../../support/bytes.rs");
 include!("../../support/special.rs");
 include!("../../support/vec.rs");
 
-use aseis_dvv::Side;
+use seis_dvv::Side;
 use ndarray::{Array1, Array2};
 
 /// The waveforms and lag window of one call.

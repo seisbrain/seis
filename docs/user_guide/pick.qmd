@@ -2,7 +2,7 @@
 title: "Phase picking"
 ---
 
-`aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. It also finds the first-motion polarities of picks you already have [@pugh2016]. Background, validation and licences: [About the pickers](about/pick.qmd).
+`seis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. It also finds the first-motion polarities of picks you already have [@pugh2016]. Background, validation and licences: [About the pickers](../about/pick.qmd).
 
 For deep-learning pickers (PhaseNet, EQTransformer and others), see [SeisBench](seisbench.qmd).
 
@@ -14,8 +14,8 @@ Every picker returns a pick table: the columns of the shared pick schema without
 import numpy as np
 import obspy
 
-import aseis
-import aseis.pick as apick
+import seis
+import seis.pick as apick
 
 # 60 s of noise at 100 Hz with a P arrival at 30 s.
 rng = np.random.default_rng(0)
@@ -24,7 +24,7 @@ after = np.clip(t - 30.0, 0, None)
 data = rng.normal(size=t.size) + 20 * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
 header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
               starttime=obspy.UTCDateTime(2024, 1, 1))
-st = aseis.Stream([aseis.Trace(data, header=header)])
+st = seis.Stream([seis.Trace(data, header=header)])
 
 picks = apick.filterpicker(st)
 picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]
@@ -60,12 +60,12 @@ apick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 apick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
 
-Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#phase-picking)).
+Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
 
 ::: {.callout-warning}
 ## Picks for association
 
-The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. PyOcto's defaults need S picks, so for P picks alone set its pick minima ([P picks only](pyocto.qmd#p-picks-only)).
+The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. Octo's defaults need S picks, so for P picks alone set its pick minima ([P picks only](octo.qmd#p-picks-only)).
 :::
 
 ## Choose a method
@@ -82,7 +82,7 @@ Triggers start late, so `refine` is useful after them. The carl function is in d
 
 ## Set the main options
 
-Options left `None` take `aseis.pick.DEFAULTS[method]`. Windows are in seconds.
+Options left `None` take `seis.pick.DEFAULTS[method]`. Windows are in seconds.
 
 | Method | Main options (default) |
 |---|---|
@@ -95,7 +95,7 @@ Options left `None` take `aseis.pick.DEFAULTS[method]`. Windows are in seconds.
 | `ar_aic` | `low`, `high` (1, 20 Hz), `sta_p`, `lta_p`, `sta_s`, `lta_s`, `s_pick` (True) |
 | `refine` | `window` ((1.0, 0.5): before, after) |
 
-Every option is documented in the [API reference](../reference/index.qmd#phase-picking).
+Every option is documented in the [API reference](../reference/index.qmd#picking).
 
 ## Filter before picking {#filtering-before-picking}
 
@@ -175,7 +175,7 @@ Only P picks are measured, on the vertical trace of their station; other picks a
 | `pick_uncertainty` | 0.01 s | for picks without a time uncertainty of their own |
 | `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; 0 for picks on the first peak |
 
-The rest is in the [API reference](../reference/index.qmd#phase-picking).
+The rest is in the [API reference](../reference/index.qmd#picking).
 
 ### From a located catalog to focal mechanisms
 
@@ -184,11 +184,11 @@ HASH reads the polarities directly. Here the example catalog's P polarities are 
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: example catalog and synthetic P waveforms"
-from aseis import examples, testing
-from aseis.core import geo, traveltime
+from seis import examples
+from seis.core import geo, traveltime
 
 ex = examples.load()
-tensor = testing.double_couple_tensor(30.0, 60.0, 90.0)  # the true mechanism
+tensor = examples.double_couple_tensor(30.0, 60.0, 90.0)  # the true mechanism
 stations = {s.code: s for net in ex.inventory for s in net}
 rng = np.random.default_rng(1)
 traces = []
@@ -200,21 +200,21 @@ for event, origin in zip(ex.catalog, ex.truth.itertuples()):
         dist, az, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude,
                                            sta.latitude, sta.longitude)
         _, takeoff = traveltime.first_arrival(ex.model, origin.depth, dist, "P")
-        amp, _ = testing.radiation(tensor, az, takeoff)  # signed P radiation
+        amp, _ = examples.radiation(tensor, az, takeoff)  # signed P radiation
         after = np.clip(np.arange(2000) / 100.0 - 10.0, 0, None)
         x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
         header = dict(network="XX", station=sta.code, channel="HHZ",
                       sampling_rate=100.0, starttime=p.time - 10.0)
-        traces.append(aseis.Trace(x + rng.normal(size=2000), header=header))
+        traces.append(seis.Trace(x + rng.normal(size=2000), header=header))
         p.polarity = None
-waveforms = aseis.Stream(traces)
+waveforms = seis.Stream(traces)
 ```
 
 ```{python}
 #| warning: false
-import aseis.hash as ahash
-import aseis.hypoinverse as hypo
-from aseis import core
+import seis.source.hash as ahash
+import seis.locate.hypoinverse as hypo
+from seis import core
 
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 with_polarities = apick.polarity(waveforms, located)  # S picks: left unchanged
@@ -249,7 +249,7 @@ seconds = (rows["time"] - start).dt.total_seconds()
 
 ## Coming from ObsPy or filterpicker
 
-| Original | aseis |
+| Original | seis |
 |---|---|
 | Windows in samples (`nsta`, `nlta`, `max_len`, `tdownmax`, ...) | seconds (`sta`, `lta`, `max_length`, `max_down`, ...) |
 | `pk_baer` returns a 1-based sample number, 1 for no pick | the same time, and no row for no pick |
@@ -257,6 +257,6 @@ seconds = (rows["time"] - start).dt.total_seconds()
 | `ar_pick` | fixed prediction and acceptance; `legacy_obspy=True` restores ObsPy's |
 | filterpicker 1.1.0 | follows the paper; `legacy_filterpicker110=True` restores 1.1.0's picks |
 
-Details and the option names of the originals: [About the pickers](about/pick.qmd).
+Details and the option names of the originals: [About the pickers](../about/pick.qmd).
 
 ## References

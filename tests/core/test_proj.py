@@ -1,4 +1,4 @@
-"""The shared map projection (``aseis.core.proj``)."""
+"""The shared map projection (``seis.core.proj``)."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from aseis.core.proj import Projection, as_projection
-from aseis.testing import assert_runs_on_aseis_pool
+from seis.core.proj import Projection, as_projection
+from seis.test import assert_runs_on_seis_pool
 
 NLL_TRANS = [
     "NONE",
@@ -45,7 +45,7 @@ def _same(a, b):
 @pytest.mark.parametrize("trans", NLL_TRANS[:5])
 def test_nonlinloc_kinds_round_trip(trans):
     """NonLinLoc's kinds (NonLinLoc's own projection since it moved here;
-    against the C original in ``crates/aseis-nonlinloc/tests/grids.rs``)."""
+    against the C original in ``crates/seis-nonlinloc/tests/grids.rs``)."""
     p = Projection.from_trans(trans)
     x, y = p.to_xy(LAT, LON)
     lat, lon = p.to_latlon(x, y)
@@ -77,7 +77,7 @@ def test_nonlinloc_kinds_round_trip(trans):
     ],
 )  # fmt: skip
 def test_trans_merc_and_lambert_match_nonlinloc_c(trans, lat, lon, x, y, tol):
-    # x and y are NonLinLoc's km; aseis's are metres
+    # x and y are NonLinLoc's km; seis's are metres
     p = Projection.from_trans(trans)
     px, py = p.to_xy(lat, lon)
     assert abs(px / 1000 - x) < tol and abs(py / 1000 - y) < tol
@@ -89,7 +89,7 @@ def test_trans_merc_and_lambert_match_nonlinloc_c(trans, lat, lon, x, y, tol):
 
 @pytest.mark.parametrize("args", PROJ)
 def test_proj_kinds(args):
-    # (bit identity with GrowClust's former projections: aseis-core's
+    # (bit identity with GrowClust's former projections: seis-core's
     # growclust_kinds_are_bit_identical and GrowClust's golden digests)
     p = Projection.from_proj(*args)
     x, y = p.to_xy(LAT, LON)
@@ -233,8 +233,8 @@ def test_zero_copy_inputs_and_outputs():
 
 _THREADS_SCRIPT = """
 import hashlib, numpy as np
-from aseis._aseis.common import _testing
-from aseis.core.proj import Projection
+from seis._seis.common import _testing
+from seis.core.proj import Projection
 lat = np.linspace(30, 40, 10001)
 lon = np.linspace(-125, -110, 10001)
 h = hashlib.sha256()
@@ -271,12 +271,12 @@ def test_thread_count_does_not_change_results(threads):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_projection_runs_on_aseis_pool():
+def test_projection_runs_on_seis_pool():
     """The projection itself (nothing asks for the pool first) runs on
-    aseis's pool, not rayon's global one."""
-    assert_runs_on_aseis_pool(
+    seis's pool, not rayon's global one."""
+    assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "from aseis.core.proj import Projection\n"
+        "from seis.core.proj import Projection\n"
         "p = Projection.from_trans('LAMBERT WGS-84 35 -118 33.5 36.5 -15')\n"
         "p.to_xy(np.linspace(30, 40, 10001), np.linspace(-125, -110, 10001))\n",
         threads=3,

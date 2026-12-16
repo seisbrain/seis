@@ -1,5 +1,5 @@
 // `Bytes::f64` with six special values and 16-bit resolution, and
-// `Bytes::finite`, included after `bytes.rs` by `aseis-core` and NonLinLoc.
+// `Bytes::finite`, included after `bytes.rs` by `seis-core` and NonLinLoc.
 
 impl Bytes<'_> {
     /// A number in `[lo, hi]`, now and then a special value.

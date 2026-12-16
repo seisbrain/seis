@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypoinverse::formats::{read_delays, read_stations, write_delays, write_stations};
+use seis_hypoinverse::formats::{read_delays, read_stations, write_delays, write_stations};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

@@ -1,0 +1,19 @@
+[package]
+name = "seis-xcorr"
+description = "Waveform cross-correlation: differential times and clustering by similarity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ndarray.workspace = true
+rayon.workspace = true
+realfft.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
+approx.workspace = true
+proptest.workspace = true

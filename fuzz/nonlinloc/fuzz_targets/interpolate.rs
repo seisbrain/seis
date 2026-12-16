@@ -5,9 +5,9 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::angles::{AngleValues, pack, unpack};
-use aseis_nonlinloc::interp::interp_value;
-use aseis_nonlinloc::{GridGeometry, GridValues, Station, TimeGridMode, TravelTimeGrid};
+use seis_nonlinloc::angles::{AngleValues, pack, unpack};
+use seis_nonlinloc::interp::interp_value;
+use seis_nonlinloc::{GridGeometry, GridValues, Station, TimeGridMode, TravelTimeGrid};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;

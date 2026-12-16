@@ -2,15 +2,15 @@
 title: "HypoDD"
 ---
 
-`aseis.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `aseis.hypodd.catalog_differential_times` selects the pairs (ph2dt), then `aseis.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
+`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.catalog_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
 
-Background, validation and licence: [About HypoDD](about/hypodd.qmd).
+Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
 
 ## Relocate a catalog {#example}
 
 ```{python}
-import aseis.hypodd as hdd
-from aseis import examples
+import seis.locate.hypodd as hdd
+from seis import examples
 
 ex = examples.load()
 dt = hdd.catalog_differential_times(ex.catalog, ex.inventory, ex.model)
@@ -82,18 +82,18 @@ len(dt)
 
 ## Choose the main options
 
-`None` takes `aseis.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`).
+`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`).
 
 | Option | Default | Meaning |
 |---|---|---|
-| `differential_times` | required | Catalog and cross-correlation differential times (`aseis.core.relative` table, dt in s). |
+| `differential_times` | required | Catalog and cross-correlation differential times (the table `seis.locate.check_differential_times` checks, dt in s). |
 | `phases` | `"PS"` | `"P"`, `"S"` or `"PS"`. |
 | `max_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
 | `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. |
 | `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
 
-All options: [`aseis.hypodd.relocate`](../reference/hypodd.relocate.qmd). Depths are from the model top; stations below it are moved onto it.
+All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are from the model top; stations below it are moved onto it.
 
 ### Set the iterations {#iteration-sets}
 
@@ -117,7 +117,7 @@ The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`,
 ```python
 import pandas as pd
 
-# cc from aseis.waveform.correlation_differential_times (waveform guide)
+# cc from seis.waveform.correlation_differential_times (waveform guide)
 schedule = hdd.DEFAULTS["iterations_both"]
 args = (ex.catalog, ex.inventory, ex.model)
 catalog_only = hdd.relocate(*args, differential_times=dt, iterations=schedule)
@@ -128,10 +128,10 @@ with_cc = hdd.relocate(
 
 ## Read the results
 
-- **Relocated:** a new preferred origin (method `smi:local/aseis/method/hypodd`), commented with its cluster and data counts.
+- **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`), commented with its cluster and data counts.
 - **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
 - **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
-- **Table:** `relocate_tables` gives cluster, status (`aseis.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
+- **Table:** `relocate_tables` gives cluster, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
 - **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning`; base `HypoddWarning`.
 
 ## Relocate from HypoDD files {#from-hypodd-files}
@@ -166,11 +166,11 @@ os.chdir("../..")
 
 ## Coming from HypoDD
 
-| HypoDD | aseis |
+| HypoDD | seis |
 |---|---|
 | Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m: hypoDD's -9 is -9000 |
 | LSQR errors | NaN unless `lsqr_errors=True`, and not comparable with the original's |
 
-All differences: [About HypoDD](about/hypodd.qmd#differences-from-the-original).
+All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-original).
 
 ## References

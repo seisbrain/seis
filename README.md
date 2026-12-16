@@ -1,29 +1,29 @@
-![aseis](https://raw.githubusercontent.com/seisbrain/aseis/main/docs/assets/logo-hero-light.svg)
+![seis](https://raw.githubusercontent.com/seisbrain/seis/main/docs/assets/logo-hero-light.svg)
 
-# Aseis
+# seis
 
-[![PyPI](https://img.shields.io/pypi/v/aseis)](https://pypi.org/project/aseis/)
-[![Python](https://img.shields.io/pypi/pyversions/aseis)](https://pypi.org/project/aseis/)
-[![test](https://github.com/seisbrain/aseis/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/seisbrain/aseis/actions/workflows/test.yaml)
-[![docs](https://github.com/seisbrain/aseis/actions/workflows/docs.yaml/badge.svg?branch=main)](https://github.com/seisbrain/aseis/actions/workflows/docs.yaml)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/aseis/blob/main/LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Faseis-b4441f)](https://seisbrain.github.io/aseis/)
+[![PyPI](https://img.shields.io/pypi/v/seis)](https://pypi.org/project/seis/)
+[![Python](https://img.shields.io/pypi/pyversions/seis)](https://pypi.org/project/seis/)
+[![test](https://github.com/seisbrain/seis/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/seisbrain/seis/actions/workflows/test.yaml)
+[![docs](https://github.com/seisbrain/seis/actions/workflows/docs.yaml/badge.svg?branch=main)](https://github.com/seisbrain/seis/actions/workflows/docs.yaml)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/seis/blob/main/LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Fseis-b4441f)](https://seisbrain.github.io/seis/)
 
 **A complete earthquake seismology environment.**
 
-Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays. The programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto, FilterPicker and ObsPy's waveform processing) are rewritten in Rust.
+Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays. The programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto as Octo, FilterPicker and ObsPy's waveform processing) are rewritten in Rust.
 
-**Documentation: https://seisbrain.github.io/aseis/**
+**Documentation: https://seisbrain.github.io/seis/**
 
 > [!WARNING]
-> **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits).
+> **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/seis/about/seis.html#validation-and-limits).
 
-`Aseis` is the (A)gentic (S)eismic (E)nvironment (I)ncluding (S)kills.
+seis is the (S)eismic (E)nvironment with (I)ntegrated (S)oftware.
 
 ## Install
 
 ```bash
-pip install "aseis>=0.1"
+pip install "seis>=0.1"
 ```
 
 Python 3.14 or newer. The wheels are self-contained: no compiler or original binaries needed.
@@ -31,8 +31,8 @@ Python 3.14 or newer. The wheels are self-contained: no compiler or original bin
 ## Example
 
 ```python
-import aseis.hypoinverse as hypo
-from aseis import examples
+import seis.locate.hypoinverse as hypo
+from seis import examples
 
 ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
@@ -44,16 +44,16 @@ print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 
 | Step | Program | Docs |
 |---|---|---|
-| Process | `Trace` and `Stream`: ObsPy's, with filter, detrend, taper, trim and merge in Rust | [aseis.waveform](https://seisbrain.github.io/aseis/user-guide/waveform.html) |
-| Process | Inventories and instrument responses: `read_inventory` (StationXML), `remove_response`, `remove_sensitivity` and response spectra in Rust | [aseis.inventory](https://seisbrain.github.io/aseis/user-guide/inventory.html) |
-| Pick | STA/LTA triggers, FilterPicker, Baer and AR-AIC | [aseis.pick](https://seisbrain.github.io/aseis/user-guide/pick.html) |
-| Associate | PyOcto: octree search | [aseis.pyocto](https://seisbrain.github.io/aseis/user-guide/pyocto.html) |
-| Locate | Hypoinverse: damped least squares in 1D models | [aseis.hypoinverse](https://seisbrain.github.io/aseis/user-guide/hypoinverse.html) |
-| Locate | NonLinLoc: probabilistic, full uncertainty | [aseis.nonlinloc](https://seisbrain.github.io/aseis/user-guide/nonlinloc.html) |
-| Relocate | GrowClust: hierarchical clustering | [aseis.growclust](https://seisbrain.github.io/aseis/user-guide/growclust.html) |
-| Relocate | HypoDD: double difference | [aseis.hypodd](https://seisbrain.github.io/aseis/user-guide/hypodd.html) |
-| Focal mechanisms | HASH: P polarities and S/P ratios | [aseis.hash](https://seisbrain.github.io/aseis/user-guide/hash.html) |
+| Process | `Trace` and `Stream`: ObsPy's, with filter, detrend, taper, trim and merge in Rust | [seis.waveform](https://seisbrain.github.io/seis/user-guide/waveform.html) |
+| Process | Inventories and instrument responses: `read_inventory` (StationXML), `remove_response`, `remove_sensitivity` and response spectra in Rust | [seis.inventory](https://seisbrain.github.io/seis/user-guide/inventory.html) |
+| Pick | STA/LTA triggers, FilterPicker, Baer and AR-AIC | [seis.pick](https://seisbrain.github.io/seis/user-guide/pick.html) |
+| Associate | Octo (based on PyOcto): octree search | [seis.associate.octo](https://seisbrain.github.io/seis/user-guide/octo.html) |
+| Locate | Hypoinverse: damped least squares in 1D models | [seis.locate.hypoinverse](https://seisbrain.github.io/seis/user-guide/hypoinverse.html) |
+| Locate | NonLinLoc: probabilistic, full uncertainty | [seis.locate.nonlinloc](https://seisbrain.github.io/seis/user-guide/nonlinloc.html) |
+| Relocate | GrowClust: hierarchical clustering | [seis.locate.growclust](https://seisbrain.github.io/seis/user-guide/growclust.html) |
+| Relocate | HypoDD: double difference | [seis.locate.hypodd](https://seisbrain.github.io/seis/user-guide/hypodd.html) |
+| Focal mechanisms | HASH: P polarities and S/P ratios | [seis.source.hash](https://seisbrain.github.io/seis/user-guide/hash.html) |
 
 ## License
 
-GNU General Public License v3.0; see [LICENSE](https://github.com/seisbrain/aseis/blob/main/LICENSE).
+GNU General Public License v3.0; see [LICENSE](https://github.com/seisbrain/seis/blob/main/LICENSE).

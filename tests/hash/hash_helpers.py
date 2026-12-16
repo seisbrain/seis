@@ -5,14 +5,14 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from aseis._aseis import common
 from obspy.core.event import Arrival
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
+from seis._seis import common
 
-from aseis.core.events import reference_origin
-from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import layered_model
-from aseis.testing import radiation
+from seis.core._events import reference_origin
+from seis.core.traveltime import first_arrival
+from seis.core.velocity import layered_model
+from seis.examples import radiation
 
 
 def rotation(a, b) -> float:

@@ -1,5 +1,5 @@
 """
-Catalogs on the shared event tables (:mod:`aseis.core.tables`): the
+Catalogs on the shared event tables (:mod:`seis.core.tables`): the
 deliberate changes of the migration onto the shared core (PORTING.md,
 "Migration onto the shared core"), each against the result on a clean
 catalog.
@@ -17,25 +17,25 @@ from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 
-from aseis.core import warnings as aw
-from aseis.core.tables import to_tables
-from aseis.growclust import (
+from seis.core import warnings as aw
+from seis.core.tables import to_tables
+from seis.examples import make_synthetic
+from seis.locate import catalog_differential_times
+from seis.locate.growclust import (
     GrowClustWarning,
     MissingCorrelationWarning,
     UnusableEventWarning,
-    catalog_differential_times,
     events_table,
     relocate,
     relocate_tables,
 )
-from aseis.testing import make_synthetic_dataset
 
 SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 
 
 @pytest.fixture(scope="module")
 def dataset():
-    return make_synthetic_dataset(
+    return make_synthetic(
         n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
 
@@ -145,7 +145,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     assert out[0].picks[0].time.year == 1500
 
 
-@pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_their_events(dataset, dts, dropped):
     """Each result row reaches its event of the catalog, also when the
@@ -173,7 +173,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     assert len(out[dropped].origins) == 1
 
 
-@pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     """For a mapping of tables, each result row reaches its event, also
@@ -388,7 +388,7 @@ def test_events_table_keeps_nanoseconds(dataset):
 
 
 def test_new_origins(dataset, dts):
-    """The origins come from :func:`aseis.core.tables.new_rows`: ids and
+    """The origins come from :func:`seis.core.tables.new_rows`: ids and
     method of the shared scheme, NaN uncertainties left unset."""
     out = relocate(
         dataset.catalog,
@@ -398,8 +398,8 @@ def test_new_origins(dataset, dts):
         **SHIFTS,
     )
     o = out[0].preferred_origin()
-    assert str(o.resource_id).startswith("smi:local/aseis/growclust/origin/")
-    assert o.method_id == ResourceIdentifier("smi:local/aseis/method/growclust")
+    assert str(o.resource_id).startswith("smi:local/seis/growclust/origin/")
+    assert o.method_id == ResourceIdentifier("smi:local/seis/method/growclust")
     assert o.depth_type == "from location"
     assert o.origin_uncertainty is None and o.time_errors.uncertainty is None
     assert o.comments[0].text.startswith("GrowClust cluster 1 with 12 events")
@@ -421,7 +421,7 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
     """Pydantic resource ids in the events table give their id, as in the
     differential times (before: their repr, so that no differential time
     matched an event and nothing was relocated)."""
-    from aseis.core.tables import to_pydantic
+    from seis.core.tables import to_pydantic
 
     pydantic = to_pydantic(dataset.catalog)
     ev = events_table(dataset.catalog)
@@ -488,7 +488,7 @@ TIME_FORMS = {
 }
 
 
-@pytest.mark.filterwarnings("ignore::aseis.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
 @pytest.mark.parametrize("form", TIME_FORMS)
 def test_result_table_of_unusable_events(dataset, dts, form):
     """An event left out for an unusable time (missing, infinite, outside
@@ -568,8 +568,8 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     range (before: input times above 9.2e9 s plus a positive offset gave
     NaT on rows reported as relocated); one beyond it is reported as not
     relocated, with time NaT, the input location and a
-    :class:`aseis.growclust.TimeOutOfRangeWarning`."""
-    from aseis.growclust import TimeOutOfRangeWarning
+    :class:`seis.locate.growclust.TimeOutOfRangeWarning`."""
+    from seis.locate.growclust import TimeOutOfRangeWarning
 
     ev = events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
@@ -623,8 +623,8 @@ def test_reference_inputs_are_built_independently(dataset):
     shared tables the rewrite uses), with the same rules."""
     from obspy.core.inventory import Station
 
-    from aseis.core.stations import station_table
-    from aseis.reference.growclust.core import _reference_origin, _station_rows
+    from seis.core.stations import station_table
+    from seis.test.reference.growclust.core import _reference_origin, _station_rows
 
     cat = dataset.catalog.copy()
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
@@ -645,12 +645,12 @@ def test_reference_inputs_are_built_independently(dataset):
 
 def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkeypatch):
     """Missing network or station codes are "" and missing coordinates NaN,
-    as :mod:`aseis.core.stations` reads them (before: the text "None" or
+    as :mod:`seis.core.stations` reads them (before: the text "None" or
     "nan", so no differential time matched, and a TypeError for a None
     elevation); the largest distance skips NaN coordinates and is computed
     in blocks of events."""
-    from aseis.core.stations import station_table
-    from aseis.reference.growclust import core as ref
+    from seis.core.stations import station_table
+    from seis.test.reference.growclust import core as ref
 
     table = station_table(dataset.inventory)
     odd = table.astype({"network": object, "elevation": object})
@@ -691,9 +691,9 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
 def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     """The size limit applies to event tables given as a mapping as well,
     on the count of their events table, before anything is read."""
-    from aseis.core.tables import to_tables
-    from aseis.growclust import core as gc_core
-    from aseis.growclust._catalog import _n_events
+    from seis.core.tables import to_tables
+    from seis.locate.growclust import core as gc_core
+    from seis.locate.growclust._catalog import _n_events
 
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events, "origins": tables.origins}
@@ -710,7 +710,7 @@ def test_shared_result_columns(dataset, dts):
     ``depth_uncertainty`` (before: ``vertical_uncertainty``), and
     ``n_dt_p``/``n_dt_s`` count all of an event's differential times in
     its cluster's residuals."""
-    from aseis.growclust import RESULT_COLUMNS
+    from seis.locate.growclust import RESULT_COLUMNS
 
     assert "depth_uncertainty" in RESULT_COLUMNS
     assert "vertical_uncertainty" not in RESULT_COLUMNS

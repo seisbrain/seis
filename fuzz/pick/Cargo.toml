@@ -1,5 +1,5 @@
 [package]
-name = "aseis-pick-fuzz"
+name = "seis-pick-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aseis-pick = { path = "../../crates/aseis-pick" }
+seis-pick = { path = "../../crates/seis-pick" }
 
 # Not part of the main workspace.
 [workspace]

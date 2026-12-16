@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use aseis_hypodd::data::{CatalogDt, CrossDt, Events, Picks, Stations};
+use seis_hypodd::data::{CatalogDt, CrossDt, Events, Picks, Stations};
 
 include!("../../support/bytes.rs");
 include!("../../support/special.rs");

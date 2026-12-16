@@ -11,8 +11,8 @@
 
 mod common;
 
-use aseis_xcorr::align::{Params, align, cluster, pairs};
-use aseis_xcorr::linkage::Method;
+use seis_xcorr::align::{Params, align, cluster, pairs};
+use seis_xcorr::linkage::Method;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

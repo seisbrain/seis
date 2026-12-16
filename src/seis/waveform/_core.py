@@ -99,7 +99,7 @@ def _read_only(data: np.ndarray) -> np.ndarray:
     array); ``data`` itself, and its flags, are not changed."""
     if isinstance(data, np.ma.MaskedArray):
         mask = np.ma.getmask(data)
-        if mask is not np.ma.nomask:
+        if isinstance(mask, np.ndarray):  # not np.ma.nomask
             mask = _read_only(mask)
         return np.ma.MaskedArray(
             _read_only(np.ma.getdata(data)), mask=mask, fill_value=data.fill_value

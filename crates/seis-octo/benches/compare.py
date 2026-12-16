@@ -38,11 +38,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+# The layered model (m, m/s). Everything else here is in PyOcto's km.
 MODEL = {
-    "depth": [0.0, 10.0, 20.0, 35.0, 70.0],
-    "vp": [5.8, 6.2, 6.6, 8.0, 8.2],
-    "vs": [3.4, 3.6, 3.8, 4.5, 4.6],
+    "depth": [0.0, 10e3, 20e3, 35e3, 70e3],
+    "vp": [5.8e3, 6.2e3, 6.6e3, 8.0e3, 8.2e3],
+    "vs": [3.4e3, 3.6e3, 3.8e3, 4.5e3, 4.6e3],
 }
+KM = 1000.0
 NETWORKS = {
     # lat range, lon range, grid, depth range, search padding (km)
     "shallow": ((-22.0, -20.0), (-70.0, -68.0), (10, 10), (0.0, 30.0)),
@@ -77,11 +79,14 @@ MODEL_1D = {
 
 
 def _table(delta=1.0, xdist=1200.0, zdist=300.0):
+    """The travel-time table of `MODEL`; the arguments in km."""
     from seis.core import velocity
     from seis.associate.octo import travel_time_table
 
     model = velocity.layered_model(**MODEL)
-    return travel_time_table(model, delta=delta, xdist=xdist, zdist=zdist)
+    return travel_time_table(
+        model, delta=delta * KM, xdist=xdist * KM, zdist=zdist * KM
+    )
 
 
 def generate(name: str, n_events: int, noise_factor: float, seed: int, table):
@@ -92,7 +97,7 @@ def generate(name: str, n_events: int, noise_factor: float, seed: int, table):
     (lat0, lat1), (lon0, lon1), (nx, ny), (z0, z1) = NETWORKS[name]
     proj = Projection.from_proj("tmerc", "WGS84", (lat0 + lat1) / 2, (lon0 + lon1) / 2)
     la, lo = np.meshgrid(np.linspace(lat0, lat1, ny), np.linspace(lon0, lon1, nx))
-    sx, sy = proj.to_xy(la.ravel(), lo.ravel())
+    sx, sy = (v / KM for v in proj.to_xy(la.ravel(), lo.ravel()))
     stations = pd.DataFrame(
         {"id": [f"S{i:04d}" for i in range(nx * ny)], "x": sx, "y": sy, "z": 0.0}
     )
@@ -106,7 +111,7 @@ def generate(name: str, n_events: int, noise_factor: float, seed: int, table):
         depth = rng.uniform(z0, z1)
         mag = rng.choice(mags)
         r = 120 * mag + 80
-        ex, ey = proj.to_xy(lat, lon)
+        ex, ey = (v / KM for v in proj.to_xy(lat, lon))
         dist = np.hypot(sx - ex, sy - ey)
         hypo = np.hypot(dist, depth)
         w = max(0.1 * r, 30)
@@ -119,7 +124,7 @@ def generate(name: str, n_events: int, noise_factor: float, seed: int, table):
         t0 = rng.random() * duration
         for phase, has in (("P", has_p), ("S", has_s)):
             k = np.flatnonzero(has)
-            tt = table.interpolate(dist[k], np.full(len(k), depth), phase)
+            tt = table.interpolate(dist[k] * KM, np.full(len(k), depth * KM), phase)
             tt += rng.normal(size=len(k)) * np.maximum(0.01 * tt, 0.4)
             picks.append(
                 pd.DataFrame(

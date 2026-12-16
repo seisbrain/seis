@@ -1,0 +1,44 @@
+---
+title: "HypoDD"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+Catalog differential times and relocation, `seis.locate.hypodd.catalog_differential_times` then `seis.locate.hypodd.relocate`, against `ph2dt` then `hypoDD` on the same catalog: events in a cluster whose volume grows with their number, 30 stations, P and S picks with 0.01 s of noise, default parameters. Both solve with SVD up to 50 events and with LSQR above (seis's `auto_svd_events`, and the same choice passed to `hypoDD`), which is why both get faster from 30 to 100 events. seis's HypoDD is a clean-room implementation; the original binaries are run as black boxes only.
+
+Original: ph2dt and hypoDD (Fortran), run as black boxes.
+
+No bugs fixed; the differences are listed in [Differences from the original](../about/hypodd.qmd#differences-from-the-original).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("hypodd"))
+print(bp.problems("hypodd"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "hypodd", "relocate")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("hypodd", "relocate"))
+```
+
+Raw data: [hypodd.csv](data/hypodd.csv) (one row per timed repetition).

@@ -46,6 +46,7 @@ The programs:
 - `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
+- `benchmarks/`: the benchmark harness against the originals (`python -m benchmarks`, `--help` for the options); it writes `docs/benchmarks/data/`, from which the Benchmarks pages draw their graphs.
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
 
 ## Rules for program work
@@ -160,7 +161,7 @@ cargo llvm-cov -p seis-<prog> --summary-only
 .venv/bin/python -m pytest tests/<prog> --cov=src/seis/<prog>
 .venv/bin/python -m pytest tests --oracle                # with the oracle tests (needs SEIS_BIN_DIR)
 SEIS_ORACLE=1 cargo test -p seis-<prog> --release      # Rust differential tests: fail, not skip, on a missing oracle
-ruff check src tests && ruff format --check src tests
+ruff check src tests benchmarks && ruff format --check src tests benchmarks
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 

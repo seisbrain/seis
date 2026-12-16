@@ -26,7 +26,7 @@ import numpy as np
 import seis.test.reference.dvv as ref
 from seis import examples
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+N = 1000
 FS = 20.0
 
 CASES = {
@@ -81,6 +81,9 @@ def seis_time(method, params, threads):
 
 
 def main():
+    global N
+    if len(sys.argv) > 1:
+        N = int(sys.argv[1])
     reference, current = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, N), noise=0.2, duration=199.95, seed=1
     )

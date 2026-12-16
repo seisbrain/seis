@@ -42,7 +42,7 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "A complete earthquake seismology environment"
+  tagline: "Seismic Environment of Integrated Software"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)
@@ -133,9 +133,14 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+  # Benchmarks: timings against the originals, next to About; its pages in
+  # docs/benchmarks (numeric prefixes set the sidebar order).
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: About
   - title: Developers
     dir: developers
-    navbar_after: About
+    navbar_after: Benchmarks
     sidebar_groups:
       - section: Developers
         contents:

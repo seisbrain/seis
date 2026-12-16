@@ -21,6 +21,7 @@ bibliography:
   - bib/pick.bib
   - bib/pyocto.bib
   - bib/waveform.bib
+  - bib/seisbench.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -70,6 +71,7 @@ user_guide:
       - waveform.qmd
       - inventory.qmd
       - pick.qmd
+      - seisbench.qmd
       - pyocto.qmd
       - hypoinverse.qmd
       - nonlinloc.qmd
@@ -87,6 +89,7 @@ user_guide:
       - about/waveform.qmd
       - about/inventory.qmd
       - about/pick.qmd
+      - about/seisbench.qmd
       - about/pyocto.qmd
       - about/hypoinverse.qmd
       - about/nonlinloc.qmd
@@ -155,6 +158,14 @@ reference:
         - pick.polarity
         - pick.polarity_arrays
         - pick.empty_picks
+    - title: SeisBench
+      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as aseis tables and streams.
+      contents:
+        - seisbench.pick
+        - seisbench.characteristic
+        - seisbench.picks_table
+        - seisbench.detections_table
+        - seisbench.annotations
     - title: PyOcto
       desc: Phase association by octree space-time partitioning.
       contents:

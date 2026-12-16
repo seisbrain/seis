@@ -37,6 +37,8 @@ io = [
   "h5py>=3.10",
   "zarr>=3",
 ]
+# SeisBench's pickers for aseis.seisbench (pulls in torch); tested with 0.13.0.
+seisbench = ["seisbench>=0.5"]
 test = [
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
   "griffe>=2.1",

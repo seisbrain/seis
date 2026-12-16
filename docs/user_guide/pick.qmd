@@ -4,6 +4,8 @@ title: "Phase picking"
 
 `aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. It also finds the first-motion polarities of picks you already have [@pugh2016]. Background, validation and licences: [About the pickers](about/pick.qmd).
 
+For deep-learning pickers (PhaseNet, EQTransformer and others), see [SeisBench](seisbench.qmd).
+
 ## Pick a stream
 
 Every picker returns a pick table: the columns of the shared pick schema without `event_id`, plus `strength`, `end_time` and `period`.

@@ -1,0 +1,117 @@
+---
+title: "Deep-learning pickers (SeisBench)"
+---
+
+`aseis.seisbench` turns the picks, detections and probability traces of SeisBench's pretrained models [@woollam2022seisbench], such as PhaseNet [@zhu2019phasenet] and EQTransformer, into aseis tables and streams: picks ready for association. SeisBench runs the models; aseis only converts. Background and licences: [About SeisBench](about/seisbench.qmd).
+
+## Install
+
+```bash
+pip install 'aseis[seisbench]'
+```
+
+The extra installs SeisBench and PyTorch. For a CPU-only PyTorch, install it first: `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
+
+## Pick, associate and locate
+
+`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to PyOcto and a locator. Pass the raw stream: each model filters and resamples it itself. Keywords go to SeisBench unchanged (here its pick thresholds).
+
+The examples on this page need SeisBench and a model download, so the docs show the output of a run rather than run them.
+
+```python
+import seisbench.models as sbm
+
+import aseis.hypoinverse as hypo
+import aseis.pyocto as octo
+import aseis.seisbench as asb
+from aseis import testing
+
+# Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
+data = testing.make_source_dataset(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+st = data.stream
+
+model = sbm.PhaseNet.from_pretrained("original")  # downloaded once
+picks = asb.pick(model, st, P_threshold=0.1, S_threshold=0.1)
+picks[["time", "station", "phase_hint", "strength"]].head()
+```
+
+```
+                           time station phase_hint  strength
+0 2024-05-01 12:00:35.009474049    S009          P  0.374268
+1 2024-05-01 12:00:35.229474049    S008          P  0.797822
+2 2024-05-01 12:00:36.399474049    S009          S  0.233284
+3 2024-05-01 12:00:36.769474049    S008          S  0.212324
+4 2024-05-01 12:00:37.779474049    S003          P  0.446859
+```
+
+```python
+events = octo.associate(picks, data.inventory, data.model)
+located = hypo.locate(events, data.inventory, data.model)
+print(len(located.events), "events,", len(located.picks), "picks")
+```
+
+```
+4 events, 78 picks
+```
+
+The table has the columns of the shared pick schema, as `aseis.pick`'s tables do, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where it crossed the threshold); `period` is not there. SeisBench picks a whole instrument, so `channel` is empty; the associator and locators take the station's coordinates.
+
+| Column | From SeisBench's `Pick` |
+|---|---|
+| `network`, `station`, `location` | `trace_id` (`NET.STA.LOC`) |
+| `time` | `peak_time` (`start_time` for a pick without one) |
+| `phase_hint` | `phase` |
+| `strength` | `peak_value` |
+| `start_time`, `end_time` | `start_time`, `end_time` |
+| `polarity` | `polarity` (`U`, `D`, `N`: positive, negative, undecidable) |
+
+## Plot the characteristic functions
+
+`characteristic(model, st)` runs `model.annotate(st)` and returns an aseis Stream of the model's probabilities, one trace per instrument and output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+
+```python
+cf = asb.characteristic(model, st)
+print(cf.select(station="S000")[:3])
+```
+
+```
+3 Trace(s) in Stream:
+XX.S000..PhaseNet_N | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+XX.S000..PhaseNet_P | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+XX.S000..PhaseNet_S | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+```
+
+```python
+import matplotlib.pyplot as plt
+
+z = st.select(station="S003", channel="HHZ")[0]
+fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7, 3.5))
+a.plot(z.times(), z.data, lw=0.5, color="k")
+for phase, color in (("P", "C0"), ("S", "C3")):
+    tr = cf.select(station="S003", channel=f"PhaseNet_{phase}")[0]
+    b.plot(tr.times() + (tr.stats.starttime - z.stats.starttime), tr.data, color=color, label=phase)
+# (axis labels, limits and the pick lines left out)
+```
+
+![Station S003's vertical record of the first event and PhaseNet's P and S probabilities, with the picks (dashed).](images/seisbench-characteristic.png)
+
+## Convert what you ran yourself
+
+To keep SeisBench's own output, call the model and convert:
+
+```python
+import aseis.waveform as wf
+
+plain = wf.to_obspy(st)  # an aseis Stream as ObsPy's (no copy); SeisBench needs one
+output = model.classify(plain)
+picks = asb.picks_table(output.picks)
+cf = asb.annotations(model.annotate(plain))
+```
+
+EQTransformer also detects events; `detections_table(output.detections)` gives them as a table of event windows in the pick table's columns, without phase hints (so not for association): `time` is the start and `end_time` the end of each detection.
+
+A catalog holds picks inside events, so make one after association: `core.to_obspy(events)` (`from aseis import core`), with `events` from `octo.associate` above.
+
+Every function: [API reference](../reference/index.qmd#seisbench).
+
+## References

@@ -1,0 +1,272 @@
+"""aseis.seisbench with stand-ins shaped like SeisBench's objects (CI has no
+SeisBench or torch; tests/oracle_tests/test_seisbench.py runs a real model)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import types
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from obspy import UTCDateTime
+
+import aseis
+import aseis.pyocto as octo
+import aseis.seisbench as asb
+from aseis import core, examples
+from aseis.core import tables as T
+from aseis.core.schema import PICK_SCHEMA
+
+COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(asb.EXTRA_COLUMNS)
+T0 = UTCDateTime(2024, 1, 1)
+#: Columns that differ between two tables of the same picks.
+NEW = ["resource_id", "creation_time"]
+
+
+class Pick:
+    """`seisbench.util.Pick`'s attributes."""
+
+    def __init__(
+        self,
+        trace_id,
+        start_time=None,
+        end_time=None,
+        peak_time=None,
+        peak_value=None,
+        phase=None,
+        polarity=None,
+    ):
+        self.trace_id = trace_id
+        self.start_time = start_time
+        self.end_time = end_time
+        self.peak_time = peak_time
+        self.peak_value = peak_value
+        self.phase = phase
+        self.polarity = polarity
+
+
+class Detection:
+    """`seisbench.util.Detection`'s attributes (no peak time or phase)."""
+
+    def __init__(self, trace_id, start_time, end_time, peak_value=None):
+        self.trace_id = trace_id
+        self.start_time = start_time
+        self.end_time = end_time
+        self.peak_value = peak_value
+
+
+class Model:
+    """A SeisBench model: ``annotate`` gives one probability trace per
+    input trace, ``classify`` a ``ClassifyOutput`` (a namespace) of
+    ``outputs``; both record their arguments."""
+
+    def __init__(self, **outputs):
+        self.outputs = outputs
+        self.calls = []
+
+    def annotate(self, stream, **kwargs):
+        self.calls.append(("annotate", stream, kwargs))
+        out = obspy.Stream()
+        for tr in stream:
+            header = tr.stats.copy()
+            header.channel = "PhaseNet_P"
+            out += obspy.Trace(np.linspace(0, 1, tr.stats.npts, dtype="f4"), header)
+        return out
+
+    def classify(self, stream, **kwargs):
+        self.calls.append(("classify", stream, kwargs))
+        return types.SimpleNamespace(creator="PhaseNet", **self.outputs)
+
+
+@pytest.fixture
+def seisbench(monkeypatch):
+    """A SeisBench module for `pick()` and `characteristic()` to find."""
+    module = types.SimpleNamespace(__version__="0.13.0")
+    monkeypatch.setitem(sys.modules, "seisbench", module)
+    return module
+
+
+@pytest.fixture
+def stream():
+    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0)
+    header["starttime"] = T0
+    return aseis.Stream([aseis.Trace(np.zeros(500), header=header)])
+
+
+def sample_picks():
+    return [
+        Pick("XX.B.", T0 + 4.9, T0 + 5.3, T0 + 5.0, 0.6, "S", "D"),
+        Pick("XX.A.00", T0 + 1.9, T0 + 2.4, T0 + 2.0, 0.9, "P", "U"),
+        Pick("XX.A.00.HHZ", T0 + 2.9, T0 + 3.2, T0 + 3.0, 0.5, "P", "N"),
+    ]
+
+
+def test_picks_table():
+    picks = asb.picks_table(sample_picks())
+    assert list(picks.columns) == COLUMNS
+    T.conform(picks.assign(event_id="smi:local/e"), "picks")
+    assert picks["time"].tolist() == [pd.Timestamp((T0 + s).ns) for s in (2, 3, 5)]
+    assert picks["start_time"].tolist() == [
+        pd.Timestamp((T0 + s).ns) for s in (1.9, 2.9, 4.9)
+    ]
+    assert picks["end_time"].tolist() == [
+        pd.Timestamp((T0 + s).ns) for s in (2.4, 3.2, 5.3)
+    ]
+    assert picks["strength"].tolist() == [0.9, 0.5, 0.6]
+    assert picks["network"].tolist() == ["XX"] * 3
+    assert picks["station"].tolist() == ["A", "A", "B"]
+    assert picks["location"].tolist() == ["00", "00", ""]
+    assert picks["channel"].tolist() == ["", "HHZ", ""]
+    assert picks["phase_hint"].tolist() == ["P", "P", "S"]
+    assert picks["polarity"].tolist() == ["positive", "undecidable", "negative"]
+    assert (picks["method_id"] == "smi:local/aseis/method/seisbench").all()
+    assert (picks["evaluation_mode"] == "automatic").all()
+    assert (picks["evaluation_status"] == "preliminary").all()
+    assert picks["uncertainty"].isna().all()
+
+
+def test_picks_without_optional_values():
+    """Polarity models (Equipol, RPNet) give picks with a peak time only;
+    a pick may also lack the peak time."""
+    picks = asb.picks_table([Pick("XX.A.", peak_time=T0), Pick("XX.B.", T0 + 1)])
+    assert picks["time"].tolist() == [pd.Timestamp(T0.ns), pd.Timestamp((T0 + 1).ns)]
+    assert picks["start_time"].isna().tolist() == [True, False]
+    assert picks["end_time"].isna().all()
+    assert picks["strength"].isna().all()
+    assert picks["phase_hint"].tolist() == ["", ""]
+    assert picks["polarity"].tolist() == ["", ""]
+
+
+def test_mixed_missing_values():
+    """EQTransformer-Polarity gives a polarity to P picks only; pandas
+    must not turn the missing ones into NaN. Missing times may be NaT."""
+    picks = asb.picks_table(
+        [
+            Pick("XX.A.", peak_time=T0, phase="P", polarity="U"),
+            Pick("XX.A.", peak_time=T0 + 1, phase="S"),
+            Pick("XX.B.", start_time=pd.NaT, peak_time=T0 + 2, polarity="D"),
+        ]
+    )
+    assert picks["polarity"].tolist() == ["positive", "", "negative"]
+    assert picks["phase_hint"].tolist() == ["P", "S", ""]
+    assert picks["start_time"].isna().all()
+
+
+def test_time_out_of_range():
+    with pytest.raises(ValueError):
+        asb.picks_table([Pick("XX.A.", peak_time=UTCDateTime(3000, 1, 1))])
+
+
+@pytest.mark.parametrize("trace_id", ["XX", "XX.A", "XX.A.00.HHZ.x", ""])
+def test_bad_trace_id(trace_id):
+    with pytest.raises(ValueError, match=r"NET\.STA\.LOC"):
+        asb.picks_table([Pick(trace_id, peak_time=T0)])
+
+
+def test_unknown_polarity():
+    with pytest.raises(ValueError, match="unknown SeisBench polarity 'up'"):
+        asb.picks_table([Pick("XX.A.", peak_time=T0, polarity="up")])
+
+
+def test_empty():
+    full = asb.picks_table(sample_picks())
+    for table in (asb.picks_table([]), asb.detections_table([])):
+        assert table.empty
+        assert list(table.columns) == COLUMNS
+        assert table.dtypes.equals(full.dtypes)
+
+
+def test_detections_table():
+    detections = asb.detections_table(
+        [Detection("XX.B.", T0 + 7, T0 + 20, 0.8), Detection("XX.A.", T0 + 6, T0 + 9)]
+    )
+    assert list(detections.columns) == COLUMNS
+    assert detections["station"].tolist() == ["A", "B"]
+    assert detections["time"].equals(detections["start_time"])
+    assert detections["end_time"].tolist() == [
+        pd.Timestamp((T0 + s).ns) for s in (9, 20)
+    ]
+    assert detections["strength"].tolist()[1] == 0.8
+    assert np.isnan(detections["strength"][0])
+    assert (detections["phase_hint"] == "").all()
+
+
+def test_annotations(stream):
+    plain = obspy.Stream([obspy.Trace(np.ones(10, dtype="f4"))])
+    plain[0].stats.channel = "PhaseNet_P"
+    cf = asb.annotations(plain)
+    assert isinstance(cf, aseis.Stream) and isinstance(cf[0], aseis.Trace)
+    assert cf[0].stats.channel == "PhaseNet_P"
+    assert np.shares_memory(cf[0].data, plain[0].data)
+    with pytest.raises(TypeError, match="obspy Stream"):
+        asb.annotations(plain[0])
+
+
+def test_characteristic(seisbench, stream):
+    model = Model()
+    cf = asb.characteristic(model, stream, batch_size=4, overlap=100)
+    ((name, given, kwargs),) = model.calls
+    assert (name, kwargs) == ("annotate", {"batch_size": 4, "overlap": 100})
+    # SeisBench gets a plain ObsPy Stream that shares the data.
+    assert type(given) is obspy.Stream and type(given[0]) is obspy.Trace
+    assert np.shares_memory(given[0].data, stream[0].data)
+    assert isinstance(cf, aseis.Stream)
+    assert cf[0].stats.channel == "PhaseNet_P"
+    with pytest.raises(TypeError, match="obspy Stream, not Trace"):
+        asb.characteristic(model, stream[0])
+
+
+def test_pick(seisbench, stream):
+    model = Model(picks=sample_picks())
+    picks = asb.pick(model, stream, P_threshold=0.2, S_threshold=0.1)
+    ((name, given, kwargs),) = model.calls
+    assert (name, kwargs) == ("classify", {"P_threshold": 0.2, "S_threshold": 0.1})
+    assert type(given) is obspy.Stream
+    expected = asb.picks_table(sample_picks())
+    pd.testing.assert_frame_equal(picks.drop(columns=NEW), expected.drop(columns=NEW))
+
+
+def test_pick_without_picks(seisbench, stream):
+    with pytest.raises(ValueError, match="Model gives no picks; for detections"):
+        asb.pick(Model(detections=[]), stream)
+
+
+@pytest.mark.parametrize("module", [None, types.SimpleNamespace(__version__="0.4.2")])
+def test_missing_seisbench(monkeypatch, stream, module):
+    monkeypatch.setitem(sys.modules, "seisbench", module)
+    for function in (asb.pick, asb.characteristic):
+        with pytest.raises(ImportError, match=r"pip install 'aseis\[seisbench\]'"):
+            function(Model(picks=[]), stream)
+
+
+def test_no_torch_on_import():
+    code = (
+        "import sys, aseis.seisbench, aseis.pyocto; "
+        "print('torch' in sys.modules, 'seisbench' in sys.modules)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.split() == ["False", "False"]
+
+
+def test_picks_associate():
+    """The table goes to octo.associate as it is: the example's P and S
+    picks as SeisBench picks give its events."""
+    ex = examples.load()
+    known = core.to_tables(ex.catalog).picks
+    picks = [
+        Pick(
+            f"{r.network}.{r.station}.{r.location}",
+            peak_time=UTCDateTime(r.time.value / 1e9),
+            peak_value=0.9,
+            phase=r.phase_hint,
+        )
+        for r in known.itertuples()
+    ]
+    events = octo.associate(asb.picks_table(picks), ex.inventory, ex.model)
+    assert len(events.events) == len(ex.truth)
+    assert len(events.picks) == len(known)

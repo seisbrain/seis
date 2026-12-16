@@ -93,6 +93,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `aseis.inventory` | `import aseis.inventory as ainv` |
 | `aseis.io` | `import aseis.io as aio` |
 | `aseis.source` | `import aseis.source as asrc` |
+| `aseis.seisbench` | `import aseis.seisbench as asb` |
 | `aseis.core`, `aseis.examples`, `aseis.testing` | `from aseis import core, examples, testing`, then `core.to_tables(...)`, `examples.load()` |
 | `aseis.core` submodules | by module name: `from aseis.core import grid, proj, velocity`, then `proj.Projection(...)` |
 | a program's file readers | through the alias: `grow.io.read_events(...)`, `hdd.io.read_inputs(...)` |
@@ -144,7 +145,7 @@ Optional test switches: `ASEIS_GOLDEN_EXACT=1` asserts exact golden digests (Lin
 
 Every on/off switch (`ASEIS_ORACLE`, `ASEIS_SLOW_TESTS`, `ASEIS_GOLDEN_EXACT`, `ASEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`aseis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
-The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `ASEIS_BIN_DIR`, the HypoDD examples (`ASEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `ASEIS_BIN_DIR`), or `pyocto==0.2.2`, `filterpicker==1.1.0` or `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it) not installed. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `ASEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `ASEIS_BIN_DIR`, the HypoDD examples (`ASEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `ASEIS_BIN_DIR`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), or `seisbench==0.13.0` (with torch, for `aseis.seisbench`) not installed. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `ASEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

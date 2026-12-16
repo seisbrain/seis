@@ -164,7 +164,7 @@ GrowClust and HypoDD take one differential-time table, whoever made it: `locate.
 | `origin_time_correction` | optional | correction (s) to the catalog's origin times, as in HypoDD's dt.cc (OTC); NaN: none |
 | `pick_id_1`, `pick_id_2`, `travel_time_1`, `travel_time_2`, `lag`, `n_components` | provenance | the picks paired, their travel times (s), and a correlation's lag (s) and component count; kept, and used by no program (HypoDD writes given travel times to dt.ct; they must agree with `dt`) |
 
-Both relocators use `dt - origin_time_correction`, once; `dt` itself always stays as measured. GrowClust reads `cc` as its correlation (NaN as 1.0), so its tables need the column. CSV and Parquet keep every column of the table:
+Both relocators use `dt - origin_time_correction`, once, and both programs' dt.cc readers fill the column; `dt` itself always stays as measured. GrowClust reads `cc` as its correlation (NaN as 1.0), so its tables need the column. CSV and Parquet keep every column of the table:
 
 ```{python}
 from seis import locate

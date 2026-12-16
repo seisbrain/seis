@@ -27,6 +27,7 @@ from seis.core._relative import (
     catalog_differential_times,
     check_differential_times,
     pick_pairs,
+    travel_time_differences,
 )
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
@@ -431,9 +432,9 @@ def _dt_cc_table(dt, third, otc=0.0, dt_values=None):
 def test_dt_cc_round_trip(measured, tmp_path):
     """dt.cc written with OTC 0 and DT the travel-time difference reads back
     as written by both programs' readers: hypoDD uses DT - OTC, and
-    GrowClust (tdif_fmt 12) reads DT as travel time 1 minus travel time 2,
-    ignores the OTC and reads the third column as rxcor (so its file
-    takes ``cc`` there, HypoDD's ``weight``)."""
+    GrowClust (tdif_fmt 12) reads DT and the OTC the same way and the third
+    column as rxcor (so its file takes ``cc`` there, HypoDD's
+    ``weight``)."""
     catalog, _, dt = measured
     numbers, table = _dt_cc_table(dt, "weight")
     path = tmp_path / "dt.cc"
@@ -452,8 +453,8 @@ def test_dt_cc_round_trip(measured, tmp_path):
     np.testing.assert_allclose(gc["dt"], dt["dt"], rtol=0, atol=5e-7)
     np.testing.assert_allclose(gc["cc"], dt["cc"], rtol=0, atol=5e-5)
     # The other convention, DT the arrival-time difference with OTC the
-    # origin-time difference, is the same to hypoDD but not to GrowClust,
-    # which ignores the OTC: hence OTC 0.
+    # origin-time difference, is the same to both readers (the compiled
+    # GrowClust ignores the OTC, seis's reader keeps it).
     origins = {
         e.resource_id.id: (e.preferred_origin() or e.origins[-1]).time for e in catalog
     }
@@ -469,3 +470,6 @@ def test_dt_cc_round_trip(measured, tmp_path):
     )
     gc = grow.io.read_differential_times(path, 12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
+    np.testing.assert_allclose(
+        travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6
+    )

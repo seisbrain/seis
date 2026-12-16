@@ -210,6 +210,11 @@ def test_hypodd(files):
         kw = dict(differential_times=dt, max_distance=200000.0, solver="svd")
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
+        # relocate_tables takes a path too (its Raises section says so)
+        pd.testing.assert_frame_equal(
+            hdd.relocate_tables(tables, ds.inventory, files["csv"], **kw),
+            hdd.relocate_tables(tables, ds.inventory, ds.model, **kw),
+        )
     args = ("P", [0.0], [0.0], [5000.0], [10000.0], [0.0], [0.0])
     got = hdd.travel_times(files["csv"], *args)
     for key, value in hdd.travel_times(ds.model, *args).items():

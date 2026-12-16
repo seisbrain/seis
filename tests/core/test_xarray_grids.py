@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import subprocess
 import sys
 
@@ -445,6 +446,12 @@ class TestTravelTime:
             np.testing.assert_array_equal(out["quality"].values, q)
             assert out["dip"].dims == ds["angles"].dims
             assert out["quality"].dtype == np.int64
+            # the memory the docstring states (finding 32: 24 bytes, not 20)
+            stated = int(
+                re.search(r"allocates (\d+) bytes", G.unpack_angles.__doc__)[1]
+            )
+            nbytes = sum(v.nbytes for v in out.data_vars.values())
+            assert nbytes == stated * ds["angles"].size
             # packing round trip (0.1 degree words)
             packed = G.pack_angles(out[name].values, out["dip"].values, q)
             np.testing.assert_array_equal(

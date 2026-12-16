@@ -961,7 +961,7 @@ def unpack_angles(grid) -> xr.Dataset:
     """
     Unpacked take-off angles of an angle grid.
 
-    This allocates 20 bytes a node.
+    This allocates 24 bytes a node (float64 azimuth and dip, int64 quality).
 
     Parameters
     ----------

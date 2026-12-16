@@ -121,6 +121,46 @@ pub fn linkage(distances: &[f64], n: usize, method: Method) -> Result<Vec<Merge>
     Ok(label(&raw, n))
 }
 
+/// Checks that `merges` is a dendrogram of `n` items, as [`linkage`]
+/// makes: `n - 1` merges (none for fewer than two items), merge `k` of two
+/// different clusters below `n + k` not merged before, with its count the
+/// sum of theirs, at a distance not negative (nor NaN) and not below the
+/// previous merge's.
+///
+/// # Errors
+///
+/// The first merge that breaks a rule, named.
+pub fn check(merges: &[Merge], n: usize) -> Result<()> {
+    let expected = n.saturating_sub(1);
+    if merges.len() != expected {
+        return Err(XcorrError::invalid(format!(
+            "the linkage has {} merges but {n} traces have {expected}",
+            merges.len()
+        )));
+    }
+    let mut size = vec![1usize; n];
+    size.reserve(expected);
+    let mut used = vec![false; n + expected];
+    let mut previous = 0.0;
+    for (k, m) in merges.iter().enumerate() {
+        let next = n + k;
+        let valid = m.a < next && m.b < next && m.a != m.b && !used[m.a] && !used[m.b];
+        // (Not `<`: NaN fails too.)
+        let ordered = m.distance >= previous;
+        if !valid || m.count != size[m.a] + size[m.b] || !ordered {
+            return Err(XcorrError::invalid(format!(
+                "linkage row {k} ({}, {}, {}, {}) is not a merge of a dendrogram of {n} traces",
+                m.a, m.b, m.distance, m.count
+            )));
+        }
+        used[m.a] = true;
+        used[m.b] = true;
+        size.push(m.count);
+        previous = m.distance;
+    }
+    Ok(())
+}
+
 /// Single linkage by Prim's algorithm: the `n - 1` tree edges in the order
 /// they are added.
 fn minimum_spanning_tree(distances: &[f64], n: usize) -> Vec<(usize, usize, f64)> {
@@ -333,6 +373,43 @@ mod tests {
             rows(linkage(&d, 4, Method::Weighted).unwrap()),
             vec![(0, 1, 1.0, 2), (2, 4, 2.5, 3), (3, 5, 5.25, 4)]
         );
+    }
+
+    #[test]
+    fn check_accepts_linkages_and_names_bad_rows() {
+        let z = linkage(&[1.0, 3.0, 2.0, 0.5, 4.0, 6.0], 4, Method::Average).unwrap();
+        check(&z, 4).unwrap();
+        check(&[], 0).unwrap();
+        check(&[], 1).unwrap();
+        assert!(
+            check(&z, 5)
+                .unwrap_err()
+                .to_string()
+                .contains("3 merges but 5")
+        );
+        let row = |a, b, distance, count| Merge {
+            a,
+            b,
+            distance,
+            count,
+        };
+        for bad in [
+            row(0, 0, 1.0, 2),      // a cluster with itself
+            row(0, 9, 1.0, 2),      // not made yet
+            row(0, 1, 1.0, 3),      // wrong count
+            row(0, 1, f64::NAN, 2), // NaN distance
+        ] {
+            let e = check(&[bad, row(2, 3, 1.0, 3)], 3).unwrap_err();
+            assert!(e.to_string().contains("linkage row 0"), "{e}");
+        }
+        // A cluster merged twice.
+        let e = check(&[row(0, 1, 1.0, 2), row(0, 2, 1.0, 2)], 3).unwrap_err();
+        assert!(e.to_string().contains("linkage row 1"), "{e}");
+        // Merges out of order; infinite distances are in order (SciPy's
+        // averages may overflow to them).
+        let e = check(&[row(0, 1, 1.0, 2), row(2, 3, 0.5, 3)], 3).unwrap_err();
+        assert!(e.to_string().contains("linkage row 1"), "{e}");
+        check(&[row(0, 1, 1.0, 2), row(2, 3, f64::INFINITY, 3)], 3).unwrap();
     }
 
     #[test]

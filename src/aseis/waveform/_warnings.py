@@ -27,17 +27,17 @@ class DvvWarning(WaveformWarning):
     """
 
 
-class UnalignedTraceWarning(WaveformWarning):
+class MissingWindowWarning(WaveformWarning):
     """
-    Traces left out of `aseis.waveform.align_picks()`: without a pick of
-    the phase in their time span, or with picks of more than one event
-    in it.
+    Traces left out of `aseis.waveform.trim_to()`: without a pick of the
+    phase in their time span, with picks of more than one event in it, or
+    with a window that reaches beyond their data.
     """
 
 
 __all__ = [
     "DvvWarning",
     "MissingWaveformWarning",
-    "UnalignedTraceWarning",
+    "MissingWindowWarning",
     "WaveformWarning",
 ]

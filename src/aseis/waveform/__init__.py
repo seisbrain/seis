@@ -17,9 +17,10 @@ catalog's pick pairs by waveform cross-correlation (HypoDD's dt.cc,
 GrowClust's xcordata), in Rust; `correlation_differential_times_arrays()`
 is its form for numpy arrays.
 
-`align_picks()` and `align_similarity()` align a stream's traces on
-their picks or by waveform similarity (`align_similarity_arrays()` for
-arrays).
+`cluster()` clusters a stream's traces by waveform similarity and finds
+the shifts that line them up (`cluster_arrays()` for arrays);
+`trim_to()` cuts each trace to a window around its pick or its lined-up
+reference time from a clustering.
 
 `stretching()`, `mwcs()`, `wcc()` and `dtw()` measure the relative
 velocity change (dv/v) of current waveforms against a reference (coda
@@ -27,14 +28,6 @@ wave interferometry on repeating-event codas or noise correlation
 functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
 """
 
-from aseis.waveform._align import (
-    ALIGNMENT_DEFAULTS,
-    ALIGNMENT_LIMITS,
-    ALIGNMENT_STATUS,
-    align_picks,
-    align_similarity,
-    align_similarity_arrays,
-)
 from aseis.waveform._core import Stream, Trace, from_obspy, read, to_obspy
 from aseis.waveform._dvv import (
     DVV_DEFAULTS,
@@ -52,8 +45,16 @@ from aseis.waveform._dvv import (
 from aseis.waveform._warnings import (
     DvvWarning,
     MissingWaveformWarning,
-    UnalignedTraceWarning,
+    MissingWindowWarning,
     WaveformWarning,
+)
+from aseis.waveform._window import (
+    CLUSTER_DEFAULTS,
+    CLUSTER_LIMITS,
+    CLUSTER_STATUS,
+    cluster,
+    cluster_arrays,
+    trim_to,
 )
 from aseis.waveform._xcorr import (
     CHANNELS,
@@ -65,10 +66,10 @@ from aseis.waveform._xcorr import (
 )
 
 __all__ = [
-    "ALIGNMENT_DEFAULTS",
-    "ALIGNMENT_LIMITS",
-    "ALIGNMENT_STATUS",
     "CHANNELS",
+    "CLUSTER_DEFAULTS",
+    "CLUSTER_LIMITS",
+    "CLUSTER_STATUS",
     "CORRELATION_LIMITS",
     "CORRELATION_STATUS",
     "DEFAULTS",
@@ -77,13 +78,12 @@ __all__ = [
     "DVV_STATUS",
     "DvvWarning",
     "MissingWaveformWarning",
+    "MissingWindowWarning",
     "Stream",
     "Trace",
-    "UnalignedTraceWarning",
     "WaveformWarning",
-    "align_picks",
-    "align_similarity",
-    "align_similarity_arrays",
+    "cluster",
+    "cluster_arrays",
     "correlation_differential_times",
     "correlation_differential_times_arrays",
     "dtw",
@@ -95,6 +95,7 @@ __all__ = [
     "stretching",
     "stretching_arrays",
     "to_obspy",
+    "trim_to",
     "wcc",
     "wcc_arrays",
 ]

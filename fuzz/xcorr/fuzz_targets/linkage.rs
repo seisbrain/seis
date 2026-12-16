@@ -1,12 +1,13 @@
 //! Hierarchical clustering of random condensed distances (NaN, infinities
 //! and negatives refused): `n - 1` merges of existing clusters, smaller id
-//! first, counts that add up and distances in increasing order.
+//! first, counts that add up and distances in increasing order, which
+//! `check` accepts.
 
 #![no_main]
 
 mod common;
 
-use aseis_xcorr::linkage::{Method, linkage};
+use aseis_xcorr::linkage::{Method, check, linkage};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 
@@ -25,6 +26,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert_eq!(z.len(), n.saturating_sub(1));
+    check(&z, n).unwrap();
     let mut size = vec![1usize; n];
     let mut used = vec![false; n];
     for (k, m) in z.iter().enumerate() {

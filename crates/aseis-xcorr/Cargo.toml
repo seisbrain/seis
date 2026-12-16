@@ -1,6 +1,6 @@
 [package]
 name = "aseis-xcorr"
-description = "Waveform cross-correlation: differential times and alignment by similarity"
+description = "Waveform cross-correlation: differential times and clustering by similarity"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,5 +14,6 @@ realfft.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aseis-testsupport = { path = "../aseis-testsupport" }
 approx.workspace = true
 proptest.workspace = true

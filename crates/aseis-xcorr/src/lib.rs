@@ -35,11 +35,12 @@
 //!
 //! # Alignment by similarity
 //!
-//! [`align`] shifts traces to line up their waveforms, following the
-//! dendrogram of their pairwise correlations as Detex does (Derrick
-//! Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause), with
-//! the correlation and peak refinement above; [`linkage`] is the
-//! hierarchical clustering it uses, in SciPy's format. See the module
+//! [`align::cluster`] correlates every pair of traces and clusters them
+//! (the dendrogram of [`linkage`], in SciPy's format); [`align::align`]
+//! then shifts traces to line up their waveforms, walking that dendrogram
+//! with the stored pair lags, as Detex does (Derrick Chambers,
+//! <https://github.com/d-chambers/Detex>, BSD-3-Clause), with the
+//! correlation and peak refinement above. See the module
 //! [`align`] for the method and `PORTING.md` for the differences from
 //! Detex.
 

@@ -1,6 +1,6 @@
-# Porting notes: alignment by similarity (Detex)
+# Porting notes: clustering and alignment by similarity (Detex)
 
-`aseis_xcorr::align` aligns waveforms by following the dendrogram of their pairwise correlations, the method of Detex (Derrick Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause). It was written from the method as Detex implements it, not translated; the routines read are named below. Detex was read, not run: it is Python 2-era code (`xrange`, `pd.rolling_mean`, Basemap) that modern pandas and Python no longer import, so the oracles are SciPy (the linkage) and ObsPy (the pairwise lags), in `tests/waveform/test_waveform_align_api.py`.
+`aseis_xcorr::align` clusters waveforms by their pairwise correlations (`cluster`) and lines them up by walking the dendrogram with the stored pair lags (`align`), the method of Detex (Derrick Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause). It was written from the method as Detex implements it, not translated; the routines read are named below. Detex was read, not run: it is Python 2-era code (`xrange`, `pd.rolling_mean`, Basemap) that modern pandas and Python no longer import, so the oracles are SciPy (the linkage) and ObsPy (the pairwise lags), in `tests/waveform/test_waveform_window_api.py`. In Python, `aseis.waveform.cluster` returns both steps' results as an `xarray.Dataset` and `aseis.waveform.trim_to` cuts the lined-up windows.
 
 ## The method in Detex
 
@@ -20,9 +20,11 @@
 | 5 | Dissimilarity `1.0000001 - cc` | `1 - cc`; a pair not measured at 2 | No offset needed; unmeasured pairs never join below the cut | `align::tests::pair_statuses` |
 | 6 | Each group re-linked on its own before the walk (`createSubSpace`) | One walk of the whole dendrogram, aligning merges up to `1 - min_cc` | The same for these linkages: a group is a subtree, and re-linking its members alone gives that subtree | `align::tests::clusters_split_at_min_cc`; `test_linkage_matches_scipy` (`fcluster`) |
 | 7 | The peak taken anywhere in the lag range, the edge included | A peak at `max_lag` or no positive peak leaves the pair unmeasured | An edge peak is a bound, not a lag (as in the differential times) | `align::tests::pair_statuses` |
-| 8 | Delays offset to start at 0 and the waveforms trimmed (`_alignTD`) | The shifts of a cluster average zero; nothing is trimmed | The aligned stream stays where it was on average; trimming is the caller's `trim` | `align::tests::recovers_known_shifts` |
+| 8 | Delays offset to start at 0 and the waveforms trimmed to a common length (`_alignTD`) | The shifts of a cluster average zero; the clustering trims nothing, and `trim_to` cuts windows of a fixed sample count around each trace's reference time (its origin less its shift), at the nearest samples, keeping the true times | The windows stay at their true times; the cut is explicit | `align::tests::recovers_known_shifts`; `test_cluster_then_trim_to_lines_the_windows_up` |
 | 9 | A station's channels multiplexed and aligned together | Each trace aligned on its own | Streams in, streams out; select one channel per station to align stations | |
 | 10 | No correlation with a stack (`validateClusters` checks pairwise coefficients) | `stack_cc`: each trace's correlation with the mean of the other aligned traces of its cluster, each at its nearest whole sample (interpolation would smooth the noise and raise it) | A per-trace quality measure | `align::tests::recovers_known_shifts`, `clusters_split_at_min_cc` |
+
+Splitting the one function into `cluster` and `align` (the walk, which reads the stored lags) changed no result: `align::tests::same_bits_as_before_the_split` and `test_same_bits_as_align_similarity` compare digests and values taken before the split, bit for bit.
 
 ## Tolerances
 

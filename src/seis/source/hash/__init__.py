@@ -3,11 +3,13 @@ HASH (Hardebeck & Shearer) focal mechanisms from P-wave polarities and,
 optionally, S/P amplitude ratios. See
 `focal_mechanisms()` for catalogs (ObsPy, obsplus pydantic or event
 tables) and `focal_mechanisms_arrays()` for plain arrays;
-`focal_mechanism_inputs()` gives the arrays of a catalog. The environment
+`focal_mechanism_inputs()` gives the arrays of a catalog, and `io` reads
+HASH's own input files. The environment
 variable ``SEIS_HASH_KERNEL`` selects the grid-search build and is read
 once per process; see `kernel()`.
 """
 
+from seis.source.hash import io
 from seis.source.hash._warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
@@ -44,6 +46,7 @@ __all__ = [
     "focal_mechanism_inputs",
     "focal_mechanisms",
     "focal_mechanisms_arrays",
+    "io",
     "kernel",
     "takeoff_table",
 ]

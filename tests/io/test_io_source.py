@@ -237,11 +237,12 @@ def test_file_objects_get_every_byte():
 
 
 def test_source_errors(tmp_path):
-    with pytest.raises(TypeError, match="not both"):
+    # both or neither is a bad value: ValueError, as for every reader
+    with pytest.raises(ValueError, match="not both"):
         _source.open_source(b"x", text="x")
     with pytest.raises(TypeError, match="must be a str"):
         _source.open_source(text=b"x")
-    with pytest.raises(TypeError, match="give a source"):
+    with pytest.raises(ValueError, match="give a file"):
         _source.open_source()
     with pytest.raises(TypeError, match="not int"):
         _source.open_source(3)

@@ -61,7 +61,7 @@ from seis.io._source import PREFIX, Source, open_source, write_bytes, write_text
 __all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
 
 #: Columns a table of each kind must have, and its numeric columns.
-REQUIRED = {
+_REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_COLUMNS),
     "velocity_model": ("depth", "vp", "vs"),
@@ -231,9 +231,9 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
     return df
 
 
-def to_kind(df: pd.DataFrame, kind: str, name: str):
+def _to_kind(df: pd.DataFrame, kind: str, name: str):
     """A table read from ``name`` as the shared type of ``kind``."""
-    missing = [c for c in REQUIRED[kind] if c not in df.columns]
+    missing = [c for c in _REQUIRED[kind] if c not in df.columns]
     if missing:
         raise ValueError(f"{name}: a {kind} table needs columns {missing}")
     df = _numbers(df, kind, name)
@@ -247,8 +247,8 @@ def to_kind(df: pd.DataFrame, kind: str, name: str):
         raise ValueError(f"{name}: {e}") from e
 
 
-def from_kind(data, kind: str) -> pd.DataFrame:
-    """The table of ``data`` of ``kind`` (the inverse of `to_kind()`)."""
+def _from_kind(data, kind: str) -> pd.DataFrame:
+    """The table of ``data`` of ``kind`` (the inverse of `_to_kind()`)."""
     if kind == "stations":
         return channel_table(data)
     if kind == "differential_times":
@@ -272,28 +272,28 @@ def _sniff_csv(src: Source, kind: str | None) -> bool:
         return False
     columns = set(next(csv.reader([line])))
     kinds = _KINDS if kind is None else (kind,)
-    return any(set(REQUIRED[k]) <= columns for k in kinds if k in REQUIRED)
+    return any(set(_REQUIRED[k]) <= columns for k in kinds if k in _REQUIRED)
 
 
 def _read_csv(src: Source, kind: str):
-    return to_kind(_csv(src), kind, src.name)
+    return _to_kind(_csv(src), kind, src.name)
 
 
 def _write_csv(data, dest, kind: str) -> None:
-    write_csv(from_kind(data, kind), dest)
+    write_csv(_from_kind(data, kind), dest)
 
 
 def _read_parquet(src: Source, kind: str):
-    return to_kind(_parquet(src), kind, src.name)
+    return _to_kind(_parquet(src), kind, src.name)
 
 
 def _write_parquet(data, dest, kind: str) -> None:
-    write_parquet(from_kind(data, kind), dest)
+    write_parquet(_from_kind(data, kind), dest)
 
 
 _KINDS = ("stations", "differential_times", "velocity_model")
 
-FORMATS = (
+_FORMATS = (
     Format(
         name="csv",
         module="seis.io.table",

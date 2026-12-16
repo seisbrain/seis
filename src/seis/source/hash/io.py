@@ -16,10 +16,12 @@ HASH v1.2's own input files, the formats of its sample drivers
   codes (``scsn.stations_5char``);
 - `read_velocity()`: MK_TABLE's velocity profiles (``vz.socal``).
 
-Each reader takes a ``source`` (a path, ``bytes`` or a file object,
-compressed or not) or ``text=``, as every `seis.io` reader does, and
-returns DataFrames whose columns its docstring lists; text that is not the
-format raises ``ValueError`` naming the line.
+Each reader takes a ``path`` (a path, ``bytes`` or a file object,
+compressed or not) or ``text=``, and returns the file as it holds it
+(raw): DataFrames of its rows, whose columns its docstring lists. Text
+that is not the format raises ``ValueError`` naming the line. The tables
+ready for `seis.source.hash.focal_mechanisms()` come from `seis.io`'s
+kind-level readers (below).
 
 Columns are where the drivers' Fortran FORMAT statements read them, which
 differs from the HASH manual's tables in places (the manual puts the
@@ -37,12 +39,14 @@ elevations and distances in m, velocities in m/s, times as
 downward vertical, azimuths clockwise from north; an arrival's
 ``distance`` in degrees, as QuakeML has it).
 
-Kinds (`seis.io.formats()`): the phase files read as events
-(``hash.fpfit_phase``, ``hash.scedc_phase``), the station files as
-stations (``hash.stations``, ``hash.stations_5char``) and a velocity file
-as a 1D velocity model (``hash.velocity``, with ``vp_vs=``), each
-recognized by its content. The amplitude, correction and reversal files
-are no kind of their own and are read only here.
+Kinds (`seis.io.formats()`): `seis.io.read_events()` reads the phase files
+(``hash.fpfit_phase``, ``hash.scedc_phase``) as event tables with their
+picks and rays, `seis.io.read_stations()` the station files
+(``hash.stations``, ``hash.stations_5char``) as channel tables and
+`seis.io.read_velocity_model()` a velocity file (``hash.velocity``, with
+``vp_vs=``) as a 1D model, each recognized by its content. The amplitude,
+correction and reversal files are no kind of their own and are read only
+here.
 """
 
 from __future__ import annotations
@@ -139,10 +143,10 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
     return events, picks
 
 
-def read_fpfit_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_fpfit_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Read hash_driver1's FPFIT-like phase file (HASH's ``north1.phase``):
-    event lines, each followed by its polarity cards with the ray of each
+    Read hash_driver1's FPFIT-like phase file (HASH's ``north1.phase``) as
+    written: event lines, each followed by its polarity cards with the ray of each
     and a trailer line whose station columns are blank.
 
     Event line: year (2 digits; below 50 is 20xx) 1-2, month 3-4, day 5-6,
@@ -156,11 +160,11 @@ def read_fpfit_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFr
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -194,13 +198,13 @@ def read_fpfit_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFr
         If a line is not in the format (the message names the line and the
         columns).
     """
-    return _phase(open_source(source, text=text), _hash.parse_fpfit_phase)
+    return _phase(open_source(path, text=text), _hash.parse_fpfit_phase)
 
 
-def read_scedc_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_scedc_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Read the SCEDC phase file of hash_driver2 and hash_driver3 (HASH's
-    ``north2.phase``): event lines, each followed by its polarity cards and
+    ``north2.phase``) as written: event lines, each followed by its polarity cards and
     a trailer line whose station columns are blank.
 
     Event line: year 1-4, month 5-6, day 7-8, hour 9-10, minute 11-12,
@@ -212,11 +216,11 @@ def read_scedc_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFr
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -234,12 +238,12 @@ def read_scedc_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFr
         If a line is not in the format (the message names the line and the
         columns).
     """
-    return _phase(open_source(source, text=text), _hash.parse_scedc_phase)
+    return _phase(open_source(path, text=text), _hash.parse_scedc_phase)
 
 
-def read_amplitudes(source=None, *, text=None) -> pd.DataFrame:
+def read_amplitudes(path=None, *, text=None) -> pd.DataFrame:
     """
-    Read hash_driver3's amplitude file (HASH's ``north3.amp``): a line
+    Read hash_driver3's amplitude file (HASH's ``north3.amp``) as written: a line
     ``<event id> <number of lines>`` (free format), then that many lines of
     station 1-4, channel 6-8, network 10-11, P noise 29-38, S noise 40-49,
     P amplitude 51-60 and S amplitude 62-71 (the manual's table swaps the
@@ -249,11 +253,11 @@ def read_amplitudes(source=None, *, text=None) -> pd.DataFrame:
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -280,7 +284,7 @@ def read_amplitudes(source=None, *, text=None) -> pd.DataFrame:
         If a line is not in the format (the message names the line and the
         columns).
     """
-    d = _parse(_hash.parse_amplitudes, open_source(source, text=text))
+    d = _parse(_hash.parse_amplitudes, open_source(path, text=text))
     return pd.DataFrame(
         {k: _text(v) if k in _TEXT else v for k, v in d.items()}, columns=list(d)
     )
@@ -289,21 +293,21 @@ def read_amplitudes(source=None, *, text=None) -> pd.DataFrame:
 _TEXT = {"event_id", "network", "station", "channel"}
 
 
-def read_corrections(source=None, *, text=None) -> pd.DataFrame:
+def read_corrections(path=None, *, text=None) -> pd.DataFrame:
     """
     Read a station correction file of log10 S/P ratios (HASH's
-    ``north3.statcor``): station 1-4, channel 7-9, network 11-12 and
+    ``north3.statcor``) as written: station 1-4, channel 7-9, network 11-12 and
     correction 14-20 (``f7.4``), the columns of GET_COR's comment and of
     the sample file (its FORMAT statement reads one column to the left,
     which drops the correction's last digit: PORTING.md of ``seis-hash``).
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -319,25 +323,25 @@ def read_corrections(source=None, *, text=None) -> pd.DataFrame:
         If a line is not in the format (the message names the line and the
         columns).
     """
-    d = _parse(_hash.parse_corrections, open_source(source, text=text))
+    d = _parse(_hash.parse_corrections, open_source(path, text=text))
     return pd.DataFrame(
         {k: _text(v) if k in _TEXT else v for k, v in d.items()}, columns=list(d)
     )
 
 
-def read_reversals(source=None, *, text=None) -> pd.DataFrame:
+def read_reversals(path=None, *, text=None) -> pd.DataFrame:
     """
     Read CHECK_POL's station polarity reversal file (HASH's
-    ``scsn.reverse``): station 1-4, first day 6-13 and last day 15-22
+    ``scsn.reverse``) as written: station 1-4, first day 6-13 and last day 15-22
     (``YYYYMMDD``; 0 or blank for an open start or end).
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -353,7 +357,7 @@ def read_reversals(source=None, *, text=None) -> pd.DataFrame:
         If a line is not in the format (the message names the line and the
         columns).
     """
-    d = _parse(_hash.parse_reversals, open_source(source, text=text))
+    d = _parse(_hash.parse_reversals, open_source(path, text=text))
     return pd.DataFrame(
         {
             "station": _text(d["station"]),
@@ -369,19 +373,19 @@ def _station_table(d: dict) -> pd.DataFrame:
     )
 
 
-def read_stations(source=None, *, text=None) -> pd.DataFrame:
+def read_stations(path=None, *, text=None) -> pd.DataFrame:
     """
-    Read GETSTAT_TRI's station list (HASH's ``scsn.stations``): station
+    Read GETSTAT_TRI's station list (HASH's ``scsn.stations``) as written: station
     1-4, channel 6-8, latitude 42-50, longitude 52-61, elevation (m) 63-67
     and network 91-92.
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -396,23 +400,23 @@ def read_stations(source=None, *, text=None) -> pd.DataFrame:
         If a line is not in the format (the message names the line and the
         columns).
     """
-    return _station_table(_parse(_hash.parse_stations, open_source(source, text=text)))
+    return _station_table(_parse(_hash.parse_stations, open_source(path, text=text)))
 
 
-def read_stations_5char(source=None, *, text=None) -> pd.DataFrame:
+def read_stations_5char(path=None, *, text=None) -> pd.DataFrame:
     """
     Read GETSTAT_SCSN's station list of hash_driver4 (HASH's
-    ``scsn.stations_5char``): network 1-2, station 5-9, channel 11-13,
+    ``scsn.stations_5char``) as written: network 1-2, station 5-9, channel 11-13,
     latitude 51-59, longitude 61-70 and elevation (m) 72-76 (the columns of
     its FORMAT statement; its comment's are 10 to the right).
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -426,23 +430,23 @@ def read_stations_5char(source=None, *, text=None) -> pd.DataFrame:
         columns).
     """
     return _station_table(
-        _parse(_hash.parse_stations_5char, open_source(source, text=text))
+        _parse(_hash.parse_stations_5char, open_source(path, text=text))
     )
 
 
-def read_velocity(source=None, *, text=None) -> pd.DataFrame:
+def read_velocity(path=None, *, text=None) -> pd.DataFrame:
     """
-    Read MK_TABLE's velocity file (HASH's ``vz.socal`` and the others): a
-    depth and a P velocity per line, free format (km and km/s, read as m
+    Read MK_TABLE's velocity file (HASH's ``vz.socal`` and the others) as
+    written: a depth and a P velocity per line, free format (km and km/s, read as m
     and m/s).
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         The file: a path, its contents, or a binary or text file object
         (compressed or not).
     text : str, optional
-        The contents as text, instead of `source`.
+        The contents as text, instead of ``path``.
 
     Returns
     -------
@@ -460,7 +464,7 @@ def read_velocity(source=None, *, text=None) -> pd.DataFrame:
         If a line is not in the format (the message names the line and the
         columns).
     """
-    d = _parse(_hash.parse_velocity, open_source(source, text=text))
+    d = _parse(_hash.parse_velocity, open_source(path, text=text))
     return pd.DataFrame({"depth": d["depth"], "vp": d["vp"]})
 
 
@@ -688,10 +692,11 @@ def _sniff_velocity(src: Source, kind: str | None) -> bool:
         return False
 
 
-FORMATS = (
+#: The HASH formats of `seis.io`'s kind-level readers.
+_FORMATS = (
     Format(
         name="hash.fpfit_phase",
-        module="seis.io.hash",
+        module="seis.source.hash.io",
         description="HASH hash_driver1 phase cards with rays (north1.phase)",
         reads=("events",),
         writes=(),
@@ -700,7 +705,7 @@ FORMATS = (
     ),
     Format(
         name="hash.scedc_phase",
-        module="seis.io.hash",
+        module="seis.source.hash.io",
         description="HASH hash_driver2/3 SCEDC phase cards (north2.phase)",
         reads=("events",),
         writes=(),
@@ -711,7 +716,7 @@ FORMATS = (
     ),
     Format(
         name="hash.stations",
-        module="seis.io.hash",
+        module="seis.source.hash.io",
         description="HASH GETSTAT_TRI station list (scsn.stations)",
         reads=("stations",),
         writes=(),
@@ -720,7 +725,7 @@ FORMATS = (
     ),
     Format(
         name="hash.stations_5char",
-        module="seis.io.hash",
+        module="seis.source.hash.io",
         description="HASH GETSTAT_SCSN station list, 5-character codes "
         "(scsn.stations_5char)",
         reads=("stations",),
@@ -732,7 +737,7 @@ FORMATS = (
     ),
     Format(
         name="hash.velocity",
-        module="seis.io.hash",
+        module="seis.source.hash.io",
         description="HASH velocity profile, depth and P velocity (vz.socal; "
         "needs vp_vs=)",
         reads=("velocity_model",),

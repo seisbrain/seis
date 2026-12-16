@@ -204,8 +204,12 @@ def test_validation(table):
         TakeoffTable(*LAYERS, n_rays=-1)
     with pytest.raises(ValueError):
         TakeoffTable(LAYERS[0], LAYERS[1][:-1])
-    with pytest.raises(ValueError, match="above the model"):
+    with pytest.raises(ValueError, match=r"starts at -2000 m, above the model's first"):
         TakeoffTable(*LAYERS, min_depth=-2000.0)
+    with pytest.raises(ValueError, match="grid 0 to 1000 m by 0 m must be finite"):
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=0.0)
+    with pytest.raises(ValueError, match="grid 0 to 1000 m by 2000 m must have 2 to"):
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=2000.0)
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         table.takeoff(np.zeros(2), np.zeros(3))
     # Lookups are allocated per row: inputs that are all broadcast cannot ask

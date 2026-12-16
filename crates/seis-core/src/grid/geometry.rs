@@ -48,10 +48,10 @@ impl GridGeometry {
             return Err(GridError::InvalidGrid("non-finite grid origin".into()));
         }
         if !self.spacing.iter().all(|&d| d.is_finite() && d > 0.0) {
-            return Err(GridError::InvalidGrid(format!(
-                "grid spacing {:?} must be positive",
-                self.spacing
-            )));
+            // no values: a grid header holds km, seis's API m
+            return Err(GridError::InvalidGrid(
+                "grid spacing must be finite and positive on every axis".into(),
+            ));
         }
         Ok(())
     }
@@ -115,7 +115,13 @@ mod tests {
     fn geometry_rejects_bad_input() {
         assert!(GridGeometry::new([0, 1, 1], [0.0; 3], [1.0; 3]).is_err());
         assert!(GridGeometry::new([1, 1, 1], [f64::NAN, 0.0, 0.0], [1.0; 3]).is_err());
-        assert!(GridGeometry::new([1, 1, 1], [0.0; 3], [1.0, 0.0, 1.0]).is_err());
+        // no values in the message: header files hold km, seis's API m
+        assert_eq!(
+            GridGeometry::new([1, 1, 1], [0.0; 3], [1.0, -2.0, 1.0])
+                .unwrap_err()
+                .to_string(),
+            "invalid grid: grid spacing must be finite and positive on every axis"
+        );
         assert!(GridGeometry::new([usize::MAX, 2, 2], [0.0; 3], [1.0; 3]).is_err());
         let g = GridGeometry::new([2, 2, 2], [0.0; 3], [1.0, 2.0, 1.0]).unwrap();
         assert!(!g.is_cubic());

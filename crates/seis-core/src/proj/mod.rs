@@ -39,6 +39,7 @@ mod tests;
 use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 
 use crate::geo::{KM_PER_DEG_NONLINLOC as DEG2KM, wrap_dlon, wrap180_single_turn as wrap180};
+use crate::units::in_m;
 use kernels::{
     RPD, SDC_DRLT, Tmerc, azeqdist, iazeqdist, lcc_phi, lcc_t, psi, sdc_constants, sinh_psi_inv,
     tau_to_phi,
@@ -291,10 +292,16 @@ impl Projection {
         if !(1e-3..=1e3).contains(&k0) {
             return bad("scale", format!("must be within [1e-3, 1e3], got {k0}"));
         }
-        if !(-1e4..=1e4).contains(&false_easting) {
+        // km
+        const MAX_FALSE_EASTING: f64 = 1e4;
+        if !(-MAX_FALSE_EASTING..=MAX_FALSE_EASTING).contains(&false_easting) {
             return bad(
                 "false_easting",
-                format!("must be finite and at most 1e4 km in magnitude, got {false_easting}"),
+                format!(
+                    "must be finite and at most {} m in magnitude, got {} m",
+                    in_m(MAX_FALSE_EASTING),
+                    in_m(false_easting)
+                ),
             );
         }
         t.a1 *= k0;

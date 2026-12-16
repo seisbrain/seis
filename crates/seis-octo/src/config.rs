@@ -112,6 +112,8 @@ impl Config {
     }
 
     /// The settings, if they are valid.
+    /// Messages about lengths give no values: seis's API passes them in m,
+    /// the compatibility layer in PyOcto's km.
     pub fn checked(self) -> Result<Self> {
         let err = |m: String| Err(PyOctoError::Config(m));
         for (name, (lo, hi)) in [
@@ -120,25 +122,39 @@ impl Config {
             ("zlim", self.zlim),
         ] {
             if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
-                return err(format!(
-                    "{name} must be finite with the lower limit first, not ({lo}, {hi})"
-                ));
+                return err(format!("{name} must be finite with the lower limit first"));
             }
         }
+        // name, value, positive (not only non-negative), a length
         let finite = [
-            ("time_before", self.time_before, false),
-            ("time_slicing", self.time_slicing, true),
-            ("min_node_size", self.min_node_size, true),
-            ("min_node_size_location", self.min_node_size_location, true),
-            ("pick_match_tolerance", self.pick_match_tolerance, false),
-            ("edt_pick_std", self.edt_pick_std, true),
-            ("min_pick_fraction", self.min_pick_fraction, false),
+            ("time_before", self.time_before, false, false),
+            ("time_slicing", self.time_slicing, true, false),
+            ("min_node_size", self.min_node_size, true, true),
+            (
+                "min_node_size_location",
+                self.min_node_size_location,
+                true,
+                true,
+            ),
+            (
+                "pick_match_tolerance",
+                self.pick_match_tolerance,
+                false,
+                false,
+            ),
+            ("edt_pick_std", self.edt_pick_std, true, false),
+            ("min_pick_fraction", self.min_pick_fraction, false, false),
         ];
-        for (name, v, strict) in finite {
+        for (name, v, strict, length) in finite {
             let ok = v.is_finite() && if strict { v > 0.0 } else { v >= 0.0 };
             if !ok {
                 let need = if strict { "positive" } else { "not negative" };
-                return err(format!("{name} must be finite and {need}, not {v}"));
+                let value = if length {
+                    String::new()
+                } else {
+                    format!(", not {v}")
+                };
+                return err(format!("{name} must be finite and {need}{value}"));
             }
         }
         for (name, v) in [

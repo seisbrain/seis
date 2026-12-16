@@ -1294,7 +1294,9 @@ def test_max_distance_signs(dataset):
     the same), so it is a ValueError; hypoDD reads a negative DIST as no
     limit and 0 as no station, as the original does (probed)."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    with pytest.raises(ValueError, match="MAXDIST must not be negative"):
+    with pytest.raises(
+        ValueError, match=r"MAXDIST must not be negative .*, got -1 m \(-0.001 km in a"
+    ):
         hypodd.ph2dt_differential_times(*args[:2], max_distance=-1.0)
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     kw = dict(differential_times=dt, iterations=PLAIN, min_obs_ct=4)

@@ -12,6 +12,7 @@ pub use seis_nonlinloc::Solver;
 use crate::error::{PyOctoError, Result};
 use crate::model::Phase;
 use crate::volume::Volume;
+use seis_core::units::in_m;
 
 /// Most nodes of a table (each node takes 16 bytes, P and S).
 pub const MAX_TABLE_NODES: usize = 1 << 27;
@@ -123,8 +124,10 @@ impl TravelTimeTable {
         check_shape(nx, nz, delta)?;
         for (name, v) in [("vp", vp), ("vs", vs)] {
             if !(v.is_finite() && v > 0.0) {
+                // built from m/s in Python (km/s here)
                 return Err(PyOctoError::Table(format!(
-                    "{name} must be positive and finite, not {v}"
+                    "{name} must be positive and finite, not {} m/s",
+                    in_m(v)
                 )));
             }
         }
@@ -446,10 +449,11 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
         )));
     }
     seis_core::limits::checked_product("the table nodes", &[nx, nz], MAX_TABLE_NODES)?;
+    // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
-        return Err(PyOctoError::Table(format!(
-            "delta must be positive and finite, not {delta}"
-        )));
+        return Err(PyOctoError::Table(
+            "delta must be positive and finite".into(),
+        ));
     }
     Ok(())
 }

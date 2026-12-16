@@ -493,8 +493,11 @@ def test_model_nodes_are_below_the_datum():
 def test_events_above_the_model_warn(dataset, dts):
     cat = dataset.catalog.copy()
     cat[0].preferred_origin().depth = -300.0
+    # in m, one clause naming both the table and the model
     with pytest.warns(
-        TravelTimeWarning, match="GrowClust: minimum event depth -0.3 km"
+        TravelTimeWarning,
+        match=r"^GrowClust: minimum event depth -300 m \(below the datum\) is above "
+        r"the travel-time table's minimum depth 0 m and the velocity model's top 0 m$",
     ):
         relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS

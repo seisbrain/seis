@@ -11,6 +11,7 @@
 
 use crate::data::{Col, Phase};
 use crate::error::{Error, Result};
+use seis_core::units::in_m;
 
 /// Slowest velocity accepted (km/s): slower ones are no rock velocities,
 /// and extreme ones overflow the travel times.
@@ -111,13 +112,18 @@ impl LayeredModel {
             || top.windows(2).any(|w| w[1] <= w[0])
         {
             return Err(Error::Model(format!(
-                "layer tops must be strictly increasing and within {MAX_DEPTH} km of the datum"
+                "layer tops must be strictly increasing and within {} m of the datum \
+                 ({MAX_DEPTH} km in a control file)",
+                in_m(MAX_DEPTH)
             )));
         }
         let ok = |v: &f64| (MIN_VELOCITY..=MAX_VELOCITY).contains(v);
         if !vp.iter().all(ok) || !vs.iter().all(ok) {
             return Err(Error::Model(format!(
-                "velocities must be between {MIN_VELOCITY} and {MAX_VELOCITY} km/s"
+                "velocities must be between {} and {} m/s ({MIN_VELOCITY} and {MAX_VELOCITY} km/s \
+                 in a control file)",
+                in_m(MIN_VELOCITY),
+                in_m(MAX_VELOCITY)
             )));
         }
         Ok(Self { top, vp, vs })
@@ -417,8 +423,20 @@ mod tests {
     fn validation() {
         assert!(LayeredModel::new(&[], &[], &[]).is_err());
         assert!(LayeredModel::new(&[0.0, 1.0], &[5.0], &[1.7, 1.7]).is_err());
-        assert!(LayeredModel::new(&[0.0, 0.0], &[5.0, 6.0], &[1.7, 1.7]).is_err());
-        assert!(LayeredModel::new(&[0.0], &[-5.0], &[1.7]).is_err());
+        assert_eq!(
+            LayeredModel::new(&[0.0, 0.0], &[5.0, 6.0], &[1.7, 1.7])
+                .unwrap_err()
+                .to_string(),
+            "invalid velocity model: layer tops must be strictly increasing and within \
+             10000000 m of the datum (10000 km in a control file)"
+        );
+        assert_eq!(
+            LayeredModel::new(&[0.0], &[-5.0], &[1.7])
+                .unwrap_err()
+                .to_string(),
+            "invalid velocity model: velocities must be between 1 and 1000000 m/s (0.001 and \
+             1000 km/s in a control file)"
+        );
         assert!(LayeredModel::new(&[0.0], &[5.0], &[f64::NAN]).is_err());
         let c = |v: &[f64]| Col::from(v).to_owned();
         let (t, p, v) = (c(&[0.0, 2.0]), c(&[5.0, 6.0]), c(&[3.0, 3.5]));

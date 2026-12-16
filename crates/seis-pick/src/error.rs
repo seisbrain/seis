@@ -47,10 +47,17 @@ impl PickError {
 
 /// Error unless every value of `x` is finite.
 pub(crate) fn check_finite(name: &'static str, x: &[f64]) -> Result<(), PickError> {
-    match x.iter().position(|v| !v.is_finite()) {
-        Some(index) => Err(PickError::NonFinite { name, index }),
-        None => Ok(()),
+    // Blocks without a branch per value (vectorized), then the first
+    // non-finite value of the first block that has one.
+    const BLOCK: usize = 256;
+    for (b, block) in x.chunks(BLOCK).enumerate() {
+        if !block.iter().fold(true, |ok, v| ok & v.is_finite()) {
+            let i = block.iter().position(|v| !v.is_finite());
+            let index = b * BLOCK + i.expect("a non-finite value in the block");
+            return Err(PickError::NonFinite { name, index });
+        }
     }
+    Ok(())
 }
 
 /// Error unless `value` is finite and positive.

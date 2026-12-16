@@ -123,7 +123,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | ObsPy | `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`) |
 | numpy, pandas, xarray, matplotlib.pyplot | `np`, `pd`, `xr`, `plt` |
 
-An alias is the module name or the community's short name; where that name is taken (the builtin `hash`, the stdlib `io`, the variables `pick` and `inv`), it gets an `a` prefix, as `aw` is `seis.core.warnings`. Do not name variables after these aliases or the imported core submodules. A new module adds its alias here first. (Existing PyOcto scripts may still `import seis.associate.octo as pyocto` to run unchanged; seis's own docs use `octo`.)
+An alias is the module name or the community's short name; where that name is taken (the builtin `hash`, the stdlib `io`, the variables `pick` and `inv`), it gets an `a` prefix, as `aw` is `seis.core.warnings`. Do not name variables after these aliases or the imported core submodules. A new module adds its alias here first. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
 
 ## Bindings and zero copy
 

@@ -173,7 +173,7 @@ def run_one(
 
         cfg["n_threads"] = threads
     else:
-        import seis.associate.octo as pyocto
+        import seis.associate.octo.compat as pyocto
     if model == "0d":
         m = MODEL_0D[name]
         vm = pyocto.VelocityModel0D(

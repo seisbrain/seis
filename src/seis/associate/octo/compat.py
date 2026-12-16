@@ -1,54 +1,487 @@
 """
-PyOcto's interface, computed by Octo: `OctoAssociator` takes
-PyOcto 0.2.2's arguments and returns its ``(events, assignments)``
-DataFrames, so scripts written for PyOcto only need
-``import seis.associate.octo as pyocto``.
+PyOcto 0.2.2's interface, computed by Octo, in PyOcto's units (km and
+km/s): scripts written for PyOcto run unchanged with
+
+```python
+import seis.associate.octo.compat as pyocto
+```
+
+in place of ``import pyocto``. `OctoAssociator` takes PyOcto's arguments
+and returns its ``(events, assignments)`` DataFrames; `VelocityModel0D`,
+`VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's and
+write its table files, with PyOcto's table sizes. Everything else of
+`seis.associate.octo` is in SI units (m, m/s).
 
 Differences: coordinate reference systems are seis
 `~~seis.core.proj.Projection` objects (``get_crs`` and ``from_area``
 make transverse Mercator ones), and pyproj is not needed; a pyproj ``CRS``
 or a PROJ string of a transverse Mercator or UTM projection is converted.
+Tables are computed by seis's 2D eikonal solvers instead of pyrocko's.
 ``n_threads`` and ``node_log_interval`` are accepted and ignored (the
 association runs on seis's thread pool, ``RAYON_NUM_THREADS``). Picks of
 phases other than P and S, which PyOcto 0.2.2 passes on to be counted as
 neither, are left out with a warning. Messages are warnings rather than
 log records.
 
-Units are PyOcto's: km and km/s for coordinates, search volumes, node
-sizes, velocities and tables, where the rest of seis uses SI units. The
-associator runs on them unconverted (``run_df(..., km=True)``), so results
-match PyOcto exactly; the PyOcto model classes convert to metres when
-they build their models (`seis.associate.octo.models`), and
-`OctoAssociator._models()` converts the table extents and depth checks. Models
-given in seis's own forms (a 1D Dataset, a velocity DataFrame, a
-``(vp, vs)`` pair) are in m and m/s, as everywhere in seis.
+The associator runs on PyOcto's km unconverted (the binding converts at
+its boundary), so results match PyOcto exactly; the model classes convert
+to metres when they build their `seis.associate.octo.TravelTimeModel`.
 """
 
 from __future__ import annotations
 
 import datetime
+import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
-from seis.associate.octo.core import (
-    DEFAULTS,
-    _check_search_depths,
-    _settings,
-    merge_picks,
-    model_file,
-    resolve_model,
-    run_df,
-    table_extent,
+from seis.associate.octo._warnings import MissingStationWarning, PickSkippedWarning
+from seis.associate.octo.core import _associate, _merge_picks, _settings
+from seis.associate.octo.models import (
+    StationTables,
+    TravelTimeModel,
+    TravelTimeTable,
+    _adjust_depth_velocity,
+    _check_extent,
+    _table,
 )
-from seis.associate.octo.models import _M_PER_KM
 from seis.core import warnings as aw
+from seis.core._checks import require_columns
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
+from seis.core.select import PHASE_CODES
+
+#: Metres per km: PyOcto's arguments are in km and km/s.
+_M_PER_KM = 1000.0
+
+
+@overload
+def _metres(value: None) -> None: ...
+@overload
+def _metres(value: float) -> float: ...
+def _metres(value: float | None) -> float | None:
+    """A PyOcto length (km) or velocity (km/s) in m or m/s (None stays)."""
+    return None if value is None else float(value) * _M_PER_KM
+
+
+def _si_frame(model, function: str) -> pd.DataFrame:
+    """A PyOcto velocity DataFrame (depth km, vp and vs km/s) in m and m/s."""
+    if not isinstance(model, pd.DataFrame):
+        raise TypeError(
+            f"{function}: model must be a DataFrame with depth (km), vp and vs (km/s) "
+            f"columns, as in PyOcto, not {type(model).__name__}; for a seis velocity "
+            "model, use seis.associate.octo.travel_time_table() or station_tables()"
+        )
+    columns = [c for c in ("depth", "vp", "vs") if c in model.columns]
+    return model.assign(**{c: model[c] * _M_PER_KM for c in columns})
+
+
+def _pyocto_table(
+    model: pd.DataFrame,
+    delta: float,
+    xdist: float,
+    zdist: float,
+    *,
+    solver: str,
+    shift: float = 0.0,
+    source: int = 0,
+) -> TravelTimeTable:
+    """The table of a velocity DataFrame (m), sized as PyOcto sizes it
+    (``int(extent / delta) + 1`` nodes: the last node is not served), in m."""
+    _check_extent(delta=delta, xdist=xdist, zdist=zdist)
+    nx, nz = int(xdist / delta) + 1, int(zdist / delta) + 1
+    return _table(
+        model, delta, nx, nz, zdist, solver=solver, shift=shift, source=source
+    )
+
+
+class VelocityModel0D:
+    """
+    A homogeneous velocity model (PyOcto's ``VelocityModel0D``), in PyOcto's
+    units.
+
+    Parameters
+    ----------
+    p_velocity : float
+        P velocity (km/s).
+    s_velocity : float
+        S velocity (km/s).
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this distance (km) take part in the octree
+        search; None for no cutoff.
+    """
+
+    def __init__(
+        self,
+        p_velocity: float,
+        s_velocity: float,
+        tolerance: float,
+        association_cutoff_distance: float | None = None,
+    ):
+        self.p_velocity = p_velocity
+        self.s_velocity = s_velocity
+        self.tolerance = tolerance
+        self.association_cutoff_distance = association_cutoff_distance
+
+    def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
+        """
+        The model for the associator.
+
+        Parameters
+        ----------
+        station_ids : sequence of str, optional
+            Not used.
+
+        Returns
+        -------
+        seis.associate.octo.TravelTimeModel
+            A homogeneous model.
+        """
+        return TravelTimeModel.homogeneous(
+            _metres(self.p_velocity),
+            _metres(self.s_velocity),
+            float(self.tolerance),
+            association_cutoff_distance=_metres(self.association_cutoff_distance),
+        )
+
+
+class VelocityModel1D:
+    """
+    A 1D model of a travel-time table (PyOcto's ``VelocityModel1D``), in
+    PyOcto's units.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        A table file (``create_model``).
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this epicentral distance (km) take part in the
+        octree search; None for no cutoff.
+    surface_p_velocity : float, optional
+        P velocity of the elevation correction (km/s, default 5.3).
+    surface_s_velocity : float, optional
+        S velocity of the elevation correction (km/s, default 3.1).
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        tolerance: float,
+        association_cutoff_distance: float | None = None,
+        surface_p_velocity: float | None = None,
+        surface_s_velocity: float | None = None,
+    ):
+        self.path = path
+        self.tolerance = tolerance
+        self.association_cutoff_distance = association_cutoff_distance
+        self.surface_p_velocity = surface_p_velocity
+        self.surface_s_velocity = surface_s_velocity
+
+    def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
+        """
+        The model for the associator.
+
+        Parameters
+        ----------
+        station_ids : sequence of str, optional
+            Not used.
+
+        Returns
+        -------
+        seis.associate.octo.TravelTimeModel
+            A model of the table file.
+        """
+        surface = {
+            k: _metres(v)
+            for k, v in (
+                ("surface_p_velocity", self.surface_p_velocity),
+                ("surface_s_velocity", self.surface_s_velocity),
+            )
+            if v is not None
+        }
+        return TravelTimeModel.table(
+            TravelTimeTable.read(str(self.path)),
+            float(self.tolerance),
+            association_cutoff_distance=_metres(self.association_cutoff_distance),
+            **surface,
+        )
+
+    @staticmethod
+    def create_model(
+        model: pd.DataFrame,
+        delta: float,
+        xdist: float,
+        zdist: float,
+        path: str | Path,
+        *,
+        solver: str = "plfd",
+    ) -> None:
+        """
+        Write the travel-time table of a 1D velocity model to a file.
+
+        Times come from seis's 2D eikonal ``solver``, not pyrocko's. The
+        table has PyOcto's ``int(xdist / delta) + 1`` by
+        ``int(zdist / delta) + 1`` nodes, of which the last of each axis is
+        not served.
+
+        Parameters
+        ----------
+        model : pandas.DataFrame
+            Columns depth (km), vp and vs (km/s); velocities linear between
+            rows, as PyOcto reads them.
+        delta : float
+            Node spacing (km).
+        xdist : float
+            Epicentral distance of the table (km).
+        zdist : float
+            Depth of the table (km).
+        path : str or pathlib.Path
+            The table file to write (PyOcto's binary format).
+        solver : str, default "plfd"
+            The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
+
+        Raises
+        ------
+        TypeError
+            If ``model`` is not a DataFrame.
+        """
+        _pyocto_table(
+            _si_frame(model, "create_model"),
+            _metres(delta),
+            _metres(xdist),
+            _metres(zdist),
+            solver=solver,
+        ).write(str(path))
+
+    _adjust_depth_velocity = staticmethod(_adjust_depth_velocity)
+
+
+class StationSpecificVelocityModel1D:
+    """
+    One travel-time table per station (PyOcto's ``StationSpecificVelocityModel1D``),
+    in PyOcto's units.
+
+    The tables are a directory with ``<id>.pyocto`` for each station id and
+    ``n_padding`` (a 4-byte integer, the nodes above each station), as
+    ``create_model`` writes it (`seis.associate.octo.StationTables`).
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        The directory.
+    tolerance : float
+        Tolerance of the arrival windows (s).
+    association_cutoff_distance : float, optional
+        Only stations up to this epicentral distance (km) take part in the
+        octree search; None for no cutoff.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        tolerance: float,
+        association_cutoff_distance: float | None = None,
+    ):
+        self.path = path
+        self.tolerance = tolerance
+        self.association_cutoff_distance = association_cutoff_distance
+
+    def to_model(self, station_ids: Sequence[str] | None = None) -> TravelTimeModel:
+        """
+        The model for the associator, with the tables of the given stations.
+
+        Parameters
+        ----------
+        station_ids : sequence of str
+            The station ids, in station order; required despite the default.
+
+        Returns
+        -------
+        seis.associate.octo.TravelTimeModel
+            A model of one table per station.
+
+        Raises
+        ------
+        ValueError
+            If ``station_ids`` is None, ``path`` is not a directory, the
+            ``n_padding`` file is missing or invalid, or a station's table is
+            missing.
+        """
+        if station_ids is None:
+            raise ValueError("a station-specific model needs the station ids")
+        return StationTables.read(self.path).model(
+            station_ids,
+            float(self.tolerance),
+            _metres(self.association_cutoff_distance),
+        )
+
+    @staticmethod
+    def create_model(
+        model: pd.DataFrame,
+        delta: float,
+        xdist: float,
+        zdist: float,
+        z_padding_thickness: float,
+        station: pd.DataFrame,
+        path: str | Path,
+        *,
+        solver: str = "plfd",
+    ) -> None:
+        """
+        Write a travel-time table for each station into a directory.
+
+        Each station is ``ceil(z_padding_thickness / delta)`` nodes below
+        its table's top, so that events above the station are covered; that
+        number goes into the ``n_padding`` file of the directory. Tables are
+        sized as PyOcto sizes them (`VelocityModel1D.create_model()`).
+
+        Parameters
+        ----------
+        model : pandas.DataFrame
+            As for `VelocityModel1D.create_model()` (depths below sea
+            level).
+        delta : float
+            Node spacing (km).
+        xdist : float
+            Epicentral distance of the tables (km).
+        zdist : float
+            Depth extent of each table below its padding, i.e. below the
+            station's node (km).
+        z_padding_thickness : float
+            Thickness (km) of the padding above each station.
+        station : pandas.DataFrame
+            The stations: columns id and elevation (m above sea level).
+        path : str or pathlib.Path
+            The directory, created if needed.
+        solver : str, default "plfd"
+            The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
+
+        Raises
+        ------
+        TypeError
+            If ``model`` is not a DataFrame.
+        """
+        n_padding = math.ceil(z_padding_thickness / delta)
+        model = _si_frame(model, "create_model")
+        delta_m, xdist_m = _metres(delta), _metres(xdist)
+        zdist_m = _metres(zdist + n_padding * delta)
+        tables = {
+            sid: _pyocto_table(
+                model,
+                delta_m,
+                xdist_m,
+                zdist_m,
+                solver=solver,
+                shift=float(elevation) + n_padding * delta_m,
+                source=n_padding,
+            )
+            for sid, elevation in zip(station["id"], station["elevation"], strict=True)
+        }
+        StationTables(tables, n_padding).write(path)
+
+
+def _pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Station rows and phase codes (0 P, 1 S) of a PyOcto pick table:
+    ``station`` ids of ``station_ids`` (unique) and ``phase`` strings whose
+    first character is ``"P"`` or ``"S"``, as PyOcto reads them. Picks at
+    unknown stations (`MissingStationWarning`) or of other phases
+    (`PickSkippedWarning`) get station row -1, which leaves them out.
+    """
+    index = pd.Index(list(station_ids))
+    if index.has_duplicates:
+        dup = sorted(set(index[index.duplicated()].astype(str)))
+        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    station = index.get_indexer(picks["station"].astype(str))
+    first = picks["phase"].astype(str).str[:1].to_numpy()
+    phase = np.select(
+        [first == "P", first == "S"], [PHASE_CODES["P"], PHASE_CODES["S"]], -1
+    )
+    aw.warn_events(
+        MissingStationWarning,
+        "without station information left out",
+        picks["station"][station < 0].astype(str),
+        noun="station(s) with picks",
+    )
+    other = picks["phase"][(phase < 0) & (station >= 0)].astype(str)
+    aw.warn_events(
+        PickSkippedWarning,
+        "not P or S left out",
+        other,
+        noun="pick(s) of phase(s)",
+        count=len(other),
+    )
+    station = np.where(phase < 0, -1, station).astype(np.int64)
+    return station, np.maximum(phase, 0).astype(np.int64)
+
+
+def _run(
+    picks: pd.DataFrame,
+    stations: pd.DataFrame,
+    model: TravelTimeModel,
+    location_model: TravelTimeModel | None,
+    settings: dict,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Associate PyOcto's tables (km, times in s) with resolved models: its
+    events (idx, time, x, y, z in km, picks) and bare assignments
+    (event_idx, pick_idx, the row of ``picks``, and residual), as PyOcto's
+    ``_parse_events`` makes them.
+    """
+    require_columns(stations, ("id", "x", "y", "z"), "stations")
+    require_columns(picks, ("station", "phase", "time"), "picks")
+    station, phase = _pick_codes(picks, stations["id"].astype(str))
+    residuals = {
+        f"station_{p}_residual": np.nan_to_num(
+            stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
+        )
+        for p in "ps"
+        if f"{p}_residual" in stations.columns
+    }
+    out = _associate(
+        (
+            stations["x"].to_numpy(dtype=np.float64),
+            stations["y"].to_numpy(dtype=np.float64),
+            stations["z"].to_numpy(dtype=np.float64),
+            picks["time"].to_numpy(dtype=np.float64),
+            station,
+            phase,
+        ),
+        model=model,
+        location_model=location_model,
+        function="OctoAssociator",
+        _km=True,
+        **residuals,
+        **settings,
+    )
+    events = pd.DataFrame(
+        {
+            "idx": np.arange(len(out["time"])),
+            "time": out["time"],
+            "x": out["x"],
+            "y": out["y"],
+            "z": out["z"],
+            "picks": out["n_picks"],
+        }
+    )
+    assignments = pd.DataFrame(
+        {
+            "event_idx": out["assignment_event"],
+            "pick_idx": out["assignment_pick"],
+            "residual": out["assignment_residual"],
+        }
+    )
+    return events, assignments
+
 
 #: Constructor arguments of `OctoAssociator` that set association
 #: settings, with PyOcto 0.2.2's defaults.
@@ -308,12 +741,10 @@ class OctoAssociator:
     zlim : tuple of float
         Search volume in depth (km, positive down).
     velocity_model : object
-        The association model: a PyOcto-style model
-        (`~~seis.associate.octo.VelocityModel0D`, ...) or anything
-        `seis.associate.octo.resolve_model()` takes (seis's forms in m and m/s).
-        The travel-time table of a 1D velocity model (a Dataset, a
-        DataFrame or a model file) is built to cover the search volumes of
-        all passes, with the margin of `seis.associate.octo.associate_tables()`.
+        The association model: `VelocityModel0D`, `VelocityModel1D`,
+        `StationSpecificVelocityModel1D`, or another object whose
+        ``to_model(station_ids)`` gives a
+        `seis.associate.octo.TravelTimeModel`, as in PyOcto.
     time_before : float
         Overlap of consecutive time slices (s); at least the longest travel
         time through the network.
@@ -536,8 +967,9 @@ class OctoAssociator:
         ------
         ValueError
             If ``stations`` has no x, y and z columns (see
-            `transform_stations()`), or a pass searches above the top of a
-            table built from a 1D velocity model.
+            `transform_stations()`).
+        TypeError
+            If a model has no ``to_model``.
         KeyError
             If ``second_pass_overwrites`` names an unknown setting.
 
@@ -557,17 +989,15 @@ class OctoAssociator:
         iterations = 0 if second is None else second.get("iterations", 1)
         if iterations > 0:  # (PyOcto reads the overwrites only then)
             passes.append(self._settings(second_pass=True))
-        assoc, loc = self._models(stations, passes)
-        events, assignments = run_df(picks, stations, assoc, loc, passes[0], km=True)
+        assoc, loc = self._models(stations)
+        events, assignments = _run(picks, stations, assoc, loc, passes[0])
         picks_org = picks.copy(deep=False)
         picks_org["idx"] = np.arange(len(picks_org))
         if iterations > 0:
             settings = passes[1]
             for i in range(iterations):
                 rest = picks_org[~picks_org["idx"].isin(assignments["pick_idx"])]
-                events2, assignments2 = run_df(
-                    rest, stations, assoc, loc, settings, km=True
-                )
+                events2, assignments2 = _run(rest, stations, assoc, loc, settings)
                 if len(events2) == 0:
                     aw.warn(
                         PyOctoCompatWarning,
@@ -600,48 +1030,27 @@ class OctoAssociator:
             )
             return events, assignments.drop(columns="idx")
         # the same table: pick_idx is the row of picks
-        return events, merge_picks(assignments, picks)
+        return events, _merge_picks(assignments, picks)
 
-    def _models(self, stations: pd.DataFrame, passes: list[dict]):
-        """The association and location models. A table built from a 1D
-        velocity model covers the search volumes of all ``passes`` (their
-        settings), which it must be able to serve (`_check_search_depths()`
-        of `seis.associate.octo.core`). The extents and depths, in PyOcto's km,
-        are given to those in m."""
+    def _models(self, stations: pd.DataFrame):
+        """The association and location models, of the stations' ids."""
         ids = stations["id"].astype(str).tolist()
-        station_z = stations["z"].to_numpy(dtype=float) * _M_PER_KM
 
-        def resolve(value, name: str):
-            model = model_file(value)
-            if not isinstance(model, xr.Dataset | pd.DataFrame):
-                return resolve_model(model, ids)
-            margin = 2 * float(DEFAULTS.value("padding", None)) / _M_PER_KM
-            extents = [
-                table_extent(
-                    stations["x"],
-                    stations["y"],
-                    s["xlim"],
-                    s["ylim"],
-                    s["zlim"],
-                    margin,
+        def resolve(value):
+            if not hasattr(value, "to_model"):
+                raise TypeError(
+                    "velocity models of OctoAssociator are PyOcto's model classes "
+                    "(VelocityModel0D, VelocityModel1D, "
+                    f"StationSpecificVelocityModel1D), not {type(value).__name__}; "
+                    "seis's own models (in m) go to "
+                    "seis.associate.octo.associate() and associate_tables()"
                 )
-                for s in passes
-            ]
-            out = resolve_model(
-                model,
-                ids,
-                xdist=max(e[0] for e in extents) * _M_PER_KM,
-                zdist=max(e[1] for e in extents) * _M_PER_KM,
-            )
-            for s in passes:
-                zlim = [float(z) * _M_PER_KM for z in s["zlim"]]
-                _check_search_depths(out, zlim, station_z, name)
-            return out
+            return value.to_model(ids)
 
-        assoc = resolve(self.velocity_model_association, "velocity model")
+        assoc = resolve(self.velocity_model_association)
         if self.velocity_model_location is self.velocity_model_association:
             return assoc, assoc
-        return assoc, resolve(self.velocity_model_location, "location model")
+        return assoc, resolve(self.velocity_model_location)
 
     def associate_seisbench(self, picks, stations: pd.DataFrame):
         """
@@ -971,4 +1380,13 @@ def _bounds(crs: LocalCRS, lat, lon, n: int = 21) -> tuple[tuple, tuple]:
     return (float(x.min()), float(x.max())), (float(y.min()), float(y.max()))
 
 
-__all__ = ["LocalCRS", "OctoAssociator", "PyOctoCompatWarning", "as_crs", "get_crs"]
+__all__ = [
+    "LocalCRS",
+    "OctoAssociator",
+    "PyOctoCompatWarning",
+    "StationSpecificVelocityModel1D",
+    "VelocityModel0D",
+    "VelocityModel1D",
+    "as_crs",
+    "get_crs",
+]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-#: PyOcto's velocities (km/s), as `OctoAssociator` and its models take them.
+#: PyOcto's velocities (km/s), as `seis.associate.octo.compat` takes them.
 VP, VS = 6.0, 3.5
 
 #: Metres per km: the native API (`associate*`, the tables and models of
@@ -111,10 +111,14 @@ def limits_m(stations: pd.DataFrame, pad: float = 20000.0, zlim=(0.0, 40000.0)):
 
 
 def match(found: pd.DataFrame, truth: pd.DataFrame, tol: float = 2.0) -> np.ndarray:
-    """For each true event, the row of ``found`` within ``tol`` s, or -1."""
+    """For each true event, the row of ``found`` within ``tol`` s, or -1
+    (``found`` times in s, or ``datetime64`` of those seconds since 1970)."""
+    times = found["time"].to_numpy()
+    if np.issubdtype(times.dtype, np.datetime64):
+        times = (times - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
     out = np.full(len(truth), -1)
     for i, t in enumerate(truth["time"]):
-        d = np.abs(found["time"].to_numpy() - t)
+        d = np.abs(times - t)
         if len(d) and d.min() < tol:
             out[i] = int(np.argmin(d))
     return out

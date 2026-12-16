@@ -266,10 +266,12 @@ reference:
         - associate.octo.associate_arrays
         - associate.octo.resolve_model
         - associate.octo.travel_time_table
-        - associate.octo.OctoAssociator
-        - associate.octo.VelocityModel0D
-        - associate.octo.VelocityModel1D
-        - associate.octo.StationSpecificVelocityModel1D
+        - associate.octo.station_tables
+        - associate.octo.StationTables
+        - associate.octo.compat.OctoAssociator
+        - associate.octo.compat.VelocityModel0D
+        - associate.octo.compat.VelocityModel1D
+        - associate.octo.compat.StationSpecificVelocityModel1D
     - title: Location
       desc: Absolute location and relative relocation, and the differential times the relocation programs share.
       contents:

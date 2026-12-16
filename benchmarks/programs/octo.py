@@ -1,5 +1,5 @@
-"""Octo: the drop-in `OctoAssociator` of seis against ``pyocto==0.2.2``
-on the same synthetic picks (the generator of
+"""Octo: the drop-in `OctoAssociator` of seis (`seis.associate.octo.compat`)
+against ``pyocto==0.2.2`` on the same synthetic picks (the generator of
 ``crates/seis-octo/benches/compare.py``, after PyOcto's own benchmark),
 both through PyOcto's API."""
 
@@ -8,9 +8,9 @@ from __future__ import annotations
 import importlib.metadata
 import os
 
-import seis.associate.octo as octo
 from benchmarks.harness import Case, load_script
 from benchmarks.programs import _data
+from seis.associate.octo import compat
 
 TITLE = "Octo"
 SHORT = "PyOcto"
@@ -58,7 +58,7 @@ def prepare(case, inputs, impl):
     timed call."""
     stations, picks, path = inputs
     compare = _compare()
-    module = octo if impl == "seis" else __import__("pyocto")
+    module = compat if impl == "seis" else __import__("pyocto")
     xlim, ylim = compare._limits(stations)
     config = dict(compare.CONFIG[NETWORK], xlim=xlim, ylim=ylim)
     if case == "0d":

@@ -17,9 +17,10 @@ from seis.associate.octo._warnings import (
 )
 from seis.associate.octo.models import (
     _THREE_D_ALTERNATIVE,
+    StationTables,
     TravelTimeModel,
     TravelTimeTable,
-    table_of,
+    _velocity_table,
 )
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -88,7 +89,6 @@ def associate_arrays(
     station_p_residual=None,
     station_s_residual=None,
     _debug_input_addresses: bool | None = None,
-    _km: bool = False,
     **params,
 ) -> dict[str, np.ndarray]:
     """
@@ -148,39 +148,79 @@ def associate_arrays(
     TypeError
         If ``params`` holds an unknown setting.
     """
-    f, i = np.float64, np.int64
-    extra = {} if _debug_input_addresses is None else {"_debug_input_addresses": True}
-    if _km:  # PyOcto's km, from seis.associate.octo.compat only (see the binding)
-        extra["_km"] = True
+    return _associate(
+        (station_x, station_y, station_z, pick_time, pick_station, pick_phase),
+        model=model,
+        location_model=location_model,
+        xlim=xlim,
+        ylim=ylim,
+        zlim=zlim,
+        time_before=time_before,
+        station_p_residual=station_p_residual,
+        station_s_residual=station_s_residual,
+        function="associate_arrays",
+        _debug_input_addresses=_debug_input_addresses,
+        **params,
+    )
+
+
+_ARRAY_NAMES = (
+    "station_x",
+    "station_y",
+    "station_z",
+    "pick_time",
+    "pick_station",
+    "pick_phase",
+)
+
+
+def _associate(
+    arrays,
+    *,
+    model,
+    location_model,
+    xlim,
+    ylim,
+    zlim,
+    time_before,
+    station_p_residual=None,
+    station_s_residual=None,
+    function: str,
+    _km: bool = False,
+    _debug_input_addresses: bool | None = None,
+    **params,
+) -> dict[str, np.ndarray]:
+    """`associate_arrays()` of ``arrays`` (its six positional arrays);
+    ``_km`` takes lengths in PyOcto's km instead, for
+    `seis.associate.octo.compat` only (the binding converts them)."""
+    dtypes = (np.float64,) * 4 + (np.int64,) * 2
+    extra = {"_km": True} if _km else {}
+    if _debug_input_addresses is not None:
+        extra["_debug_input_addresses"] = True
     return _po.associate(
-        as_1d(station_x, f, "station_x"),
-        as_1d(station_y, f, "station_y"),
-        as_1d(station_z, f, "station_z"),
-        as_1d(pick_time, f, "pick_time"),
-        as_1d(pick_station, i, "pick_station"),
-        as_1d(pick_phase, i, "pick_phase"),
+        *(as_1d(a, d, n) for a, d, n in zip(arrays, dtypes, _ARRAY_NAMES, strict=True)),
         model=model,
         location_model=location_model,
         xlim=tuple(map(float, xlim)),
         ylim=tuple(map(float, ylim)),
         zlim=tuple(map(float, zlim)),
         time_before=float(time_before),
-        station_p_residual=as_1d(station_p_residual, f, "station_p_residual"),
-        station_s_residual=as_1d(station_s_residual, f, "station_s_residual"),
+        station_p_residual=as_1d(station_p_residual, np.float64, "station_p_residual"),
+        station_s_residual=as_1d(station_s_residual, np.float64, "station_s_residual"),
         **extra,
-        **_settings(params, "associate_arrays"),
+        **_settings(params, function),
     )
 
 
 #: Where PyOcto's own table files go instead of a model path.
 _TABLE_FILES = (
     "a path is a velocity model file; read a PyOcto travel-time table with "
-    "seis.associate.octo.TravelTimeTable.read(path), and give a directory of station "
-    "tables as seis.associate.octo.StationSpecificVelocityModel1D(path, tolerance)"
+    "seis.associate.octo.TravelTimeTable.read(path), and a directory of station "
+    "tables with seis.associate.octo.StationTables.read(path)"
 )
 
 
-def model_file(model):
+def _model_file(model):
     """
     A model given as a path read as a velocity model file with
     `seis.io.as_velocity_model()` (a 1D model; a 3D one refused);
@@ -214,31 +254,27 @@ def resolve_model(
     Parameters
     ----------
     model : object
-        A `TravelTimeModel` (returned as is); a PyOcto-style model object
-        (``VelocityModel0D``, ``VelocityModel1D``,
-        ``StationSpecificVelocityModel1D``, in PyOcto's km, the last for a
-        directory of station tables); a pair of P and S velocities (m/s,
-        homogeneous); a `TravelTimeTable` (``TravelTimeTable.read(path)``
-        of a table file); or a 1D seis velocity model (a Dataset,
+        A `TravelTimeModel` (returned as is); a pair of P and S velocities
+        (m/s, homogeneous); a `TravelTimeTable` (``TravelTimeTable.read(path)``
+        of a table file); `StationTables` (one table per station,
+        `station_tables()`); or a 1D seis velocity model (a Dataset,
         `seis.core.velocity.layered_model()`, or the path of a model file
         that `seis.io.as_velocity_model()` reads: a path is always a
         velocity model) or a DataFrame with depth (m), vp and vs (m/s),
-        whose table is built. A built table starts at the model's top, or at sea level
-        if the model starts below it; the stations are moved to that depth
-        (the table's ``datum``) at the model's velocities there (a Dataset)
-        or PyOcto's 5300 and 3100 m/s (a DataFrame).
+        whose table is built. A built table starts at the model's top, or
+        at sea level if the model starts below it; the stations are moved
+        to that depth (the table's ``datum``) at the model's velocities
+        there (a Dataset) or 5300 and 3100 m/s (a DataFrame, as PyOcto).
     station_ids : sequence of str, optional
-        The stations, in station order, of a station-specific model.
+        The stations, in station order: required for `StationTables`.
     tolerance : float, optional
         Tolerance of the arrival windows (s), see `DEFAULTS`.
     association_cutoff_distance : float, optional
-        Cutoff distance (m) of the association, for models given as
-        velocities, velocity models or tables (a `TravelTimeModel` or a
-        PyOcto model object carries its own and refuses this); see
-        `DEFAULTS`.
+        Cutoff distance (m) of the association; see `DEFAULTS`. A
+        `TravelTimeModel` carries its own and refuses this.
     location_cutoff_distance : float, optional
-        Cutoff distance (m) of the location, as ``association_cutoff_distance``;
-        see `DEFAULTS`.
+        Cutoff distance (m) of the location, as
+        ``association_cutoff_distance``; not for `StationTables`.
     table_spacing : float, optional
         Node spacing (m) of a table built from a velocity model, see
         `DEFAULTS`.
@@ -247,10 +283,10 @@ def resolve_model(
         `DEFAULTS`.
     xdist : float, optional
         Epicentral distance (m) a table built from a velocity model
-        covers; required for one.
+        serves; required for one.
     zdist : float, optional
         Depth (m below sea level) down to which a table built from a
-        velocity model reaches; required for one.
+        velocity model serves; required for one.
 
     Returns
     -------
@@ -263,28 +299,33 @@ def resolve_model(
         If ``model`` is of none of these kinds.
     ValueError
         If a table is to be built from a velocity model without ``xdist``
-        and ``zdist``, the velocity model is not 1D, or cutoffs come with a
-        `TravelTimeModel` or a PyOcto model object.
+        and ``zdist``, the velocity model is not 1D, cutoffs come with a
+        `TravelTimeModel`, a location cutoff with `StationTables`, or
+        `StationTables` come without ``station_ids`` or lack a station's
+        table.
     """
-    model = model_file(model)
+    model = _model_file(model)
     cutoffs = {
         "association_cutoff_distance": association_cutoff_distance,
         "location_cutoff_distance": location_cutoff_distance,
     }
     cutoffs = {k: float(v) for k, v in cutoffs.items() if v is not None}
-    own = isinstance(model, TravelTimeModel) or (
-        not isinstance(model, xr.Dataset) and hasattr(model, "to_model")
-    )
-    if own and cutoffs:
-        raise ValueError(
-            f"{' and '.join(cutoffs)}: a {type(model).__name__} carries its own "
-            "cutoffs; give them to it (PyOcto's model classes take km)"
-        )
     if isinstance(model, TravelTimeModel):
+        if cutoffs:
+            raise ValueError(
+                f"{' and '.join(cutoffs)}: a TravelTimeModel carries its own cutoffs"
+            )
         return model
-    if not isinstance(model, xr.Dataset) and hasattr(model, "to_model"):
-        return model.to_model(station_ids)
     tol = float(DEFAULTS.value("tolerance", tolerance))
+    if isinstance(model, StationTables):
+        if "location_cutoff_distance" in cutoffs:
+            raise ValueError(
+                "location_cutoff_distance: station tables take an "
+                "association_cutoff_distance only"
+            )
+        if station_ids is None:
+            raise ValueError("station tables need the station ids")
+        return model.model(station_ids, tol, cutoffs.get("association_cutoff_distance"))
     if isinstance(model, tuple | list) and len(model) == 2:
         vp, vs = (float(v) for v in model)
         return TravelTimeModel.homogeneous(vp, vs, tol, **cutoffs)
@@ -302,26 +343,28 @@ def resolve_model(
                 "surface_p_velocity": float(velocity_at(model, datum, "P")),
                 "surface_s_velocity": float(velocity_at(model, datum, "S")),
             }
-        model = table_of(
+        model = _velocity_table(
             model,
             float(DEFAULTS.value("table_spacing", table_spacing)),
             xdist,
             zdist - datum,
             solver=DEFAULTS.value("solver", solver),
             shift=-datum,
+            function="resolve_model",
         )
     if isinstance(model, TravelTimeTable):
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
-        "model must be a TravelTimeModel, a PyOcto model, a (vp, vs) pair, a "
-        "TravelTimeTable, a 1D seis velocity model (xarray.Dataset or its file) "
-        f"or a velocity DataFrame, not {type(model).__name__}"
+        "model must be a TravelTimeModel, a (vp, vs) pair, a TravelTimeTable, "
+        "StationTables, a 1D seis velocity model (xarray.Dataset or its file) or a "
+        f"velocity DataFrame, not {type(model).__name__} (PyOcto's model classes "
+        "belong to seis.associate.octo.compat.OctoAssociator)"
     )
 
 
 def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
     """The depth (m) of the top of a 1D Dataset or a velocity DataFrame
-    (its first row; ``table_of`` checks the columns)."""
+    (its first row; the table builder checks the columns)."""
     depth = np.asarray(model["depth"], dtype=float) if "depth" in model else []
     return float(depth[0]) if len(depth) else 0.0
 
@@ -340,8 +383,8 @@ def _check_search_depths(
     kept; a search above sea level that reaches above such a station is
     refused. A station-specific model (``kind == "station_tables"``) has
     no travel times to a station from sources above its own table's top,
-    ``z_padding_thickness`` above the station; PyOcto searches there
-    silently (NaN travel times), which is refused.
+    its padding above the station; PyOcto searches there silently (NaN
+    travel times), which is refused.
 
     Parameters
     ----------
@@ -389,7 +432,7 @@ def _check_search_depths(
             f"deepest at {deepest} m: one table moves the stations to its top, "
             "which gives wrong travel times from sources above a station below it; "
             f"set zlim[0] to at least {min(deepest, 0.0)} m, or give one table per "
-            "station (StationSpecificVelocityModel1D)"
+            "station (station_tables())"
         )
 
 
@@ -413,13 +456,11 @@ def _check_station_tables(
         f"above them; the deepest top is {float(top[worst])} m below sea level (a "
         f"station at {float(sz[worst])} m with {float(pad[worst])} m of padding): "
         f"raise zlim[0] to at least {float(top[worst])} m, or rebuild the tables "
-        "with a z_padding_thickness of at least "
-        f"{float((sz - z0)[used].max()) / 1000.0} km "
-        "(StationSpecificVelocityModel1D.create_model, in PyOcto's km)"
+        f"to reach it (station_tables(..., zlim=({z0}, ...)))"
     )
 
 
-def table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]:
+def _table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]:
     """
     The epicentral distance and depth a travel-time table needs (in the
     units of the arguments).
@@ -448,154 +489,34 @@ def table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]
     return float(np.hypot(dx, dy).max()) + margin, float(zlim[1]) + margin
 
 
-EVENT_COLUMNS = ["idx", "time", "x", "y", "z", "picks"]
-
-
-def _frames(out: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The events and assignments of a binding result, as PyOcto's
-    ``_parse_events`` makes them."""
-    events = pd.DataFrame(
-        {
-            "idx": np.arange(len(out["time"])),
-            "time": out["time"],
-            "x": out["x"],
-            "y": out["y"],
-            "z": out["z"],
-            "picks": out["n_picks"],
-        }
-    )
-    assignments = pd.DataFrame(
-        {
-            "event_idx": out["assignment_event"],
-            "pick_idx": out["assignment_pick"],
-            "residual": out["assignment_residual"],
-        }
-    )
-    return events, assignments
-
-
-def pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarray]:
+def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Station rows and phase codes (0 P, 1 S) of a PyOcto pick table.
-
-    Parameters
-    ----------
-    picks : pandas.DataFrame
-        PyOcto picks: ``station`` ids of ``station_ids`` and ``phase``
-        strings whose first character is ``"P"`` or ``"S"`` (as PyOcto reads
-        them).
-    station_ids : sequence of str
-        The station ids, in station order; unique.
-
-    Returns
-    -------
-    station : numpy.ndarray
-        The station row of each pick (int64); -1, which leaves the pick
-        out, at unknown stations or for other phases.
-    phase : numpy.ndarray
-        The phase code of each pick (int64).
-
-    Raises
-    ------
-    ValueError
-        If ``station_ids`` repeats an id.
-
-    Warns
-    -----
-    MissingStationWarning
-        For picks at unknown stations.
-    PickSkippedWarning
-        For picks of other phases.
+    The phase kind (`seis.core.select.phase_kind()`), the time
+    (`seis.core.times.to_datetime64()`) and whether each pick can be
+    associated (a P or S first arrival with a time), with one
+    `PickSkippedWarning` for the others.
     """
-    index = pd.Index(list(station_ids))
-    if index.has_duplicates:
-        dup = sorted(set(index[index.duplicated()].astype(str)))
-        raise ValueError(f"station ids must be unique; repeated: {dup}")
-    station = index.get_indexer(picks["station"].astype(str))
-    first = picks["phase"].astype(str).str[:1].to_numpy()
-    phase = np.select(
-        [first == "P", first == "S"], [PHASE_CODES["P"], PHASE_CODES["S"]], -1
-    )
-    aw.warn_events(
-        MissingStationWarning,
-        "without station information left out",
-        picks["station"][station < 0].astype(str),
-        noun="station(s) with picks",
-    )
-    other = picks["phase"][(phase < 0) & (station >= 0)].astype(str)
+    kind = phase_kind(hints)
+    ns = to_datetime64(times)
+    ok = (kind != "") & ~np.isnat(ns)
     aw.warn_events(
         PickSkippedWarning,
-        "not P or S left out",
-        other,
-        noun="pick(s) of phase(s)",
-        count=len(other),
+        "not P or S, or without a time, left out",
+        pd.Series(hints)[~ok].astype(str),
+        noun="pick(s)",
+        count=int((~ok).sum()),
     )
-    station = np.where(phase < 0, -1, station).astype(np.int64)
-    return station, np.maximum(phase, 0).astype(np.int64)
+    return kind, ns, ok
 
 
-def run_df(
-    picks: pd.DataFrame,
-    stations: pd.DataFrame,
-    model: TravelTimeModel,
-    location_model: TravelTimeModel | None,
-    settings: Mapping,
-    *,
-    km: bool = False,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Associate PyOcto tables with resolved models.
-
-    Parameters
-    ----------
-    picks : pandas.DataFrame
-        PyOcto picks: columns station, phase and time (s).
-    stations : pandas.DataFrame
-        PyOcto stations: columns id, x, y, z (m) and optionally p_residual
-        and s_residual (s; NaN is 0).
-    model : TravelTimeModel
-        The association model.
-    location_model : TravelTimeModel or None
-        The location model (None for ``model``).
-    settings : Mapping
-        The settings of `associate_arrays()` with the limits (``xlim``,
-        ``ylim``, ``zlim``, ``time_before``).
-    km : bool, default False
-        Stations, limits, settings and events in PyOcto's km instead (the
-        compatibility layer, `seis.associate.octo.compat`).
-
-    Returns
-    -------
-    events : pandas.DataFrame
-        PyOcto's events: idx, time, x, y, z (m, or km) and picks.
-    assignments : pandas.DataFrame
-        Bare assignments: event_idx, pick_idx (the row of ``picks``) and
-        residual.
-    """
-    require_columns(stations, ("id", "x", "y", "z"), "stations")
-    require_columns(picks, ("station", "phase", "time"), "picks")
-    station, phase = pick_codes(picks, stations["id"].astype(str))
-    residuals = {
-        f"station_{p}_residual": np.nan_to_num(
-            stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
-        )
-        for p in "ps"
-        if f"{p}_residual" in stations.columns
-    }
-    out = associate_arrays(
-        stations["x"].to_numpy(dtype=np.float64),
-        stations["y"].to_numpy(dtype=np.float64),
-        stations["z"].to_numpy(dtype=np.float64),
-        picks["time"].to_numpy(dtype=np.float64),
-        station,
-        phase,
-        model=model,
-        location_model=location_model,
-        _km=km,
-        **residuals,
-        **settings,
-    )
-    return _frames(out)
+def _pick_inputs(kind, ns, station) -> tuple[np.ndarray, np.ndarray, np.datetime64]:
+    """The pick times (s since the earliest pick with a station row) and
+    phase codes of the picks, and that reference time."""
+    use = station >= 0
+    reference = ns[use].min() if use.any() else np.datetime64(0, "ns")
+    seconds = np.where(use, seconds_since(ns, reference), 0.0)
+    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
+    return seconds, phase, reference
 
 
 #: Settings of `resolve_model()` (``table_spacing`` and ``solver`` too).
@@ -619,29 +540,33 @@ def associate_tables(
     time_before: float,
     location_model=None,
     **params,
-):
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Associate a PyOcto pick table with a PyOcto station table, in metres.
+    Associate a pick table with a table of stations in projected coordinates.
 
-    Picks at unknown stations or of other phases are left out with a
-    warning.
+    The layer for stations already in a local frame (x, y, z in m); for
+    geographic stations, `associate()` projects them. Picks are
+    classified as `associate()` classifies them: P and S first arrivals
+    count (`seis.core.select.phase_kind()`: ``Pg``, ``Sn``, a lowercase
+    ``p`` ...); other picks, picks without a time and picks at unknown
+    stations are left out with a warning.
 
     Parameters
     ----------
     picks : pandas.DataFrame
-        Columns station (an id of ``stations``), phase (``"P"`` or ``"S"``,
-        by its first character) and time (s, any epoch); its columns are
-        carried into the assignments.
+        Columns station (an id of ``stations``), phase (the phase hint) and
+        time (``datetime64``, ``UTCDateTime`` or seconds since 1970,
+        `seis.core.times.to_datetime64()`); its columns are carried into
+        the assignments.
     stations : pandas.DataFrame
         Columns id, x, y, z (m; z is minus the elevation) and optionally
-        p_residual and s_residual (s; NaN is 0). (PyOcto's own tables, in
-        km, are associated by `OctoAssociator`.)
+        p_residual and s_residual (s; NaN is 0).
     velocity_model : object
         The association model: anything `resolve_model()` takes.
     xlim, ylim, zlim : tuple of float
         The search volume (m), as for `associate_arrays()`; zlim must not
         reach above the top of a table model or of the table of a station
-        with picks of a station-specific model.
+        with picks of station tables.
     time_before : float
         The overlap of the time slices (s), as for `associate_arrays()`.
     location_model : object, optional
@@ -653,34 +578,55 @@ def associate_tables(
     Returns
     -------
     events : pandas.DataFrame
-        PyOcto's events: idx, time, x, y, z (m) and picks (the number of
-        picks).
+        One row per event, in time order: idx (the event's number), time
+        (``datetime64[ns]``, UTC), x, y, z (m) and n_picks.
     assignments : pandas.DataFrame
-        event_idx, pick_idx (the row of ``picks``), residual, and the columns
-        of ``picks``.
+        event_idx, pick_idx (the row of ``picks``), residual (s, observed
+        minus predicted), and the columns of ``picks``.
 
     Raises
     ------
     TypeError
         If ``params`` holds an unknown setting.
     ValueError
-        If a setting has a bad value, or ``zlim`` reaches above the top of a
-        table model or of the table of a station with picks of a
-        station-specific model.
+        If a setting has a bad value, ``stations`` repeats an id, or ``zlim``
+        reaches above the top of a table model or of the table of a station
+        with picks of station tables.
+
+    Warns
+    -----
+    PickSkippedWarning
+        For picks that are not P or S first arrivals or have no time.
+    MissingStationWarning
+        For picks at stations not in ``stations``.
 
     See Also
     --------
     associate_arrays : Gives the raw arrays.
+    seis.associate.octo.compat.OctoAssociator : PyOcto's tables, in km.
     """
     model_kw = {k: params.pop(k) for k in _MODEL_SETTINGS if k in params}
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate_tables"))
-    velocity_model, location_model = map(model_file, (velocity_model, location_model))
+    velocity_model, location_model = map(_model_file, (velocity_model, location_model))
     require_columns(stations, ("id", "x", "y", "z"), "stations")
-    ids = stations["id"].astype(str).tolist()
     require_columns(picks, ("station", "phase", "time"), "picks")
-    used = stations["id"].astype(str).isin(picks["station"].astype(str)).to_numpy()
-    xdist, zdist = table_extent(
+    index = pd.Index(stations["id"].astype(str))
+    if index.has_duplicates:
+        dup = sorted(set(index[index.duplicated()]))
+        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    kind, ns, ok = _usable_picks(picks["phase"].reset_index(drop=True), picks["time"])
+    pick_ids = picks["station"].astype(str).reset_index(drop=True)
+    station = index.get_indexer(pick_ids)
+    aw.warn_events(
+        MissingStationWarning,
+        "without station information left out",
+        pick_ids[ok & (station < 0)],
+        noun="station(s) with picks",
+    )
+    station = np.where(ok, station, -1).astype(np.int64)
+    used = np.isin(np.arange(len(index)), station)
+    xdist, zdist = _table_extent(
         stations["x"],
         stations["y"],
         xlim,
@@ -688,36 +634,62 @@ def associate_tables(
         zlim,
         2 * float(DEFAULTS.value("padding", None)),
     )
+    ids = index.tolist()
     assoc = resolve_model(velocity_model, ids, xdist=xdist, zdist=zdist, **model_kw)
     _check_search_depths(assoc, zlim, stations["z"], "velocity model", used)
     loc = None
     if location_model is not None:
         loc = resolve_model(location_model, ids, xdist=xdist, zdist=zdist, **model_kw)
         _check_search_depths(loc, zlim, stations["z"], "location model", used)
+    seconds, phase, reference = _pick_inputs(kind, ns, station)
+    residuals = {
+        f"station_{p}_residual": np.nan_to_num(
+            stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
+        )
+        for p in "ps"
+        if f"{p}_residual" in stations.columns
+    }
+    out = associate_arrays(
+        stations["x"].to_numpy(dtype=np.float64),
+        stations["y"].to_numpy(dtype=np.float64),
+        stations["z"].to_numpy(dtype=np.float64),
+        seconds,
+        station,
+        phase,
+        model=assoc,
+        location_model=loc,
+        xlim=xlim,
+        ylim=ylim,
+        zlim=zlim,
+        time_before=time_before,
+        **residuals,
+        **params,
+    )
+    events = pd.DataFrame(
+        {
+            "idx": np.arange(len(out["time"])),
+            "time": from_seconds(out["time"], reference),
+            "x": out["x"],
+            "y": out["y"],
+            "z": out["z"],
+            "n_picks": out["n_picks"],
+        }
+    )
+    assignments = pd.DataFrame(
+        {
+            "event_idx": out["assignment_event"],
+            "pick_idx": out["assignment_pick"],
+            "residual": out["assignment_residual"],
+        }
+    )
+    return events, _merge_picks(assignments, picks)
 
-    limits = {"xlim": xlim, "ylim": ylim, "zlim": zlim, "time_before": time_before}
-    events, assignments = run_df(picks, stations, assoc, loc, limits | params)
-    return events, merge_picks(assignments, picks)
 
-
-def merge_picks(assignments: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
+def _merge_picks(assignments: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
     """
-    The assignments followed by the columns of their pick rows.
-
-    A pick of two events appears twice, also from picks that forbid
-    duplicate labels.
-
-    Parameters
-    ----------
-    assignments : pandas.DataFrame
-        Assignments with a pick_idx column (the row of ``picks``).
-    picks : pandas.DataFrame
-        The picks.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per assignment.
+    The assignments (with a pick_idx column, the row of ``picks``)
+    followed by the columns of their pick rows: a pick of two events
+    appears twice, also from picks that forbid duplicate labels.
     """
     rows = picks.set_flags(allows_duplicate_labels=True)
     rows = rows.iloc[assignments["pick_idx"].to_numpy()].reset_index(drop=True)
@@ -813,9 +785,9 @@ def associate(
         past the search volume; stations are moved to the table's top at
         the model's velocities there), a ``(vp, vs)`` pair of velocities
         (m/s), the path of a 1D model file (`seis.io.as_velocity_model()`:
-        a CSV table, ...), or anything `resolve_model()` takes (PyOcto's
-        table files through ``TravelTimeTable.read(path)`` and
-        ``StationSpecificVelocityModel1D(directory, tolerance)``).
+        a CSV table, ...), one table per station (`station_tables()`,
+        for searches above stations), or anything `resolve_model()` takes
+        (a PyOcto table file through ``TravelTimeTable.read(path)``).
     location_model
         The model that locates the events (default ``velocity_model``), of
         the same kinds.
@@ -839,18 +811,18 @@ def associate(
         Time (s) added on each side of a node's window of predicted arrival
         times in the octree search (the window already spans the node's
         extent), default 2.0. Larger for a cruder model or a sparser
-        network. A PyOcto model object carries its own search tolerance;
+        network. A `TravelTimeModel` carries its own search tolerance;
         this one is still added to the default ``time_before``.
     association_cutoff_distance : float, optional
         Only picks at stations within this distance (m) of a search node
         take part in the octree search; default None, no cutoff. A
-        `TravelTimeModel` or a PyOcto model object (whose classes take km)
-        carries its own, and giving this one with it raises ``ValueError``.
+        `TravelTimeModel` carries its own, and giving this one with it
+        raises ``ValueError``.
     location_cutoff_distance : float, optional
         Stations farther than this (m) from a trial source have no travel
         time, so they do not take part in locating an event; default None,
         no cutoff. As ``association_cutoff_distance``, not with a
-        `TravelTimeModel` or a PyOcto model object.
+        `TravelTimeModel` or `StationTables`.
     table_spacing : float, optional
         Node spacing (m) of a travel-time table built from a 1D velocity
         model; default 1000.0.
@@ -903,7 +875,7 @@ def associate(
     """
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
-    velocity_model, location_model = map(model_file, (velocity_model, location_model))
+    velocity_model, location_model = map(_model_file, (velocity_model, location_model))
     require_columns(
         picks,
         ("network", "station", "location", "channel", "phase_hint", "time"),
@@ -912,16 +884,7 @@ def associate(
     picks = picks.reset_index(drop=True)
     for col in ("network", "station", "location", "channel"):
         picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
-    kind = phase_kind(picks["phase_hint"])
-    ns = to_datetime64(picks["time"])
-    ok = (kind != "") & ~np.isnat(ns)
-    aw.warn_events(
-        PickSkippedWarning,
-        "not P or S, or without a time, left out",
-        picks["phase_hint"][~ok].astype(str),
-        noun="pick(s)",
-        count=int((~ok).sum()),
-    )
+    kind, ns, ok = _usable_picks(picks["phase_hint"], picks["time"])
     joined = join_stations(picks, stations, how="left")
     has_coords = joined["latitude"].notna().to_numpy()
     aw.warn_events(
@@ -949,10 +912,7 @@ def associate(
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)
     zlim = tuple(DEFAULTS.value("zlim", zlim))
-    # at least a node beyond the search volume: a table's last node is
-    # not reached by its interpolation
-    spacing = float(DEFAULTS.value("table_spacing", table_spacing))
-    xdist, zdist = table_extent(sx, sy, xlim, ylim, zlim, max(2 * pad, spacing))
+    xdist, zdist = _table_extent(sx, sy, xlim, ylim, zlim, 2 * pad)
 
     def resolve(m) -> TravelTimeModel:
         return resolve_model(
@@ -976,16 +936,14 @@ def associate(
     if time_before is None:
         time_before = _time_before(loc, sx, sy, sz, xlim, ylim, zlim)
         time_before += float(DEFAULTS.value("tolerance", tolerance))
-    reference = ns[use].min()
-    seconds = seconds_since(ns, reference)
     station = pd.Index(ids).get_indexer(keys).astype(np.int64)
     station[~use] = -1
-    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
+    seconds, phase, reference = _pick_inputs(kind, ns, station)
     out = associate_arrays(
         sx,
         sy,
         sz,
-        np.where(use, seconds, 0.0),
+        seconds,
         station,
         phase,
         model=assoc,

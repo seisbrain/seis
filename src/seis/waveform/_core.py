@@ -660,6 +660,33 @@ def _trim(
     return result
 
 
+#: Bytes of data per thread of seis's pool in a batch of an in-place trim
+#: (see `_batches()`).
+_BATCH_BYTES = 1 << 22
+
+
+def _batches(traces: list, inplace: bool) -> list[list]:
+    """
+    The traces in batches for an in-place trim, each of at least as many
+    traces as seis's pool has threads and `_BATCH_BYTES` per thread: a
+    batch's new data is made after the old data of the batches before it
+    is let go, so that memory is used again (fresh memory costs a page
+    fault per page) and the stream never holds twice its data, as with
+    ObsPy's trace-by-trace trim. One batch otherwise.
+    """
+    if not inplace:
+        return [traces]
+    threads = _rs.threads()
+    out, batch, size = [], [], 0
+    for tr in traces:
+        batch.append(tr)
+        size += tr.data.nbytes
+        if len(batch) >= threads and size >= threads * _BATCH_BYTES:
+            out.append(batch)
+            batch, size = [], 0
+    return [*out, batch] if batch else out
+
+
 def _apply_trim(traces, inplace, results, info):
     outs = []
     for tr, (start, data) in zip(traces, results, strict=True):
@@ -1803,15 +1830,6 @@ class Stream(obspy.Stream):
         starttime, endtime = _stream_bounds(
             self, starttime, endtime, nearest_sample, "trim"
         )
-        res = _trim(
-            self.traces,
-            starttime,
-            endtime,
-            pad,
-            nearest_sample,
-            fill_value,
-            not inplace,
-        )
         info = _processing_info(
             "trim",
             starttime,
@@ -1820,7 +1838,12 @@ class Stream(obspy.Stream):
             nearest_sample=nearest_sample,
             fill_value=fill_value,
         )
-        outs = _apply_trim(self.traces, inplace, res, info)
+        outs = []
+        for batch in _batches(self.traces, inplace):
+            res = _trim(
+                batch, starttime, endtime, pad, nearest_sample, fill_value, not inplace
+            )
+            outs += _apply_trim(batch, inplace, res, info)
         if not keep_empty_traces:
             outs = [tr for tr in outs if tr.stats.npts]
         return self._done(outs, inplace)

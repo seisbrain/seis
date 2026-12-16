@@ -283,6 +283,41 @@ def test_kernels_read_inputs_without_copies(name, args, kwargs, dtype, monkeypat
         assert base.flags.owndata is False and base.base is not None
 
 
+@pytest.mark.parametrize("threads", [1, 3])
+def test_inplace_padded_trim_lets_old_data_go_batch_by_batch(monkeypatch, threads):
+    """An in-place trim makes each batch's new data after the old data of
+    the batches before it is released (as ObsPy's trace-by-trace trim), so
+    the stream never holds twice its data; the result is that of one call.
+    Batches hold at least one trace per thread of the pool."""
+    import weakref
+
+    st = from_obspy(stream(10, 400))
+    want = st.copy().trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0)
+    old = [weakref.ref(tr.data) for tr in st]
+    monkeypatch.setattr(core._rs, "threads", lambda: threads)
+    monkeypatch.setattr(core, "_BATCH_BYTES", 2 * 400 * 8)  # two traces a thread
+    alive, trim = [], core._trim
+
+    def spy(batch, *args):
+        alive.append((len(batch), [r() is not None for r in old]))
+        return trim(batch, *args)
+
+    monkeypatch.setattr(core, "_trim", spy)
+    out = st.trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0, inplace=True)
+    assert out is st
+    assert_same(out, want)
+    size = 2 * threads
+    sizes = [size] * (10 // size) + ([10 % size] if 10 % size else [])
+    assert [n for n, _ in alive] == sizes
+    for k, (_, flags) in enumerate(alive):
+        done = sum(sizes[:k])
+        assert flags == [False] * done + [True] * (10 - done)
+    # Not in place: one batch, the input untouched.
+    alive.clear()
+    st.trim(T0, T0 + 2)
+    assert [n for n, _ in alive] == [10]
+
+
 def test_merge_and_padded_trim_outputs_are_moved_from_rust():
     out = merge_stream().merge()
     tr = from_obspy(trace(300, 1)).trim(T0 - 1, T0 + 5, pad=True)

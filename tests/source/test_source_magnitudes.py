@@ -3,6 +3,8 @@ magnitudes, with ObsPy as the oracle of the last two."""
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -235,9 +237,18 @@ def test_local_magnitudes_options_and_failures():
     with pytest.warns(asrc.MagnitudeFailedWarning):
         out = asrc.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
     assert not sum(len(ev.magnitudes) for ev in out)
-    # Inplace with tables.
+    # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
-    assert asrc.local_magnitudes(tables, d.inventory, wa, inplace=True) is tables
+    frames = copy.deepcopy(tables.as_dict())
+    before = d.catalog.copy()
+    out = asrc.local_magnitudes(tables, d.inventory, wa)
+    assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
+    asrc.local_magnitudes(d.catalog, d.inventory, wa)
+    assert d.catalog == before
+    with pytest.raises(TypeError, match="inplace"):
+        asrc.local_magnitudes(tables, d.inventory, wa, inplace=True)
     for kw, match in [
         (dict(ml_window_length=0.0), "ml_window_length"),
         (dict(n_iqr=-1.0), "n_iqr"),

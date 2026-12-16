@@ -21,9 +21,9 @@ A stream's traces are processed by one Rust call, in parallel (`for_each`, rayon
 
 ## Not yet in Rust
 
-`remove_response` and `remove_sensitivity` are in Rust too; see `crates/seis-response/PORTING.md`. These methods are ObsPy's, unchanged (inherited): `simulate`, `resample`, `decimate`, `interpolate`, `max`, `std`, `split`, `rotate`, `trigger`, `spectrogram`, `attach_response`, `times`, `plot`, `write`, `__add__` (`+` of traces), and the rest of the long tail. `seis.read` is `obspy.read`.
+`remove_response` and `remove_sensitivity` are in Rust too; see `crates/seis-response/PORTING.md`. These methods run ObsPy's code on a copy with writable data and return the copy (deviation 1): `simulate`, `resample`, `decimate`, `interpolate`, `rotate`, `trigger`, `stack`, `attach_response`, `newbyteorder`, `split` of masked data, `__add__` (`+` of traces), and the list methods. `max`, `std`, `spectrogram`, `times`, `plot` and `write` are ObsPy's, unchanged (inherited); they do not change the trace. `seis.read` is `obspy.read`.
 
-Options of the overridden methods that run ObsPy's code (on a copy, unless `inplace=True`):
+Options of the overridden methods that run ObsPy's code (on a copy with writable data):
 
 - `detrend("spline")`, `detrend` with non-integer `order` or breakpoints, `detrend("polynomial", plot=True)`;
 - `filter` types `lowpass_cheby_2`, `lowpass_fir`, `remez_fir`, `highpass` etc. with `ftype` other than `butter` (or Chebyshev `rp`/`rs`), and non-numeric frequencies or corners;
@@ -40,7 +40,7 @@ Options of the overridden methods that run ObsPy's code (on a copy, unless `inpl
 
 `legacy_obspy=True` (every overridden method) runs ObsPy's own code, reproducing ObsPy exactly, including deviations 2 to 4.
 
-1. **No in-place processing unless asked (design).** ObsPy's processing methods modify the trace and return it. The seis methods return a new `Trace` or `Stream` whose data is a new array allocated by Rust and moved into numpy, and leave the input (data, stats and `stats.processing`) unchanged. `inplace=True` modifies the input and returns it; float64 data is then processed in its own memory without a copy (other dtypes get a new array, as ObsPy converts them). Calls from ObsPy's own code (inherited methods such as `resample`, `decimate`, `Stream.cutout`, `obspy.signal` helpers and clients, which call `trim`, `filter` and the others for their effect) get `inplace=True`, so ObsPy keeps working on seis objects. Empty traces: ObsPy's `detrend`, `taper`, `differentiate` and `integrate` return `None` for them; seis returns the (empty) trace. `trim` with `inplace=False` copies the data; `slice` returns views, as in ObsPy. Tests: `tests/waveform/test_waveform_api.py::test_input_unchanged_by_default`, `test_inplace_float64_is_zero_copy`, `test_obspy_internals_still_work_in_place`, `test_empty_traces`.
+1. **Immutable objects (design).** ObsPy's methods modify the trace or stream and return it. Every seis method returns a new `Trace` or `Stream` and leaves the input (data, mask, stats and `stats.processing`, the list of traces) unchanged, and trace data is read-only: `Trace.data` holds a read-only view (`tr.data = x` stores one; `x` keeps its own flag). The Rust kernels read the input without copying it and write into a new array allocated by Rust and moved into numpy. ObsPy methods that change their object (`resample`, `decimate`, `simulate`, `rotate`, `sort`, `append`, ...) are overridden to run ObsPy's code on a copy with writable data; `pop`, `st[i] = tr` and `del st[i]` raise `TypeError`, as for a tuple (ObsPy's own code still edits the list). Read-only data makes sharing safe: `copy()` shares the samples (`copy.deepcopy` copies them), `trim` without padding and `slice` return views, and `merge` shares the data of traces it leaves as they are. Calls from ObsPy's own code (`Stream.get_gaps`, plotting, `obspy.signal` helpers and clients, which call `trim`, `sort` and the others for their effect) still get that effect: the object they hold takes the new data and stats, as writable copies, and no array is written to. Empty traces: ObsPy's `detrend`, `taper`, `differentiate` and `integrate` return `None` for them; seis returns the (empty) trace. Tests: `tests/waveform/test_waveform_immutable.py` (every public method, found by introspection), `test_waveform_api.py::test_input_unchanged`, `test_data_is_read_only`, `test_obspy_internals_still_work_in_place`, `test_empty_traces`.
 
 2. **`detrend("simple")` of one sample (bug fix).** `obspy/signal/detrend.py` `simple` divides by `ndat - 1` = 0 and returns NaN. The line through one sample is the sample, so seis returns 0. Test: `tests/waveform/test_waveform_reference.py::test_detrend_simple_single_sample`.
 
@@ -50,7 +50,7 @@ Options of the overridden methods that run ObsPy's code (on a copy, unless `inpl
 
 5. **`merge` checks its parameters and orders its output.** A method other than -1, 0 and 1, or `interpolation_samples` below -1, raises `ValueError` before merging; ObsPy only fails (or silently does something else) when an overlap needs the method. ObsPy restores the input order of merged traces with `id()` of the input traces, and CPython reuses the ids of traces freed while merging, so the place of merged traces in ObsPy's output varies from run to run; seis puts traces joined by the merge first, in id order, then the others, as ObsPy's comment intends. Tests: `test_waveform_api.py::test_merge_errors`, `test_waveform_reference.py::test_merge_order`, `merged` in the same file (comparisons with ObsPy sort by id and start).
 
-6. **Batches are atomic.** A stream method validates every trace before changing any (filter designs, taper lengths, detrend breakpoints, differentiate lengths), so an error (named with the trace index) leaves an `inplace=True` stream unchanged; ObsPy stops part way. Tests: `test_waveform_api.py::test_stream_error_names_the_trace`, `test_failing_batch_changes_nothing_in_place`.
+6. **Batches are atomic.** A stream method validates every trace before changing any (filter designs, taper lengths, detrend breakpoints, differentiate lengths), so an error is named with the trace index before any work is done; ObsPy stops part way, with some traces changed. Tests: `test_waveform_api.py::test_stream_error_names_the_trace`, `test_failing_batch_changes_nothing`.
 
 7. **Numerics.** `detrend("polynomial")` projects onto orthonormal discrete polynomials (three-term recurrence) instead of solving numpy's scaled Vandermonde least-squares problem, which loses accuracy as `n**order` grows; the results agree within the tolerances below and seis's are closer to exact. `detrend("linear")` uses the closed-form least-squares line per segment instead of LAPACK's `gelsd`. float32 data is processed in float64 and rounded once (ObsPy computes some steps in float32). Int64 values beyond 2^53 are rounded to float64, as numpy does.
 
@@ -70,46 +70,41 @@ From `tests/waveform/test_waveform_reference.py`, relative to the largest absolu
 
 ## Speed
 
-Measured with `crates/seis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 16 CPUs; best of 5, wall clock, seconds). Four columns compare like with like:
+Measured with `crates/seis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5, 16 CPUs; best of 5, wall clock, seconds). The columns:
 
-- **ObsPy in place**: ObsPy's method on a fresh copy of the stream, the copy not timed. This is how ObsPy works.
-- **ObsPy copy+op**: `st.copy().method(...)`, the copy timed too. This gives what seis's default gives: a new stream, the input unchanged.
-- **seis default** (`inplace=False`): compare with ObsPy copy+op.
-- **seis in place** (`inplace=True`, on a fresh copy not timed): compare with ObsPy in place.
+- **ObsPy in place**: ObsPy's method on a fresh copy of the stream, the copy not timed. This is how ObsPy is usually used.
+- **ObsPy copy+op**: `st.copy().method(...)`, the copy timed too. This gives what seis gives: a new stream, the input unchanged. Compare seis with this column.
+- **seis**, on one thread and on all threads (`RAYON_NUM_THREADS`).
 
-The seis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`).
-
-| shape | method | ObsPy in place | ObsPy copy+op | seis default, 1 thread | seis default, all threads | seis in place, 1 thread | seis in place, all threads |
-|---|---|---:|---:|---:|---:|---:|---:|
-| 1 x 1e6 | detrend linear | 0.0430 | 0.0447 | 0.0021 | 0.0021 | 0.0018 | 0.0018 |
-| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
-| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0012 | 0.0012 | 0.0009 | 0.0009 |
-| 1 x 1e6 | filter bandpass zerophase | 0.0131 | 0.0138 | 0.0108 | 0.0108 | 0.0105 | 0.0105 |
-| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
-| 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
-| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
-| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
-| 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
-| 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
-| 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
-| 500 x 1e5 | taper 5% hann | 0.2285 | 0.3914 | 0.1979 | 0.0482 | 0.0442 | 0.0070 |
-| 500 x 1e5 | filter bandpass zerophase | 1.1209 | 1.3045 | 0.6714 | 0.0933 | 0.5405 | 0.0654 |
-| 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
-| 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
-| 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
-| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
-| 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
+| shape | method | ObsPy in place | ObsPy copy+op | seis, 1 thread | seis, all threads |
+|---|---|---:|---:|---:|---:|
+| 1 x 1e6 | detrend linear | 0.0455 | 0.0509 | 0.0021 | 0.0021 |
+| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0011 | 0.0009 |
+| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0020 | 0.0012 |
+| 1 x 1e6 | filter bandpass zerophase | 0.0133 | 0.0139 | 0.0112 | 0.0112 |
+| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 |
+| 1 x 1e6 | integrate | 0.0045 | 0.0052 | 0.0013 | 0.0013 |
+| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0004 |
+| 1 x 1e6 | trim with padding | 0.0006 | 0.0009 | 0.0004 | 0.0004 |
+| 1 x 1e6 | merge (gaps, overlaps) | 0.0016 | 0.0021 | 0.0006 | 0.0006 |
+| 500 x 1e5 | detrend linear | 1.1250 | 1.3276 | 0.2411 | 0.0680 |
+| 500 x 1e5 | detrend demean | 0.2495 | 0.4454 | 0.1802 | 0.0651 |
+| 500 x 1e5 | taper 5% hann | 0.2313 | 0.3998 | 0.2051 | 0.0524 |
+| 500 x 1e5 | filter bandpass zerophase | 1.1354 | 1.3322 | 0.6772 | 0.0968 |
+| 500 x 1e5 | differentiate | 0.1871 | 0.3629 | 0.1775 | 0.0671 |
+| 500 x 1e5 | integrate | 0.3185 | 0.4855 | 0.2007 | 0.0683 |
+| 500 x 1e5 | normalize | 0.0727 | 0.2409 | 0.1813 | 0.0568 |
+| 500 x 1e5 | trim with padding | 0.0728 | 0.2480 | 0.1691 | 0.0539 |
+| 500 x 1e5 | merge (gaps, overlaps) | 0.2503 | 0.2975 | 0.1339 | 0.0631 |
 
 How the work is scheduled:
 
 - Traces run in parallel.
-- A default call writes each output in one pass from the input into a new, uninitialised array: `normalize` divides into it and `taper` copies the middle and multiplies the ends (both for unmasked, contiguous float64 data; other inputs are converted to float64 first), and trim/slice copy runs and write the fill.
+- Every call writes its output in one pass from the input into a new, uninitialised array: `normalize` divides into it and `taper` copies the middle and multiplies the ends (both for unmasked, contiguous float64 data; other inputs are converted to float64 first), and trim/slice copy runs and write the fill.
 - Within a pool, the element-wise work (`normalize`, `taper` and its cosine windows, and the conversion of a copy to float64) also splits a long trace (from 2 x 65,536 samples) across threads; each sample is computed as it is without splitting, so results do not depend on the thread count.
 - Calls with fewer than 65,536 samples in all and calls on a one-thread pool run on the calling thread, and so do single-trace calls other than `normalize` and `Stream.normalize(global_max=True)`: in the benchmark, sending one trace to the pool for `taper` or `detrend` cost more than splitting it saved. Handing these to the pool would only move the data to another core.
 - Stats are copied by a deep copy that shares strings and numbers, about four times faster than `copy.deepcopy`. On 500 short traces, copying stats was more than half the Python overhead.
 
 Where seis is not faster:
 
-- `normalize` of one trace in place, on one thread, ties with ObsPy (0.9 to 1.0 ms against 0.9 ms across runs). Both are bound by the division of every sample (wider SIMD does not help: measured 0.47 ms with SSE2, AVX2 or AVX-512 for 10^6 samples), and finding the peak takes one pass.
-- `trim` with padding of one trace in place ties with ObsPy (0.5 to 0.6 ms each across runs): both make one copy.
-- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s); with all threads it is faster. ObsPy pads one trace at a time, so each old array is freed before the next one is allocated and the allocator reuses the memory. seis builds every padded trace in one call before any input is released, so the 400 MB of output is fresh memory, and touching it costs about 100,000 page faults (about 1 µs each; counted with `getrusage`). A trim without padding, in place, makes no copy at all: the data are views, as in ObsPy.
+- Against ObsPy in place, on one thread, seis is slower for `normalize` and `trim` with padding of 500 traces (0.18 and 0.17 s against 0.07 s) and ties for `taper`, `differentiate` and `detrend("demean")`. ObsPy writes into memory it already holds; seis writes every result into new memory (the input is read-only), and the 400 MB of output is fresh pages: touching them costs about 100,000 page faults (about 1 µs each; counted with `getrusage`). The kernels themselves are as fast as in place: with glibc's allocator told to keep freed memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=4294967295:glibc.malloc.trim_threshold=4294967295`), 100 traces of 10^5 samples on one thread take 15 ms for `taper` (38 ms by default) and 8 ms for `trim` with padding (31 ms). With all threads seis is faster. A trim without padding makes no copy: the data are views.

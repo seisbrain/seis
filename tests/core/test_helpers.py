@@ -626,15 +626,16 @@ class TestGeo:
             assert not np.shares_memory(
                 first.model[name].values, examples.DEFAULT_MODEL[name].values
             )
-        first.model.vp[0] = 5500.0
-        first.model.vs[0] = 3000.0
-        assert second.model.vp[0] == default_vp[0] != 5500.0
+        with pytest.raises(ValueError, match=r"read-only|view"):  # immutable
+            first.model.vp[0] = 5500.0
+        assert second.model.vp[0] == default_vp[0]
         np.testing.assert_array_equal(examples.DEFAULT_MODEL.vp, default_vp)
         third = examples.make_synthetic(n_events=1, n_stations=2)
         assert third.model.vp[0] == default_vp[0]
-        # A given model is copied too.
+        # A given model is kept immutable too.
         given = examples.make_synthetic(1, 2, model=second.model)
-        given.model.vp[0] = 7000.0
+        with pytest.raises(ValueError, match=r"read-only|view"):
+            given.model.vp[0] = 7000.0
         assert second.model.vp[0] == default_vp[0]
 
     def test_epicentral_distance(self):

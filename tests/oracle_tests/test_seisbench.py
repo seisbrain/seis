@@ -93,19 +93,18 @@ def test_characteristic(phasenet, data):
 
 
 def test_seis_stream_is_converted(phasenet):
-    """At 200 Hz PhaseNet low-pass filters and decimates in place, which an
-    seis Stream given to SeisBench directly would not do: characteristic()
-    gives SeisBench a plain ObsPy Stream."""
+    """At 200 Hz PhaseNet low-pass filters and resamples in place, which an
+    seis Stream given to SeisBench directly would not do (SeisBench then
+    finds the old rate): characteristic() gives SeisBench a plain ObsPy
+    Stream."""
     st = examples.make_source(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08, sampling_rate=200.0
     ).stream
     assert isinstance(st, wf.Stream)
     expected = phasenet.annotate(wf.to_obspy(st))
     assert_same_streams(asb.characteristic(phasenet, st), expected)
-    unconverted = phasenet.annotate(st)
-    pairs = zip(unconverted, expected, strict=True)
-    worst = max(np.nanmax(np.abs(x.data - y.data)) for x, y in pairs)
-    assert worst > 0.01
+    with pytest.raises(ValueError, match="sampling rate"):
+        phasenet.annotate(st)
 
 
 def test_picks_associate(phasenet, data):

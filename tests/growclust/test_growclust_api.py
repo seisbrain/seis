@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import warnings
 
@@ -663,19 +664,14 @@ def test_table_inputs_are_checked(dataset, dts):
         )
 
 
-def test_input_kinds_and_inplace(dataset, dts):
+def test_input_kinds_and_unchanged_input(dataset, dts):
     import obsplus.events.schema as pyd
 
     from seis.core.tables import EventTables, to_pydantic, to_tables
 
     args = (dataset.inventory, dataset.model)
-    with pytest.raises(ValueError, match="inplace=True modifies"):
-        relocate(
-            to_tables(dataset.catalog).as_dict(),
-            *args,
-            differential_times=dts,
-            inplace=True,
-        )
+    with pytest.raises(TypeError, match="inplace"):
+        relocate(dataset.catalog, *args, differential_times=dts, inplace=True)
     with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
         relocate(list(dataset.catalog), *args, differential_times=dts)
 
@@ -701,10 +697,11 @@ def test_input_kinds_and_inplace(dataset, dts):
         dt = (o["time"].to_numpy() - new["time"].to_numpy()).astype(np.int64)
         assert np.abs(dt).max() < 1000
 
-    # inplace=False: the input is untouched; the result's events are new
-    # objects with their own lists (the objects in them are shared).
+    # The input is untouched; the result's events are new objects with
+    # their own lists (the objects in them are shared).
     cat = dataset.catalog.copy()
     cat.comments.append(Comment(text="input"))
+    deep = cat.copy()
 
     def snapshot(c):
         lists = [
@@ -716,13 +713,12 @@ def test_input_kinds_and_inplace(dataset, dts):
     before = snapshot(cat)
     out = relocate(cat, *args, differential_times=dts, **SHIFTS)
     assert type(out) is Catalog
-    assert snapshot(cat) == before
+    assert snapshot(cat) == before and cat == deep
     assert all(a is not b for a, b in zip(out, cat, strict=True))
     assert all(len(e.origins) == 2 for e in out)
     assert out[0].origins[0] is cat[0].origins[0]
-    # A later inplace=True step (as seis.source.hash.relocate adds focal
-    # mechanisms and amplitudes) and appends to every list of the result
-    # leave the input as it was.
+    # Edits of the result (a focal mechanism added) and appends to every
+    # list of the result leave the input as it was.
     for e in out:
         e.focal_mechanisms.append(FocalMechanism())
         e.preferred_focal_mechanism_id = e.focal_mechanisms[-1].resource_id
@@ -736,11 +732,12 @@ def test_input_kinds_and_inplace(dataset, dts):
     assert all(e.preferred_focal_mechanism_id is None for e in cat)
     assert out[0].preferred_origin().method_id.id.endswith("growclust")
     assert cat[0].preferred_origin().method_id is None
-    # inplace=True: the input gains the origins and is returned.
-    same = relocate(cat, *args, differential_times=dts, inplace=True, **SHIFTS)
-    assert same is cat
-    assert all(len(e.origins) == 2 for e in cat)
-    assert cat[0].preferred_origin().method_id.id.endswith("growclust")
+    # Tables input: the tables are not changed either.
+    tables = to_tables(cat)
+    frames = copy.deepcopy(tables.as_dict())
+    relocate(tables, *args, differential_times=dts, **SHIFTS)
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
 
 
 class _Uniterable(Catalog):

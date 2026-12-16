@@ -148,7 +148,6 @@ def relocate(
     torgdifmax: float | None = None,
     shallow: str | None = None,
     legacy_growclust: bool | None = None,
-    inplace: bool = False,
     **extra,
 ):
     """
@@ -245,8 +244,6 @@ def relocate(
     legacy_growclust : bool, default False
         GrowClust3D: read grid projections as GrowClust3D does (see
         `seis.locate.growclust.relocate_tables()`).
-    inplace : bool, default False
-        Add the new origins to the events of ``catalog`` and return it.
 
     Returns
     -------
@@ -271,8 +268,7 @@ def relocate(
         For a former keyword name (``rmin``, ``nboot``, ...), which the
         message replaces, and for a DataFrame as ``catalog``.
     ValueError
-        As `seis.locate.growclust.relocate_tables()`, and for ``inplace`` with
-        a mapping of tables.
+        As `seis.locate.growclust.relocate_tables()`.
 
     Warns
     -----
@@ -309,7 +305,7 @@ def relocate(
     ``relocate_tables(seis.locate.events_table(catalog), ...)``, whose
     ``attrs["travel_time_grid"]`` also gives the 1D travel-time grid used.
 
-    Without ``inplace``, ``catalog`` is not changed; an object result
+    ``catalog`` is not changed; an object result
     shares every unchanged object with ``catalog`` (the existing origins,
     picks, ... of every event), so a full copy is avoided. Deep-copy the
     result to edit those objects. Every result event has its own lists.
@@ -360,7 +356,7 @@ def relocate(
             "table (event_id, time, latitude, longitude, depth) use "
             "seis.locate.growclust.relocate_tables"
         )
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     options = DEFAULTS.collect(locals(), _KEYWORDS + _GRID_KEYWORDS + _PYTHON_KEYWORDS)
     # Parameters and sizes are checked before anything is read or copied.
     velocity_model, config = _checked(options, velocity_model, grids, projection)
@@ -380,9 +376,7 @@ def relocate(
     )
     origins = _origin_rows(table)
     arrivals = carried_arrivals(tables, origins, channels, PROGRAM)
-    return T.output_results(
-        catalog, tables, {"origins": origins, "arrivals": arrivals}, inplace=inplace
-    )
+    return T.output_results(catalog, tables, {"origins": origins, "arrivals": arrivals})
 
 
 __all__ = ["relocate"]

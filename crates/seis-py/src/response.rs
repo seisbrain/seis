@@ -281,17 +281,15 @@ fn response_spectra<'py>(
 /// ``responses[response_index[i]]`` and sample interval ``delta[i]``;
 /// the parameters as ObsPy's (``water_level`` ``None`` for none,
 /// ``pre_filt`` four corner frequencies). Arrays are float64, float32,
-/// int64, int32 or int16; with ``inplace`` a writeable, contiguous float64
-/// array is processed in place (its output ``None``), any other is
-/// converted to float64 and the result returned. Returns
+/// int64, int32 or int16, never written to; the results are new float64
+/// arrays. Returns
 /// ``{"arrays": [...], "sensitivity_mismatch", "list_extrapolated",
 /// "polynomial_offset": bool per array}``; ``names`` (one per array) name
 /// the trace in error messages.
 #[pyfunction]
 #[pyo3(signature = (arrays, responses, response_index, delta, *, output="VEL",
     water_level=Some(60.0), pre_filt=None, zero_mean=true, taper=true, taper_fraction=0.05,
-    start_stage=None, end_stage=None, names=None, inplace=false,
-    _debug_input_addresses=false))]
+    start_stage=None, end_stage=None, names=None, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn remove_response_arrays<'py>(
     py: Python<'py>,
@@ -308,7 +306,6 @@ fn remove_response_arrays<'py>(
     start_stage: Option<i64>,
     end_stage: Option<i64>,
     names: Option<Vec<String>>,
-    inplace: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = RemoveOptions {
@@ -353,7 +350,6 @@ fn remove_response_arrays<'py>(
         py,
         &ordered,
         Opts {
-            inplace,
             keep_float32: false,
             addresses: _debug_input_addresses,
             splits: false,
@@ -392,15 +388,13 @@ fn remove_response_arrays<'py>(
 
 /// ``Trace.remove_sensitivity``: each array divided by ``divisors[i]``
 /// (numpy's ``data / value``: float32 stays float32, integers become
-/// float64). With ``inplace`` a writeable, contiguous float64 array is
-/// divided in place (its output ``None``). Returns ``{"arrays": [...]}``.
+/// float64), as new arrays. Returns ``{"arrays": [...]}``.
 #[pyfunction]
-#[pyo3(signature = (arrays, divisors, *, inplace=false, _debug_input_addresses=false))]
+#[pyo3(signature = (arrays, divisors, *, _debug_input_addresses=false))]
 fn divide_arrays<'py>(
     py: Python<'py>,
     arrays: Vec<Bound<'py, PyAny>>,
     divisors: &Bound<'py, PyAny>,
-    inplace: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let divisors = array_arg::<f64, Ix1>(divisors, "divisors")?;
@@ -410,7 +404,6 @@ fn divide_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32: true,
             addresses: _debug_input_addresses,
             splits: true,

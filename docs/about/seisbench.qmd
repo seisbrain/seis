@@ -16,7 +16,7 @@ seis does not port or run the models: SeisBench and PyTorch do. `seis.pick.seisb
 
 ## seis streams
 
-SeisBench filters, resamples and merges the stream it is given with ObsPy's methods, in place. seis's versions of these methods return a new stream instead, so SeisBench would skip that preprocessing on an seis Stream: at 200 Hz, PhaseNet's probabilities then differ by up to 0.28 (on the oracle test's synthetic records) from those of the same records as an ObsPy Stream. `pick()` and `characteristic()` therefore hand SeisBench a plain ObsPy Stream sharing the data. Call a model directly on `seis.waveform.to_obspy(st)`, not on an seis Stream.
+SeisBench filters, resamples and merges the stream it is given with ObsPy's methods, in place. seis's versions of these methods return a new stream instead, so SeisBench would skip that preprocessing on an seis Stream: at 200 Hz, PhaseNet's `annotate` then fails, finding the traces still at 200 Hz after its resampling. `pick()` and `characteristic()` therefore hand SeisBench a plain ObsPy Stream with writable copies of the data (`seis.waveform.to_obspy`), since seis's trace data is read-only. Call a model directly on `seis.waveform.to_obspy(st)`, not on an seis Stream.
 
 ## Validation
 

@@ -64,34 +64,20 @@ def test_inputs_reach_rust_without_copies(name, dtype):
 
 
 @pytest.mark.parametrize("name", sorted(KERNELS))
-def test_inplace_writes_into_the_input(name):
-    xs = arrays()
-    copies = [x.copy() for x in xs]
-    out = KERNELS[name](xs, inplace=True, _debug_input_addresses=True)
-    assert out["arrays"] == [None] * len(xs)
-    assert out["_input_addresses"] == [address(x) for x in xs]
-    ref = KERNELS[name](copies)["arrays"]
-    for x, r in zip(xs, ref, strict=True):
-        np.testing.assert_array_equal(x, r)
-
-
-def test_inplace_falls_back_to_new_arrays():
-    # Read-only, strided, float32 and integer inputs cannot be written in
-    # place: a new array comes back and the input is unchanged.
-    ro = np.arange(10.0)
-    ro.flags.writeable = False
-    for x in (ro, np.arange(20.0)[::2], np.arange(10, dtype=np.float32), np.arange(10)):
-        before = x.copy()
-        out = rs.detrend_arrays([x], "demean", inplace=True)["arrays"][0]
-        assert out is not None
-        np.testing.assert_array_equal(x, before)
-
-
-def test_inplace_aliasing_is_rejected():
-    x = np.arange(10.0)
-    with pytest.raises(ValueError, match="shares memory"):
-        rs.detrend_arrays([x, x], "demean", inplace=True)
-    np.testing.assert_array_equal(x, np.arange(10.0))
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_inputs_are_read_only_and_never_written(name, dtype):
+    # Trace data is read-only: the kernels take read-only arrays and never
+    # write to their inputs (no in-place mode).
+    xs = arrays(dtype)
+    before = [x.copy() for x in xs]
+    for x in xs:
+        x.flags.writeable = False
+    out = KERNELS[name](xs)["arrays"]
+    for x, b, a in zip(xs, before, out, strict=True):
+        np.testing.assert_array_equal(x, b)
+        assert not np.shares_memory(a, x)
+    with pytest.raises(TypeError, match="inplace"):
+        KERNELS[name](xs, inplace=True)
 
 
 def test_keep_float32():
@@ -304,7 +290,6 @@ def fuzz_case(d: Draws, outcomes: Counter):
             "sos",
         ]
     )
-    inplace = bool(d.integer(0, 1))
     if entry == "detrend":
         method = d.choice(["simple", "linear", "constant", "demean", "polynomial", "x"])
         call = lambda: rs.detrend_arrays(  # noqa: E731
@@ -313,7 +298,6 @@ def fuzz_case(d: Draws, outcomes: Counter):
             order=d.choice([None, 0, 1, 3, 50, -1]),
             breakpoints=d.choice([None, [0], [3, 1], [100], [-2]]),
             legacy_obspy=bool(d.integer(0, 1)),
-            inplace=inplace,
         )
     elif entry == "taper":
         window = d.choice(
@@ -331,7 +315,6 @@ def fuzz_case(d: Draws, outcomes: Counter):
             p=d.maybe(d.float()),
             sig=d.maybe(d.float()),
             masks=[d.maybe(np.zeros(len(x), bool)) for x in xs],
-            inplace=inplace,
         )
     elif entry == "filter":
         kind = d.choice(["lowpass", "highpass", "bandpass", "bandstop"])
@@ -344,7 +327,6 @@ def fuzz_case(d: Draws, outcomes: Counter):
             freqmax=d.float(),
             corners=d.integer(0, 12),
             zerophase=bool(d.integer(0, 1)),
-            inplace=inplace,
         )
     elif entry == "sos":
         call = lambda: rs.butterworth_sos(  # noqa: E731
@@ -360,14 +342,12 @@ def fuzz_case(d: Draws, outcomes: Counter):
             xs,
             np.array([d.float() for _ in xs], dtype=float),
             d.choice(["differentiate", "integrate"]),
-            inplace=inplace,
         )
     elif entry == "normalize":
         call = lambda: rs.normalize_arrays(  # noqa: E731
             xs,
             norms=d.maybe(np.array([d.float() for _ in xs], dtype=float)),
             masks=[d.maybe(np.arange(len(x)) % 3 == 0) for x in xs],
-            inplace=inplace,
         )
     elif entry == "max":
 
@@ -482,9 +462,7 @@ out.append(pieces.merge(method=1, fill_value="interpolate",
                         interpolation_samples=3))
 long = from_obspy(stream(2, 300_000))  # processed in parallel pieces
 out.append(long.normalize())
-out.append(long.copy().normalize(inplace=True))
 out.append(long.taper(0.5))
-out.append(long.copy().taper(0.5, inplace=True))
 out.append(long.detrend("demean"))
 rows = [[(tr.id, tr.stats.starttime.ns, np.asarray(tr.data)) for tr in s] for s in out]
 pickle.dump(rows, sys.stdout.buffer)

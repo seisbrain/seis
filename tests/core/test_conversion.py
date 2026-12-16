@@ -308,8 +308,7 @@ class TestConvert:
 class TestGeneratedIds:
     """Ids the tables give objects without one reach the output objects."""
 
-    @pytest.mark.parametrize("inplace", [False, True])
-    def test_pick_without_id(self, inplace):
+    def test_pick_without_id(self):
         cat = _awkward_catalog()
         source_pick = cat.events[0].picks[0]
         t = T.to_tables(cat)
@@ -325,18 +324,13 @@ class TestGeneratedIds:
             pick_id=[pid],
             phase="P",
         )
-        out = T.output_results(
-            cat, t, {"origins": origins, "arrivals": arrivals}, inplace=inplace
-        )
+        out = T.output_results(cat, t, {"origins": origins, "arrivals": arrivals})
         event = out.events[0]
         assert event.picks[0].resource_id.id == pid
         arrival = event.origins[-1].arrivals[0]
         assert arrival.pick_id.get_referred_object() is event.picks[0]
-        if inplace:
-            assert event.picks[0] is source_pick and source_pick.resource_id.id == pid
-        else:
-            assert event.picks[0] is not source_pick
-            assert source_pick.resource_id is None
+        assert event.picks[0] is not source_pick
+        assert source_pick.resource_id is None
 
     def test_origin_without_id(self):
         picks = _picks(3)

@@ -1,5 +1,5 @@
-"""The seis.waveform API: drop-in behaviour, inplace, fallbacks, legacy
-mode, warnings, errors and zero copy."""
+"""The seis.waveform API: drop-in behaviour, immutability, fallbacks,
+legacy mode, warnings, errors and zero copy."""
 
 from __future__ import annotations
 
@@ -87,7 +87,8 @@ def test_read_keeps_the_arrays(monkeypatch):
     st = read("anything")
     assert type(st) is Stream
     assert all(type(tr) is Trace for tr in st)
-    assert all(tr.data is d for tr, d in zip(st, datas, strict=True))
+    for tr, d in zip(st, datas, strict=True):
+        assert np.shares_memory(tr.data, d) and not tr.data.flags.writeable
 
 
 def test_read_example():
@@ -99,14 +100,18 @@ def test_converters_share_data_and_copy_stats():
     st0 = real_stream()
     st = from_obspy(st0)
     assert type(st) is Stream and all(type(tr) is Trace for tr in st)
-    assert all(a.data is b.data for a, b in zip(st, st0, strict=True))
+    for a, b in zip(st, st0, strict=True):
+        assert np.shares_memory(a.data, b.data) and not a.data.flags.writeable
+        assert b.data.flags.writeable  # the caller's array keeps its flag
     st[0].stats.station = "CHANGED"
     assert st0[0].stats.station != "CHANGED"
     back = to_obspy(st)
     assert type(back) is obspy.Stream and all(type(tr) is obspy.Trace for tr in back)
-    assert all(a.data is b.data for a, b in zip(back, st0, strict=True))
+    for a, b in zip(back, st0, strict=True):
+        assert a.data.flags.writeable and not np.shares_memory(a.data, b.data)
+        np.testing.assert_array_equal(a.data, b.data)
     tr = from_obspy(st0[0])
-    assert type(tr) is Trace and tr.data is st0[0].data
+    assert type(tr) is Trace and np.shares_memory(tr.data, st0[0].data)
     assert type(to_obspy(tr)) is obspy.Trace
     with pytest.raises(TypeError, match="expected an obspy Trace"):
         from_obspy(np.ones(3))
@@ -114,10 +119,12 @@ def test_converters_share_data_and_copy_stats():
         to_obspy([1])
 
 
-def test_plain_obspy_traces_in_a_stream_come_back_as_seis_traces():
-    st = Stream([trace(50, 0), Trace(np.arange(5.0))])
-    out = st.detrend()
-    assert all(type(tr) is Trace for tr in out)
+def test_plain_obspy_traces_in_a_stream_are_held_as_seis_traces():
+    plain = trace(50, 0)
+    st = Stream([plain, Trace(np.arange(5.0))])
+    assert all(type(tr) is Trace for tr in st)
+    assert np.shares_memory(st[0].data, plain.data) and plain.data.flags.writeable
+    assert all(type(tr) is Trace for tr in st.detrend())
 
 
 def test_subclass_of_trace_is_kept():
@@ -132,13 +139,13 @@ def test_subclass_of_trace_is_kept():
 
 
 # --------------------------------------------------------------------------
-# inplace
+# immutable: new objects, read-only data
 # --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("name", "args", "kwargs"), METHODS)
 @pytest.mark.parametrize("container", ["trace", "stream"])
-def test_input_unchanged_by_default(name, args, kwargs, container):
+def test_input_unchanged(name, args, kwargs, container):
     st = from_obspy(stream(3, 400))
     for tr in st:
         tr.stats.processing = ["earlier"]
@@ -149,120 +156,152 @@ def test_input_unchanged_by_default(name, args, kwargs, container):
     assert out is not obj
     outs = out if container == "stream" else [out]
     ins = obj if container == "stream" else [obj]
+    view = name == "trim" and not kwargs  # one run of the input's samples
     for a, b in zip(outs, ins, strict=True):
         assert a is not b and a.stats is not b.stats
-        assert not np.shares_memory(a.data, b.data)
+        assert np.shares_memory(a.data, b.data) == view
+        assert not a.data.flags.writeable
         assert a.stats.processing[0] == "earlier" and len(a.stats.processing) == 2
 
 
 @pytest.mark.parametrize(("name", "args", "kwargs"), STREAM_ONLY)
-def test_stream_input_unchanged_by_default(name, args, kwargs):
+def test_stream_input_unchanged(name, args, kwargs):
     st = merge_stream() if name == "merge" else from_obspy(stream(3, 400))
     before = snapshot(st)
     out = getattr(st, name)(*args, **kwargs)
     assert snapshot(st) == before and out is not st
     for a in out:
+        assert not a.data.flags.writeable
         assert all(a is not b and not np.shares_memory(a.data, b.data) for b in st)
 
 
-@pytest.mark.parametrize(("name", "args", "kwargs"), METHODS)
-def test_inplace_float64_is_zero_copy(name, args, kwargs):
-    st = from_obspy(stream(3, 400))
-    traces = list(st)
-    addresses = [tr.data.__array_interface__["data"][0] for tr in st]
-    ref = getattr(st.copy(), name)(*args, **kwargs)
-    out = getattr(st, name)(*args, inplace=True, **kwargs)
-    assert out is st
-    assert all(a is b for a, b in zip(st, traces, strict=True))
-    assert_same(out, ref)
-    if name != "trim":
-        assert [tr.data.__array_interface__["data"][0] for tr in st] == addresses
-    tr = from_obspy(trace(300, 1))
-    address = tr.data.__array_interface__["data"][0]
-    assert getattr(tr, name)(*args, inplace=True, **kwargs) is tr
-    if name != "trim":
-        assert tr.data.__array_interface__["data"][0] == address
-
-
-def test_inplace_trim_without_padding_is_a_view():
-    tr = from_obspy(trace(300, 1))
-    data = tr.data
-    tr.trim(T0 + 0.5, T0 + 1.0, inplace=True)
-    assert np.shares_memory(tr.data, data) and tr.data.base is not None
-
-
-@pytest.mark.parametrize(("name", "args", "kwargs"), STREAM_ONLY)
-def test_stream_inplace(name, args, kwargs):
+@pytest.mark.parametrize(("name", "args", "kwargs"), METHODS + STREAM_ONLY)
+def test_inplace_is_gone(name, args, kwargs):
     st = merge_stream() if name == "merge" else from_obspy(stream(3, 400))
-    ref = getattr(st.copy(), name)(*args, **kwargs)
-    out = getattr(st, name)(*args, inplace=True, **kwargs)
-    assert out is st
-    assert_same(out, ref)
+    objs = [st] if (name, args, kwargs) in STREAM_ONLY else [st, st[0]]
+    for obj in objs:
+        before = snapshot(obj)
+        with pytest.raises(TypeError, match="inplace"):
+            getattr(obj, name)(*args, inplace=True, **kwargs)
+        assert snapshot(obj) == before
 
 
-def test_inplace_merge_keeps_unmerged_traces():
+def test_data_is_read_only():
+    x = np.arange(10.0)
+    tr = Trace(x)
+    assert x.flags.writeable and np.shares_memory(tr.data, x)
+    st = Stream([tr, obspy.Trace(np.arange(5.0))])
+    masked = np.ma.masked_array(np.arange(4.0), mask=[0, 1, 0, 0])
+    tr2 = Trace(masked)
+    assert masked.flags.writeable and masked.mask.flags.writeable
+    objs = [tr, *st, tr2, read()[0], from_obspy(trace(5)), copy.deepcopy(tr)]
+    objs += [pickle.loads(pickle.dumps(tr)), tr.copy(), Stream([tr]).copy()[0]]
+    for t in objs:
+        assert type(t) is Trace
+        with pytest.raises(ValueError, match="read-only"):
+            t.data[0] = 1.0
+        with pytest.raises(ValueError, match="read-only"):
+            t.data += 1.0
+    with pytest.raises(ValueError, match="read-only"):
+        tr2.data[0] = np.ma.masked
+    with pytest.raises(ValueError, match="read-only"):
+        tr2.data.mask[0] = True
+    # Assigning stores a read-only view: the caller's array keeps its flag.
+    y = np.ones(3)
+    tr.data = y
+    assert y.flags.writeable and not tr.data.flags.writeable
+    assert np.shares_memory(tr.data, y) and tr.stats.npts == 3
+    tr.data = np.arange(6.0)[::2]  # made contiguous, as in ObsPy
+    assert tr.data.flags.c_contiguous and not tr.data.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        tr.data[0] = 1.0
+
+
+def test_copies_share_the_read_only_data():
+    st = from_obspy(stream(2, 50))
+    cp = st.copy()
+    for a, b in zip(cp, st, strict=True):
+        assert a is not b and a.stats is not b.stats
+        assert np.shares_memory(a.data, b.data) and not a.data.flags.writeable
+    deep = copy.deepcopy(st)
+    assert not any(
+        np.shares_memory(a.data, b.data) for a, b in zip(deep, st, strict=True)
+    )
+
+
+def test_traces_sharing_data():
+    tr = trace(100, 0)
+    st = Stream([tr, Trace(tr.data, header={"station": "B"})])
+    out = st.detrend()
+    assert len(out) == 2
+    np.testing.assert_array_equal(out[0].data, out[1].data)
+
+
+def test_trim_without_padding_is_a_view():
+    tr = from_obspy(trace(300, 1))
+    out = tr.trim(T0 + 0.5, T0 + 1.0)
+    assert np.shares_memory(out.data, tr.data) and not out.data.flags.writeable
+    assert_same(out, trace(300, 1).trim(T0 + 0.5, T0 + 1.0))
+
+
+def test_merge_shares_unmerged_traces():
     a = trace(100, 0, station="A")
     b = trace(100, 1, station="B")
     st = Stream([a, b])
-    st.merge(inplace=True)
-    assert st[0] is a and st[1] is b
+    out = st.merge()
+    assert np.shares_memory(out[0].data, st[0].data)
+    assert np.shares_memory(out[1].data, st[1].data)
     # An overlapping trace with other data stays separate (method -1) but
     # moves onto the first trace's sampling grid, as in ObsPy.
     c = trace(10, 3, station="A", starttime=T0 + 0.05 + 0.00003)
     st = Stream([trace(10, 2, station="A"), c])
-    ref = to_obspy(st).copy().merge(method=-1)
-    st.merge(method=-1, inplace=True)
-    assert st[1] is c and c.stats.starttime == T0 + 0.05
-    assert_same(st, ref)
-
-
-def test_inplace_with_other_dtypes_assigns_new_arrays():
-    for dtype in ("float32", "int32"):
-        ref = trace(100, 0, dtype).taper(0.1)
-        tr = from_obspy(trace(100, 0, dtype))
-        data = tr.data
-        out = tr.taper(0.1, inplace=True)
-        assert out is tr and tr.data is not data
-        assert_same(tr, ref)
-
-
-def test_inplace_on_read_only_data():
-    tr = from_obspy(trace(100, 0))
-    tr.data.flags.writeable = False
-    data = tr.data
-    ref = tr.detrend()
-    out = tr.detrend(inplace=True)
-    assert out is tr and tr.data is not data
+    ref = to_obspy(st).merge(method=-1)
+    out = st.merge(method=-1)
+    assert st[1].stats.starttime == c.stats.starttime
+    assert out[1].stats.starttime == T0 + 0.05
     assert_same(out, ref)
 
 
-def test_inplace_traces_sharing_data():
-    tr = trace(100, 0)
-    st = Stream([tr, Trace(tr.data, header={"station": "B"})])
-    with pytest.raises(ValueError, match="shares memory"):
-        st.detrend(inplace=True)
-    out = st.detrend()
-    assert len(out) == 2
-
-
 def test_obspy_internals_still_work_in_place():
-    # ObsPy's resample and decimate call self.filter expecting it to work
-    # in place; calls from ObsPy's own code get inplace=True.
-    tr = trace(1000, 3)
-    for name, args, kwargs in [
-        ("resample", (40.0,), {"no_filter": False}),
-        ("decimate", (2,), {}),
-    ]:
-        ours = getattr(from_obspy(tr), name)(*args, **kwargs)
-        ref = getattr(tr.copy(), name)(*args, **kwargs)
-        assert_same(ours, ref)
+    # ObsPy's own code calls trim, sort, copy, ... for their effect in
+    # place; those calls change the object ObsPy holds (never an array).
     st = from_obspy(stream(2, 400))
     ref = stream(2, 400)
     t = ref[0].stats.starttime
-    assert_same(st.cutout(t + 1, t + 2), ref.cutout(t + 1, t + 2))
-    assert_same(
-        st.copy().trim(t + 1, t + 2, inplace=True), ref.copy().trim(t + 1, t + 2)
+    before = snapshot(st)
+    ours = st.copy()
+    obspy.Stream.trim(ours, t + 1, t + 2)
+    assert_same(ours, ref.copy().trim(t + 1, t + 2))
+    assert ours[0].data.flags.writeable  # ObsPy may change it further
+    assert_same(st.cutout(t + 1, t + 2), ref.copy().cutout(t + 1, t + 2))
+    assert st == st.copy() and st.get_gaps() == ref.get_gaps()
+    namespace = {"__name__": "obspy.fake", "st": st.copy()}
+    exec("out = st.sort(['station'], reverse=True)\ncp = st[0].copy()", namespace)
+    assert namespace["out"] is namespace["st"]
+    assert namespace["st"][0].stats.station == "S1"
+    assert namespace["cp"].data.flags.writeable
+    assert snapshot(st) == before
+
+
+def test_obspy_round_trip():
+    st = from_obspy(stream(3, 200))
+    plain = to_obspy(st)
+    assert type(plain) is obspy.Stream and all(type(t) is obspy.Trace for t in plain)
+    for a, b in zip(plain, st, strict=True):
+        assert a.data.flags.writeable and not np.shares_memory(a.data, b.data)
+        assert a.stats == b.stats and a.stats is not b.stats
+    # ObsPy's methods change the plain copy in place; st is unchanged.
+    before = snapshot(st)
+    plain.detrend("linear").filter("lowpass", freq=5.0)
+    plain[0].data *= 2.0
+    assert snapshot(st) == before
+    back = from_obspy(plain)
+    assert all(
+        np.shares_memory(a.data, b.data) for a, b in zip(back, plain, strict=True)
     )
+    assert not any(t.data.flags.writeable for t in back)
+    assert all(t.data.flags.writeable for t in plain)
+    assert_same(back, plain)
 
 
 # --------------------------------------------------------------------------
@@ -341,8 +380,6 @@ def test_fallbacks_match_obspy_and_leave_input(name, args, kwargs):
         st = from_obspy(obspy.Stream([tr]))
         assert_same(getattr(st, name)(*args, **kwargs), obspy.Stream([ref]))
         assert snapshot(st) == before
-        assert getattr(ours, name)(*args, inplace=True, **kwargs) is ours
-        assert_same(ours, ref)
 
 
 def test_differentiate_other_methods_raise_like_obspy():
@@ -399,7 +436,7 @@ def test_legacy_obspy_runs_obspy(name, args, kwargs, monkeypatch):
     assert_same(
         getattr(st, name)(*args, legacy_obspy=True, **kwargs), obspy.Stream([ref])
     )
-    assert getattr(st, name)(*args, legacy_obspy=True, inplace=True, **kwargs) is st
+    assert snapshot(st) == before
 
 
 @pytest.mark.parametrize(("name", "args", "kwargs"), STREAM_ONLY)
@@ -538,10 +575,9 @@ def test_empty_traces():
         assert out.stats.npts == 0
         assert out.stats.get("processing") == getattr(tr.copy(), name)(*args, **kwargs)
         st = from_obspy(obspy.Stream([tr, trace(30, 1)]))
-        assert_same(
-            getattr(st, name)(*args, **kwargs),
-            getattr(st.copy(), name)(*args, inplace=True, **kwargs),
-        )
+        out = getattr(st, name)(*args, **kwargs)
+        assert [t.stats.npts for t in out] == [0, 30]
+        assert "processing" not in out[0].stats
 
 
 @pytest.mark.parametrize(
@@ -559,12 +595,9 @@ def test_filter_errors(kwargs, match):
 
 def test_stream_error_names_the_trace():
     st = Stream([trace(20, 0), trace(20, 1, sr=2.0)])
-    with pytest.raises(ValueError, match="trace 1"):
-        st.filter("lowpass", freq=5.0)
-    # Atomic: nothing was modified, even in place.
     before = snapshot(st)
     with pytest.raises(ValueError, match="trace 1"):
-        st.filter("lowpass", freq=5.0, inplace=True)
+        st.filter("lowpass", freq=5.0)
     assert snapshot(st) == before
 
 
@@ -593,7 +626,7 @@ def test_trim_errors_and_types():
     assert len(Stream().slice(T0)) == 0
     with pytest.raises(TypeError, match=r"Stream\.slice"):
         st.slice(1.0, 2.0)
-    assert len(st.trim(T0 + 0.1, inplace=True, nearest_sample=False)) == 2
+    assert len(st.trim(T0 + 0.1, nearest_sample=False)) == 2
 
 
 def test_copy_and_pickle_roundtrip():
@@ -633,13 +666,13 @@ def test_seis_pick_takes_an_seis_stream():
     ("name", "args", "kwargs"),
     [("differentiate", (), {}), ("detrend", ("linear",), {"bp": [3]})],
 )
-def test_failing_batch_changes_nothing_in_place(name, args, kwargs):
+def test_failing_batch_changes_nothing(name, args, kwargs):
     a = Trace(np.array([1.0, 4.0, 9.0, 16.0]))
     b = Trace(np.array([2.0]))
     st = Stream([a, b])
     before = snapshot(st)
     with pytest.raises(ValueError, match="trace 1"):
-        getattr(st, name)(*args, inplace=True, **kwargs)
+        getattr(st, name)(*args, **kwargs)
     assert snapshot(st) == before
 
 
@@ -649,9 +682,10 @@ def test_fallback_restores_classes_when_a_trace_cannot_be_swapped():
 
     first = Trace(np.arange(10.0))
     st = Stream([first, Slotted(np.arange(10.0))])
+    before = snapshot(st)
     with pytest.raises(TypeError):
-        st.detrend("spline", order=2, dspline=5, inplace=True)
-    assert type(first) is Trace
+        st.detrend("spline", order=2, dspline=5)
+    assert type(first) is Trace and snapshot(st) == before
 
 
 def test_copied_stats_equal_a_deep_copy():

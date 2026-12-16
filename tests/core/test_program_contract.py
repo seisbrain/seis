@@ -1,9 +1,10 @@
 """
 The API contract every catalog-taking program keeps (AGENTS.md, "Program
 API conventions"), checked once over a registry with a row per program:
-the result is of the input's kind, ``inplace``, parameters checked before the catalog
-is read, unknown keywords, read-only ``DEFAULTS``, and docstrings that
-document exactly the parameters of their signatures.
+the result is of the input's kind, the input never changed (no ``inplace``),
+parameters checked before the catalog is read, unknown keywords, read-only
+``DEFAULTS``, and docstrings that document exactly the parameters of their
+signatures.
 
 A new program adds a row to :data:`PROGRAMS` (and its package to
 :data:`DOC_PACKAGES`). Program-specific cases stay in the program's own
@@ -12,6 +13,7 @@ tests.
 
 from __future__ import annotations
 
+import copy
 import importlib
 import inspect
 import pickle
@@ -200,7 +202,6 @@ PROGRAMS = {
         bad=(dict(tolerance=-1.0), "tolerance"),
         summary=origins,
         skip={
-            "inplace": f"{_PICK_TABLE}; it has no inplace",
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
         },
@@ -267,10 +268,11 @@ def test_result_kind_is_fixed(prog):
         assert isinstance(result, T.EventTables)
 
 
-@pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles"])
+@pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles", "inplace"])
 def test_no_keyword_chooses_the_return_type(name):
     """No public program or core function takes a keyword that chooses its
-    return type: other kinds come from ``seis.core.to_obspy``,
+    return type, and none changes the input (``inplace``, everything is
+    immutable): other kinds come from ``seis.core.to_obspy``,
     ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
     take-off angles from their own functions
     (``seis.core.grid.travel_time_and_angles``,
@@ -306,36 +308,46 @@ def test_result_is_of_the_input_kind(prog, kind):
     assert (np.abs(times - want_times) < 10_000).all()
 
 
-def test_input_is_unchanged(prog):
-    """Without ``inplace`` the input is left as it was."""
-    given = fresh(prog.data().input)
-    before = pickle.dumps(given)
+def _assert_equal_input(given, before) -> None:
+    """``given`` equals its deepcopy ``before``: a catalog, event tables or
+    a DataFrame."""
+    if isinstance(given, pd.DataFrame):
+        pd.testing.assert_frame_equal(given, before)
+    elif isinstance(given, T.EventTables):
+        for name, df in given.as_dict().items():
+            pd.testing.assert_frame_equal(df, before.as_dict()[name], obj=name)
+    else:
+        assert given == before
+
+
+@pytest.mark.parametrize("kind", [None, "tables"])
+def test_input_is_unchanged(prog, kind):
+    """The input equals a deep copy taken before the call: no function
+    changes its input."""
+    if kind is not None:
+        skip_unless_applies(prog, "input kinds")
+    given = fresh(prog.data().input, kind)
+    before = copy.deepcopy(given)
+    pickled = pickle.dumps(given)
     result = prog.run(given)
     assert result is not given
-    assert pickle.dumps(given) == before
+    _assert_equal_input(given, before)
+    assert pickle.dumps(given) == pickled
 
 
-@pytest.mark.parametrize("kind", ["obspy", "tables"])
-def test_inplace_returns_the_input(prog, kind):
-    """``inplace=True`` changes and returns the input itself, with the
-    result ``inplace=False`` gives."""
-    skip_unless_applies(prog, "inplace")
-    data = prog.data()
-    want = prog.summary(prog.run(fresh(data.input, kind)))
-    given = fresh(data.input, kind)
-    same = prog.run(given, inplace=True)
-    assert same is given
-    assert_same_summary(prog.summary(given), want)
+def test_inplace_is_gone(prog):
+    """Everything is immutable: ``inplace`` is an unknown keyword."""
+    with pytest.raises(TypeError, match="inplace"):
+        prog.run(fresh(prog.data().input), inplace=True)
 
 
-@pytest.mark.parametrize("inplace", [False, True])
-def test_bad_parameter_raises_before_the_catalog_is_read(prog, inplace):
+def test_bad_parameter_raises_before_the_catalog_is_read(prog):
     skip_unless_applies(prog, "unreadable")
     with pytest.raises(AssertionError, match="was read"):
         prog.run(Unreadable())  # the sentinel is reached without the error
     kw, match = prog.bad
     with pytest.raises(ValueError, match=match):
-        prog.run(Unreadable(), inplace=inplace, **kw)
+        prog.run(Unreadable(), **kw)
 
 
 def _run_with_stations(prog: Program, stations):

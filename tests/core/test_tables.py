@@ -960,7 +960,8 @@ class TestMappingInput:
     def test_repr_and_copy(self, full_tables):
         assert "picks=9" in repr(full_tables)
         c = full_tables.copy()
-        assert c is not full_tables and c.picks is full_tables.picks
+        assert c is not full_tables and c.picks is not full_tables.picks
+        pd.testing.assert_frame_equal(c.picks, full_tables.picks)
 
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):
@@ -971,10 +972,7 @@ class TestOutput:
     def test_check_input(self, full, full_tables):
         assert T.check_input(full) == "obspy"
         assert T.check_input({}) == "tables"
-        assert T.check_input(full, inplace=True) == "obspy"
-        assert T.check_input(full_tables, inplace=True) == "tables"
-        with pytest.raises(ValueError, match="inplace=True"):
-            T.check_input({}, inplace=True)
+        assert T.check_input(full_tables) == "tables"
         with pytest.raises(TypeError, match="expected an ObsPy"):
             T.check_input(42)
 
@@ -1104,7 +1102,8 @@ class TestResults:
     def test_attach(self, full_tables):
         results = _results(full_tables)
         out = T.attach(full_tables, results)
-        assert out is not full_tables and out.picks is full_tables.picks
+        assert out is not full_tables and out.picks is not full_tables.picks
+        pd.testing.assert_frame_equal(out.picks, full_tables.picks)
         assert len(out.origins) == len(full_tables.origins) + 3
         new = results["origins"]["resource_id"].tolist()
         assert out.events["preferred_origin_id"].tolist() == new
@@ -1117,10 +1116,12 @@ class TestResults:
         # The input is unchanged.
         assert len(full_tables.origins) == 9
 
-    def test_attach_inplace(self, full_tables):
+    def test_attach_leaves_the_tables(self, full_tables):
         t = full_tables.copy()
-        out = T.attach(t, _results(t), inplace=True)
-        assert out is t and len(t.origins) == 12
+        before = t.copy()
+        out = T.attach(t, _results(t))
+        assert out is not t and len(out.origins) == 12
+        assert_tables_equal(t, before)
 
     def test_attach_errors(self, full_tables):
         with pytest.raises(ValueError, match="unknown tables"):
@@ -1220,18 +1221,21 @@ class TestResults:
         assert out.events[1] is not source.events[1]
         assert out.events[1].origins[0] is source.events[1].origins[0]
 
-    def test_output_results_inplace(self, full_tables):
-        source = T.to_pydantic(full_tables)
-        out = T.output_results(source, full_tables, _results(full_tables), inplace=True)
-        assert out is source and len(source.events[0].origins) == 4
-        cat = T.to_obspy(full_tables)
-        out = T.output_results(
-            cat, T.to_tables(cat), _results(full_tables), inplace=True
-        )
-        assert out is cat and len(cat.events[0].origins) == 4
-        assert str(cat.events[0].preferred_origin_id).startswith("smi:local/seis/test/")
-        t = full_tables.copy()
-        assert T.output_results(t, t, _results(t), inplace=True) is t
+    @pytest.mark.parametrize("kind", ["pydantic", "obspy", "tables"])
+    def test_output_results_leaves_the_input(self, full_tables, kind):
+        source = as_kind(T.to_obspy(full_tables), kind)
+        before = copy.deepcopy(source)
+        out = T.output_results(source, T.to_tables(source), _results(full_tables))
+        assert out is not source
+        if kind == "tables":
+            assert len(out.origins) == 12
+            assert_tables_equal(source, before)
+            return
+        assert len(out.events[0].origins) == 4
+        assert source == before and len(source.events[0].origins) == 3
+        rid = out.events[0].preferred_origin_id.id
+        assert rid.startswith("smi:local/seis/test/")
+        assert source.events[0].preferred_origin_id.id != rid
 
     def test_output_results_single_event(self, full, full_tables):
         event = copy.deepcopy(full.events[0])
@@ -1717,12 +1721,12 @@ class TestRepeatedIds:
 
 
 class TestResultFields:
-    def test_inplace_pydantic_keeps_fields_set(self, full):
+    def test_pydantic_keeps_fields_set(self, full):
         cat = sc.Catalog.model_validate(full)
         t = T.to_tables(cat)
         results = _one_origin(t)
-        T.output_results(cat, t, results, inplace=True)
-        dumped = cat.events[0].model_dump(exclude_unset=True)
+        out = T.output_results(cat, t, results)
+        dumped = out.events[0].model_dump(exclude_unset=True)
         assert len(dumped["origins"]) == 4
         assert (
             dumped["preferred_origin_id"]["id"]
@@ -2279,19 +2283,6 @@ class TestCopiedOriginReferences:
             assert out.events[0].preferred_origin() is out.events[0].origins[0]
             assert other.preferred_origin() is origin
 
-    def test_inplace_needs_no_copy(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            cat = self._catalog("bare")
-            t = T.to_tables(cat)
-            eid = t.events["event_id"].iloc[0]
-            results = {
-                "events": T.new_rows("events", "p", event_id=[eid], comments="x")
-            }
-            out = T.output_results(cat, t, results, inplace=True)
-            assert out is cat
-            self._assert_resolve_within(cat.events[0])
-
 
 class TestPlanCache:
     def test_a_concurrent_caller_never_sees_a_partial_plan(self, monkeypatch):
@@ -2349,7 +2340,7 @@ class TestPlanCache:
 
 class TestOutputLists:
     """
-    An output (``inplace=False``) shares objects with the input but no
+    An output shares objects with the input but no
     list: appending to any of its lists never reaches the input.
     """
 
@@ -2399,11 +2390,13 @@ class TestOutputLists:
         assert out.picks == event.picks
 
     @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_inplace_is_the_input(self, full, kind):
+    def test_without_results_the_input_is_left(self, full, kind):
         source = full if kind == "obspy" else T.to_pydantic(T.to_tables(full))
+        before = copy.deepcopy(source)
         picks = source.events[0].picks
-        out = T.output_results(source, T.to_tables(source), {}, inplace=True)
-        assert out is source and out.events[0].picks is picks
+        out = T.output_results(source, T.to_tables(source), {})
+        assert out is not source and out.events[0].picks is not picks
+        assert source == before and source.events[0].picks is picks
 
     def test_obspy_copy_ids_bind_to_the_copy(self, full):
         out = T.output_results(full, T.to_tables(full), {})
@@ -2613,9 +2606,9 @@ class TestRepeatedIdBinding:
         assert target.time == T0
 
 
-class TestSharedObjectsInplace:
-    """An id-less object shared by two events, attached in place: each
-    event's object carries the id its tables gave it."""
+class TestSharedObjects:
+    """An id-less object shared by two events: each output event's object
+    carries the id its tables gave it."""
 
     @staticmethod
     def _catalog():
@@ -2637,8 +2630,9 @@ class TestSharedObjectsInplace:
         cat = self._catalog()
         t = T.to_tables(cat)
         assert t.picks["resource_id"].tolist() == ["smi:x/e/pick/0", "smi:x/f/pick/0"]
-        out = T.output_results(cat, t, _one_origin(t), inplace=True)
-        assert out is cat
+        out = T.output_results(cat, t, _one_origin(t))
+        assert out is not cat
+        assert [p.resource_id for e in cat.events for p in e.picks] == [None, None]
         for event in out.events:
             eid = event.resource_id.id
             rows = {
@@ -2745,8 +2739,7 @@ class TestReferencesToCopies:
         assert out.origins[0].time == T0
         assert magnitude.origin_id.get_referred_object() is second  # the caller's
 
-    @pytest.mark.parametrize("inplace", [False, True])
-    def test_existing_references_follow_copies(self, inplace):
+    def test_existing_references_follow_copies(self):
         # e and f share an id-less pick and origin; f's amplitude and focal
         # mechanism name (and are bound to) them by f's ids of the tables.
         rid = ev.ResourceIdentifier
@@ -2762,15 +2755,14 @@ class TestReferencesToCopies:
         f.focal_mechanisms = [ev.FocalMechanism(triggering_origin_id=origin_id)]
         cat = ev.Catalog(events=[e, f])
         t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r2/e", "smi:r2/f"), inplace=inplace)
+        out = T.output_results(cat, t, _notes("smi:r2/e", "smi:r2/f"))
         g = out.events[1]
         assert g.picks[0].resource_id.id == pick_id.id
         assert g.amplitudes[0].pick_id.get_referred_object() is g.picks[0]
         mechanism = g.focal_mechanisms[0]
         assert mechanism.triggering_origin_id.get_referred_object() is g.origins[0]
 
-    @pytest.mark.parametrize("inplace", [False, True])
-    def test_events_without_results_carry_their_ids(self, inplace):
+    def test_events_without_results_carry_their_ids(self):
         pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
         events = [
             ev.Event(resource_id=ev.ResourceIdentifier(f"smi:r3/{x}"), picks=[pick])
@@ -2778,7 +2770,7 @@ class TestReferencesToCopies:
         ]
         cat = ev.Catalog(events=events)
         t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r3/e"), inplace=inplace)
+        out = T.output_results(cat, t, _notes("smi:r3/e"))
         assert [e.picks[0].resource_id.id for e in out] == [
             "smi:r3/e/pick/0",
             "smi:r3/f/pick/0",
@@ -2808,12 +2800,11 @@ def test_alien_arrival_of_a_dropped_pick_skips_the_event():
     assert len(t.events) == 0
 
 
-def test_inplace_rebinds_the_callers_objects():
+def test_rebinding_leaves_the_callers_objects():
     # e and f share an id-less pick. f's own amplitude and origin (with an
     # arrival) name f's id of it, bound to it; an amplitude held by both
-    # events names it too. In place, f's own objects stay the caller's
-    # objects, rebound to f's copy of the pick; the shared amplitude is
-    # copied for f and left as it was in e.
+    # events names it too. The output's f holds copies rebound to its copy
+    # of the pick; the caller's objects keep their references.
     rid = ev.ResourceIdentifier
     pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
     e, f = (ev.Event(resource_id=rid(f"smi:r5/{x}")) for x in "ef")
@@ -2831,19 +2822,22 @@ def test_inplace_rebinds_the_callers_objects():
     f.amplitudes, f.origins = [amplitude, both], [origin]
     e.amplitudes = [both]
     cat = ev.Catalog(events=[e, f])
-    out = T.output_results(cat, T.to_tables(cat), {}, inplace=True)
-    assert out is cat and e.picks[0] is pick
-    mine = f.picks[0]
+    out = T.output_results(cat, T.to_tables(cat), {})
+    g = out.events[1]
+    mine = g.picks[0]
     assert mine is not pick and mine.resource_id.id == "smi:r5/f/pick/0"
-    assert f.amplitudes[0] is amplitude and f.origins[0] is origin
-    assert origin.arrivals[0] is arrival
-    for held in (amplitude, arrival, f.amplitudes[1]):
-        assert held.pick_id.get_referred_object() is mine
-    assert f.amplitudes[1] is not both and e.amplitudes[0] is both
-    assert both.pick_id.get_referred_object() is pick
+    held = (g.amplitudes[0], g.origins[0].arrivals[0], g.amplitudes[1])
+    for obj in held:
+        assert obj.pick_id.get_referred_object() is mine
+    # The caller's objects are as they were.
+    assert e.picks[0] is pick and f.picks[0] is pick and pick.resource_id is None
+    assert f.amplitudes == [amplitude, both] and f.origins == [origin]
+    assert origin.arrivals == [arrival] and e.amplitudes == [both]
+    for obj in (amplitude, both, arrival):
+        assert obj.pick_id.get_referred_object() is pick
 
 
-def test_inplace_copies_a_nested_object_shared_between_events():
+def test_a_nested_object_shared_between_events_is_copied():
     # e and f share an id-less pick (so f gets a copy and is relinked) and,
     # through their distinct focal mechanisms, one moment tensor whose
     # reference names their origins' common id, bound to e's origin.
@@ -2865,12 +2859,14 @@ def test_inplace_copies_a_nested_object_shared_between_events():
     cat = ev.Catalog(events=[e, f])
     # (After the events, which scope their references to themselves.)
     derived.set_referred_object(origins[0], warn=False)
-    T.output_results(cat, T.to_tables(cat), {}, inplace=True)
-    assert e.focal_mechanisms[0].moment_tensor is tensor
-    assert tensor.derived_origin_id.get_referred_object() is e.origins[0]
-    mine = f.focal_mechanisms[0].moment_tensor
+    out = T.output_results(cat, T.to_tables(cat), {})
+    g = out.events[1]
+    assert tensor.derived_origin_id.get_referred_object() is origins[0]
+    mine = g.focal_mechanisms[0].moment_tensor
     assert mine is not tensor
-    assert mine.derived_origin_id.get_referred_object() is f.origins[0]
+    assert mine.derived_origin_id.get_referred_object() is g.origins[0]
+    assert e.focal_mechanisms[0].moment_tensor is tensor
+    assert f.focal_mechanisms[0].moment_tensor is tensor
 
 
 def _random_shared_catalog(rnd):
@@ -2935,18 +2931,19 @@ def _random_shared_catalog(rnd):
 
 @settings(max_examples=60, deadline=None)
 @given(st.randoms(use_true_random=False))
-def test_inplace_relink_with_random_sharing(rnd):
-    """In place, every event's references to its own ids resolve within
-    the event, at any depth, whatever is shared between events."""
-    cat, reused = _random_shared_catalog(rnd)
+def test_relink_with_random_sharing(rnd):
+    """In the output, every event's references to its own ids resolve
+    within the event, at any depth, whatever is shared between events; the
+    caller's events keep their objects."""
+    cat, _ = _random_shared_catalog(rnd)
     t = T.to_tables(cat)
     before = [
         (e.focal_mechanisms[0], e.amplitudes[0], e.origins[0].arrivals[0]) for e in cat
     ]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
-        T.output_results(cat, t, {}, inplace=True)
-        for event, handles in zip(cat, before, strict=True):
+        out = T.output_results(cat, t, {})
+        for event, old_event, handles in zip(out, cat, before, strict=True):
             lists = {
                 "picks": {p.resource_id.id: p for p in event.picks},
                 "origins": {o.resource_id.id: o for o in event.origins},
@@ -2962,8 +2959,21 @@ def test_inplace_relink_with_random_sharing(rnd):
                 target = lists[name].get(ref.id)
                 if target is not None:  # (an id of the event's own)
                     assert ref.get_referred_object() is target
-            # Objects of the event alone stay the caller's objects.
-            now = (mechanism, event.amplitudes[0], event.origins[0].arrivals[0])
-            for old, new in zip(handles, now, strict=True):
-                if id(old) not in reused:
-                    assert new is old
+            # The caller's event keeps its objects.
+            now = (
+                old_event.focal_mechanisms[0],
+                old_event.amplitudes[0],
+                old_event.origins[0].arrivals[0],
+            )
+            assert all(a is b for a, b in zip(handles, now, strict=True))
+
+
+def test_copies_and_attached_tables_own_their_frames():
+    t = T.EventTables(picks=pd.DataFrame({"event_id": ["e"], "time": [0.0]}))
+    new = T.attach(t, {})
+    for other in (t.copy(), new):
+        for name, frame in other.as_dict().items():
+            assert frame is not getattr(t, name)
+        other.picks.loc[0, "station"] = "CHANGED"
+        other.events["extra"] = 1
+    assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events

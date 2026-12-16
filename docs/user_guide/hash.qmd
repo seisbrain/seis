@@ -81,7 +81,7 @@ plt.show()
 
 ## Choose the main options
 
-`None` takes the value in `seis.source.hash.DEFAULTS` ([Results and inplace](basics.qmd#results-and-inplace)).
+`None` takes the value in `seis.source.hash.DEFAULTS` ([Results](basics.qmd#results)).
 
 | Option | Default | Meaning |
 |---|---|---|

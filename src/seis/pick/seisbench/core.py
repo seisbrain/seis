@@ -252,7 +252,8 @@ def annotations(stream) -> Stream:
 
 
 def _plain(stream) -> obspy.Stream:
-    """``stream`` as a plain ObsPy Stream (no data copied), for SeisBench."""
+    """``stream`` as a plain ObsPy Stream with writable copies of the data, which
+    SeisBench changes in place."""
     if not isinstance(stream, obspy.Stream):
         raise TypeError(
             f"SeisBench models take an obspy Stream, not {type(stream).__name__}"
@@ -297,9 +298,9 @@ def characteristic(model, stream, **params) -> Stream:
     Notes
     -----
     SeisBench preprocesses in place with ObsPy's methods, whose seis
-    versions return a new stream instead; an seis Stream is therefore
-    given to SeisBench as a plain ObsPy Stream sharing its data (the
-    model works on a copy, unless given ``copy=False``).
+    versions return a new stream instead, and seis's trace data is
+    read-only; an seis Stream is therefore given to SeisBench as a plain
+    ObsPy Stream with writable copies of its data (`seis.waveform.to_obspy()`).
 
     Examples
     --------

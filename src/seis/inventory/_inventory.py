@@ -31,6 +31,7 @@ import copy
 import fnmatch
 import glob
 import io
+import sys
 import threading
 import types
 import warnings
@@ -459,6 +460,13 @@ def _view(inv: Inventory) -> _View | None:
     return view
 
 
+def _obspy_caller() -> bool:
+    """Whether the method calling this was called from ObsPy's own code,
+    which expects ObsPy's change in place."""
+    name = sys._getframe(2).f_globals.get("__name__", "")
+    return name == "obspy" or name.startswith("obspy.")
+
+
 class Inventory(obspy.Inventory):
     """
     An `obspy.Inventory` whose networks may not be built yet.
@@ -486,6 +494,49 @@ class Inventory(obspy.Inventory):
     def __len__(self) -> int:
         view = _view(self)
         return super().__len__() if view is None else len(view.tree())
+
+    # ObsPy's methods that add networks to the inventory return a new one,
+    # as seis objects are immutable (ObsPy's own code still gets its change
+    # in place).
+
+    def _new(self) -> Inventory:
+        """A copy of this inventory with its own list of networks (the
+        networks themselves shared)."""
+        new = copy.copy(self)
+        new.networks = list(self.networks)
+        return new
+
+    def __iadd__(self, other):
+        if _obspy_caller():
+            return super().__iadd__(other)
+        return obspy.Inventory.__iadd__(self._new(), other)
+
+    def __add__(self, other):
+        return obspy.Inventory.__iadd__(self._new(), other)
+
+    def extend(self, network_list):
+        """
+        Return a new inventory with more networks.
+
+        Unlike ObsPy's, it does not change this inventory. See
+        `obspy.core.inventory.inventory.Inventory.extend()`.
+
+        Parameters
+        ----------
+        network_list : obspy.Inventory or list of obspy.core.inventory.Network
+            The networks to add.
+
+        Returns
+        -------
+        Inventory
+            A new inventory; this one is unchanged.
+        """
+        if _obspy_caller():
+            super().extend(network_list)
+            return self
+        new = self._new()
+        obspy.Inventory.extend(new, network_list)
+        return new
 
     def get_contents(self) -> dict:
         view = _view(self)

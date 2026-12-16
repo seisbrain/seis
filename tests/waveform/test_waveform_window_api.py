@@ -643,7 +643,9 @@ def test_cluster_errors_name_the_traces():
     ):
         wf.cluster(st)
     st = shifted_stream([5.0, 5.1, 5.2])
-    st[2].data[5] = np.nan
+    data = st[2].data.copy()
+    data[5] = np.nan
+    st[2].data = data
     with pytest.raises(ValueError, match=r"non-finite samples in XX.S02..HHZ;"):
         wf.cluster(st)
     st = shifted_stream([5.0, 5.1])

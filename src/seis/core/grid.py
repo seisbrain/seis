@@ -165,7 +165,7 @@ def make_grid(
     ----------
     data : array_like
         The values, a float32 or float64 array (float32 for angle grids), used
-        without a copy.
+        without a copy: the grid holds a read-only view of them.
     origin : sequence of float
         Coordinate of the first node of each axis in m, one value per dim.
     spacing : sequence of float
@@ -193,7 +193,8 @@ def make_grid(
     ValueError
         If the grid type, dims, origin, spacing or attrs are not valid.
     """
-    data = np.asarray(data)
+    data = np.asarray(data).view()
+    data.flags.writeable = False  # (seis objects are immutable)
     if grid_type not in GRID_TYPES:
         raise ValueError(
             f"unknown grid type {grid_type!r}; expected one of {GRID_TYPES}"

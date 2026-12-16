@@ -1,7 +1,7 @@
 """Waveform processing: `seis.Stream` methods against ObsPy's on the same
-streams (random walks at 100 Hz). Both work in place on a fresh copy made
-before each repetition (not timed): ObsPy's methods change the stream, and
-seis's do so with ``inplace=True``. ``crates/seis-waveform/benches`` times
+streams (random walks at 100 Hz). ObsPy's methods change the stream in place,
+on a fresh copy made before each repetition (not timed); seis's return a
+new stream and leave the input unchanged. ``crates/seis-waveform/benches`` times
 more methods with these generators."""
 
 from __future__ import annotations
@@ -96,13 +96,13 @@ def setup(case, size):
 
 def prepare(case, inputs, impl):
     obspy_stream, seis_stream, method, args, kwargs = inputs
-    stream = seis_stream if impl == "seis" else obspy_stream
-    return stream.copy(), method, args, kwargs
+    stream = seis_stream if impl == "seis" else obspy_stream.copy()
+    return stream, method, args, kwargs
 
 
 def run_seis(case, inputs, threads):
     stream, method, args, kwargs = inputs
-    getattr(stream, method)(*args, inplace=True, **kwargs)
+    getattr(stream, method)(*args, **kwargs)
 
 
 def run_original(case, inputs, threads):

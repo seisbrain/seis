@@ -163,9 +163,8 @@ def _trace_inputs(traces: list[Trace]) -> tuple[list[np.ndarray], np.ndarray]:
 
 
 def moment_magnitude(m0):
-    """
-    Moment magnitude of seismic moments, IASPEI (2013):
-    ``Mw = (2/3) (log10 M0 - 9.1)``.
+    r"""
+    Moment magnitude of seismic moments (IASPEI, 2013).
 
     Parameters
     ----------
@@ -176,6 +175,18 @@ def moment_magnitude(m0):
     -------
     float or numpy.ndarray
         The moment magnitudes; NaN for moments that are not positive.
+
+    Notes
+    -----
+    The IASPEI (2013, eq. 7a) standard form of Hanks & Kanamori (1979):
+
+    $$
+    M_w = \tfrac{2}{3} \left( \log_{10} M_0 - 9.1 \right),
+    $$
+
+    with $M_0$ in N·m. Hanks & Kanamori's eq. 7,
+    $M_w = \tfrac{2}{3} \log_{10} M_0 - 10.7$ with $M_0$ in dyn·cm, has 9.05
+    in place of 9.1 in N·m, so its $M_w$ is 0.033 higher.
 
     Examples
     --------
@@ -189,7 +200,7 @@ def moment_magnitude(m0):
 def seismic_moment(mw):
     """
     Seismic moment of moment magnitudes, the inverse of
-    `moment_magnitude()`: ``M0 = 10^(1.5 Mw + 9.1)``.
+    `moment_magnitude()`.
 
     Parameters
     ----------
@@ -200,16 +211,21 @@ def seismic_moment(mw):
     -------
     float or numpy.ndarray
         The seismic moments (N·m).
+
+    Notes
+    -----
+    $$
+    M_0 = 10^{1.5 M_w + 9.1}
+    $$
+
+    in N·m (IASPEI, 2013, eq. 7a).
     """
     return _elementwise(_src.seismic_moment, mw)
 
 
 def energy_magnitude(energy):
-    """
-    Energy magnitude of radiated energies (Choy & Boatwright, 1995):
-    ``Me = (2/3) (log10 Er - 4.4)``, their regression
-    ``log10 Er = 4.4 + 1.5 Ms`` with Me for Ms. (The NEIC's earlier
-    ``(2/3) log10 Er - 2.9`` rounds the constant 2.933: 0.033 lower.)
+    r"""
+    Energy magnitude of radiated energies (Choy & Boatwright, 1995).
 
     Parameters
     ----------
@@ -220,21 +236,32 @@ def energy_magnitude(energy):
     -------
     float or numpy.ndarray
         The energy magnitudes; NaN for energies that are not positive.
+
+    Notes
+    -----
+    $$
+    M_e = \tfrac{2}{3} \left( \log_{10} E_R - 4.4 \right),
+    $$
+
+    with $E_R$ in J: Choy & Boatwright's (1995) regression
+    $\log_{10} E_R = 4.4 + 1.5 M_s$ with $M_e$ in place of $M_s$
+    (Choy & Boatwright, 2012, NMSOP-2 IS 3.6, eqs. 9–11), as the GFZ and the
+    NEIC use it (Di Giacomo et al., 2010, eq. 3). The NEIC's earlier
+    $\tfrac{2}{3} \log_{10} E_R - 2.9$ (their eq. 2) rounds the constant 2.933
+    to 2.9 and so gives an Me 0.033 higher.
     """
     return _elementwise(_src.energy_magnitude, energy)
 
 
 def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
-    """
+    r"""
     The source spectrum with whole-path attenuation, in moment-magnitude
-    units as the fits use it:
-    ``Mw - (2/3) (1/γ) log10(1 + (f / fc)^(γ n)) - (2/3) π f t* log10(e)``.
+    units as the fits use it.
 
-    The moment spectrum is ``M0 / (1 + (f / fc)^(γ n))^(1/γ) · exp(-π f
-    t*)``; this is its `moment_magnitude()`. The default, ``n = 2`` and
-    ``γ = 1``, is Brune's; ``n = 2`` and ``γ = 2`` is Boatwright's, with a
-    sharper corner. Without attenuation (``t_star=0``) the moment falls as
-    ``f^-n`` above the corner and is ``M0 / 2^(1/γ)`` at it.
+    The default, $n = 2$ and $\gamma = 1$, is Brune's; $n = 2$ and
+    $\gamma = 2$ is Boatwright's, with a sharper corner. Without attenuation
+    (`t_star=0`) the moment falls as $f^{-n}$ above the corner and is
+    $M_0 / 2^{1/\gamma}$ at it.
 
     Parameters
     ----------
@@ -258,8 +285,23 @@ def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
 
     Notes
     -----
-    The general shape is eq. 5 of Prieto et al. (2004); ``γ = 1`` is
-    Brune (1970) and ``γ = 2`` Boatwright (1980).
+    The moment spectrum
+
+    $$
+    M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}}
+    \, e^{-\pi f t^*}
+    $$
+
+    (the source term is eq. 5 of Prieto et al., 2004; $\gamma = 1$ is
+    Brune, 1970, and $\gamma = 2$ Boatwright, 1980), returned as its
+    `moment_magnitude()`:
+
+    $$
+    M_w(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[ 1 + (f/f_c)^{\gamma n} \right]
+    - \frac{2}{3} \, \pi f t^* \log_{10} e,
+    $$
+
+    with $f$ and $f_c$ in Hz and $t^*$ in s.
 
     Examples
     --------
@@ -306,11 +348,8 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
 
 
 def local_magnitude(amplitude, distance, *, distance_correction=None):
-    """
-    Local magnitude of peak Wood-Anderson amplitudes:
-    ``ML = log10(A) + a log10(r / 100) + b (r - 100) + c`` with ``A`` in mm
-    and ``r`` the hypocentral distance in km, as the formula is published
-    (``distance`` is given in m and converted).
+    r"""
+    Local magnitude of peak Wood-Anderson amplitudes.
 
     The amplitudes are those of `wood_anderson()`, at its static
     magnification of 2080 (Uhrhammer & Collins, 1990).
@@ -322,20 +361,39 @@ def local_magnitude(amplitude, distance, *, distance_correction=None):
     distance : float or array_like
         Hypocentral distance (m).
     distance_correction : str, optional
-        The ``-log10 A0`` curve: ``"hutton_boore_1987"`` (default; a =
-        1.110, b = 0.00189 /km, c = 3.0; Hutton & Boore, 1987, southern
-        California), ``"bakun_joyner_1984"`` (a = 1.0, b = 0.00301 /km,
-        c = 3.0; central California, as ObsPy's ``estimate_magnitude``) or
-        ``"iaspei_2013"`` (the IASPEI standard,
-        ``ML = log10(A) + 1.11 log10(r) + 0.00189 r - 2.09`` with ``A`` in
-        nm at a magnification of 1, the amplitude divided by 2080; within
-        0.001 of ``"hutton_boore_1987"``).
+        The $-\log_{10} A_0$ curve: ``"hutton_boore_1987"`` (default;
+        $a = 1.110$, $b = 0.00189$ /km, $c = 3.0$; Hutton & Boore, 1987,
+        southern California), ``"bakun_joyner_1984"`` ($a = 1.0$,
+        $b = 0.00301$ /km, $c = 3.0$; central California, as ObsPy's
+        ``estimate_magnitude``) or ``"iaspei_2013"`` (the IASPEI standard;
+        within 0.001 of ``"hutton_boore_1987"``). See Notes.
 
     Returns
     -------
     float or numpy.ndarray
         The local magnitudes; NaN where the amplitude or distance is not
         positive.
+
+    Notes
+    -----
+    The formulas keep their published units: $A$ the zero-to-peak
+    Wood-Anderson amplitude in mm and $r$ the hypocentral distance in km
+    (``amplitude`` and ``distance`` are given in m and converted). Hutton &
+    Boore (1987, eqs. 1 and 3, without station corrections) and Bakun &
+    Joyner (1984):
+
+    $$
+    M_L = \log_{10} A + a \log_{10}\!\left( \frac{r}{100} \right) + b \, (r - 100) + c.
+    $$
+
+    IASPEI (2013, eq. 1), with $A_{\mathrm{nm}}$ the amplitude in nm at a
+    static magnification of 1 (the amplitude divided by 2080):
+
+    $$
+    M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09.
+    $$
+
+    Its constant is Hutton & Boore's at a magnification of 2080 (−2.091).
     """
     params = DEFAULTS.collect(locals(), ["distance_correction"])
     _src.check_local_params(**params)
@@ -834,25 +892,20 @@ def fit_spectra(
     energy_freq_max=None,
     **kwargs,
 ) -> pd.DataFrame:
-    """
+    r"""
     Fit a source model with whole-path attenuation (Brune's by default) to
     each combined spectrum, and derive its source parameters, as
     SourceSpec does.
 
-    Each spectrum is corrected for geometric spreading and converted to
-    moment-magnitude units, ``Mw(f) = (2/3) (log10(C G(r, f) S(f)) - 9.1)``
-    with the moment coefficient ``C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F
-    R)`` (source and receiver density and phase velocity, free-surface
-    factor F, radiation coefficient R), and fitted by weighted least
-    squares with `source_spectrum()` of the shape ``n``, ``gamma`` for
-    Mw, the corner frequency fc and t*. The derived parameters: M0
-    (`seismic_moment()`), the source radius ``a = k β / fc`` (β the S
-    velocity at the source), the static stress drop ``Δσ = 7 M0 / (16
-    a³)`` (Eshelby, 1957), the quality factor ``Q = T / t*``, the radiated
-    energy (Boatwright et al., 2002; Lancieri et al., 2012, with the
-    finite-bandwidth correction of Di Bona & Rovelli, 1988, of the fitted
-    shape), its `energy_magnitude()` and the apparent stress
-    ``σa = μ Er / M0`` (``μ = ρ β²``).
+    Each spectrum is corrected for geometric spreading, converted to
+    moment-magnitude units and fitted by weighted least squares with
+    `source_spectrum()` of the shape ``n``, ``gamma`` for $M_w$, the corner
+    frequency $f_c$ and $t^*$. The derived parameters are $M_0$
+    (`seismic_moment()`), the source radius, the static stress drop, the
+    quality factor, the radiated energy (Boatwright et al., 2002; Lancieri
+    et al., 2012, with the finite-bandwidth correction of Di Bona &
+    Rovelli, 1988, of the fitted shape), its `energy_magnitude()` and the
+    apparent stress; their formulas are in the Notes.
 
     Parameters
     ----------
@@ -875,18 +928,19 @@ def fit_spectra(
         Average radiation pattern coefficients (default 0.52 and 0.62,
         Boore & Boatwright, 1984).
     geometric_spreading : str, optional
-        ``"r_power_n"`` (default, ``G = r^p``) or ``"boatwright"``
-        (Boatwright et al., 2002: ``r`` within ``spreading_cutoff``, then
-        ``r0 (r / r0)^γ(f)``, γ from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
+        ``"r_power_n"`` (default, $G = R^p$, $R$ the hypocentral distance in m)
+        or ``"boatwright"`` (Boatwright et al., 2002: $R$ within
+        ``spreading_cutoff`` $r_0$, then $r_0 (R / r_0)^{\eta(f)}$, $\eta$
+        from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
     spreading_exponent : float, optional
-        Exponent p of ``"r_power_n"`` (default 1; not the spectral
+        Exponent $p$ of ``"r_power_n"`` (default 1; not the spectral
         fall-off ``n``).
     spreading_cutoff : float, optional
         Hinge distance of ``"boatwright"`` (m, default 50000).
     weighting : str, optional
         ``"noise"`` (default, the spectra's weights) or ``"uniform"``.
     radius_constant : float, optional
-        k of the source radius (default 0.3724 for S, Brune, 1970, and
+        $k$ of the source radius (default 0.3724 for S, Brune, 1970, and
         0.38 for P, Kaneko & Shearer, 2014; Madariaga, 1976, gives 0.21
         for S and 0.32 for P).
     t_star_min, t_star_max : float, optional
@@ -935,6 +989,54 @@ def fit_spectra(
         noise integral is at least the signal's) keep their other
         parameters, with NaN energy, Me and apparent stress, and are
         named in one `EnergyFailedWarning`.
+
+    Notes
+    -----
+    A displacement spectrum $U(f)$ (m·s) at hypocentral distance $R$ (m)
+    becomes a moment spectrum $M(f) = C \, G(R, f) \, U(f)$ (N·m), with
+    the moment coefficient
+
+    $$
+    C = \frac{4\pi \sqrt{\rho_s \rho_r} \, v_s^{5/2} \, v_r^{1/2}}{F \, \mathcal{R}},
+    $$
+
+    $\rho_s$, $\rho_r$ the densities (kg/m³) and $v_s$, $v_r$ the velocities
+    of the phase (m/s) at the source and below the receiver, $F$ the
+    free-surface factor and $\mathcal{R}$ the average radiation coefficient
+    of the phase. Its magnitudes $Y_j = \tfrac{2}{3} [\log_{10} M(f_j) - 9.1]$
+    are fitted by `source_spectrum()`, $\hat{Y}_j$, minimizing
+
+    $$
+    S = \sum_j w_j \left( Y_j - \hat{Y}_j \right)^2
+    $$
+
+    with the spectra's weights $w_j$ (or 1); ``misfit`` is
+    $\sqrt{S / \sum_j w_j}$. With $\beta$ the S velocity at the source (m/s)
+    and $T$ the travel time (s), the radius (m), the static stress drop (Pa),
+    the quality factor and the apparent stress (Pa) are
+
+    $$
+    a = \frac{k \beta}{f_c}, \qquad \Delta\sigma = \frac{7 M_0}{16 \, a^3}, \qquad
+    Q = \frac{T}{t^*}, \qquad \sigma_a = \frac{\rho_s \beta^2 E_R}{M_0}
+    $$
+
+    (Kaneko & Shearer, 2014, eqs. 1 and 2; Eshelby, 1957; Wyss & Brune,
+    1968), and the radiated energy (J; adapted from Lancieri et al., 2012,
+    eq. 3)
+
+    $$
+    E_R = \frac{8\pi \rho_r v_r (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2}
+    (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right]
+    e^{2\pi f t^*} \, \mathrm{d}f,
+    $$
+
+    with $U_N$ the noise spectrum, $f_1$ and $f_2$ the lowest and highest
+    fitted frequencies in the energy band, $1 + q_\phi$ equal to $1 + 15.6$
+    for P and $1 + 1/15.6$ for S, and $\Phi$ the share of the shape's
+    energy below $f_2$: for Brune's,
+    $\Phi = \tfrac{2}{\pi} [\arctan x - x / (1 + x^2)]$ with $x = f_2 / f_c$
+    (Lancieri et al., 2012, eq. 4); for another shape, a regularized
+    incomplete beta function (see the about-note on `seis.source`).
 
     Examples
     --------
@@ -1024,15 +1126,15 @@ def fit_spectra(
 
 
 def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
-    """
+    r"""
     Event source parameters: the averages of the station fits, as
     SourceSpec's weighted means.
 
     Fits with status 0 count. For each parameter, outliers beyond
     ``n_iqr`` interquartile ranges from the quartiles are left out; the
-    rest are averaged with weights ``1 / w²`` (``w`` the width of each
-    fit's one-sigma interval, in log10 for parameters averaged in log10),
-    or equally when no fit has an interval. Mw, t* and Q are averaged
+    rest are averaged with weights $1 / W^2$ ($W$ the width of each fit's
+    one-sigma interval, in log10 for parameters averaged in log10), or
+    equally when no fit has an interval. Mw, t* and Q are averaged
     linearly, the others in log10 (their uncertainties are then
     asymmetric). Me is the `energy_magnitude()` of the average energy.
 
@@ -1058,6 +1160,28 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         stations among the fits averaged, the magnitudes' station count),
         and ``n_iqr`` (the outlier limit, ``inf`` for none, which
         `spectral_magnitudes()` reads).
+
+    Notes
+    -----
+    For the values $x_i$ of an event with intervals
+    $[x_i - \ell_i, x_i + u_i]$, values outside
+    $[Q_1 - k \, \mathrm{IQR}, \; Q_3 + k \, \mathrm{IQR}]$ are left out
+    ($Q_1$, $Q_3$ the quartiles of the values themselves, by linear
+    interpolation, $\mathrm{IQR} = Q_3 - Q_1$, $k$ = ``n_iqr``; no test when
+    the values agree within 0.01% of their mean), and the rest averaged as
+
+    $$
+    \bar{x} = \frac{\sum_i w_i x_i}{\sum_i w_i}, \qquad w_i = \frac{1}{W_i^2},
+    \qquad \sigma = \sqrt{\frac{\sum_i w_i (x_i - \bar{x})^2}{\sum_i w_i}},
+    $$
+
+    with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
+    a fit without an interval is left out when others have one) and
+    $\bar{x} \pm \sigma$ the result. For a
+    parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
+    $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
+    below 0 taken as $x_i / 10$), and the result $10^{\bar{x}}$ with the
+    interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
     """
     k = _n_iqr(n_iqr)
     out = _averages(fits, k)[1]
@@ -1174,7 +1298,7 @@ def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
 def spectral_magnitudes(
     catalog, fits: pd.DataFrame, parameters: pd.DataFrame, *, inplace: bool = False
 ):
-    """
+    r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
     their station magnitudes, to their events.
 
@@ -1187,6 +1311,12 @@ def spectral_magnitudes(
     lists them as station magnitude contributions with their weight in
     the average (0 for an outlier) and residual. The Mw becomes the
     event's preferred magnitude when it had none.
+
+    The event magnitude is the weighted mean $\bar{M} = \sum_i \hat{w}_i M_i$
+    of its station magnitudes $M_i$, with $\hat{w}_i = w_i / \sum_j w_j$ the
+    normalized weights $w_i$ of `source_parameters()` (for Me those of the
+    energy, averaged in log10, of which Me is a linear function), and each
+    contribution's residual is $M_i - \bar{M}$.
 
     Parameters
     ----------
@@ -1552,7 +1682,7 @@ def local_magnitudes(
     inplace: bool = False,
     **kwargs,
 ):
-    """
+    r"""
     Local magnitudes (ML) from Wood-Anderson amplitudes.
 
     For each event's reference origin and each station with a pick, the
@@ -1562,7 +1692,7 @@ def local_magnitudes(
     `local_magnitude()` at the hypocentral distance; a station's the mean
     of its channels; the event's the mean of its stations after
     rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
-    standard deviation as its uncertainty.
+    standard deviation as its uncertainty (see Notes).
 
     Parameters
     ----------
@@ -1597,6 +1727,18 @@ def local_magnitudes(
         its station's share of the average (equal shares, 0 for an
         outlier) divided among the station's channels, so the weighted
         mean of the channel magnitudes is the event's.
+
+    Notes
+    -----
+    With $M_{L,s}$ the mean of the channel magnitudes of station $s$ and
+    $S$ the stations within $[Q_1 - k \, \mathrm{IQR}, \; Q_3 + k \, \mathrm{IQR}]$
+    of their quartiles ($k$ = ``n_iqr``), the event's magnitude and its
+    uncertainty are
+
+    $$
+    M_L = \frac{1}{|S|} \sum_{s \in S} M_{L,s}, \qquad
+    \sigma = \sqrt{\frac{1}{|S|} \sum_{s \in S} \left( M_{L,s} - M_L \right)^2}.
+    $$
 
     Examples
     --------

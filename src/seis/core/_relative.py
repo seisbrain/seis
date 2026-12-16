@@ -177,7 +177,7 @@ def _text_column(values: pd.Series) -> pd.api.extensions.ExtensionArray:
 
 
 def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
-    """
+    r"""
     Validate a differential time table and normalize its columns.
 
     The table is the one of `seis.locate.catalog_differential_times()`
@@ -215,6 +215,17 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
         If a required column is missing, a phase is not a P or S first
         arrival, a ``kind`` is not "ct" or "cc", or an
         ``origin_time_correction`` is infinite.
+
+    Notes
+    -----
+    ``dt`` is a differential travel time at one station and phase,
+    event 1 minus event 2, $\mathrm{dt}_k = \tau_k^{1} - \tau_k^{2}$ with
+    $\tau$ the travel times (s): HypoDD's dt.cc ``DT = T1 - T2`` and
+    GrowClust's ``tdif_fmt`` 12. Every program uses
+    $\mathrm{dt}_k - \delta t_\mathrm{OTC}$, where $\delta t_\mathrm{OTC}$
+    is ``origin_time_correction`` (0 where missing or NaN), applied once
+    when it relocates; this function leaves ``dt`` as given. See
+    [About shared conventions](../about/conventions.qmd).
     """
     require_columns(dt, DT_COLUMNS, "differential times")
     given = dt["kind"] if "kind" in dt.columns else None
@@ -537,7 +548,7 @@ def catalog_differential_times(
     max_separation: float = 10000.0,
     min_links: int = 1,
 ) -> pd.DataFrame:
-    """
+    r"""
     Differential travel times between event pairs from catalog picks.
 
     The pairs: every two events whose reference origins
@@ -595,6 +606,25 @@ def catalog_differential_times(
     -----
     EventSkippedWarning
         Events whose reference origin has no depth, left out.
+
+    Notes
+    -----
+    With pick times $t_k^{1}$, $t_k^{2}$ of a phase at station $k$ and the
+    origin times $t_0^{1}$, $t_0^{2}$ of the two events' reference
+    origins,
+
+    $$
+    \mathrm{dt}_k = (t_k^{1} - t_0^{1}) - (t_k^{2} - t_0^{2}),
+    $$
+
+    the observed travel time of event 1 (the one first in the catalog)
+    minus that of event 2, with no origin time correction. The relocation
+    programs fit the double difference of Waldhauser & Ellsworth (2000,
+    eq. 4), $\mathrm{dt}_k - (T_k(\mathbf{x}_1) + \delta t_0^{1} -
+    T_k(\mathbf{x}_2) - \delta t_0^{2})$, with $T_k$ the predicted travel
+    times (s) from the two hypocentres and $\delta t_0$ the changes (s) of
+    the origin times from the catalog's. See
+    [About shared conventions](../about/conventions.qmd).
 
     Examples
     --------

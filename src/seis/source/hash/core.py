@@ -232,7 +232,7 @@ def focal_mechanisms_arrays(
     legacy_hash_v12: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict[str, np.ndarray]:
-    """
+    r"""
     Focal mechanisms of many events from observation arrays.
 
     Observations of event ``i`` are ``offsets[i]:offsets[i + 1]``. Give
@@ -345,6 +345,46 @@ def focal_mechanisms_arrays(
     the misfits, station distribution ratios and so the A to D grades
     differ from HASH v1.2 output (see the crate's PORTING.md); set it to
     compare with HASH v1.2 catalogs.
+
+    For $N$ polarities, $\epsilon_p$ = ``bad_fraction``,
+    $N_\mathrm{tot} = \max(\mathrm{round}(\epsilon_p N), 2)$ and
+    $N_\mathrm{extra} = \max(\mathrm{round}(\epsilon_p N/2), 2)$. In each
+    trial a grid mechanism is acceptable when its impulsive misfits are at
+    most $\max(N_\mathrm{tot}, n_\mathrm{min} + N_\mathrm{extra})$, with
+    $n_\mathrm{min}$ the trial's fewest, and its total misfits at most
+    $\max(L, n_* + N_\mathrm{extra})$, with $n_*$ the fewest total misfits
+    among the mechanisms with $n_\mathrm{min}$ and $L$ equal to
+    $N_\mathrm{tot}$ if $n_\mathrm{min} = 0$, else $N$. With S/P ratios
+    (impulsive polarities only) its polarity misfits must be at most
+    $\max(N_\mathrm{tot}, n_\mathrm{min} + N_\mathrm{extra})$ and its
+    summed absolute log10 ratio misfit at most
+    $\max(Q_\mathrm{tot}, q_\mathrm{min} + Q_\mathrm{extra})$, with
+    $Q_\mathrm{tot} = \max(N_\mathrm{SP} \epsilon_r, 2)$ and
+    $Q_\mathrm{extra} = \max(N_\mathrm{SP} \epsilon_r / 2, 2)$ for
+    $N_\mathrm{SP}$ ratios and $\epsilon_r$ = ``sp_noise``; if no mechanism
+    meets both, $q_\mathrm{min}$ is taken over those meeting the polarity
+    limit.
+    ``probability`` is the fraction of the acceptable mechanisms used that
+    remain when the farthest from their average are removed, one at a
+    time, until all lie within ``cutoff_angle`` of it;
+    ``fault_plane_uncertainty`` and ``aux_plane_uncertainty`` are the RMS
+    angles (degrees) of all their fault normals and slip vectors from the
+    solution's. With the unperturbed rays,
+
+    $$
+    F = \frac{\sum_{k\ \mathrm{misfit}} w_k}{\sum_k w_k}, \qquad
+    \mathrm{STDR} = \frac{\sum_k w_k}{\sum_k c_k}, \qquad
+    w_k = c_k \sqrt{|\sin 2\theta_k \cos\psi_k|}
+    $$
+
+    are ``misfit_fraction`` and ``station_distribution_ratio``, where
+    $\theta_k$ is the angle of ray $k$ from the fault normal, $\psi_k$ the
+    angle of its projection on the fault plane from the slip, and $c_k$ is
+    1 for impulsive and 0.5 for emergent polarities (1 for all with S/P
+    ratios, whose rays then count in the STDR too). The grades A to D
+    combine the probability, the mean of the two plane uncertainties and,
+    without S/P ratios, these two; the thresholds are in
+    [About HASH](../about/hash.qmd#method).
     """
     offsets = as_1d(offsets, np.int64, "offsets")
     labels = None if event_id is None else np.asarray(event_id)
@@ -592,7 +632,7 @@ def focal_mechanisms(
     legacy_hash_v12: bool | None = None,
     inplace: bool = False,
 ):
-    """
+    r"""
     Compute focal mechanisms of a catalog with HASH (Hardebeck & Shearer).
 
     Each event's reference origin (preferred, else last) and its P picks
@@ -743,6 +783,20 @@ def focal_mechanisms(
     means 1000 m,
     as in HASH. Depths above the model's surface are clamped to it without
     a warning.
+
+    An uncertainty $u$ given at confidence level $p$ (%) becomes the
+    standard deviation
+
+    $$
+    \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
+    $$
+
+    where $\Phi^{-1}$ is the standard normal quantile function: 1.959964 at
+    95%, 0.674490 at 50% (so $\sigma = 1.4826\,u$ for a median absolute
+    deviation). An uncertainty at a one-sigma level (within 0.05 of
+    68.2689%, as 68.27 and 68.3 are), without a level or with one outside
+    0 to 100% is used as it is. See
+    [About shared conventions](../about/conventions.qmd).
 
     Without ``legacy_hash_v12`` the misfits, station distribution ratios and
     grades differ from HASH v1.2's.

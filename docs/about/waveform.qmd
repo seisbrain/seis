@@ -10,6 +10,148 @@ ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @krischer2015] and the 
 
 The velocity-change (dv/v) measurements are coda wave interferometry [@snieder2002]: stretching [@lobkis2003; @sensschonfelder2006] with the error of @weaver2011, the moving-window cross-spectrum [@poupinet1984; @clarke2011] as in MSNoise [@lecocq2014], windowed cross-correlation, and dynamic time warping [@hale2013; @mikesell2015]. SeisDvv.jl (Tim Clements, with SeisNoise.jl) is the reference implementation; @mikesell2015 and @yuan2021 compare the methods.
 
+## Method
+
+The equations below are those the Rust code computes. $\Delta t$ is the sample interval (s) and $f_s = 1/\Delta t$ the sampling rate (Hz). The removal of instrument responses is described in [About instrument responses](inventory.qmd#method).
+
+### Butterworth filters
+
+A filter of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
+
+$$
+H_N(s) = \prod_{m=1}^{N} \frac{1}{s - p_m}, \qquad p_m = -\exp\left(\frac{i\pi\,(2m - N - 1)}{2N}\right), \qquad |H_N(i\Omega)|^2 = \frac{1}{1 + \Omega^{2N}},
+$$
+
+where $s$ is the Laplace variable, $p_m$ the poles (on the left half of the unit circle) and $\Omega$ the angular frequency relative to the cut-off.
+
+Each corner frequency is prewarped, so that the digital filter has its corner where it is asked for:
+
+$$
+\Omega_c = \frac{2}{\Delta t}\tan(\pi f_c \Delta t),
+$$
+
+where $f_c$ is the corner (Hz, below the Nyquist frequency $f_s/2$) and $\Omega_c$ the analogue corner (rad/s). The prototype becomes a low-pass by $s \to s/\Omega_c$, a high-pass by $s \to \Omega_c/s$, and a band-pass or band-stop between $f_1$ and $f_2$ by $s \to (s^2 + \Omega_0^2)/(B s)$ or $s \to B s/(s^2 + \Omega_0^2)$, with $\Omega_0 = \sqrt{\Omega_1 \Omega_2}$ and $B = \Omega_2 - \Omega_1$ (rad/s); band filters have order $2N$. The bilinear transform makes it digital:
+
+$$
+s = \frac{2}{\Delta t}\,\frac{z - 1}{z + 1},
+$$
+
+where $z$ is the variable of the z-transform (SciPy designs on frequencies relative to the Nyquist frequency, which gives the same filter). The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state:
+
+$$
+y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2},
+$$
+
+where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. With `zerophase=True` the sections run forwards over the trace and then backwards (as ObsPy does, without the padding of SciPy's `sosfiltfilt`), which cancels the phase and squares the magnitude [@krischer2015]:
+
+$$
+H_{\mathrm{zp}}(f) = |H(f)|^2,
+$$
+
+where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A band-pass whose upper corner is at or above the Nyquist frequency is applied as a high-pass, as in ObsPy.
+
+### Correlation coefficient, lag and differential time
+
+For a pair of picks at times $t_1$ (event 1) and $t_2$ (event 2) on traces $u_1$ and $u_2$ of one sampling rate, let $c_k$ be the sample nearest pick $k$ and $\hat t_k$ its time, and $B$, $A$ and $L$ the whole samples nearest `pre`, `post` and `max_lag` (s) divided by $\Delta t$. The window of event 1, $x_j = u_1[c_1 - B + j]$ for $j = 0, \dots, n - 1$ with $n = A + B + 1$, is compared with each equally long window of event 2, $y_j(\ell) = u_2[c_2 - B + \ell + j]$, by Pearson's coefficient [@schaff2004]:
+
+$$
+C(\ell) = \frac{\sum_j (x_j - \bar x)\,\big(y_j(\ell) - \bar y(\ell)\big)}{\sqrt{\sum_j (x_j - \bar x)^2 \, \sum_j \big(y_j(\ell) - \bar y(\ell)\big)^2}}, \qquad \ell = -L, \dots, L,
+$$
+
+where $\bar x$ and $\bar y(\ell)$ are the windows' means. The largest value $C_0 = C(\hat\ell)$ must be positive and inside the search ($|\hat\ell| < L$); its position is refined between samples by the cosine through it and its neighbours $C_\pm = C(\hat\ell \pm 1)$ [@cespedes1995]:
+
+$$
+\omega_0 = \arccos\frac{C_- + C_+}{2 C_0}, \qquad \theta = \arctan\frac{C_- - C_+}{2 C_0 \sin\omega_0}, \qquad \delta = -\frac{\theta}{\omega_0}, \qquad c = \frac{C_0}{\cos\theta},
+$$
+
+where $\omega_0$ (rad per sample) and $\theta$ (rad) are the frequency and phase of the cosine, $\delta$ is the offset of the peak from $\hat\ell$ (samples, within $\pm 1/2$) and $c$ the peak coefficient (`cc`, at most 1). Where no cosine fits ($(C_- + C_+)/(2C_0)$ outside $(-1, 1)$) or it peaks above 1.01, the vertex of the parabola, $\delta = (C_- - C_+)/\big(2(C_- - 2C_0 + C_+)\big)$, is used instead, or failing that $\delta = 0$. The lag and the differential travel time are:
+
+$$
+\tau = (\hat\ell + \delta)\,\Delta t + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad \mathrm{dt}_{12} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \tau,
+$$
+
+where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards (GrowClust's `min_cc` does).
+
+### Linkage
+
+`wf.cluster` measures the peak coefficient $c_{ij}$ of every pair of traces $i$ and $j$ as above (with the part of the shorter trace that stays inside the other at every lag as the window) and clusters the traces on the distance:
+
+$$
+d_{ij} = \begin{cases} 1 - c_{ij} & \text{if the pair is measured,} \\ 2 & \text{otherwise (no positive peak inside the search, or too little overlap),} \end{cases}
+$$
+
+where $d_{ij}$ is dimensionless, between 0 and 1 for a measured pair.
+
+Joining clusters $I$ and $J$ sets the distance of the new cluster to any other cluster $K$ by the `linkage` method, as SciPy's `linkage` does [@virtanen2020]:
+
+$$
+d(I \cup J, K) = \begin{cases} \min(d_{IK}, d_{JK}) & \text{single (the default, as Detex),} \\ \max(d_{IK}, d_{JK}) & \text{complete,} \\ (n_I d_{IK} + n_J d_{JK})/(n_I + n_J) & \text{average,} \\ (d_{IK} + d_{JK})/2 & \text{weighted,} \end{cases}
+$$
+
+where $n_I$ and $n_J$ are the clusters' numbers of traces. The clusters are the subtrees joined at $d \le 1 - c_{\min}$ (`min_cc`); only their merges are walked to line the traces up.
+
+### dv/v measurements
+
+dv/v is a fraction, positive for a velocity increase. A homogeneous change delays the current waveform relative to the reference in proportion to the lag, to first order in dv/v [@clarke2011, eq. A9; @mikesell2015, eq. 1]:
+
+$$
+\frac{\delta t}{t} = -\frac{\mathrm{d}v}{v},
+$$
+
+where $\delta t$ is the delay (s, positive when the current waveform arrives later) at lag $t$ (s). Below, $r_i$ and $u_i$ are the reference and current samples at the lags $t_i$ of the lag window.
+
+**Stretching** models the current waveform as the reference on a stretched lag axis, $u_{\mathrm{cur}}(t) = u_{\mathrm{ref}}(t(1 + \varepsilon))$, and takes the $\varepsilon$ that maximises Pearson's coefficient of the reference with the current trace resampled (by linear interpolation) at $t_i/(1 + \varepsilon)$ [@lobkis2003; @sensschonfelder2006]:
+
+$$
+C(\varepsilon) = \frac{\sum_i (r_i - \bar r)\,\big(v_i(\varepsilon) - \bar v(\varepsilon)\big)}{\sqrt{\sum_i (r_i - \bar r)^2 \, \sum_i \big(v_i(\varepsilon) - \bar v(\varepsilon)\big)^2}}, \qquad v_i(\varepsilon) = u_{\mathrm{cur}}\left(\frac{t_i}{1 + \varepsilon}\right), \qquad \frac{\mathrm{d}v}{v} = \hat\varepsilon = \arg\max_{|\varepsilon| < \varepsilon_{\max}} C(\varepsilon),
+$$
+
+where $\varepsilon_{\max}$ is `max_dvv`. @mikesell2015 [eq. 5] stretch the current trace instead, $u_{\mathrm{cur}}(t(1 + \epsilon))$ with $\epsilon = -\mathrm{d}v/v$; their $1 + \epsilon$ is $1/(1 + \hat\varepsilon)$, the same to first order. The error is that of @weaver2011 [eq. 20]:
+
+$$
+\sigma_{\mathrm{d}v/v} = \frac{\sqrt{1 - X^2}}{2X}\sqrt{\frac{6\sqrt{\pi/2}\;T}{\omega_c^2\,(t_2^3 - t_1^3)}},
+$$
+
+where $X = C(\hat\varepsilon)$ (`cc`), $T = 1/(f_{\max} - f_{\min})$ (s) the inverse bandwidth, $\omega_c = \pi (f_{\min} + f_{\max})$ (rad/s) the central angular frequency of the band `freqmin`-`freqmax` (Hz), and $t_1$, $t_2$ (s) the smallest and largest lags of the window; for `side="both"`, $t_2^3 - t_1^3$ is summed over the two sides.
+
+**MWCS** measures a delay in each moving window [@clarke2011]. With $F_{\mathrm{ref}}$ and $F_{\mathrm{cur}}$ the spectra of a window of the reference and of the current trace (detrended, Hann-tapered over 85 % and zero-padded), the cross-spectrum, the coherence and the phase are [@clarke2011, eqs. A1, A3, A4]:
+
+$$
+X(f) = F_{\mathrm{ref}}(f)\,F^{*}_{\mathrm{cur}}(f), \qquad C(f) = \frac{|\overline{X}(f)|}{\sqrt{\overline{|F_{\mathrm{ref}}(f)|^2}\;\overline{|F_{\mathrm{cur}}(f)|^2}}}, \qquad \phi_j = 2\pi f_j\,\delta t,
+$$
+
+where the overlines mean smoothing over frequency, $\phi_j$ (rad) is the phase of $\overline{X}$ at the frequency $f_j$ (Hz) of `freqmin`-`freqmax`, unwrapped across the band, and $\delta t$ (s) the window's delay. With $\omega_j = 2\pi f_j$ (rad/s), the delay is the weighted slope through the origin, with its error [@clarke2011, eqs. A5-A8]:
+
+$$
+w_j = \sqrt{\frac{C_j^2}{1 - C_j^2}\sqrt{|\overline{X}_j|}}, \qquad \delta t = \frac{\sum_j w_j \omega_j \phi_j}{\sum_j w_j \omega_j^2}, \qquad e_{\delta t} = \sqrt{\sum_j \left(\frac{w_j \omega_j}{\sum_i w_i \omega_i^2}\right)^2 \sigma_\phi^2}, \qquad \sigma_\phi^2 = \frac{\sum_j (\phi_j - \delta t\,\omega_j)^2}{N - 1},
+$$
+
+where $C_j$ is the coherence at $f_j$ (at most 0.99 in the weights) and $N$ the number of frequencies in the band. (Clarke et al. fit against $f_j$ and divide the slope and its error by $2\pi$; fitting against $\omega_j$ gives the same.) The windows that pass `min_coherence`, `max_delay_error` and $|\delta t_k| \le$ `max_dvv` $|t_k|$ are fitted by weighted least squares [@clarke2011, eqs. A10, A11]:
+
+$$
+\delta t_k = a + b\,t_k, \qquad p_k = \frac{1}{\max(e_{\delta t,k},\, 10^{-9}/f_s)^2}, \qquad \frac{\mathrm{d}v}{v} = -b,
+$$
+
+where $t_k$ (s) is the central lag of window $k$, $a$ (s, `intercept`) a delay common to all lags (0 with `fit_intercept=False`) and $p_k$ the weights (the floor keeps an exact match finite). The error of dv/v is the standard error of $b$ with the covariance scaled by the weighted residual variance, $\sum_k p_k r_k^2/(N_w - 2)$ for $N_w$ windows and residuals $r_k = \delta t_k - a - b\,t_k$ ($N_w - 1$ without the intercept), as MSNoise's fit; @clarke2011 [eq. A12] leave out that factor. seis smooths with a moving mean over `2 smoothing_half_window + 1` frequencies (Clarke et al.: a raised cosine of 0.1 Hz half-width) and unwraps the phase from the band's lowest frequency.
+
+**WCC** takes as the delay of window $k$ the lag of the largest positive value of the cross-correlation of the window of the reference with that of the current trace, each detrended and Hann-tapered ($\tilde r$, $\tilde u$, zero outside the window) [@snieder2002; @mikesell2015, eq. 2]:
+
+$$
+R_k(\tau) = \sum_i \tilde r(t_i)\,\tilde u(t_i + \tau), \qquad \delta t_k = \arg\max_\tau R_k(\tau), \qquad \frac{\mathrm{d}v}{v} = -b \;\;\text{for}\;\; \delta t_k = a + b\,t_k,
+$$
+
+where $\tau$ runs over whole samples, the peak is refined between samples by the cosine fit above, the window's coefficient is $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$ (the refined peak, clamped to $[-1, 1]$), and the line is an unweighted least-squares fit.
+
+**DTW** finds the shift of every sample, in whole samples $\ell = -L, \dots, L$ with $L = \max(1, \lceil \varepsilon_{\max} t_{\max} f_s \rceil)$ (`max_dvv` is $\varepsilon_{\max}$, $t_{\max} = \max_i |t_i|$ (s) the largest absolute lag of the window), that minimises the summed squared difference, the shift changing by at most one sample every $b$ samples [@hale2013; @mikesell2015, eqs. 7, 10]:
+
+$$
+e(i, \ell) = (r_i - u_{i + \ell})^2, \qquad d(0, \ell) = e(0, \ell), \qquad d(i, \ell) = e(i, \ell) + \min\begin{cases} d(i - b, \ell - 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell - 1), \\ d(i - 1, \ell), \\ d(i - b, \ell + 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell + 1), \end{cases}
+$$
+
+where $e$ is the alignment error (where $i + \ell$ falls outside the lag window, $e(i, \ell)$ is that of the nearest $i$ for which it does not), $d$ the accumulated distance, $i - b$ is replaced by 0 near the start, and $\ell \pm 1$ are held at $\pm L$. The path is backtracked from $\hat\ell_{n-1} = \arg\min_\ell d(n - 1, \ell)$ at the window's last sample [@mikesell2015, eq. 9], taking at each step the term of the minimum (a change of shift holds for $b$ samples); the shifts $s_i = \hat\ell_i \Delta t$ (s, positive when the current waveform arrives later) are fitted by least squares, $s_i = a + b' t_i$, and $\mathrm{d}v/v = -b'$; with `side="both"` each side has its own path and both are fitted together. @mikesell2015 [eq. 7] write the error with the traces exchanged, $(u(t) - u_0(t + \tau))^2$ for the current $u$ and the reference $u_0$; here a positive shift is a later current arrival, as for MWCS and WCC.
+
+Where seis differs from SeisDvv.jl, the reference implementation, is listed in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-dvv/PORTING.md).
+
 ## How it was made
 
 The methods were rewritten in Rust from ObsPy's and SciPy's code and called from Python. `seis.Trace` and `seis.Stream` subclass ObsPy's classes; the methods below are overridden and every other method is ObsPy's, unchanged. Each overridden method takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`, and writes ObsPy's `stats.processing` entry.
@@ -175,7 +317,7 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 
 | Method | How |
 |---|---|
-| Stretching | the current trace resampled at `t / (1 + e)` (linear interpolation) on the window's lags; Pearson's coefficient on a grid of `e` fine enough for its central peak (step at most `1 / (4 freqmax t_max)`), refined by golden section on the coefficient itself; the error of @weaver2011 eq. 18, integrated over each side of a two-sided window |
+| Stretching | the current trace resampled at `t / (1 + e)` (linear interpolation) on the window's lags; Pearson's coefficient on a grid of `e` fine enough for its central peak (step at most `1 / (4 freqmax t_max)`), refined by golden section on the coefficient itself; the error of @weaver2011 [eq. 20], integrated over each side of a two-sided window |
 | MWCS | windows detrended, Hann-tapered (42.5 % per end) and zero-padded; cross and power spectra smoothed by a moving mean; the phase unwrapped across the band from its lowest bin; delay from a weighted fit of phase against frequency through the origin, with coherence weights and the error of @clarke2011; windows selected on coherence, delay error and `|delay| / lag`; dv/v from a weighted fit of delay against lag |
 | WCC | windows detrended and Hann-tapered; the cross-correlation peak by FFT, refined with a cosine through the peak and its neighbours [@cespedes1995]; dv/v from a fit of delay against lag |
 | DTW | squared differences for shifts up to `ceil(max_dvv t_max fs)` samples, accumulated forward with Hale's strain limit `b` and backtracked; dv/v from a fit of shift against lag |

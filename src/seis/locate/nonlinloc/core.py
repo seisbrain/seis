@@ -923,7 +923,7 @@ def locate_arrays(
     legacy_nonlinloc: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     Locate events from pick columns, as NLLoc does.
 
     Parameters
@@ -1100,6 +1100,32 @@ def locate_arrays(
     ``Pmax``, the pdf re-evaluated at the hypocenter: unnormalized by the
     oct-tree (a likelihood without a volume unit, so as NLLoc writes it),
     normalized by the grid search (m^-3).
+
+    Statistics: ``expectation`` and ``covariance`` are the mean and
+    covariance (normalized by $N$) of the $N$ scatter samples
+    $\mathbf{x}_n$ of the oct-tree, or of the normalized grid-search pdf
+    $\sigma$ on nodes of cell volume $\Delta V$:
+
+    $$
+    E(\mathbf{x}) = \frac{1}{N}\sum_n \mathbf{x}_n
+    \quad\text{or}\quad \Delta V \sum_n \sigma(\mathbf{x}_n)\,\mathbf{x}_n ,
+    \qquad
+    \mathbf{C} = E\!\left[(\mathbf{x} - E(\mathbf{x}))
+    (\mathbf{x} - E(\mathbf{x}))^T\right]
+    $$
+
+    (with ``num_scatter=0`` the oct-tree integrates over its leaves). The
+    ``ellipsoid`` semi-axes are $\sqrt{3.53\,\lambda_i}$ along the
+    eigenvectors of $\mathbf{C}$ (eigenvalues $\lambda_i$, m²; 3.53 is the
+    68% $\Delta\chi^2$ for 3 degrees of freedom), the ``ellipse`` those of
+    its horizontal block with 2.30 (2 degrees of freedom).
+
+    ``rms``: with ``GAU_ANALYTIC``, $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$
+    over ``arrival_weight`` $w_k$ and ``arrival_residual`` $r_k$; with the
+    EDT methods, as NLLoc, the spread of the single-pick origin times
+    about the maximum-likelihood one: the RMS of the residuals weighted by
+    $Q_a/\sigma_a$, not by ``arrival_weight``. The likelihoods and $Q_a$
+    are in [About NonLinLoc](../about/nonlinloc.qmd#method).
 
     Text columns are pyarrow string arrays, as in every seis result:
     ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a
@@ -1773,7 +1799,7 @@ def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
 
 
 def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.DataArray:
-    """
+    r"""
     Return the grid-search pdf of one event as a ``PROB_DENSITY`` grid.
 
     Parameters
@@ -1798,6 +1824,14 @@ def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.Da
     ------
     ValueError
         If ``result`` has no grid-search pdf for ``event``.
+
+    Notes
+    -----
+    The values are $\ln \sigma(\mathbf{x}_n)$, the posterior density at the
+    nodes $\mathbf{x}_n$ (m⁻³) scaled so that
+    $\Delta V \sum_n \sigma(\mathbf{x}_n) = 1$, with $\Delta V$ the
+    volume (m³) of a search-grid cell. The likelihood that defines it is in
+    [About NonLinLoc](../about/nonlinloc.qmd#method).
     """
     shape, origin, spacing = search_grid
     rows = result["pdf"][result["pdf_event"] == event]

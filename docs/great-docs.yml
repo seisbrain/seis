@@ -108,6 +108,7 @@ sections:
       - section: About seis
         contents:
           - seis.qmd
+          - conventions.qmd
       - section: Waveforms
         contents:
           - waveform.qmd

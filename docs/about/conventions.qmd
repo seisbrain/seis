@@ -9,14 +9,14 @@ The rules every program in seis shares: the notation of the equations in these n
 Every about note writes its equations with these symbols and defines each again where it uses it.
 
 | Symbol | Meaning | Unit |
-|---|---|---|
-| $\mathbf{x} = (x, y, z)$ | hypocentre: east, north, depth below sea level | m |
+|----|------------|----|
+| $\mathbf{x}$ | hypocentre $(x, y, z)$: east, north, depth below sea level | m |
 | $t_0$ | origin time | s |
 | $t_k$ | observed arrival time of pick $k$ | s |
 | $T_k(\mathbf{x})$ | predicted travel time to the receiver of pick $k$ | s |
-| $r_k = t_k - t_0 - T_k(\mathbf{x})$ | travel-time residual | s |
+| $r_k$ | travel-time residual, $t_k - t_0 - T_k(\mathbf{x})$ | s |
 | $\mathrm{dt}_k^{12}$ | differential travel time at the receiver of pick $k$, event 1 minus event 2 (`dt`) | s |
-| $w_k$ | weight | dimensionless unless the note says otherwise |
+| $w_k$ | weight (dimensionless unless the note says otherwise) | |
 | $\sigma$ | standard deviation | unit of its quantity |
 | $v$, $v_P$, $v_S$ | velocity | m/s |
 | $\Delta$ | epicentral distance | m |

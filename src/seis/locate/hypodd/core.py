@@ -1153,7 +1153,7 @@ def relocate(
     lsqr_errors: bool | None = None,
     inplace: bool = False,
 ):
-    """
+    r"""
     Relocate a catalog with HypoDD's double-difference method.
 
     Parameters
@@ -1305,7 +1305,23 @@ def relocate(
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
     event, times out of range) are reported with its shared warnings, which are not
     `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster.
+    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
+    origin time) is
+
+    $$
+    e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
+    \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)}
+    \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
+    $$
+
+    where $C_{nn}$ is the diagonal element of the solution covariance
+    $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
+    iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
+    with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
+    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
+    (Waldhauser & Ellsworth, 2000, eqs. 12-13;
+    [About HypoDD](../about/hypodd.qmd#method)).
 
     With ``inplace=False`` results share unchanged objects with the input; deepcopy to
     edit them: an object result has a shallow copy of every event,

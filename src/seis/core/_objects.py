@@ -24,16 +24,18 @@ from __future__ import annotations
 import datetime as _dt
 import gc
 import hashlib
+import os
 import re
 from collections.abc import Mapping
 from contextlib import contextmanager
-from operator import itemgetter
-from uuid import uuid4
+from itertools import repeat
+from operator import is_, is_not, itemgetter
 
 import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 from obspy.core import event as _ev
+from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
 from seis.core import warnings as aw
@@ -68,10 +70,11 @@ def _rid(x) -> str:
 
 def _nothing(values: list) -> bool:
     """
-    Whether every value is None (by identity: ``list.count(None)`` would
-    call ObsPy's slow ``__eq__`` on every object).
+    Whether every value is None (by identity, at C speed:
+    ``list.count(None)`` would call ObsPy's slow ``__eq__`` on every
+    object).
     """
-    return next((x for x in values if x is not None), None) is None
+    return all(map(is_, values, repeat(None)))
 
 
 def _rids(values) -> list[str]:
@@ -877,8 +880,21 @@ class PydanticKit:
         data.update(values)
         return _model(cls, data, set(values))
 
+    def new_each(self, name: str, columns: dict[str, list]) -> list:
+        """`new()` of each row of ``columns`` (lists of one length)."""
+        names, new = tuple(columns), self.new
+        return [
+            new(name, **dict(zip(names, row, strict=True)))
+            for row in zip(*columns.values(), strict=True)
+        ]
+
     def rid(self, rid: str):
         return _model(self._rid_cls, {"id": rid}, {"id"})
+
+    def rids(self, values: list) -> list:
+        """`rid()` of each id string (None stays None)."""
+        rid = self.rid
+        return [None if v is None else rid(v) for v in values]
 
     def times(self, values: np.ndarray) -> list:
         return to_pydatetimes(values)
@@ -926,6 +942,139 @@ class PydanticKit:
         return self.new("Catalog", events=events, **attributes)
 
 
+# ------------------------------------------- ObsPy resource ids and errors
+#
+# ObsPy's ResourceIdentifier runs a property, two descriptors and several
+# lookups in its registry per id, and QuantityError and AttribDict a
+# setter per field: most of the time of building large catalogs. The
+# makers below give the objects the same state (``__dict__`` and registry
+# entries) directly. `_FAST` checks once, on probe objects, that they
+# agree with ObsPy's own code; otherwise (another ObsPy) ObsPy's is used.
+
+_RID = _ev.ResourceIdentifier
+_QE = _ev.QuantityError
+
+
+def _obspy_rid(rid: str):
+    """``ResourceIdentifier(rid)`` of an id string."""
+    return _obspy_rids([rid])[0]
+
+
+def _obspy_rids(values: list) -> list:
+    """`_obspy_rid()` of each id string (None stays None)."""
+    key_class = _resourceid._ResourceKey
+    keys = key_class._singleton_cache  # (id string: its key, the singleton)
+    get, make = keys.get, _RID.__new__
+    out = []
+    for v in values:
+        if v is None:
+            out.append(None)
+            continue
+        key = get(v)
+        if key is None:
+            key = keys[v] = key_class()
+        obj = make(_RID)
+        obj.__dict__.update(fixed=True, id=v, _resource_key__=key)
+        out.append(obj)
+    return out
+
+
+def _obspy_bind(rid, obj) -> None:
+    """``rid.set_referred_object(obj, warn=False)``."""
+    d = rid.__dict__
+    if d.get("_parent_key__") is not None or "id" not in d:
+        # (Scoped to a parent, or an id made of a prefix and a uuid.)
+        rid.set_referred_object(obj, warn=False)
+        return
+    key = (id(obj), d["id"])
+    d["_object_id"] = key[0]
+    _RID._id_object_map[key] = obj
+    order = _RID._id_order
+    resource_key = d["_resource_key__"]
+    keys = order.get(resource_key)
+    if keys is None:
+        keys = order[resource_key] = []
+    keys.append(key)
+
+
+def _obspy_error(
+    uncertainty=None,
+    lower_uncertainty=None,
+    upper_uncertainty=None,
+    confidence_level=None,
+):
+    """``QuantityError(...)`` of floats (or None)."""
+    obj = _QE.__new__(_QE)
+    obj.__dict__.update(
+        uncertainty=uncertainty,
+        lower_uncertainty=lower_uncertainty,
+        upper_uncertainty=upper_uncertainty,
+        confidence_level=confidence_level,
+    )
+    return obj
+
+
+def _obspy_attribs(**values):
+    """``AttribDict(values)`` of plain values (no mappings)."""
+    obj = AttribDict.__new__(AttribDict)
+    obj.__dict__.update(values)
+    return obj
+
+
+def _agree(
+    make=_obspy_rid,
+    bind=_obspy_bind,
+    error=_obspy_error,
+    attribs=_obspy_attribs,
+    each=_obspy_rids,
+) -> bool:
+    """
+    Whether the makers give the objects and registry entries of ObsPy's
+    own code, on probe objects.
+    """
+
+    class Probe:
+        pass
+
+    first, second = Probe(), Probe()
+    s = f"smi:local/seis/probe/{os.urandom(16).hex()}"
+    try:
+        ours, theirs = make(s), _RID(s)
+        (again,) = each([s])
+        theirs.set_referred_object(first, warn=False)
+        bind(ours, second)
+        return (
+            ours.__dict__ == {**theirs.__dict__, "_object_id": id(second)}
+            and again.__dict__ == _RID(s).__dict__
+            and ours.get_referred_object() is second
+            and theirs.get_referred_object() is first
+            and _RID(s).get_referred_object() is second  # (the newest)
+            and error(0.5, None, 1.0, None).__dict__
+            == _QE(0.5, None, 1.0, None).__dict__
+            and attribs(value=1.0, namespace="x").__dict__
+            == AttribDict({"value": 1.0, "namespace": "x"}).__dict__
+        )
+    except Exception:
+        return False
+
+
+def _slow_rids(values: list) -> list:
+    return [None if v is None else _RID(v) for v in values]
+
+
+def _slow_bind(rid, obj) -> None:
+    rid.set_referred_object(obj, warn=False)
+
+
+_FAST = _agree()
+#: The makers used: ours where they agree with ObsPy's, else ObsPy's.
+obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = (
+    (_obspy_rid, _obspy_rids, _obspy_bind, _obspy_error, _obspy_attribs)
+    if _FAST
+    else (_RID, _slow_rids, _slow_bind, _QE, AttribDict)
+)
+
+
 class ObsPyKit:
     """
     Makes ObsPy event objects with the attributes their ``__init__`` would
@@ -967,7 +1116,7 @@ class ObsPyKit:
     def new(self, name: str, **values):
         cls, static, containers, errors, known = self._spec(name)
         if static is None:
-            return cls(**values)
+            return obspy_error(**values) if cls is _QE else cls(**values)
         assert known.issuperset(values), set(values) - known
         data = dict(static)
         for field in containers:
@@ -975,16 +1124,49 @@ class ObsPyKit:
         data.update(values)
         for field in errors:
             if data[field] is None:
-                data[field] = self._ev.QuantityError()
+                data[field] = obspy_error()
         obj = cls.__new__(cls)
         obj.__dict__.update(data)
         rid = data.get("resource_id")
         if rid is not None:
-            rid.set_referred_object(obj, warn=False)
+            obspy_bind(rid, obj)
         return obj
 
+    def new_each(self, name: str, columns: dict[str, list]) -> list:
+        """
+        `new()` of each row of ``columns`` (lists of one length): the same
+        objects, without a call per object.
+        """
+        cls, static, containers, errors, known = self._spec(name)
+        assert static is not None and known.issuperset(columns), name
+        base = dict(static)
+        base.update(dict.fromkeys(containers))  # (in `new()`'s key order)
+        names = tuple(columns)
+        lists = tuple(f for f in containers if f not in columns)
+        bound = "resource_id" in base
+        make, update = cls.__new__, base.copy
+        out = []
+        for row in zip(*columns.values(), strict=True):
+            data = update()
+            data.update(zip(names, row, strict=True))
+            for field in lists:
+                data[field] = []
+            for field in errors:
+                if data[field] is None:
+                    data[field] = obspy_error()
+            obj = make(cls)
+            obj.__dict__.update(data)
+            if bound and data["resource_id"] is not None:
+                obspy_bind(data["resource_id"], obj)
+            out.append(obj)
+        return out
+
     def rid(self, rid: str):
-        return self._ev.ResourceIdentifier(rid)
+        return obspy_rid(rid)
+
+    def rids(self, values: list) -> list:
+        """`rid()` of each id string (None stays None)."""
+        return obspy_rids(values)
 
     def times(self, values: np.ndarray) -> list:
         return to_utcdatetimes(values)
@@ -1013,8 +1195,8 @@ class ObsPyKit:
         seis's `NAMESPACE`."""
         extra = obj.__dict__.get("extra")
         if extra is None:
-            extra = obj.__dict__["extra"] = AttribDict()
-        extra[name] = AttribDict({"value": float(value), "namespace": NAMESPACE})
+            extra = obj.__dict__["extra"] = obspy_attribs()
+        extra[name] = obspy_attribs(value=float(value), namespace=NAMESPACE)
 
     def models(self, values: tuple) -> list:
         """ObsPy objects of an ``objects`` cell."""
@@ -1233,11 +1415,11 @@ def updated(obj, updates: dict, inplace: bool):
         target.__dict__.update(obj.__dict__)
         rid = obj.__dict__.get("resource_id")
         if rid is not None and "resource_id" not in updates:
-            updates = {"resource_id": _ev.ResourceIdentifier(rid.id), **updates}
+            updates = {"resource_id": obspy_rid(rid.id), **updates}
     target.__dict__.update(updates)
     rid = updates.get("resource_id")
     if rid is not None:
-        rid.set_referred_object(target, warn=False)
+        obspy_bind(rid, target)
     return target
 
 
@@ -1376,9 +1558,20 @@ for _schema in SCHEMAS.values():
 def new_ids(prefix: str, n: int) -> list[str]:
     """
     ``n`` new resource ids ``smi:local/seis/<prefix>/<uuid>``: the one id
-    minter of seis (`seis.core.tables.new_ids()` adds the program).
+    minter of seis (`seis.core.tables.new_ids()` adds the program). The
+    uuids are random (version 4) as `uuid.uuid4()` makes them, from one
+    `os.urandom()` call for all.
     """
-    return [f"smi:local/seis/{prefix}/{uuid4()}" for _ in range(n)]
+    head = f"smi:local/seis/{prefix}/"
+    raw = np.frombuffer(os.urandom(16 * n), dtype=np.uint8).reshape(n, 16).copy()
+    raw[:, 6] = raw[:, 6] & 0x0F | 0x40  # version 4
+    raw[:, 8] = raw[:, 8] & 0x3F | 0x80  # RFC 4122 variant
+    h = raw.tobytes().hex()
+    return [
+        f"{head}{h[i : i + 8]}-{h[i + 8 : i + 12]}-{h[i + 12 : i + 16]}-"
+        f"{h[i + 16 : i + 20]}-{h[i + 20 : i + 32]}"
+        for i in range(0, 32 * n, 32)
+    ]
 
 
 class _Columns:
@@ -1436,35 +1629,30 @@ class _Columns:
         return [None if v is None else int(v) for v in self[name]]
 
     def rids(self, name: str) -> list:
-        rid = self.k.rid
-        return [None if v is None else rid(v) for v in self[name]]
+        return self.k.rids(self[name])
 
     def creation_infos(self) -> list:
-        new = self.k.new
-        cols = (
-            self["creation_time"],
-            self["author"],
-            self.rids("author_uri"),
-            self["agency_id"],
-            self.rids("agency_uri"),
-            self["version"],
+        cols = {
+            "creation_time": self["creation_time"],
+            "author": self["author"],
+            "author_uri": self.rids("author_uri"),
+            "agency_id": self["agency_id"],
+            "agency_uri": self.rids("agency_uri"),
+            "version": self["version"],
+        }
+        if _all_none(*cols.values()):
+            return cols["creation_time"]
+        given = _has_values(list(cols.values()))
+        if all(given):  # (results: every row stamped)
+            return self.k.new_each("CreationInfo", cols)
+        rows = [i for i, g in enumerate(given) if g]
+        out: list = [None] * len(given)
+        made = self.k.new_each(
+            "CreationInfo", {n: [v[i] for i in rows] for n, v in cols.items()}
         )
-        if _all_none(*cols):
-            return cols[0]
-        return [
-            new(
-                "CreationInfo",
-                creation_time=t,
-                author=a,
-                author_uri=au,
-                agency_id=g,
-                agency_uri=gu,
-                version=v,
-            )
-            if _any(t, a, au, g, gu, v)
-            else None
-            for t, a, au, g, gu, v in zip(*cols, strict=True)
-        ]
+        for i, obj in zip(rows, made, strict=True):
+            out[i] = obj
+        return out
 
     def errors(self, prefix: str = "") -> list:
         new = self.k.new
@@ -1510,14 +1698,15 @@ def _has_values(columns: list[list]) -> list[bool]:
     n = len(columns[0]) if columns else 0
     out = np.zeros(n, dtype=bool)
     for col in columns:
-        if col.count(None) != n:
-            out |= np.fromiter((v is not None for v in col), bool, n)
+        if not _nothing(col):
+            out |= np.fromiter(map(is_not, col, repeat(None)), bool, n)
     return out.tolist()
 
 
 def _all_none(*columns: list) -> bool:
-    """Whether every value of the columns is None (at C speed)."""
-    return all(c.count(None) == len(c) for c in columns)
+    """Whether every value of the columns is None (by identity, see
+    `_nothing()`)."""
+    return all(_nothing(c) for c in columns)
 
 
 def build_picks(df: pd.DataFrame, k) -> list:
@@ -1588,32 +1777,17 @@ _ARRIVAL_FLOATS = (
 def build_arrivals(df: pd.DataFrame, k) -> list:
     """Arrivals of the rows of an arrivals table."""
     c = _Columns(df, k)
-    rows = zip(
-        c.rids("resource_id"),
-        c.rids("pick_id"),
-        c["phase"],
-        c.errors("takeoff_angle_"),
-        c.rids("earth_model_id"),
-        c.creation_infos(),
-        c["comments"],
-        *(c[n] for n in _ARRIVAL_FLOATS),
-        strict=True,
-    )
-    new = k.new
-    arrivals = [
-        new(
-            "Arrival",
-            resource_id=r[0],
-            pick_id=r[1],
-            phase=r[2],
-            takeoff_angle_errors=r[3],
-            earth_model_id=r[4],
-            creation_info=r[5],
-            comments=r[6],
-            **dict(zip(_ARRIVAL_FLOATS, r[7:], strict=True)),
-        )
-        for r in rows
-    ]
+    columns = {
+        "resource_id": c.rids("resource_id"),
+        "pick_id": c.rids("pick_id"),
+        "phase": c["phase"],
+        "takeoff_angle_errors": c.errors("takeoff_angle_"),
+        "earth_model_id": c.rids("earth_model_id"),
+        "creation_info": c.creation_infos(),
+        "comments": c["comments"],
+        **{n: c[n] for n in _ARRIVAL_FLOATS},
+    }
+    arrivals = k.new_each("Arrival", columns)
     for name in OWN_ARRIVAL_FIELDS:
         for a, value in zip(arrivals, c[name], strict=True):
             if value is not None:

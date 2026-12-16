@@ -1665,8 +1665,8 @@ def _relinked(obj, lookup: dict, shared: set | None):
         rid = d.get(name)
         target = None if rid is None else lookup[_REFERENCE_TARGETS[name]].get(rid.id)
         if target is not None and rid.get_referred_object() is not target:
-            changes[name] = _ev.ResourceIdentifier(rid.id)
-            changes[name].set_referred_object(target, warn=False)
+            changes[name] = _objects.obspy_rid(rid.id)
+            _objects.obspy_bind(changes[name], target)
     for name, i, part in _parts(obj):
         new = _relinked(part, lookup, shared)
         if new is part:
@@ -1766,7 +1766,7 @@ def _bind_references(event, updates: dict, added: dict) -> None:
             )
         obj = table.get(rid.id)
         if obj is not None:
-            rid.set_referred_object(obj, warn=False)
+            _objects.obspy_bind(rid, obj)
 
     for objs in added.values():
         for obj in objs:

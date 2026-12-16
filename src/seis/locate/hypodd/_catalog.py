@@ -42,6 +42,7 @@ from seis.core.select import (
 from seis.core.stations import StationsLike, channel_table, first_channels
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_layered_model, require_1d
+from seis.locate._relocated import carried_arrivals
 from seis.locate.hypodd._warnings import (
     DataDroppedWarning,
     EventSkippedWarning,
@@ -504,13 +505,18 @@ def _comment(row) -> str:
     )
 
 
-def results(frame: pd.DataFrame) -> dict[str, pd.DataFrame]:
+def results(
+    frame: pd.DataFrame, tables: T.EventTables, stations: StationsLike
+) -> dict[str, pd.DataFrame]:
     """
     New rows (`seis.core.tables.new_rows()`) of a
     `seis.locate.hypodd.relocate_tables()` table: an origin (depth in m below
     sea level; the errors, 1.96 sigma, as uncertainties at the 95%
     confidence level) that becomes the preferred origin of each relocated
-    event, with a comment on its cluster and data, and a comment on each
+    event, with a comment on its cluster and data and the arrivals of the
+    origin it started from (`seis.locate._relocated.carried_arrivals()`:
+    the picks, phases and weights in ``tables``, with distances and
+    azimuths from the new epicentre to ``stations``), and a comment on each
     event that HypoDD did not relocate. Skipped events get nothing.
     """
     moved = frame[frame["relocated"].to_numpy()]
@@ -557,7 +563,8 @@ def results(frame: pd.DataFrame) -> dict[str, pd.DataFrame]:
         event_id=failed["event_id"].to_numpy(dtype=object),
         comments=[(f"HypoDD (seis): not relocated ({r})",) for r in failed["reason"]],
     )
-    return {"origins": origins, "events": notes}
+    arrivals = carried_arrivals(tables, origins, stations, PROGRAM)
+    return {"origins": origins, "arrivals": arrivals, "events": notes}
 
 
 __all__ = [

@@ -14,7 +14,8 @@ class GrowClustWarning(aw.SeisWarning):
 
 
 class UnusableEventWarning(GrowClustWarning, aw.EventSkippedWarning):
-    """Events without a usable origin (time, latitude, longitude) are left out."""
+    """Events without a usable origin (time, latitude, longitude, depth) are
+    left out."""
 
 
 class UnknownEventWarning(GrowClustWarning):

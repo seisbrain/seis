@@ -388,3 +388,10 @@ NonLinLoc's own copies of shared code were replaced by `seis_core` (civil time, 
 | Python ellipsoid rotation, `legacy_nonlinloc` | FMM, PLFD vs Grid2Time | difference × (d² − 1) for the intermediate/minor ratio d, measured + 50%, and at most 45°, where the major axis plunges < 85° (4 of 6 events) | FMM 6.2, PLFD 2.0 | the rotation orients two nearly equal axes; it trades with the azimuth for a steep major axis |
 | Python `locate_arrays` on the original's memory-mapped grids | original grids | hypocentre and distances 1 m, OT 1e-3 s, RMS 1e-3, residuals 2e-3 s, take-off 0.11° | | printed precision |
 | Python travel times at random points | FMM, PLFD vs Grid2Time | measured + 15% (angle fraction + 0.2%) | FMM max 3.5e-3, mean 1.4e-3, 0.45% of angles > 5°; PLFD 3.1e-3, 1.1e-4, none (max 2.1°) | interpolation of the 2D grids |
+
+## Ray azimuths and confidence levels (API audit, 2026-12-16)
+
+Python API changes; the crate is unchanged.
+
+- **Ray azimuth kept.** The arrivals keep the ray's take-off azimuth (`arrival_ray_azimuth`) as seis's own `takeoff_azimuth` (ObsPy `extra` in seis's namespace, a `seis:takeoff_azimuth=` comment in pydantic), next to QuakeML's station `azimuth`; HASH prefers it. Before, only the station azimuth reached the catalog. Test: `tests/nonlinloc/test_nonlinloc_api.py::test_arrivals_keep_the_ray_azimuth`.
+- **Confidence levels.** The latitude, longitude and depth uncertainties (square roots of the covariance diagonal) and the ellipsoid are recorded at the one-sigma level 68.27 (before: 68.3 for the depth and ellipsoid, none for latitude and longitude), the level every seis program writes for one sigma. Test: `tests/nonlinloc/test_nonlinloc_api.py::test_locations_recover_the_truth`.

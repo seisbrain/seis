@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Stream, Trace
+from obspy import Trace
 
 from seis._seis import source as _src
 from seis.core import tables as T
@@ -31,6 +31,8 @@ from seis.source._warnings import (
     MagnitudeFailedWarning,
     SpectrumSkippedWarning,
 )
+from seis.waveform import Stream as SeisStream
+from seis.waveform import Trace as SeisTrace
 
 #: Defaults of the parameters left ``None``, from the Rust binding: the
 #: windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
@@ -532,7 +534,7 @@ def spectra(
         Events with picks.
     stream : obspy.Stream
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``st.remove_response(inv, output="VEL")``).
+        removed (e.g. ``vel = st.remove_response(inv, output="VEL")``).
     phase : str, optional
         ``"S"`` (default) or ``"P"``.
     window_length : float, optional
@@ -682,13 +684,28 @@ def _spectra_dataset(rows, out, phase) -> xr.Dataset:
 
 
 def _fit_rows(spec: xr.Dataset) -> pd.DataFrame:
-    """The combined spectra of a `spectra()` Dataset, as a table."""
-    for name in ("signal", "noise", "weight", "combined", "event_id", "pick_time"):
+    """
+    The combined spectra of a `spectra()` Dataset, as a table, after
+    checking the variables and dimensions the fit reads.
+    """
+    names = ["event_id", "network", "station", "location", "channel", "snr"]
+    wanted = {
+        **dict.fromkeys(
+            ("signal", "noise", "weight"), frozenset({"spectrum", "frequency"})
+        ),
+        "frequency": frozenset({"frequency"}),
+        **dict.fromkeys([*names, "combined", "pick_time"], frozenset({"spectrum"})),
+    }
+    for name, dims in wanted.items():
         if name not in spec.variables:
             raise ValueError(f"spectra must be a Dataset of spectra(); no {name!r}")
+        if set(spec[name].dims) != dims:
+            raise ValueError(
+                f"spectra[{name!r}] must have the dims {sorted(dims)}, "
+                f"not {list(spec[name].dims)}"
+            )
     if spec.attrs.get("phase") not in ("P", "S"):
         raise ValueError("spectra must have attrs['phase'], 'P' or 'S'")
-    names = ["event_id", "network", "station", "location", "channel", "snr"]
     table = pd.DataFrame({n: spec[n].to_numpy() for n in [*names, "pick_time"]})
     table["position"] = np.arange(len(table))
     return table[np.asarray(spec["combined"], dtype=bool)].reset_index(drop=True)
@@ -848,7 +865,8 @@ def fit_spectra(
         1D velocity model (m, m/s): the phase velocities at the source
         and below each station.
     spectra : xarray.Dataset
-        Spectra of `spectra()`; its combined spectra are fitted.
+        Spectra of `spectra()` (in any order of its dims ``spectrum`` and
+        ``frequency``); its combined spectra are fitted.
     density : float, optional
         Density at the source and the stations (kg/m³, default 2500).
     free_surface : float, optional
@@ -949,7 +967,8 @@ def fit_spectra(
     pos = rows["position"].to_numpy()
 
     def block(name):
-        return np.ascontiguousarray(spectra[name].to_numpy()[pos], dtype=np.float64)
+        values = spectra[name].transpose("spectrum", "frequency").to_numpy()
+        return np.ascontiguousarray(values[pos], dtype=np.float64)
 
     out = _src.fit_spectra(
         np.ascontiguousarray(spectra["frequency"].to_numpy(), dtype=np.float64),
@@ -1108,6 +1127,50 @@ def _averages(fits: pd.DataFrame, k: float | None):
     return good, out, weights
 
 
+# The columns of source_parameters() that spectral_magnitudes() reads.
+_MAGNITUDE_FIELDS = (
+    "mw",
+    "mw_lower",
+    "mw_upper",
+    "mw_stations",
+    "me",
+    "me_lower",
+    "me_upper",
+    "me_stations",
+    "m0",
+    "fc",
+    "stress_drop",
+    "energy",
+    "t_star",
+    "radius",
+)
+
+
+def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
+    """
+    Raise a ``ValueError`` naming the first of the event ids and
+    `_MAGNITUDE_FIELDS` where ``parameters`` differs from ``again``, the
+    parameters recomputed from the fits.
+    """
+    differ = "parameters are not the source_parameters() of fits: {} differs"
+    ids = parameters["event_id"].astype(str)
+    if ids.duplicated().any() or set(ids) != set(again["event_id"]):
+        raise ValueError(differ.format("event_id"))
+    redo = again.set_index("event_id").loc[ids]
+    for name in _MAGNITUDE_FIELDS:
+        mine = parameters[name].to_numpy(dtype=np.float64)
+        # (Station counts are counts: equal, not close.)
+        rtol = 0.0 if name.endswith("_stations") else 1e-9
+        if not np.allclose(
+            redo[name].to_numpy(dtype=np.float64),
+            mine,
+            rtol=rtol,
+            atol=0.0,
+            equal_nan=True,
+        ):
+            raise ValueError(differ.format(name))
+
+
 def spectral_magnitudes(
     catalog, fits: pd.DataFrame, parameters: pd.DataFrame, *, inplace: bool = False
 ):
@@ -1146,11 +1209,13 @@ def spectral_magnitudes(
     ------
     ValueError
         If ``parameters`` is not the table of `source_parameters()` of
-        ``fits``.
+        ``fits``: a column is missing, or its event ids or a value it
+        uses differ from the parameters of ``fits`` (the error names the
+        column).
     """
     missing = [
         c
-        for c in ("event_id", "mw", "mw_lower", "me", "n_iqr")
+        for c in ("event_id", "n_iqr", *_MAGNITUDE_FIELDS)
         if c not in parameters.columns
     ]
     if missing:
@@ -1160,16 +1225,14 @@ def spectral_magnitudes(
     limit = pd.unique(parameters["n_iqr"].to_numpy(dtype=np.float64))
     if len(limit) > 1:
         raise ValueError("parameters must come from one source_parameters() call")
-    k = None if not len(limit) or np.isinf(limit[0]) else float(limit[0])
-    good, again, weights = _averages(fits, k)
-    mine = parameters.set_index("event_id")
-    redo = again.set_index("event_id").reindex(mine.index)
-    if not np.allclose(redo["mw"], mine["mw"], rtol=0, atol=1e-9, equal_nan=True):
-        raise ValueError("parameters are not the source_parameters() of fits")
+    good, again, weights = _averages(fits, _n_iqr(limit[0]) if len(limit) else None)
+    _check_parameters(parameters, again)
     T.check_input(catalog, inplace=inplace)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
-    par = parameters[parameters["event_id"].isin(refs.index)]
+    # The magnitudes are the recomputed parameters (event ids as str, as
+    # the tables', counts as int), which the check found equal.
+    par = again[again["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
     aw.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
@@ -1258,7 +1321,8 @@ def peak_ground_motion(stream) -> pd.DataFrame:
 
     The units are the stream's: displacement (m) gives PGD, velocity
     (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``st.remove_response(inv, output="ACC")``, ``st.differentiate()``);
+    ``acc = st.remove_response(inv, output="ACC")`` or
+    ``acc = vel.differentiate()``: seis methods return a new stream);
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters
@@ -1401,7 +1465,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 # --------------------------------------------------------- local magnitude
 
 
-def wood_anderson(stream, *, motion=None) -> Stream:
+def wood_anderson(stream, *, motion=None) -> SeisStream:
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -1421,15 +1485,18 @@ def wood_anderson(stream, *, motion=None) -> Stream:
 
     Returns
     -------
-    obspy.Stream
+    seis.Stream
         New traces of Wood-Anderson displacement (m), the stats copied.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
     traces = split_traces(stream)
     data, rates = _trace_inputs(traces)
     out = _src.wood_anderson(data, rates, **params)
-    return Stream(
-        [Trace(d, header=tr.stats.copy()) for d, tr in zip(out, traces, strict=True)]
+    return SeisStream(
+        [
+            SeisTrace(d, header=tr.stats.copy())
+            for d, tr in zip(out, traces, strict=True)
+        ]
     )
 
 

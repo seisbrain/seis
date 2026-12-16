@@ -433,3 +433,35 @@ def weighted_picks_catalog(weights=PICK_WEIGHTS) -> Catalog:
             )
         out.append(ev.Event(picks=picks, origins=[origin]))
     return Catalog(events=out)
+
+
+def check_carried_arrivals(before, after, inventory) -> int:
+    """
+    Check that each relocated event of ``after`` (a new preferred origin
+    whose method is not that of ``before``'s) carries the arrivals of its
+    origin in ``before``: the same picks, phases and time weights, with the
+    distance and azimuth from the new epicentre (geodesic, to the station)
+    and no takeoff angle or residual. Returns the number of relocated
+    events.
+    """
+    from obspy.geodetics import gps2dist_azimuth, kilometer2degrees
+
+    coords = {(n.code, s.code): (s.latitude, s.longitude) for n in inventory for s in n}
+    relocated = 0
+    for old_event, event in zip(before, after, strict=True):
+        old, new = old_event.preferred_origin(), event.preferred_origin()
+        if new.method_id == old.method_id:
+            continue
+        relocated += 1
+        picks = {p.resource_id.id: p for p in event.picks}
+        assert [(a.pick_id.id, a.phase, a.time_weight) for a in new.arrivals] == [
+            (a.pick_id.id, a.phase, a.time_weight) for a in old.arrivals
+        ]
+        for a in new.arrivals:
+            wid = picks[a.pick_id.id].waveform_id
+            lat, lon = coords[(wid.network_code, wid.station_code)]
+            dist, az, _ = gps2dist_azimuth(new.latitude, new.longitude, lat, lon)
+            assert a.distance == pytest.approx(kilometer2degrees(dist / 1000.0))
+            assert a.azimuth == pytest.approx(az)
+            assert a.takeoff_angle is None and a.time_residual is None
+    return relocated

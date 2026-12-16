@@ -626,15 +626,25 @@ def test_table_inputs_are_checked(dataset, dts):
     assert {w.filename for w in record} == {__file__}
     assert not table["relocated"][0] and pd.isna(table["time"][0])
     assert table["relocated"][1:].all()
-    # Without a depth column events start at sea level.
-    _, res = with_arrays(
-        relocate_tables,
-        events.drop(columns="depth"),
-        dataset.inventory,
-        dataset.model,
-        differential_times=dts,
-    )
-    assert (res["events"]["depth"][res["events"]["cluster_size"] == 1] == 0).all()
+    # A depth is needed: none is not taken as sea level (the event is left
+    # out), and a table without depths is refused.
+    nodepth = events.assign(depth=[np.nan, *events["depth"][1:]])
+    with (
+        pytest.warns(UnusableEventWarning, match="and depth.*" + events["event_id"][0]),
+        pytest.warns(UnknownEventWarning),
+    ):
+        table = relocate_tables(
+            nodepth, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
+    assert not table["relocated"][0] and np.isnan(table["depth"][0])
+    assert table["relocated"][1:].all()
+    with pytest.raises(ValueError, match=r"missing columns \['depth'\]"):
+        relocate_tables(
+            events.drop(columns="depth"),
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+        )
 
 
 def test_input_kinds_and_inplace(dataset, dts):

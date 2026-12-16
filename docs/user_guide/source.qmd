@@ -259,7 +259,7 @@ print(pgv.head(3))
 asrc.horizontal_peaks(data.stream).head(3)
 ```
 
-For PGA, convert first, e.g. `st.remove_response(inventory, output="ACC")` or `st.differentiate()`.
+For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.
 
 ## Coming from SourceSpec
 

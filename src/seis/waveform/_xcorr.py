@@ -210,18 +210,21 @@ class _Lookup:
             self.by_station.setdefault(key, []).append(k)
         self.start = [tr.stats.starttime.ns for tr in traces]
 
-    def find(self, pick: tuple, letter: str) -> tuple[int, float]:
+    def find(
+        self, pick: tuple, letter: str, exact_location: bool = False
+    ) -> tuple[int, float]:
         """The trace of the pick's station, its location and band and
         instrument codes where the pick has them, and component
         ``letter``, that holds the pick's time farthest from its ends
         (overlapping traces: the one most likely to hold the windows; the
         first in stream order of equals); and the pick's sample position
-        in it. (-1, NaN) if none."""
+        in it. With ``exact_location`` an empty location matches only an
+        empty one. (-1, NaN) if none."""
         net, sta, loc, cha, time = pick
         best, margin = (-1, np.nan), -1.0
         for k in self.by_station.get((net, sta), ()):
             s = self.traces[k].stats
-            if (loc and s.location != loc) or (
+            if ((loc or exact_location) and s.location != loc) or (
                 len(cha) >= 2 and s.channel[:2] != cha[:2]
             ):
                 continue

@@ -1186,8 +1186,9 @@ mod tests {
         );
         // The energy of the band, corrected for its finite width, is the
         // closed form of the whole ω² spectrum: S waves, 8π C² ρ β (1 + 1/15.6) π³ Ω0² fc³
-        // (C = 1 for the average radiation pattern over F = 2, Ω0 the distance-
-        // corrected plateau), less the 1e-12 noise energy.
+        // (C = 1/2: the average radiation pattern over the ray's, both 0.62,
+        // divided by F = 2, so C² = 0.25; Ω0 the distance-corrected
+        // plateau), less the 1e-12 noise energy.
         let omega0 =
             seismic_moment(2.8) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
         let closed = 8.0

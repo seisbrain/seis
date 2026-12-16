@@ -924,10 +924,24 @@ class TestThreadCensus:
             "assert _testing._sum_on_global_pool(10_000) == 49_995_000\n"
         )
         with pytest.raises(AssertionError, match="unnamed thread"):
-            assert_runs_on_seis_pool(code, threads=3)
+            assert_runs_on_seis_pool(code, threads=3, settle=0.5)
+
+    def test_late_worker_names_are_waited_for(self):
+        """A pool worker that names itself only after the call returned (a
+        thread started late on a loaded machine, as it made the HypoDD
+        ``format_dt_ct`` pool check flaky) is not a global pool's thread."""
+        code = (
+            "import ctypes, threading, time\n"
+            "def worker():\n"
+            "    time.sleep(0.3)\n"
+            "    ctypes.CDLL(None).prctl(15, b'seis-0', 0, 0, 0)\n"
+            "    time.sleep(60)\n"
+            "threading.Thread(target=worker, name='', daemon=True).start()\n"
+        )
+        assert assert_runs_on_seis_pool(code, threads=1)["seis"] == 1
 
     def test_no_parallel_work_is_caught(self):
         with pytest.raises(AssertionError, match="0 seis pool threads"):
-            assert_runs_on_seis_pool("pass", threads=2)
+            assert_runs_on_seis_pool("pass", threads=2, settle=0.5)
         with pytest.raises(AssertionError, match="ZeroDivisionError"):
             assert_runs_on_seis_pool("1 / 0")

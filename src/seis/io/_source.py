@@ -191,19 +191,20 @@ class Source:
 
 def open_source(source=None, *, text: str | None = None) -> Source:
     """
-    The `Source` of a reader's ``source`` or ``text=`` (exactly one
-    of them). ``TypeError`` for any other kind of source, ``OSError`` for a
-    path that cannot be read, ``ValueError`` for compressed content that is
-    not a valid stream.
+    The `Source` of a reader's ``source`` (or ``path``) or ``text=``: every
+    reader of `seis.io` and of the programs' ``io`` modules reads through
+    it. ``ValueError`` for both or neither, or for compressed content that
+    is not a valid stream; ``TypeError`` for any other kind of source,
+    ``OSError`` for a path that cannot be read.
     """
     if text is not None:
         if source is not None:
-            raise TypeError("give a source or text=, not both")
+            raise ValueError("give a file or text=, not both")
         if not isinstance(text, str):
             raise TypeError(f"text= must be a str, not {type(text).__name__}")
         return Source("<text>", data=text.encode("utf-8", "surrogatepass"))
     if source is None:
-        raise TypeError("give a source (a path, bytes or a file object) or text=")
+        raise ValueError("give a file (a path, bytes or a file object) or text=")
     if isinstance(source, str | os.PathLike):
         path = Path(source)
         name = str(path)
@@ -241,6 +242,12 @@ def open_source(source=None, *, text: str | None = None) -> Source:
     if compression is not None:
         data = decompress(data, compression, name)
     return Source(name, data=data, extension=suffix(file_name))
+
+
+def source_text(source=None, *, text: str | None = None) -> str:
+    """The text of a reader's ``source`` (or ``path``) or ``text=``, exactly
+    one of them, decoded as `open_source()` says."""
+    return open_source(source, text=text).text()
 
 
 # ------------------------------------------------------------------ writing

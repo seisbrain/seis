@@ -83,7 +83,7 @@ The paper's own grades count the mechanisms within 30° (at least 90 %, 60 % and
 
 ## How it was made
 
-`seis.source.hash` is a Rust rewrite of the HASH Fortran 77 subroutines: the grid searches FOCALMC and FOCALAMP_MC, the misfits and gaps (GET_MISF, GET_MISF_AMP, GET_GAP), the preferred mechanism and its uncertainty (MECH_PROB, MECH_AVG, MECH_ROT), the takeoff tables (MK_TABLE, GET_TTS, LAYERTRACE) and the per-event procedure of the sample drivers (rays given as in hash_driver1, takeoff tables and grading as in hash_driver2, S/P ratios as in hash_driver3). Events run in parallel. The Python layer reads catalogs, inventories and S/P tables and writes `FocalMechanism` objects; `seis.io.hash` reads the drivers' input files.
+`seis.source.hash` is a Rust rewrite of the HASH Fortran 77 subroutines: the grid searches FOCALMC and FOCALAMP_MC, the misfits and gaps (GET_MISF, GET_MISF_AMP, GET_GAP), the preferred mechanism and its uncertainty (MECH_PROB, MECH_AVG, MECH_ROT), the takeoff tables (MK_TABLE, GET_TTS, LAYERTRACE) and the per-event procedure of the sample drivers (rays given as in hash_driver1, takeoff tables and grading as in hash_driver2, S/P ratios as in hash_driver3). Events run in parallel. The Python layer reads catalogs, inventories and S/P tables and writes `FocalMechanism` objects; `seis.source.hash.io` reads the drivers' input files.
 
 ## Validation
 
@@ -110,12 +110,11 @@ import numpy as np
 from obspy.imaging.beachball import aux_plane
 
 import seis.source.hash as ahash
-import seis.io as aio
 
 os.chdir("../user-guide/data/hash")
-events, picks = aio.hash.read_fpfit_phase("north1.phase")
-reversals = aio.hash.read_reversals("scsn.reverse")
-fixed = aio.hash.apply_reversals(picks, events, reversals)
+events, picks = ahash.io.read_fpfit_phase("north1.phase")
+reversals = ahash.io.read_reversals("scsn.reverse")
+fixed = ahash.io.apply_reversals(picks, events, reversals)
 polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
 use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
 counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)

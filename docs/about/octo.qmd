@@ -52,7 +52,7 @@ is matched if no event has it yet, where $\epsilon_m$ is `pick_match_tolerance` 
 
 ## How it was made
 
-The Rust crate `seis-octo` translates PyOcto's C++ core; `seis.associate.octo` adds `associate`, `associate_tables` and `associate_arrays` on seis's pick tables and SI units, and a compatibility layer (`OctoAssociator` and the model classes) with PyOcto's arguments and km units. Time slices run in parallel, with results identical for any number of threads. Travel-time tables come from seis's 2D eikonal solvers instead of pyrocko, and projections are seis projections instead of pyproj.
+The Rust crate `seis-octo` translates PyOcto's C++ core; `seis.associate.octo` adds `associate`, `associate_tables` and `associate_arrays` on seis's pick tables, with travel-time tables (`travel_time_table`, `station_tables`), all in SI units. `seis.associate.octo.compat` is a separate compatibility layer (`OctoAssociator` and the model classes) with PyOcto's arguments and km units. Time slices run in parallel, with results identical for any number of threads. Travel-time tables come from seis's 2D eikonal solvers instead of pyrocko, and projections are seis projections instead of pyproj.
 
 ## Validation
 
@@ -67,9 +67,10 @@ The PyPI package is the differential oracle (`pytest --oracle`, with `pyocto==0.
 - A bug in PyOcto's cache of tried pick groups (it skipped groups whose hash bucket held another group and retried known ones) is fixed, and the EDT loss is computed in linear rather than quadratic time. Results agree with PyOcto except for the rare groups the cache got wrong; `legacy_pyocto=True` reproduces it bit for bit.
 - Inputs are checked (non-finite values, unknown stations and phases, settings that made the original loop, crash or divide by zero), and results are identical for any thread count.
 - Travel-time tables come from seis's eikonal solvers, which are exact in a half-space where pyrocko's first-order solver is up to 2.4% slow.
-- Tables built from seis 1D models start at the model's top (or at sea level if the model starts below it), so they cover sources above sea level. PyOcto's `VelocityModel1D` tables start at sea level and have no travel times above it, which seis keeps for them. Above sea level, PyOcto needs `StationSpecificVelocityModel1D`.
-- `associate` and `associate_tables` refuse a search that reaches above the table of a station with picks of a `StationSpecificVelocityModel1D`. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
-- `associate`, `associate_tables` and `associate_arrays` take and return m, m/s and s; the compatibility layer keeps PyOcto's km and km/s.
+- Tables built from seis 1D models start at the model's top (or at sea level if the model starts below it), so they cover sources above sea level. PyOcto's `VelocityModel1D` tables start at sea level and have no travel times above it, which seis keeps for them. Above sea level, PyOcto needs `StationSpecificVelocityModel1D` (seis: `station_tables`).
+- Native tables have a node past each requested extent, so they serve every distance and depth up to `xdist` and `zdist`; PyOcto's sizes serve less than either, which `compat` keeps for its table files.
+- `associate` and `associate_tables` refuse a search that reaches above the table of a station with picks of station tables. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
+- `seis.associate.octo` takes and returns m, m/s and s, and `associate_tables` classifies phases and reads times as `associate` does (first arrivals such as `Pg` or `p`, datetimes); `seis.associate.octo.compat` keeps PyOcto's km and km/s, its first-letter phases and float seconds, and takes PyOcto's model classes only.
 - Projections do not apply datum transformations: pyproj shifts WGS84 coordinates to a CRS on another datum, seis projects them as given.
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md).

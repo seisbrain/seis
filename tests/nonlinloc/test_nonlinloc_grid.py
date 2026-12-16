@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from nll_helpers import PROJECTION, is_mapped, small_grids
+from seis._seis import common as _common
 
 from seis.core import grid as G
 from seis.core.proj import Projection
@@ -112,43 +113,32 @@ def test_time_grids_with_angles_round_trip(tmp_path):
 
 
 def test_header_functions():
-    text = nll.format_grid_header(
+    """read_grid_header reads what the header writer writes (the grids' own
+    writer, `seis.io.write_grid`, writes headers through it)."""
+    projection = Projection.from_trans("SIMPLE 40 -120 0")
+    text = _common.format_grid_header(
         [1, 3, 4],
         [0, 0, -1000],
         [500.0, 500.0, 500.0],
         "TIME2D",
         source=("STA", 1000.0, 2000.0, -500.0),
-        projection="SIMPLE 40 -120 0",
+        projection=projection,
     )
-    assert text == nll.format_grid_header(
-        [1, 3, 4],
-        [0, 0, -1000],
-        [500.0, 500.0, 500.0],
-        "TIME2D",
-        source=("STA", 1000.0, 2000.0, -500.0),
-        projection=Projection.from_trans("SIMPLE 40 -120 0"),
-    )
-    h = nll.parse_grid_header(text=text)
+    h = nll.io.read_grid_header(text=text)
     assert list(h["shape"]) == [1, 3, 4] and h["float_type"] == "FLOAT"
     assert h["source"] == ("STA", 1000.0, 2000.0, -500.0)
     assert h["projection"].kind == "simple"
     assert h["transform"].startswith("TRANSFORM  SIMPLE")
     assert (
-        nll.parse_grid_header(text=text.replace(h["transform"], "TRANSFORM  NONE"))[
+        nll.io.read_grid_header(text=text.replace(h["transform"], "TRANSFORM  NONE"))[
             "projection"
         ]
         is None
     )
-    # the parsed dict formats back to the same header, also from the
-    # TRANSFORM line alone
-    assert nll.format_grid_header(**h) == text
-    assert nll.format_grid_header(**{**h, "projection": None}) == text
-    none = text.replace(h["transform"], "TRANSFORM  NONE")
-    assert nll.format_grid_header(**nll.parse_grid_header(text=none)) == none
     with pytest.raises(ValueError):
-        nll.parse_grid_header(text="1 2")
+        nll.io.read_grid_header(text="1 2")
     with pytest.raises(ValueError, match="NonLinLoc"):
-        nll.format_grid_header(
+        _common.format_grid_header(
             [1, 1, 1],
             [0, 0, 0],
             [1, 1, 1],

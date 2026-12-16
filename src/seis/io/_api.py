@@ -16,7 +16,7 @@ from seis.io import _obspy, _registry
 from seis.io._format import Format, FormatError
 from seis.io._models import THREE_D_ONLY, model_roots
 from seis.io._source import Source, is_path, open_source, suffix
-from seis.io.grid import header_path
+from seis.io.grid import _header_path
 
 #: Kinds that content no seis format recognizes is tried with ObsPy for.
 _OBSPY_KINDS = ("events", "stations")
@@ -31,7 +31,7 @@ def _source(source, text) -> Source:
     if text is None and is_path(source):
         path = Path(source)
         grid = (not path.exists() or path.suffix in (".hdr", ".buf")) and (
-            header_path(path).exists() or bool(model_roots(path))
+            _header_path(path).exists() or bool(model_roots(path))
         )
         if grid:
             return Source(str(path), path=path, extension=suffix(path.name))
@@ -65,7 +65,7 @@ def _write(kind: str, function: str, data, path, format, options: dict) -> None:
         extension = suffix(str(Path(path))) if is_path(path) else ""
         named = _registry.by_extension(extension, kind, "write") if extension else []
         if len(named) != 1:
-            names = [f.name for f in _registry.FORMATS if kind in f.writes]
+            names = [f.name for f in _registry.all_formats() if kind in f.writes]
             raise FormatError(
                 f"cannot tell the format to write {kind} in from {path!r}; pass "
                 f"format= one of {names}"

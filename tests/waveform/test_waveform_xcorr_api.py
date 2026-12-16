@@ -438,18 +438,18 @@ def test_dt_cc_round_trip(measured, tmp_path):
     catalog, _, dt = measured
     numbers, table = _dt_cc_table(dt, "weight")
     path = tmp_path / "dt.cc"
-    hdd.io.write_dt_cc(path, table)
+    hdd.io.write_dt_cc(table, path)
     assert path.read_text().splitlines()[0].endswith(" 0.000000")
     events = pd.DataFrame({"id": sorted(numbers.values())})
     stations = pd.DataFrame({"code": sorted(set(dt["station"]))})
-    back = hdd.io.read_dt_cc(path, events, stations)
+    back = hdd.io.read_dt_cc(path, events=events, stations=stations)
     np.testing.assert_allclose(
         back["dt"] - back["origin_time_correction"], dt["dt"], rtol=0, atol=5e-7
     )
     np.testing.assert_allclose(back["weight"], dt["weight"], rtol=0, atol=5e-5)
     _, table = _dt_cc_table(dt, "cc")
-    hdd.io.write_dt_cc(path, table)
-    gc = grow.io.read_differential_times(path, 12)
+    hdd.io.write_dt_cc(table, path)
+    gc = grow.io.read_xcordat_inputs(path, tdif_fmt=12)
     np.testing.assert_allclose(gc["dt"], dt["dt"], rtol=0, atol=5e-7)
     np.testing.assert_allclose(gc["cc"], dt["cc"], rtol=0, atol=5e-5)
     # The other convention, DT the arrival-time difference with OTC the
@@ -463,11 +463,11 @@ def test_dt_cc_round_trip(measured, tmp_path):
         for a, b in zip(dt["event_id_1"], dt["event_id_2"], strict=True)
     ]
     _, table = _dt_cc_table(dt, "weight", otc=otc, dt_values=dt["dt"] + otc)
-    hdd.io.write_dt_cc(path, table)
-    back = hdd.io.read_dt_cc(path, events, stations)
+    hdd.io.write_dt_cc(table, path)
+    back = hdd.io.read_dt_cc(path, events=events, stations=stations)
     np.testing.assert_allclose(
         back["dt"] - back["origin_time_correction"], dt["dt"], rtol=0, atol=2e-6
     )
-    gc = grow.io.read_differential_times(path, 12)
+    gc = grow.io.read_xcordat_inputs(path, tdif_fmt=12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
     np.testing.assert_allclose(travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6)

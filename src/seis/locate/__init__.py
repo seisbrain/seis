@@ -31,10 +31,16 @@ relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt
 ```
 """
 
+from seis import _lazy
 from seis.core._relative import (
     catalog_differential_times,
     check_differential_times,
     events_table,
+)
+
+# The program subpackages, imported on first access (``seis.locate.growclust``).
+__getattr__, __dir__ = _lazy.attributes(
+    __name__, globals(), modules=("growclust", "hypodd", "hypoinverse", "nonlinloc")
 )
 
 __all__ = ["catalog_differential_times", "check_differential_times", "events_table"]

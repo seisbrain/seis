@@ -142,7 +142,13 @@ def varied_cc_dts(dataset, seed=6):
 def run_both(dataset, dts, kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ref = reference(dataset.catalog, dataset.inventory, dts, dataset.model, **kw)
+        ref = reference(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **kw,
+        )
         new = relocate(
             dataset.catalog,
             dataset.inventory,
@@ -316,8 +322,8 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         new = relocate(dataset.catalog, inventory, model, differential_times=dts)
-        ref = reference(dataset.catalog, inventory, dts, model)
-        old = reference(dataset.catalog, inventory, dts, former)
+        ref = reference(dataset.catalog, inventory, model, differential_times=dts)
+        old = reference(dataset.catalog, inventory, former, differential_times=dts)
     assert assert_same(ref, new, LOOSE) >= 8
     with pytest.raises(AssertionError):
         assert_same(old, new, LOOSE)
@@ -351,22 +357,26 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        reference(ds.catalog, inventory, dts, model, workdir=tmp_path)
+        reference(
+            ds.catalog, inventory, model, differential_times=dts, workdir=tmp_path
+        )
     original = read_catalog(tmp_path / "out.growclust_cat")
 
-    stations = io.read_stations(tmp_path / "stlist.txt", 2)
+    stations = io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2)
     datum = stations["elevation"].mean()
     assert datum == 1000.0
     table, results = with_arrays(
         relocate_tables,
-        io.read_events(tmp_path / "evlist.txt", 1),
+        io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         stations,
         read_vzmodel(
             tmp_path / "vzmodel.txt",
             datum=datum,
             vpvs_factor=float((model.vp / model.vs).mean()),
         ),
-        differential_times=io.read_differential_times(tmp_path / "xcordata.txt", 12),
+        differential_times=io.read_xcordat_inputs(
+            tmp_path / "xcordata.txt", tdif_fmt=12
+        ),
     )
     assert results["datum"] == pytest.approx(datum)
     assert list(table["event_id"]) == [str(n) for n in original["evid"]]
@@ -436,11 +446,11 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     np.testing.assert_allclose(depths, np.arange(0.0, 25.0, 2.0), atol=1e-6)
 
     args = (
-        io.read_events(tmp_path / "evlist.txt", 1),
-        io.read_stations(tmp_path / "stlist.txt", 2),
+        io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
+        io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2),
         read_vzmodel(tmp_path / "vzmodel.txt", vpvs_factor=vpvs),
     )
-    dts = io.read_differential_times(tmp_path / "xcordata.txt", 12)
+    dts = io.read_xcordat_inputs(tmp_path / "xcordata.txt", tdif_fmt=12)
     table = relocate_tables(*args, differential_times=dts, **grid)
     assert table.attrs["travel_time_grid"] == grid
     relocated = original["relocated"].to_numpy()
@@ -495,10 +505,10 @@ def test_example_from_files(tmp_path):
     with gzip.open(EXAMPLE / "IN/xcordata.txt.gz") as src, xcor.open("wb") as dst:
         shutil.copyfileobj(src, dst)
     table = relocate_tables(
-        io.read_events(EXAMPLE / "IN/evlist.txt", 1),
-        io.read_stations(EXAMPLE / "IN/stlist.txt", 1),
+        io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
+        io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
         read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vpvs_factor=1.732),
-        differential_times=io.read_differential_times(xcor, 12),
+        differential_times=io.read_xcordat_inputs(xcor, tdif_fmt=12),
         **SSPRINGS,
     )
     original = io.read_catalog(EXAMPLE / "OUT/out.growclust_cat")

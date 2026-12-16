@@ -520,7 +520,7 @@ fn map_grid<'py>(
 
 /// Unpack a NonLinLoc angle grid (float32 words, 3-D) into azimuth, dip
 /// (deg; azimuth -1 for reversed 2D rays, NaN for null angles) and quality
-/// arrays of the same shape (allocated: 20 bytes a node).
+/// arrays of the same shape (allocated: 24 bytes a node).
 #[pyfunction]
 #[allow(clippy::type_complexity)]
 fn unpack_angles<'py>(

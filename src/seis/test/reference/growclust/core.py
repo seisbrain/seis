@@ -392,9 +392,9 @@ def control_file(
 def relocate(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
-    differential_times: pd.DataFrame,
     velocity_model: xr.Dataset,
     *,
+    differential_times: pd.DataFrame,
     min_cc: float | None = None,
     max_station_distance: float | None = None,
     max_rms: float | None = None,
@@ -432,6 +432,12 @@ def relocate(
         channel or row of a station). Station elevations are used: event
         depths are taken relative to the mean station elevation (the
         datum, station list format 2) during relocation.
+    velocity_model
+        Layered model used to compute travel-time tables, depths in m
+        below sea level and velocities in m/s as everywhere in seis. It
+        is written to GrowClust in km below the datum, its top layer
+        extended up to the datum or the part above it cut off, as
+        `seis.locate.growclust.relocate()` does (`datum_model()`).
     differential_times
         Table with columns event_id_1, event_id_2 (event ids as
         `seis.core._relative.event_numbers()` names them), network,
@@ -443,12 +449,6 @@ def relocate(
         dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
         original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
-    velocity_model
-        Layered model used to compute travel-time tables, depths in m
-        below sea level and velocities in m/s as everywhere in seis. It
-        is written to GrowClust in km below the datum, its top layer
-        extended up to the datum or the part above it cut off, as
-        `seis.locate.growclust.relocate()` does (`datum_model()`).
     min_cc, max_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance (m) used for event-pair similarity, and the maximum RMS

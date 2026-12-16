@@ -20,11 +20,11 @@ from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
 from seis._seis import common
 from seis._seis import hypoinverse as _hyp
-from shared import run_with_threads, slow
+from shared import run_with_threads, slow, written
 
 import seis.locate.hypoinverse as hp
 from seis.locate.hypoinverse import CrustModel, locate_arrays
-from seis.locate.hypoinverse.formats import _text_arrays
+from seis.locate.hypoinverse.io import _text_arrays
 from seis.test import assert_runs_on_seis_pool
 
 TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
@@ -237,7 +237,7 @@ def test_text_is_arrow_and_round_trips():
     raw = _hyp.read_stations(text)
     station = raw["station"]
     assert station.type == pa.large_string() and station[0] != station[0].as_py()
-    public = hp.read_stations(text)["station"]
+    public = hp.io.read_stations(text=text)["station"]
     assert isinstance(public.dtype, pd.StringDtype) and isinstance(public[0], str)
     assert public.tolist() == station.to_pylist()
     # read_stations wraps the binding's array in place.
@@ -273,8 +273,8 @@ def test_outputs_are_moved_not_copied():
     owns_nothing(_hyp.read_archive((TESTONE / "testone.arc").read_text()))
     assert out["quality"].type == pa.large_string()
     low = locate_arrays(**data, p_model=model)
-    # The binding's letters, wrapped as pandas str without a copy.
-    assert isinstance(low["quality"].dtype, pd.StringDtype)
+    # The binding's letters, passed on as its pyarrow strings.
+    assert low["quality"].type == pa.large_string()
     residual = low["pick_residual"]
     assert residual.flags.owndata is False and residual.base is not None
 
@@ -440,10 +440,11 @@ def test_settings():
 
 def test_testone_files_round_trip():
     # Through the public readers and writers.
-    stations = hp.read_stations((TESTONE / "allseed.sta").read_text())
+    stations = hp.io.read_stations(TESTONE / "allseed.sta")
     assert len(stations["station"]) == 9325
     assert stations["latitude"].dtype == np.float64
-    text = hp.write_stations(
+    text = written(
+        hp.io.write_stations,
         stations["station"],
         stations["network"],
         stations["channel"],
@@ -454,7 +455,7 @@ def test_testone_files_round_trip():
         weight=stations["weight"],
         component=stations["component"],
     )
-    again = hp.read_stations(text)
+    again = hp.io.read_stations(text=text)
     for key in stations:
         if stations[key].dtype == np.float64:
             np.testing.assert_allclose(
@@ -463,26 +464,28 @@ def test_testone_files_round_trip():
         else:
             assert isinstance(stations[key].dtype, pd.StringDtype), key
             assert again[key].tolist() == stations[key].tolist(), key
-    delays = hp.read_delays((TESTONE / "gey4.del").read_text())
+    delays = hp.io.read_delays(TESTONE / "gey4.del")
     assert len(delays["delay"]) > 300
     # The file has no header (hydel.for): its first line is CML's delay.
     assert (delays["station"][0], delays["delay"][0]) == ("CML", 0.11)
-    text = hp.write_delays(delays["station"], delays["network"], delays["delay"])
-    assert np.array_equal(hp.read_delays(text)["delay"], delays["delay"])
-    name, crh = hp.read_crh((TESTONE / "gey.crh").read_text())
-    assert crh.kind == "layered" and name
-    assert hp.read_crh(hp.write_crh(name, crh))[1].parameters()["top"].tolist() == (
-        crh.parameters()["top"].tolist()
+    text = written(
+        hp.io.write_delays, delays["station"], delays["network"], delays["delay"]
     )
+    assert np.array_equal(hp.io.read_delays(text=text)["delay"], delays["delay"])
+    name, crh = hp.io.read_crh(TESTONE / "gey.crh")
+    assert crh.kind == "layered" and name
+    assert hp.io.read_crh(text=written(hp.io.write_crh, name, crh))[1].parameters()[
+        "top"
+    ].tolist() == (crh.parameters()["top"].tolist())
     table, _ = table_model()
-    text = hp.write_crt(table)
+    text = written(hp.io.write_crt, table)
     np.testing.assert_array_equal(
-        hp.read_crt(text).parameters()["kt"], table.parameters()["kt"]
+        hp.io.read_crt(text=text).parameters()["kt"], table.parameters()["kt"]
     )
     with pytest.raises(ValueError, match="layered"):
-        hp.write_crh("X", table)
+        written(hp.io.write_crh, "X", table)
     with pytest.raises(ValueError, match="table"):
-        hp.write_crt(crh)
+        written(hp.io.write_crt, crh)
 
 
 def test_writers_take_padded_codes():
@@ -501,22 +504,25 @@ def test_writers_take_padded_codes():
         one * 10,
         component=[" "],
     )
-    back = hp.read_stations(text)
+    back = hp.io.read_stations(text=text)
     assert (back["station"][0], back["location"][0], back["component"][0]) == (
         "S1",
         "",
         "",
     )
-    assert hp.read_delays(_hyp.write_delays(["S1 "], ["XX"], one))["station"][0] == "S1"
+    assert (
+        hp.io.read_delays(text=_hyp.write_delays(["S1 "], ["XX"], one))["station"][0]
+        == "S1"
+    )
     _, crh = _hyp.read_crh((TESTONE / "gey.crh").read_text())
     assert _hyp.read_crh(_hyp.write_crh("GEY model ", crh))[0] == "GEY model"
-    arc = hp.read_archive((TESTONE / "testone.arc").read_text())
+    arc = hp.io.read_archive(TESTONE / "testone.arc")
     k = int(np.flatnonzero(arc["has_p"])[0])
     remark = arc["p_remark"].astype(object)
     remark[k] = remark[k][:2] + " "
     padded = dict(arc, p_remark=remark.astype(str))
     assert padded["p_remark"][k].endswith(" ")
-    again = hp.read_archive(_hyp.write_archive(padded))
+    again = hp.io.read_archive(text=_hyp.write_archive(padded))
     assert again["p_remark"][k] == padded["p_remark"][k].rstrip()
 
 
@@ -532,7 +538,7 @@ def test_writers_refuse_control_characters():
     _, crh = _hyp.read_crh((TESTONE / "gey.crh").read_text())
     with pytest.raises(ValueError, match=r"model name .* control character"):
         _hyp.write_crh("GEY\r\n", crh)
-    arc = hp.read_archive((TESTONE / "testone.arc").read_text())
+    arc = hp.io.read_archive(TESTONE / "testone.arc")
     k = int(np.flatnonzero(arc["has_p"])[0])
     remark = arc["p_remark"].astype(object)
     remark[k] = "I\nP"
@@ -541,12 +547,12 @@ def test_writers_refuse_control_characters():
 
 
 def test_archive_round_trip():
-    arc = hp.read_archive((TESTONE / "testone.arc").read_text())
+    arc = hp.io.read_archive(TESTONE / "testone.arc")
     assert len(arc["header_minute"]) == 1
     assert len(arc["phase_station"]) == 126
     assert arc["header_error_length"].shape == (1, 3)
-    text = hp.write_archive(arc)
-    again = hp.read_archive(text)
+    text = written(hp.io.write_archive, arc)
+    again = hp.io.read_archive(text=text)
     assert again.keys() == arc.keys()
     # The writer writes input fields only (not the location results).
     inputs = [
@@ -609,13 +615,13 @@ def test_archive_round_trip():
 
 
 def test_dataset_locates_testone():
-    data, lines = hp.read_dataset(
-        (TESTONE / "allseed.sta").read_text(),
-        (TESTONE / "testone.phs").read_text(),
-        delays=(TESTONE / "gey4.del").read_text(),
+    data, lines = hp.io.read_inputs(
+        TESTONE / "allseed.sta",
+        TESTONE / "testone.phs",
+        delays=TESTONE / "gey4.del",
     )
     assert len(data["event_offsets"]) == 2
-    _, crh = hp.read_crh((TESTONE / "gey.crh").read_text())
+    _, crh = hp.io.read_crh(TESTONE / "gey.crh")
     # The location inputs pass directly; the line bookkeeping is apart.
     assert set(lines) == {"pick_line", "skipped_event", "skipped_line"}
     assert not set(lines) & set(data)
@@ -635,9 +641,11 @@ def test_dataset_locates_testone():
     # with stations missing, lines are skipped; pick_line and skipped_line
     # index the archive's station lines of each event
     arc_text = (TESTONE / "testone.arc").read_text()
-    some, some_lines = hp.read_dataset("\n".join(STA_LINES), arc_text)
-    arc = hp.read_archive(arc_text)
-    known = set(hp.read_stations("\n".join(STA_LINES))["station"])
+    some, some_lines = hp.io.read_inputs(
+        "\n".join(STA_LINES).encode(), arc_text.encode()
+    )
+    arc = hp.io.read_archive(text=arc_text)
+    known = set(hp.io.read_stations(text="\n".join(STA_LINES))["station"])
     first = np.searchsorted(arc["phase_event"], np.arange(len(arc["header_minute"])))
     n = np.diff(some["event_offsets"])
     event = np.repeat(np.arange(len(n)), n)
@@ -654,14 +662,14 @@ def test_dataset_locates_testone():
     for key in lines:
         with pytest.raises(TypeError, match=key):
             locate_arrays(**data, **{key: lines[key]}, p_model=crh)
-    arc = hp.read_archive((TESTONE / "testone.arc2").read_text())
+    arc = hp.io.read_archive(TESTONE / "testone.arc2")
     assert out["latitude"][0] == pytest.approx(arc["header_latitude"][0], abs=0.01)
     for trials in ("none", "header"):
-        assert len(hp.read_dataset("", "", trials=trials)[0]["event_offsets"]) == 1
+        assert len(hp.io.read_inputs(b"", b"", trials=trials)[0]["event_offsets"]) == 1
     with pytest.raises(ValueError, match="trials"):
-        hp.read_dataset("", "", trials="x")
+        hp.io.read_inputs(b"", b"", trials="x")
     with pytest.raises(ValueError, match="letters"):
-        hp.read_dataset("", "", letters=(6, 2, 3, 2))
+        hp.io.read_inputs(b"", b"", letters=(6, 2, 3, 2))
 
 
 def test_read_archive_known_values():
@@ -669,7 +677,7 @@ def test_read_archive_known_values():
     # 201001030833077538 4882122W4897  245  0 78 19  1   623776  13 ...
     # SQK  BG  DPE    4201001030833    0   0  0  896ES 3  27 ...
     # SQK  BG  DPZ IPU0201001030833  831   3211 ...
-    arc = hp.read_archive((TESTONE / "testone.arc2").read_text())
+    arc = hp.io.read_archive(TESTONE / "testone.arc2")
     minute = UTCDateTime(2010, 1, 3, 8, 33).timestamp
     assert arc["header_minute"][0] == minute
     expected = dict(
@@ -1202,7 +1210,7 @@ def test_fuzz_writers(sampled):
             weight=one(values[3]),
         )
         # What the writers accept reads back.
-        back = hp.read_stations(text)
+        back = hp.io.read_stations(text=text)
         assert len(back["station"]) == 1
         assert back["latitude"][0] == pytest.approx(values[0], abs=1e-4)
         assert abs(back["elevation"][0] - values[2]) <= 0.5

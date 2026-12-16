@@ -17,6 +17,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d
 from seis._seis import hypoinverse as _hyp
+from shared import written
 
 import seis.io as aio
 from seis.core import grid as G
@@ -24,8 +25,8 @@ from seis.core import velocity
 from seis.io import grid as agrid
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as hio
-from seis.locate.hypoinverse import formats as hpf
-from seis.locate.nonlinloc import format_control
+from seis.locate.hypoinverse import io as hpf
+from seis.locate.nonlinloc import io as nio
 
 VENDOR_CRH = (
     Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone" / "gey.crh"
@@ -49,11 +50,12 @@ def _crt() -> str:
         np.arange(nz, dtype=np.int64),
         np.zeros((nz, nd), dtype=np.int64),
     )
-    return hpf.write_crt(table)
+    return written(hpf.write_crt, table)
 
 
 def _layer_text(gradient: float = 0.0, last: float = 0.0) -> str:
-    return format_control(
+    return written(
+        nio.write_control,
         [
             ("CONTROL", {"message_flag": 1, "random_seed": 5}),
             (
@@ -70,7 +72,7 @@ def _layer_text(gradient: float = 0.0, last: float = 0.0) -> str:
                 "LAYER",
                 dict(zip(_LAYER, [15.0, 6.6, last, 3.8, 0.0, 2.7, 0.1], strict=True)),
             ),
-        ]
+        ],
     )
 
 
@@ -97,7 +99,7 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
 
 def test_crh_round_trips_the_hypoinverse_model():
     """The model's P layers are the CRH file's (as Hypoinverse reads it)."""
-    _, crust = hpf.read_crh(VENDOR_CRH.read_text())
+    _, crust = hpf.read_crh(VENDOR_CRH)
     model = aio.read_velocity_model(VENDOR_CRH, vp_vs=1.78)
     params = crust.parameters()
     np.testing.assert_array_equal(model["depth"], params["top"])
@@ -179,12 +181,12 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
     assert aio.detect_format(path, "velocity_model") == "growclust.vzmodel"
     xr.testing.assert_identical(
         aio.read_velocity_model(path),
-        gio.velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
+        gio._velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
     )
     options = dict(datum=0.5, vpvs_factor=1.8, gradient_step=1.0)
     xr.testing.assert_identical(
         aio.read_velocity_model(text=text, format="growclust.vzmodel", **options),
-        gio.velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),
+        gio._velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),
     )
     with pytest.raises(ValueError, match="no points"):
         aio.read_velocity_model(text="\n", format="growclust.vzmodel")
@@ -407,7 +409,7 @@ def test_a_time_grid_is_not_a_model(tmp_path):
 def test_hypodd_inp(tmp_path):
     path = tmp_path / "hypoDD.inp"
     hio.write_hypodd_inp(
-        path, {"events": "event.dat"}, [-1.0, 3.0], [5.0, 6.0], [3.0, 3.5], data="ct"
+        {"events": "event.dat"}, [-1.0, 3.0], [5.0, 6.0], [3.0, 3.5], path, data="ct"
     )
     with pytest.raises(aio.FormatError, match=r"hypodd\.inp"):
         aio.read_velocity_model(path)
@@ -418,11 +420,11 @@ def test_hypodd_inp(tmp_path):
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
         aio.read_velocity_model(text="x\n", format="hypodd.inp")
     hio.write_hypodd_inp(
-        path,
         {"events": "event.dat"},
         [-5.0, -1.0, 3.0],
         [5.0, 5.5, 6.0],
         [3.0, 3.2, 3.5],
+        path,
         data="ct",
     )
     with pytest.raises(ValueError, match="layer top other than the first"):
@@ -557,8 +559,11 @@ def test_model_readers_take_any_text(text, fmt, options):
     assert velocity.check_layered_model(got) is got
 
 
-def test_hypoinverse_formats_module_is_named():
-    """formats() names the module of each format's lossless functions."""
-    table = aio.formats("velocity_model").set_index("name")["module"]
-    assert table["hypoinverse.crh"] == "seis.locate.hypoinverse.formats"
+def test_program_formats_name_their_io_modules():
+    """formats() names the module of each format's lossless functions: a
+    program's formats its io module."""
+    table = aio.formats().set_index("name")["module"]
+    assert table["hypoinverse.crh"] == "seis.locate.hypoinverse.io"
+    assert table["nonlinloc.layer"] == "seis.locate.nonlinloc.io"
+    assert table["hash.fpfit_phase"] == "seis.source.hash.io"
     assert isinstance(table, pd.Series)

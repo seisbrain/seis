@@ -56,6 +56,11 @@ with `read_velocity_model()` first). The program formats of velocity
 models (Hypoinverse CRH, GrowClust, NonLinLoc ``LAYER`` statements and
 model grids, hypoDD.inp) are read by each program's own parser.
 
+A program's own files are read and written by its ``io`` module
+(``seis.locate.hypoinverse.io``, ``seis.locate.nonlinloc.io``,
+``seis.locate.growclust.io``, ``seis.locate.hypodd.io``,
+``seis.source.hash.io``), with this module's sources and destinations.
+
 Event ids. Formats whose event ids are integers (HypoDD's and
 GrowClust's) never number events when written: `number_events()`
 numbers the events of tables first and returns the mapping.

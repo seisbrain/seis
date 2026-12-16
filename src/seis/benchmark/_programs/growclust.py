@@ -62,6 +62,10 @@ def run_original(case, inputs, threads):
     ds, dts = inputs
     with timed((reference, "run_program")) as native:
         reference.relocate(
-            ds.catalog, ds.inventory, dts, ds.model, n_bootstrap=BOOTSTRAP[case]
+            ds.catalog,
+            ds.inventory,
+            ds.model,
+            differential_times=dts,
+            n_bootstrap=BOOTSTRAP[case],
         )
     return {"native": native[0]}

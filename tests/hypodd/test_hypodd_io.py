@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import warnings
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -103,7 +104,7 @@ def test_read_files_of_the_published_formats(formats):
         hypodd.MissingStationWarning,
         match=r"^1 pick\(s\) at 1 station\(s\) without coordinates, dropped: XYZ$",
     ):
-        phase_events, picks = io.read_phase(formats / "phase.dat", stations)
+        phase_events, picks = io.read_phase(formats / "phase.dat", stations=stations)
     _frames_equal(phase_events, events.iloc[:2])
     expected = pd.DataFrame(
         {
@@ -115,7 +116,7 @@ def test_read_files_of_the_published_formats(formats):
         }
     )
     _frames_equal(picks.astype({"station": "str", "phase": "str"}), expected)
-    ct = io.read_dt_ct(formats / "dt.ct", events, stations)
+    ct = io.read_dt_ct(formats / "dt.ct", events=events, stations=stations)
     _frames_equal(
         ct.astype({"station": "str", "phase": "str"}),
         pd.DataFrame(
@@ -130,7 +131,7 @@ def test_read_files_of_the_published_formats(formats):
             }
         ),
     )
-    cc = io.read_dt_cc(formats / "dt.cc", events, stations)
+    cc = io.read_dt_cc(formats / "dt.cc", events=events, stations=stations)
     _frames_equal(
         cc.astype({"station": "str", "phase": "str"}),
         pd.DataFrame(
@@ -164,22 +165,22 @@ def test_published_formats_round_trip(formats, tmp_path):
     events = io.read_events(formats / "event.dat")
     out = tmp_path / "out"
     out.mkdir()
-    io.write_stations(out / "station.dat", stations)
+    io.write_stations(stations, out / "station.dat")
     _frames_equal(io.read_stations(out / "station.dat"), stations)
-    io.write_events(out / "event.dat", events)
+    io.write_events(events, out / "event.dat")
     _frames_equal(io.read_events(out / "event.dat"), events)
-    phase_events, picks = io.read_phase(formats / "phase.dat", stations)
-    io.write_phase(out / "phase.dat", phase_events, picks)
-    again_events, again_picks = io.read_phase(out / "phase.dat", stations)
+    phase_events, picks = io.read_phase(formats / "phase.dat", stations=stations)
+    io.write_phase(phase_events, picks, out / "phase.dat")
+    again_events, again_picks = io.read_phase(out / "phase.dat", stations=stations)
     _frames_equal(again_events, phase_events)
     _frames_equal(again_picks, picks)
     for name, read, write in (
         ("dt.ct", io.read_dt_ct, io.write_dt_ct),
         ("dt.cc", io.read_dt_cc, io.write_dt_cc),
     ):
-        dt = read(formats / name, events, stations)
-        write(out / name, dt)
-        _frames_equal(read(out / name, events, stations), dt)
+        dt = read(formats / name, events=events, stations=stations)
+        write(dt, out / name)
+        _frames_equal(read(out / name, events=events, stations=stations), dt)
 
 
 def test_relocation_outputs_round_trip(tmp_path, arrays):
@@ -201,22 +202,32 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
         min_obs_ct=4,
         solver="svd",
     )
-    io.write_reloc(tmp_path / "r", r["events"], inputs.events)
+    io.write_reloc(r["events"], inputs.events, tmp_path / "r")
     reloc = io.read_reloc(tmp_path / "r")
     ev = r["events"]
     assert len(reloc) == len(ev["status"])
     np.testing.assert_allclose(reloc["latitude"], ev["latitude"], atol=1e-6)
     np.testing.assert_allclose(reloc["z_error"], ev["z_error"], atol=0.05)
     np.testing.assert_allclose(reloc["time"], ev["time"], atol=5e-4)
-    io.write_loc(tmp_path / "l", r["events"], inputs.events)
+    io.write_loc(r["events"], inputs.events, tmp_path / "l")
     assert len(io.read_reloc(tmp_path / "l")) == len(reloc)
-    io.write_res(tmp_path / "res", r["residuals"], inputs.events["id"], inputs.codes)
+    io.write_res(r["residuals"], inputs.events["id"], inputs.codes, tmp_path / "res")
     res = io.read_res(tmp_path / "res")
     assert len(res) == len(r["residuals"]["kind"])
     np.testing.assert_allclose(res["residual"], r["residuals"]["residual"], atol=1e-9)
-    io.write_sta(tmp_path / "sta", r["stations"], inputs.codes, inputs.stations)
+    io.write_sta(r["stations"], inputs.codes, inputs.stations, tmp_path / "sta")
     sta = io.read_sta(tmp_path / "sta")
     assert list(sta["station"]) == [inputs.codes[k] for k in r["stations"]["station"]]
+    # each writer writes the same to a binary file object, and returns None
+    for write, args, name in (
+        (io.write_reloc, (r["events"], inputs.events), "r"),
+        (io.write_loc, (r["events"], inputs.events), "l"),
+        (io.write_res, (r["residuals"], inputs.events["id"], inputs.codes), "res"),
+        (io.write_sta, (r["stations"], inputs.codes, inputs.stations), "sta"),
+    ):
+        out = BytesIO()
+        assert write(*args, out) is None
+        assert out.getvalue() == (tmp_path / name).read_bytes()
 
 
 def _model():
@@ -234,11 +245,11 @@ def test_writer_and_reader_errors(tmp_path):
     with pytest.raises(ValueError, match="station"):
         io.read_stations(bad)
     with pytest.raises(ValueError, match="missing columns"):
-        io.write_stations(tmp_path / "s", pd.DataFrame({"code": ["A"]}))
+        io.write_stations(pd.DataFrame({"code": ["A"]}), tmp_path / "s")
     with pytest.raises(ValueError, match="missing columns"):
         io.write_stations(
-            tmp_path / "s",
             pd.DataFrame({"latitude": [1.0], "longitude": [1.0], "elevation": [0.0]}),
+            tmp_path / "s",
         )
     events = pd.DataFrame(
         {
@@ -259,27 +270,27 @@ def test_writer_and_reader_errors(tmp_path):
         }
     )
     with pytest.raises(ValueError, match="unknown event id 2"):
-        io.write_phase(tmp_path / "p", events, picks)
+        io.write_phase(events, picks, tmp_path / "p")
     with pytest.raises(ValueError, match="'P' or 'S'"):
-        io.write_phase(tmp_path / "p", events, picks.assign(event_id=1, phase="X"))
+        io.write_phase(events, picks.assign(event_id=1, phase="X"), tmp_path / "p")
     with pytest.raises(ValueError, match="at least two characters"):
-        io.write_ph2dt_inp(tmp_path / "p", "s", "phase.dat")
+        io.write_ph2dt_inp("s", "phase.dat", tmp_path / "p")
     with pytest.raises(ValueError, match="unknown file key"):
         io.write_hypodd_inp(
-            tmp_path / "h", {"nope": "x.dat"}, [0.0], [5000.0], [3000.0], data="ct"
+            {"nope": "x.dat"}, [0.0], [5000.0], [3000.0], tmp_path / "h", data="ct"
         )
     with pytest.raises(ValueError, match="data must be"):
-        io.write_hypodd_inp(tmp_path / "h", {}, [0.0], [5.0], [3.0], data="xx")
+        io.write_hypodd_inp({}, [0.0], [5.0], [3.0], tmp_path / "h", data="xx")
     with pytest.raises(ValueError, match="must be a str"):
         io.write_hypodd_inp(
-            tmp_path / "h", {"events": 3}, [0.0], [5.0], [3.0], data="ct"
+            {"events": 3}, [0.0], [5.0], [3.0], tmp_path / "h", data="ct"
         )
     io.write_hypodd_inp(
-        tmp_path / "h",
         {"events": "event.dat"},
         [0.0],
         [5.0],
         [3.0],
+        tmp_path / "h",
         data="ct",
         event_ids=[3, 4],
         iterations=[[1] + [1.0] * 9],
@@ -296,7 +307,7 @@ def test_writer_and_reader_errors(tmp_path):
             "phase": ["S"],
         }
     )
-    io.write_dt_cc(tmp_path / "cc", dt)
+    io.write_dt_cc(dt, tmp_path / "cc")
     assert (tmp_path / "cc").read_text().startswith("#")
 
 
@@ -349,7 +360,7 @@ def test_read_inputs_by_data_selection(tmp_path):
         io.read_events(tmp_path / "event.dat"),
         io.read_stations(tmp_path / "station.dat"),
     )
-    raw = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
+    raw = io.read_dt_cc(tmp_path / "dt.cc", events=events, stations=stations)
     known = raw["origin_time_correction"].notna().to_numpy()
     assert 0 < known.sum() < len(raw) and np.isnan(OTC).any()
     # dt as measured and the OTC beside it, as in every differential-time
@@ -392,11 +403,11 @@ def test_read_inputs_errors(tmp_path):
     with pytest.raises(ValueError, match=r"2 event\(s\) \(ID lines\).*event_ids"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     io.write_hypodd_inp(
-        tmp_path / "hypoDD.inp",
         {"events": "event.dat", "stations": "station.dat"},
         [0.0],
         [5000.0],
         [3000.0],
+        tmp_path / "hypoDD.inp",
         data="cc",
     )
     with pytest.raises(ValueError, match="names no dt_cc file"):
@@ -471,7 +482,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     files = inp.pop("files")
     top, vp, vs = inp.pop("model_top"), inp.pop("model_vp"), inp.pop("model_vs")
     top[0] = -7000.0
-    io.write_hypodd_inp(tmp_path / "hypoDD.inp", files, top, vp, vs, **inp)
+    io.write_hypodd_inp(files, top, vp, vs, tmp_path / "hypoDD.inp", **inp)
     again = io.read_inputs(tmp_path / "hypoDD.inp")
     np.testing.assert_array_equal(
         again["velocity_model"].depth, inputs["velocity_model"].depth
@@ -493,7 +504,7 @@ def test_write_hypodd_inp_distance_cutoffs(tmp_path):
     iterations = [[4, -9, -9, -9, -9, 1, 0.5, -9, 10000.0, 70]]
     path = tmp_path / "hypoDD.inp"
     io.write_hypodd_inp(
-        path, {}, [0.0], [5000.0], [3000.0], data="ct", iterations=iterations
+        {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
     )
     row = next(line for line in path.read_text().splitlines() if line.startswith("4 "))
     assert row.split()[4] == "-9" and float(row.split()[8]) == 10.0
@@ -501,6 +512,6 @@ def test_write_hypodd_inp_distance_cutoffs(tmp_path):
     assert back[0, 4] == -9000.0 and back[0, 8] == 10000.0
     iterations[0][4] = -0.5  # any value that is not positive is off
     io.write_hypodd_inp(
-        path, {}, [0.0], [5000.0], [3000.0], data="ct", iterations=iterations
+        {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
     )
     assert io.read_hypodd_inp(path)["iterations"][0, 4] == -9000.0

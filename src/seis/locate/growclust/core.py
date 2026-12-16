@@ -271,7 +271,7 @@ def _grid_spec(grid: xr.DataArray) -> tuple:
     """``(values, kind, origin, spacing, scale)`` of a checked time grid for
     the binding: the values themselves (a 2D grid as a view with a leading
     axis of one node, GrowClust's distance layout)."""
-    values, origin, spacing = G.nll_arrays(grid)
+    values, origin, spacing = G._nll_arrays(grid)
     kind = _GRID_KINDS[grid.attrs["grid_type"]]
     return (values, kind, tuple(origin), tuple(spacing), 1.0)
 

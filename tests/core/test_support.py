@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from _timing import best_time
+from _timing import best_times
 from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
@@ -803,35 +803,27 @@ class TestMakeObjects:
 
     def test_speed(self):
         """
-        Time per call (best of 5) against building the same ObsPy object
-        directly, in the same process (so machine speed and load cancel):
-        measured 1.0 times (41 and 60 us); building through the tables took
-        4 to 5 times.
+        Time per call (best of 7, the rounds of the four interleaved)
+        against building the same ObsPy object directly, in the same process
+        (so machine speed and load cancel): measured 1.0 times (41 and
+        60 us); building through the tables took 4 to 5 times.
         """
-
-        per_call = best_time
 
         def info():
             return ev.CreationInfo(author="a", creation_time=UTCDateTime(), version="0")
 
-        arrival = per_call(
-            lambda: events.make_arrival("p", "smi:x/pick", "P", time_weight=1.0)
-        )
-        bare_arrival = per_call(
+        arrival, bare_arrival, origin, bare_origin = best_times(
+            lambda: events.make_arrival("p", "smi:x/pick", "P", time_weight=1.0),
             lambda: ev.Arrival(
                 resource_id=ev.ResourceIdentifier(),
                 pick_id=ev.ResourceIdentifier("smi:x/pick"),
                 phase="P",
                 time_weight=1.0,
                 creation_info=info(),
-            )
-        )
-        origin = per_call(
+            ),
             lambda: events.make_origin(
                 "p", time=UTCDateTime(0), latitude=1.0, longitude=2.0, depth=3000.0
-            )
-        )
-        bare_origin = per_call(
+            ),
             lambda: ev.Origin(
                 resource_id=ev.ResourceIdentifier(),
                 time=UTCDateTime(0),
@@ -840,10 +832,23 @@ class TestMakeObjects:
                 depth=3000.0,
                 method_id=ev.ResourceIdentifier("smi:x"),
                 creation_info=info(),
-            )
+            ),
         )
         assert arrival < 2 * bare_arrival, (arrival, bare_arrival)
         assert origin < 2 * bare_origin, (origin, bare_origin)
+
+    def test_timing_rounds_are_interleaved(self):
+        """The rounds of `best_times()` alternate between the functions, so
+        a slow stretch of a shared machine slows one round of each (the
+        flake of `test_speed` on macOS x86_64)."""
+        order = []
+        best = best_times(
+            lambda: order.append("a"),
+            lambda: order.append("b"),
+            rounds=3,
+            min_seconds=0,
+        )
+        assert order == ["a", "b"] * 3 and len(best) == 2
 
 
 class TestDifferentialTimeWeights:

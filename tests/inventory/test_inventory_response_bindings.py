@@ -29,7 +29,7 @@ from inventory_helpers import (
 from obspy.core.inventory import Response
 from shared import run_with_threads
 
-from seis.inventory import fft_frequencies
+from seis.inventory import evalresp_frequencies
 from seis.inventory._compile import compile_responses
 from seis.test import assert_runs_on_seis_pool
 
@@ -86,7 +86,7 @@ def test_inputs_reach_rust_without_copies(dtype):
 
 
 def test_spectra_read_the_frequencies_in_place():
-    f = fft_frequencies(0.01, 4000)
+    f = evalresp_frequencies(0.01, 4000)
     out = rs.response_spectra(columns(), f, _debug_input_addresses=True)
     assert out["_input_addresses"] == [address(f)]
     for key in (
@@ -395,7 +395,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             [d.choice([d.float(), 1.0, 10.0]) for _ in range(d.integer(0, 30))]
         )
         if d.integer(0, 1):
-            f = fft_frequencies(d.choice([0.01, 0.005, 1.0]), d.integer(0, 3000))
+            f = evalresp_frequencies(d.choice([0.01, 0.005, 1.0]), d.integer(0, 3000))
 
         def call():
             return rs.response_spectra(cols, f, output=output, **stages)
@@ -477,12 +477,12 @@ import pickle, sys, warnings
 import numpy as np
 warnings.simplefilter("ignore")
 from inventory_helpers import seismometer, response, response_list, gain
-from seis.inventory import response_spectrum, fft_frequencies
+from seis.inventory import response_spectrum, evalresp_frequencies
 import seis._seis.response as rs
 from seis.inventory._compile import compile_responses
 responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
 responses.append(response([response_list(1), gain(2)], None))
-out = [response_spectrum(responses, fft_frequencies(0.005, 30000))]
+out = [response_spectrum(responses, evalresp_frequencies(0.005, 30000))]
 cols = compile_responses(responses)
 rng = np.random.default_rng(1)
 xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
@@ -511,8 +511,8 @@ def test_runs_on_the_seis_pool():
         "import numpy as np\n"
         "from inventory_helpers import seismometer, stream_like\n"
         "import seis.waveform\n"
-        "from seis.inventory import response_spectrum, fft_frequencies\n"
-        "response_spectrum([seismometer()] * 8, fft_frequencies(0.005, 100000))\n"
+        "from seis.inventory import response_spectrum, evalresp_frequencies\n"
+        "response_spectrum([seismometer()] * 8, evalresp_frequencies(0.005, 100000))\n"
         "st, inv = stream_like(40)\n"
         "seis.waveform.from_obspy(st).remove_response(inv)\n"
         "seis.waveform.from_obspy(st).remove_sensitivity(inv)\n",

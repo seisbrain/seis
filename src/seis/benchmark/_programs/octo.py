@@ -1,5 +1,6 @@
-"""Octo: the drop-in `OctoAssociator` of seis against ``pyocto==0.2.2``
-on the same synthetic picks, both through PyOcto's API.
+"""Octo: the drop-in `OctoAssociator` of seis (`seis.associate.octo.compat`)
+against ``pyocto==0.2.2`` on the same synthetic picks, both through
+PyOcto's API.
 
 The synthetic catalogs follow PyOcto's benchmark generator
 (``benchmark/benchmark/synthetics.py`` of the sdist; Münchmeyer 2024): a
@@ -24,6 +25,7 @@ import pandas as pd
 
 import seis.associate.octo as octo
 import seis.test.reference.pyocto as reference
+from seis.associate.octo import compat
 from seis.benchmark._harness import Case
 from seis.benchmark._programs import _data
 from seis.core import velocity
@@ -183,7 +185,7 @@ def prepare(case, inputs, impl):
     """The velocity model, made untimed; the associator is built in the
     timed call."""
     stations, picks, path = inputs
-    module = octo if impl == "seis" else reference.load()
+    module = compat if impl == "seis" else reference.load()
     assert module is not None  # (`missing` said the original is installed)
     xlim, ylim = limits(stations)
     config = dict(CONFIG[NETWORK], xlim=xlim, ylim=ylim)

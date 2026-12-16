@@ -97,7 +97,7 @@ The layered model alone misplaces these events by about 1000 m.
 
 ## Locate from NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `seis.io.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup writes a project from the example data:
+`nll.io.read_control_inputs` (control file), `nll.io.read_obs_inputs` (NLLOC_OBS picks) and `seis.io.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup writes a project from the example data:
 
 ```{python}
 #| code-fold: true
@@ -129,8 +129,8 @@ Path("stations.in").write_text(
         for s in n
     )
 )
-nll.write_obs(
-    "picks.obs", station, phase, time, error, offsets,
+nll.io.write_obs(
+    station, phase, time, error, offsets, "picks.obs",
     component=component, public_id=[str(i) for i in range(len(ex.catalog))],
 )
 
@@ -156,8 +156,8 @@ from glob import glob
 
 import seis.io as aio
 
-control = nll.control_inputs("nlloc.in")
-picks = nll.obs_inputs("picks.obs", qual2err=control["qual2err"], phase_ids=control["phase_ids"])
+control = nll.io.read_control_inputs("nlloc.in")
+picks = nll.io.read_obs_inputs("picks.obs", qual2err=control["qual2err"], phase_ids=control["phase_ids"])
 grids = [aio.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
 out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}", f"{out['hypocenter'][0, 2]:.0f} m")
@@ -175,12 +175,12 @@ Dropped picks give one `PickSkippedWarning` per call; `out["dropped_pick"]` and 
 
 ### Make a station table from GTSRCE statements
 
-`parse_control` keeps the file's km; convert to m:
+`nll.io.read_control` reads the statements as written, in the file's km; convert to m:
 
 ```{python}
 import pandas as pd
 
-rows = [f for keyword, f in nll.parse_control("nlloc.in") if keyword == "GTSRCE" and f["type"] == "LATLON"]
+rows = [f for keyword, f in nll.io.read_control("nlloc.in") if keyword == "GTSRCE" and f["type"] == "LATLON"]
 network, station, location = zip(*(r["label"].split("_") for r in rows))
 latitude, longitude, depth, elevation = zip(*(r["coordinates"] for r in rows))
 stations = pd.DataFrame({
@@ -230,8 +230,8 @@ from seis.core import velocity
 
 project = Path("project")  # NLLoc's working directory: run/, obs/, time/
 path = project / "run" / "nlloc.in"
-control = nll.control_inputs(path, root=project)
-files = {k: f for k, f in nll.parse_control(path, root=project) if k in ("GTFILES", "LOCFILES")}
+control = nll.io.read_control_inputs(path, root=project)
+files = {k: f for k, f in nll.io.read_control(path, root=project) if k in ("GTFILES", "LOCFILES")}
 # LAYER columns (m, m/s): depth, vp, vp gradient, vs, vs gradient, density, ...
 layers = control["layers"]
 assert not layers[:, [2, 4]].any()  # constant layers
@@ -242,7 +242,7 @@ grids = nll.travel_time_grids(
     projection=control["projection"],
     phases=[files["GTFILES"]["wave"]],  # P only: S times are P times x 1.75
 )
-picks = nll.obs_inputs(
+picks = nll.io.read_obs_inputs(
     project / files["LOCFILES"]["obs_files"],
     qual2err=control["qual2err"],
     phase_ids=control["phase_ids"],

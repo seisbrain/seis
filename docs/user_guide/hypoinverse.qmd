@@ -142,7 +142,7 @@ For sources above the stations (a mine level, a volcano), use [NonLinLoc](nonlin
 
 ## Locate from Hypoinverse files {#from-hypoinverse-files}
 
-`read_dataset` reads station, archive (phase) and delay files; `read_crh` and `read_crt` read models. The first dict of `read_dataset` goes straight to `locate_arrays`. This is Hypoinverse's test event `testone` with the commands of `testone.hyp`; download [testone.sta](data/hypoinverse/testone.sta), [testone.phs](data/hypoinverse/testone.phs), [testone.del](data/hypoinverse/testone.del) and [gey.crh](data/hypoinverse/gey.crh).
+`hypo.io.read_inputs` reads station, archive (phase) and delay files as the arguments of `locate_arrays`; `hypo.io.read_crh` and `hypo.io.read_crt` read models. The first dict of `read_inputs` goes straight to `locate_arrays`. This is Hypoinverse's test event `testone` with the commands of `testone.hyp`; download [testone.sta](data/hypoinverse/testone.sta), [testone.phs](data/hypoinverse/testone.phs), [testone.del](data/hypoinverse/testone.del) and [gey.crh](data/hypoinverse/gey.crh).
 
 ```{python}
 #| echo: false
@@ -152,13 +152,8 @@ os.chdir("data/hypoinverse")
 ```
 
 ```{python}
-from pathlib import Path
-
-read = lambda name: Path(name).read_text()
-data, lines = hypo.read_dataset(
-    read("testone.sta"), read("testone.phs"), delays=read("testone.del")
-)
-_, crh = hypo.read_crh(read("gey.crh"))
+data, lines = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
+_, crh = hypo.io.read_crh("gey.crh")
 out = hypo.locate_arrays(
     **data,
     p_model=crh,
@@ -174,12 +169,12 @@ print(f"depth {out['depth'][0]:.0f} m below sea level, quality {out['quality'][0
 
 Trials come from the terminator lines (`trials="terminator"`) or the header's previous solution (`trials="header"`); without one, the location starts below the earliest weighted P station at `trial_depth`.
 
-To join the picks back to their station codes, use the second dict: `pick_line` is each pick's station line within its event, an index into that event's rows of `read_archive` (`skipped_event` and `skipped_line` are the lines left out):
+To join the picks back to their station codes, use the second dict: `pick_line` is each pick's station line within its event, an index into that event's rows of `hypo.io.read_archive`, which reads the file as written (`skipped_event` and `skipped_line` are the lines left out):
 
 ```{python}
 import numpy as np
 
-arc = hypo.read_archive(read("testone.phs"))
+arc = hypo.io.read_archive("testone.phs")
 n_events = len(data["event_offsets"]) - 1
 event = np.repeat(np.arange(n_events), np.diff(data["event_offsets"]))
 first_row = np.searchsorted(arc["phase_event"], np.arange(n_events))

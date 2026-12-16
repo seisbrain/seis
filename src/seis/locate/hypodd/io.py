@@ -4,15 +4,20 @@ Waldhauser, 06/2012, extending USGS Open-File Report 01-113):
 station.dat, phase.dat, event.dat, dt.ct, dt.cc, ph2dt.inp, hypoDD.inp
 and the outputs hypoDD.reloc (and .loc), hypoDD.res and hypoDD.sta.
 
-Tables are pandas DataFrames with times in s since 1970 (UTC), depths,
-distances and location errors in m (the files' km converted on reading and
-writing), velocities in m/s, elevations in m and phases as "P" or "S".
-Differential time tables refer to events by id and to stations by code.
+`read_inputs()` reads hypoDD.inp and its input files as the keywords of
+`seis.locate.hypodd.relocate_tables()` (analysis-ready). The other readers
+read one file as written (raw): DataFrames of the file's columns, with
+times in s since 1970 (UTC), depths, distances and location errors in m
+(the files' km converted on reading and writing), velocities in m/s,
+elevations in m and phases as "P" or "S"; differential time tables refer to
+events by the files' integer ids and to stations by code. Each takes a
+``path`` (a path, ``bytes`` or a file object, compressed or not) or
+``text=``. Writers take the readers' tables and write to ``path`` last: a
+path (written atomically) or a binary file object.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -25,17 +30,8 @@ from seis.core._relative import check_differential_times
 from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
+from seis.io._source import source_text, write_text
 from seis.locate.hypodd._warnings import DataDroppedWarning, MissingStationWarning
-
-PathLike = str | os.PathLike
-
-
-def _read(path: PathLike) -> str:
-    return Path(path).read_text()
-
-
-def _write(path: PathLike, text: str) -> None:
-    Path(path).write_text(text)
 
 
 def _text(values) -> pd.api.extensions.ExtensionArray:
@@ -63,7 +59,7 @@ def _columns(frame: pd.DataFrame, names: dict[str, type]) -> dict[str, np.ndarra
     }
 
 
-EVENT_FLOATS = (
+_EVENT_FLOATS = (
     "time",
     "latitude",
     "longitude",
@@ -86,7 +82,7 @@ def _event_columns(events: pd.DataFrame) -> dict[str, np.ndarray]:
             "depth": np.float64,
         },
     )
-    for k in EVENT_FLOATS[4:]:
+    for k in _EVENT_FLOATS[4:]:
         if k in events.columns:
             out[k] = np.ascontiguousarray(events[k].to_numpy(np.float64))
     return out
@@ -102,50 +98,56 @@ def _station_columns(stations: pd.DataFrame) -> tuple[list[str], dict[str, np.nd
     return [str(c) for c in stations["code"]], cols
 
 
-def read_stations(path: PathLike) -> pd.DataFrame:
+def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read station.dat.
+    Read station.dat as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
     pandas.DataFrame
         Columns code, latitude, longitude and elevation (m).
     """
-    d = _hypodd.parse_stations(_read(path))
+    d = _hypodd.parse_stations(source_text(path, text=text))
     d["code"] = _text(d["code"])
     return pd.DataFrame(
         {k: d[k] for k in ("code", "latitude", "longitude", "elevation")}
     )
 
 
-def write_stations(path: PathLike, stations: pd.DataFrame) -> None:
+def write_stations(stations: pd.DataFrame, path) -> None:
     """
     Write station.dat.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     stations : pandas.DataFrame
         Columns code, latitude, longitude and elevation (m).
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
     codes, cols = _station_columns(stations)
-    _write(path, _hypodd.format_stations(codes, cols))
+    write_text(path, _hypodd.format_stations(codes, cols))
 
 
-def read_events(path: PathLike) -> pd.DataFrame:
+def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read event.dat.
+    Read event.dat as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -153,34 +155,37 @@ def read_events(path: PathLike) -> pd.DataFrame:
         Columns id, time (s since 1970), latitude, longitude, depth (m), magnitude,
         horizontal_error, depth_error (m) and rms (s).
     """
-    d = _hypodd.parse_events(_read(path))
-    return pd.DataFrame({k: d[k] for k in ("id", *EVENT_FLOATS)})
+    d = _hypodd.parse_events(source_text(path, text=text))
+    return pd.DataFrame({k: d[k] for k in ("id", *_EVENT_FLOATS)})
 
 
-def write_events(path: PathLike, events: pd.DataFrame) -> None:
+def write_events(events: pd.DataFrame, path) -> None:
     """
     Write event.dat.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     events : pandas.DataFrame
         The columns of `read_events()`; the last four are optional.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    _write(path, _hypodd.format_events(_event_columns(events)))
+    write_text(path, _hypodd.format_events(_event_columns(events)))
 
 
 def read_phase(
-    path: PathLike, stations: pd.DataFrame
+    path=None, *, text: str | None = None, stations: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Read phase.dat.
+    Read phase.dat as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     stations : pandas.DataFrame
         Stations, as `read_stations()` gives them; picks or rows at other stations
         are dropped.
@@ -198,7 +203,7 @@ def read_phase(
         their number and the stations' codes.
     """
     codes = [str(c) for c in stations["code"]]
-    d = _hypodd.parse_phase(_read(path), codes)
+    d = _hypodd.parse_phase(source_text(path, text=text), codes)
     aw.warn_events(
         MissingStationWarning,
         "without coordinates, dropped",
@@ -207,7 +212,7 @@ def read_phase(
         count=d["unknown_station_picks"],
     )
     e, p = d["events"], d["picks"]
-    events = pd.DataFrame({k: e[k] for k in ("id", *EVENT_FLOATS)})
+    events = pd.DataFrame({k: e[k] for k in ("id", *_EVENT_FLOATS)})
     picks = pd.DataFrame(
         {
             "event_id": e["id"][p["event"]],
@@ -222,18 +227,18 @@ def read_phase(
     return events, picks
 
 
-def write_phase(path: PathLike, events: pd.DataFrame, picks: pd.DataFrame) -> None:
+def write_phase(events: pd.DataFrame, picks: pd.DataFrame, path) -> None:
     """
     Write phase.dat.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     events : pandas.DataFrame
         Events, as `read_events()` gives them.
     picks : pandas.DataFrame
         Picks, as `read_phase()` gives them.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
     ev = _event_columns(events)
     row = {int(i): k for k, i in enumerate(ev["id"])}
@@ -255,7 +260,7 @@ def write_phase(path: PathLike, events: pd.DataFrame, picks: pd.DataFrame) -> No
         "weight": picks["weight"].to_numpy(np.float64),
         "phase": phase_codes(picks["phase"]),
     }
-    _write(path, _hypodd.format_phase(ev, cols, codes))
+    write_text(path, _hypodd.format_phase(ev, cols, codes))
 
 
 def _dt_frame(d: dict, ids: np.ndarray, codes: list[str], kind: str) -> pd.DataFrame:
@@ -279,15 +284,22 @@ def _dt_frame(d: dict, ids: np.ndarray, codes: list[str], kind: str) -> pd.DataF
 
 
 def read_dt_ct(
-    path: PathLike, events: pd.DataFrame, stations: pd.DataFrame
+    path=None,
+    *,
+    text: str | None = None,
+    events: pd.DataFrame,
+    stations: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Read dt.ct.
+    Read dt.ct as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     events : pandas.DataFrame
         Events, as `read_events()` gives them; rows of other events are dropped.
     stations : pandas.DataFrame
@@ -302,19 +314,28 @@ def read_dt_ct(
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
-    return _dt_frame(_hypodd.parse_dt_ct(_read(path), ids, codes), ids, codes, "ct")
+    return _dt_frame(
+        _hypodd.parse_dt_ct(source_text(path, text=text), ids, codes), ids, codes, "ct"
+    )
 
 
 def read_dt_cc(
-    path: PathLike, events: pd.DataFrame, stations: pd.DataFrame
+    path=None,
+    *,
+    text: str | None = None,
+    events: pd.DataFrame,
+    stations: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Read dt.cc.
+    Read dt.cc as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     events : pandas.DataFrame
         Events, as `read_events()` gives them; rows of other events are dropped.
     stations : pandas.DataFrame
@@ -329,7 +350,9 @@ def read_dt_cc(
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
-    return _dt_frame(_hypodd.parse_dt_cc(_read(path), ids, codes), ids, codes, "cc")
+    return _dt_frame(
+        _hypodd.parse_dt_cc(source_text(path, text=text), ids, codes), ids, codes, "cc"
+    )
 
 
 def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
@@ -349,45 +372,48 @@ def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
     return cols, np.ascontiguousarray(ids), codes
 
 
-def write_dt_ct(path: PathLike, dt: pd.DataFrame) -> None:
+def write_dt_ct(dt: pd.DataFrame, path) -> None:
     """
     Write dt.ct.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     dt : pandas.DataFrame
         The columns of `read_dt_ct()`.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
     cols, ids, codes = _dt_columns(dt, ("travel_time_1", "travel_time_2", "weight"))
-    _write(path, _hypodd.format_dt_ct(cols, ids, codes))
+    write_text(path, _hypodd.format_dt_ct(cols, ids, codes))
 
 
-def write_dt_cc(path: PathLike, dt: pd.DataFrame) -> None:
+def write_dt_cc(dt: pd.DataFrame, path) -> None:
     """
     Write dt.cc.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     dt : pandas.DataFrame
         The columns of `read_dt_cc()`; origin_time_correction is optional, 0 when
         missing.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
     cols, ids, codes = _dt_columns(dt, ("dt", "weight", "origin_time_correction"))
-    _write(path, _hypodd.format_dt_cc(cols, ids, codes))
+    write_text(path, _hypodd.format_dt_cc(cols, ids, codes))
 
 
-def read_ph2dt_inp(path: PathLike) -> dict:
+def read_ph2dt_inp(path=None, *, text: str | None = None) -> dict:
     """
-    Read ph2dt.inp.
+    Read ph2dt.inp as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -395,39 +421,40 @@ def read_ph2dt_inp(path: PathLike) -> dict:
         ``station_file``, ``phase_file`` and the parameters of
         `seis.locate.hypodd.ph2dt_differential_times_arrays()`.
     """
-    return dict(_hypodd.parse_ph2dt_inp(_read(path)))
+    return dict(_hypodd.parse_ph2dt_inp(source_text(path, text=text)))
 
 
-def write_ph2dt_inp(
-    path: PathLike, station_file: str, phase_file: str, **params
-) -> None:
+def write_ph2dt_inp(station_file: str, phase_file: str, path, **params) -> None:
     """
     Write ph2dt.inp.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     station_file : str
         Name of the station file (at least two characters).
     phase_file : str
         Name of the phase file.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     **params
         Parameters of
         `seis.locate.hypodd.ph2dt_differential_times_arrays()`; ``None`` or
         missing for the defaults.
     """
-    _write(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
+    write_text(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
 
 
-def read_hypodd_inp(path: PathLike) -> dict:
+def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
     """
-    Read hypoDD.inp (version 2).
+    Read hypoDD.inp (version 2) as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -437,19 +464,17 @@ def read_hypodd_inp(path: PathLike) -> dict:
         (m), ``model_vp``, ``model_vs`` (m/s) and the parameters of
         `seis.locate.hypodd.relocate_arrays()`. `read_inputs()` reads the files too.
     """
-    return dict(_hypodd.parse_hypodd_inp(_read(path)))
+    return dict(_hypodd.parse_hypodd_inp(source_text(path, text=text)))
 
 
 def write_hypodd_inp(
-    path: PathLike, files: dict, model_top, model_vp, model_vs, *, data: str, **params
+    files: dict, model_top, model_vp, model_vs, path, *, data: str, **params
 ) -> None:
     """
     Write hypoDD.inp (version 2).
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     files : dict
         File names by key, as `read_hypodd_inp()` gives them.
     model_top : array_like
@@ -458,6 +483,8 @@ def write_hypodd_inp(
         P velocities (m/s).
     model_vs : array_like
         S velocities (m/s).
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     data : str
         "cc", "ct" or "both" (IDAT).
     **params
@@ -467,7 +494,7 @@ def write_hypodd_inp(
         params["iterations"] = np.asarray(params["iterations"], dtype=np.float64)
     if params.get("event_ids") is not None:
         params["event_ids"] = integer_ids(params["event_ids"], "event_ids")
-    _write(
+    write_text(
         path,
         _hypodd.format_hypodd_inp(
             files,
@@ -480,7 +507,7 @@ def write_hypodd_inp(
     )
 
 
-def velocity_model_of(inp: dict, name: str) -> xr.Dataset:
+def _velocity_model_of(inp: dict, name: str) -> xr.Dataset:
     """
     The 1D model of hypoDD.inp (`read_hypodd_inp()`'s ``inp``; ``name``
     names the file in error messages), with the first layer top at 0, where
@@ -514,18 +541,19 @@ INPUT_PARAMETERS = (
 )
 
 
-def read_inputs(path: PathLike) -> dict:
+def read_inputs(path) -> dict:
     """
-    Read hypoDD.inp and its input files as keywords of ``relocate_tables``.
+    Read hypoDD.inp and its input files as the keywords of
+    `seis.locate.hypodd.relocate_tables()`.
 
-    ``seis.locate.hypodd.relocate_tables(**read_inputs("hypoDD.inp"))`` relocates
+    ``hdd.relocate_tables(**hdd.io.read_inputs("hypoDD.inp"))`` relocates
     what the compiled hypoDD would with that file.
 
     Parameters
     ----------
     path : str or os.PathLike
-        The hypoDD.inp file. Relative file names in it are read from its
-        directory.
+        The hypoDD.inp file on disk. Relative file names in it are read
+        from its directory.
 
     Returns
     -------
@@ -610,7 +638,7 @@ def read_inputs(path: PathLike) -> dict:
             raise ValueError(f"{path} names no {key} file")
         return path.parent / name
 
-    model = velocity_model_of(inp, str(path))
+    model = _velocity_model_of(inp, str(path))
     events = read_events(file("events"))
     stations = read_stations(file("stations"))
     out: dict = {
@@ -641,7 +669,7 @@ def read_inputs(path: PathLike) -> dict:
     }
     tables = []
     if inp["data"] != "cc":
-        ct = read_dt_ct(file("dt_ct"), events, stations)
+        ct = read_dt_ct(file("dt_ct"), events=events, stations=stations)
         dt = ct["travel_time_1"] - ct["travel_time_2"]
         tables.append(
             _relative_table(ct, dt, "ct").assign(
@@ -649,7 +677,7 @@ def read_inputs(path: PathLike) -> dict:
             )
         )
     if inp["data"] != "ct":
-        cc = read_dt_cc(file("dt_cc"), events, stations)
+        cc = read_dt_cc(file("dt_cc"), events=events, stations=stations)
         otc = cc["origin_time_correction"]
         if otc.isna().any():
             unknown = otc.isna().to_numpy()
@@ -698,7 +726,7 @@ def _relative_table(dt: pd.DataFrame, values: pd.Series, kind: str) -> pd.DataFr
     )
 
 
-RELOC_COLUMNS = (
+_RELOC_COLUMNS = (
     "id",
     "latitude",
     "longitude",
@@ -721,14 +749,17 @@ RELOC_COLUMNS = (
 )
 
 
-def read_reloc(path: PathLike) -> pd.DataFrame:
+def read_reloc(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read hypoDD.reloc or hypoDD.loc.
+    Read hypoDD.reloc or hypoDD.loc as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -738,18 +769,21 @@ def read_reloc(path: PathLike) -> pd.DataFrame:
         numbers of differential times used, rms_cc and rms_ct (s; -9 for none, NaN in
         .loc) and cluster.
     """
-    d = _hypodd.parse_reloc(_read(path))
-    return pd.DataFrame({k: d[k] for k in RELOC_COLUMNS})
+    d = _hypodd.parse_reloc(source_text(path, text=text))
+    return pd.DataFrame({k: d[k] for k in _RELOC_COLUMNS})
 
 
-def read_res(path: PathLike) -> pd.DataFrame:
+def read_res(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read hypoDD.res.
+    Read hypoDD.res as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -757,7 +791,7 @@ def read_res(path: PathLike) -> pd.DataFrame:
         Columns station, dt, id_1, id_2, kind (1 cc P, 2 cc S, 3 ct P, 4 ct S),
         weight_apriori, residual (s), weight and separation (m).
     """
-    d = _hypodd.parse_res(_read(path))
+    d = _hypodd.parse_res(source_text(path, text=text))
     d["station"] = _text(d["station"])
     return pd.DataFrame(
         {
@@ -777,14 +811,17 @@ def read_res(path: PathLike) -> pd.DataFrame:
     )
 
 
-def read_sta(path: PathLike) -> pd.DataFrame:
+def read_sta(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read hypoDD.sta.
+    Read hypoDD.sta as written.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -792,7 +829,7 @@ def read_sta(path: PathLike) -> pd.DataFrame:
         Columns station, latitude, longitude, the numbers of differential times, rms_cc,
         rms_ct (s) and cluster.
     """
-    d = _hypodd.parse_sta(_read(path))
+    d = _hypodd.parse_sta(source_text(path, text=text))
     d["station"] = _text(d["station"])
     return pd.DataFrame(
         {
@@ -813,72 +850,99 @@ def read_sta(path: PathLike) -> pd.DataFrame:
     )
 
 
-def write_reloc(path: PathLike, results: dict, events: dict) -> None:
+def write_reloc(results: dict, events: dict, path) -> None:
     """
     Write hypoDD.reloc.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     results : dict
         ``relocate_arrays(...)["events"]``.
     events : dict
         The ``events`` given to `seis.locate.hypodd.relocate_arrays()`.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    _write(path, _hypodd.format_reloc(results, events))
+    write_text(path, _hypodd.format_reloc(results, events))
 
 
-def write_loc(path: PathLike, results: dict, events: dict) -> None:
+def write_loc(results: dict, events: dict, path) -> None:
     """
     Write hypoDD.loc, the initial locations.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     results : dict
         ``relocate_arrays(...)["events"]``.
     events : dict
         The ``events`` given to `seis.locate.hypodd.relocate_arrays()`.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    _write(path, _hypodd.format_loc(results, events))
+    write_text(path, _hypodd.format_loc(results, events))
 
 
-def write_res(path: PathLike, residuals: dict, ids, codes) -> None:
+def write_res(residuals: dict, ids, codes, path) -> None:
     """
     Write hypoDD.res.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     residuals : dict
         ``relocate_arrays(...)["residuals"]``.
     ids : array_like
         The event ids of the input rows.
     codes : sequence of str
         The station codes of the input rows.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    _write(
+    write_text(
         path,
         _hypodd.format_res(residuals, integer_ids(ids, "ids"), [str(c) for c in codes]),
     )
 
 
-def write_sta(path: PathLike, residuals: dict, codes, stations: dict) -> None:
+def write_sta(residuals: dict, codes, stations: dict, path) -> None:
     """
     Write hypoDD.sta.
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The file.
     residuals : dict
         ``relocate_arrays(...)["stations"]``.
     codes : sequence of str
         The station codes of the input rows.
     stations : dict
         The ``stations`` given to `seis.locate.hypodd.relocate_arrays()`.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    _write(path, _hypodd.format_sta(residuals, [str(c) for c in codes], stations))
+    write_text(path, _hypodd.format_sta(residuals, [str(c) for c in codes], stations))
+
+
+__all__ = [
+    "INPUT_PARAMETERS",
+    "read_dt_cc",
+    "read_dt_ct",
+    "read_events",
+    "read_hypodd_inp",
+    "read_inputs",
+    "read_ph2dt_inp",
+    "read_phase",
+    "read_reloc",
+    "read_res",
+    "read_sta",
+    "read_stations",
+    "write_dt_cc",
+    "write_dt_ct",
+    "write_events",
+    "write_hypodd_inp",
+    "write_loc",
+    "write_ph2dt_inp",
+    "write_phase",
+    "write_reloc",
+    "write_res",
+    "write_sta",
+    "write_stations",
+]

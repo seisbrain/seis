@@ -344,7 +344,7 @@ def _sniff_zarr(src: Source, kind: str | None) -> bool:
 
 _KINDS = ("velocity_model", "grid")
 
-FORMATS = (
+_FORMATS = (
     Format(
         name="netcdf",
         module="seis.io.xarray",

@@ -17,6 +17,7 @@ import seis.source as asrc
 ```
 """
 
+from seis import _lazy
 from seis.source._warnings import (
     EnergyFailedWarning,
     EventSkippedWarning,
@@ -55,6 +56,9 @@ from seis.source.core import (
     spectral_magnitudes,
     wood_anderson,
 )
+
+# The program subpackages, imported on first access (``seis.source.hash``).
+__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("hash",))
 
 __all__ = [
     "DEFAULTS",

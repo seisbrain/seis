@@ -110,7 +110,7 @@ class TestPhaseKinds:
         python = pd.Series(["P"], dtype=pd.StringDtype("python"))
         assert select._arrow_strings(python) is None
         empty = pd.Series(["", None], dtype="str")
-        codes, kinds = select.phase_kind_codes(empty)
+        codes, kinds = select._phase_kind_codes(empty)
         assert list(kinds[codes]) == ["", ""]
         chunked = pd.Series(
             pd.arrays.ArrowStringArray(

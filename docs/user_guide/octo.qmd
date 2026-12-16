@@ -23,7 +23,8 @@ cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 - **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
 - **Result:** always event tables (`seis.core.EventTables`), one event per association, with a preferred origin (method `octo`), its picks and arrivals, ready for any locator or relocator. `core.to_obspy` and `core.to_pydantic` convert them. Each pick keeps its `resource_id`, to join back to the input rows.
 - **Search volume:** the stations' extent plus `padding` m, `zlim` m below sea level, in a transverse Mercator projection centred on the stations (`projection` to change it).
-- **Other layers:** `associate_tables` and `associate_arrays` work on DataFrames and arrays.
+- **Other layers:** `associate_tables` takes stations already in projected coordinates (id, x, y, z in m) and `associate_arrays` arrays.
+- **Units:** m, m/s and s throughout; PyOcto's km are in `seis.associate.octo.compat` ([below](#run-pyocto-scripts)).
 
 ## Choose a velocity model
 
@@ -32,9 +33,7 @@ cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 | 1D model `xarray.Dataset` (`seis.core.velocity.layered_model`) or its file path | a table computed by seis's 2D eikonal solver |
 | `(vp, vs)` pair (m/s) | homogeneous |
 | `octo.TravelTimeTable.read(path)` | a PyOcto table file |
-| `octo.StationSpecificVelocityModel1D(path, tolerance, association_cutoff_distance)` | one table per station ([below](#one-table-per-station)) |
-
-PyOcto's model classes carry their own tolerance and cutoff (s and km); `associate`'s cutoff distances (m) are for the other models.
+| `octo.station_tables(model, stations, ...)` | one table per station ([below](#one-table-per-station)) |
 
 ## Associate P picks only {#p-picks-only}
 
@@ -57,39 +56,19 @@ A negative `zlim[0]` searches above sea level. A table built from a 1D model sta
 
 ## Use one table per station {#one-table-per-station}
 
-`StationSpecificVelocityModel1D.create_model` writes one table per station into a directory, with the station `z_padding_thickness` below its table's top. Its arguments are in km, as in PyOcto (the velocity model is an seis model in m and m/s). Every station needs padding up to `zlim[0]`. Tables are named `NET.STA.LOC` (an empty location gives `NET.STA.`):
+`station_tables` builds one table per station, each reaching from `zlim[0]` to `zlim[1]` at its station, so a search above the stations has travel times. Give it the search's `zlim`:
 
 ```{python}
-import tempfile
-
-import numpy as np
-import pandas as pd
-
-channels = core.channel_table(ds.inventory)
-sites = channels.drop_duplicates(["network", "station", "location"])
-sites = pd.DataFrame({
-    "id": sites["network"] + "." + sites["station"] + "." + sites["location"],
-    # the sensor's height (m above sea level), where associate puts it
-    "elevation": sites["elevation"] - sites["depth"],
-})
-zlim = (-2000.0, 30000.0)  # m, for associate
-spacing = 1.0  # km, for PyOcto's create_model
-# from the lowest station up to zlim[0] (if above it), in whole nodes
-need = max(-zlim[0] - sites["elevation"].min(), 0.0) / 1000
-padding = np.ceil(need / spacing) * spacing
-below = (zlim[1] + sites["elevation"].max()) / 1000 + 5  # km below each station
-tables = tempfile.mkdtemp()
-octo.StationSpecificVelocityModel1D.create_model(
-    ds.model, spacing, 150.0, below, padding, sites, tables)
-model = octo.StationSpecificVelocityModel1D(tables, tolerance=2.0)
-events = octo.associate(picks, ds.inventory, model, zlim=zlim,
+zlim = (-2000.0, 30000.0)  # m below sea level
+tables = octo.station_tables(ds.model, ds.inventory, xdist=150000.0, zlim=zlim)
+events = octo.associate(picks, ds.inventory, tables, zlim=zlim,
                         n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
 ```
 
-- The padding takes the first layer's velocity: start the model at or above the highest station when the shallow velocity matters.
-- `xdist` (150 km here) must reach past the farthest corner of the search area from every station, and the depth below each station past `zlim[1]`: a table's last node is not used.
-- `associate` raises a `ValueError` naming the padding needed when `zlim[0]` is above any station's table.
+- `xdist` (m) must reach past the farthest corner of the search area from every station.
+- Above the model's top the tables take its first layer: start the model at or above the highest station when the shallow velocity matters.
+- `tables.write(directory)` and `octo.StationTables.read(directory)` keep them, in PyOcto's directory layout.
 
 ## Set the main options
 
@@ -110,13 +89,21 @@ Set `tolerance` and `pick_match_tolerance` from how well the model and the locat
 
 ## Run PyOcto scripts
 
-Scripts written for PyOcto run with `import seis.associate.octo as pyocto` in place of `import pyocto`: `OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted to seis projections.
+Scripts written for PyOcto run unchanged with one line changed:
+
+```python
+import seis.associate.octo.compat as pyocto  # in place of: import pyocto
+```
+
+`OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted to seis projections. seis's own models (in m) go to `octo.associate` and `octo.associate_tables`.
 
 ## Coming from PyOcto
 
 | PyOcto 0.2.2 | Octo |
 |---|---|
-| km and km/s | `associate`, `associate_tables`, `associate_arrays`: m, m/s and s; the PyOcto classes keep km |
+| km and km/s | `seis.associate.octo`: m, m/s and s; `seis.associate.octo.compat` keeps km |
+| `phase` by its first letter, times in s | `associate_tables`: first arrivals (`Pg`, `p`, ...; not `PKP`), datetimes or seconds |
+| a table serves less than `xdist` and `zdist` | `travel_time_table` and `station_tables` serve their whole extent; `compat` keeps PyOcto's sizes |
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
 | a search above a station's table runs with no travel times there | `associate` raises; `OctoAssociator` keeps PyOcto's behaviour |
 | a rare cache bug regroups a few events | fixed; `legacy_pyocto=True` reproduces PyOcto exactly |

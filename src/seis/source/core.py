@@ -247,8 +247,8 @@ def energy_magnitude(energy):
     $\log_{10} E_R = 4.4 + 1.5 M_s$ with $M_e$ in place of $M_s$
     (Choy & Boatwright, 2012, NMSOP-2 IS 3.6, eqs. 9–11), as the GFZ and the
     NEIC use it (Di Giacomo et al., 2010, eq. 3). The NEIC's earlier
-    $\tfrac{2}{3} \log_{10} E_R - 2.9$ (their eq. 2) rounds the constant 2.933:
-    0.033 lower.
+    $\tfrac{2}{3} \log_{10} E_R - 2.9$ (their eq. 2) rounds the constant 2.933
+    to 2.9 and so gives an Me 0.033 higher.
     """
     return _elementwise(_src.energy_magnitude, energy)
 
@@ -928,7 +928,7 @@ def fit_spectra(
         Average radiation pattern coefficients (default 0.52 and 0.62,
         Boore & Boatwright, 1984).
     geometric_spreading : str, optional
-        ``"r_power_n"`` (default, $G = R^p$, $R$ the hypocentral distance)
+        ``"r_power_n"`` (default, $G = R^p$, $R$ the hypocentral distance in m)
         or ``"boatwright"`` (Boatwright et al., 2002: $R$ within
         ``spreading_cutoff`` $r_0$, then $r_0 (R / r_0)^{\eta(f)}$, $\eta$
         from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
@@ -1021,7 +1021,8 @@ def fit_spectra(
     $$
 
     (Kaneko & Shearer, 2014, eqs. 1 and 2; Eshelby, 1957; Wyss & Brune,
-    1968), and the radiated energy (J; Lancieri et al., 2012, eq. 3)
+    1968), and the radiated energy (J; adapted from Lancieri et al., 2012,
+    eq. 3)
 
     $$
     E_R = \frac{8\pi \rho_r v_r (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2}
@@ -1174,7 +1175,9 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     \qquad \sigma = \sqrt{\frac{\sum_i w_i (x_i - \bar{x})^2}{\sum_i w_i}},
     $$
 
-    with $W_i = \ell_i + u_i$ and $\bar{x} \pm \sigma$ the result. For a
+    with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
+    a fit without an interval is left out when others have one) and
+    $\bar{x} \pm \sigma$ the result. For a
     parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
     $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
     below 0 taken as $x_i / 10$), and the result $10^{\bar{x}}$ with the

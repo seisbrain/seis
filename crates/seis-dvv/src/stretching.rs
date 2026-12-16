@@ -216,7 +216,7 @@ fn measure_row(
 
 /// The error of a stretching dv/v (Weaver et al., 2011, eq. 20): the rms
 /// of `e` for a coefficient `cc` over lag intervals `t1..t2` (s, their
-/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 18 integrates `t^2`
+/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 17 integrates `t^2`
 /// over the window; for both sides of a correlation function the integral
 /// runs over each side's interval.
 #[must_use]

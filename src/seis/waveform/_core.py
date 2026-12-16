@@ -1329,7 +1329,8 @@ class Trace(obspy.Trace):
         -----
         As in ObsPy, the demeaned and tapered trace is zero-padded and
         Fourier transformed ($U(f)$), and its spectrum is divided by the
-        response $H(f)$ (counts per ``output`` unit) after the water level
+        response $H(f)$ (counts per ``output`` unit, input units in cm, mm or
+        nm scaled to m) after the water level
         $w$ (dB) has raised the response's amplitude, keeping its phase, to
         at least
 
@@ -1340,7 +1341,9 @@ class Trace(obspy.Trace):
         giving $\tilde H(f)$; the output spectrum is
         $V(f) = T(f)\,U(f)/\tilde H(f)$, where $T(f)$ is the ``pre_filt``
         cosine taper (1 between $f_2$ and $f_3$, falling as a half cosine
-        to 0 at $f_1$ and $f_4$). See
+        to 0 at $f_1$ and $f_4$). Where $H(f) = 0$ the inverse is set to 0
+        with a water level; with ``water_level=None`` only the 0 Hz value
+        is set to 0 and the rest is divided directly, as in ObsPy. See
         [About instrument responses](../about/inventory.qmd#method).
         """
         from seis.waveform import _response

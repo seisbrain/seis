@@ -381,17 +381,19 @@ def locate_arrays(
 
     with $\sigma_r$ ``reading_error``, $f$ ``rms_error_factor`` and
     $\epsilon$ ``eigtol`` (a parameter not solved for gets the variance
-    999 km²). ``error_axis_length`` are the square roots $\sqrt{\lambda_i}$
-    of the eigenvalues of its spatial $3 \times 3$ block, with unit
-    eigenvectors $\mathbf{e}_i$ (components east $x$, north $y$, down
-    $z$), and
+    999 km²), computed in s and km (the derivative columns in s/km) and
+    returned in s and m: each spatial row and column scaled by 1000.
+    ``error_axis_length`` are $L_i = \min(\sqrt{\lambda_i}, 99\,000\ \mathrm{m})$,
+    with $\lambda_i$ the eigenvalues of its spatial $3 \times 3$ block and
+    $\mathbf{e}_i$ its unit eigenvectors (components east $x$, north $y$,
+    down $z$), and
 
     $$
-    \mathrm{ERH} = \max_i \sqrt{\lambda_i}\sqrt{e_{i,x}^2 + e_{i,y}^2},
-    \qquad \mathrm{ERZ} = \max_i \sqrt{\lambda_i}\,|e_{i,z}| ,
+    \mathrm{ERH} = \max_i L_i\sqrt{e_{i,x}^2 + e_{i,y}^2},
+    \qquad \mathrm{ERZ} = \max_i L_i\,|e_{i,z}| ,
     $$
 
-    one standard deviation; these lengths are capped at 99 000 m. The
+    one standard deviation, also capped at 99 000 m. The
     location step and the weights are in
     [About Hypoinverse](../about/hypoinverse.qmd#method).
 

@@ -780,7 +780,9 @@ def baer(
     pandas.DataFrame
         A pick table with ``polarity``, ``onset`` (impulsive for quality 0 or
         1, else emergent) and ``strength``, the ratio of the maximum amplitude
-        after the pick to that before it.
+        up to ``amplitude_window`` after the pick to the maximum up to the
+        first sample above ``trigger_threshold`` (see the
+        [About the pickers](../about/pick.qmd) note).
 
     Notes
     -----
@@ -792,7 +794,8 @@ def baer(
     \omega_i = \frac{\sum_j u_j^2}{\sum_j \dot{u}_j^2},
     $$
 
-    with sums over the earlier samples, as $c_i = (E_i - \mu)/\sigma$, where
+    with sums over the noise window and the earlier samples ($\omega_i$ in
+    s²), as $c_i = (E_i - \mu)/\sigma$, where
     $\mu$ and $\sigma$ are the mean and standard deviation of $E$ over the
     first two ``noise_window`` and the samples where $c$ stayed below
     ``update_threshold``. The pick is the first sample where $c_i$ exceeds
@@ -962,11 +965,12 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     first $L$ samples (``window_p``, ``window_s``), forward, and to its last
     $L$, backward. With $\sigma_f^2(k)$ the mean squared forward prediction
     error over the $L$ samples before sample $k$ and $\sigma_b^2(k)$ the
-    backward one over the $L$ samples after it, the onset is $\hat{k} - L$,
+    backward one over the $L$ samples after it ($L$ samples later in the
+    first, filtered P pass), the onset is $\hat{k} - L$,
     where $\hat{k}$ minimizes
 
     $$
-    C(k) = -\ln\big[\sigma_f^2(k)\big]^2 - \ln\big[\sigma_b^2(k)\big]^2,
+    C(k) = -2\ln\sigma_f^2(k) - 2\ln\sigma_b^2(k),
     $$
 
     the criterion of ObsPy's ``arpicker.c``. ``legacy_obspy=True`` keeps

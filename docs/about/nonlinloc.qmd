@@ -17,7 +17,7 @@ $$
 \sigma(\mathbf{x}) \propto \rho(\mathbf{x}) \, L(\mathbf{x}) ,
 $$
 
-where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1 unless `use_prior_weights` with `weight`). Only picks with a travel time count; a pick without absolute timing (instrument starting with `*`) is paired only with picks of its own station and instrument.
+where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1 unless `use_prior_weights` with `weight`). Only picks with a travel time count. A pick without absolute timing (instrument starting with `*`) is left out of the `GAU_ANALYTIC` sums; in the EDT sum it is paired with the picks listed after it only if they share its station and instrument, but, as in NLLoc, a pick with absolute timing listed before it is paired with it whatever its station.
 
 The travel-time (model) errors are correlated between stations as Gaussian in their distance [@tarantola1982; @lomax2000]:
 
@@ -41,7 +41,7 @@ $$
 \ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{\sqrt{p_a p_b} \, (1 - K_{ab})}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
 $$
 
-where the sum runs once over each pair of picks, $N$ is the number of picks and $\sigma_a^2 = \sigma_{t,a}^2 + \sigma_T^2$, or with `gau2` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`, the default) $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$, which replaces $\sigma_T$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
+where the sum runs once over each pair of picks (floored at $10^{-20}$), $N$ is the number of picks and $\sigma_a^2 = \sigma_{t,a}^2 + \sigma_T^2$, or with `gau2` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`, the default) $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$, which replaces $\sigma_T$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
 
 For `EDT_OT_WT` and `EDT_OT_WT_ML` the EDT likelihood is down-weighted where the origin times implied by the picks disagree:
 
@@ -55,7 +55,7 @@ $$
 L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = p_a \sum_{b \ne a} P_{ab} ,
 $$
 
-found from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ out to 3 times it, with the variance $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, $\sqrt{\operatorname{var}(\hat t_0)}$, as NLLoc reports, not a residual RMS; the arrival weights are $w_a \propto \sum_{b \ne a} P_{ab}$ (both scaled to sum to $N$).
+searched from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ each way, stopping where $L(t_0)$ first decreases or at 3 times that RMS (a local maximum). The spread of the single-pick origin times about it is $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, as NLLoc reports: the RMS of the residuals $r_a = t_a - \hat t_0 - T_a(\mathbf{x})$ weighted by $Q_a/\sigma_a$, not by the arrival weights $w_a \propto \sum_{b \ne a} P_{ab}$ (scaled to sum to $N$).
 
 The oct-tree search (`search="octree"`) evaluates $\sigma$ at the centres of a coarse grid of cells, then repeatedly divides into 8 the leaf cell $i$ of highest probability
 

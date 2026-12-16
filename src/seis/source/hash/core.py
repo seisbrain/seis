@@ -346,19 +346,24 @@ def focal_mechanisms_arrays(
     differ from HASH v1.2 output (see the crate's PORTING.md); set it to
     compare with HASH v1.2 catalogs.
 
-    In each trial a grid mechanism is acceptable when its polarity misfits
-    are at most $\max(N_\mathrm{tot}, n_\mathrm{min} + N_\mathrm{extra})$,
-    where $n_\mathrm{min}$ is the trial's fewest misfits and, for $N$
-    polarities and $\epsilon_p$ = ``bad_fraction``,
+    For $N$ polarities, $\epsilon_p$ = ``bad_fraction``,
     $N_\mathrm{tot} = \max(\mathrm{round}(\epsilon_p N), 2)$ and
-    $N_\mathrm{extra} = \max(\mathrm{round}(\epsilon_p N/2), 2)$
-    (impulsive and all misfits are limited separately, as the about note
-    below says). With S/P ratios its summed absolute log10 ratio misfit
-    must also be at most
+    $N_\mathrm{extra} = \max(\mathrm{round}(\epsilon_p N/2), 2)$. In each
+    trial a grid mechanism is acceptable when its impulsive misfits are at
+    most $\max(N_\mathrm{tot}, n_\mathrm{min} + N_\mathrm{extra})$, with
+    $n_\mathrm{min}$ the trial's fewest, and its total misfits at most
+    $\max(L, n_* + N_\mathrm{extra})$, with $n_*$ the fewest total misfits
+    among the mechanisms with $n_\mathrm{min}$ and $L$ equal to
+    $N_\mathrm{tot}$ if $n_\mathrm{min} = 0$, else $N$. With S/P ratios
+    (impulsive polarities only) its polarity misfits must be at most
+    $\max(N_\mathrm{tot}, n_\mathrm{min} + N_\mathrm{extra})$ and its
+    summed absolute log10 ratio misfit at most
     $\max(Q_\mathrm{tot}, q_\mathrm{min} + Q_\mathrm{extra})$, with
     $Q_\mathrm{tot} = \max(N_\mathrm{SP} \epsilon_r, 2)$ and
     $Q_\mathrm{extra} = \max(N_\mathrm{SP} \epsilon_r / 2, 2)$ for
-    $N_\mathrm{SP}$ ratios and $\epsilon_r$ = ``sp_noise``.
+    $N_\mathrm{SP}$ ratios and $\epsilon_r$ = ``sp_noise``; if no mechanism
+    meets both, $q_\mathrm{min}$ is taken over those meeting the polarity
+    limit.
     ``probability`` is the fraction of the acceptable mechanisms used that
     remain when the farthest from their average are removed, one at a
     time, until all lie within ``cutoff_angle`` of it;
@@ -377,7 +382,8 @@ def focal_mechanisms_arrays(
     angle of its projection on the fault plane from the slip, and $c_k$ is
     1 for impulsive and 0.5 for emergent polarities (1 for all with S/P
     ratios, whose rays then count in the STDR too). The grades A to D
-    combine these with the probability; the formulas and thresholds are in
+    combine the probability, the mean of the two plane uncertainties and,
+    without S/P ratios, these two; the thresholds are in
     [About HASH](../about/hash.qmd#method).
     """
     offsets = as_1d(offsets, np.int64, "offsets")

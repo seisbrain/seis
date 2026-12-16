@@ -22,13 +22,13 @@ $$
 H_{\mathrm{out}}(f) = H(f)\,(2\pi i f)^{p},
 $$
 
-where $H(f)$ is the response from the input units of its first stage to counts and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$, as does `"VEL"` for inputs that are not motion (for which `"DISP"` and `"ACC"` are refused). The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
+where $H(f)$ is the response from the input units of its first stage to counts, with input units in cm, mm or nm (and their rates) scaled to m as ObsPy does (a factor $10^2$, $10^3$ or $10^9$, also for `"DEF"`), and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$, as does `"VEL"` for inputs that are not motion (for which `"DISP"` and `"ACC"` are refused). The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
 
 $$
 h_w = 10^{-w/20} \max_m |H_{\mathrm{out}}(f_m)|, \qquad \tilde H(f) = \begin{cases} H_{\mathrm{out}}(f)\,\dfrac{h_w}{|H_{\mathrm{out}}(f)|} & \text{if } 0 < |H_{\mathrm{out}}(f)| < h_w, \\ H_{\mathrm{out}}(f) & \text{otherwise,} \end{cases}
 $$
 
-where $h_w$ is the floor (counts per output unit); a zero of the response gives 0 in the inverse instead of a division by zero. Without a water level (`None`), $\tilde H = H_{\mathrm{out}}$ and the inverse is set to 0 at 0 Hz. The pre-filter `pre_filt` $= (f_1, f_2, f_3, f_4)$ (Hz) is a cosine taper in frequency:
+where $h_w$ is the floor (counts per output unit); a zero of the response gives 0 in the inverse instead of a division by zero. Without a water level (`None`), $\tilde H = H_{\mathrm{out}}$, the inverse is set to 0 at 0 Hz and elsewhere divided directly (a zero there gives a non-finite value, as in ObsPy); a negative $p$ sets $H_{\mathrm{out}}(0)$ to 0. The pre-filter `pre_filt` $= (f_1, f_2, f_3, f_4)$ (Hz) is a cosine taper in frequency:
 
 $$
 T(f) = \begin{cases} \tfrac12\big[1 - \cos\big(\pi (f - f_1)/(f_2 - f_1)\big)\big] & f_1 \le f \le f_2, \\ 1 & f_2 < f < f_3, \\ \tfrac12\big[1 + \cos\big(\pi (f - f_3)/(f_4 - f_3)\big)\big] & f_3 \le f \le f_4, \\ 0 & \text{otherwise,} \end{cases}
@@ -40,7 +40,7 @@ $$
 V(f_m) = \frac{T(f_m)\,U(f_m)}{\tilde H(f_m)},
 $$
 
-with its value at the Nyquist frequency replaced by its modulus, and its inverse FFT, cut to the first $n$ samples, is the trace in the units of `output`: m, m/s or m/s² for a motion sensor, or the response's input units for `"DEF"`. Where seis's evaluation of $H(f)$ differs from evalresp's is listed under Differences from ObsPy below.
+with its value at the Nyquist frequency replaced by its modulus, and its inverse FFT, cut to the first $n$ samples, is the trace in the units of `output`: m, m/s or m/s² for a motion sensor, or the response's input units for `"DEF"` (cm, mm and nm scaled to m). Where seis's evaluation of $H(f)$ differs from evalresp's is listed under Differences from ObsPy below.
 
 ## How it was made
 

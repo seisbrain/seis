@@ -1122,9 +1122,10 @@ def locate_arrays(
 
     ``rms``: with ``GAU_ANALYTIC``, $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$
     over ``arrival_weight`` $w_k$ and ``arrival_residual`` $r_k$; with the
-    EDT methods, as NLLoc, the standard deviation (s) of the
-    maximum-likelihood origin time over the picks, not a residual RMS. The
-    likelihoods are in [About NonLinLoc](../about/nonlinloc.qmd#method).
+    EDT methods, as NLLoc, the spread of the single-pick origin times
+    about the maximum-likelihood one: the RMS of the residuals weighted by
+    $Q_a/\sigma_a$, not by ``arrival_weight``. The likelihoods and $Q_a$
+    are in [About NonLinLoc](../about/nonlinloc.qmd#method).
 
     Text columns are pyarrow string arrays, as in every seis result:
     ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a

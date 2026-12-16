@@ -64,13 +64,13 @@ $$
 \omega_0 = \arccos\frac{C_- + C_+}{2 C_0}, \qquad \theta = \arctan\frac{C_- - C_+}{2 C_0 \sin\omega_0}, \qquad \delta = -\frac{\theta}{\omega_0}, \qquad c = \frac{C_0}{\cos\theta},
 $$
 
-where $\delta$ is the offset of the peak from $\hat\ell$ (samples, within $\pm 1/2$) and $c$ the peak coefficient (`cc`, at most 1). Where no cosine fits ($(C_- + C_+)/(2C_0)$ outside $(-1, 1)$) or it peaks above 1.01, the vertex of the parabola, $\delta = (C_- - C_+)/\big(2(C_- - 2C_0 + C_+)\big)$, is used instead, or failing that $\delta = 0$. The lag and the differential travel time are:
+where $\omega_0$ (rad per sample) and $\theta$ (rad) are the frequency and phase of the cosine, $\delta$ is the offset of the peak from $\hat\ell$ (samples, within $\pm 1/2$) and $c$ the peak coefficient (`cc`, at most 1). Where no cosine fits ($(C_- + C_+)/(2C_0)$ outside $(-1, 1)$) or it peaks above 1.01, the vertex of the parabola, $\delta = (C_- - C_+)/\big(2(C_- - 2C_0 + C_+)\big)$, is used instead, or failing that $\delta = 0$. The lag and the differential travel time are:
 
 $$
 \tau = (\hat\ell + \delta)\,\Delta t + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad \mathrm{dt}_{12} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \tau,
 $$
 
-where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards (GrowClust's `min_cc` does).
+where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards (GrowClust's `min_cc` does).
 
 ### Linkage
 
@@ -92,7 +92,7 @@ where $n_I$ and $n_J$ are the clusters' numbers of traces. The clusters are the 
 
 ### dv/v measurements
 
-dv/v is a fraction, positive for a velocity increase. A homogeneous change delays the current waveform relative to the reference in proportion to the lag [@clarke2011, eq. A9; @mikesell2015, eq. 1]:
+dv/v is a fraction, positive for a velocity increase. A homogeneous change delays the current waveform relative to the reference in proportion to the lag, to first order in dv/v [@clarke2011, eq. A9; @mikesell2015, eq. 1]:
 
 $$
 \frac{\delta t}{t} = -\frac{\mathrm{d}v}{v},
@@ -129,10 +129,10 @@ $$
 where $C_j$ is the coherence at $f_j$ (at most 0.99 in the weights) and $N$ the number of frequencies in the band. (Clarke et al. fit against $f_j$ and divide the slope and its error by $2\pi$; fitting against $\omega_j$ gives the same.) The windows that pass `min_coherence`, `max_delay_error` and $|\delta t_k| \le$ `max_dvv` $|t_k|$ are fitted by weighted least squares [@clarke2011, eqs. A10, A11]:
 
 $$
-\delta t_k = a + b\,t_k, \qquad p_k = \frac{1}{e_{\delta t,k}^2}, \qquad \frac{\mathrm{d}v}{v} = -b,
+\delta t_k = a + b\,t_k, \qquad p_k = \frac{1}{\max(e_{\delta t,k},\, 10^{-9}/f_s)^2}, \qquad \frac{\mathrm{d}v}{v} = -b,
 $$
 
-where $t_k$ (s) is the central lag of window $k$, $a$ (s, `intercept`) a delay common to all lags (0 with `fit_intercept=False`) and $p_k$ the weights. The error of dv/v is the standard error of $b$ with the covariance scaled by the weighted residual variance, $\sum_k p_k r_k^2/(N_w - 2)$ for $N_w$ windows, as MSNoise's fit; @clarke2011 [eq. A12] leave out that factor. seis smooths with a moving mean over `2 smoothing_half_window + 1` frequencies (Clarke et al.: a raised cosine of 0.1 Hz half-width) and unwraps the phase from the band's lowest frequency.
+where $t_k$ (s) is the central lag of window $k$, $a$ (s, `intercept`) a delay common to all lags (0 with `fit_intercept=False`) and $p_k$ the weights (the floor keeps an exact match finite). The error of dv/v is the standard error of $b$ with the covariance scaled by the weighted residual variance, $\sum_k p_k r_k^2/(N_w - 2)$ for $N_w$ windows and residuals $r_k = \delta t_k - a - b\,t_k$ ($N_w - 1$ without the intercept), as MSNoise's fit; @clarke2011 [eq. A12] leave out that factor. seis smooths with a moving mean over `2 smoothing_half_window + 1` frequencies (Clarke et al.: a raised cosine of 0.1 Hz half-width) and unwraps the phase from the band's lowest frequency.
 
 **WCC** takes as the delay of window $k$ the lag of the largest positive value of the cross-correlation of the window of the reference with that of the current trace, each detrended and Hann-tapered ($\tilde r$, $\tilde u$, zero outside the window) [@snieder2002; @mikesell2015, eq. 2]:
 
@@ -140,15 +140,15 @@ $$
 R_k(\tau) = \sum_i \tilde r(t_i)\,\tilde u(t_i + \tau), \qquad \delta t_k = \arg\max_\tau R_k(\tau), \qquad \frac{\mathrm{d}v}{v} = -b \;\;\text{for}\;\; \delta t_k = a + b\,t_k,
 $$
 
-where $\tau$ runs over whole samples, the peak is refined between samples by the cosine fit above, the window's coefficient is $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$, and the line is an unweighted least-squares fit.
+where $\tau$ runs over whole samples, the peak is refined between samples by the cosine fit above, the window's coefficient is $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$ (the refined peak, clamped to $[-1, 1]$), and the line is an unweighted least-squares fit.
 
-**DTW** finds the shift of every sample, in whole samples $\ell = -L, \dots, L$ with $L = \lceil \varepsilon_{\max} t_{\max} f_s \rceil$ (`max_dvv` is $\varepsilon_{\max}$) for the largest lag $t_{\max}$ (s) of the window, that minimises the summed squared difference, the shift changing by at most one sample every $b$ samples [@hale2013; @mikesell2015, eqs. 7, 10]:
+**DTW** finds the shift of every sample, in whole samples $\ell = -L, \dots, L$ with $L = \max(1, \lceil \varepsilon_{\max} t_{\max} f_s \rceil)$ (`max_dvv` is $\varepsilon_{\max}$, $t_{\max} = \max_i |t_i|$ (s) the largest absolute lag of the window), that minimises the summed squared difference, the shift changing by at most one sample every $b$ samples [@hale2013; @mikesell2015, eqs. 7, 10]:
 
 $$
 e(i, \ell) = (r_i - u_{i + \ell})^2, \qquad d(0, \ell) = e(0, \ell), \qquad d(i, \ell) = e(i, \ell) + \min\begin{cases} d(i - b, \ell - 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell - 1), \\ d(i - 1, \ell), \\ d(i - b, \ell + 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell + 1), \end{cases}
 $$
 
-where $e$ is the alignment error (where $i + \ell$ falls outside the lag window, $e(i, \ell)$ is that of the nearest $i$ for which it does not), $d$ the accumulated distance, $i - b$ is replaced by 0 near the start, and $\ell \pm 1$ are held at $\pm L$. The path is backtracked from $\hat\ell_{n-1} = \arg\min_\ell d(n - 1, \ell)$ at the window's last sample [@mikesell2015, eq. 9], taking at each step the term of the minimum (a change of shift holds for $b$ samples); the shifts $s_i = \hat\ell_i \Delta t$ (s, positive when the current waveform arrives later) are fitted by least squares, $s_i = a + b' t_i$, and $\mathrm{d}v/v = -b'$. @mikesell2015 [eq. 7] write the error with the traces exchanged, $(u(t) - u_0(t + \tau))^2$ for the current $u$ and the reference $u_0$; here a positive shift is a later current arrival, as for MWCS and WCC.
+where $e$ is the alignment error (where $i + \ell$ falls outside the lag window, $e(i, \ell)$ is that of the nearest $i$ for which it does not), $d$ the accumulated distance, $i - b$ is replaced by 0 near the start, and $\ell \pm 1$ are held at $\pm L$. The path is backtracked from $\hat\ell_{n-1} = \arg\min_\ell d(n - 1, \ell)$ at the window's last sample [@mikesell2015, eq. 9], taking at each step the term of the minimum (a change of shift holds for $b$ samples); the shifts $s_i = \hat\ell_i \Delta t$ (s, positive when the current waveform arrives later) are fitted by least squares, $s_i = a + b' t_i$, and $\mathrm{d}v/v = -b'$; with `side="both"` each side has its own path and both are fitted together. @mikesell2015 [eq. 7] write the error with the traces exchanged, $(u(t) - u_0(t + \tau))^2$ for the current $u$ and the reference $u_0$; here a positive shift is a later current arrival, as for MWCS and WCC.
 
 Where seis differs from SeisDvv.jl, the reference implementation, is listed in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-dvv/PORTING.md).
 

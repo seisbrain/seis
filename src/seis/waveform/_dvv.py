@@ -411,7 +411,8 @@ def mwcs_arrays(
     -----
     ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through each
     window's ``delay`` $y$ (s) at its ``window_lag`` $t$ (s), weighted by
-    ``1 / delay_error**2``, and ``intercept`` is $a$; see `mwcs()`.
+    ``1 / delay_error**2`` (the error at least ``1e-9 / sampling_rate``),
+    and ``intercept`` is $a$; see `mwcs()`.
     """
     params = DVV_DEFAULTS["mwcs"].collect(locals(), _NAMES["mwcs"])
     return _arrays(
@@ -526,9 +527,12 @@ def mwcs(
     where $N$ is the number of frequencies in the band. The selected
     windows' delays $\delta t_k$ (s) at their central lags $t_k$ (s) are
     fitted as $\delta t_k = a + b\,t_k$ with weights $1/e_{\delta t,k}^2$
-    (eqs. A10-A11), and $\mathrm{d}v/v = -b$. ``dvv_error`` scales the
-    covariance of $b$ by the weighted residual variance (as MSNoise), which
-    Clarke et al.'s eq. A12 leaves out. See
+    (eqs. A10-A11; $e_{\delta t,k}$ at least $10^{-9}/f_s$ for the sampling
+    rate $f_s$), and $\mathrm{d}v/v = -b$. ``dvv_error`` scales the
+    covariance of $b$ by the weighted residual variance
+    $\sum_k p_k r_k^2 / (N_w - 2)$ (weights $p_k$, residuals
+    $r_k = \delta t_k - a - b\,t_k$, $N_w$ windows; $N_w - 1$ without the
+    intercept), as MSNoise, which Clarke et al.'s eq. A12 leaves out. See
     [About waveform processing](../about/waveform.qmd#method).
 
     Examples
@@ -689,7 +693,8 @@ def wcc(
     where $\tau$ (s) runs over whole samples before the refinement, $t_k$
     is the window's central lag (s) and the line is fitted by least
     squares; ``window_cc`` is
-    $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$. See
+    $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$, clamped to
+    $[-1, 1]$. See
     [About waveform processing](../about/waveform.qmd#method).
 
     Examples
@@ -847,8 +852,11 @@ def dtw(
     window's ends) take the error of the nearest sample that can, as in
     SeisDvv.jl. Memory grows as the window's samples times ``2 L + 1``.
 
-    With $r_i$ and $u_i$ the reference and current samples, the error of a
-    shift of $\ell$ samples and the accumulated distance are (Mikesell et
+    With $r_i$ and $u_i$ the reference and current samples at the lags
+    $t_i$ (s) of the window, $b$ the strain limit (samples) and
+    $|\ell| \le L = \max(1, \lceil \varepsilon_{\max} f_s \max_i |t_i| \rceil)$
+    ($\varepsilon_{\max}$ = ``max_dvv``, $f_s$ the sampling rate), the error
+    of a shift of $\ell$ samples and the accumulated distance are (Mikesell et
     al., 2015, eqs. 7 and 10, with the traces' roles exchanged so that a
     positive shift is a later current arrival)
 
@@ -863,7 +871,9 @@ def dtw(
 
     with $d(0, \ell) = e(0, \ell)$; the path is backtracked from the
     smallest $d$ at the last sample, its shifts $s_i$ (s) are fitted as
-    $s_i = a + b' t_i$ by least squares and $\mathrm{d}v/v = -b'$. See
+    $s_i = a + b' t_i$ by least squares and $\mathrm{d}v/v = -b'$. With
+    ``side="both"`` each side has its own path, and both are fitted
+    together. See
     [About waveform processing](../about/waveform.qmd#method).
 
     Examples

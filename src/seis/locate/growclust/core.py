@@ -1491,14 +1491,14 @@ def relocate_tables(
     cluster, all, P and S:
 
     $$
-    r_k = \left(t_k^j - t_k^i\right)^{\mathrm{obs}} - \left[T_k(\mathbf{x}^j)
-    + \delta t^j - T_k(\mathbf{x}^i) - \delta t^i\right],
+    r_k = \left[T_k(\mathbf{x}^i) + \delta t^i - T_k(\mathbf{x}^j)
+    - \delta t^j\right] - \mathrm{dt}_k^{ij},
     $$
 
-    where $(t_k^j - t_k^i)^{\mathrm{obs}}$ is the observed differential time of
-    event $j$ minus event $i$ (s; ``dt`` less any ``origin_time_correction`` is
-    event 1 minus event 2), $T_k(\mathbf{x})$ the travel time (s) from the relocated
-    hypocentre $\mathbf{x}$ and $\delta t$ the relocation's origin-time offset (s).
+    where $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ (event
+    1) minus event $j$ (event 2), ``dt`` less any ``origin_time_correction`` (s),
+    $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
+    and $\delta t$ the relocation's origin-time offset (s).
     The uncertainties are unscaled median absolute deviations of the ``n_bootstrap``
     resampled values $X_b$ (Trugman & Shearer, 2017, eq. 3),
 

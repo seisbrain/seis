@@ -76,13 +76,15 @@ $$
 E_n(i) = Y_n(i)^2, \qquad F_n(i) = \frac{E_n(i) - \langle E_n \rangle(i-1)}{\langle \sigma(E_n) \rangle(i-1)}, \qquad F(i) = \max_n F_n(i),
 $$
 
-where a running average is $\langle S \rangle(i) = C\,\langle S \rangle(i-1) + (1 - C)\,S(i)$ with $C = 1 - \Delta t / T_\mathrm{long}$, and $\langle \sigma(E_n) \rangle$ is the square root of the running average of $\big(E_n(i) - \langle E_n \rangle(i)\big)^2$. As in filterpicker 1.1.0, $F_n$ below 1 is set to 0, and $F_n$ above $5 S_1$ is set to $5 S_1$ (with $E_n$ reduced to match before it enters the averages); $F$ is 0 over the first $T_\mathrm{long}$, where no trigger counts.
+where a running average is $\langle S \rangle(i) = C\,\langle S \rangle(i-1) + (1 - C)\,S(i)$ with $C = 1 - 1/n_\mathrm{long}$ ($n_\mathrm{long}$ the samples of $T_\mathrm{long}$), and $\langle \sigma(E_n) \rangle$ is the square root of the running average of $\big(E_n(i) - \langle E_n \rangle(i)\big)^2$. $F_n$ is 0 while $\langle \sigma(E_n) \rangle$ is 0. As in filterpicker 1.1.0, $F_n$ below 1 is set to 0, and $F_n$ above $5 S_1$ is set to $5 S_1$ (with $E_n$ reduced to match before it enters the averages); $F$ is 0 over the first $T_\mathrm{long}$, where no trigger counts.
 
 A trigger is a sample where $F(i) > S_1$ (`trigger_threshold`); its band $k$ is the lowest with $F_k(i) > S_1$. It becomes a pick when the integral of $F$ over the next $T_\mathrm{up}$ (`up_window`, $n_\mathrm{up}$ samples) exceeds $S_2\,T_\mathrm{up}$ (`pick_threshold`) [@lomax2012, p. 536]:
 
 $$
-\sum_{j=i}^{i+n_\mathrm{up}-1} F(j) > S_2\, n_\mathrm{up}.
+\sum_{j=i}^{i+n_\mathrm{up}-1} F(j) > S_2\, n_\mathrm{up},
 $$
+
+summed over the samples that exist at the end of the trace.
 
 The pick is the last sample before the trigger where $F_k$ was below its running average $\langle F_k \rangle$ (held between 0.5 and $S_1/2$), and its uncertainty is $\max(t_\mathrm{trig} - t_\mathrm{pick},\ T_k/40,\ \Delta t)$ (s). No new pick is made until $F$ drops below 2. The polarity is the sign of the sum $S$ of the first differences of $Y_k$ from the pick to the trigger when $\lvert S \rvert$ exceeds 0.66 times the sum of their magnitudes, and undecidable otherwise.
 
@@ -94,20 +96,22 @@ $$
 E_i = \big(u_i^2 + \omega_i\,\dot{u}_i^2\big)^2, \qquad \dot{u}_i = \frac{u_i - u_{i-1}}{\Delta t}, \qquad \omega_i = \frac{\sum_j u_j^2}{\sum_j \dot{u}_j^2},
 $$
 
-with the sums accumulated over the samples before $i$ (`pk_mbaer.c` counts most of those of `noise_window` twice, and seis keeps that). The characteristic function is $c_i = (E_i - \mu)/\sigma$, where $\mu$ and $\sigma$ are the mean and the standard deviation (ddof 0) of $E$ over the earlier samples of the first two `noise_window` and those where $c$ was below `update_threshold`. A trigger starts where $c_i$ exceeds `trigger_threshold` (after the first two `noise_window`) and is the pick if it lasts at least `min_up` with no drop below the threshold longer than `max_down`. The polarity is the sign of $u_i - u_{i-1}$ at the pick. Its `strength` is the largest amplitude in `amplitude_window` after the pick divided by the largest before it.
+where $\omega_i$ (s²) is 1 when the sum of $\dot{u}_j^2$ is 0. As in `pk_mbaer.c`, the sums start with the samples of `noise_window` after the first, so they hold samples after $i$ early on, and then add the samples before $i$, counting most of the noise window twice; $\dot{u}$ of the first sample is 0. The characteristic function is $c_i = (E_i - \mu)/\sigma$, where $\mu$ and $\sigma$ are the mean and the standard deviation (ddof 0) of $E$ over the earlier samples of the first two `noise_window` and those where $c$ was below `update_threshold`. A trigger starts where $c_i$ exceeds `trigger_threshold` (after the first two `noise_window`) and is the pick if it lasts at least `min_up` with no drop below the threshold longer than `max_down`. The polarity is the sign of $u_i - u_{i-1}$ at the pick. Its `strength` is `pk_mbaer.c`'s amplitude ratio: with amplitudes rounded to 1/256 of the trace's largest, the largest from the start of the trace to `amplitude_window` after the pick, divided by the largest up to and including the first sample that exceeded `trigger_threshold`, even if that trigger was rejected.
 
 ### AR-AIC
 
 As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`order_p`, `order_s`) fitted by Burg's method to the first $L$ samples of the search window (`window_p`, `window_s`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
 
 $$
-e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2.
+e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2,
 $$
+
+except in the first, filtered P pass, where `arpicker.c` reverses $L$ samples more than it searches and the backward window is $i = k + L + 1, \dots, k + 2L$.
 
 The onset is $\hat{k} - L$, where $\hat{k}$ minimizes, over samples with both errors positive,
 
 $$
-C(k) = -\ln\big[\sigma_f^2(k)\big]^2 - \ln\big[\sigma_b^2(k)\big]^2.
+C(k) = -2\ln\sigma_f^2(k) - 2\ln\sigma_b^2(k).
 $$
 
 This is the criterion of ObsPy's `arpicker.c`, on two windows of $L$ samples next to $k$ rather than on the whole segments before and after it. ObsPy predicts $w_i$ from $w_{i-j+1}$, $j = 1, \dots, M$, which includes $w_i$ itself, and accepts only $C(k) < 0$; `legacy_obspy=True` restores both.

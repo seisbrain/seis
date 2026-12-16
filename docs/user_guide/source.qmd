@@ -145,10 +145,10 @@ Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_
 `fit_spectra` fits Brune's spectrum unless told otherwise. Two keywords set the shape of the source spectrum, held fixed during the fit:
 
 $$
-\Omega(f) = \frac{\Omega_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}},
+M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}},
 $$
 
-with $\Omega_0$ the plateau, $f_c$ the corner frequency (Hz), $n$ (`n=`) the fall-off above the corner and $\gamma$ (`gamma=`) the sharpness of the corner:
+with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic moment (both N·m), $f_c$ the corner frequency (Hz), $n$ (`n=`) the fall-off above the corner and $\gamma$ (`gamma=`) the sharpness of the corner:
 
 | Keywords | Shape |
 |---|---|
@@ -283,5 +283,5 @@ The full list, the formulas and the comparisons are in [About source parameters]
 
 - Bakun, W. H., & Joyner, W. B. (1984). The ML scale in central California. *BSSA*, 74(5), 1827–1843.
 - Hutton, L. K., & Boore, D. M. (1987). The ML scale in southern California. *BSSA*, 77(6), 2074–2094.
-- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). Linked from the ISC page on IASPEI standards, <https://www.isc.ac.uk/standards/magnitudes/>
+- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://download.iaspei.org/commissions/CSOI/Summary_WG_recommendations_20130327.pdf>
 - Satriano, C. (2025). SourceSpec – Earthquake source parameters from P- or S-wave displacement spectra. doi:10.5281/zenodo.3688587.

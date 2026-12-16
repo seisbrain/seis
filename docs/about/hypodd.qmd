@@ -11,15 +11,15 @@ Background on `seis.locate.hypodd`: where it comes from, how it was made and che
 
 ## Method
 
-`seis.locate.hypodd` relocates events by the double-difference method [@waldhauser2000] as the hypoDD program applies it [@waldhauser2001]. Where the compiled program does something other than the paper, seis does what the program does; these choices were found by black-box comparison and are listed in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md).
+`seis.locate.hypodd` relocates events by the double-difference method [@waldhauser2000] as the hypoDD program applies it [@waldhauser2001]. Where the compiled program does something other than the paper, seis does what the program does, except for LSQR's error estimates (below); these choices were found by black-box comparison and are listed in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md).
 
 The double difference is the observed minus the calculated differential time of events $i$ and $j$ at the receiver of pick $k$ [@waldhauser2000, eq. 4]:
 
 $$
-dr_k^{ij} = \left(t_k^i - t_k^j\right)^{\mathrm{obs}} - \left(t_k^i - t_k^j\right)^{\mathrm{cal}}, \qquad \left(t_k^i - t_k^j\right)^{\mathrm{cal}} = T_k(\mathbf{x}^i) + \delta t_0^i - T_k(\mathbf{x}^j) - \delta t_0^j,
+dr_k^{ij} = \mathrm{dt}_k^{ij,\mathrm{obs}} - \mathrm{dt}_k^{ij,\mathrm{cal}}, \qquad \mathrm{dt}_k^{ij,\mathrm{cal}} = T_k(\mathbf{x}^i) + \delta t_0^i - T_k(\mathbf{x}^j) - \delta t_0^j,
 $$
 
-where the observed differential time (s) is travel time 1 minus travel time 2 for catalog data, and `dt` less its `origin_time_correction` for cross-correlation data; $T_k(\mathbf{x})$ is the travel time (s) in the layered model from the hypocentre $\mathbf{x}$ (m) to the receiver; and $\delta t_0^i$ is the change (s) of event $i$'s origin time from the catalog so far.
+where the observed differential time $\mathrm{dt}_k^{ij,\mathrm{obs}}$ (s) is travel time 1 minus travel time 2 for catalog data, and `dt` less its `origin_time_correction` for cross-correlation data; $T_k(\mathbf{x})$ is the travel time (s) in the layered model from the hypocentre $\mathbf{x}$ (m) to the receiver; and $\delta t_0^i$ is the change (s) of event $i$'s origin time from the catalog so far.
 
 Each iteration solves the linearised equation of every differential time for the changes of location $\Delta\mathbf{x}$ (m) and origin time $\Delta t_0$ (s) of the two events [@waldhauser2000, eqs. 5--6]:
 
@@ -27,7 +27,7 @@ $$
 \frac{\partial T_k^i}{\partial \mathbf{x}} \cdot \Delta\mathbf{x}^i + \Delta t_0^i - \frac{\partial T_k^j}{\partial \mathbf{x}} \cdot \Delta\mathbf{x}^j - \Delta t_0^j = dr_k^{ij},
 $$
 
-where $\partial T_k^i / \partial \mathbf{x}$ is the slowness vector (s/m) of the ray at the source, at event $i$'s current location; the locations, rays and residuals are then updated for the next iteration.
+where $\partial T_k^i / \partial \mathbf{x}$ (s/m) is the gradient of the travel time with respect to the source location, minus the slowness vector of the ray leaving event $i$'s current location; the locations, rays and residuals are then updated for the next iteration.
 
 The equations of all differential times form a weighted least-squares system [@waldhauser2000, eq. 7]:
 
@@ -52,18 +52,18 @@ where $\mathbf{S}$ is the diagonal matrix of the column scales and DAMP the damp
 The SVD solution gives the location errors [@waldhauser2000, eqs. 12--13]:
 
 $$
-e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad \mathbf{C} = \mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}, \qquad \mathrm{var} = \frac{1}{M - 4N} \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
+e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad \mathbf{C} = \mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}, \qquad \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)} \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
 $$
 
-where $e_n$ is the error of parameter $n$ (m, or s for an origin time), $\mathbf{V}$ and $\mathbf{K}$ are the right singular vectors and singular values of the weighted system (singular values at or below $10^{-10}$ of the largest are dropped), and $r_l$ are the weighted residuals of the $M$ data rows after the update, with mean $\bar{r}$ (the paper's second term in eq. 13, $\left(\sum_l (r_l - \bar{r})\right)^2 / M$, is zero). The paper gives one standard deviation; the factor 1.96, a 95% half-width, is the compiled program's. With `lsqr_errors=True`, LSQR's errors are Paige and Saunders' standard errors times 1.96.
+where $e_n$ is the error of parameter $n$ (m, or s for an origin time), $\mathbf{V}$ and $\mathbf{K}$ are the right singular vectors and singular values of the column-scaled system with its four constraint rows (singular values at or below $10^{-10}$ of the largest are dropped), $\mathbf{S}$ its column scales, $M$ the differential times with nonzero weight, $N$ the events still in the cluster, and $r_l$ the weighted residuals of the $M$ data rows predicted by the linearised update (constraint rows excluded), with mean $\bar{r}$ (the paper's second term in eq. 13, $\left(\sum_l (r_l - \bar{r})\right)^2 / M$, is zero). The paper gives one standard deviation; the factor 1.96, a 95% half-width, is the compiled program's. With `lsqr_errors=True`, LSQR's errors are Paige and Saunders' standard errors times 1.96; they do not reproduce the program's LSQR errors, which the user guide calls not meaningful.
 
-The weight of differential time $l$ is its input weight times the weight of its data type in the iteration set (WTCCP, WTCCS, WTCTP, WTCTS; a negative weight counts by its magnitude, and its data are dropped in a set with a residual cutoff) times a misfit weight. The misfit weight is a tricube of the residual, where the paper has a biweight [@waldhauser2000, eq. 15]:
+The weight of differential time $l$ is its input weight times the weight of its data type in the iteration set (WTCCP, WTCCS, WTCTP, WTCTS, with -9 read as -999 as the program reads it; a negative weight keeps its sign in the reported `weight` and enters the solution by its magnitude, and its data are dropped in a set with a residual cutoff) times, in a set with a residual cutoff, a misfit weight. The misfit weight is a tricube of the residual, where the paper has a biweight [@waldhauser2000, eq. 15]:
 
 $$
 w_l^{\mathrm{misfit}} = \max\left(0,\ 1 - \left(\frac{\lvert dr_l \rvert}{c}\right)^{3}\right)^{3}, \qquad c = \begin{cases} \mathrm{WR}, & 0 < \mathrm{WR} < 1, \\ \mathrm{WR}\,\dfrac{\operatorname{med}\left\lvert dr - \operatorname{med}(dr) \right\rvert}{0.67449}, & \mathrm{WR} \ge 1, \end{cases}
 $$
 
-where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that still carry weight. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. A differential time whose weight falls below $10^{-5}$ is dropped for the rest of the run. The distance weighting of the paper [@waldhauser2000, eq. 16] is, in the program and in seis, a hard cutoff: data of event pairs farther apart than WDCC or WDCT (m) at their current locations are dropped for the rest of the run.
+where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that still carry weight; with $c = 0$ (all those residuals equal) an exact fit keeps its weight and any other residual gets 0. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. In a set with a residual cutoff, a differential time whose weight falls below $10^{-5}$ is dropped for the rest of the run. The distance weighting of the paper [@waldhauser2000, eq. 16] is, in the program and in seis, a hard cutoff: data of event pairs farther apart than WDCC or WDCT (m) at their current locations are dropped for the rest of the run.
 
 `ph2dt_differential_times` forms catalog differential times from picks as ph2dt does [@waldhauser2001]: the observed differential time is $(t_k^i - t_0^i) - (t_k^j - t_0^j)$, with the catalog origin times $t_0$, and its weight is the mean $(\lvert w^i \rvert + \lvert w^j \rvert)/2$ of the two pick weights. A differential time is an outlier, and dropped, when
 
@@ -71,7 +71,7 @@ $$
 \left\lvert (t_k^i - t_0^i) - (t_k^j - t_0^j) \right\rvert > \frac{s_{ij}}{v} + 0.5\ \mathrm{s},
 $$
 
-where $s_{ij}$ is the hypocentral separation (m) of the two events and $v$ is 4000 m/s for P and 2300 m/s for S (the user guide's 4 and 2.3 km/s). Each event is linked to its nearest neighbours within `max_separation`, up to `max_neighbors` that share at least `max(min_links, min_observations)` such observations, with the observations of a pair taken from the stations nearest the pair.
+where $s_{ij}$ is the hypocentral separation (m) of the two events and $v$ is 4000 m/s for P and 2300 m/s for S (the user guide's 4 and 2.3 km/s). Each event scans its neighbours within `max_separation`, nearest first, until `max_neighbors` of them are strong (at least `max(min_links, min_observations)` such observations); weaker pairs with at least `min_observations` are kept but not counted. A pair takes the observations of flagged (negative-weight) picks first, then those of the stations nearest the pair, up to `max_observations`.
 
 ## How it was made
 

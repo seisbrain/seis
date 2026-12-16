@@ -180,10 +180,10 @@ program growclust
 !    !----------- Get initial inputs ------------------------!
      print *, ' '
      call getarg(1, infile_ctl) ! reads argument directly
-     ! aseis: optional second argument, a namelist file overriding grow_params
+     ! seis: optional second argument, a namelist file overriding grow_params
      if (command_argument_count() >= 2) then
         call getarg(2, linebuf)
-        call READ_ASEIS_PARAMS(trim(linebuf))
+        call READ_SEIS_PARAMS(trim(linebuf))
      end if
      open (11, file=infile_ctl, status='old')
      print *, 'Reading input control file: ', infile_ctl

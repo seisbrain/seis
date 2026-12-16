@@ -9,35 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
-name = "aseis-source"
-version = "0.1.0"
-dependencies = [
- "aseis-waveform",
- "libm",
- "ndarray",
- "rayon",
- "realfft",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-source-fuzz"
-version = "0.0.0"
-dependencies = [
- "aseis-source",
- "libfuzzer-sys",
- "ndarray",
-]
-
-[[package]]
-name = "aseis-waveform"
-version = "0.1.0"
-dependencies = [
- "rayon",
- "thiserror",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,6 +259,35 @@ dependencies = [
  "primal-check",
  "strength_reduce",
  "transpose",
+]
+
+[[package]]
+name = "seis-source"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "ndarray",
+ "rayon",
+ "realfft",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-source-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "ndarray",
+ "seis-source",
+]
+
+[[package]]
+name = "seis-waveform"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "thiserror",
 ]
 
 [[package]]

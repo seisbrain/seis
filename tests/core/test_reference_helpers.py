@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from aseis.core import fortran, programs, workdir
+from seis.test.reference import _programs as programs
+from seis.test.reference import _workdir as workdir
+from seis.test.reference.hypoinverse import _fortran as fortran
 
 
 class TestPrograms:
@@ -57,7 +59,7 @@ class TestPrograms:
         with pytest.raises(programs.ProgramNotFoundError, match="not bundled"):
             programs.program_path("hypoDD")
         with pytest.raises(programs.ProgramNotFoundError, match="was not found"):
-            programs.program_path("hash_aseis")
+            programs.program_path("hash_seis")
         assert programs.package_bin_dir().name == "bin"
 
     def test_executable_name(self, monkeypatch):

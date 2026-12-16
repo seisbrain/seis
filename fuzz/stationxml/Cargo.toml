@@ -1,5 +1,5 @@
 [package]
-name = "aseis-stationxml-fuzz"
+name = "seis-stationxml-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aseis-stationxml = { path = "../../crates/aseis-stationxml" }
+seis-stationxml = { path = "../../crates/seis-stationxml" }
 
 # Not part of the main workspace.
 [workspace]

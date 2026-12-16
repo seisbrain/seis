@@ -1,4 +1,4 @@
-"""aseis.seisbench with stand-ins shaped like SeisBench's objects (CI has no
+"""seis.pick.seisbench with stand-ins shaped like SeisBench's objects (CI has no
 SeisBench or torch; tests/oracle_tests/test_seisbench.py runs a real model)."""
 
 from __future__ import annotations
@@ -13,12 +13,12 @@ import pandas as pd
 import pytest
 from obspy import UTCDateTime
 
-import aseis
-import aseis.pyocto as octo
-import aseis.seisbench as asb
-from aseis import core, examples
-from aseis.core import tables as T
-from aseis.core.schema import PICK_SCHEMA
+import seis
+import seis.associate.octo as octo
+import seis.pick.seisbench as asb
+from seis import core, examples
+from seis.core import tables as T
+from seis.core._schema import PICK_SCHEMA
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(asb.EXTRA_COLUMNS)
 T0 = UTCDateTime(2024, 1, 1)
@@ -93,7 +93,7 @@ def seisbench(monkeypatch):
 def stream():
     header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0)
     header["starttime"] = T0
-    return aseis.Stream([aseis.Trace(np.zeros(500), header=header)])
+    return seis.Stream([seis.Trace(np.zeros(500), header=header)])
 
 
 def sample_picks():
@@ -122,7 +122,7 @@ def test_picks_table():
     assert picks["channel"].tolist() == ["", "HHZ", ""]
     assert picks["phase_hint"].tolist() == ["P", "P", "S"]
     assert picks["polarity"].tolist() == ["positive", "undecidable", "negative"]
-    assert (picks["method_id"] == "smi:local/aseis/method/seisbench").all()
+    assert (picks["method_id"] == "smi:local/seis/method/seisbench").all()
     assert (picks["evaluation_mode"] == "automatic").all()
     assert (picks["evaluation_status"] == "preliminary").all()
     assert picks["uncertainty"].isna().all()
@@ -198,7 +198,7 @@ def test_annotations(stream):
     plain = obspy.Stream([obspy.Trace(np.ones(10, dtype="f4"))])
     plain[0].stats.channel = "PhaseNet_P"
     cf = asb.annotations(plain)
-    assert isinstance(cf, aseis.Stream) and isinstance(cf[0], aseis.Trace)
+    assert isinstance(cf, seis.Stream) and isinstance(cf[0], seis.Trace)
     assert cf[0].stats.channel == "PhaseNet_P"
     assert np.shares_memory(cf[0].data, plain[0].data)
     with pytest.raises(TypeError, match="obspy Stream"):
@@ -213,7 +213,7 @@ def test_characteristic(seisbench, stream):
     # SeisBench gets a plain ObsPy Stream that shares the data.
     assert type(given) is obspy.Stream and type(given[0]) is obspy.Trace
     assert np.shares_memory(given[0].data, stream[0].data)
-    assert isinstance(cf, aseis.Stream)
+    assert isinstance(cf, seis.Stream)
     assert cf[0].stats.channel == "PhaseNet_P"
     with pytest.raises(TypeError, match="obspy Stream, not Trace"):
         asb.characteristic(model, stream[0])
@@ -238,13 +238,13 @@ def test_pick_without_picks(seisbench, stream):
 def test_missing_seisbench(monkeypatch, stream, module):
     monkeypatch.setitem(sys.modules, "seisbench", module)
     for function in (asb.pick, asb.characteristic):
-        with pytest.raises(ImportError, match=r"pip install 'aseis\[seisbench\]'"):
+        with pytest.raises(ImportError, match=r"pip install 'seis\[seisbench\]'"):
             function(Model(picks=[]), stream)
 
 
 def test_no_torch_on_import():
     code = (
-        "import sys, aseis.seisbench, aseis.pyocto; "
+        "import sys, seis.pick.seisbench, seis.associate.octo; "
         "print('torch' in sys.modules, 'seisbench' in sys.modules)"
     )
     out = subprocess.run(

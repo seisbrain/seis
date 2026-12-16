@@ -12,12 +12,12 @@ window.addEventListener("load", function () {
     document.querySelector("#gd-navbar-widgets");
   if (!btn || !bar) return;
   bar.appendChild(btn);
-  document.body.classList.add("aseis-otp-docked");
+  document.body.classList.add("seis-otp-docked");
   btn.addEventListener("click", function () {
     var panel = document.querySelector(".gd-otp-panel");
     if (!panel) return;
     var top = (bar.closest("nav") || bar).getBoundingClientRect().bottom + 6;
-    panel.style.setProperty("--aseis-otp-top", top + "px");
+    panel.style.setProperty("--seis-otp-top", top + "px");
     // The panel is no longer next to the button in the tab order: move focus
     // into it (Escape returns focus to the button, in on-this-page.js)
     if (btn.getAttribute("aria-expanded") === "true") {

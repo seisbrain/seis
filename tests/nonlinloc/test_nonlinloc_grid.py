@@ -1,4 +1,4 @@
-"""NonLinLoc's travel-time grids as xarray grids (:mod:`aseis.core.grid`);
+"""NonLinLoc's travel-time grids as xarray grids (:mod:`seis.core.grid`);
 grid files, projections and interpolation themselves are tested in
 ``tests/core``."""
 
@@ -9,9 +9,9 @@ import pytest
 import xarray as xr
 from nll_helpers import PROJECTION, is_mapped, small_grids
 
-from aseis import nonlinloc as nll
-from aseis.core import grid as G
-from aseis.core.proj import Projection
+from seis.core import grid as G
+from seis.core.proj import Projection
+from seis.locate import nonlinloc as nll
 
 
 def test_computed_grids_follow_the_grid_convention():
@@ -240,7 +240,7 @@ def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
     """A write that fails part way (a directory stands at its .buf or .hdr
     path) keeps the old pair and leaves no other file; a later write
     succeeds. (Rust tests the rollback of a rename that fails after others
-    succeeded: ``aseis_core::grid::buf::tests``.)"""
+    succeeded: ``seis_core::grid::buf::tests``.)"""
     old = _velocity()
     root = G._write_grid(old, tmp_path / "v")
     new = _velocity(2.0, shape=(1, 2, 3))

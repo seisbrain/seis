@@ -1,4 +1,4 @@
-//! The catalog and cluster file parsers behind `aseis.growclust.io`'s
+//! The catalog and cluster file parsers behind `seis.locate.growclust.io`'s
 //! `read_catalog` and `read_clusters`: every non-blank line gives exactly
 //! one row (or the parse fails), every column has one value per row, a
 //! line that ends before the end of its last field is refused, and each
@@ -7,7 +7,7 @@
 
 #![no_main]
 
-use aseis_growclust::io::{parse_catalog, parse_clusters};
+use seis_growclust::io::{parse_catalog, parse_clusters};
 use libfuzzer_sys::fuzz_target;
 
 /// Last column of a catalog line, of a cluster header and of a cluster

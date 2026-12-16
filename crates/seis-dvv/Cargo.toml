@@ -1,0 +1,19 @@
+[package]
+name = "seis-dvv"
+description = "Relative velocity change (dv/v) by coda wave interferometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-xcorr = { path = "../seis-xcorr" }
+ndarray.workspace = true
+rayon.workspace = true
+realfft.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

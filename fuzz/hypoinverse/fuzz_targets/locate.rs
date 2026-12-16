@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::Arc;
 
-use aseis_hypoinverse::{
+use seis_hypoinverse::{
     Config, CrustModel, Picks, SModel, Stations, Trials, locate, trial_datums,
 };
 use common::Bytes;

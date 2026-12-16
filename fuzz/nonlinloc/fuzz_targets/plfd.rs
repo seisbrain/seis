@@ -9,7 +9,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::plfd::{podvin_lecomte, podvin_lecomte_2d, podvin_lecomte_from_node};
+use seis_nonlinloc::plfd::{podvin_lecomte, podvin_lecomte_2d, podvin_lecomte_from_node};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;

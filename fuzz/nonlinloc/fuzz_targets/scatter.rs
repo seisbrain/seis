@@ -1,7 +1,7 @@
 #![no_main]
 //! Scatter (.scat) file bytes: parse, format back.
 
-use aseis_nonlinloc::io::{format_scatter, parse_scatter};
+use seis_nonlinloc::io::{format_scatter, parse_scatter};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

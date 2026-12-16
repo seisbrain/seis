@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.dvv`` binding: zero copy, validation, fuzzing and
+"""The ``seis._seis.dvv`` binding: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -7,18 +7,18 @@ import sys
 
 import numpy as np
 import pytest
-from aseis._aseis import dvv as _dvv
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import dvv as _dvv
+from seis._seis.common import _data_address
 from shared import run_with_threads
 
-import aseis.waveform as wf
-from aseis import testing
-from aseis.testing import assert_runs_on_aseis_pool
+import seis.waveform as wf
+from seis import examples
+from seis.test import assert_runs_on_seis_pool
 
 FS = 20.0
-REF, CUR = testing.make_dvv_pair(dvv=[0.004, -0.002], noise=0.1)
+REF, CUR = examples.make_dvv_pair(dvv=[0.004, -0.002], noise=0.1)
 R = np.ascontiguousarray(REF.data)
 C = np.array([tr.data for tr in CUR])
 
@@ -222,9 +222,9 @@ def test_fuzz_never_crashes(call):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-import aseis.waveform as wf
-from aseis import testing
-ref, cur = testing.make_dvv_pair(dvv=np.linspace(-0.006, 0.006, 24), noise=0.3,
+import seis.waveform as wf
+from seis import examples
+ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.006, 0.006, 24), noise=0.3,
                                  correlation=True, seed=5)
 r = ref.data
 c = np.array([t.data for t in cur])
@@ -246,12 +246,12 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
-    assert_runs_on_aseis_pool(
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import aseis.waveform as wf\n"
-        "from aseis import testing\n"
-        "ref, cur = testing.make_dvv_pair(dvv=[0.001] * 8)\n"
+        "import seis.waveform as wf\n"
+        "from seis import examples\n"
+        "ref, cur = examples.make_dvv_pair(dvv=[0.001] * 8)\n"
         "c = np.array([t.data for t in cur])\n"
         "wf.dtw_arrays(ref.data, c, 20.0, lag_window=(10.0, 60.0))\n",
         threads=3,

@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_source::spectrum::{Motion, Rows, SpectraParams, spectra};
+use seis_source::spectrum::{Motion, Rows, SpectraParams, spectra};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;

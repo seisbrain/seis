@@ -1,0 +1,18 @@
+[package]
+name = "seis-stationxml"
+description = "FDSN StationXML reader (ObsPy semantics) building seis's response model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+seis-response = { path = "../seis-response" }
+quick-xml.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

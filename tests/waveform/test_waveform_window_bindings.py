@@ -1,4 +1,4 @@
-"""The clustering binding (``aseis._aseis.xcorr.cluster``): zero copy,
+"""The clustering binding (``seis._seis.xcorr.cluster``): zero copy,
 validation, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
@@ -8,15 +8,15 @@ import warnings
 
 import numpy as np
 import pytest
-from aseis._aseis import xcorr as _xcorr
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import xcorr as _xcorr
+from seis._seis.common import _data_address
 from shared import fresh_value_error, run_with_threads
 
-import aseis
-import aseis.waveform as wf
-from aseis.testing import assert_runs_on_aseis_pool
+import seis
+import seis.waveform as wf
+from seis.test import assert_runs_on_seis_pool
 
 RATE = 100.0
 PER_TRACE = ["shift", "cluster", "stack_cc"]
@@ -84,7 +84,7 @@ def test_binding_errors():
         "wf.cluster_arrays([x, x], np.broadcast_to(100.0, (1 << 40,)))",
     ):
         message = fresh_value_error(
-            f"import numpy as np\nimport aseis.waveform as wf\nx = np.zeros(9)\n{call}"
+            f"import numpy as np\nimport seis.waveform as wf\nx = np.zeros(9)\n{call}"
         )
         assert message.endswith(f"has {1 << 40} values but there are 2 traces"), message
     assert dict(wf.CLUSTER_DEFAULTS) == _xcorr.CLUSTER_DEFAULTS
@@ -146,14 +146,14 @@ def test_fuzz_streams(offsets, rate):
     """Streams of one or more traces, empty ones included: a Dataset back
     or ValueError, and windows of one sample (empty traces left out)."""
     traces = [
-        aseis.Trace(
+        seis.Trace(
             np.sin(np.arange(int(abs(o)) % 50) * 0.3 + o),
             header={"sampling_rate": rate if k else 100.0, "station": f"S{k}"},
         )
         for k, o in enumerate(offsets)
     ]
     try:
-        ds = wf.cluster(aseis.Stream(traces), max_lag=0.05)
+        ds = wf.cluster(seis.Stream(traces), max_lag=0.05)
     except ValueError as e:
         assert "sampling rate" in str(e)
         return
@@ -161,7 +161,7 @@ def test_fuzz_streams(offsets, rate):
     assert ds.linkage.shape == (max(len(traces) - 1, 0), 4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", wf.MissingWindowWarning)  # empty traces
-        out = wf.trim_to(aseis.Stream(traces), ds, pre=0.0, post=0.0)
+        out = wf.trim_to(seis.Stream(traces), ds, pre=0.0, post=0.0)
     # A trace not moved keeps its first sample; one moved, the sample
     # nearest its reference time, if inside.
     kept = iter(out)
@@ -177,7 +177,7 @@ def test_fuzz_streams(offsets, rate):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-import aseis.waveform as wf
+import seis.waveform as wf
 rng = np.random.default_rng(0)
 t = np.arange(3000) / 100.0
 data = [np.exp(-((t - 15 - rng.uniform(-0.5, 0.5)) * 4) ** 2) * np.cos(20 * t)
@@ -195,10 +195,10 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
-    assert_runs_on_aseis_pool(
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import aseis.waveform as wf\n"
+        "import seis.waveform as wf\n"
         "x = np.random.default_rng(0).normal(size=(12, 3000))\n"
         "wf.cluster_arrays(x, 100.0)\n",
         threads=3,

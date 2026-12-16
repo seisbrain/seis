@@ -2,8 +2,8 @@
 
 #![no_main]
 
-use aseis_growclust::Config;
-use aseis_growclust::io::{
+use seis_growclust::Config;
+use seis_growclust::io::{
     apply_namelist, format_control_file, format_namelist, parse_control_file,
 };
 use libfuzzer_sys::fuzz_target;

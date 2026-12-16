@@ -1,5 +1,5 @@
 """
-Hypothesis fuzzing of aseis.io dispatch and its source layer: any bytes,
+Hypothesis fuzzing of seis.io dispatch and its source layer: any bytes,
 text, encoding, line endings and compression through every reader must
 raise ``ValueError``/``TypeError`` (``FormatError`` included) or succeed,
 never crash; valid content perturbed in what the source layer normalizes
@@ -24,10 +24,10 @@ from io_helpers import (
     stations,
 )
 
-import aseis.io as aio
-from aseis.core.stations import channel_table
-from aseis.io import _registry, _source, table
-from aseis.io import xarray as axr
+import seis.io as aio
+from seis.core.stations import channel_table
+from seis.io import _registry, _source, table
+from seis.io import xarray as axr
 
 READERS = {
     "stations": aio.read_stations,
@@ -119,14 +119,14 @@ def test_readers_take_any_bytes(kind, data, choice):
     formats = _formats_of(kind)
     fmt = formats[choice % len(formats)]
     if fmt in ("stationxml",) and not data.lstrip().startswith(b"<"):
-        fmt = None  # (aseis.read_inventory hands non-XML to ObsPy's detection)
+        fmt = None  # (seis.read_inventory hands non-XML to ObsPy's detection)
     _call(READERS[kind], data, fmt)
 
 
 @settings(max_examples=25, deadline=None)
 @given(data=contents())
 def test_event_readers_take_any_bytes(data):
-    # (content no aseis format recognizes goes through ObsPy's detection)
+    # (content no seis format recognizes goes through ObsPy's detection)
     _call(aio.read_events, data)
     _call(aio.read_events, data, "quakeml")
 

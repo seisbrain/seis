@@ -5,7 +5,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hash::search::{AmplitudeCriteria, PolarityCriteria, amplitude_search, polarity_search};
+use seis_hash::search::{AmplitudeCriteria, PolarityCriteria, amplitude_search, polarity_search};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array2;

@@ -5,9 +5,9 @@
 use std::borrow::Cow;
 use std::f64::consts::PI;
 
-use aseis_response::fir;
-use aseis_response::grid::Grid;
-use aseis_response::spline::{Spline, unwrap_degrees};
+use seis_response::fir;
+use seis_response::grid::Grid;
+use seis_response::spline::{Spline, unwrap_degrees};
 use libfuzzer_sys::fuzz_target;
 
 mod common;

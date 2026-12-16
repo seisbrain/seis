@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.hash`` bindings: zero copy, validation, fuzzing and
+"""The ``seis._seis.hash`` bindings: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -12,18 +12,15 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from aseis._aseis import common
-from aseis._aseis import hash as _hash
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import common
+from seis._seis import hash as _hash
 from shared import SAMPLE_SEED, Draws, run_with_threads, slow
 
-from aseis.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
-from aseis.testing import (
-    assert_runs_on_aseis_pool,
-    double_couple_tensor,
-    radiation,
-)
+from seis.examples import double_couple_tensor, radiation
+from seis.source.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
+from seis.test import assert_runs_on_seis_pool
 
 # Depths (m) and velocities (m/s) of a profile, and a small table grid (m).
 LAYERS = (
@@ -519,7 +516,7 @@ def test_fuzz_tables_reach_the_success_path():
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from aseis._aseis import hash as h
+from seis._seis import hash as h
 from test_hash_bindings import LAYERS, SMALL_GRID, events
 ev = events(n_events=12, n_obs=20, seed=3)
 out = h.focal_mechanisms(**ev, n_trials=12, seed=9, max_mechanisms=40)
@@ -537,14 +534,14 @@ POOL_CODE = {
     "focal_mechanisms": (
         "import warnings\n"
         "warnings.simplefilter('ignore')\n"
-        "from aseis.testing import make_synthetic_dataset\n"
-        "import aseis.hash as h\n"
-        "d = make_synthetic_dataset(n_events=3, n_stations=16)\n"
+        "from seis.examples import make_synthetic\n"
+        "import seis.source.hash as h\n"
+        "d = make_synthetic(n_events=3, n_stations=16)\n"
         "h.focal_mechanisms(d.catalog, d.inventory, d.model, n_trials=4)\n"
     ),
     "TakeoffTable": (
         "import numpy as np\n"
-        "from aseis._aseis import hash as h\n"
+        "from seis._seis import hash as h\n"
         "t = h.TakeoffTable(np.array([0.0, 30e3]), np.array([5e3, 7e3]),"
         " n_rays=500, max_depth=20e3)\n"
         "t.takeoff(np.linspace(0, 100e3, 1000), np.full(1000, 5e3))\n"
@@ -554,9 +551,9 @@ POOL_CODE = {
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 @pytest.mark.parametrize("entry", sorted(POOL_CODE))
-def test_runs_on_the_aseis_pool(entry):
-    """The rayon work runs on aseis's pool, not rayon's global one."""
-    assert_runs_on_aseis_pool(POOL_CODE[entry], threads=3)
+def test_runs_on_the_seis_pool(entry):
+    """The rayon work runs on seis's pool, not rayon's global one."""
+    assert_runs_on_seis_pool(POOL_CODE[entry], threads=3)
 
 
 def test_thread_count_does_not_change_results():
@@ -571,7 +568,7 @@ def test_thread_count_does_not_change_results():
 KERNEL_SCRIPT = """
 import hashlib, json, sys
 import numpy as np
-from aseis._aseis import hash as h
+from seis._seis import hash as h
 # tests/hash, and tests for shared.py
 sys.path[:0] = [{here!r}, {here!r} + "/.."]
 from test_hash_bindings import events
@@ -598,12 +595,12 @@ print(json.dumps([name, result]))
 
 def kernel_run(setting):
     """(kernel name, digest of the results) in a process with
-    ``ASEIS_HASH_KERNEL`` set to ``setting`` (None: unset)."""
+    ``SEIS_HASH_KERNEL`` set to ``setting`` (None: unset)."""
     here = os.path.dirname(os.path.abspath(__file__))
     env = dict(os.environ)
-    env.pop("ASEIS_HASH_KERNEL", None)
+    env.pop("SEIS_HASH_KERNEL", None)
     if setting is not None:
-        env["ASEIS_HASH_KERNEL"] = setting
+        env["SEIS_HASH_KERNEL"] = setting
     proc = subprocess.run(
         [sys.executable, "-c", KERNEL_SCRIPT.format(here=here)],
         env=env,
@@ -615,9 +612,9 @@ def kernel_run(setting):
 
 
 def test_kernel_override():
-    import aseis.hash
+    import seis.source.hash
 
-    assert aseis.hash.kernel() in ("baseline", "avx2")
+    assert seis.source.hash.kernel() in ("baseline", "avx2")
     baseline = kernel_run("baseline")
     auto = kernel_run(None)
     assert baseline[0] == "baseline"
@@ -632,12 +629,12 @@ def test_kernel_override():
         warnings.warn(
             "no AVX2 and FMA: only the baseline kernels were compared", stacklevel=1
         )
-        assert avx2[0].startswith("ValueError: invalid ASEIS_HASH_KERNEL: avx2 needs")
+        assert avx2[0].startswith("ValueError: invalid SEIS_HASH_KERNEL: avx2 needs")
         assert avx2[1] == avx2[0]
     # Unknown values are rejected by kernel() and by every computation.
     name, result = kernel_run("sse2")
     expected = (
-        "ValueError: invalid ASEIS_HASH_KERNEL: "
+        "ValueError: invalid SEIS_HASH_KERNEL: "
         '"sse2" is not one of auto, baseline, avx2'
     )
     assert name == result == expected

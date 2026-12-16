@@ -5,12 +5,12 @@
 
 mod common;
 
-use aseis_waveform::calculus::{differentiate, integrate};
-use aseis_waveform::detrend::{Detrend, detrend};
-use aseis_waveform::for_each;
-use aseis_waveform::normalize::{normalize, normalize_into, peak, trace_max};
-use aseis_waveform::taper::{Side, Taper, taper, taper_into};
-use aseis_waveform::window::{Window, WindowParams};
+use seis_waveform::calculus::{differentiate, integrate};
+use seis_waveform::detrend::{Detrend, detrend};
+use seis_waveform::for_each;
+use seis_waveform::normalize::{normalize, normalize_into, peak, trace_max};
+use seis_waveform::taper::{Side, Taper, taper, taper_into};
+use seis_waveform::window::{Window, WindowParams};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

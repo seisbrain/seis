@@ -2,12 +2,12 @@
 description: "Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays."
 ---
 
-Every step from waveforms and picks to locations, mechanisms and magnitudes, on ObsPy objects, pandas tables or numpy arrays. aseis runs established programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto, FilterPicker, ObsPy's processing) rewritten in Rust: one `pip install`, nothing to compile.
+Every step from waveforms and picks to locations, mechanisms and magnitudes, on ObsPy objects, pandas tables or numpy arrays. seis runs established programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto as Octo, FilterPicker, ObsPy's processing) rewritten in Rust: one `pip install`, nothing to compile.
 
 ## Install
 
 ```bash
-pip install "aseis>=0.1"
+pip install "seis>=0.1"
 ```
 
 Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
@@ -17,8 +17,8 @@ Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 `examples.load()` gives a bundled synthetic dataset: 12 events at 16 stations with exact picks, starting locations a few kilometres off and the true locations, so nothing needs downloading.
 
 ```{python}
-import aseis.hypoinverse as hypo
-from aseis import examples
+import seis.locate.hypoinverse as hypo
+from seis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
@@ -31,21 +31,21 @@ print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ## Where to start
 
 - **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
-- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with PyOcto, then locate.
+- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo, then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 ## Programs
 
-::: {.gd-cta-grid .aseis-programs}
+::: {.gd-cta-grid .seis-programs}
 [[Process · Waveforms]{.gd-cta-title} [Filter, trim, merge, cross-correlate]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
 
 [[Process · Responses]{.gd-cta-title} [Read StationXML, remove responses]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
 
-[[Pick · aseis.pick]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
+[[Pick · seis.pick]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
 
-[[Associate · PyOcto]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/pyocto.qmd){.gd-cta-card}
+[[Associate · Octo]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/octo.qmd){.gd-cta-card}
 
 [[Locate · Hypoinverse]{.gd-cta-title} [Damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
 
@@ -65,15 +65,16 @@ print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 Five programs on the same example. Relocation starts from the Hypoinverse locations, with differential times made from them.
 
 ```{python}
-import aseis.growclust as grow
-import aseis.hash as ahash
-import aseis.hypodd as hdd
-import aseis.nonlinloc as nll
+import seis.locate.growclust as grow
+import seis.locate.hypodd as hdd
+import seis.locate.nonlinloc as nll
+import seis.source.hash as ahash
+from seis import locate
 
 cat, inv, model = ex.catalog, ex.inventory, ex.model
 
 probabilistic = nll.locate(cat, inv, model)
-dt = grow.catalog_differential_times(located)
+dt = locate.catalog_differential_times(located)
 clustered = grow.relocate(located, inv, model, differential_times=dt)
 pairs = hdd.catalog_differential_times(located, inv, model)  # ph2dt
 relocated = hdd.relocate(located, inv, model, differential_times=pairs)
@@ -88,7 +89,7 @@ Median distance of the final catalog from the true hypocenters (exact synthetic 
 import numpy as np
 import pandas as pd
 
-from aseis import core
+from seis import core
 
 truth = ex.truth.set_index("event_id")
 
@@ -128,4 +129,4 @@ pd.DataFrame(
 )
 ```
 
-Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. aseis is experimental: see [Validation and limits](user-guide/about/aseis.qmd#validation-and-limits).
+Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

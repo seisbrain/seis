@@ -5,7 +5,7 @@
 
 mod common;
 
-use aseis_waveform::merge::{Fill, MergeSpec, MergeTrace, Sample, merge};
+use seis_waveform::merge::{Fill, MergeSpec, MergeTrace, Sample, merge};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

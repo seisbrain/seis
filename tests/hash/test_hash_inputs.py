@@ -8,22 +8,22 @@ import numpy as np
 import pytest
 from hash_helpers import add_arrivals, sp_ratios, true_origins
 
-import aseis.io as aio
-from aseis.core.tables import to_tables
-from aseis.hash import (
+import seis.io as aio
+from seis.core.tables import to_tables
+from seis.examples import double_couple_tensor, make_synthetic
+from seis.source.hash import (
     EventSkippedWarning,
     focal_mechanism_inputs,
     focal_mechanisms,
     focal_mechanisms_arrays,
 )
-from aseis.testing import double_couple_tensor, make_synthetic_dataset
 
 MECHANISM = (30.0, 60.0, 90.0)
 
 
 @pytest.fixture(scope="module")
 def dataset():
-    ds = make_synthetic_dataset(n_events=4, n_stations=32, mechanism=MECHANISM)
+    ds = make_synthetic(n_events=4, n_stations=32, mechanism=MECHANISM)
     return add_arrivals(true_origins(ds))
 
 

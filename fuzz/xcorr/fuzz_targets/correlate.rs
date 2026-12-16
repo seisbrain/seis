@@ -6,7 +6,7 @@
 
 mod common;
 
-use aseis_xcorr::correlate::{Method, Plans, Workspace, interpolate, normalized, peak};
+use seis_xcorr::correlate::{Method, Plans, Workspace, interpolate, normalized, peak};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

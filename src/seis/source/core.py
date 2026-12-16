@@ -1,0 +1,1716 @@
+"""
+Earthquake source parameters and magnitudes: displacement spectra, Brune
+fits, event averages, peak ground motion and local magnitudes.
+
+Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz;
+angles in degrees). The methods follow SourceSpec (Satriano, 2025);
+`seis.source` documents each formula and difference.
+"""
+
+from __future__ import annotations
+
+import math
+from types import MappingProxyType
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+from obspy import Stream, Trace
+
+from seis._seis import source as _src
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core._params import Defaults, reject_unknown
+from seis.core._traces import split_traces
+from seis.core.velocity import velocity_at
+from seis.source import _catalog as C
+from seis.source._warnings import (
+    EnergyFailedWarning,
+    FitFailedWarning,
+    MagnitudeFailedWarning,
+    SpectrumSkippedWarning,
+)
+
+#: Defaults of the parameters left ``None``, from the Rust binding: the
+#: windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
+#: the spectra (``taper_halfwidth``, ``smooth_width`` in decades,
+#: ``freq_min``, ``freq_max`` in Hz, ``motion``), the fits (``density`` in
+#: kg/m³, ``free_surface``, ``radiation_p``, ``radiation_s``,
+#: ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff``
+#: in m, ``weighting``, ``radius_constant``, ``t_star_min``,
+#: ``t_star_max`` in s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and
+#: ``gamma``, ``mw_variability``,
+#: ``max_misfit``, ``energy_freq_min``, ``energy_freq_max`` in Hz), the
+#: averages (``n_iqr``) and local magnitudes (``distance_correction``,
+#: ``ml_window_length`` in s). ``phase`` is the default phase of
+#: `spectra()`.
+DEFAULTS = Defaults({k: v for k, v in _src.DEFAULTS.items() if k != "phase"})
+
+#: The phase of `spectra()` by default.
+PHASE = "S"
+
+#: Status codes of `spectra()` windows (0 is success).
+SPECTRUM_STATUS = MappingProxyType(dict(_src.SPECTRUM_STATUS))
+#: Status codes of `fit_spectra()` (0 is success).
+STATUS = MappingProxyType(dict(_src.FIT_STATUS))
+#: Status codes of the radiated energy of `fit_spectra()` (its
+#: ``energy_status`` column; 0 is success).
+ENERGY_STATUS = MappingProxyType(dict(_src.ENERGY_STATUS))
+#: Status codes of `local_magnitudes()` amplitudes (0 is success).
+LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
+#: Size limits of the inputs.
+LIMITS = MappingProxyType(dict(_src.LIMITS))
+
+_SPECTRA = ("taper_halfwidth", "smooth_width", "freq_min", "freq_max", "motion")
+_FIT = (
+    "free_surface",
+    "radiation_p",
+    "radiation_s",
+    "geometric_spreading",
+    "spreading_exponent",
+    "spreading_cutoff",
+    "weighting",
+    "radius_constant",
+    "t_star_min",
+    "t_star_max",
+    "fc_min",
+    "fc_max",
+    "n",
+    "gamma",
+    "mw_variability",
+    "max_misfit",
+    "energy_freq_min",
+    "energy_freq_max",
+)
+#: Fit results with lower and upper uncertainties.
+_BOUNDED = (
+    "mw",
+    "fc",
+    "t_star",
+    "m0",
+    "radius",
+    "stress_drop",
+    "quality_factor",
+    "apparent_stress",
+)
+#: Event averages: the column and whether it is averaged in log10.
+_AVERAGED = (
+    ("mw", False),
+    ("m0", True),
+    ("fc", True),
+    ("t_star", False),
+    ("radius", True),
+    ("stress_drop", True),
+    ("quality_factor", False),
+    ("energy", True),
+    ("apparent_stress", True),
+)
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _positive(name: str, value, *, zero: bool = False) -> float:
+    """A finite positive (or non-negative) float, else ``ValueError``."""
+    v = float(value)
+    if not np.isfinite(v) or v < 0 or (v == 0 and not zero):
+        what = "non-negative" if zero else "positive"
+        raise ValueError(f"{name} must be finite and {what}, not {value!r}")
+    return v
+
+
+def _n_iqr(value) -> float | None:
+    """The outlier limit of the Rust summaries: None (keep all) for inf."""
+    k = float(DEFAULTS.value("n_iqr", value))
+    if np.isnan(k) or k < 0:
+        raise ValueError(f"n_iqr must be non-negative, not {value!r}")
+    return None if np.isinf(k) else k
+
+
+def _broadcast(values) -> tuple[tuple[int, ...], list[np.ndarray]]:
+    """The broadcast shape of ``values`` and each value broadcast to it,
+    flattened; refused beyond ``LIMITS["max_rows"]`` values before any is
+    materialized."""
+    shape = np.broadcast_shapes(*(v.shape for v in values))
+    size = math.prod(shape)
+    if size > LIMITS["max_rows"]:
+        raise ValueError(
+            f"the inputs broadcast to {size} values, more than {LIMITS['max_rows']}"
+        )
+    return shape, [
+        np.ascontiguousarray(np.broadcast_to(v, shape).ravel()) for v in values
+    ]
+
+
+def _elementwise(function, *arrays):
+    """``function`` of float64 arrays of one shape, of that shape (a float
+    for scalars)."""
+    shape, flat = _broadcast([np.asarray(a, dtype=np.float64) for a in arrays])
+    out = np.asarray(function(*flat)).reshape(shape)
+    return float(out) if out.ndim == 0 else out
+
+
+def _trace_inputs(traces: list[Trace]) -> tuple[list[np.ndarray], np.ndarray]:
+    return [C.data(tr) for tr in traces], np.array(
+        [tr.stats.sampling_rate for tr in traces], dtype=np.float64
+    )
+
+
+# -------------------------------------------------------------- conversions
+
+
+def moment_magnitude(m0):
+    """
+    Moment magnitude of seismic moments, IASPEI (2013):
+    ``Mw = (2/3) (log10 M0 - 9.1)``.
+
+    Parameters
+    ----------
+    m0 : float or array_like
+        Seismic moments (N·m).
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The moment magnitudes; NaN for moments that are not positive.
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> round(asrc.moment_magnitude(1.0e15), 3)
+    3.933
+    """
+    return _elementwise(_src.moment_magnitude, m0)
+
+
+def seismic_moment(mw):
+    """
+    Seismic moment of moment magnitudes, the inverse of
+    `moment_magnitude()`: ``M0 = 10^(1.5 Mw + 9.1)``.
+
+    Parameters
+    ----------
+    mw : float or array_like
+        Moment magnitudes.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The seismic moments (N·m).
+    """
+    return _elementwise(_src.seismic_moment, mw)
+
+
+def energy_magnitude(energy):
+    """
+    Energy magnitude of radiated energies (Choy & Boatwright, 1995):
+    ``Me = (2/3) (log10 Er - 4.4)``, their regression
+    ``log10 Er = 4.4 + 1.5 Ms`` with Me for Ms. (The NEIC's earlier
+    ``(2/3) log10 Er - 2.9`` rounds the constant 2.933: 0.033 lower.)
+
+    Parameters
+    ----------
+    energy : float or array_like
+        Radiated energies (J).
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The energy magnitudes; NaN for energies that are not positive.
+    """
+    return _elementwise(_src.energy_magnitude, energy)
+
+
+def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
+    """
+    The source spectrum with whole-path attenuation, in moment-magnitude
+    units as the fits use it:
+    ``Mw - (2/3) (1/γ) log10(1 + (f / fc)^(γ n)) - (2/3) π f t* log10(e)``.
+
+    The moment spectrum is ``M0 / (1 + (f / fc)^(γ n))^(1/γ) · exp(-π f
+    t*)``; this is its `moment_magnitude()`. The default, ``n = 2`` and
+    ``γ = 1``, is Brune's; ``n = 2`` and ``γ = 2`` is Boatwright's, with a
+    sharper corner. Without attenuation (``t_star=0``) the moment falls as
+    ``f^-n`` above the corner and is ``M0 / 2^(1/γ)`` at it.
+
+    Parameters
+    ----------
+    frequency : float or array_like
+        Frequencies (Hz).
+    mw : float or array_like
+        Moment magnitude of the plateau.
+    fc : float or array_like
+        Corner frequency (Hz).
+    t_star : float or array_like
+        Attenuation time t* (s).
+    n : float, optional
+        High-frequency fall-off (default 2).
+    gamma : float, optional
+        Corner sharpness γ (default 1).
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The spectrum in magnitude units, of the broadcast shape.
+
+    Notes
+    -----
+    The general shape is eq. 5 of Prieto et al. (2004); ``γ = 1`` is
+    Brune (1970) and ``γ = 2`` Boatwright (1980).
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> brune = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0)
+    >>> boatwright = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
+    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # (2/3) log10(2) / γ
+    (0.2007, 0.1003)
+    """
+    params = DEFAULTS.collect(locals(), ["n", "gamma"])
+    _src.check_fit_params(**params)
+    return _elementwise(
+        lambda *a: _src.source_magnitude(*a, **params), frequency, mw, fc, t_star
+    )
+
+
+def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
+    """
+    Absolute far-field radiation pattern coefficients of a double couple
+    (Aki & Richards, 2002, eqs. 4.84-4.86, as in Lay & Wallace, 1995).
+
+    Parameters
+    ----------
+    strike, dip, rake : float or array_like
+        Nodal plane (degrees).
+    takeoff : float or array_like
+        Take-off angle from downward vertical (degrees).
+    azimuth : float or array_like
+        Source-to-station azimuth (degrees).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``p``, ``sv``, ``sh`` and ``s`` (the root of the summed
+        squares of SV and SH), one row per broadcast element.
+    """
+    _, flat = _broadcast(
+        [
+            np.atleast_1d(np.asarray(a, dtype=np.float64))
+            for a in (strike, dip, rake, takeoff, azimuth)
+        ]
+    )
+    return pd.DataFrame(_src.radiation_pattern(*flat))
+
+
+def local_magnitude(amplitude, distance, *, distance_correction=None):
+    """
+    Local magnitude of peak Wood-Anderson amplitudes:
+    ``ML = log10(A) + a log10(r / 100) + b (r - 100) + c`` with ``A`` in mm
+    and ``r`` the hypocentral distance in km, as the formula is published
+    (``distance`` is given in m and converted).
+
+    The amplitudes are those of `wood_anderson()`, at its static
+    magnification of 2080 (Uhrhammer & Collins, 1990).
+
+    Parameters
+    ----------
+    amplitude : float or array_like
+        Peak (zero-to-peak) Wood-Anderson displacement (m).
+    distance : float or array_like
+        Hypocentral distance (m).
+    distance_correction : str, optional
+        The ``-log10 A0`` curve: ``"hutton_boore_1987"`` (default; a =
+        1.110, b = 0.00189 /km, c = 3.0; Hutton & Boore, 1987, southern
+        California), ``"bakun_joyner_1984"`` (a = 1.0, b = 0.00301 /km,
+        c = 3.0; central California, as ObsPy's ``estimate_magnitude``) or
+        ``"iaspei_2013"`` (the IASPEI standard,
+        ``ML = log10(A) + 1.11 log10(r) + 0.00189 r - 2.09`` with ``A`` in
+        nm at a magnification of 1, the amplitude divided by 2080; within
+        0.001 of ``"hutton_boore_1987"``).
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The local magnitudes; NaN where the amplitude or distance is not
+        positive.
+    """
+    params = DEFAULTS.collect(locals(), ["distance_correction"])
+    _src.check_local_params(**params)
+    return _elementwise(
+        lambda a, d: _src.local_magnitude(a, d, **params), amplitude, distance
+    )
+
+
+# ------------------------------------------------------------------ spectra
+
+
+def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
+    """
+    Signal and noise windows (ns) of a station from its P and S pick times
+    and the origin time (``int`` ns, None where missing): SourceSpec's
+    ``_define_signal_and_noise_windows``. None without the phase's pick.
+    """
+    win = round(window_length * C.NS)
+    pre_ns = round(pre * C.NS)
+    if phase == "S":
+        if s is None:
+            return None
+        s_pre = pre_ns if p is None else min(pre_ns, (s - p) // 2)
+        start = s - s_pre
+        end = start + win
+    else:
+        if p is None:
+            return None
+        start = p - pre_ns
+        # Up to the S pick (SourceSpec's `s - pre + s_pre` ends before P
+        # when S follows P by less than twice the pre-pick time).
+        end = start + win if s is None else min(start + win, max(s, p + 1))
+    # The noise ends at most where the P window starts (at the origin
+    # without a P pick).
+    if p is None:
+        noise_end = origin
+    else:
+        noise_end = min(p - round(noise_pre * C.NS) + (end - start), p - pre_ns)
+    return start, end, noise_end - (end - start), noise_end
+
+
+def _spectra_rows(tables, traces, phase, window_length, pre, noise_pre):
+    """The rows of `spectra()`: one per channel of each picked station."""
+    refs = C.origins(tables)
+    picks = C.station_picks(tables)
+    picks = picks[picks["event_id"].isin(refs.index)]
+    index = C.stream_index(traces)
+    origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
+    origin_of = dict(zip(refs.index, origin_ns, strict=True))
+    rows, missing = [], []
+    groups: dict[tuple, int] = {}
+
+    def ns(value):
+        return None if pd.isna(value) else int(pd.Timestamp(value).value)
+
+    for pk in picks.itertuples(index=False):
+        p, s = ns(pk.p_time), ns(pk.s_time)
+        w = _windows(phase, p, s, origin_of[pk.event_id], window_length, pre, noise_pre)
+        if w is None:
+            continue
+        positions = index.get((pk.network, pk.station))
+        if not positions:
+            missing.append(f"{pk.network}.{pk.station}")
+            continue
+        pick = s if phase == "S" else p
+        for i in C.covering(traces, positions, pick):
+            st = traces[i].stats
+            key = (pk.event_id, st.network, st.station, st.location, st.channel[:-1])
+            start_ns = st.starttime.ns
+            rows.append(
+                dict(
+                    event_id=pk.event_id,
+                    network=st.network,
+                    station=st.station,
+                    location=st.location,
+                    channel=st.channel,
+                    trace=i,
+                    group=groups.setdefault(key, len(groups)),
+                    pick_time=pick,
+                    times=w,
+                    relative=[(t - start_ns) / C.NS for t in w],
+                )
+            )
+    C.warn_missing_waveforms(missing)
+    return rows
+
+
+def spectra_arrays(
+    traces,
+    sampling_rate,
+    trace,
+    signal_start,
+    signal_end,
+    noise_start,
+    noise_end,
+    group,
+    *,
+    taper_halfwidth=None,
+    smooth_width=None,
+    freq_min=None,
+    freq_max=None,
+    motion=None,
+) -> dict[str, np.ndarray]:
+    """
+    Displacement spectra of windows of traces, as arrays.
+
+    The method of `spectra()` on raw windows: each row is a window of one
+    trace, its noise window as long as the signal window and ending at
+    ``noise_end``; the rows of one ``group`` (one instrument) are combined
+    into one more spectrum, the root of their summed squares.
+
+    Parameters
+    ----------
+    traces : sequence of numpy.ndarray
+        1-D float64 traces of ground motion (``motion``), in m, m/s or
+        m/s²; read without a copy.
+    sampling_rate : array_like
+        Sampling rate of each trace (Hz).
+    trace : numpy.ndarray
+        int64 index of each row's trace.
+    signal_start, signal_end, noise_start, noise_end : numpy.ndarray
+        float64 window bounds of each row (s from the trace's first
+        sample).
+    group : numpy.ndarray
+        int64 group (instrument) of each row, -1 for none.
+    taper_halfwidth : float, optional
+        Fraction of each window tapered at each end (default 0.05).
+    smooth_width : float, optional
+        Width of the smoothing window (decades of frequency, default 0.2);
+        the grid step is a fifth of it.
+    freq_min, freq_max : float, optional
+        Frequency band of the spectra (Hz, default 0.5 and 30).
+    motion : str, optional
+        ``"displacement"``, ``"velocity"`` (default) or ``"acceleration"``.
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        ``frequency`` (Hz); ``signal``, ``noise`` (m·s) and ``weight``,
+        2-D (spectra by frequencies; the rows, then one per group); and
+        per spectrum ``snr``, ``row`` (-1 for combined spectra),
+        ``group``, ``status`` (`SPECTRUM_STATUS`) and ``n_samples``.
+    """
+    params = DEFAULTS.collect(locals(), _SPECTRA)
+    traces = [np.asarray(t, dtype=np.float64) for t in traces]
+    return _src.spectra(
+        traces,
+        np.asarray(sampling_rate, dtype=np.float64),
+        np.asarray(trace, dtype=np.int64),
+        np.asarray(signal_start, dtype=np.float64),
+        np.asarray(signal_end, dtype=np.float64),
+        np.asarray(noise_start, dtype=np.float64),
+        np.asarray(noise_end, dtype=np.float64),
+        np.asarray(group, dtype=np.int64),
+        **params,
+    )
+
+
+def spectra(
+    catalog,
+    stream,
+    *,
+    phase=None,
+    window_length=None,
+    signal_pre_time=None,
+    noise_pre_time=None,
+    taper_halfwidth=None,
+    smooth_width=None,
+    freq_min=None,
+    freq_max=None,
+    motion=None,
+    **kwargs,
+) -> xr.Dataset:
+    """
+    Signal and noise displacement spectra of the picked phase at every
+    station, as SourceSpec computes them.
+
+    For each event's reference origin and each station with a pick of
+    ``phase`` (its earliest), the window of every channel of the station
+    starts ``signal_pre_time`` before the pick (for S at most half the
+    S-P time) and lasts ``window_length`` (a P window ends at the S
+    pick). The noise window, as long, ends ``noise_pre_time`` before the
+    P pick plus its length, and at most where a P window would start (at
+    the origin time without a P pick). Each window is tapered, its
+    amplitude spectrum ``|DFT| Δt`` integrated to displacement, cut to
+    ``[freq_min, freq_max]``, smoothed in log frequency and sampled on a
+    common log-spaced grid; the channels of an instrument (location and
+    the first two letters of the channel code) are combined into one
+    more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
+    the one `fit_spectra()` fits. Select the components to combine with
+    ``stream.select()`` first (SourceSpec's default combines all three).
+
+    Parameters
+    ----------
+    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+        Events with picks.
+    stream : obspy.Stream
+        Ground motion in SI units (``motion``), the instrument response
+        removed (e.g. ``st.remove_response(inv, output="VEL")``).
+    phase : str, optional
+        ``"S"`` (default) or ``"P"``.
+    window_length : float, optional
+        Signal window length (s, default 5).
+    signal_pre_time : float, optional
+        Window start before the pick (s, default 1).
+    noise_pre_time : float, optional
+        Noise window start before the P pick (s, default 6).
+    taper_halfwidth : float, optional
+        Fraction of each window tapered at each end (default 0.05).
+    smooth_width : float, optional
+        Smoothing window (decades, default 0.2); the grid step is a fifth.
+    freq_min, freq_max : float, optional
+        Frequency band (Hz, default 0.5 and 30).
+    motion : str, optional
+        The stream's ground motion: ``"displacement"`` (m),
+        ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
+    **kwargs
+        Unknown keywords raise ``TypeError``.
+
+    Returns
+    -------
+    xarray.Dataset
+        ``signal``, ``noise`` (displacement amplitude, m·s) and ``weight``
+        (SourceSpec's noise weighting, 0 to 1) on dims ``(spectrum,
+        frequency)``, NaN outside a spectrum's band; coordinates
+        ``frequency`` (Hz), and per spectrum ``event_id``, ``network``,
+        ``station``, ``location``, ``channel``, ``combined``, ``snr``
+        (mean spectral signal-to-noise ratio), ``n_samples``,
+        ``pick_time`` and the window bounds ``signal_start``,
+        ``signal_end``, ``noise_start``, ``noise_end``; ``attrs``
+        ``phase``. Windows without a spectrum are left out with a
+        `SpectrumSkippedWarning`.
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> from seis import examples
+    >>> data = examples.make_source(n_events=1, n_stations=4)
+    >>> spec = asrc.spectra(data.catalog, data.stream)
+    >>> int(spec.combined.sum())
+    4
+    """
+    reject_unknown("spectra", kwargs)
+    params = DEFAULTS.collect(locals(), _SPECTRA)
+    _src.check_spectra_params(**params)
+    phase = PHASE if phase is None else phase
+    if phase not in ("P", "S"):
+        raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
+    window_length = _positive(
+        "window_length", DEFAULTS.value("window_length", window_length)
+    )
+    pre = _positive(
+        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time), zero=True
+    )
+    noise_pre = _positive(
+        "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time), zero=True
+    )
+    T.check_input(catalog)
+    tables = T.to_tables(catalog)
+    traces = split_traces(stream)
+    rows = _spectra_rows(tables, traces, phase, window_length, pre, noise_pre)
+    data, rates = _trace_inputs(traces)
+    rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
+    out = _src.spectra(
+        data,
+        rates,
+        np.array([r["trace"] for r in rows], dtype=np.int64),
+        np.ascontiguousarray(rel[:, 0]),
+        np.ascontiguousarray(rel[:, 1]),
+        np.ascontiguousarray(rel[:, 2]),
+        np.ascontiguousarray(rel[:, 3]),
+        np.array([r["group"] for r in rows], dtype=np.int64),
+        **params,
+    )
+    return _spectra_dataset(rows, out, phase)
+
+
+def _spectra_dataset(rows, out, phase) -> xr.Dataset:
+    """The Dataset of `spectra()` from its rows and the binding's output."""
+    first = {}
+    for k, r in enumerate(rows):
+        first.setdefault(r["group"], k)
+    meta: list[dict[str, Any]] = []
+    for row, group in zip(out["row"], out["group"], strict=True):
+        if row >= 0:
+            meta.append(dict(rows[row], combined=False))
+        else:
+            r = rows[first[group]]
+            meta.append(dict(r, channel=r["channel"][:-1] + "H", combined=True))
+    status = out["status"]
+    ok = status == 0
+    aw.warn_events(
+        SpectrumSkippedWarning,
+        "have no spectrum (see seis.source.SPECTRUM_STATUS)",
+        [
+            f"{m['event_id']}:{m['network']}.{m['station']}.{m['location']}."
+            f"{m['channel']} (status {s})"
+            for m, s in zip(meta, status, strict=True)
+            if s != 0
+        ],
+        noun="window(s)",
+    )
+    meta = [m for m, keep in zip(meta, ok, strict=True) if keep]
+
+    def times(k):
+        return np.array([m["times"][k] for m in meta], dtype=np.int64).view(
+            "datetime64[ns]"
+        )
+
+    def text(name):
+        return ("spectrum", np.array([m[name] for m in meta], dtype=object).astype(str))
+
+    dims = ("spectrum", "frequency")
+    return xr.Dataset(
+        {
+            "signal": (dims, out["signal"][ok]),
+            "noise": (dims, out["noise"][ok]),
+            "weight": (dims, out["weight"][ok]),
+        },
+        coords={
+            "frequency": out["frequency"],
+            "event_id": text("event_id"),
+            "network": text("network"),
+            "station": text("station"),
+            "location": text("location"),
+            "channel": text("channel"),
+            "combined": ("spectrum", np.array([m["combined"] for m in meta], bool)),
+            "snr": ("spectrum", out["snr"][ok]),
+            "n_samples": ("spectrum", out["n_samples"][ok]),
+            "pick_time": (
+                "spectrum",
+                np.array([m["pick_time"] for m in meta], np.int64).view(
+                    "datetime64[ns]"
+                ),
+            ),
+            "signal_start": ("spectrum", times(0)),
+            "signal_end": ("spectrum", times(1)),
+            "noise_start": ("spectrum", times(2)),
+            "noise_end": ("spectrum", times(3)),
+        },
+        attrs={"phase": phase},
+    )
+
+
+# --------------------------------------------------------------------- fits
+
+
+def _fit_rows(spec: xr.Dataset) -> pd.DataFrame:
+    """The combined spectra of a `spectra()` Dataset, as a table."""
+    for name in ("signal", "noise", "weight", "combined", "event_id", "pick_time"):
+        if name not in spec.variables:
+            raise ValueError(f"spectra must be a Dataset of spectra(); no {name!r}")
+    if spec.attrs.get("phase") not in ("P", "S"):
+        raise ValueError("spectra must have attrs['phase'], 'P' or 'S'")
+    names = ["event_id", "network", "station", "location", "channel", "snr"]
+    table = pd.DataFrame({n: spec[n].to_numpy() for n in [*names, "pick_time"]})
+    table["position"] = np.arange(len(table))
+    return table[np.asarray(spec["combined"], dtype=bool)].reset_index(drop=True)
+
+
+def fit_spectra_arrays(
+    frequency,
+    signal,
+    noise,
+    weight,
+    distance,
+    travel_time,
+    source_density,
+    source_velocity,
+    source_shear_velocity,
+    station_density,
+    station_velocity,
+    radiation,
+    *,
+    phase=None,
+    free_surface=None,
+    radiation_p=None,
+    radiation_s=None,
+    geometric_spreading=None,
+    spreading_exponent=None,
+    spreading_cutoff=None,
+    weighting=None,
+    radius_constant=None,
+    t_star_min=None,
+    t_star_max=None,
+    fc_min=None,
+    fc_max=None,
+    n=None,
+    gamma=None,
+    mw_variability=None,
+    max_misfit=None,
+    energy_freq_min=None,
+    energy_freq_max=None,
+) -> dict[str, np.ndarray]:
+    """
+    Source-model fits of displacement spectra and their source
+    parameters, as arrays (the method of `fit_spectra()`).
+
+    Parameters
+    ----------
+    frequency : numpy.ndarray
+        Frequencies (Hz, float64).
+    signal, noise, weight : numpy.ndarray
+        2-D float64 (spectra by frequencies): displacement spectra (m·s)
+        and fit weights (NaN or 0 for frequencies left out).
+    distance : numpy.ndarray
+        Hypocentral distance of each spectrum (m).
+    travel_time : numpy.ndarray
+        Travel time (s), for the quality factor.
+    source_density, station_density : numpy.ndarray
+        Density at the source and the station (kg/m³).
+    source_velocity, station_velocity : numpy.ndarray
+        Velocity of the phase at the source and the station (m/s).
+    source_shear_velocity : numpy.ndarray
+        S velocity at the source (m/s), for the source radius.
+    radiation : numpy.ndarray
+        Radiation pattern coefficient of each spectrum.
+    phase : str, optional
+        ``"S"`` (default) or ``"P"``.
+    free_surface, radiation_p, radiation_s, geometric_spreading : optional
+        As for `fit_spectra()`.
+    spreading_exponent, spreading_cutoff, weighting, radius_constant : optional
+        As for `fit_spectra()`.
+    t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
+        As for `fit_spectra()`.
+    mw_variability, max_misfit, energy_freq_min, energy_freq_max : optional
+        As for `fit_spectra()`.
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        The columns of `fit_spectra()` from ``status`` on.
+    """
+    params = DEFAULTS.collect(locals(), _FIT)
+    if phase is not None:
+        params["phase"] = phase
+    f64 = [
+        np.asarray(a, dtype=np.float64)
+        for a in (
+            frequency,
+            signal,
+            noise,
+            weight,
+            distance,
+            travel_time,
+            source_density,
+            source_velocity,
+            source_shear_velocity,
+            station_density,
+            station_velocity,
+            radiation,
+        )
+    ]
+    return _src.fit_spectra(*f64, **params)
+
+
+def fit_spectra(
+    catalog,
+    stations,
+    velocity_model,
+    spectra,
+    *,
+    density=None,
+    free_surface=None,
+    radiation_p=None,
+    radiation_s=None,
+    geometric_spreading=None,
+    spreading_exponent=None,
+    spreading_cutoff=None,
+    weighting=None,
+    radius_constant=None,
+    t_star_min=None,
+    t_star_max=None,
+    fc_min=None,
+    fc_max=None,
+    n=None,
+    gamma=None,
+    mw_variability=None,
+    max_misfit=None,
+    energy_freq_min=None,
+    energy_freq_max=None,
+    **kwargs,
+) -> pd.DataFrame:
+    """
+    Fit a source model with whole-path attenuation (Brune's by default) to
+    each combined spectrum, and derive its source parameters, as
+    SourceSpec does.
+
+    Each spectrum is corrected for geometric spreading and converted to
+    moment-magnitude units, ``Mw(f) = (2/3) (log10(C G(r, f) S(f)) - 9.1)``
+    with the moment coefficient ``C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F
+    R)`` (source and receiver density and phase velocity, free-surface
+    factor F, radiation coefficient R), and fitted by weighted least
+    squares with `source_spectrum()` of the shape ``n``, ``gamma`` for
+    Mw, the corner frequency fc and t*. The derived parameters: M0
+    (`seismic_moment()`), the source radius ``a = k β / fc`` (β the S
+    velocity at the source), the static stress drop ``Δσ = 7 M0 / (16
+    a³)`` (Eshelby, 1957), the quality factor ``Q = T / t*``, the radiated
+    energy (Boatwright et al., 2002; Lancieri et al., 2012, with the
+    finite-bandwidth correction of Di Bona & Rovelli, 1988, of the fitted
+    shape), its `energy_magnitude()` and the apparent stress
+    ``σa = μ Er / M0`` (``μ = ρ β²``).
+
+    Parameters
+    ----------
+    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+        The events of ``spectra`` (their reference origins give the
+        distances and travel times).
+    stations : obspy.Inventory or pandas.DataFrame
+        Station coordinates.
+    velocity_model : xarray.Dataset or path
+        1D velocity model (m, m/s): the phase velocities at the source
+        and below each station.
+    spectra : xarray.Dataset
+        Spectra of `spectra()`; its combined spectra are fitted.
+    density : float, optional
+        Density at the source and the stations (kg/m³, default 2500).
+    free_surface : float, optional
+        Free-surface amplification (default 2).
+    radiation_p, radiation_s : float, optional
+        Average radiation pattern coefficients (default 0.52 and 0.62,
+        Boore & Boatwright, 1984).
+    geometric_spreading : str, optional
+        ``"r_power_n"`` (default, ``G = r^p``) or ``"boatwright"``
+        (Boatwright et al., 2002: ``r`` within ``spreading_cutoff``, then
+        ``r0 (r / r0)^γ(f)``, γ from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
+    spreading_exponent : float, optional
+        Exponent p of ``"r_power_n"`` (default 1; not the spectral
+        fall-off ``n``).
+    spreading_cutoff : float, optional
+        Hinge distance of ``"boatwright"`` (m, default 50000).
+    weighting : str, optional
+        ``"noise"`` (default, the spectra's weights) or ``"uniform"``.
+    radius_constant : float, optional
+        k of the source radius (default 0.3724 for S, Brune, 1970, and
+        0.38 for P, Kaneko & Shearer, 2014; Madariaga, 1976, gives 0.21
+        for S and 0.32 for P).
+    t_star_min, t_star_max : float, optional
+        Bounds of t* (s, default 0.001 and 0.25).
+    fc_min, fc_max : float, optional
+        Bounds of fc (Hz; default a decade below and above the starting
+        value, SourceSpec's frequency of the first maximum of the weight).
+        Given bounds hold even when the starting value is outside them.
+    n, gamma : float, optional
+        Shape of the source spectrum, fixed in the fit (`source_spectrum()`):
+        the high-frequency fall-off n (default 2) and the corner sharpness
+        γ (default 1), Brune's; ``gamma=2`` is Boatwright's. The
+        radius constants are those of circular-source models with an ω²
+        fall-off, so fc of another shape gives a radius and stress drop not
+        directly comparable with Brune's; compare shapes by ``misfit``. With
+        ``n <= 1.5`` the shape's energy is infinite and the radiated energy
+        has `ENERGY_STATUS` 5.
+    mw_variability : float, optional
+        Allowed Mw above and below the spectrum's range (default 0.1).
+    max_misfit : float, optional
+        Largest root-mean-square misfit (magnitude units) of a fit to keep
+        (default none).
+    energy_freq_min, energy_freq_max : float, optional
+        Band of the energy integral (Hz; default the whole spectrum). As in
+        SourceSpec, the finite-bandwidth correction restores the energy
+        above the band only: raising `energy_freq_min` above the lowest
+        frequencies lowers the energy.
+    **kwargs
+        Unknown keywords raise ``TypeError``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per combined spectrum: ``event_id``, ``network``,
+        ``station``, ``location``, ``channel``, ``phase``, ``distance``
+        (m), ``azimuth`` (degrees), ``travel_time`` (s), ``snr``,
+        ``status`` (`STATUS`), ``n_frequencies``, and each of ``mw``,
+        ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
+        ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
+        (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
+        ends of its one-sigma interval), ``misfit``, ``energy`` (J),
+        ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
+        stations without coordinates are left out with a warning; failed
+        fits keep their row with a `FitFailedWarning`. Fits (status 0)
+        without an energy (energy status other than 0, most often 3: the
+        noise integral is at least the signal's) keep their other
+        parameters, with NaN energy, Me and apparent stress, and are
+        named in one `EnergyFailedWarning`.
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> from seis import examples
+    >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
+    >>> spec = asrc.spectra(data.catalog, data.stream)
+    >>> fits = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
+    True
+    """
+    reject_unknown("fit_spectra", kwargs)
+    params = DEFAULTS.collect(locals(), _FIT)
+    rho = _positive("density", DEFAULTS.value("density", density))
+    rows = _fit_rows(spectra)
+    phase = spectra.attrs["phase"]
+    _src.check_fit_params(phase=phase, **params)
+    model = C.checked_model(velocity_model)
+    T.check_input(catalog)
+    tables = T.to_tables(catalog)
+    refs = C.origins(tables)
+    geo = C.geometry(rows, refs, stations)
+    rows = rows[geo.keep].reset_index(drop=True)
+    n = len(rows)
+    radiation = (
+        params.get("radiation_" + phase.lower())
+        or DEFAULTS["radiation_" + phase.lower()]
+    )
+    pick_ns = rows["pick_time"].to_numpy().astype("datetime64[ns]").view(np.int64)
+    pos = rows["position"].to_numpy()
+
+    def block(name):
+        return np.ascontiguousarray(spectra[name].to_numpy()[pos], dtype=np.float64)
+
+    out = _src.fit_spectra(
+        np.ascontiguousarray(spectra["frequency"].to_numpy(), dtype=np.float64),
+        block("signal"),
+        block("noise"),
+        block("weight"),
+        geo.distance,
+        (pick_ns - geo.origin_ns) / C.NS,
+        np.full(n, rho),
+        velocity_at(model, geo.depth, phase),
+        velocity_at(model, geo.depth, "S"),
+        np.full(n, rho),
+        velocity_at(model, -geo.elevation, phase),
+        np.full(n, float(radiation)),
+        phase=phase,
+        **params,
+    )
+    table = rows.drop(columns=["position", "pick_time"]).assign(
+        phase=phase,
+        distance=geo.distance,
+        azimuth=geo.azimuth,
+        travel_time=(pick_ns - geo.origin_ns) / C.NS,
+    )
+    table = pd.concat([table, pd.DataFrame(out)], axis=1)
+
+    def named(rows, column):
+        """``event:NET.STA.LOC.CHA (<column> <code>)`` of each of ``rows``."""
+        label = column.replace("_", " ")
+        return [
+            f"{r.event_id}:{r.network}.{r.station}.{r.location}.{r.channel} "
+            f"({label} {code})"
+            for r, code in zip(rows.itertuples(), rows[column], strict=True)
+        ]
+
+    aw.warn_events(
+        FitFailedWarning,
+        "have no usable fit (see seis.source.STATUS)",
+        named(table[table["status"] != 0], "status"),
+        noun="spectra",
+    )
+    lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
+    aw.warn_events(
+        EnergyFailedWarning,
+        "have no radiated energy, Me or apparent stress "
+        "(see seis.source.ENERGY_STATUS)",
+        named(lost, "energy_status"),
+        noun="fits",
+    )
+    return table
+
+
+# ----------------------------------------------------------------- averages
+
+
+def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
+    """
+    Event source parameters: the averages of the station fits, as
+    SourceSpec's weighted means.
+
+    Fits with status 0 count. For each parameter, outliers beyond
+    ``n_iqr`` interquartile ranges from the quartiles are left out; the
+    rest are averaged with weights ``1 / w²`` (``w`` the width of each
+    fit's one-sigma interval, in log10 for parameters averaged in log10),
+    or equally when no fit has an interval. Mw, t* and Q are averaged
+    linearly, the others in log10 (their uncertainties are then
+    asymmetric). Me is the `energy_magnitude()` of the average energy.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        The table of `fit_spectra()`.
+    n_iqr : float, optional
+        Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
+        keeps every fit.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per event with a usable fit: ``event_id``, ``n_stations``
+        (distinct stations with a usable fit), and for each of ``mw``,
+        ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
+        ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
+        ``me`` the value with ``<name>_lower`` and ``<name>_upper``
+        (distances to the ends of its interval) and ``<name>_count``
+        (fits averaged: one per instrument, as in SourceSpec), and
+        ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
+        stations among the fits averaged, the magnitudes' station count),
+        and ``n_iqr`` (the outlier limit, ``inf`` for none, which
+        `spectral_magnitudes()` reads).
+    """
+    k = _n_iqr(n_iqr)
+    out = _averages(fits, k)[1]
+    out["n_iqr"] = np.inf if k is None else k
+    return out
+
+
+def _averages(fits: pd.DataFrame, k: float | None):
+    """
+    The good fits of ``fits`` (status 0) in event order, the table of
+    `source_parameters()` without its ``n_iqr`` column, and each good
+    fit's weight in its event's ``mw`` and ``energy`` averages.
+    """
+    required = ("event_id", "network", "station", "status", "mw")
+    missing = [c for c in required if c not in fits.columns]
+    if missing:
+        raise ValueError(f"fits must be a table of fit_spectra(); missing {missing}")
+    good = fits[fits["status"].to_numpy() == 0]
+    order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
+    good = good.iloc[order].reset_index(drop=True)
+    codes, events = pd.factorize(good["event_id"])
+    offsets = np.concatenate(
+        [[0], np.cumsum(np.bincount(codes, minlength=len(events)))]
+    )
+    out = pd.DataFrame({"event_id": np.asarray(events, dtype=object).astype(str)})
+    station = (
+        good["network"].astype(str) + "." + good["station"].astype(str)
+    ).to_numpy()
+
+    def stations(used):
+        """Distinct stations of each event among the ``used`` fits."""
+        counts = pd.Series(station[used]).groupby(codes[used]).nunique()
+        return counts.reindex(range(len(events)), fill_value=0).to_numpy()
+
+    out["n_stations"] = stations(np.ones(len(good), dtype=bool))
+    weights = {}
+    for name, log in _AVERAGED:
+
+        def column(suffix, name=name):
+            key = f"{name}{suffix}"
+            if key in good.columns:
+                return np.ascontiguousarray(good[key].to_numpy(dtype=np.float64))
+            return np.full(len(good), np.nan)
+
+        s = _src.summarize(
+            column(""),
+            column("_lower"),
+            column("_upper"),
+            offsets.astype(np.int64),
+            logarithmic=log,
+            n_iqr=k,
+        )
+        out[name] = s["value"]
+        out[f"{name}_lower"] = s["lower"]
+        out[f"{name}_upper"] = s["upper"]
+        out[f"{name}_count"] = s["n"]
+        if name in ("mw", "energy"):
+            weights[name] = s["weight"]
+            out[f"{name}_stations"] = stations(s["weight"] > 0)
+    er = out["energy"].to_numpy()
+    me = energy_magnitude(er)
+    out["me"] = me
+    out["me_lower"] = me - energy_magnitude(er - out["energy_lower"].to_numpy())
+    out["me_upper"] = energy_magnitude(er + out["energy_upper"].to_numpy()) - me
+    out["me_count"] = out["energy_count"]
+    out["me_stations"] = out["energy_stations"]
+    return good, out, weights
+
+
+def spectral_magnitudes(
+    catalog, fits: pd.DataFrame, parameters: pd.DataFrame, *, inplace: bool = False
+):
+    """
+    Add the moment and energy magnitudes of `source_parameters()`, with
+    their station magnitudes, to their events.
+
+    Each event gets an ``Mw`` magnitude (with its lower and upper
+    uncertainties, the number of distinct stations as its station count,
+    and a comment with fc, the stress drop, the radiated energy, t* and
+    the source radius), and an ``Me`` magnitude where its energy is known.
+    Each fit used gives an ``Mw`` (and ``Me``) station magnitude on its
+    instrument (channel: band and instrument code), and each magnitude
+    lists them as station magnitude contributions with their weight in
+    the average (0 for an outlier) and residual. The Mw becomes the
+    event's preferred magnitude when it had none.
+
+    Parameters
+    ----------
+    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+        The events.
+    fits : pandas.DataFrame
+        The table of `fit_spectra()` that ``parameters`` averages.
+    parameters : pandas.DataFrame
+        The table of `source_parameters()` of ``fits``.
+    inplace : bool, default False
+        Change and return ``catalog`` itself.
+
+    Returns
+    -------
+    obspy.core.event.Catalog, obsplus catalog or EventTables
+        The catalog, of the kind of ``catalog``, with the magnitudes.
+        Events without a magnitude raise a `MagnitudeFailedWarning`.
+
+    Raises
+    ------
+    ValueError
+        If ``parameters`` is not the table of `source_parameters()` of
+        ``fits``.
+    """
+    missing = [
+        c
+        for c in ("event_id", "mw", "mw_lower", "me", "n_iqr")
+        if c not in parameters.columns
+    ]
+    if missing:
+        raise ValueError(
+            f"parameters must be a table of source_parameters(); missing {missing}"
+        )
+    limit = pd.unique(parameters["n_iqr"].to_numpy(dtype=np.float64))
+    if len(limit) > 1:
+        raise ValueError("parameters must come from one source_parameters() call")
+    k = None if not len(limit) or np.isinf(limit[0]) else float(limit[0])
+    good, again, weights = _averages(fits, k)
+    mine = parameters.set_index("event_id")
+    redo = again.set_index("event_id").reindex(mine.index)
+    if not np.allclose(redo["mw"], mine["mw"], rtol=0, atol=1e-9, equal_nan=True):
+        raise ValueError("parameters are not the source_parameters() of fits")
+    T.check_input(catalog, inplace=inplace)
+    tables = T.to_tables(catalog)
+    refs = C.origins(tables)
+    par = parameters[parameters["event_id"].isin(refs.index)]
+    has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
+    lost = set(refs.index) - set(par.loc[has, "event_id"])
+    aw.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
+    par = par[has]
+    ids = par["event_id"].to_numpy(dtype=object)
+    origin_ids = refs.loc[ids, "resource_id"].to_numpy(dtype=object)
+    comments = [
+        (
+            f"seis.source: fc={r.fc:.4g} Hz, stress_drop={r.stress_drop:.4g} Pa, "
+            f"energy={r.energy:.4g} J, t_star={r.t_star:.4g} s, "
+            f"radius={r.radius:.4g} m, m0={r.m0:.4g} N*m"
+        )
+        for r in par.itertuples()
+    ]
+    has_me = np.isfinite(par["me"].to_numpy(dtype=np.float64))
+    station_rows, contributions = [], {}
+    for kind, column, weight, events in (
+        ("Mw", "mw", weights["mw"], ids),
+        ("Me", "me", weights["energy"], ids[has_me]),
+    ):
+        rows, cells = C.fit_station_magnitudes(
+            good, column, weight, par.set_index("event_id")[column], refs, kind
+        )
+        station_rows.append(rows)
+        contributions[kind] = [cells.get(e, ()) for e in events]
+    mw = C.magnitude_rows(
+        ids,
+        origin_ids,
+        "Mw",
+        par["mw"],
+        par["mw_lower"],
+        par["mw_upper"],
+        par["mw_stations"],
+        comments,
+        C.without_preferred_magnitude(tables, ids),
+        contributions["Mw"],
+    )
+    me = C.magnitude_rows(
+        ids[has_me],
+        origin_ids[has_me],
+        "Me",
+        par["me"][has_me],
+        par["me_lower"][has_me],
+        par["me_upper"][has_me],
+        par["me_stations"][has_me],
+        [""] * int(has_me.sum()),
+        np.zeros(int(has_me.sum()), dtype=bool),
+        contributions["Me"],
+    )
+    magnitudes = pd.concat([mw, me], ignore_index=True)
+    return T.output_results(
+        catalog,
+        tables,
+        {
+            "magnitudes": magnitudes,
+            "events": C.station_magnitude_events(pd.concat(station_rows)),
+        },
+        inplace=inplace,
+    )
+
+
+# ----------------------------------------------------------- ground motion
+
+
+def peak_ground_motion_arrays(traces) -> dict[str, np.ndarray]:
+    """
+    The largest absolute value of each trace, as arrays.
+
+    Parameters
+    ----------
+    traces : sequence of numpy.ndarray
+        1-D float64 traces (read without a copy).
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        ``peak`` (the traces' units; NaN for an empty trace or one with
+        NaN) and ``index`` (its first sample, -1 for none).
+    """
+    return _src.peaks([np.asarray(t, dtype=np.float64) for t in traces])
+
+
+def peak_ground_motion(stream) -> pd.DataFrame:
+    """
+    Peak ground motion of each trace: the largest absolute value.
+
+    The units are the stream's: displacement (m) gives PGD, velocity
+    (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
+    ``st.remove_response(inv, output="ACC")``, ``st.differentiate()``);
+    gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        The traces.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per trace: ``network``, ``station``, ``location``,
+        ``channel``, ``peak`` and ``time`` (of the peak, NaT for none).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import obspy
+    >>> import seis.source as asrc
+    >>> tr = obspy.Trace(np.array([0.0, -2.0, 1.0]))
+    >>> float(asrc.peak_ground_motion(obspy.Stream([tr])).peak[0])
+    2.0
+    """
+    traces = split_traces(stream)
+    out = _src.peaks([C.data(tr) for tr in traces])
+    times = np.array(
+        [
+            tr.stats.starttime.ns + round(i * C.NS / tr.stats.sampling_rate)
+            if i >= 0
+            else np.iinfo(np.int64).min
+            for tr, i in zip(traces, out["index"], strict=True)
+        ],
+        dtype=np.int64,
+    ).view("datetime64[ns]")
+    return pd.DataFrame(
+        {
+            "network": [tr.stats.network for tr in traces],
+            "station": [tr.stats.station for tr in traces],
+            "location": [tr.stats.location for tr in traces],
+            "channel": [tr.stats.channel for tr in traces],
+            "peak": out["peak"],
+            "time": times,
+        }
+    )
+
+
+def horizontal_peaks_arrays(first, second) -> dict[str, np.ndarray]:
+    """
+    Horizontal combinations of the peaks of pairs of components, as
+    arrays (the method of `horizontal_peaks()`).
+
+    Parameters
+    ----------
+    first, second : sequence of numpy.ndarray
+        The two horizontal components of each pair (1-D float64, equally
+        long within a pair).
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        ``larger``, ``geometric_mean``, ``vector_sum``, ``rotd50`` and
+        ``rotd100`` of each pair.
+    """
+    return _src.horizontals(
+        [np.asarray(t, dtype=np.float64) for t in first],
+        [np.asarray(t, dtype=np.float64) for t in second],
+    )
+
+
+def _common_span(x: Trace, y: Trace) -> tuple[np.ndarray, np.ndarray] | None:
+    """The samples of two components over their common span, or None
+    without one (other sampling rates, no overlap, or samples more than 1%
+    of an interval apart)."""
+    if x.stats.sampling_rate != y.stats.sampling_rate:
+        return None
+    start = max(x.stats.starttime, y.stats.starttime)
+    end = min(x.stats.endtime, y.stats.endtime)
+    if start > end:
+        return None
+    x, y = x.slice(start, end), y.slice(start, end)
+    if abs(x.stats.starttime - y.stats.starttime) > 0.01 * x.stats.delta:
+        return None
+    n = min(len(x.data), len(y.data))
+    return C.data(x)[:n], C.data(y)[:n]
+
+
+def horizontal_peaks(stream) -> pd.DataFrame:
+    """
+    Horizontal peak ground motion of each instrument, as gmprocess
+    defines it.
+
+    The two horizontal components of an instrument (channels ending in N
+    and E, else 1 and 2, of one location and band) are cut to their
+    common span; for traces in segments, the common spans of every pair
+    of segments (with one sampling rate and sample times within 1% of an
+    interval) are measured together. The combinations (Boore et al., 2006; Boore, 2010):
+    ``larger`` (the larger of the two peaks), ``geometric_mean``
+    (``sqrt(peak1 peak2)``), ``vector_sum`` (the peak of
+    ``sqrt(x1² + x2²)``), ``rotd50`` and ``rotd100`` (the median and the
+    largest peak of the components rotated through 0-179°, in 1° steps).
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Traces in one ground-motion unit (see `peak_ground_motion()`).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per instrument with both components: ``network``,
+        ``station``, ``location``, ``channel`` (the band and instrument
+        codes), ``larger``, ``geometric_mean``, ``vector_sum``,
+        ``rotd50`` and ``rotd100``.
+    """
+    traces = split_traces(stream)
+    pairs: dict[tuple, dict[str, list[Trace]]] = {}
+    for tr in traces:
+        st = tr.stats
+        key = (st.network, st.station, st.location, st.channel[:-1])
+        pairs.setdefault(key, {}).setdefault(st.channel[-1:], []).append(tr)
+    keys, first, second = [], [], []
+    for key, comps in pairs.items():
+        for a, b in (("N", "E"), ("1", "2")):
+            if a in comps and b in comps:
+                spans = [_common_span(x, y) for x in comps[a] for y in comps[b]]
+                spans = [span for span in spans if span is not None]
+                if spans:
+                    # Peaks are maxima over samples: the common spans of
+                    # every pair of segments are measured together.
+                    keys.append(key)
+                    first.append(np.concatenate([x for x, _ in spans]))
+                    second.append(np.concatenate([y for _, y in spans]))
+                break
+    out = _src.horizontals(first, second)
+    table = pd.DataFrame(keys, columns=["network", "station", "location", "channel"])
+    for name, values in out.items():
+        table[name] = values
+    return table
+
+
+# --------------------------------------------------------- local magnitude
+
+
+def wood_anderson(stream, *, motion=None) -> Stream:
+    """
+    Simulate a Wood-Anderson seismometer: its displacement (m).
+
+    The response is ObsPy's (poles ``-6.283 ± 4.7124j``, a period of
+    0.8 s and damping 0.8, two zeros, static magnification 2080 as
+    measured by Uhrhammer & Collins, 1990), applied in the frequency domain as
+    ObsPy's ``simulate_seismometer`` does without its taper, mean
+    removal and PITSA detrend (remove the mean and taper first if needed).
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Ground motion (``motion``) with the instrument response removed.
+    motion : str, optional
+        ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
+        ``"acceleration"`` (m/s²).
+
+    Returns
+    -------
+    obspy.Stream
+        New traces of Wood-Anderson displacement (m), the stats copied.
+    """
+    params = {"motion": DEFAULTS.value("motion", motion)}
+    traces = split_traces(stream)
+    data, rates = _trace_inputs(traces)
+    out = _src.wood_anderson(data, rates, **params)
+    return Stream(
+        [Trace(d, header=tr.stats.copy()) for d, tr in zip(out, traces, strict=True)]
+    )
+
+
+def local_magnitudes_arrays(
+    traces, sampling_rate, trace, start, end, distance, *, distance_correction=None
+) -> dict[str, np.ndarray]:
+    """
+    Peak Wood-Anderson amplitudes in windows and their local magnitudes,
+    as arrays (the method of `local_magnitudes()`).
+
+    Parameters
+    ----------
+    traces : sequence of numpy.ndarray
+        Wood-Anderson displacement (m, 1-D float64).
+    sampling_rate : array_like
+        Sampling rate of each trace (Hz).
+    trace : numpy.ndarray
+        int64 trace of each row.
+    start, end : numpy.ndarray
+        Window of each row (s from its trace's first sample).
+    distance : numpy.ndarray
+        Hypocentral distance of each row (m).
+    distance_correction : str, optional
+        As for `local_magnitude()`.
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        ``amplitude`` (m), ``index`` (sample of the peak), ``ml`` and
+        ``status`` (`LOCAL_STATUS`) of each row.
+    """
+    params = DEFAULTS.collect(locals(), ["distance_correction"])
+    return _src.local_magnitudes(
+        [np.asarray(t, dtype=np.float64) for t in traces],
+        np.asarray(sampling_rate, dtype=np.float64),
+        np.asarray(trace, dtype=np.int64),
+        np.asarray(start, dtype=np.float64),
+        np.asarray(end, dtype=np.float64),
+        np.asarray(distance, dtype=np.float64),
+        **params,
+    )
+
+
+def local_magnitudes(
+    catalog,
+    stations,
+    stream,
+    *,
+    distance_correction=None,
+    signal_pre_time=None,
+    ml_window_length=None,
+    n_iqr=None,
+    inplace: bool = False,
+    **kwargs,
+):
+    """
+    Local magnitudes (ML) from Wood-Anderson amplitudes.
+
+    For each event's reference origin and each station with a pick, the
+    peak absolute Wood-Anderson displacement of each horizontal channel
+    (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
+    S pick (else the P pick) for ``ml_window_length``. A channel's ML is
+    `local_magnitude()` at the hypocentral distance; a station's the mean
+    of its channels; the event's the mean of its stations after
+    rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
+    standard deviation as its uncertainty.
+
+    Parameters
+    ----------
+    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+        Events with picks.
+    stations : obspy.Inventory or pandas.DataFrame
+        Station coordinates.
+    stream : obspy.Stream
+        Wood-Anderson displacement (m), from `wood_anderson()`.
+    distance_correction : str, optional
+        As for `local_magnitude()` (default ``"hutton_boore_1987"``).
+    signal_pre_time : float, optional
+        Window start before the pick (s, default 1).
+    ml_window_length : float, optional
+        Window length (s, default 15).
+    n_iqr : float, optional
+        Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
+        keeps every station.
+    inplace : bool, default False
+        Change and return ``catalog`` itself.
+    **kwargs
+        Unknown keywords raise ``TypeError``.
+
+    Returns
+    -------
+    obspy.core.event.Catalog, obsplus catalog or EventTables
+        The catalog, of the kind of ``catalog``, with an ``ML`` magnitude
+        per event (preferred when the event had no preferred magnitude), an
+        ``AML`` amplitude per channel (zero-to-peak, m, its pick and
+        window) and an ``ML`` station magnitude per amplitude. The
+        magnitude's station magnitude contributions weigh each channel by
+        its station's share of the average (equal shares, 0 for an
+        outlier) divided among the station's channels, so the weighted
+        mean of the channel magnitudes is the event's.
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> from seis import examples
+    >>> data = examples.make_source(n_events=1, n_stations=4)
+    >>> wa = asrc.wood_anderson(data.stream)
+    >>> cat = asrc.local_magnitudes(data.catalog, data.inventory, wa)
+    >>> cat[0].preferred_magnitude().magnitude_type
+    'ML'
+    """
+    reject_unknown("local_magnitudes", kwargs)
+    params = DEFAULTS.collect(locals(), ["distance_correction"])
+    _src.check_local_params(**params)
+    pre = _positive(
+        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time), zero=True
+    )
+    length = _positive(
+        "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
+    )
+    k = _n_iqr(n_iqr)
+    T.check_input(catalog, inplace=inplace)
+    tables = T.to_tables(catalog)
+    refs = C.origins(tables)
+    picks = C.station_picks(tables)
+    picks = picks[picks["event_id"].isin(refs.index)]
+    traces = split_traces(stream)
+    index = C.stream_index(traces)
+    rows, missing = [], []
+    for pk in picks.itertuples(index=False):
+        use_s = not pd.isna(pk.s_time)
+        when = pk.s_time if use_s else pk.p_time
+        t_ns = int(pd.Timestamp(when).value)
+        positions = index.get((pk.network, pk.station))
+        if not positions:
+            missing.append(f"{pk.network}.{pk.station}")
+            continue
+        for i in C.covering(traces, positions, t_ns):
+            st = traces[i].stats
+            if st.channel[-1:] not in ("N", "E", "1", "2"):
+                continue
+            begin = t_ns - round(pre * C.NS)
+            rows.append(
+                dict(
+                    event_id=pk.event_id,
+                    network=st.network,
+                    station=st.station,
+                    location=st.location,
+                    channel=st.channel,
+                    trace=i,
+                    pick_id=pk.s_id if use_s else pk.p_id,
+                    begin=begin,
+                    finish=begin + round(length * C.NS),
+                    start=(begin - st.starttime.ns) / C.NS,
+                )
+            )
+    C.warn_missing_waveforms(missing)
+    table = pd.DataFrame(
+        rows,
+        columns=[
+            "event_id",
+            "network",
+            "station",
+            "location",
+            "channel",
+            "trace",
+            "pick_id",
+            "begin",
+            "finish",
+            "start",
+        ],
+    )
+    geo = C.geometry(table, refs, stations)
+    table = table[geo.keep].reset_index(drop=True)
+    data, rates = _trace_inputs(traces)
+    out = _src.local_magnitudes(
+        data,
+        rates,
+        table["trace"].to_numpy(dtype=np.int64),
+        table["start"].to_numpy(dtype=np.float64),
+        table["start"].to_numpy(dtype=np.float64) + length,
+        geo.distance,
+        **params,
+    )
+    table = table.assign(distance=geo.distance, **out)
+    good = table[table["status"] == 0]
+    amplitudes = T.new_rows(
+        "amplitudes",
+        C.PROGRAM,
+        event_id=good["event_id"].to_numpy(dtype=object),
+        generic_amplitude=good["amplitude"].to_numpy(dtype=np.float64),
+        type=["AML"] * len(good),
+        category=["point"] * len(good),
+        unit=["m"] * len(good),
+        magnitude_hint=["ML"] * len(good),
+        pick_id=good["pick_id"].to_numpy(dtype=object),
+        network=good["network"].to_numpy(dtype=object),
+        station=good["station"].to_numpy(dtype=object),
+        location=good["location"].to_numpy(dtype=object),
+        channel=good["channel"].to_numpy(dtype=object),
+        reference=(good["begin"].to_numpy(dtype=np.int64) + round(pre * C.NS)).view(
+            "datetime64[ns]"
+        ),
+        time_begin=np.full(len(good), pre),
+        time_end=np.full(len(good), length - pre),
+        evaluation_mode=["automatic"] * len(good),
+    )
+    good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
+    magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
+    return T.output_results(
+        catalog,
+        tables,
+        {
+            "amplitudes": amplitudes,
+            "magnitudes": magnitudes,
+            "events": C.station_magnitude_events(station_rows),
+        },
+        inplace=inplace,
+    )
+
+
+def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
+    """The ML magnitude rows of `local_magnitudes()` and the station
+    magnitude rows (one per amplitude of ``good``) they average."""
+    stations = (
+        good.groupby(["event_id", "network", "station"], sort=False)["ml"]
+        .agg(["mean", "size"])
+        .reset_index()
+    )
+    codes, events = pd.factorize(stations["event_id"])
+    stations = stations.iloc[np.argsort(codes, kind="stable")].reset_index(drop=True)
+    codes, events = pd.factorize(stations["event_id"])
+    counts = np.bincount(codes, minlength=len(events))
+    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+    ml = np.ascontiguousarray(stations["mean"].to_numpy(dtype=np.float64))
+    nan = np.full(len(ml), np.nan)
+    s = _src.summarize(ml, nan, nan, offsets, logarithmic=False, n_iqr=k)
+    keep = np.isfinite(s["value"])
+    ids = np.asarray(events, dtype=object)
+    lost = sorted(set(refs.index) - set(ids[keep]))
+    aw.warn_events(MagnitudeFailedWarning, "have no local magnitude", lost)
+    # Each channel's weight: its station's share over the station's channels.
+    stations["weight"] = s["weight"] / stations["size"].to_numpy()
+    stations["event_ml"] = s["value"][codes]
+    chan = good.merge(
+        stations[["event_id", "network", "station", "weight", "event_ml"]],
+        on=["event_id", "network", "station"],
+    )
+    chan = chan[chan["event_id"].isin(ids[keep])]
+    rows = pd.DataFrame(
+        {
+            "event_id": chan["event_id"].to_numpy(dtype=object),
+            "resource_id": T.new_ids(C.PROGRAM, "station_magnitude", len(chan)),
+            "mag": chan["ml"].to_numpy(dtype=np.float64),
+            "mag_lower_uncertainty": np.nan,
+            "mag_upper_uncertainty": np.nan,
+            "origin_id": refs.loc[chan["event_id"], "resource_id"].to_numpy(
+                dtype=object
+            ),
+            "network": chan["network"].to_numpy(dtype=object),
+            "station": chan["station"].to_numpy(dtype=object),
+            "location": chan["location"].to_numpy(dtype=object),
+            "channel": chan["channel"].to_numpy(dtype=object),
+            "amplitude_id": chan["amplitude_id"].to_numpy(dtype=object),
+            "station_magnitude_type": "ML",
+            "weight": chan["weight"].to_numpy(dtype=np.float64),
+            "residual": (chan["ml"] - chan["event_ml"]).to_numpy(dtype=np.float64),
+        }
+    )
+    cells = C.contribution_cells(rows)
+    ids = ids[keep]
+    magnitudes = C.magnitude_rows(
+        ids,
+        refs.loc[ids, "resource_id"].to_numpy(dtype=object),
+        "ML",
+        s["value"][keep],
+        s["lower"][keep],
+        s["upper"][keep],
+        s["n"][keep],
+        [""] * len(ids),
+        C.without_preferred_magnitude(tables, ids),
+        [cells.get(e, ()) for e in ids],
+    )
+    return magnitudes, rows

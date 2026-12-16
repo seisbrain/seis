@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.growclust`` bindings: zero copy, validation, fuzzing
+"""The ``seis._seis.growclust`` bindings: zero copy, validation, fuzzing
 and thread-count determinism."""
 
 from __future__ import annotations
@@ -10,16 +10,17 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from aseis._aseis import growclust as _gc
-from aseis._aseis.common import _data_address
 from growclust_helpers import Draws, cluster_arrays, seeded_cases, small_tables
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import growclust as _gc
+from seis._seis.common import _data_address
 from shared import run_with_threads
 
-from aseis.core.velocity import layer_nodes
-from aseis.growclust import TravelTimeTables, relocate_arrays
-from aseis.testing import DEFAULT_MODEL, assert_runs_on_aseis_pool
+from seis.core.velocity import layer_nodes
+from seis.examples import DEFAULT_MODEL
+from seis.locate.growclust import TravelTimeTables, relocate_arrays
+from seis.test import assert_runs_on_seis_pool
 
 EVENT_COLUMNS = {
     "event_index",
@@ -546,7 +547,7 @@ import pickle, sys
 from growclust_helpers import (
     cluster_arrays, heterogeneous_dataset, small_tables, with_arrays
 )
-from aseis.growclust import relocate, relocate_arrays
+from seis.locate.growclust import relocate, relocate_arrays
 a, _ = cluster_arrays(n_events=12, seed=3)
 out = []
 for samp in (1, 2):
@@ -616,8 +617,8 @@ BROADCAST_SETUP = """
 import resource
 resource.setrlimit(resource.RLIMIT_AS, (3 * 2**30, 3 * 2**30))
 import numpy as np
-from aseis._aseis import growclust as g
-from aseis.core.proj import Projection
+from seis._seis import growclust as g
+from seis.core.proj import Projection
 N = 10**10
 B = np.broadcast_to(np.float64(0.5), (N,))
 BI = np.broadcast_to(np.int64(0), (N,))
@@ -640,7 +641,7 @@ except ValueError as exc:
 @pytest.mark.parametrize("case", sorted(BROADCAST_CASES))
 def test_broadcast_inputs_are_bounded_before_allocation(case):
     code = BROADCAST_SETUP.format(call=BROADCAST_CASES[case])
-    # With the default thread count: aseis's pool caps itself under
+    # With the default thread count: seis's pool caps itself under
     # RLIMIT_AS (each worker reserves a stack and a malloc arena), so no
     # thread or arena setting is needed (before: RAYON_NUM_THREADS=2 and
     # MALLOC_ARENA_MAX=2, without which the table build aborted on 16 cores).
@@ -669,9 +670,9 @@ POOL_CALLS = {
         "relocate_arrays(**a, tables=small_tables(), n_bootstrap=4)"
     ),
     "relocate model": (
-        "from aseis._aseis import growclust as g\n"
-        "from aseis.core.velocity import layer_nodes\n"
-        "from aseis.testing import DEFAULT_MODEL\n"
+        "from seis._seis import growclust as g\n"
+        "from seis.core.velocity import layer_nodes\n"
+        "from seis.examples import DEFAULT_MODEL\n"
         "a, _ = cluster_arrays(n_events=10, seed=3)\n"
         "depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, 'P')\n"
         "_, vs = layer_nodes(DEFAULT_MODEL, 60000.0, 'S')\n"
@@ -692,13 +693,14 @@ POOL_CALLS = {
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census is Linux-only")
 @pytest.mark.parametrize("entry", sorted(POOL_CALLS))
-def test_parallel_work_runs_on_the_aseis_pool(entry):
+def test_parallel_work_runs_on_the_seis_pool(entry):
     here = os.path.dirname(os.path.abspath(__file__))
     # tests/growclust, and tests for shared.py (growclust_helpers)
     code = (
         f"import sys; sys.path[:0] = [{here!r}, {os.path.dirname(here)!r}]\n"
         "from growclust_helpers import cluster_arrays, heterogeneous_dataset, "
         "small_tables\n"
-        "from aseis.growclust import relocate, relocate_arrays\n" + POOL_CALLS[entry]
+        "from seis.locate.growclust import relocate, relocate_arrays\n"
+        + POOL_CALLS[entry]
     )
-    assert_runs_on_aseis_pool(code, threads=3)
+    assert_runs_on_seis_pool(code, threads=3)

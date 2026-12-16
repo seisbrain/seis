@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.nonlinloc`` bindings: zero copy, validation,
+"""The ``seis._seis.nonlinloc`` bindings: zero copy, validation,
 hypothesis fuzzing and thread-count determinism."""
 
 from __future__ import annotations
@@ -9,17 +9,18 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from aseis._aseis import common as _common
-from aseis._aseis import nonlinloc as _nll
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from nll_helpers import SEARCH, Draws, is_mapped, pick_arrays, small_grids
+from seis._seis import common as _common
+from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED, run_with_threads
 
-from aseis import nonlinloc as nll
-from aseis.core import grid as G
-from aseis.core.proj import Projection
-from aseis.testing import assert_runs_on_aseis_pool, make_synthetic_dataset
+from seis.core import grid as G
+from seis.core.proj import Projection
+from seis.examples import make_synthetic
+from seis.locate import nonlinloc as nll
+from seis.test import assert_runs_on_seis_pool
 
 SPECIAL = [np.nan, np.inf, -np.inf, 1e300, -1e300, 0.0, -1.0]
 #: Vel2Grid layers: top (m), vp, its gradient, vs, its gradient (m/s, 1/s),
@@ -338,10 +339,10 @@ def test_grid2time_to_files(tmp_path):
     proj = Projection.from_trans("SIMPLE 40 -120 10")
     (r, _) = _nll.grid2time(*args, **kw, prefix="p", projection=proj)
     assert G.projection_of(G._read_grid(r["root"] + ".time")) == proj
-    # a station outside the grid fails alone; default prefix "aseis"
+    # a station outside the grid fails alone; default prefix "seis"
     xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99000.0]])
     out = _nll.grid2time(model, [0, 0, -1000], [500.0] * 3, ["A", "B"], xyz, **kw)
-    assert out[0]["root"].endswith("aseis.P.A") and "error" in out[1]
+    assert out[0]["root"].endswith("seis.P.A") and "error" in out[1]
     for bad in (
         dict(projection=Projection.from_proj("tmerc", "WGS84", 40, -120)),
         dict(prefix="a/b"),
@@ -508,7 +509,7 @@ def test_check_params():
         ({"octree": (10, 10, 5, 0.01, -1, True)}, "octree"),
         ({"gau2": True}, "gau2: expected"),
         ({"phase_ids": "P"}, "phase_ids: expected"),
-        ({"projection": "NONE"}, "projection: expected an aseis Projection"),
+        ({"projection": "NONE"}, "projection: expected an seis Projection"),
         ({"delays": [("A", "P")]}, "delays: expected"),
         ({"exclude": [("A",)]}, "exclude: expected"),
         ({"seed": -1}, "seed"),
@@ -766,7 +767,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from nll_helpers import SEARCH, pick_arrays, small_grids
-from aseis import nonlinloc as nll
+from seis.locate import nonlinloc as nll
 grids = small_grids(mode="3D", grid_spacing=1000.0)
 hypos = [
     (x, y, z)
@@ -859,17 +860,17 @@ def test_model_grid_inputs_are_borrowed():
 
 
 DATASET = (
-    "from aseis.testing import make_synthetic_dataset\n"
-    "from aseis import nonlinloc as nll\n"
-    "d = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)\n"
+    "from seis.examples import make_synthetic\n"
+    "from seis.locate import nonlinloc as nll\n"
+    "d = make_synthetic(n_events=2, n_stations=6, seed=3)\n"
 )
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
-def test_grid2time_runs_on_the_aseis_pool():
-    """Travel-time grids (Grid2Time, angles, projections) run on aseis's
+def test_grid2time_runs_on_the_seis_pool():
+    """Travel-time grids (Grid2Time, angles, projections) run on seis's
     pool, never on rayon's global one."""
-    assert_runs_on_aseis_pool(
+    assert_runs_on_seis_pool(
         DATASET
         + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1000.0)\n",
         threads=3,
@@ -877,18 +878,18 @@ def test_grid2time_runs_on_the_aseis_pool():
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
-def test_locate_runs_on_the_aseis_pool(tmp_path):
+def test_locate_runs_on_the_seis_pool(tmp_path):
     """Locations on grids read from files (so no grid is computed in the
-    checked process) run on aseis's pool."""
-    ds = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)
+    checked process) run on seis's pool."""
+    ds = make_synthetic(n_events=2, n_stations=6, seed=3)
     grids = nll.travel_time_angle_grids(
         ds.inventory, ds.model, grid_spacing=1000.0, directory=tmp_path
     )
-    assert_runs_on_aseis_pool(
+    assert_runs_on_seis_pool(
         DATASET
         + "import pathlib\n"
         + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
-        "import aseis.io as aio\n"
+        "import seis.io as aio\n"
         "grids = [aio.read_grid(p) for p in paths]\n"
         f"assert len(grids) == {len(grids)}\n"
         "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2000.0, "

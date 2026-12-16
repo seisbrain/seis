@@ -1,0 +1,27 @@
+[package]
+name = "seis-nonlinloc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+memmap2 = "0.9"
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
+approx.workspace = true
+proptest.workspace = true
+
+# the benchmark's thread CPU timer
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[[bench]]
+name = "nonlinloc"
+harness = false

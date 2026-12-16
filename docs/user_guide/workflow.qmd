@@ -6,7 +6,7 @@ This tutorial takes a set of picks through association, location, relocation and
 
 | Step | Program | Call |
 |---|---|---|
-| 1. Associate | [PyOcto](pyocto.qmd) | `associate(picks, stations, model)` |
+| 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model)` |
 | 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model)` |
 | 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
 | 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
@@ -34,7 +34,7 @@ Relative relocation sharpens a cluster's internal geometry but keeps the startin
 You need picks, a station table and a 1D velocity model. The bundled example dataset stands in for them here:
 
 ```{python}
-from aseis import core, examples
+from seis import core, examples
 
 ex = examples.load()
 picks = core.to_tables(ex.catalog).picks
@@ -45,7 +45,7 @@ model = ex.model
 To use your own files instead:
 
 ```python
-import aseis.io as aio
+import seis.io as aio
 
 picks = aio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a datetime64 time
 stations = aio.read_stations("stations.xml")  # StationXML, CSV or Parquet
@@ -65,7 +65,7 @@ model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 - Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an ObsPy inventory.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
-Picks can come from an analyst or from waveforms: process them with [Waveforms](waveform.qmd) and pick with [`aseis.pick`](pick.qmd), filtering causally (`zerophase=False`, the default) so the picks are not early.
+Picks can come from an analyst or from waveforms: process them with [Waveforms](waveform.qmd) and pick with [`seis.pick`](pick.qmd), filtering causally (`zerophase=False`, the default) so the picks are not early.
 
 ### Check the picks
 
@@ -93,7 +93,7 @@ raw = pd.concat([picks, problems], ignore_index=True)
 ```
 
 ```{python}
-from aseis.core import select
+from seis.core import select
 
 channels = core.channel_table(stations)
 nslc = ["network", "station", "location", "channel"]
@@ -119,17 +119,17 @@ print(len(raw), "picks,", len(picks), "kept")
 
 ## 1. Associate {#associate}
 
-Picks without events: [PyOcto](pyocto.qmd) groups them into events, each with a first origin.
+Picks without events: [Octo](octo.qmd) groups them into events, each with a first origin.
 
 ```{python}
-import aseis.pyocto as octo
+import seis.associate.octo as octo
 
 tables = octo.associate(picks, stations, model)  # ignores any event_id
-assert len(tables.events) > 0, "no events: check PyOcto's pick minima"
+assert len(tables.events) > 0, "no events: check Octo's pick minima"
 len(tables.events)
 ```
 
-PyOcto's defaults need S picks; for P picks only, see [P picks only](pyocto.qmd#p-picks-only).
+Octo's defaults need S picks; for P picks only, see [P picks only](octo.qmd#p-picks-only).
 
 Picks already grouped by `event_id`: skip association and give an events table instead. Hypoinverse then starts each event below the station with the earliest P.
 
@@ -142,7 +142,7 @@ tables = {"events": pd.DataFrame({"event_id": picks["event_id"].unique()}), "pic
 ## 2. Locate
 
 ```{python}
-import aseis.hypoinverse as hypo
+import seis.locate.hypoinverse as hypo
 
 located = hypo.locate(tables, stations, model)
 ```
@@ -163,26 +163,27 @@ def check(result):
 check(located)
 ```
 
-`depth` is in m below sea level (every length in aseis is in metres) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+`depth` is in m below sea level (every length in seis is in metres) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
 
 ## 3. Relocate
 
 GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#prepare-differential-times)).
 
 ```{python}
-import aseis.growclust as grow
+import seis.locate.growclust as grow
+from seis import locate
 
-dt = grow.catalog_differential_times(located)
+dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(located, stations, model, differential_times=dt)
 check(relocated)
 ```
 
-Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import aseis.hypodd as hdd`): `dt = hdd.catalog_differential_times(located, stations, model)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
+Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import seis.locate.hypodd as hdd`): `dt = hdd.catalog_differential_times(located, stations, model)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
 
 ## 4. Focal mechanisms
 
 ```{python}
-import aseis.hash as ahash
+import seis.source.hash as ahash
 
 result = ahash.focal_mechanisms(relocated, stations, model)
 mechanisms = result.focal_mechanisms.query("preferred")

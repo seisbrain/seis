@@ -23,13 +23,14 @@ from obspy.core.event import Event, Origin
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
-from aseis.core import tables as T
-from aseis.core import warnings as aw
-from aseis.core.stations import channel_table
-from aseis.core.tables import EventTables, stream_id, to_tables
-from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import layered_model, layered_to_grid
-from aseis.hash import (
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core.stations import channel_table
+from seis.core.tables import EventTables, stream_id, to_tables
+from seis.core.traveltime import first_arrival
+from seis.core.velocity import layered_model, layered_to_grid
+from seis.examples import double_couple_tensor, make_synthetic, radiation
+from seis.source.hash import (
     DEFAULTS,
     STATUS,
     DepthClampedWarning,
@@ -44,8 +45,7 @@ from aseis.hash import (
     focal_mechanisms_arrays,
     takeoff_table,
 )
-from aseis.hash._catalog import collect
-from aseis.testing import double_couple_tensor, make_synthetic_dataset, radiation
+from seis.source.hash._catalog import collect
 
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
@@ -58,7 +58,7 @@ MAX_ROTATION = 15.0
 def synthetic(**kw):
     """Events at their true hypocenters, so that rays are exact."""
     kw = dict(n_events=4, n_stations=32, mechanism=MECHANISM) | kw
-    return true_origins(make_synthetic_dataset(**kw))
+    return true_origins(make_synthetic(**kw))
 
 
 @pytest.fixture(scope="module")
@@ -81,8 +81,8 @@ def check_catalog(cat, original, max_rotation):
         assert rotation(preferred(event), MECHANISM) < max_rotation
         np2 = fm.nodal_planes.nodal_plane_2
         assert rotation(preferred(event), (np2.strike, np2.dip, np2.rake)) < 1e-4
-        assert fm.method_id.id == "smi:local/aseis/method/hash"
-        assert fm.creation_info.author == "aseis/hash"
+        assert fm.method_id.id == "smi:local/seis/method/hash"
+        assert fm.creation_info.author == "seis/hash"
         assert fm.triggering_origin_id == event.preferred_origin().resource_id
         assert fm.comments[0].text.startswith("HASH quality ")
         assert "solution 1 of" in fm.comments[0].text
@@ -523,7 +523,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
 
 def test_repeated_pick_ids_keep_the_first(dataset):
     """
-    :func:`aseis.core.tables.to_tables` keeps the first of picks that repeat
+    :func:`seis.core.tables.to_tables` keeps the first of picks that repeat
     a resource id, with the shared duplicate warning, so the event gets the
     mechanism it has without the repeat.
     """
@@ -573,7 +573,7 @@ def test_input_and_output_kinds(dataset):
         fm = event.focal_mechanisms[0]
         assert event.preferred_focal_mechanism_id == fm.resource_id
         assert fm.triggering_origin_id == event.preferred_origin_id
-        assert fm.method_id.id == "smi:local/aseis/method/hash"
+        assert fm.method_id.id == "smi:local/seis/method/hash"
     tables = to_tables(dataset.catalog)
     tab = focal_mechanisms(tables, *args, **kw)
     assert isinstance(tab, EventTables) and tab is not tables
@@ -610,7 +610,7 @@ def test_repeated_events_get_the_same_result(dataset):
 
 
 def test_warnings_are_shared_kinds():
-    assert issubclass(HashWarning, aw.AseisWarning)
+    assert issubclass(HashWarning, aw.SeisWarning)
     assert issubclass(EventSkippedWarning, aw.EventSkippedWarning)
     assert issubclass(MechanismFailedWarning, HashWarning)
     # A quality failure is not a location failure.
@@ -830,7 +830,7 @@ def test_takeoff_table(dataset):
     assert 0.0 < angle[1] < 90.0
     assert np.isnan(angle[2])
     assert list(kind) == [2, 1, 0]
-    # The same convention as aseis.core.traveltime, which traces the same
+    # The same convention as seis.core.traveltime, which traces the same
     # rays independently.
     for dist, depth in [
         (5e3, 2e3),
@@ -955,7 +955,7 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
 def test_catalog_api_asks_for_no_acceptable_mechanisms(dataset, monkeypatch):
     """The catalog keeps only the solutions, so it requests no rows of
     acceptable mechanisms."""
-    import aseis.hash.core as core
+    import seis.source.hash.core as core
 
     seen = []
 
@@ -982,6 +982,6 @@ def test_a_3d_velocity_model_is_refused(dataset, wrap):
         [0.0, 1.0],
         "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
-    match = "HASH supports 1D velocity models only; .*aseis.nonlinloc.locate"
+    match = "HASH supports 1D velocity models only; .*seis.locate.nonlinloc.locate"
     with pytest.raises(ValueError, match=match):
         focal_mechanisms(dataset.catalog, dataset.inventory, wrap(grid))

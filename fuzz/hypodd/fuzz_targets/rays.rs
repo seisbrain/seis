@@ -4,8 +4,8 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypodd::data::Phase;
-use aseis_hypodd::velocity::LayeredModel;
+use seis_hypodd::data::Phase;
+use seis_hypodd::velocity::LayeredModel;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

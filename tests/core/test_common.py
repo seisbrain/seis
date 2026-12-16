@@ -12,17 +12,13 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from aseis._aseis import common
-from aseis._aseis.common import _testing as testing
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
+from seis._seis import common
+from seis._seis.common import _testing as testing
 
-from aseis.testing import (
-    assert_runs_on_aseis_pool,
-    assert_strings_moved,
-    thread_census,
-)
+from seis.test import assert_runs_on_seis_pool, assert_strings_moved, thread_census
 
 
 def test_inputs_are_not_copied():
@@ -102,8 +98,8 @@ headroom, one_cpu = int(sys.argv[1]), sys.argv[2] == "1"
 if one_cpu:
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
 import numpy as np
-from aseis._aseis import common
-from aseis._aseis.common import _testing
+from seis._seis import common
+from seis._seis.common import _testing
 if headroom:  # the limit is what the process holds now plus the headroom
     import resource
     status = open("/proc/self/status").read()
@@ -111,8 +107,8 @@ if headroom:  # the limit is what the process holds now plus the headroom
     resource.setrlimit(resource.RLIMIT_AS, (size + headroom, size + headroom))
 if one_cpu:  # (the halving alone, without the address-space cap)
     n = _testing._build_pool(int(os.environ["RAYON_NUM_THREADS"]))
-    from aseis.testing import thread_census
-    print(n, thread_census()["aseis"])
+    from seis.test import thread_census
+    print(n, thread_census()["seis"])
     sys.exit()
 n = _testing._pool_threads()
 z = np.zeros(1000)
@@ -146,7 +142,7 @@ def _pool_probe(threads, headroom, one_cpu=False, **extra):
 
 
 class TestPool:
-    """Parallel work runs on aseis's own pool, which never panics."""
+    """Parallel work runs on seis's own pool, which never panics."""
 
     def test_requested_threads(self):
         assert _pool_probe(3, 0) == [3, 1000]
@@ -162,7 +158,7 @@ class TestPool:
         """A forked child builds its own pool instead of hanging on the parent's."""
         code = (
             "import os, numpy as np\n"
-            "from aseis._aseis import common\n"
+            "from seis._seis import common\n"
             "z = np.zeros(1000)\n"
             "common.sdr_to_vectors(z, z + 45.0, z)\n"
             "pid = os.fork()\n"
@@ -204,7 +200,7 @@ class TestPool:
         for _ in range(3):
             threads, named = _pool_probe(512, 768 * 2**20, one_cpu=True)
             assert threads == named == 256
-        # aseis's own pool stays within the limit to begin with (see
+        # seis's own pool stays within the limit to begin with (see
         # TestAddressSpaceLimit): it does not reach the halving.
         threads, rows = _pool_probe(512, 768 * 2**20)
         assert 1 <= threads < 256 and rows == 1000
@@ -221,8 +217,8 @@ n = int(sys.argv[2])
 lat = np.linspace(-80.0, 80.0, n)
 lon, far = np.zeros(n), lat[::-1].copy()
 args = (lon,) * 4 if sys.argv[3] == "zeros" else (lat, lon, far, lon + 1.0)
-from aseis._aseis import common
-from aseis._aseis.common import _testing
+from seis._seis import common
+from seis._seis.common import _testing
 limit = size() + int(sys.argv[1]) * 2**20
 resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 try:
@@ -260,7 +256,7 @@ def _rlimit_call(
 @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS is Linux-specific")
 class TestAddressSpaceLimit:
     """
-    Under a finite RLIMIT_AS, aseis's pool takes at most half the address
+    Under a finite RLIMIT_AS, seis's pool takes at most half the address
     space left, at 66 MiB a worker (its stack and its glibc malloc arena),
     so the work keeps the other half. Without the cap, every CPU's worker
     reserved an arena and the work's own allocations then failed, which
@@ -909,29 +905,29 @@ class TestWgs84:
 class TestThreadCensus:
     def test_census(self):
         census = thread_census()
-        assert set(census) == {"aseis", "unnamed", "named"}
+        assert set(census) == {"seis", "unnamed", "named"}
         testing._pool_threads()
-        assert thread_census()["aseis"] >= 1
+        assert thread_census()["seis"] >= 1
 
-    def test_aseis_pool_passes(self):
+    def test_seis_pool_passes(self):
         code = (
             "import numpy as np\n"
-            "from aseis._aseis import common\n"
+            "from seis._seis import common\n"
             "z = np.zeros(1000)\n"
             "common.sdr_to_vectors(z, z + 45.0, z)\n"
         )
-        assert assert_runs_on_aseis_pool(code, threads=3)["aseis"] == 3
+        assert assert_runs_on_seis_pool(code, threads=3)["seis"] == 3
 
     def test_global_pool_is_caught(self):
         code = (
-            "from aseis._aseis.common import _testing\n"
+            "from seis._seis.common import _testing\n"
             "assert _testing._sum_on_global_pool(10_000) == 49_995_000\n"
         )
         with pytest.raises(AssertionError, match="unnamed thread"):
-            assert_runs_on_aseis_pool(code, threads=3)
+            assert_runs_on_seis_pool(code, threads=3)
 
     def test_no_parallel_work_is_caught(self):
-        with pytest.raises(AssertionError, match="0 aseis pool threads"):
-            assert_runs_on_aseis_pool("pass", threads=2)
+        with pytest.raises(AssertionError, match="0 seis pool threads"):
+            assert_runs_on_seis_pool("pass", threads=2)
         with pytest.raises(AssertionError, match="ZeroDivisionError"):
-            assert_runs_on_aseis_pool("1 / 0")
+            assert_runs_on_seis_pool("1 / 0")

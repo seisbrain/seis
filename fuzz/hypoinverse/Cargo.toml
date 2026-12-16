@@ -1,5 +1,5 @@
 [package]
-name = "aseis-hypoinverse-fuzz"
+name = "seis-hypoinverse-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
-aseis-hypoinverse = { path = "../../crates/aseis-hypoinverse" }
+seis-hypoinverse = { path = "../../crates/seis-hypoinverse" }
 
 # Not part of the main workspace.
 [workspace]

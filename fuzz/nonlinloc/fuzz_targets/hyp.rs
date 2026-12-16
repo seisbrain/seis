@@ -1,7 +1,7 @@
 #![no_main]
 //! Hypocenter-phase (.hyp) text, single or multi-event.
 
-use aseis_nonlinloc::hyp::parse_hyp;
+use seis_nonlinloc::hyp::parse_hyp;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(
                 e.phases
                     .iter()
-                    .all(|p| p.1.len() == aseis_nonlinloc::hyp::PHASE_VALUES.len())
+                    .all(|p| p.1.len() == seis_nonlinloc::hyp::PHASE_VALUES.len())
             );
         }
     }

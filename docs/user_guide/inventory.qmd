@@ -2,16 +2,16 @@
 title: "Inventories and instrument responses"
 ---
 
-`aseis.read_inventory` reads FDSN StationXML fast into an ObsPy `Inventory`. `remove_response` and `remove_sensitivity` on `aseis.Trace` and `aseis.Stream`, and `aseis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] fast, in parallel over a stream's traces. Background, validation and licence: [About instrument responses](about/inventory.qmd).
+`seis.read_inventory` reads FDSN StationXML fast into an ObsPy `Inventory`. `remove_response` and `remove_sensitivity` on `seis.Trace` and `seis.Stream`, and `seis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] fast, in parallel over a stream's traces. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
 
 ## Remove the instrument response
 
 ```{python}
 import obspy
 
-import aseis
+import seis
 
-st = aseis.read()                 # ObsPy's example stream, as an aseis Stream
+st = seis.read()                 # ObsPy's example stream, as an seis Stream
 inv = obspy.read_inventory()      # and its inventory
 out = st.remove_response(inv, output="VEL", water_level=60)
 print(type(out).__name__, out[0].data.dtype, f"peak {abs(out[0].data).max():.3g} m/s")
@@ -24,25 +24,25 @@ The arguments are ObsPy's. The result is a new stream and the input is unchanged
 |---|---|
 | `Inventory`, `Network`, or a list of them | as in ObsPy |
 | `None` | each trace's `stats.response` |
-| a file name | `TypeError`: read it first with `aseis.read_inventory(path)` |
+| a file name | `TypeError`: read it first with `seis.read_inventory(path)` |
 
 Every trace is checked before any is changed: a trace without a matching response raises `ValueError` naming it.
 
 ## Read StationXML
 
-`aseis.read_inventory` takes what `obspy.read_inventory` takes and returns an `aseis.Inventory`, a subclass of ObsPy's `Inventory`, equal to ObsPy's result:
+`seis.read_inventory` takes what `obspy.read_inventory` takes and returns an `seis.Inventory`, a subclass of ObsPy's `Inventory`, equal to ObsPy's result:
 
 ```{python}
 import io
 
 xml = io.BytesIO()
 inv.write(xml, format="STATIONXML")
-lazy = aseis.read_inventory(xml.getvalue())
+lazy = seis.read_inventory(xml.getvalue())
 print(type(lazy).__name__, len(lazy), lazy.get_contents()["channels"][:2])
 print("equal to ObsPy's:", lazy == obspy.read_inventory(io.BytesIO(xml.getvalue())))
 ```
 
-The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, `select`, `get_response`, `get_coordinates` and `remove_response` work without building ObsPy's network objects ([details](about/inventory.qmd#the-lazy-inventory)). Other formats, URLs and compressed files are read by ObsPy.
+The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, `select`, `get_response`, `get_coordinates` and `remove_response` work without building ObsPy's network objects ([details](../about/inventory.qmd#the-lazy-inventory)). Other formats, URLs and compressed files are read by ObsPy.
 
 ## Evaluate a response spectrum
 
@@ -51,7 +51,7 @@ The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, 
 ```{python}
 import numpy as np
 
-import aseis.inventory as ainv
+import seis.inventory as ainv
 
 response = inv.get_response("BW.RJOB..EHZ", obspy.UTCDateTime(2009, 8, 24))
 f = ainv.fft_frequencies(t_samp=0.01, nfft=1024)
@@ -63,15 +63,15 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 
 ## Coming from ObsPy
 
-| ObsPy and evalresp | aseis |
+| ObsPy and evalresp | seis |
 |---|---|
 | `remove_response` changes the trace | returns a new one; `inplace=True` changes it |
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
 | responses whose stages do not chain are refused | evaluated |
-| a warning per trace | one `aseis.inventory.ResponseWarning` per kind and call |
+| a warning per trace | one `seis.inventory.ResponseWarning` per kind and call |
 | changing a station's `site`, comments or equipment in a `select` result changes the inventory it came from | it does not (channels and responses are shared, as in ObsPy) |
 
-`legacy_obspy=True` runs ObsPy's own code. All differences: [About instrument responses](about/inventory.qmd#differences-from-obspy).
+`legacy_obspy=True` runs ObsPy's own code. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
 
 ## References

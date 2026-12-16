@@ -5,8 +5,8 @@
 
 mod common;
 
-use aseis_pick::polarity::{Method, Status};
-use aseis_pick::{PolarityParams, polarities};
+use seis_pick::polarity::{Method, Status};
+use seis_pick::{PolarityParams, polarities};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

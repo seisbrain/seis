@@ -1,12 +1,12 @@
 """
-aseis.seisbench with SeisBench 0.13.0 (PyPI ``seisbench``, CPU torch) and
+seis.pick.seisbench with SeisBench 0.13.0 (PyPI ``seisbench``, CPU torch) and
 its pretrained PhaseNet (``original`` weights) and EQTransformer, which
 SeisBench downloads once into its cache. Run with ``pytest
 tests/oracle_tests/test_seisbench.py --oracle`` after
 ``pip install torch --index-url https://download.pytorch.org/whl/cpu``
 and ``pip install seisbench==0.13.0``.
 
-The waveforms are `aseis.testing.make_source_dataset()`'s Brune pulses
+The waveforms are `seis.examples.make_source()`'s Brune pulses
 with 3% noise, a 3 Hz corner and t* of 0.08 s, where PhaseNet picks 39
 of the 40 P and 39 of the 40 S arrivals at thresholds of 0.1.
 """
@@ -20,10 +20,10 @@ import pandas as pd
 import pytest
 from shared import requires_reference
 
-import aseis.pyocto as octo
-import aseis.seisbench as asb
-import aseis.waveform as wf
-from aseis import core, testing
+import seis.associate.octo as octo
+import seis.pick.seisbench as asb
+import seis.waveform as wf
+from seis import core, examples
 
 pytestmark = requires_reference("seisbench")
 
@@ -41,7 +41,7 @@ def phasenet():
 
 @pytest.fixture(scope="module")
 def data():
-    return testing.make_source_dataset(
+    return examples.make_source(
         n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08
     )
 
@@ -57,10 +57,10 @@ def test_pick(phasenet, data):
     picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
     direct = asb.picks_table(phasenet.classify(data.stream, **THRESHOLDS).picks)
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
-    # An aseis Stream gives the same picks.
-    aseis_picks = asb.pick(phasenet, wf.from_obspy(data.stream), **THRESHOLDS)
+    # An seis Stream gives the same picks.
+    seis_picks = asb.pick(phasenet, wf.from_obspy(data.stream), **THRESHOLDS)
     pd.testing.assert_frame_equal(
-        aseis_picks.drop(columns=NEW), direct.drop(columns=NEW)
+        seis_picks.drop(columns=NEW), direct.drop(columns=NEW)
     )
 
 
@@ -90,11 +90,11 @@ def test_characteristic(phasenet, data):
     assert_same_streams(cf, phasenet.annotate(data.stream, overlap=1500))
 
 
-def test_aseis_stream_is_converted(phasenet):
+def test_seis_stream_is_converted(phasenet):
     """At 200 Hz PhaseNet low-pass filters and decimates in place, which an
-    aseis Stream given to SeisBench directly would not do: characteristic()
+    seis Stream given to SeisBench directly would not do: characteristic()
     gives SeisBench a plain ObsPy Stream."""
-    st = testing.make_source_dataset(
+    st = examples.make_source(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08, sampling_rate=200.0
     ).stream
     expected = phasenet.annotate(st)
@@ -118,7 +118,7 @@ def test_detections():
     import seisbench.models as sbm
 
     eqt = sbm.EQTransformer.from_pretrained("original")
-    st = testing.make_source_dataset(
+    st = examples.make_source(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08
     ).stream
     output = eqt.classify(st, detection_threshold=0.1)

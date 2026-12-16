@@ -5,7 +5,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hash::{Events, HashParams, Observations, RaySource, focal_mechanisms};
+use seis_hash::{Events, HashParams, Observations, RaySource, focal_mechanisms};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

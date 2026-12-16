@@ -25,8 +25,8 @@
  
    MODULE grow_params
    
-   ! aseis: the algorithm control parameters below are variables (they were
-   ! parameters in GrowClust) so that READ_ASEIS_PARAMS can override them at
+   ! seis: the algorithm control parameters below are variables (they were
+   ! parameters in GrowClust) so that READ_SEIS_PARAMS can override them at
    ! run time from an optional namelist file (second command-line argument).
    ! Array sizes remain compile-time parameters.
 
@@ -76,8 +76,8 @@
 
    contains
 
-   ! aseis: read overrides of the control parameters from a namelist file
-   subroutine READ_ASEIS_PARAMS(fname)
+   ! seis: read overrides of the control parameters from a namelist file
+   subroutine READ_SEIS_PARAMS(fname)
       character(len=*), intent(in) :: fname
       integer :: iunit, ios
       open(newunit=iunit, file=fname, status='old', action='read', iostat=ios)
@@ -91,6 +91,6 @@
          stop 1
       end if
       close(iunit)
-   end subroutine READ_ASEIS_PARAMS
+   end subroutine READ_SEIS_PARAMS
 
    end MODULE grow_params

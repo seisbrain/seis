@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_waveform::trim::{Bound, Piece, Segment, TrimSpec, trim_plan};
+use seis_waveform::trim::{Bound, Piece, Segment, TrimSpec, trim_plan};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

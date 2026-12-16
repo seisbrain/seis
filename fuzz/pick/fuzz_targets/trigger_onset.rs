@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_pick::trigger_onset;
+use seis_pick::trigger_onset;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

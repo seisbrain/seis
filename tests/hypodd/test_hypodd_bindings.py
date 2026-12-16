@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.hypodd`` bindings: zero copy, validation, fuzzing
+"""The ``seis._seis.hypodd`` bindings: zero copy, validation, fuzzing
 and thread-count determinism."""
 
 from __future__ import annotations
@@ -10,17 +10,17 @@ import numpy as np
 import pyarrow as pa
 import pytest
 import shared
-from aseis._aseis import hypodd as _hypodd
-from aseis._aseis.common import _data_address
 from hypodd_helpers import synthetic_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import hypodd as _hypodd
+from seis._seis.common import _data_address
 from shared import SAMPLE_SEED, run_with_threads, slow
 
-import aseis.hypodd as hypodd
-from aseis.core.velocity import layered_model
-from aseis.hypodd._catalog import model_columns
-from aseis.testing import assert_runs_on_aseis_pool
+import seis.locate.hypodd as hypodd
+from seis.core.velocity import layered_model
+from seis.locate.hypodd._catalog import model_columns
+from seis.test import assert_runs_on_seis_pool
 
 PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
 MODEL = layered_model(
@@ -657,7 +657,7 @@ def test_the_ray_limit_counts_stored_memory(monkeypatch, name, source_x, exempt)
     """Which inputs lift the limit, with the limit lowered to 1,000 rays: an
     input holding a value for every ray in memory of its own (any strides,
     any dtype), but not broadcast or overlapping-window views."""
-    from aseis.hypodd import core
+    from seis.locate.hypodd import core
 
     monkeypatch.setattr(core, "LIMITS", {**core.LIMITS, "max_broadcast_rays": 1000})
     x = source_x()
@@ -766,10 +766,10 @@ def test_fuzz_travel_times(coords, phase, tops):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from aseis.hypodd._catalog import catalog_picks, collect
-from aseis.testing import make_synthetic_dataset
-import aseis.hypodd as hypodd
-d = make_synthetic_dataset(n_events=16, pick_noise=0.01, seed=5)
+from seis.locate.hypodd._catalog import catalog_picks, collect
+from seis.examples import make_synthetic
+import seis.locate.hypodd as hypodd
+d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
 inputs = collect(d.catalog, d.inventory, d.model)
 picks, _ = catalog_picks(inputs)
 p = hypodd.catalog_differential_times_arrays(
@@ -797,10 +797,10 @@ _POOL_SETUP = (
     "import warnings\n"
     "warnings.simplefilter('ignore')\n"
     "import numpy as np\n"
-    "from aseis.testing import make_synthetic_dataset\n"
-    "import aseis.hypodd as h\n"
-    "from aseis.hypodd._catalog import catalog_picks, collect\n"
-    "d = make_synthetic_dataset(n_events=12, pick_noise=0.01, seed=3)\n"
+    "from seis.examples import make_synthetic\n"
+    "import seis.locate.hypodd as h\n"
+    "from seis.locate.hypodd._catalog import catalog_picks, collect\n"
+    "d = make_synthetic(n_events=12, pick_noise=0.01, seed=3)\n"
     "i = collect(d.catalog, d.inventory, d.model)\n"
     "p, _ = catalog_picks(i)\n"
 )
@@ -820,8 +820,8 @@ POOL_CODE = {
     + "h.relocate_arrays(i.events, i.stations, d.model, catalog_dt=ct,"
     " min_obs_ct=4, solver='lsqr')\n",
     "travel_times": "import numpy as np\n"
-    "from aseis.core.velocity import layered_model\n"
-    "import aseis.hypodd as h\n"
+    "from seis.core.velocity import layered_model\n"
+    "import seis.locate.hypodd as h\n"
     "m = layered_model([0.0, 5000.0], [5000.0, 8000.0], [3000.0, 4600.0])\n"
     "h.travel_times(m, 'P', 0.0, 0.0, 2000.0, np.linspace(0, 50000, 1000), 0.0, 0.0)\n",
     "format_dt_ct": _POOL_SETUP
@@ -838,10 +838,10 @@ POOL_CODE = {
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 @pytest.mark.parametrize("entry", sorted(POOL_CODE))
-def test_runs_on_the_aseis_pool(entry):
-    """The rayon work of every parallel entry point runs on aseis's pool,
+def test_runs_on_the_seis_pool(entry):
+    """The rayon work of every parallel entry point runs on seis's pool,
     not rayon's global one."""
-    assert_runs_on_aseis_pool(POOL_CODE[entry], threads=3)
+    assert_runs_on_seis_pool(POOL_CODE[entry], threads=3)
 
 
 def test_thread_count_does_not_change_results():

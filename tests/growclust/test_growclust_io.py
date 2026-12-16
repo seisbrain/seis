@@ -1,4 +1,4 @@
-"""Readers of GrowClust's own input files (``aseis.growclust.io``)."""
+"""Readers of GrowClust's own input files (``seis.locate.growclust.io``)."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ import contextlib
 import numpy as np
 import pandas as pd
 import pytest
-from aseis._aseis import growclust as _growclust
 from growclust_helpers import read_vzmodel
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from seis._seis import growclust as _growclust
 
-from aseis.core.velocity import layer_nodes
-from aseis.growclust import io
-from aseis.testing import make_synthetic_dataset
+from seis.core.velocity import layer_nodes
+from seis.examples import make_synthetic
+from seis.locate.growclust import io
 
 EVLIST = """\
 2012 10 13 5 53 3.920 39.66333 -119.68800 7.500 0.01 0.000 0.000 0.000 956586
@@ -128,7 +128,7 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
     as the same layers, to the last bit but for the file's km: a value
     divided by 1000 and multiplied back may differ by one unit in the last
     place (rtol 1e-15)."""
-    model = make_synthetic_dataset(n_events=2, n_stations=3).model
+    model = make_synthetic(n_events=2, n_stations=3).model
     depth, vp = layer_nodes(model, 60000.0, "P")
     _, vs = layer_nodes(model, 60000.0, "S")
     lines = [

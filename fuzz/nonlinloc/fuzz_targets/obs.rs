@@ -2,8 +2,8 @@
 //! NLLOC_OBS text with arbitrary quality-to-error tables, read and, when
 //! it parses, written back and read again (`format_nlloc_obs`).
 
-use aseis_nonlinloc::obs::format_nlloc_obs;
-use aseis_nonlinloc::{ObsOptions, parse_nlloc_obs};
+use seis_nonlinloc::obs::format_nlloc_obs;
+use seis_nonlinloc::{ObsOptions, parse_nlloc_obs};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

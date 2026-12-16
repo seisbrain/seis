@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypodd::solver::{LsqrOptions, SparseMatrix, lsqr, svd_solve};
+use seis_hypodd::solver::{LsqrOptions, SparseMatrix, lsqr, svd_solve};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

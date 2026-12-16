@@ -1,0 +1,102 @@
+"""
+Files: one place to read and write every kind of data seis uses.
+
+Two layers:
+
+- **Kind-level functions** return one type per kind of data, whatever the
+  file format, so every program takes what any of them reads:
+  `read_stations()` (a channel table), `read_events()`
+  (`seis.core.EventTables`, whose ``picks`` is the picks table),
+  `read_differential_times()` (the differential time table),
+  `read_velocity_model()` (an `xarray.Dataset`, a 1D or a 3D
+  model) and `read_grid()` (an
+  `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each.
+  Inventories are read by ``seis.read_inventory``.
+- **Format modules** read and write each format losslessly:
+  `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF,
+  zarr), `seis.io.stationxml` and `seis.io.grid` (NonLinLoc
+  grid files).
+
+`formats()` lists the formats; `detect_format()` names the format
+of a file. A function's return type never depends on a keyword: where a
+kind has two types (grids), the file decides.
+
+Sources. A reader's ``source`` is a path (``str`` or `os.PathLike`;
+a ``str`` is always a path), ``bytes``, or a binary or text file object;
+literal text goes through ``text=``. gzip, bz2, xz and zstd content is
+recognized by its first bytes and decompressed. Text is decoded in Rust,
+the same on every platform: UTF-8 with invalid bytes replaced by U+FFFD, a
+leading byte order mark dropped, and ``\\n``, ``\\r\\n`` and lone ``\\r``
+line endings all read as line ends (the locale's encoding is never used).
+
+Formats. ``format=`` takes a format's name or alias, case-insensitive. Without
+it, the format is the one the file's extension names (after a compression
+suffix), else the one whose own parser recognizes the start of the content;
+`FormatError` (a ``ValueError``) if none or several do. For events
+and stations, ObsPy's formats are read and written by their names
+(``format="NORDIC"``) and content no seis format recognizes is tried with
+ObsPy.
+
+Writers. A writer's ``path`` is a path, written atomically (a temporary
+file next to it renamed over it: readers see the old file or the new one,
+and a failed write leaves the old file; a zarr store, a directory, is
+written whole under a temporary name and never replaces an existing one;
+a NonLinLoc grid's files are each replaced atomically, one after the
+other), compressed by a ``.gz``,
+``.bz2``, ``.xz`` or ``.zst`` suffix (not NetCDF, zarr or grid files),
+or a binary file object (not NetCDF, zarr or grid files). Text is written as
+UTF-8 bytes with ``\\n`` line endings on every platform. Writers return
+None. ``format=`` defaults to the format the extension names.
+
+Programs. Every program's ``velocity_model`` takes a path as well as a
+Dataset, read by `as_velocity_model()` (with
+`read_velocity_model()`, its formats detected as above, without
+options: a model that needs one, such as a CRH file's Vp/Vs, is read
+with `read_velocity_model()` first). The program formats of velocity
+models (Hypoinverse CRH, GrowClust, NonLinLoc ``LAYER`` statements and
+model grids, hypoDD.inp) are read by each program's own parser.
+
+Event ids. Formats whose event ids are integers (HypoDD's and
+GrowClust's) never number events when written: `number_events()`
+numbers the events of tables first and returns the mapping.
+
+NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
+'seis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
+"""
+
+from seis.io._api import (
+    as_velocity_model,
+    detect_format,
+    read_differential_times,
+    read_events,
+    read_grid,
+    read_stations,
+    read_velocity_model,
+    write_differential_times,
+    write_events,
+    write_grid,
+    write_stations,
+    write_velocity_model,
+)
+from seis.io._format import KINDS, FormatError
+from seis.io._ids import number_events
+from seis.io._registry import formats
+
+__all__ = [
+    "KINDS",
+    "FormatError",
+    "as_velocity_model",
+    "detect_format",
+    "formats",
+    "number_events",
+    "read_differential_times",
+    "read_events",
+    "read_grid",
+    "read_stations",
+    "read_velocity_model",
+    "write_differential_times",
+    "write_events",
+    "write_grid",
+    "write_stations",
+    "write_velocity_model",
+]

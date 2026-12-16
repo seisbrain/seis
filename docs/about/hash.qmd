@@ -1,0 +1,141 @@
+---
+title: "About HASH"
+---
+
+Background on `seis.source.hash`; to use it, see [HASH](../user-guide/hash.qmd).
+
+## Based on
+
+HASH v1.2 by Jeanne Hardebeck and Peter Shearer (U.S. Geological Survey and Scripps Institution of Oceanography) [@hardebeck2008hash]: a grid search over double-couple mechanisms that accepts every mechanism within a misfit of the P polarities [@hardebeck2002] and, optionally, of S/P amplitude ratios [@hardebeck2003], repeated over Monte-Carlo trials of the rays, with the spread of the accepted mechanisms as the uncertainty and a quality grade.
+
+## How it was made
+
+`seis.source.hash` is a Rust rewrite of the HASH Fortran 77 subroutines: the grid searches FOCALMC and FOCALAMP_MC, the misfits and gaps (GET_MISF, GET_MISF_AMP, GET_GAP), the preferred mechanism and its uncertainty (MECH_PROB, MECH_AVG, MECH_ROT), the takeoff tables (MK_TABLE, GET_TTS, LAYERTRACE) and the per-event procedure of the sample drivers (rays given as in hash_driver1, takeoff tables and grading as in hash_driver2, S/P ratios as in hash_driver3). Events run in parallel. The Python layer reads catalogs, inventories and S/P tables and writes `FocalMechanism` objects; `seis.io.hash` reads the drivers' input files.
+
+## Validation
+
+The reference is `hash_seis`, a driver built from the unmodified HASH subroutines; `seis.test.reference.hash` runs it on the same catalog. The tests compare:
+
+- **Takeoff tables** of HASH's five velocity models at 201 depths and 310 distances: 99 % within 0.002°; the few larger differences are where two ray branches arrive within single-precision rounding of each other.
+- **One-trial searches** (deterministic) on 40 synthetic events and the 24 events of `north1.phase`, with and without S/P ratios: the same observations and rays, and with `legacy_hash_v12` the same gaps and quality codes.
+- **Monte-Carlo runs**, whose random numbers differ: the rewrite's difference from the original is held to the original's own run-to-run noise (the original run twice with other random numbers).
+- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy_hash_v12`, identical grades, polarity counts and gaps and probabilities within 0.01; with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
+
+Details and measured values: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).
+
+### HASH's example 1
+
+HASH's example 1 (hash_driver1 with `example1.inp`) from the files of the [guide](../user-guide/hash.qmd#hashs-example-files), with `legacy_hash_v12=True`, compared with HASH's [example1.out](../user-guide/data/hash/example1.out):
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example 1 from HASH's files"
+import os
+from pathlib import Path
+
+import numpy as np
+from obspy.imaging.beachball import aux_plane
+
+import seis.source.hash as ahash
+import seis.io as aio
+
+os.chdir("../user-guide/data/hash")
+events, picks = aio.hash.read_fpfit_phase("north1.phase")
+reversals = aio.hash.read_reversals("scsn.reverse")
+fixed = aio.hash.apply_reversals(picks, events, reversals)
+polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
+use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
+counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
+out = ahash.focal_mechanisms_arrays(
+    use["azimuth"].to_numpy() % 360,
+    use["epicentral_distance"].to_numpy(),
+    use["polarity"].to_numpy(np.int64),
+    (use["onset"] == "impulsive").to_numpy(),
+    np.concatenate([[0], np.cumsum(counts)]),
+    takeoff=use["takeoff"].to_numpy(),
+    azimuth_sigma=use["azimuth_uncertainty"].fillna(0).to_numpy(),
+    takeoff_sigma=use["takeoff_uncertainty"].fillna(0).to_numpy(),
+    event_id=events["event_id"].to_numpy(),
+    max_output=300,
+    min_multiple_probability=0.25,
+    legacy_hash_v12=True,
+)
+hash_out = Path("example1.out").read_text().splitlines()[0].split()
+os.chdir("../../../about")
+```
+
+```{python}
+print("HASH: ", hash_out[0], "/".join(hash_out[21:24]), "quality", hash_out[28])
+sdr = [out[k][0] for k in ("strike", "dip", "rake")]  # the first event's solution
+aux = aux_plane(*sdr)
+print("seis:", out["event_id"][0], "/".join(f"{x:.0f}" for x in sdr), "quality", out["quality"][0])
+print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
+```
+
+Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events.
+
+## Differences from the original
+
+- **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
+- **Random streams:** per event, from `seed` and its resource id, so independent of other events and threads; equal to the original within Monte-Carlo noise.
+- **Limits:** no fixed array limits; `grid_spacing` down to 1°.
+- **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
+- **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.
+- **Files:** blank measurements read as NaN, not 0; station correction files read at their documented columns; no row limits or sort order.
+
+Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).
+
+## Controls of the original
+
+| Keyword | HASH | Note |
+|---|---|---|
+| `sp_ratios` | S/P amplitude file (hash_driver3) | |
+| `min_observations` | `npolmin` | |
+| `max_azimuthal_gap`, `max_takeoff_gap` | `max_agap`, `max_pgap` | |
+| `grid_spacing` | `dang` | |
+| `n_trials` | `nmc` | |
+| `max_mechanisms` | `nmax0` (`param.inc`) | |
+| `max_output` | `maxout` | arrays layer only |
+| `bad_fraction` | `badfrac` | |
+| `max_distance` | `delmax` | m, not km |
+| `cutoff_angle` | `cangle` | |
+| `min_multiple_probability` | `prob_max` | |
+| `sp_noise` | `qbadfac` | |
+| `azimuth_uncertainty`, `takeoff_uncertainty` | `sazi`, `sthe` | |
+| `depth_uncertainty` | `sez` | m |
+| `max_depth` | `dep2` | m |
+| `seed`, `legacy_hash_v12` | none | |
+
+The controls of the three example drivers:
+
+| HASH control | ex. 1 | ex. 2 | ex. 3 | Keyword |
+|---|---|---|---|---|
+| `npolmin` | 8 | 8 | 8 (unused) | `min_observations` (ex. 3: 0) |
+| `max_agap`, `max_pgap` | 90, 60 | 90, 60 | none | `max_azimuthal_gap`, `max_takeoff_gap` (ex. 3: 360, 180) |
+| `dang` | 5 | 5 | 5 | `grid_spacing` |
+| `nmc` | 30 | 30 | 30 | `n_trials` |
+| `maxout` | 300 | 500 | 300 | `max_output` |
+| `nmax0` | 500 | 500 | 500 | `max_mechanisms` |
+| `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
+| `qbadfac` | | | 0.3 | `sp_noise` |
+| `delmax` | 120 | 120 | 120 (unused) | `max_distance` in m, e.g. 120000 (ex. 3: beyond every distance) |
+| `cangle` | 45 | 45 | 45 | `cutoff_angle` |
+| `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
+| `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
+| S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
+
+`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to reproduce `example3.out`, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
+
+### HASH's files
+
+The readers follow the columns of the drivers' Fortran FORMAT statements, which differ from the manual in places. In `north1.phase`, the first card of the first event is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight `0` (impulsive; 1 is emergent, and HASH skips 2 to 4), distance 25.8 km (`f4.1` in columns 59-62 without a decimal point, so one implied decimal; read as 25800 m), takeoff angle 121° (from the downward vertical, as seis takes it; HASH works with 180 − 121), azimuth 51°, and the uncertainties of the takeoff angle (10°) and azimuth (1°). The last 139 cards of the file leave the uncertainties blank: seis reads NaN, and HASH reads 0, no perturbation. `apply_reversals` swaps polarities by station and the event's date, as HASH's CHECK_POL does.
+
+## Licence and attribution
+
+HASH is a work of the U.S. Government, distributed by the USGS, and in the public domain. seis is GPL-3.0-only.
+
+## Limits
+
+Not included: HASH's output files, the sample drivers' station lookups (seis works on catalogs and inventories instead), hash_driver4's phase format and 5-character reversal format, and hash_driver5 (SIMUL velocity models).
+
+## References

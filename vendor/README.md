@@ -1,6 +1,6 @@
 # Vendored original programs
 
-These are the original programs that aseis rewrites in Rust. They are kept only as reference implementations (oracles) for differential tests. They are not built into aseis wheels. Build them with `scripts/build_reference.sh`.
+These are the original programs that seis rewrites in Rust. They are kept only as reference implementations (oracles) for differential tests. They are not built into seis wheels. Build them with `scripts/build_reference.sh`.
 
 | Directory | Program | Upstream | Version | License |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ Removed from the upstream copies: object files, executables, archives (`.tgz`, `
 - `param.inc`: `npick0` raised from 500 to 1000.
 - `rot.inc`: grid spacing allowed down to 2 degrees (`dang0=2.0, ncoor=472410`).
 - `vel.inc`: takeoff-angle tables extended from 0–39 km depth (3 km step) and 0–200 km distance to 0–100 km depth and 0–300 km distance (2 km steps).
-- `aseis_driver.f` (new): a driver with a simple exchange-file protocol, documented in its header, used by `aseis.reference.hash`.
+- `seis_driver.f` (new): a driver with a simple exchange-file protocol, documented in its header, used by `seis.reference.hash`.
 
 ### Hypoinverse
 
@@ -27,7 +27,7 @@ Removed from the upstream copies: object files, executables, archives (`.tgz`, `
 
 ### GrowClust
 
-- `SRC/grow_params.f90`: the algorithm parameters are module variables with the original defaults instead of `parameter` constants, and can be overridden by a `growclust_params` namelist read by the new subroutine `READ_ASEIS_PARAMS`.
+- `SRC/grow_params.f90`: the algorithm parameters are module variables with the original defaults instead of `parameter` constants, and can be overridden by a `growclust_params` namelist read by the new subroutine `READ_SEIS_PARAMS`.
 - `SRC/growclust.f90`: reads the namelist file given as an optional second command-line argument.
 
 ### NonLinLoc

@@ -5,7 +5,7 @@
 
 mod common;
 
-use aseis_dvv::{Input, stretching, stretching::Params};
+use seis_dvv::{Input, stretching, stretching::Params};
 use common::{Bytes, check};
 use libfuzzer_sys::fuzz_target;
 

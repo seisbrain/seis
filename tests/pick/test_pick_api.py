@@ -1,4 +1,4 @@
-"""The ObsPy-level API of aseis.pick against synthetic truth."""
+"""The ObsPy-level API of seis.pick against synthetic truth."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import pytest
 from obspy import Stream, Trace
 from pick_helpers import RATE, T0, onset_signal, station_stream, trace
 
-import aseis.pick as ap
-from aseis.core import tables as T
-from aseis.core.schema import PICK_SCHEMA
+import seis.pick as ap
+from seis.core import tables as T
+from seis.core._schema import PICK_SCHEMA
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
 
@@ -28,7 +28,7 @@ def stream() -> Stream:
 
 def check_table(df: pd.DataFrame, method: str):
     assert list(df.columns) == PICK_COLUMNS
-    assert (df["method_id"] == f"smi:local/aseis/method/pick/{method}").all()
+    assert (df["method_id"] == f"smi:local/seis/method/pick/{method}").all()
     assert (df["evaluation_mode"] == "automatic").all()
     assert df["time"].is_monotonic_increasing
     # The picks fit the shared schema (event_id to be filled by association).

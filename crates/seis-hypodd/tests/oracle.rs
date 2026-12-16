@@ -1,0 +1,1012 @@
+//! Differential tests against the original `ph2dt` and `hypoDD` binaries,
+//! used as black boxes. The binaries come from `SEIS_BIN_DIR`; the
+//! HypoDD example data from `SEIS_HYPODD_EXAMPLES`, else from the
+//! `examples` directory of the download that `scripts/build_reference.sh`
+//! makes next to the binaries (`$SEIS_BIN_DIR/../../cmake/_deps/
+//! hypodd_upstream-src/examples`), else from that directory under
+//! `build/` in the workspace.
+//!
+//! Without them the tests print why and pass, unless
+//! `SEIS_ORACLE` is set (and not `0`): then they fail. The
+//! example 2 and 3 tests are `#[ignore]`d because they are slow in debug
+//! builds; the integration pass runs them with `cargo test --release --
+//! --include-ignored`.
+//!
+//! Tolerances, and why they are not tighter, are documented in PORTING.md.
+
+mod common;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use common::examples;
+use seis_hypodd::control::{
+    HypoddControl, HypoddFiles, Ph2dtControl, format_hypodd_inp, format_ph2dt_inp,
+    parse_hypodd_inp, parse_ph2dt_inp,
+};
+use seis_hypodd::io::{
+    format_dt_ct, format_events, format_phase, format_stations, parse_dt_cc, parse_dt_ct,
+    parse_events, parse_phase, parse_stations, read_file, write_file,
+};
+use seis_hypodd::output::{RelocTable, ResTable, format_reloc, parse_reloc, parse_res};
+use seis_hypodd::relocate::{EventResults, IterationLog};
+use seis_hypodd::synthetic::{SyntheticConfig, generate};
+use seis_hypodd::{
+    Col, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Solver, ph2dt, relocate,
+};
+
+fn binary(name: &str) -> Option<PathBuf> {
+    let dir = std::env::var_os("SEIS_BIN_DIR")?;
+    let p = Path::new(&dir).join(name);
+    p.is_file().then_some(p)
+}
+
+/// Fresh scratch directory under the system temp directory.
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("seis-hypodd-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn copy(from: &Path, to: &Path, files: &[&str]) {
+    for f in files {
+        std::fs::copy(from.join(f), to.join(f)).unwrap_or_else(|e| panic!("copy {f}: {e}"));
+    }
+}
+
+fn run(bin: &Path, dir: &Path, arg: &str) {
+    let out = Command::new(bin)
+        .arg(arg)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} failed: {}",
+        bin.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `v` after checking that it is finite.
+fn finite(v: f64, what: &str) -> f64 {
+    assert!(v.is_finite(), "{what} is not finite: {v}");
+    v
+}
+
+/// dt.ct observations keyed by (smaller id, larger id, station, phase),
+/// with the differential time oriented the same way and the weight.
+fn dt_ct_map(text: &str) -> HashMap<(i64, i64, String, String), (f64, f64)> {
+    let mut out = HashMap::new();
+    let mut cur = (0i64, 0i64);
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.is_empty() {
+            continue;
+        }
+        if f[0] == "#" {
+            cur = (f[1].parse().unwrap(), f[2].parse().unwrap());
+            continue;
+        }
+        let (t1, t2, w): (f64, f64, f64) = (
+            f[1].parse().unwrap(),
+            f[2].parse().unwrap(),
+            f[3].parse().unwrap(),
+        );
+        let (a, b, dt) = if cur.0 < cur.1 {
+            (cur.0, cur.1, t1 - t2)
+        } else {
+            (cur.1, cur.0, t2 - t1)
+        };
+        out.insert((a, b, f[0].to_string(), f[4].to_string()), (dt, w));
+    }
+    out
+}
+
+/// Comparison of two dt.ct files.
+#[derive(Debug, PartialEq)]
+struct DtComparison {
+    common: usize,
+    only_a: usize,
+    only_b: usize,
+    /// Common observations whose time difference or weight differ by more
+    /// than the 3-decimal print precision.
+    value_mismatches: usize,
+}
+
+/// Key (smaller id, larger id, station, phase) of a dt.ct observation.
+type DtKey = (i64, i64, String, String);
+
+/// Comparison of dt.ct `a` with `b`, and the common observations whose
+/// values differ: (key, time difference in `b`).
+fn compare_dt_ct(a: &str, b: &str) -> (DtComparison, Vec<(DtKey, f64)>) {
+    let (ma, mb) = (dt_ct_map(a), dt_ct_map(b));
+    let mut common = 0;
+    let mut mismatched = Vec::new();
+    for (k, (dt, w)) in &ma {
+        if let Some((dt2, w2)) = mb.get(k) {
+            common += 1;
+            if (dt - dt2).abs() > 2.1e-3 || (w - w2).abs() > 1.1e-3 {
+                mismatched.push((k.clone(), *dt2));
+            }
+        }
+    }
+    let cmp = DtComparison {
+        common,
+        only_a: ma.len() - common,
+        only_b: mb.len() - common,
+        value_mismatches: mismatched.len(),
+    };
+    (cmp, mismatched)
+}
+
+/// Travel times of the picks of each (event id, station, phase), in file
+/// order.
+fn pick_times(
+    phases: &seis_hypodd::io::PhaseFile,
+    codes: &[String],
+) -> HashMap<(i64, String, String), Vec<f64>> {
+    let mut times: HashMap<_, Vec<f64>> = HashMap::new();
+    for k in 0..phases.picks.len() {
+        let key = (
+            phases.events.id[phases.picks.event[k] as usize],
+            codes[phases.picks.station[k] as usize].clone(),
+            if phases.picks.phase[k] == 0 { "P" } else { "S" }.to_string(),
+        );
+        times.entry(key).or_default().push(phases.picks.time[k]);
+    }
+    times
+}
+
+/// Run ph2dt and the port on the control file `inp` in `dir`: the
+/// comparison, the mismatched observations the cause does not explain,
+/// and the statistics. The port keeps the first of duplicate picks, the
+/// oracle sometimes another (PORTING.md); a mismatch is explained when the
+/// oracle's time difference is, within the 2.1 ms tolerance, the one that
+/// another pick of a duplicated pair of picks gives.
+fn ph2dt_both(dir: &Path, inp: &str) -> (DtComparison, Vec<DtKey>, seis_hypodd::ph2dt::Ph2dtStats) {
+    run(&binary("ph2dt").unwrap(), dir, inp);
+    let ctl = parse_ph2dt_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
+    let stations = parse_stations(&read_file(dir.join(&ctl.station_file)).unwrap()).unwrap();
+    let phases = parse_phase(
+        &read_file(dir.join(&ctl.phase_file)).unwrap(),
+        &stations.code,
+    )
+    .unwrap();
+    let r = ph2dt(
+        phases.events.view(),
+        stations.view(),
+        phases.picks.view(),
+        &ctl.config,
+    )
+    .unwrap();
+    let ours = format_dt_ct(
+        r.dt.view(),
+        Col::from(&phases.events.id[..]),
+        &stations.code,
+    )
+    .unwrap();
+    let (cmp, mismatched) = compare_dt_ct(&ours, &read_file(dir.join("dt.ct")).unwrap());
+    let times = pick_times(&phases, &stations.code);
+    let explained = |(a, b, sta, ph): &DtKey, oracle_dt: f64| {
+        let ta = &times[&(*a, sta.clone(), ph.clone())];
+        let tb = &times[&(*b, sta.clone(), ph.clone())];
+        (0..ta.len()).any(|i| {
+            (0..tb.len()).any(|j| (i, j) != (0, 0) && (ta[i] - tb[j] - oracle_dt).abs() <= 2.1e-3)
+        })
+    };
+    let unexplained = mismatched
+        .into_iter()
+        .filter(|(k, oracle_dt)| !explained(k, *oracle_dt))
+        .map(|(k, _)| k)
+        .collect();
+    (cmp, unexplained, r.stats)
+}
+
+/// Rows (oracle, port) of the same events; both must relocate the same
+/// set.
+fn matched(oracle: &RelocTable, ours: &RelocTable) -> Vec<(usize, usize)> {
+    let by_id: HashMap<i64, usize> = ours.id.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    assert_eq!(oracle.id.len(), ours.id.len(), "relocated event counts");
+    oracle
+        .id
+        .iter()
+        .enumerate()
+        .map(|(k, id)| {
+            let j = *by_id
+                .get(id)
+                .unwrap_or_else(|| panic!("event {id} relocated by the oracle only"));
+            (k, j)
+        })
+        .collect()
+}
+
+/// Differences (m) east, north and down between the relocations of the
+/// same events, in a local frame at their mean latitude.
+fn location_differences(a: &RelocTable, b: &RelocTable) -> Vec<[f64; 3]> {
+    let pairs = matched(a, b);
+    let lat0 = a.lat.iter().sum::<f64>() / a.lat.len() as f64;
+    let m_per_deg = 111_195.0;
+    pairs
+        .iter()
+        .map(|&(i, j)| {
+            [
+                finite(a.lon[i] - b.lon[j], "longitude") * m_per_deg * lat0.to_radians().cos(),
+                finite(a.lat[i] - b.lat[j], "latitude") * m_per_deg,
+                finite(a.depth[i] - b.depth[j], "depth") * 1000.0,
+            ]
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+struct Stats {
+    rms_h: f64,
+    rms_z: f64,
+    max_h: f64,
+    max_z: f64,
+}
+
+fn stats(d: &[[f64; 3]]) -> Stats {
+    assert!(!d.is_empty());
+    let n = d.len() as f64;
+    let h: Vec<f64> = d.iter().map(|v| v[0].hypot(v[1])).collect();
+    Stats {
+        rms_h: (h.iter().map(|v| v * v).sum::<f64>() / n).sqrt(),
+        rms_z: (d.iter().map(|v| v[2] * v[2]).sum::<f64>() / n).sqrt(),
+        max_h: h.iter().fold(0.0, |a: f64, &b| a.max(b)),
+        max_z: d.iter().fold(0.0, |a: f64, v| a.max(v[2].abs())),
+    }
+}
+
+/// Largest differences, over the common events, of the origin times (s,
+/// beyond the oracle's print resolution), the observation counts
+/// (relative to the oracle's) and the RMS residual columns (s).
+#[derive(Debug)]
+struct ColumnDiffs {
+    time: f64,
+    counts: f64,
+    rms: f64,
+}
+
+/// Resolution (s) of the oracle's origin times in hypoDD.reloc: seconds
+/// are printed to hundredths, and from 17:00 on only even hundredths
+/// occur (black-box finding, PORTING.md).
+fn time_resolution(t: f64) -> f64 {
+    if seis_core::time::CivilTime::from_epoch(t).hour >= 17 {
+        0.02
+    } else {
+        0.01
+    }
+}
+
+fn column_differences(a: &RelocTable, b: &RelocTable) -> ColumnDiffs {
+    let mut d = ColumnDiffs {
+        time: 0.0,
+        counts: 0.0,
+        rms: 0.0,
+    };
+    for (i, j) in matched(a, b) {
+        let dt = finite(a.time[i] - b.time[j], "time").abs();
+        d.time = d.time.max((dt - 0.5 * time_resolution(a.time[i])).max(0.0));
+        for (x, y) in [
+            (&a.n_cc_p, &b.n_cc_p),
+            (&a.n_cc_s, &b.n_cc_s),
+            (&a.n_ct_p, &b.n_ct_p),
+            (&a.n_ct_s, &b.n_ct_s),
+        ] {
+            let rel = (x[i] - y[j]).abs() as f64 / (x[i].max(1) as f64);
+            d.counts = d.counts.max(rel);
+        }
+        for (x, y) in [(&a.rms_cc, &b.rms_cc), (&a.rms_ct, &b.rms_ct)] {
+            d.rms = d.rms.max(finite(x[i] - y[j], "rms").abs());
+        }
+    }
+    d
+}
+
+/// The port's output for one hypoDD.inp.
+struct Port {
+    /// Per-event results, unrounded, by input row.
+    events: EventResults,
+    /// Input row of each event id.
+    row: std::collections::HashMap<i64, usize>,
+    reloc: RelocTable,
+    res: ResTable,
+    log: IterationLog,
+}
+
+/// Locations after iteration `k` of cluster 1, as the oracle writes them
+/// to hypoDD.reloc.001.kkk (id, latitude, longitude, depth first).
+fn oracle_iteration(dir: &Path, k: usize) -> RelocTable {
+    let text = read_file(dir.join(format!("hypoDD.reloc.001.{k:03}"))).unwrap();
+    let mut t = RelocTable::default();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let f: Vec<f64> = line
+            .split_whitespace()
+            .take(4)
+            .map(|v| v.parse().unwrap())
+            .collect();
+        t.id.push(f[0] as i64);
+        t.lat.push(f[1]);
+        t.lon.push(f[2]);
+        t.depth.push(f[3]);
+    }
+    t
+}
+
+/// The port's locations (as hypoDD.reloc prints them) after the first `k`
+/// iterations of `inp` in `dir`.
+fn port_iteration(dir: &Path, inp: &str, k: usize) -> RelocTable {
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
+    let mut left = k;
+    let mut sets = Vec::new();
+    for s in &ctl.config.iterations {
+        if left == 0 {
+            break;
+        }
+        let n = s.niter.min(left);
+        sets.push(IterationSet { niter: n, ..*s });
+        left -= n;
+    }
+    ctl.config.iterations = sets;
+    let f = &ctl.files;
+    let stations =
+        parse_stations(&read_file(dir.join(f.stations.as_ref().unwrap())).unwrap()).unwrap();
+    let events = parse_events(&read_file(dir.join(f.events.as_ref().unwrap())).unwrap()).unwrap();
+    let ids = Col::from(&events.id[..]);
+    let ct = f.dt_ct.as_ref().map(|p| {
+        parse_dt_ct(&read_file(dir.join(p)).unwrap(), ids, &stations.code)
+            .unwrap()
+            .0
+    });
+    let cc = f.dt_cc.as_ref().map(|p| {
+        parse_dt_cc(&read_file(dir.join(p)).unwrap(), ids, &stations.code)
+            .unwrap()
+            .0
+    });
+    let r = relocate(
+        events.view(),
+        stations.view(),
+        ct.as_ref().map(|c| c.view()),
+        cc.as_ref().map(|c| c.view()),
+        &ctl.config,
+    )
+    .unwrap();
+    parse_reloc(&format_reloc(&r.events.columns(), events.view()).unwrap()).unwrap()
+}
+
+/// RMS differences (m) after each of the first iterations, which are
+/// checked against `bounds` (horizontal, vertical) per iteration.
+fn first_iterations_agree(dir: &Path, inp: &str, bounds: &[(f64, f64)], n_events: usize) {
+    for (k, &(bh, bz)) in bounds.iter().enumerate() {
+        let oracle = oracle_iteration(dir, k + 1);
+        let port = port_iteration(dir, inp, k + 1);
+        assert_eq!(matched(&oracle, &port).len(), n_events);
+        let s = stats(&location_differences(&oracle, &port));
+        eprintln!("iteration {}: {s:?}", k + 1);
+        assert!(s.rms_h < bh && s.rms_z < bz, "iteration {}: {s:?}", k + 1);
+    }
+}
+
+/// Run hypoDD and the port on `inp` in `dir`; return (oracle, port).
+fn run_both(dir: &Path, inp: &str) -> (RelocTable, Port) {
+    let bin = binary("hypoDD").unwrap();
+    run(&bin, dir, inp);
+    let ctl = parse_hypodd_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
+    let f = &ctl.files;
+    let stations =
+        parse_stations(&read_file(dir.join(f.stations.as_ref().unwrap())).unwrap()).unwrap();
+    let events = parse_events(&read_file(dir.join(f.events.as_ref().unwrap())).unwrap()).unwrap();
+    let ids = Col::from(&events.id[..]);
+    let ct = f.dt_ct.as_ref().map(|p| {
+        parse_dt_ct(&read_file(dir.join(p)).unwrap(), ids, &stations.code)
+            .unwrap()
+            .0
+    });
+    let cc = f.dt_cc.as_ref().map(|p| {
+        parse_dt_cc(&read_file(dir.join(p)).unwrap(), ids, &stations.code)
+            .unwrap()
+            .0
+    });
+    let r = relocate(
+        events.view(),
+        stations.view(),
+        ct.as_ref().map(|c| c.view()),
+        cc.as_ref().map(|c| c.view()),
+        &ctl.config,
+    )
+    .unwrap();
+    let ours = format_reloc(&r.events.columns(), events.view()).unwrap();
+    write_file(dir.join("port.reloc"), &ours).unwrap();
+    let res = seis_hypodd::output::format_res(&r.residuals.columns(), ids, &stations.code).unwrap();
+    let oracle = parse_reloc(&read_file(dir.join(f.reloc.as_ref().unwrap())).unwrap()).unwrap();
+    let port = Port {
+        row: events
+            .id
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, i))
+            .collect(),
+        events: r.events,
+        reloc: parse_reloc(&ours).unwrap(),
+        res: parse_res(&res).unwrap(),
+        log: r.iterations,
+    };
+    (oracle, port)
+}
+
+/// Count of hypoDD.res rows of each data type (1-4).
+fn kind_counts(res: &ResTable) -> [usize; 4] {
+    let mut c = [0; 4];
+    for &k in &res.kind {
+        c[(k - 1) as usize] += 1;
+    }
+    c
+}
+
+/// Iteration table rows of a hypoDD log: (CT %, CC %) per iteration.
+fn log_percentages(log: &str) -> Vec<(f64, f64)> {
+    let mut rows = Vec::new();
+    let mut header = false;
+    for line in log.lines() {
+        if line.trim_start().starts_with("IT   EV") {
+            header = true;
+            continue;
+        }
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if header && f.len() >= 16 && f[0].parse::<usize>().is_ok() {
+            rows.push((f[3].parse().unwrap(), f[4].parse().unwrap()));
+            header = false;
+        }
+    }
+    rows
+}
+
+#[test]
+fn example_ph2dt_matches_oracle() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let ex = require!(examples(), "HypoDD example data");
+    // (example, files, observations, pairs, value mismatches)
+    let cases: [(&str, &[&str], usize, usize, usize); 3] = [
+        (
+            "example1",
+            &["station.dat", "El16.pha", "ph2dt.inp"],
+            2012,
+            101,
+            0,
+        ),
+        (
+            "example2",
+            &["station.dat", "Calaveras.pha", "ph2dt.inp"],
+            66456,
+            2956,
+            0,
+        ),
+        // An event has two P picks at a station. The oracle writes both
+        // when the event leads a pair and the first one otherwise; the port
+        // keeps the first, so three observations carry another pick (each
+        // checked to have the oracle's value that the other pick gives).
+        (
+            "example3",
+            &["ncsn.sta", "pkf05.pha.84_05.3D", "ph2dt.inp"],
+            112378,
+            6689,
+            3,
+        ),
+    ];
+    for (name, files, n_obs, n_pairs, mismatches) in cases {
+        let dir = scratch(&format!("{name}-ph2dt"));
+        copy(&ex.join(name), &dir, files);
+        let (cmp, unexplained, stats) = ph2dt_both(&dir, "ph2dt.inp");
+        eprintln!("{name}: {cmp:?}");
+        assert!(unexplained.is_empty(), "{name}: {unexplained:?}");
+        assert_eq!(
+            cmp,
+            DtComparison {
+                common: n_obs,
+                only_a: 0,
+                only_b: 0,
+                value_mismatches: mismatches
+            },
+            "{name}"
+        );
+        assert_eq!(stats.linked_pairs, n_pairs, "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// MINOBS above MAXOBS with flagged picks, which let a pair hold more than
+/// MAXOBS observations. Every second pick of example 1 is flagged; MAXOBS
+/// is 5. MINOBS counts the observations a pair could take before the cap,
+/// so pairs may keep fewer than MINOBS. (From MINOBS 18 to 22 a few pairs
+/// at near-tied separations differ; PORTING.md.)
+#[test]
+fn ph2dt_min_obs_above_max_obs_matches_oracle() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ph2dt-flagged");
+    copy(&ex.join("example1"), &dir, &["station.dat"]);
+    let mut k = 0;
+    let flagged: String = read_file(ex.join("example1/El16.pha"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.is_empty() || f[0] == "#" {
+                return format!("{l}\n");
+            }
+            let w: f64 = f[2].parse::<f64>().unwrap().abs();
+            let w = if k % 2 == 1 { -w } else { w };
+            k += 1;
+            format!("{} {} {w:.3} {}\n", f[0], f[1], f[3])
+        })
+        .collect();
+    write_file(dir.join("flag.pha"), &flagged).unwrap();
+    // (MINOBS, pairs, observations) of the oracle.
+    for (min_obs, pairs, obs) in [
+        (4, 101, 1925),
+        (6, 101, 1925),
+        (8, 101, 1925),
+        (25, 26, 716),
+        (30, 12, 373),
+    ] {
+        let inp = format!("p{min_obs}.inp");
+        write_file(
+            dir.join(&inp),
+            &format_ph2dt_inp(&Ph2dtControl {
+                station_file: "station.dat".into(),
+                phase_file: "flag.pha".into(),
+                config: Ph2dtConfig {
+                    min_weight: 0.0,
+                    max_dist: 200.0,
+                    max_sep: 10.0,
+                    max_ngh: 10,
+                    min_lnk: 1,
+                    min_obs,
+                    max_obs: 5,
+                },
+            }),
+        )
+        .unwrap();
+        let (cmp, unexplained, stats) = ph2dt_both(&dir, &inp);
+        assert!(unexplained.is_empty(), "{unexplained:?}");
+        eprintln!("MINOBS {min_obs}: {cmp:?}");
+        assert_eq!(
+            cmp,
+            DtComparison {
+                common: obs,
+                only_a: 0,
+                only_b: 0,
+                value_mismatches: 0
+            },
+            "MINOBS {min_obs}"
+        );
+        assert_eq!(stats.linked_pairs, pairs);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MINOBS above MAXOBS without flagged picks, and its strong neighbours:
+/// the original tests MINOBS, and counts strong neighbours, on the
+/// observations a pair could take before the MAXOBS cap. Ten events on a
+/// north-south line (irregular spacing, so no separations tie), with P
+/// picks at the first 1 to 8 of 8 stations along an east-west line; a pair
+/// shares as many as the poorer event has.
+#[test]
+fn ph2dt_min_obs_counts_observations_before_max_obs() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let dir = scratch("ph2dt-min-obs");
+    let lon_scale = 111.19 * 35f64.to_radians().cos();
+    let stations: String = (0..8)
+        .map(|s| {
+            format!(
+                "S{s:02} 35.00000 {:.5}\n",
+                -118.0 + 5.0 * (s + 1) as f64 / lon_scale
+            )
+        })
+        .collect();
+    write_file(dir.join("station.dat"), &stations).unwrap();
+    let mut phase = String::new();
+    for (i, k) in [1, 2, 3, 4, 5, 6, 8, 8, 3, 4].into_iter().enumerate() {
+        let lat = 35.0 + 0.1 * (i as f64).powf(1.37) / 111.19;
+        phase += &format!(
+            "# 2020 1 1 0 0 {i:.2} {lat:.5} -118.00000 5.0 1.0 0.1 0.1 0.1 {}\n",
+            i + 1
+        );
+        for s in 0..k {
+            let tt = 5.0 * (s + 1) as f64 / 6.0 + 0.003 * i as f64;
+            phase += &format!("S{s:02} {tt:.4} 1.0 P\n");
+        }
+    }
+    write_file(dir.join("phase.dat"), &phase).unwrap();
+    // (MINOBS, MAXOBS, MAXNGH, pairs and observations of the oracle).
+    for (min_obs, max_obs, max_ngh, pairs, obs) in [
+        (4, 2, 20, 15, 30),
+        (6, 3, 20, 3, 9),
+        (8, 3, 20, 1, 3),
+        (2, 1, 20, 36, 36),
+        (4, 2, 1, 5, 10),
+        (4, 2, 2, 8, 16),
+        (3, 3, 1, 7, 21),
+    ] {
+        let inp = format!("p{min_obs}_{max_obs}_{max_ngh}.inp");
+        write_file(
+            dir.join(&inp),
+            &format_ph2dt_inp(&Ph2dtControl {
+                station_file: "station.dat".into(),
+                phase_file: "phase.dat".into(),
+                config: Ph2dtConfig {
+                    min_weight: 0.0,
+                    max_dist: 200.0,
+                    max_sep: 20.0,
+                    max_ngh,
+                    min_lnk: 1,
+                    min_obs,
+                    max_obs,
+                },
+            }),
+        )
+        .unwrap();
+        let (cmp, unexplained, stats) = ph2dt_both(&dir, &inp);
+        let case = format!("MINOBS {min_obs}, MAXOBS {max_obs}, MAXNGH {max_ngh}");
+        assert!(unexplained.is_empty(), "{case}: {unexplained:?}");
+        assert_eq!(
+            cmp,
+            DtComparison {
+                common: obs,
+                only_a: 0,
+                only_b: 0,
+                value_mismatches: 0
+            },
+            "{case}"
+        );
+        assert_eq!(stats.linked_pairs, pairs, "{case}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn example1(dir: &Path, ex: &Path) {
+    copy(
+        &ex.join("example1"),
+        dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+}
+
+#[test]
+fn example1_hypodd_svd_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-svd");
+    example1(&dir, &ex);
+    let (oracle, port) = run_both(&dir, "hypoDD.inp");
+    let ours = &port.reloc;
+    assert_eq!(oracle.id.len(), 16);
+    let s = stats(&location_differences(&oracle, ours));
+    let c = column_differences(&oracle, ours);
+    eprintln!("example1 SVD: {s:?} {c:?}");
+    // Caps by the rule of PORTING.md (1.3 x measured; for printed
+    // quantities at least measured + one print unit + 5%). Measured: RMS
+    // 2.12 / 3.98 m, max 3.48 / 11 m (depths print to 1 m); origin times
+    // 5.0 ms beyond half the print resolution (1 ms); counts 3.8%; RMS
+    // columns 1 ms (printed to 1 ms).
+    assert!(
+        s.rms_h < 2.8 && s.rms_z < 5.2 && s.max_h < 4.6 && s.max_z < 14.3,
+        "{s:?}"
+    );
+    assert!(
+        c.time < 6.5e-3 && c.counts < 0.05 && c.rms < 2.05e-3,
+        "{c:?}"
+    );
+    // Errors after five sets: single ratios spread with the locations
+    // (measured 0.984 to 1.157; caps 1.3 x the deviations from 1);
+    // example1_svd_error_scale pins the scale.
+    let ratios = error_ratios(&oracle, &port, 0.0);
+    assert_eq!(ratios.len(), 48);
+    assert!(
+        ratios.iter().all(|r| (0.979..1.205).contains(r)),
+        "{ratios:?}"
+    );
+    // The first four iterations agree to the print precision (measured RMS
+    // up to 0.53 m horizontally and 0.90 m in depth; bounds 35% above).
+    first_iterations_agree(&dir, "hypoDD.inp", &[(0.72, 1.22); 4], 16);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ratios of the oracle's errors (printed to 0.1 m) to the port's
+/// unrounded ones, over events and components, for oracle errors of at
+/// least `min` m; sorted.
+fn error_ratios(oracle: &RelocTable, port: &Port, min: f64) -> Vec<f64> {
+    let mut ratios = Vec::new();
+    for (i, _) in matched(oracle, &port.reloc) {
+        let k = port.row[&oracle.id[i]];
+        let e = &port.events;
+        for (a, b) in [
+            (&oracle.ex, &e.ex),
+            (&oracle.ey, &e.ey),
+            (&oracle.ez, &e.ez),
+        ] {
+            let r = finite(a[i] / b[k], "error ratio");
+            if a[i] >= min {
+                ratios.push(r);
+            }
+        }
+    }
+    ratios.sort_by(f64::total_cmp);
+    ratios
+}
+
+/// The SVD error scale: after one iteration from the same start both
+/// programs have the same system, so the error ratios are uniform. Their
+/// median distinguishes 1.96 from 2 sigma and M - 4N from M degrees of
+/// freedom (2% and 1%). All 48 errors exceed 5 m, so that their rounding
+/// to 0.1 m stays under 1%; the ratios lie within 0.2% of 1.
+#[test]
+fn example1_svd_error_scale() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-scale");
+    example1(&dir, &ex);
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    ctl.config.iterations.truncate(1);
+    write_file(dir.join("one.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (oracle, port) = run_both(&dir, "one.inp");
+    let ratios = error_ratios(&oracle, &port, 5.0);
+    eprintln!("example1 SVD, one iteration: error ratios {ratios:?}");
+    assert_eq!(ratios.len(), 48);
+    let median = ratios[ratios.len() / 2];
+    // Measured: median 1.00027, all within 0.00198 of 1; caps 1.3 x.
+    assert!((median - 1.0).abs() < 0.00036, "{median}");
+    assert!(
+        ratios.iter().all(|r| (r - 1.0).abs() < 0.0026),
+        "{ratios:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn example1_hypodd_lsqr_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-lsqr");
+    example1(&dir, &ex);
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    ctl.config.solver = Solver::Lsqr;
+    write_file(dir.join("lsqr.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (oracle, port) = run_both(&dir, "lsqr.inp");
+    let ours = &port.reloc;
+    let s = stats(&location_differences(&oracle, ours));
+    let c = column_differences(&oracle, ours);
+    eprintln!("example1 LSQR: {s:?} {c:?}");
+    // Caps by the rule of PORTING.md. Measured: RMS 1.74 / 2.59 m, max
+    // 5.12 / 6 m; origin times within half the print resolution (0 ms
+    // beyond it), counts 3.8%, RMS columns 1 ms.
+    assert!(
+        s.rms_h < 2.3 && s.rms_z < 3.64 && s.max_h < 6.7 && s.max_z < 7.8,
+        "{s:?}"
+    );
+    assert!(
+        c.time < 1.05e-3 && c.counts < 0.05 && c.rms < 2.05e-3,
+        "{c:?}"
+    );
+    // LSQR errors are not reported by default (written as 0).
+    assert!(ours.ex.iter().chain(&ours.ez).all(|&e| e == 0.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Example 2 (308 events, LSQR, events on layer boundaries).
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example2_hypodd_lsqr_statistics() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex2");
+    copy(
+        &ex.join("example2"),
+        &dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+    let (oracle, port) = run_both(&dir, "hypoDD.inp");
+    let d = location_differences(&oracle, &port.reloc);
+    let mut h: Vec<f64> = d.iter().map(|v| v[0].hypot(v[1])).collect();
+    let mut z: Vec<f64> = d.iter().map(|v| v[2].abs()).collect();
+    h.sort_by(f64::total_cmp);
+    z.sort_by(f64::total_cmp);
+    let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
+    eprintln!("example2: median h {mh:.3} m, median z {mz:.3} m");
+    // Measured 11.29 / 47.0 m; caps 1.3 x.
+    assert!(mh < 14.7 && mz < 61.1, "{mh} {mz}");
+    // The first iteration agrees to the print precision (measured RMS
+    // 0.26 m horizontally, 0.46 m in depth; bounds 35% above). Without the
+    // boundary rule of the ray tracer it differs by 2.6 m (PORTING.md).
+    first_iterations_agree(&dir, "hypoDD.inp", &[(0.35, 0.62)], h.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Example 3 (517 events, 25 LSQR iterations) pins the data removal rules:
+/// residual and distance cutoffs remove data for good, and so does a
+/// weight below 1e-5 after reweighting (the catalog weights of the last
+/// two sets are 0.001 and 0.0005).
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example3_hypodd_removal_rules() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex3");
+    copy(
+        &ex.join("example3"),
+        &dir,
+        &[
+            "dt.cc.w1.cc70.n4-40.nn25",
+            "dt.ct",
+            "event.sel",
+            "station.sel",
+            "hypoDD.inp",
+        ],
+    );
+    let (oracle, port) = run_both(&dir, "hypoDD.inp");
+    assert_eq!(matched(&oracle, &port.reloc).len(), 517);
+    // Iterations 1 to 3 agree to the print precision (measured RMS 0.32 to
+    // 0.38 m horizontally and 0.40 to 0.59 m in depth; bounds 35% above
+    // the largest).
+    first_iterations_agree(&dir, "hypoDD.inp", &[(0.51, 0.8); 3], 517);
+    // The kept-data percentages of every iteration (printed as integers).
+    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let theirs = log_percentages(&log);
+    assert_eq!(theirs.len(), 25);
+    assert_eq!(port.log.ct_pct.len(), 25);
+    // Measured at most 0.6 points apart; cap 1 point, the print unit of
+    // the oracle's integer percentages (tighter than the rule's 1.6).
+    for (k, (ct, cc)) in theirs.iter().enumerate() {
+        let (a, b) = (port.log.ct_pct[k], port.log.cc_pct[k]);
+        eprintln!("iteration {}: CT {ct} vs {a:.1}, CC {cc} vs {b:.1}", k + 1);
+        assert!(
+            (a - ct).abs() <= 1.0 && (b - cc).abs() <= 1.0,
+            "iteration {}",
+            k + 1
+        );
+    }
+    // Observations used in the last iteration, by type.
+    let oracle_res = parse_res(&read_file(dir.join("hypoDD.res")).unwrap()).unwrap();
+    let (a, b) = (kind_counts(&oracle_res), kind_counts(&port.res));
+    eprintln!("res counts: oracle {a:?}, port {b:?}");
+    for k in 0..4 {
+        let rel = (a[k] as f64 - b[k] as f64).abs() / a[k] as f64;
+        // Measured at most 0.89% (catalog P); cap 1.2%.
+        assert!(rel < 0.012, "type {}: {} vs {}", k + 1, a[k], b[k]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn synthetic_catalog_matches_oracle() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    require!(binary("hypoDD"), "hypoDD binary");
+    let dir = scratch("synthetic");
+    let cfg = SyntheticConfig {
+        n_events: 25,
+        n_stations: 14,
+        pick_noise: 0.01,
+        seed: 11,
+        ..Default::default()
+    };
+    let s = generate(&cfg).unwrap();
+    write_file(
+        dir.join("station.dat"),
+        &format_stations(&s.stations.code, s.stations.view()).unwrap(),
+    )
+    .unwrap();
+    write_file(
+        dir.join("phase.dat"),
+        &format_phase(s.catalog.view(), s.picks.view(), &s.stations.code).unwrap(),
+    )
+    .unwrap();
+    let p = Ph2dtConfig {
+        max_dist: 200.0,
+        max_sep: 5.0,
+        max_ngh: 10,
+        min_lnk: 8,
+        min_obs: 8,
+        max_obs: 40,
+        min_weight: 0.0,
+    };
+    write_file(
+        dir.join("ph2dt.inp"),
+        &format_ph2dt_inp(&Ph2dtControl {
+            station_file: "station.dat".into(),
+            phase_file: "phase.dat".into(),
+            config: p.clone(),
+        }),
+    )
+    .unwrap();
+    let (cmp, unexplained, _) = ph2dt_both(&dir, "ph2dt.inp");
+    assert!(unexplained.is_empty(), "{unexplained:?}");
+    eprintln!("synthetic ph2dt: {cmp:?}");
+    assert!(cmp.common > 1000);
+    assert_eq!((cmp.only_a, cmp.only_b, cmp.value_mismatches), (0, 0, 0));
+    let stations = parse_stations(&read_file(dir.join("station.dat")).unwrap()).unwrap();
+    let phases = parse_phase(&read_file(dir.join("phase.dat")).unwrap(), &stations.code).unwrap();
+
+    // hypoDD on the oracle's dt.ct and the catalog, SVD and LSQR.
+    write_file(
+        dir.join("event.dat"),
+        &format_events(phases.events.view()).unwrap(),
+    )
+    .unwrap();
+    let set = |damp| IterationSet {
+        niter: 4,
+        wt_ccp: -9.0,
+        wt_ccs: -9.0,
+        wr_ct: 8.0,
+        wd_ct: 5.0,
+        damp,
+        ..Default::default()
+    };
+    for (solver, name) in [(Solver::Svd, "svd"), (Solver::Lsqr, "lsqr")] {
+        let control = HypoddControl {
+            files: HypoddFiles {
+                dt_ct: Some("dt.ct".into()),
+                events: Some("event.dat".into()),
+                stations: Some("station.dat".into()),
+                loc: Some(format!("{name}.loc")),
+                reloc: Some(format!("{name}.reloc")),
+                ..Default::default()
+            },
+            config: HypoddConfig {
+                data: DataTypes::Catalog,
+                min_ds: -999.0,
+                max_ds: -999.0,
+                max_gap: -999.0,
+                solver,
+                iterations: vec![set(5.0), set(5.0)],
+                cluster: 1,
+                ..HypoddConfig::new(cfg.model.clone())
+            },
+        };
+        write_file(
+            dir.join(format!("{name}.inp")),
+            &format_hypodd_inp(&control),
+        )
+        .unwrap();
+        let (oracle, port) = run_both(&dir, &format!("{name}.inp"));
+        let d = location_differences(&oracle, &port.reloc);
+        let n = d.len() as f64;
+        let mean: Vec<f64> = (0..3)
+            .map(|c| d.iter().map(|v| v[c]).sum::<f64>() / n)
+            .collect();
+        let rel: Vec<[f64; 3]> = d
+            .iter()
+            .map(|v| [v[0] - mean[0], v[1] - mean[1], v[2] - mean[2]])
+            .collect();
+        let s = stats(&rel);
+        let c = column_differences(&oracle, &port.reloc);
+        eprintln!("synthetic {name}: centroid shift {mean:?} m; relative {s:?}; {c:?}");
+        // SVD holds the mean shift at zero; LSQR leaves the centroid free,
+        // and its depth is the least constrained quantity. Caps by the rule
+        // of PORTING.md, with print units of 0.1 m horizontally (1e-6
+        // degrees), 1 m in depth and 1 ms in time; counts (measured equal)
+        // within 1%. Measured, SVD: centroid 0.021 / 0.022 / 0 m, relative
+        // RMS 0.377 / 0 m, max 0.618 / 0 m, times 3 ms beyond half the
+        // print resolution, RMS columns equal. LSQR: centroid 0.088 / 0.053
+        // / 0.8 m, relative RMS 0.400 / 0.4 m, max 0.653 / 0.8 m, 3 ms,
+        // RMS columns equal.
+        let (centroid, rms, max) = if solver == Solver::Svd {
+            ([0.13, 0.13, 1.05], [0.5, 1.05], [0.81, 1.05])
+        } else {
+            ([0.2, 0.2, 1.85], [0.52, 1.45], [0.85, 1.85])
+        };
+        assert!((0..3).all(|k| mean[k].abs() < centroid[k]), "{mean:?}");
+        assert!(
+            s.rms_h < rms[0] && s.rms_z < rms[1] && s.max_h < max[0] && s.max_z < max[1],
+            "{s:?}"
+        );
+        assert!(
+            c.time < 4.05e-3 && c.counts < 0.01 && c.rms < 1.05e-3,
+            "{c:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

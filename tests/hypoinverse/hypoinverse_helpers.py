@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from aseis.hypoinverse import CrustModel, distance_azimuth
+from seis.locate.hypoinverse import CrustModel, distance_azimuth
 
 LAT0, LON0 = 38.5, -122.5
 M_PER_DEG = 111190.0

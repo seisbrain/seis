@@ -1,22 +1,22 @@
-"""3D velocity models (``aseis.core.velocity``)."""
+"""3D velocity models (``seis.core.velocity``)."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 import xarray as xr
-from aseis._aseis import nonlinloc as _nll
+from seis._seis import nonlinloc as _nll
 
-from aseis.core import grid as G
-from aseis.core.proj import Projection
-from aseis.core.velocity import (
+from seis.core import grid as G
+from seis.core.proj import Projection
+from seis.core.velocity import (
     check_velocity_grid,
     layered_model,
     layered_to_grid,
     velocity_at,
     velocity_grid,
 )
-from aseis.nonlinloc.core import _layers
+from seis.locate.nonlinloc.core import _layers
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 # interfaces off the nodes and on them

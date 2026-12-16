@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::OnceLock;
 
-use aseis_nonlinloc::{
+use seis_nonlinloc::{
     DuplicatePolicy, Events, GridGeometry, Layer, LocateConfig, Method, ModelGridType,
     OctTreeParams, Picks, Search, Station, TimeGrid, TimeGridMode, TimeGridOptions, WaveType,
     grid2time, locate_events, vel2grid,
@@ -169,6 +169,6 @@ fuzz_target!(|data: &[u8]| {
         .collect();
     if let Ok(out) = locate_events(&picks, &events, &views, &c) {
         assert_eq!(out.len(), offsets.len() - 1);
-        let _ = aseis_nonlinloc::Locations::from_events(&out, c.legacy_nonlinloc);
+        let _ = seis_nonlinloc::Locations::from_events(&out, c.legacy_nonlinloc);
     }
 });

@@ -6,8 +6,8 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::fmm::{fast_marching, fast_marching_2d};
-use aseis_nonlinloc::{
+use seis_nonlinloc::fmm::{fast_marching, fast_marching_2d};
+use seis_nonlinloc::{
     GridGeometry, Solver, Station, TimeGridMode, TimeGridOptions, grid2time,
 };
 use common::Bytes;

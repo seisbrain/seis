@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_pick::{aic, refine};
+use seis_pick::{aic, refine};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

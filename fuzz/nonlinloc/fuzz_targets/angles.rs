@@ -5,7 +5,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::angles::{angles_from_times, pack_split, unpack_split};
+use seis_nonlinloc::angles::{angles_from_times, pack_split, unpack_split};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;

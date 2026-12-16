@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use aseis_hash::{RotationGrid, TableGrid, TakeoffTable};
+use seis_hash::{RotationGrid, TableGrid, TakeoffTable};
 use ndarray::Array1;
 
 include!("../../support/bytes.rs");

@@ -1,4 +1,4 @@
-"""aseis.inventory.response_spectrum against ObsPy's evalresp: every
+"""seis.inventory.response_spectrum against ObsPy's evalresp: every
 bundled response, synthetic responses of every stage type and gain rule,
 and the deliberate differences."""
 
@@ -36,13 +36,13 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
 )
 
-from aseis.inventory import ResponseWarning, fft_frequencies, response_spectrum
+from seis.inventory import ResponseWarning, fft_frequencies, response_spectrum
 
-# Responses evalresp (or ObsPy's code around it) rejects and aseis
+# Responses evalresp (or ObsPy's code around it) rejects and seis
 # evaluates: units that do not chain from stage to stage
 # (TM.SKLT..BHZ_faulty_response), FIR stages without a gain or with
 # decimation on the wrong stage, and ObsPy failing on a stage without
-# units (kepD5Hi47y stage 1). See crates/aseis-response/PORTING.md.
+# units (kepD5Hi47y stage 1). See crates/seis-response/PORTING.md.
 LENIENT = {
     ("TM.SKLT.__.BHZ_faulty_response.xml", "BHZ"),
     ("F1_423_small.xml", "BDF"),
@@ -73,7 +73,7 @@ def _analog_with_denominator(r: Response, start=None, end=None) -> bool:
     )
 
 
-# Input units of motion (crates/aseis-response/src/units.rs).
+# Input units of motion (crates/seis-response/src/units.rs).
 _MOTION = {
     f"{scale}{unit}"
     for scale in ("", "N", "C", "M")
@@ -431,7 +431,7 @@ def test_gain_rule_cases_cover_every_rule():
 def _lenient_cases() -> dict:
     """``(rejected, accepted)``: responses evalresp's consistency checks
     reject, and the same responses made consistent, which evalresp
-    evaluates as aseis evaluates the first."""
+    evaluates as seis evaluates the first."""
     decimated_gain = gain(3, 2.0, units=("COUNTS", "COUNTS"))
     for k, v in dec().items():
         setattr(decimated_gain, k, v)
@@ -474,7 +474,7 @@ LENIENT_CASES = _lenient_cases()
 
 @pytest.mark.parametrize("name", sorted(LENIENT_CASES))
 def test_lenient_where_evalresp_rejects(name):
-    """Consistency checks of evalresp that aseis does not repeat."""
+    """Consistency checks of evalresp that seis does not repeat."""
     rejected, accepted = LENIENT_CASES[name]
     assert isinstance(evalresp(rejected, F, output="VEL"), Exception)
     ref = evalresp(accepted, F, output="VEL")
@@ -523,7 +523,7 @@ def test_rejected_like_evalresp(name):
 
 
 def test_fir_taps_summing_to_zero_are_not_normalized():
-    """evalresp divides by the sum of the taps (0); aseis leaves them."""
+    """evalresp divides by the sum of the taps (0); seis leaves them."""
     taps = (1.0, -1.0, 0.5, -0.5)
     r = response([pz(1), digitizer(2), fir(3, 2.0, 1.0, taps)], 7.0)
     w = 2 * np.pi * F / FS
@@ -541,7 +541,7 @@ def test_fir_taps_summing_to_zero_are_not_normalized():
 )
 def test_analog_coefficients_are_numerator_over_denominator(kind, scale, den):
     """evalresp evaluates analog coefficients wrongly, and ObsPy refuses
-    them without denominators (or without a decimation); aseis evaluates
+    them without denominators (or without a decimation); seis evaluates
     N(s) / D(s)."""
     num = (0.0, 0.0, 1.0)
     for extra in (dec(), {}):
@@ -724,9 +724,9 @@ def test_sensitivity_mismatch_warning_like_evalresp(name, capfd):
 
 def test_singular_digital_filters():
     """A pole on the unit circle at 0 Hz: evalresp returns NaN there,
-    aseis 0 (as for any division by 0). A digital IIR stage whose response
+    seis 0 (as for any division by 0). A digital IIR stage whose response
     is 0 at the sensitivity frequency: evalresp returns NaN everywhere,
-    aseis raises (as evalresp does for poles and zeros)."""
+    seis raises (as evalresp does for poles and zeros)."""
     f = np.array([0.0, 1.0, 5.0])
     stages = [
         coefficients(3, 1.0, 1.0, (1.0,), (1.0, -1.0)),
@@ -750,7 +750,7 @@ def test_singular_digital_filters():
 
 def test_response_list_at_0_hz_only():
     """ObsPy fails without a positive frequency (it looks for the lowest
-    one to check extrapolation); aseis evaluates the spline at 0 Hz, as
+    one to check extrapolation); seis evaluates the spline at 0 Hz, as
     it does on any grid that includes 0 Hz."""
     r = response([response_list(1)], 3.0)
     f = np.array([0.0])

@@ -151,6 +151,48 @@ def test_fit_options(kw):
         np.testing.assert_allclose(fits.radius, s_fits().radius * k, rtol=0.05)
 
 
+def test_spectral_shapes():
+    """The synthetic pulses are Brune's: the default shape fits them best,
+    and the sharper corner of Boatwright (1980) misfits them more, with a
+    lower fc and t* (or, once, fc at its upper bound); its energy has its
+    own finite-bandwidth correction. A shape with an infinite energy
+    (n <= 1.5) keeps its fit and warns about the energy."""
+    d = dataset()
+    brune = s_fits()
+    with pytest.warns(asrc.FitFailedWarning, match="status 4"):
+        boat = asrc.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), gamma=2.0)
+    explicit = asrc.fit_spectra(
+        d.catalog, d.inventory, d.model, s_spectra(), n=2.0, gamma=1.0
+    )
+    pd.testing.assert_frame_equal(explicit, brune, check_exact=True)
+    ok = boat.status == 0
+    assert ok.sum() == 15
+    assert (boat.misfit > 5 * brune.misfit).all()
+    assert (boat.fc[ok] < brune.fc[ok]).all()
+    assert (boat.t_star[ok] < brune.t_star[ok]).all()
+    assert np.isfinite(boat.energy[ok]).all()
+    with pytest.warns(asrc.EnergyFailedWarning, match="energy status 5"):
+        flat = asrc.fit_spectra(
+            d.catalog, d.inventory, d.model, s_spectra(), n=1.4, weighting="uniform"
+        )
+    assert (flat.energy_status == 5).all() and flat.energy.isna().all()
+    assert asrc.ENERGY_STATUS[5].startswith("no finite-bandwidth correction")
+    # The array layer passes the shape on: a spectrum of shape (3, 2) and
+    # fc 4 Hz is recovered with it, not with the default.
+    f = np.geomspace(0.5, 60, 60)
+    per = [[v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
+    coeff = 4 * np.pi * 2500.0 * 3500.0**3 / (2.0 * 0.62)
+    mw = asrc.source_spectrum(f, 3.0, 4.0, 0.01, n=3.0, gamma=2.0)
+    signal = (asrc.seismic_moment(mw) / (coeff * 2e4))[None, :]
+    args = (f, signal, signal * 1e-6, np.ones_like(signal), *per)
+    shaped = asrc.fit_spectra_arrays(*args, n=3.0, gamma=2.0, weighting="uniform")
+    brune_fit = asrc.fit_spectra_arrays(*args, weighting="uniform")
+    assert shaped["status"][0] == 0
+    np.testing.assert_allclose(shaped["fc"], 4.0, rtol=1e-5)
+    np.testing.assert_allclose(shaped["mw"], 3.0, atol=1e-6)
+    assert abs(brune_fit["fc"][0] - 4.0) > 0.1
+
+
 def test_failed_fits_warn_and_keep_their_rows():
     d = dataset()
     with pytest.warns(asrc.FitFailedWarning, match="status 5"):
@@ -233,6 +275,8 @@ def test_missing_station_coordinates_warn():
         ("ok", dict(density=0.0), "density"),
         ("ok", dict(free_surface=-1.0), "free_surface"),
         ("ok", dict(weighting="snr"), "weighting"),
+        ("ok", dict(n=0.0), "n must"),
+        ("ok", dict(gamma=-2.0), "gamma"),
     ],
 )
 def test_bad_fit_inputs(spec, kw, match):

@@ -259,7 +259,7 @@ reference:
         - source.moment_magnitude
         - source.seismic_moment
         - source.energy_magnitude
-        - source.brune_spectrum
+        - source.source_spectrum
         - source.radiation_pattern
         - source.SourceWarning
     - title: Files and formats

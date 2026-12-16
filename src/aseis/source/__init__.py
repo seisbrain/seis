@@ -1,8 +1,9 @@
 """
 Earthquake source parameters and magnitudes.
 
-Displacement spectra of P or S windows (`spectra()`), Brune fits with
-whole-path attenuation and their source parameters (`fit_spectra()`:
+Displacement spectra of P or S windows (`spectra()`), fits of a source
+model with whole-path attenuation (Brune's by default, or any shape of
+`source_spectrum()`) and their source parameters (`fit_spectra()`:
 Mw, fc, t*, M0, radius, stress drop, radiated energy, Me, apparent
 stress), event averages (`source_parameters()`) written to catalogs as
 ``Mw`` and ``Me`` magnitudes (`spectral_magnitudes()`), peak ground
@@ -34,7 +35,6 @@ from aseis.source.core import (
     PHASE,
     SPECTRUM_STATUS,
     STATUS,
-    brune_spectrum,
     energy_magnitude,
     fit_spectra,
     fit_spectra_arrays,
@@ -49,6 +49,7 @@ from aseis.source.core import (
     radiation_pattern,
     seismic_moment,
     source_parameters,
+    source_spectrum,
     spectra,
     spectra_arrays,
     spectral_magnitudes,
@@ -71,7 +72,6 @@ __all__ = [
     "MissingWaveformWarning",
     "SourceWarning",
     "SpectrumSkippedWarning",
-    "brune_spectrum",
     "energy_magnitude",
     "fit_spectra",
     "fit_spectra_arrays",
@@ -86,6 +86,7 @@ __all__ = [
     "radiation_pattern",
     "seismic_moment",
     "source_parameters",
+    "source_spectrum",
     "spectra",
     "spectra_arrays",
     "spectral_magnitudes",

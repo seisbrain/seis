@@ -1,5 +1,5 @@
-//! Brune fits of fuzzed spectra: an error or one fit per spectrum, its
-//! parameters within their bounds when it succeeds.
+//! Source-model fits (any shape) of fuzzed spectra: an error or one fit
+//! per spectrum, its parameters within their bounds when it succeeds.
 #![no_main]
 
 mod common;
@@ -73,6 +73,8 @@ fuzz_target!(|data: &[u8]| {
         fc_max: b.bool().then(|| b.f64(5.0, 100.0)),
         max_misfit: b.bool().then(|| b.f64(0.0, 1.0)),
         energy_freq_min: b.bool().then(|| b.f64(0.0, 5.0)),
+        n: if b.bool() { 2.0 } else { b.f64(0.0, 6.0) },
+        gamma: if b.bool() { 1.0 } else { b.f64(0.0, 6.0) },
         ..FitParams::default()
     };
     if let Ok(fits) = fit_spectra(&x, &p) {
@@ -81,6 +83,11 @@ fuzz_target!(|data: &[u8]| {
             // An energy, and only an energy, with energy status 0.
             assert_eq!(f.energy_status == 0, f.energy > 0.0 && f.energy.is_finite());
             assert_eq!(f.energy_status == 1, f.status != 0 && f.mw.value.is_nan());
+            // Status 5 never for the Brune shape (its statuses are as
+            // before the shapes were added).
+            if f.energy_status == 5 {
+                assert!(!p.shape().is_brune(), "{p:?} {f:?}");
+            }
         }
         for f in fits.iter().filter(|f| f.status == 0) {
             assert!(f.mw.value.is_finite() && f.fc.value > 0.0);

@@ -138,7 +138,12 @@ def test_public_array_functions_match_the_bindings():
             "n_iqr",
         ),
         (lambda: _src.moment_magnitude(np.ones((2, 2))), "dimension"),
-        (lambda: _src.brune_magnitude(ONE, np.ones(2), ONE, np.ones(3)), "elements"),
+        (lambda: _src.source_magnitude(ONE, np.ones(2), ONE, np.ones(3)), "elements"),
+        (lambda: _src.source_magnitude(ONE, ONE, ONE, ONE, n=0.0), "n must"),
+        (lambda: _src.source_magnitude(ONE, ONE, ONE, ONE, gamma=-1.0), "gamma"),
+        (lambda: _src.check_fit_params(n=np.nan), "n must"),
+        (lambda: _src.check_fit_params(gamma=0.0), "gamma"),
+        (lambda: fit_call(n="two"), "n"),
         (lambda: _src.check_fit_params(mw_variability=-1.0), "mw_variability"),
         (lambda: _src.check_spectra_params(taper_halfwidth=0.6), "taper_halfwidth"),
     ],
@@ -175,6 +180,7 @@ def test_check_params_accept_defaults():
     _src.check_fit_params()
     _src.check_local_params(distance_correction="bakun_joyner_1984")
     assert set(asrc.STATUS) == set(range(7))
+    assert set(asrc.ENERGY_STATUS) == set(range(6))
     assert asrc.LIMITS["max_rows"] > 0
 
 
@@ -222,6 +228,39 @@ def test_fuzz_fit_spectra(nf, per, spec):
     out = check(lambda: _src.fit_spectra(f, s, noise, np.abs(s), *p))
     if out is not None:
         assert out["status"].shape == (1,)
+
+
+shape_values = st.one_of(
+    st.floats(allow_nan=True, allow_infinity=True, width=64), st.floats(0.05, 20.0)
+)
+
+
+@FUZZ
+@given(st.integers(4, 30), shape_values, shape_values, values, values)
+def test_fuzz_shapes(nf, n, gamma, mw, fc):
+    """Any shape: ValueError for an invalid one; otherwise a fit with its
+    statuses, and a spectrum of the inputs' shape."""
+    f = np.geomspace(0.5, 30, nf)
+    s = np.exp(-f / 5)[None, :].copy()
+    per = [np.array([v]) for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3000.0)]
+    out = check(
+        lambda: _src.fit_spectra(
+            f, s, s * 0.01, np.ones_like(s), *per, ONE * 0.6, n=n, gamma=gamma
+        )
+    )
+    valid = all(np.isfinite(v) and v > 0 for v in (n, gamma))
+    assert (out is not None) == valid
+    if out is not None:
+        assert out["status"].shape == (1,)
+        assert out["energy_status"][0] in asrc.ENERGY_STATUS
+    spec = check(
+        lambda: _src.source_magnitude(
+            f, f * 0 + mw, f * 0 + fc, f * 0, n=n, gamma=gamma
+        )
+    )
+    assert (spec is not None) == valid
+    if spec is not None:
+        assert spec.shape == f.shape
 
 
 @FUZZ

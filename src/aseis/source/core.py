@@ -39,7 +39,8 @@ from aseis.source._warnings import (
 #: kg/m³, ``free_surface``, ``radiation_p``, ``radiation_s``,
 #: ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff``
 #: in m, ``weighting``, ``radius_constant``, ``t_star_min``,
-#: ``t_star_max`` in s, ``fc_min``, ``fc_max`` in Hz, ``mw_variability``,
+#: ``t_star_max`` in s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and
+#: ``gamma``, ``mw_variability``,
 #: ``max_misfit``, ``energy_freq_min``, ``energy_freq_max`` in Hz), the
 #: averages (``n_iqr``) and local magnitudes (``distance_correction``,
 #: ``ml_window_length`` in s). ``phase`` is the default phase of
@@ -75,6 +76,8 @@ _FIT = (
     "t_star_max",
     "fc_min",
     "fc_max",
+    "n",
+    "gamma",
     "mw_variability",
     "max_misfit",
     "energy_freq_min",
@@ -219,14 +222,17 @@ def energy_magnitude(energy):
     return _elementwise(_src.energy_magnitude, energy)
 
 
-def brune_spectrum(frequency, mw, fc, t_star):
+def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
     """
-    The Brune (1970) source spectrum with whole-path attenuation, in
-    moment-magnitude units as the fits use it:
-    ``Mw - (2/3) log10(1 + (f / fc)^2) - (2/3) π f t* log10(e)``.
+    The source spectrum with whole-path attenuation, in moment-magnitude
+    units as the fits use it:
+    ``Mw - (2/3) (1/γ) log10(1 + (f / fc)^(γ n)) - (2/3) π f t* log10(e)``.
 
-    The moment spectrum is ``M0 / (1 + (f / fc)^2) · exp(-π f t*)``;
-    this is its `moment_magnitude()`.
+    The moment spectrum is ``M0 / (1 + (f / fc)^(γ n))^(1/γ) · exp(-π f
+    t*)``; this is its `moment_magnitude()`. The default, ``n = 2`` and
+    ``γ = 1``, is Brune's; ``n = 2`` and ``γ = 2`` is Boatwright's, with a
+    sharper corner. Without attenuation (``t_star=0``) the moment falls as
+    ``f^-n`` above the corner and is ``M0 / 2^(1/γ)`` at it.
 
     Parameters
     ----------
@@ -238,13 +244,34 @@ def brune_spectrum(frequency, mw, fc, t_star):
         Corner frequency (Hz).
     t_star : float or array_like
         Attenuation time t* (s).
+    n : float, optional
+        High-frequency fall-off (default 2).
+    gamma : float, optional
+        Corner sharpness γ (default 1).
 
     Returns
     -------
     float or numpy.ndarray
         The spectrum in magnitude units, of the broadcast shape.
+
+    Notes
+    -----
+    The general shape is eq. 5 of Prieto et al. (2004); ``γ = 1`` is
+    Brune (1970) and ``γ = 2`` Boatwright (1980).
+
+    Examples
+    --------
+    >>> import aseis.source as asrc
+    >>> brune = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0)
+    >>> boatwright = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
+    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # (2/3) log10(2) / γ
+    (0.2007, 0.1003)
     """
-    return _elementwise(_src.brune_magnitude, frequency, mw, fc, t_star)
+    params = DEFAULTS.collect(locals(), ["n", "gamma"])
+    _src.check_fit_params(**params)
+    return _elementwise(
+        lambda *a: _src.source_magnitude(*a, **params), frequency, mw, fc, t_star
+    )
 
 
 def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
@@ -694,14 +721,16 @@ def fit_spectra_arrays(
     t_star_max=None,
     fc_min=None,
     fc_max=None,
+    n=None,
+    gamma=None,
     mw_variability=None,
     max_misfit=None,
     energy_freq_min=None,
     energy_freq_max=None,
 ) -> dict[str, np.ndarray]:
     """
-    Brune fits of displacement spectra and their source parameters, as
-    arrays (the method of `fit_spectra()`).
+    Source-model fits of displacement spectra and their source
+    parameters, as arrays (the method of `fit_spectra()`).
 
     Parameters
     ----------
@@ -728,7 +757,7 @@ def fit_spectra_arrays(
         As for `fit_spectra()`.
     spreading_exponent, spreading_cutoff, weighting, radius_constant : optional
         As for `fit_spectra()`.
-    t_star_min, t_star_max, fc_min, fc_max : optional
+    t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
         As for `fit_spectra()`.
     mw_variability, max_misfit, energy_freq_min, energy_freq_max : optional
         As for `fit_spectra()`.
@@ -780,6 +809,8 @@ def fit_spectra(
     t_star_max=None,
     fc_min=None,
     fc_max=None,
+    n=None,
+    gamma=None,
     mw_variability=None,
     max_misfit=None,
     energy_freq_min=None,
@@ -787,22 +818,24 @@ def fit_spectra(
     **kwargs,
 ) -> pd.DataFrame:
     """
-    Fit the Brune source model with whole-path attenuation to each combined
-    spectrum, and derive its source parameters, as SourceSpec does.
+    Fit a source model with whole-path attenuation (Brune's by default) to
+    each combined spectrum, and derive its source parameters, as
+    SourceSpec does.
 
     Each spectrum is corrected for geometric spreading and converted to
     moment-magnitude units, ``Mw(f) = (2/3) (log10(C G(r, f) S(f)) - 9.1)``
     with the moment coefficient ``C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F
     R)`` (source and receiver density and phase velocity, free-surface
     factor F, radiation coefficient R), and fitted by weighted least
-    squares with `brune_spectrum()` for Mw, the corner frequency fc and
-    t*. The derived parameters: M0 (`seismic_moment()`), the source
-    radius ``a = k β / fc`` (β the S velocity at the source), the static
-    stress drop ``Δσ = 7 M0 / (16 a³)`` (Eshelby, 1957), the quality
-    factor ``Q = T / t*``, the radiated energy (Boatwright et al., 2002;
-    Lancieri et al., 2012, with the finite-bandwidth correction of Di
-    Bona & Rovelli, 1988), its `energy_magnitude()` and the apparent
-    stress ``σa = μ Er / M0`` (``μ = ρ β²``).
+    squares with `source_spectrum()` of the shape ``n``, ``gamma`` for
+    Mw, the corner frequency fc and t*. The derived parameters: M0
+    (`seismic_moment()`), the source radius ``a = k β / fc`` (β the S
+    velocity at the source), the static stress drop ``Δσ = 7 M0 / (16
+    a³)`` (Eshelby, 1957), the quality factor ``Q = T / t*``, the radiated
+    energy (Boatwright et al., 2002; Lancieri et al., 2012, with the
+    finite-bandwidth correction of Di Bona & Rovelli, 1988, of the fitted
+    shape), its `energy_magnitude()` and the apparent stress
+    ``σa = μ Er / M0`` (``μ = ρ β²``).
 
     Parameters
     ----------
@@ -824,11 +857,12 @@ def fit_spectra(
         Average radiation pattern coefficients (default 0.52 and 0.62,
         Boore & Boatwright, 1984).
     geometric_spreading : str, optional
-        ``"r_power_n"`` (default, ``G = r^n``) or ``"boatwright"``
+        ``"r_power_n"`` (default, ``G = r^p``) or ``"boatwright"``
         (Boatwright et al., 2002: ``r`` within ``spreading_cutoff``, then
         ``r0 (r / r0)^γ(f)``, γ from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
     spreading_exponent : float, optional
-        Exponent n of ``"r_power_n"`` (default 1).
+        Exponent p of ``"r_power_n"`` (default 1; not the spectral
+        fall-off ``n``).
     spreading_cutoff : float, optional
         Hinge distance of ``"boatwright"`` (m, default 50000).
     weighting : str, optional
@@ -843,6 +877,15 @@ def fit_spectra(
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).
         Given bounds hold even when the starting value is outside them.
+    n, gamma : float, optional
+        Shape of the source spectrum, fixed in the fit (`source_spectrum()`):
+        the high-frequency fall-off n (default 2) and the corner sharpness
+        γ (default 1), Brune's; ``gamma=2`` is Boatwright's. The
+        radius constants are those of circular-source models with an ω²
+        fall-off, so fc of another shape gives a radius and stress drop not
+        directly comparable with Brune's; compare shapes by ``misfit``. With
+        ``n <= 1.5`` the shape's energy is infinite and the radiated energy
+        has `ENERGY_STATUS` 5.
     mw_variability : float, optional
         Allowed Mw above and below the spectrum's range (default 0.1).
     max_misfit : float, optional

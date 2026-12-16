@@ -1,6 +1,7 @@
-//! Fitting the Brune (1970) source model with whole-path attenuation to
-//! displacement spectra, and the source parameters of each fit, following
-//! SourceSpec (Satriano, 2025; `ssp_inversion.py`, `ssp_radiated_energy.py`).
+//! Fitting a source model with whole-path attenuation to displacement
+//! spectra (Brune, 1970, by default; any [`Shape`]), and the source
+//! parameters of each fit, following SourceSpec (Satriano, 2025;
+//! `ssp_inversion.py`, `ssp_radiated_energy.py`).
 //!
 //! For each spectrum:
 //!
@@ -8,7 +9,7 @@
 //!    `M(f) = C G(r, f) U(f)` (N·m), with the geometric spreading `G`
 //!    ([`Spreading`]) and the moment coefficient `C` ([`moment_coefficient`]),
 //!    and then magnitudes, `Y(f) = (2/3)(log10 M(f) - 9.1)`.
-//! 2. [`brune_magnitude`] is fitted to `Y` in weighted least squares, the
+//! 2. [`Shape::magnitude`] is fitted to `Y` in weighted least squares, the
 //!    weights those of the spectra (noise weighting) or 1, within
 //!    SourceSpec's bounds and from its initial values: `fc0` the first
 //!    maximum of the weight above 0.5, `Mw0` the mean of `Y` from the
@@ -24,7 +25,9 @@
 //! 4. Derived parameters: `M0`, the source radius, the static stress drop,
 //!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
 //!    2002; Lancieri et al. 2012) with the finite-bandwidth correction, the
-//!    apparent stress and the energy magnitude.
+//!    apparent stress and the energy magnitude. The finite-bandwidth
+//!    correction of the energy is that of the fitted shape
+//!    ([`Shape::energy_fraction`]).
 
 use std::f64::consts::PI;
 
@@ -33,9 +36,8 @@ use rayon::prelude::*;
 
 use crate::error::{Result, SourceError, at_most, non_negative, positive, same_len};
 use crate::model::{
-    S_TO_P_ENERGY, Spreading, apparent_stress, brune_gradient, brune_magnitude, energy_magnitude,
-    finite_bandwidth_correction, moment_coefficient, quality_factor, seismic_moment, source_radius,
-    static_stress_drop,
+    S_TO_P_ENERGY, Shape, Spreading, apparent_stress, energy_magnitude, moment_coefficient,
+    quality_factor, seismic_moment, source_radius, static_stress_drop,
 };
 use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS};
 
@@ -45,7 +47,7 @@ pub const DENSITY: f64 = 2500.0;
 
 /// Status codes of the radiated energy of a fit (0 is success); without
 /// it the energy, Me and apparent stress are NaN.
-pub const ENERGY_STATUS: [(i64, &str); 5] = [
+pub const ENERGY_STATUS: [(i64, &str); 6] = [
     (0, "energy computed"),
     (1, "no fit (status 1, 2 or 6)"),
     (
@@ -57,6 +59,11 @@ pub const ENERGY_STATUS: [(i64, &str); 5] = [
         "not positive: the noise energy is at least the signal energy",
     ),
     (4, "not finite: the integrals overflow"),
+    (
+        5,
+        "no finite-bandwidth correction: the shape's energy is infinite (n <= 1.5) \
+         or its share in the band cannot be evaluated (n just above 1.5, gamma below 2e-8)",
+    ),
 ];
 
 /// Status codes of a fit (0 is success).
@@ -133,6 +140,10 @@ pub struct FitParams {
     pub fc_min: Option<f64>,
     /// Upper bound of fc (Hz); `None`: a decade above its initial value.
     pub fc_max: Option<f64>,
+    /// High-frequency fall-off `n` of the source spectrum ([`Shape`]).
+    pub n: f64,
+    /// Corner sharpness `γ` of the source spectrum ([`Shape`]).
+    pub gamma: f64,
     /// Relative widening of the Mw bounds.
     pub mw_variability: f64,
     /// Largest misfit of a fit; `None` for no limit.
@@ -159,6 +170,8 @@ impl Default for FitParams {
             t_star_max: 0.25,
             fc_min: None,
             fc_max: None,
+            n: Shape::BRUNE.n,
+            gamma: Shape::BRUNE.gamma,
             mw_variability: 0.1,
             max_misfit: None,
             energy_freq_min: None,
@@ -196,6 +209,7 @@ impl FitParams {
         {
             return Err(SourceError::invalid("fc_max must be above fc_min"));
         }
+        self.shape().validate()?;
         non_negative("mw_variability", self.mw_variability)?;
         if let Some(m) = self.max_misfit {
             positive("max_misfit", m)?;
@@ -228,6 +242,15 @@ impl FitParams {
             SpreadingModel::Boatwright => Spreading::Boatwright {
                 cutoff: self.spreading_cutoff,
             },
+        }
+    }
+
+    /// The shape of the source spectrum.
+    #[must_use]
+    pub fn shape(&self) -> Shape {
+        Shape {
+            n: self.n,
+            gamma: self.gamma,
         }
     }
 
@@ -374,11 +397,11 @@ pub struct Optimum {
 }
 
 /// The weighted sum of squared residuals at `(mw, fc, t*)`.
-fn cost(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3]) -> f64 {
+fn cost(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3], shape: Shape) -> f64 {
     f.iter()
         .zip(y)
         .zip(w)
-        .map(|((&f, &y), &w)| w * (y - brune_magnitude(f, q[0], q[1], q[2])).powi(2))
+        .map(|((&f, &y), &w)| w * (y - shape.magnitude(f, q[0], q[1], q[2])).powi(2))
         .sum()
 }
 
@@ -431,15 +454,22 @@ fn invert(a: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
 }
 
 /// `Jᵀ W J` and `Jᵀ W r` at `q`, by `(Mw, ln fc, t*)` when `log_fc`.
-fn normal(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3], log_fc: bool) -> ([[f64; 3]; 3], [f64; 3]) {
+fn normal(
+    f: &[f64],
+    y: &[f64],
+    w: &[f64],
+    q: [f64; 3],
+    log_fc: bool,
+    shape: Shape,
+) -> ([[f64; 3]; 3], [f64; 3]) {
     let mut a = [[0.0; 3]; 3];
     let mut b = [0.0; 3];
     for ((&f, &y), &w) in f.iter().zip(y).zip(w) {
-        let mut g = brune_gradient(f, q[1]);
+        let mut g = shape.gradient(f, q[1]);
         if log_fc {
             g[1] *= q[1];
         }
-        let r = y - brune_magnitude(f, q[0], q[1], q[2]);
+        let r = y - shape.magnitude(f, q[0], q[1], q[2]);
         for i in 0..3 {
             b[i] += w * g[i] * r;
             for j in 0..3 {
@@ -450,12 +480,18 @@ fn normal(f: &[f64], y: &[f64], w: &[f64], q: [f64; 3], log_fc: bool) -> ([[f64;
     (a, b)
 }
 
-/// The weighted least-squares fit of [`brune_magnitude`] to `(f, y, w)`
-/// within `bounds` (`[(Mw), (fc), (t*)]`, fc bounds positive): a grid
-/// search over `(fc, t*)` with the best `Mw` in closed form, refined by
-/// bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`.
+/// The weighted least-squares fit of the `shape` ([`Shape::magnitude`])
+/// to `(f, y, w)` within `bounds` (`[(Mw), (fc), (t*)]`, fc bounds
+/// positive): a grid search over `(fc, t*)` with the best `Mw` in closed
+/// form, refined by bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`.
 #[must_use]
-pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Optimum {
+pub fn fit_shape(
+    f: &[f64],
+    y: &[f64],
+    w: &[f64],
+    bounds: [(f64, f64); 3],
+    shape: Shape,
+) -> Optimum {
     let [(m_lo, m_hi), (f_lo, f_hi), (t_lo, t_hi)] = bounds;
     let total: f64 = w.iter().sum();
     let n_grid = 80;
@@ -467,7 +503,7 @@ pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Op
             let ts = t_lo + (t_hi - t_lo) * b as f64 / (n_grid - 1) as f64;
             let mut num = 0.0;
             for (k, &fk) in f.iter().enumerate() {
-                g[k] = brune_magnitude(fk, 0.0, fc, ts);
+                g[k] = shape.magnitude(fk, 0.0, fc, ts);
                 num += w[k] * (y[k] - g[k]);
             }
             let mw = (num / total).clamp(m_lo, m_hi);
@@ -487,7 +523,7 @@ pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Op
     let mut lambda = 1e-3;
     for _ in 0..200 {
         let q = [x[0], x[1].exp(), x[2]];
-        let (a, b) = normal(f, y, w, q, true);
+        let (a, b) = normal(f, y, w, q, true, shape);
         // Parameters at a bound with the descent pointing out stay there.
         let free: [bool; 3] = std::array::from_fn(|i| {
             !((x[i] <= lower[i] && b[i] < 0.0) || (x[i] >= upper[i] && b[i] > 0.0))
@@ -504,7 +540,7 @@ pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Op
             };
             let trial: [f64; 3] =
                 std::array::from_fn(|i| (x[i] + step[i]).clamp(lower[i], upper[i]));
-            let st = cost(f, y, w, [trial[0], trial[1].exp(), trial[2]]);
+            let st = cost(f, y, w, [trial[0], trial[1].exp(), trial[2]], shape);
             if st < s {
                 let gain = (s - st) / s.max(1e-300);
                 x = trial;
@@ -521,7 +557,7 @@ pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Op
     }
     let params = [x[0], x[1].exp(), x[2]];
     let n = f.len();
-    let (a, _) = normal(f, y, w, params, false);
+    let (a, _) = normal(f, y, w, params, false, shape);
     let errors = match invert(&a) {
         Some(inv) if n > 3 => {
             let s2 = s / (n - 3) as f64;
@@ -572,7 +608,13 @@ fn start(f: &[f64], y: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 
     } else {
         1e-6
     };
-    let mw = (lo - lo.abs() * v, hi + hi.abs() * v);
+    let mut mw = (lo - lo.abs() * v, hi + hi.abs() * v);
+    // A corner more gradual than Brune's (γ < 1) lowers the spectrum below
+    // fc by up to (2/3) log10(2) (1/γ - 1) more: room for its plateau.
+    let gamma = p.gamma;
+    if gamma < 1.0 {
+        mw.1 += 2.0 / 3.0 * std::f64::consts::LOG10_2 * (1.0 / gamma - 1.0);
+    }
     if !(mw.0.is_finite() && mw.1.is_finite() && fc0.is_finite() && fc0 > 0.0) {
         return None;
     }
@@ -652,7 +694,8 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let Some(bounds) = start(&f, &y, &w, p) else {
         return Fit::failed(2, n);
     };
-    let opt = fit_brune(&f, &y, &w, bounds);
+    let shape = p.shape();
+    let opt = fit_shape(&f, &y, &w, bounds, shape);
     let [mw, fc, ts] = opt.params;
     let [e_mw, e_fc, e_ts] = opt.errors;
     let (fc_lo, fc_hi) = bounds[1];
@@ -700,9 +743,13 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             Phase::P => 1.0 + S_TO_P_ENERGY,
             Phase::S => 1.0 + 1.0 / S_TO_P_ENERGY,
         };
-        let er = 8.0 * PI * c * c * medium[3] * medium[4] * total * integral
-            / finite_bandwidth_correction(fb[fb.len() - 1], fc);
-        if !er.is_finite() {
+        let fraction = shape.energy_fraction(fb[fb.len() - 1], fc);
+        let er = 8.0 * PI * c * c * medium[3] * medium[4] * total * integral / fraction;
+        // Brune's fraction is positive for any finite fc (an infinite fc
+        // gives an energy that is not finite, status 4, for every shape).
+        if !shape.is_brune() && fc.is_finite() && (fraction.is_nan() || fraction <= 0.0) {
+            (f64::NAN, 5)
+        } else if !er.is_finite() {
             (f64::NAN, 4)
         } else if er > 0.0 {
             (er, 0)
@@ -798,10 +845,12 @@ pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::moment_magnitude;
+    use crate::model::{brune_magnitude, moment_magnitude};
     use approx::assert_relative_eq;
     use ndarray::{Array1, Array2};
     use proptest::prelude::*;
+
+    const BOUNDS: [(f64, f64); 3] = [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)];
 
     fn grid() -> Vec<f64> {
         (0..60).map(|k| 0.5 * 10f64.powf(k as f64 * 0.04)).collect()
@@ -815,13 +864,19 @@ mod tests {
             .map(|&f| brune_magnitude(f, 2.5, 4.0, 0.02))
             .collect();
         let w = vec![1.0; f.len()];
-        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)]);
+        let o = fit_shape(&f, &y, &w, BOUNDS, Shape::BRUNE);
         assert_relative_eq!(o.params[0], 2.5, epsilon = 1e-8);
         assert_relative_eq!(o.params[1], 4.0, max_relative = 1e-7);
         assert_relative_eq!(o.params[2], 0.02, epsilon = 1e-9);
         assert!(o.misfit < 1e-8);
         // Bounds hold: a t* above the truth's upper bound is clamped.
-        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.03, 0.25)]);
+        let o = fit_shape(
+            &f,
+            &y,
+            &w,
+            [(2.0, 3.0), (0.4, 40.0), (0.03, 0.25)],
+            Shape::BRUNE,
+        );
         assert_relative_eq!(o.params[2], 0.03, epsilon = 1e-12);
     }
 
@@ -856,16 +911,11 @@ mod tests {
             })
             .collect();
         let w = vec![1.0; f.len()];
-        let o = fit_brune(&f, &y, &w, [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)]);
+        let o = fit_shape(&f, &y, &w, BOUNDS, Shape::BRUNE);
         assert!(o.errors.iter().all(|e| e.is_finite() && *e > 0.0));
         assert_relative_eq!(o.misfit, 0.01, max_relative = 0.05);
         // Too few points for errors.
-        let o = fit_brune(
-            &f[..3],
-            &y[..3],
-            &w[..3],
-            [(2.0, 3.0), (0.4, 40.0), (0.001, 0.25)],
-        );
+        let o = fit_shape(&f[..3], &y[..3], &w[..3], BOUNDS, Shape::BRUNE);
         assert!(o.errors.iter().all(|e| e.is_infinite()));
     }
 
@@ -893,13 +943,18 @@ mod tests {
     }
 
     fn case(mw: f64, fc: f64, ts: f64, r: f64, n: usize) -> Case {
+        shaped_case(mw, fc, ts, r, n, Shape::BRUNE)
+    }
+
+    /// [`case`] with spectra of the given shape.
+    fn shaped_case(mw: f64, fc: f64, ts: f64, r: f64, n: usize, shape: Shape) -> Case {
         let f = Array1::from(grid());
         let p = FitParams::default();
         let coeff = moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
         let row: Vec<f64> = f
             .iter()
             .map(|&f| {
-                seismic_moment(brune_magnitude(f, mw, fc, ts))
+                seismic_moment(shape.magnitude(f, mw, fc, ts))
                     / (coeff * p.spreading().factor(r, f))
             })
             .collect();
@@ -1030,6 +1085,124 @@ mod tests {
             max_relative = 1e-12
         );
         assert_eq!(fits[1], fit);
+    }
+
+    #[test]
+    fn fits_recover_each_shape_and_its_energy() {
+        let shapes = [
+            Shape::BRUNE,
+            Shape::BOATWRIGHT,
+            Shape { n: 3.0, gamma: 1.0 },
+            Shape { n: 2.5, gamma: 2.0 },
+            Shape { n: 1.8, gamma: 1.5 },
+        ];
+        let fit_with = |c: &Case, s: Shape| {
+            let p = FitParams {
+                weighting: Weighting::Uniform,
+                n: s.n,
+                gamma: s.gamma,
+                ..FitParams::default()
+            };
+            fit_spectra(&inputs(c), &p).unwrap()[0]
+        };
+        for truth in shapes {
+            let c = shaped_case(2.8, 3.0, 0.015, 20_000.0, 1, truth);
+            let fit = fit_with(&c, truth);
+            assert_eq!((fit.status, fit.energy_status), (0, 0), "{truth:?}");
+            assert_relative_eq!(fit.mw.value, 2.8, epsilon = 1e-7);
+            assert_relative_eq!(fit.fc.value, 3.0, max_relative = 1e-6);
+            assert_relative_eq!(fit.t_star.value, 0.015, epsilon = 1e-8);
+            // The band's energy, corrected with the shape's fraction, is the
+            // whole spectrum's: ∫ (2π f Ω(f))² df = 4π² Ω0² fc³ B(a, b) / (γn).
+            let gn = truth.gamma * truth.n;
+            let (a, b) = (3.0 / gn, (2.0 * truth.n - 3.0) / gn);
+            let beta = (libm::lgamma(a) + libm::lgamma(b) - libm::lgamma(a + b)).exp();
+            let omega0 =
+                seismic_moment(2.8) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
+            let integral = 4.0 * PI * PI * omega0 * omega0 * 27.0 * beta / gn;
+            let closed = 8.0 * PI * 0.25 * 2700.0 * 3500.0 * (1.0 + 1.0 / 15.6) * integral;
+            // The band 0.5 Hz to fmax holds R(fmax) - R(0.5 Hz) of it;
+            // the correction divides by R(fmax), so the energy below the
+            // band stays missing. Less the 1e-12 noise energy; the
+            // trapezoids on the 0.04-decade grid are 0.1-0.15% high.
+            let fmax = *c.f.last().unwrap();
+            let kept = 1.0 - truth.energy_fraction(0.5, 3.0) / truth.energy_fraction(fmax, 3.0);
+            assert_relative_eq!(
+                fit.energy,
+                closed * kept * (1.0 - 1e-12),
+                max_relative = 2e-3
+            );
+            // The shape of the truth has the smallest misfit: fixed shapes
+            // compared by misfit recover n and γ.
+            let best = shapes
+                .iter()
+                .min_by(|x, y| {
+                    fit_with(&c, **x)
+                        .misfit
+                        .total_cmp(&fit_with(&c, **y).misfit)
+                })
+                .unwrap();
+            assert_eq!(*best, truth);
+        }
+        // Brune's closed form agrees with the general one.
+        let omega0 = 1e-3;
+        assert_relative_eq!(
+            crate::model::brune_velocity_integral(omega0, 3.0),
+            4.0 * PI * PI * omega0 * omega0 * 27.0 * (PI / 4.0),
+            max_relative = 1e-12
+        );
+    }
+
+    #[test]
+    fn default_params_are_the_brune_shape() {
+        // The fit reaches the model only through `Shape`, whose Brune case
+        // is the Brune functions bit for bit (`model::tests`), so the
+        // default fit is unchanged.
+        let p = FitParams {
+            n: 2.0,
+            gamma: 1.0,
+            ..FitParams::default()
+        };
+        assert_eq!(p, FitParams::default());
+        assert!(p.shape().is_brune());
+    }
+
+    #[test]
+    fn gradual_corners_reach_their_plateau() {
+        // Below fc a gradual corner is further below its plateau than the
+        // Mw bounds of SourceSpec's start allow; the shape widens them.
+        for gamma in [0.5, 0.3, 0.25] {
+            let s = Shape { n: 2.0, gamma };
+            let c = shaped_case(2.0, 3.0, 0.015, 20_000.0, 1, s);
+            let p = FitParams {
+                weighting: Weighting::Uniform,
+                n: s.n,
+                gamma,
+                ..FitParams::default()
+            };
+            let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+            assert_eq!(fit.status, 0, "{gamma}");
+            assert_relative_eq!(fit.mw.value, 2.0, epsilon = 1e-6);
+            assert_relative_eq!(fit.fc.value, 3.0, max_relative = 1e-5);
+        }
+    }
+
+    #[test]
+    fn divergent_shapes_have_no_energy() {
+        // n <= 1.5: the energy of the whole spectrum is infinite, so the
+        // band's energy cannot be corrected; the fit itself stands.
+        let s = Shape { n: 1.4, gamma: 1.0 };
+        let c = shaped_case(2.8, 3.0, 0.015, 20_000.0, 1, s);
+        let p = FitParams {
+            weighting: Weighting::Uniform,
+            n: s.n,
+            gamma: s.gamma,
+            ..FitParams::default()
+        };
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+        assert_eq!((fit.status, fit.energy_status), (0, 5));
+        assert!(fit.energy.is_nan() && fit.me.is_nan());
+        assert_relative_eq!(fit.fc.value, 3.0, max_relative = 1e-6);
     }
 
     #[test]
@@ -1166,6 +1339,22 @@ mod tests {
             },
             FitParams {
                 free_surface: 0.0,
+                ..FitParams::default()
+            },
+            FitParams {
+                n: 0.0,
+                ..FitParams::default()
+            },
+            FitParams {
+                gamma: -1.0,
+                ..FitParams::default()
+            },
+            FitParams {
+                gamma: f64::NAN,
+                ..FitParams::default()
+            },
+            FitParams {
+                n: f64::INFINITY,
                 ..FitParams::default()
             },
         ] {

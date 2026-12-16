@@ -86,7 +86,7 @@ settings! { SpectraParams {
 settings! { FitParams {
     phase as PhaseName, weighting as WeightingName, geometric_spreading as SpreadingName,
     spreading_exponent, spreading_cutoff, free_surface, radiation_p, radiation_s,
-    radius_constant, t_star_min, t_star_max, fc_min, fc_max, mw_variability,
+    radius_constant, t_star_min, t_star_max, fc_min, fc_max, n, gamma, mw_variability,
     max_misfit, energy_freq_min, energy_freq_max,
 } }
 
@@ -215,7 +215,7 @@ fn spectra<'py>(
     Ok(out)
 }
 
-/// Fits of the Brune model to displacement spectra and the source
+/// Fits of the source model (Brune's by default) to displacement spectra and the source
 /// parameters of each (see the crate, module ``fit``): ``frequency`` (Hz,
 /// 1-D), ``signal``, ``noise`` (m·s) and ``weight`` (2-D, spectra by
 /// frequencies) and per spectrum ``distance`` (m), ``travel_time`` (s),
@@ -555,15 +555,24 @@ fn energy_magnitude<'py>(
     elementwise(py, [(energy, "energy")], |[e]| model::energy_magnitude(e))
 }
 
-/// The Brune model in magnitude units at ``frequency`` (Hz).
+/// The source spectrum of shape ``(n, gamma)`` (default Brune's) in
+/// magnitude units at ``frequency`` (Hz).
 #[pyfunction]
-fn brune_magnitude<'py>(
+#[pyo3(signature = (frequency, mw, fc, t_star, *, n=None, gamma=None))]
+fn source_magnitude<'py>(
     py: Python<'py>,
     frequency: &Bound<'py, PyAny>,
     mw: &Bound<'py, PyAny>,
     fc: &Bound<'py, PyAny>,
     t_star: &Bound<'py, PyAny>,
+    n: Option<f64>,
+    gamma: Option<f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let shape = model::Shape {
+        n: n.unwrap_or(model::Shape::BRUNE.n),
+        gamma: gamma.unwrap_or(model::Shape::BRUNE.gamma),
+    };
+    shape.validate().map_err(value_error)?;
     elementwise(
         py,
         [
@@ -572,7 +581,7 @@ fn brune_magnitude<'py>(
             (fc, "fc"),
             (t_star, "t_star"),
         ],
-        |[f, m, c, t]| model::brune_magnitude(f, m, c, t),
+        move |[f, m, c, t]| shape.magnitude(f, m, c, t),
     )
 }
 
@@ -655,7 +664,7 @@ fn status_dict<'py>(py: Python<'py>, codes: &[(i64, &str)]) -> PyResult<Bound<'p
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m;
         spectra, fit_spectra, summarize, peaks, horizontals, wood_anderson, local_magnitudes,
-        moment_magnitude, seismic_moment, energy_magnitude, brune_magnitude, local_magnitude,
+        moment_magnitude, seismic_moment, energy_magnitude, source_magnitude, local_magnitude,
         radiation_pattern, check_spectra_params, check_fit_params, check_local_params,
     );
     let py = m.py();

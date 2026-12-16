@@ -170,7 +170,9 @@ def test_brune_model_and_conversions_match_sourcespec():
     f = np.geomspace(0.1, 50, 30)
     for mw, fc, ts in [(2.0, 10.0, 0.01), (4.5, 0.8, 0.05)]:
         want = s["ssp_spectral_model"].spectral_model(f, mw, fc, ts)
-        np.testing.assert_allclose(asrc.brune_spectrum(f, mw, fc, ts), want, atol=1e-12)
+        np.testing.assert_allclose(
+            asrc.source_spectrum(f, mw, fc, ts), want, atol=1e-12
+        )
     m0 = np.array([1e10, 3e14, 5e19])
     np.testing.assert_allclose(
         asrc.moment_magnitude(m0), s["ssp_util"].moment_to_mag(m0), atol=1e-12

@@ -9,7 +9,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/seis/blob/main/LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Fseis-b4441f)](https://seisbrain.github.io/seis/)
 
-**A complete earthquake seismology environment.**
+**seis: the Seismic Environment of Integrated Software.**
 
 Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays. The programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto as Octo, FilterPicker and ObsPy's waveform processing) are rewritten in Rust.
 

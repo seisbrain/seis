@@ -25,6 +25,8 @@ print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
 print(fm.comments[0].text)
 ```
 
+With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread, so expect the dip and rake to differ from 30/60/90 by up to that much. Compare mechanisms by the rotation angle between them, not by strike, dip and rake.
+
 Lower hemisphere; filled: up, open: down:
 
 ```{python}

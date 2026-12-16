@@ -518,7 +518,7 @@ impl Setting for Projection {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         let p = value
             .cast::<PyProjection>()
-            .map_err(|_| expected(name, "an seis Projection", value))?;
+            .map_err(|_| expected(name, "a seis Projection", value))?;
         Ok(p.get().inner.clone())
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

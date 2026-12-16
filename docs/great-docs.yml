@@ -65,10 +65,14 @@ user_guide:
   - section: Get started
     contents:
       - installation.qmd
+      - basics.qmd
       - workflow.qmd
+      - check_picks.qmd
   - section: Waveforms
     contents:
       - waveform.qmd
+      - xcorr.qmd
+      - dvv.qmd
   - section: Inventory
     contents:
       - inventory.qmd
@@ -94,7 +98,6 @@ user_guide:
       - source.qmd
   - section: Reference
     contents:
-      - basics.qmd
       - cli.qmd
 
 # The about-notes (background, validation, licences) and the developer pages

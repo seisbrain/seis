@@ -11,7 +11,7 @@ import obspy
 
 import seis
 
-st = seis.read()                 # ObsPy's example stream, as an seis Stream
+st = seis.read()                 # ObsPy's example stream, as a seis Stream
 inv = obspy.read_inventory()      # and its inventory
 out = st.remove_response(inv, output="VEL", water_level=60)
 print(type(out).__name__, out[0].data.dtype, f"peak {abs(out[0].data).max():.3g} m/s")

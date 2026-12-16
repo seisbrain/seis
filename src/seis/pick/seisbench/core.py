@@ -216,7 +216,7 @@ def detections_table(detections) -> pd.DataFrame:
 
 def annotations(stream) -> Stream:
     """
-    SeisBench's annotations (``model.annotate(stream)``) as an seis Stream.
+    SeisBench's annotations (``model.annotate(stream)``) as a seis Stream.
 
     Parameters
     ----------
@@ -299,7 +299,7 @@ def characteristic(model, stream, **params) -> Stream:
     -----
     SeisBench preprocesses in place with ObsPy's methods, whose seis
     versions return a new stream instead, and seis's trace data is
-    read-only; an seis Stream is therefore given to SeisBench as a plain
+    read-only; a seis Stream is therefore given to SeisBench as a plain
     ObsPy Stream with writable copies of its data (`seis.waveform.to_obspy()`).
 
     Examples
@@ -354,7 +354,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
 
     Notes
     -----
-    An seis Stream is given to SeisBench as a plain ObsPy Stream, as in
+    A seis Stream is given to SeisBench as a plain ObsPy Stream, as in
     `characteristic()`.
 
     Examples

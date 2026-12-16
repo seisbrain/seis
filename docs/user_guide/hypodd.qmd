@@ -78,7 +78,7 @@ len(dt)
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight.
-- **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](waveform.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
+- **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 
 ## Choose the main options
 

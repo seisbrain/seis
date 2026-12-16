@@ -1,0 +1,77 @@
+---
+title: "Measure velocity changes (dv/v)"
+---
+
+
+`wf.stretching`, `wf.mwcs`, `wf.wcc` and `wf.dtw` measure the relative velocity change, dv/v, of current waveforms against a reference: repeating-event codas, or noise correlation functions. dv/v is a fraction, positive when waves travel faster (arrivals come earlier). Filter the waveforms first, and for noise correlate and stack them: the functions only measure.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a reference and current correlation functions"
+from seis import examples
+
+# Synthetic correlation functions stand in for your own: lags -80 to 80 s at
+# 20 Hz, 0.5 to 2 Hz, and four current ones of known dv/v with noise.
+truth = [0.004, -0.002, 0.0, 0.006]
+reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2, correlation=True)
+```
+
+```{python}
+import seis.waveform as wf
+
+lags = dict(zero_lag="center", side="both", lag_window=(10.0, 60.0))
+stretched = wf.stretching(reference, current, freqmin=0.5, freqmax=2.0, **lags)
+stretched
+```
+
+Each method returns one row per current trace and takes the same lag window:
+
+```{python}
+import pandas as pd
+
+tables = {
+    "stretching": stretched,
+    "mwcs": wf.mwcs(reference, current, window_length=10.0, freqmin=0.5, freqmax=2.0, **lags),
+    "wcc": wf.wcc(reference, current, window_length=10.0, **lags),
+    "dtw": wf.dtw(reference, current, max_dvv=0.02, b=10, **lags),
+}
+pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth).round(4)
+```
+
+| Keyword | Meaning |
+|---|---|
+| `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
+| `lag_window` | `(min_lag, max_lag)` in seconds: the coda after the direct waves and before the noise |
+| `side` | `"causal"` (default), `"acausal"`, or `"both"` sides of a correlation function |
+
+: Lag keywords {tbl-colwidths="[18,82]"}
+
+The reference and the current traces must have the same sampling rate and number of samples. A trace that does not, or that has gaps, keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvWarning` counts them.
+
+## Choose a method
+
+| Method | Use for |
+|---|---|
+| `wf.stretching` | small changes, the same over the lag window, on broadband codas |
+| `wf.mwcs` | delays in a chosen frequency band, as in MSNoise; the per-window delays show whether the change is the same at all lags |
+| `wf.wcc` | per-window delays in the time domain, without choosing a band |
+| `wf.dtw` | large or lag-dependent changes: the warping path follows delays of more than half a period, where window methods skip cycles; `b` smooths it (it follows `|dv/v|` up to `1 / b`) |
+
+: Which method when {tbl-colwidths="[18,82]"}
+
+How each method works: [About waveform processing](../about/waveform.qmd#velocity-changes-dvv).
+
+## Look at the per-window delays
+
+The `*_arrays` functions take numpy arrays and also return the per-window delays (`wf.mwcs_arrays`, `wf.wcc_arrays`) or the warping path (`wf.dtw_arrays`). Delays that leave the line of the others point to a skipped cycle or a change that differs with lag:
+
+```{python}
+import numpy as np
+
+data = np.array([tr.data for tr in current])
+rate = reference.stats.sampling_rate  # Hz
+out = wf.mwcs_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+                     freqmin=0.5, freqmax=2.0, lag_window=(10.0, 60.0), side="both")
+pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
+              "used": out["used"][0]}).round(4).head()
+```

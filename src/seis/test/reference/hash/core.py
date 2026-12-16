@@ -65,7 +65,7 @@ class Mechanism:
 
 
 def _velocity_file(path, model: xr.Dataset) -> None:
-    """MK_TABLE's velocity file (km, km/s) of an seis 1D model (m, m/s)."""
+    """MK_TABLE's velocity file (km, km/s) of a seis 1D model (m, m/s)."""
     model = km_model(model)
     tops = model["depth"].values
     bottom = max(200.0, float(tops[-1]) + 100.0)

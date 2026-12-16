@@ -1,6 +1,14 @@
 ---
-title: "Conventions"
+title: "Key concepts"
 ---
+
+::: {.callout-tip title="In short"}
+- **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
+- **Results:** every function returns a new object and leaves its input as it was; [Results](#results).
+- **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
+- **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
+- **Files:** `seis.io` reads and writes data files; waveforms with `seis.read`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
+:::
 
 What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations:
 
@@ -16,9 +24,16 @@ What every program takes and returns, in which units. The location, relocation a
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
 - **Out:** the same kind (event tables for Octo's pick-table input); `core.to_obspy`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: obsplus pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
-- **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface: `grow.relocate_tables` and `hdd.relocate_tables` return one row per event, `octo.associate_tables` takes and returns PyOcto's DataFrames.
-- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples.
-- **Read:** picks, each event's preferred origin (else its last) and its arrivals. Pick evaluation status is not read, so rejected picks are used: drop them first ([Check the picks](workflow.qmd#check-the-picks)).
+- **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface, where the natural input is a table that is not a catalog:
+
+  | Function | Takes | Returns |
+  |---|---|---|
+  | `grow.relocate_tables` | an events DataFrame (GrowClust's event list), stations and differential times | one DataFrame row per event: its new location, errors and status |
+  | `hdd.relocate_tables` | a catalog or event tables, stations and differential times | one DataFrame row per event: its new location, errors and status |
+  | `octo.associate_tables` | pick and station DataFrames shaped like PyOcto's, in m | PyOcto-shaped events and assignments, in m |
+
+- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays: `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
+- **Read:** picks, each event's preferred origin (else its last) and its arrivals. Pick evaluation status is not read, so rejected picks are used: drop them first ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
 ## Stations
@@ -111,11 +126,16 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `aio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
 
-The notation of the equations in the about notes, where receivers are placed, how uncertainties become standard deviations and the sign of differential times are in [About shared conventions](../about/conventions.qmd).
+The notation of the equations in the about notes, where receivers are placed, how uncertainties become standard deviations and the sign of differential times are in [About the shared methods](../about/conventions.qmd).
 
 ## Results
 
-Every program returns the kind it was given, whatever its options, and never changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were. The result is a new object that shares unchanged objects (picks, earlier origins) with the input, so deep-copy before editing those.
+Every program returns the kind it was given, whatever its options, and never changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
+
+What is guaranteed, and what is not:
+
+- **Guaranteed:** every function and method returns a new object and leaves its input as it was; trace data (`tr.data`) and the arrays of results are read-only.
+- **Not locked:** other attributes can still be assigned. `tr.stats` stays editable (as in ObsPy), and a catalog result shares its unchanged parts (picks, earlier origins) with the input, so editing a pick of the result edits the input's. Copy before editing those: `tr.copy()`, `catalog.copy()`.
 
 ## Event tables
 
@@ -133,7 +153,7 @@ origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```
 
-Pass tables between programs, then `core.to_obspy(tables)` at the end. Uncertainties carry their confidence level: 68.27 for one sigma, 95 for HypoDD, 50 for GrowClust's bootstrap MAD; HASH converts them to standard deviations and takes one without a level as one sigma. The tables, their columns, units and ids are described in [`seis.core.EventTables`](../reference/core.EventTables.qmd). The [Workflow](workflow.qmd) builds them from your own DataFrames.
+Pass tables between programs, then `core.to_obspy(tables)` at the end. Uncertainties carry their confidence level: 68.27 for one sigma, 95 for HypoDD, 50 for GrowClust's bootstrap MAD; HASH converts them to standard deviations and takes one without a level as one sigma. The tables, their columns, units and ids are described in [`seis.core.EventTables`](../reference/core.EventTables.qmd). The [Tutorial](workflow.qmd) builds them from your own DataFrames.
 
 ## Warnings
 
@@ -142,6 +162,30 @@ Problems with single events or picks never stop a run: each kind gives one warni
 ## Threads and reproducibility
 
 Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count, and programs with random steps take a `seed`.
+
+## Import aliases
+
+Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). Aliases start with `a` where the plain name is taken (the builtin `hash`, the standard library's `io`, the usual variables `pick`, `inv` and `src`).
+
+| Import | Module |
+|---|---|
+| `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory` |
+| `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
+| `import seis.inventory as ainv` | StationXML and instrument responses |
+| `import seis.io as aio` | one reader and writer per kind of data |
+| `import seis.pick as apick` | pickers, triggers and polarities |
+| `import seis.pick.seisbench as asb` | SeisBench's deep-learning pickers (`sb` stays free for SeisBench itself) |
+| `import seis.associate.octo as octo` | Octo phase association |
+| `import seis.locate.hypoinverse as hypo` | Hypoinverse location |
+| `import seis.locate.nonlinloc as nll` | NonLinLoc location |
+| `import seis.locate.growclust as grow` | GrowClust relocation |
+| `import seis.locate.hypodd as hdd` | HypoDD relocation |
+| `import seis.source as asrc` | source parameters and magnitudes |
+| `import seis.source.hash as ahash` | HASH focal mechanisms |
+| `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
+| `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names; `import seis.core.warnings as aw` |
+
+: {.table-stack}
 
 ## Example data
 

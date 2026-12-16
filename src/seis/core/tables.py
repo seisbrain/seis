@@ -218,7 +218,7 @@ class EventTables:
     located = hypo.locate(own, ex.inventory, ex.model)
     ```
 
-    More in [Inputs and outputs](../user-guide/basics.qmd#event-tables).
+    More in [Key concepts](../user-guide/basics.qmd#event-tables).
     """
 
     #: The names of the tables that were not read (empty, but not empty

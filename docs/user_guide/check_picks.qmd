@@ -1,0 +1,59 @@
+---
+title: "Check your picks"
+---
+
+The programs take the picks as given. Before locating your own picks, check four things:
+
+- **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
+- **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
+- **Stations:** a pick takes its channel's coordinates, else those of its station's first channel. Picks at unknown stations are left out with a `MissingStationWarning`.
+- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id`; for picks without events, check `tables.picks` after [association](workflow.qmd#associate) the same way.
+
+The example picks with four problem picks added stand in for yours:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: the example's picks and four problem picks"
+import pandas as pd
+
+from seis import core, examples
+
+ex = examples.load()
+picks = core.to_tables(ex.catalog).picks
+stations = core.channel_table(ex.inventory)
+first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
+problems = pd.DataFrame([
+    first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
+    first | {"resource_id": "smi:local/bhz", "channel": "BHZ",
+             "time": first["time"] + pd.Timedelta("20ms")},
+    first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
+    first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
+])
+raw = pd.concat([picks, problems], ignore_index=True)
+```
+
+`select.phase_kind` gives the kind each program reads a hint as, and `select.missing_stations` the stations without coordinates:
+
+```{python}
+from seis.core import select
+
+kind = select.phase_kind(raw["phase_hint"])  # "P", "S", or "" (not used)
+unknown = select.missing_stations(raw, stations)  # NET.STA codes
+repeated = raw.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])
+print("status:", raw["evaluation_status"].value_counts().to_dict())
+print("unused phase hints:", sorted(set(raw["phase_hint"][kind == ""])))
+print("unknown stations:", unknown)
+print("repeated station and phase:", int((repeated & (kind != "")).sum()))
+```
+
+Drop the rejected picks, the unused hints and the unknown stations, and keep the first reading of each station and phase (or the channel you trust most):
+
+```{python}
+known = ~(raw["network"] + "." + raw["station"]).isin(unknown)
+ok = raw[(raw["evaluation_status"] != "rejected") & (kind != "") & known]
+once = ok.assign(kind=select.phase_kind(ok["phase_hint"]))
+usable = ok[~once.duplicated(["event_id", "network", "station", "kind"])]
+print(len(raw), "picks,", len(usable), "kept")
+```
+
+`usable` then goes to [association](workflow.qmd#associate) or, grouped by `event_id`, straight to [location](workflow.qmd#locate).

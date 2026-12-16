@@ -43,7 +43,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 
 The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
 
-- **Cross-correlation times:** [measure them on waveforms](waveform.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
+- **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
 - **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Both kinds for one station and phase:** both are used, and the catalog one counts as fully correlated in the pair's similarity. To rank pairs by measured correlations alone, drop the catalog rows that a cross-correlation row duplicates, or give them a lower `cc`.
 

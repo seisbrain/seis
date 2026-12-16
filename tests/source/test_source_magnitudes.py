@@ -161,7 +161,7 @@ def test_wood_anderson_matches_obspy():
 
 
 def test_wood_anderson_returns_seis_waveforms():
-    """ObsPy input gives an seis Stream, whose methods return new objects."""
+    """ObsPy input gives a seis Stream, whose methods return new objects."""
     import seis
 
     tr = Trace(np.ones(100), header={"sampling_rate": 50.0})

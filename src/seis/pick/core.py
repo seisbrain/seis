@@ -253,7 +253,7 @@ def characteristic(stream, method: str = "recursive", **params):
     Returns
     -------
     seis.Stream or seis.Trace
-        Of the kind of ``stream`` (an seis one for any ObsPy input): a new
+        Of the kind of ``stream`` (a seis one for any ObsPy input): a new
         trace for each trace, with a copy of its stats, whose data are its
         function (float64), with the gaps of a trace with gaps kept as
         masked samples, which hold NaN, so that `trigger_onset_arrays()`

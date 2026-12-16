@@ -67,7 +67,7 @@ The table has the columns of the shared pick schema, as `seis.pick`'s tables do,
 
 ## Plot the characteristic functions
 
-`characteristic(model, st)` runs `model.annotate(st)` and returns an seis Stream of the model's probabilities, one trace per instrument and output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+`characteristic(model, st)` runs `model.annotate(st)` and returns a seis Stream of the model's probabilities, one trace per instrument and output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
 cf = asb.characteristic(model, st)
@@ -102,7 +102,7 @@ To keep SeisBench's own output, call the model and convert:
 ```python
 import seis.waveform as wf
 
-plain = wf.to_obspy(st)  # an seis Stream as ObsPy's, writable copies; SeisBench needs one
+plain = wf.to_obspy(st)  # a seis Stream as ObsPy's, writable copies; SeisBench needs one
 output = model.classify(plain)
 picks = asb.picks_table(output.picks)
 cf = asb.annotations(model.annotate(plain))

@@ -10,10 +10,6 @@ Background on `seis.source`: its method, validation and licences. To use it, see
 - **Wood-Anderson simulation and local magnitude:** ObsPy 1.5.2 (`obspy.signal.invsim`: the Wood-Anderson poles and zeros, `simulate_seismometer`, `estimate_magnitude`).
 - **Horizontal peaks:** the definitions of gmprocess (USGS): larger, geometric mean, vector sum, RotD50 and RotD100 (Boore et al., 2006; Boore, 2010).
 
-## How it was made
-
-The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
-
 ## Method
 
 The spectra, the fit and the derived parameters follow SourceSpec; the local magnitude follows ObsPy. Every quantity is in SI units except in the ML formulas, which keep their published units (amplitudes in mm or nm, distances in km); seis takes amplitudes and distances in m and converts at its boundary.
@@ -130,6 +126,10 @@ with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the s
 
 **Horizontal peaks** (Boore et al., 2006; Boore, 2010): RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 
+## How it was made
+
+The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
+
 ## ML between agencies {#ml-between-agencies}
 
 `asrc.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value Uhrhammer & Collins (1990) measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
@@ -212,7 +212,7 @@ Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), t
 - Eshelby, J. D. (1957). The determination of the elastic field of an ellipsoidal inclusion. *Proc. R. Soc. Lond. A*, 241, 376–396.
 - Hanks, T. C., & Kanamori, H. (1979). A moment magnitude scale. *JGR*, 84(B5), 2348–2350. doi:10.1029/JB084iB05p02348
 - Hutton, L. K., & Boore, D. M. (1987). The ML scale in southern California. *BSSA*, 77(6), 2074–2094.
-- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://www.isc.ac.uk/docs/papers/download/Summary_WG_recommendations_20130327.pdf>
+- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). Linked from the ISC page on IASPEI standards, <https://www.isc.ac.uk/standards/magnitudes/>
 - Ide, S., & Beroza, G. C. (2001). Does apparent stress vary with earthquake size? *GRL*, 28(17), 3349–3352.
 - Kaneko, Y., & Shearer, P. M. (2014). Seismic source spectra and estimated stress drop derived from cohesive-zone models of circular subshear rupture. *GJI*, 197(2), 1002–1015.
 - Lancieri, M., Madariaga, R., & Bonilla, F. (2012). Spectral scaling of the aftershocks of the Tocopilla 2007 earthquake in northern Chile. *GJI*, 189(1), 469–480.

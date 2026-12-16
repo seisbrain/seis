@@ -12,7 +12,7 @@ The velocity-change (dv/v) measurements are coda wave interferometry [@snieder20
 
 ## How it was made
 
-The methods were rewritten in Rust from ObsPy's and SciPy's code and called from Python. `seis.Trace` and `seis.Stream` subclass ObsPy's classes; the methods below are overridden and every other method is ObsPy's, unchanged. Each overridden method takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`, and writes ObsPy's `stats.processing` entry.
+The methods were rewritten in Rust from ObsPy's and SciPy's code and called from Python. `seis.Trace` and `seis.Stream` subclass ObsPy's classes; the methods below run in Rust. Each takes ObsPy's arguments plus `legacy_obspy=False`, and writes ObsPy's `stats.processing` entry. ObsPy's other methods that change a trace or stream (`resample`, `decimate`, `interpolate`, `simulate`, `trigger`, `rotate`, `stack`, `attach_response`, `sort`, `append`, ...) are overridden to run ObsPy's code on a copy and return it (see [Immutable objects](#immutable-objects)).
 
 | Method | In Rust | Runs ObsPy's code |
 |---|---|---|
@@ -24,7 +24,7 @@ The methods were rewritten in Rust from ObsPy's and SciPy's code and called from
 | `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
 | `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`{.gd-no-link}; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
 
-float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`; with `inplace=True`, float64 data is processed in its own memory without a copy. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects. `remove_response` and `remove_sensitivity` are described in [About instrument responses](inventory.qmd).
+float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code, on a copy with writable data. The Rust kernels read the read-only data without copying it and write their results into new arrays. ObsPy's own code calling these methods for their effect in place (`Stream.get_gaps` sorting, plotting trimming its copy) still gets that effect: the object it holds takes the new data and stats, as writable copies; no array is written to. `remove_response` and `remove_sensitivity` are described in [About instrument responses](inventory.qmd).
 
 A stream's traces are processed in parallel; results do not depend on the number of threads.
 
@@ -215,11 +215,13 @@ All four recover the dv/v put in to 2e-4 to 1e-3 on these data.
 
 ## Differences from ObsPy
 
-### Methods return new objects
+### Immutable objects
 
-ObsPy's processing methods change the trace they are called on and return it. seis's (the methods in the table above, and `remove_response` and `remove_sensitivity`) return a new `Trace` or `Stream` and leave the input unchanged; the methods seis does not override, such as `resample` and `decimate`, are ObsPy's and still change it in place. In-place changes are a common source of silent mistakes: a stream filtered for one purpose is filtered for every other part of the program that holds it, and processing a stream twice (in a notebook cell run again, say) applies the step twice. With new objects, a variable keeps what it was assigned; the price is memory for the copy, which `inplace=True` avoids where it matters.
+ObsPy's methods change the trace or stream they are called on and return it. seis objects are immutable: every function and method returns a new object and leaves its input unchanged, and trace data is read-only (`tr.data[0] = 1` raises `ValueError`, as in DASCore). In-place changes are ObsPy's most common source of silent mistakes: a stream filtered for one purpose is filtered for every other part of the program that holds it, processing a stream twice (a notebook cell run again, say) applies the step twice, and a function that "only reads" a stream may have trimmed or merged it. With immutable objects a variable keeps what it was assigned, and a function's input is the same after the call.
 
-The cost of the choice is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on an seis Stream it silently does nothing. Hand such code `wf.to_obspy(st)`, plain ObsPy objects that share the data arrays.
+Read-only data also makes sharing safe, which pays for the copies: `copy()` shares the samples, `trim` and `slice` without padding return views, and `merge` and `Stream.__init__` share the data of traces they leave as they are. Assigning `tr.data = x` stores a read-only view of `x` (`x` itself keeps its flag), so `tr.data = tr.data * 2` is the way to change samples. The methods ObsPy chains (`sort`, `append`, `extend`, `insert`, `remove`, `reverse`, `clear`, `cutout`, `+=`) return a new stream too; `pop`, `st[i] = tr` and `del st[i]`, which return no stream, edit the list as Python's lists do.
+
+The cost is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on an seis Stream it silently does nothing, and code that writes into `tr.data` raises. Hand such code `wf.to_obspy(st)`: plain ObsPy objects with writable copies of the data (one copy of every sample).
 
 ### Other differences
 

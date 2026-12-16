@@ -108,8 +108,15 @@ def calls(kind: str, obj, tmp_path) -> dict:
 
 
 def public_methods(cls) -> set[str]:
+    """ObsPy's and seis's public methods (not those other packages add, as
+    obsplus adds ``Stream.get_waveforms``)."""
     names = {n for n in dir(cls) if not n.startswith("_")}
     names = {n for n in names if callable(getattr(cls, n))}
+    names = {
+        n
+        for n in names
+        if getattr(getattr(cls, n), "__module__", "").split(".")[0] in ("obspy", "seis")
+    }
     dunders = {"__add__", "__mul__", "__truediv__", "__mod__", "__iadd__"}
     dunders |= {"__getitem__", "__setitem__", "__delitem__"}
     return names | {n for n in dunders if hasattr(cls, n)}
@@ -197,3 +204,27 @@ def test_overrides_are_documented():
             if name.startswith("_") or not inspect.isfunction(func):
                 continue
             assert func.__doc__ and "Returns\n" in func.__doc__, (cls, name)
+
+
+def test_waveform_producers_return_immutable_seis_objects():
+    # Audit finding 18: functions that make waveforms return seis objects
+    # (read-only data, methods that return new objects), not ObsPy's.
+    import seis.examples as ex
+    import seis.pick as pick
+    import seis.source as src
+
+    st = example()
+    before = snapshot(st)
+    outs = {
+        "characteristic": pick.characteristic(st, "classic", sta=0.5, lta=5.0),
+        "wood_anderson": src.wood_anderson(st, motion="velocity"),
+        "make_source": ex.make_source(1, 2).stream,
+        "make_dvv_pair": Stream([ex.make_dvv_pair()[0], *ex.make_dvv_pair()[1]]),
+    }
+    assert snapshot(st) == before
+    for name, out in outs.items():
+        assert type(out) is Stream and len(out), name
+        assert all(type(tr) is Trace for tr in out), name
+        assert not any(tr.data.flags.writeable for tr in out), name
+        with pytest.raises(ValueError, match="read-only"):
+            out[0].data[0] = 1.0

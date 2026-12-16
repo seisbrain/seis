@@ -252,7 +252,8 @@ def annotations(stream) -> Stream:
 
 
 def _plain(stream) -> obspy.Stream:
-    """``stream`` as a plain ObsPy Stream (no data copied), for SeisBench."""
+    """``stream`` as a plain ObsPy Stream with writable copies of the data, which
+    SeisBench changes in place."""
     if not isinstance(stream, obspy.Stream):
         raise TypeError(
             f"SeisBench models take an obspy Stream, not {type(stream).__name__}"

@@ -66,7 +66,7 @@ def prepare(case, inputs, impl):
     if case != "remove_response":
         return inputs
     inventory, obspy_stream, seis_stream = inputs
-    return inventory, (seis_stream if impl == "seis" else obspy_stream).copy()
+    return inventory, (seis_stream if impl == "seis" else obspy_stream.copy())
 
 
 def _first_removal(read, trace_class, path, channel):
@@ -81,7 +81,7 @@ def _first_removal(read, trace_class, path, channel):
 def run_seis(case, inputs, threads):
     if case == "remove_response":
         inventory, stream = inputs
-        stream.remove_response(inventory, inplace=True, **RESPONSE)
+        stream.remove_response(inventory, **RESPONSE)
     elif case == "read":
         seis.read_inventory(inputs[0])
     else:

@@ -15,7 +15,7 @@ sys.path.insert(0, str(top))
 from benchmarks import plots as bp
 ```
 
-`seis.Stream` methods against ObsPy's `Stream` methods on the same streams of 100,000-sample traces (float64, 100 Hz). Both change the stream in place: ObsPy's methods always do, seis's with `inplace=True`; each repetition gets a fresh copy, made untimed. The merge case cuts each trace into three pieces with an overlap and a gap.
+`seis.Stream` methods against ObsPy's `Stream` methods on the same streams of 100,000-sample traces (float64, 100 Hz). ObsPy's methods change the stream in place, on a fresh copy made untimed before each repetition; seis's return a new stream and leave the input unchanged. The merge case cuts each trace into three pieces with an overlap and a gap.
 
 Original: ObsPy 1.5.2 (NumPy, SciPy).
 

@@ -11,10 +11,8 @@ Markdown table:
 * ObsPy in place: the method on a fresh copy of the stream (the copy is
   not timed), as ObsPy works;
 * ObsPy copy+op: ``st.copy().<method>(...)``, the copy timed too, which
-  gives what seis's default gives (a new stream, the input unchanged);
-* seis default (``inplace=False``) and seis ``inplace=True`` (on a fresh
-  copy, not timed), each on one thread and on all threads
-  (``RAYON_NUM_THREADS``).
+  gives what seis gives (a new stream, the input unchanged);
+* seis, on one thread and on all threads (``RAYON_NUM_THREADS``).
 """
 
 from __future__ import annotations
@@ -106,16 +104,9 @@ def time_seis(repeat: int) -> dict:
         merge_input = from_obspy(pieces(base))
         for name, (method, args, kwargs) in methods(base).items():
             source = merge_input if method == "merge" else st
-            out[f"{shape}|{name}|default"] = best(
+            out[f"{shape}|{name}"] = best(
                 lambda _, s=source, m=method, a=args, k=kwargs: getattr(s, m)(*a, **k),
                 repeat,
-            )
-            out[f"{shape}|{name}|inplace"] = best(
-                lambda s, m=method, a=args, k=kwargs: getattr(s, m)(
-                    *a, inplace=True, **k
-                ),
-                repeat,
-                setup=source.copy,
             )
     return out
 
@@ -165,19 +156,16 @@ def main() -> None:
     print()
     print(
         "| shape | method | ObsPy in place | ObsPy copy+op "
-        "| seis default, 1 thread | seis default, all threads "
-        "| seis in place, 1 thread | seis in place, all threads |"
+        "| seis, 1 thread | seis, all threads |"
     )
-    print("|---|---|---:|---:|---:|---:|---:|---:|")
+    print("|---|---|---:|---:|---:|---:|")
     for key in dict.fromkeys(k.rsplit("|", 1)[0] for k in ref):
         shape, name = key.split("|")
         times = [
             ref[f"{key}|inplace"],
             ref[f"{key}|copy"],
-            runs["1 thread"][f"{key}|default"],
-            runs["all threads"][f"{key}|default"],
-            runs["1 thread"][f"{key}|inplace"],
-            runs["all threads"][f"{key}|inplace"],
+            runs["1 thread"][key],
+            runs["all threads"][key],
         ]
         print(f"| {shape} | {name} | " + " | ".join(f"{t:.4f}" for t in times) + " |")
 

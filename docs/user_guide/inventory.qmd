@@ -18,7 +18,7 @@ print(type(out).__name__, out[0].data.dtype, f"peak {abs(out[0].data).max():.3g}
 print("input unchanged:", st[0].stats.get("processing") is None)
 ```
 
-The arguments are ObsPy's. The result is a new stream and the input is unchanged; pass `inplace=True` to work in place. The inventory is never modified.
+The arguments are ObsPy's. The result is a new stream with read-only data; the input and the inventory are never modified.
 
 | `inventory` | |
 |---|---|
@@ -65,7 +65,7 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 
 | ObsPy and evalresp | seis |
 |---|---|
-| `remove_response` changes the trace | returns a new one; `inplace=True` changes it |
+| `remove_response` changes the trace | returns a new one |
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
 | responses whose stages do not chain are refused | evaluated |

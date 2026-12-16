@@ -14,7 +14,7 @@ stages repeat. Traces are int32 noise at 100 Hz, ``output="VEL"`` and
 ``water_level=60``.
 
 Prints the best of ``--repeat`` wall-clock times as a Markdown table: seis
-(``inplace=False``) on one thread and on all threads (``RAYON_NUM_THREADS``),
+(a new stream) on one thread and on all threads (``RAYON_NUM_THREADS``),
 and ObsPy's ``remove_response`` on a fresh copy (not timed). ObsPy is timed
 once, and only for workloads of at most ``--obspy-max-traces`` traces of an
 hour (it takes about 1.7 s per hour-long trace).

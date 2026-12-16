@@ -5,15 +5,16 @@ title: "Waveforms"
 `seis.Trace` and `seis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with fast processing methods; a stream's traces are processed in parallel. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
 ::: {.callout-important}
-## Methods return new objects
+## seis objects are immutable
 
-seis's processing methods (`detrend`, `taper`, `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, `remove_response`, `remove_sensitivity`) return a new `Trace` or `Stream` and leave their input unchanged; ObsPy's change the trace in place. Keep the result, since a call whose result is discarded does nothing:
+Every function and method returns a new object; arrays are read-only. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one and leave their input unchanged, and writing to `tr.data` raises `ValueError`. Keep the result, since a call whose result is discarded does nothing:
 
 ```python
 st = st.filter("bandpass", freqmin=1, freqmax=10)
+tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
 ```
 
-Pass `wf.to_obspy(st)` to libraries that expect ObsPy's in-place methods, such as SeisBench's preprocessing: plain ObsPy objects that share the data. `inplace=True` changes the input where you need it. ObsPy methods seis does not override, such as `resample` and `decimate`, still work in place. Why: [About waveform processing](../about/waveform.qmd#methods-return-new-objects).
+Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
 :::
 
 ## Process a stream
@@ -33,7 +34,7 @@ print("input unchanged:", st[0].stats.get("processing") is None)
 
 Use a causal filter (the default) before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep `zerophase=True` for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
 
-Every ObsPy method, argument, plot and writer works. `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)) are fast; other options of these methods (Chebyshev and FIR filters, spline detrend, some windows) run ObsPy's code, on a copy unless `inplace=True`.
+Every ObsPy method, argument, plot and writer works. `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)) are fast; other options of these methods (Chebyshev and FIR filters, spline detrend, some windows) and ObsPy's other methods run ObsPy's code on a copy.
 
 ## Convert to and from ObsPy
 
@@ -43,9 +44,9 @@ import obspy
 import seis.waveform as wf
 
 plain = obspy.read()
-st = wf.from_obspy(plain)       # shares the data arrays
-back = wf.to_obspy(st)          # plain ObsPy objects, same arrays
-print(st[0].data is plain[0].data, back[0].data is plain[0].data)
+st = wf.from_obspy(plain)       # read-only views of the data arrays
+back = wf.to_obspy(st)          # plain ObsPy objects, writable copies
+print(st[0].data.flags.writeable, back[0].data.flags.writeable)
 ```
 
 ## Cut half-open time windows
@@ -452,7 +453,7 @@ pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
 
 | ObsPy | seis |
 |---|---|
-| methods change the trace and return it | return a new object; `inplace=True` changes the input |
+| methods change the trace and return it | return a new object; `tr.data` is read-only |
 | `detrend`, `taper`, `differentiate`, `integrate` of an empty trace return `None` | return the empty trace |
 | a stream method fails part way | checks every trace before changing any |
 | bad `filter` frequencies, sampling rate 0, bad `merge` method | `ValueError` before any work |

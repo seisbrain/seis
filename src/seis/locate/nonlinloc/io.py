@@ -1,11 +1,24 @@
 """
 Readers and writers of NonLinLoc text and binary files: control files,
 NLLOC_OBS observations, hypocenter-phase (``.hyp``) files, scatter
-(``.scat``) files and grid headers. Times are float seconds since
-1970-01-01 (UTC, no leap seconds). Coordinates, lengths and velocities
-read from or written to the files are converted between the files' km and
-km/s and seis's m and m/s, except by `parse_control()` and
-`format_control()`, whose statements are the file's fields as written.
+(``.scat``) files and grid headers.
+
+`read_control()`, `read_obs()`, `read_hyp()`, `read_scatter()` and
+`read_grid_header()` read one file as written (raw);
+`read_control_inputs()` and `read_obs_inputs()` read a control or
+observation file as the arguments of
+`seis.locate.nonlinloc.locate_arrays()` (analysis-ready). A reader takes a
+``path`` (a path, ``bytes`` or a file object, compressed or not) or
+``text=`` (not the binary scatter files). Writers take the readers'
+columns and write to ``path`` last: a path (written atomically) or a
+binary file object. NonLinLoc grids are read and written by
+`seis.io.read_grid()` and `seis.io.write_grid()`.
+
+Times are float seconds since 1970-01-01 (UTC, no leap seconds).
+Coordinates, lengths and velocities read from or written to the files are
+converted between the files' km and km/s and seis's m and m/s, except by
+`read_control()` and `write_control()`, whose statements are the file's
+fields as written.
 """
 
 from __future__ import annotations
@@ -16,45 +29,30 @@ import numpy as np
 
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from seis.core.proj import as_projection
+from seis.io._source import is_path, open_source, source_text, write_bytes, write_text
 
 CONTROL_FIELDS = {k: tuple(v) for k, v in _nll.CONTROL_FIELDS.items()}
 """Field names of the parsed control statements, by keyword."""
 
 
-def _text(path, text) -> str:
-    """
-    The text of the file ``path`` (``str`` or ``Path``), or ``text`` itself;
-    exactly one is given. A missing file raises ``FileNotFoundError``.
-    """
-    if (path is None) == (text is None):
-        raise TypeError("give a path or text=, not both or neither")
-    if text is not None:
-        if not isinstance(text, str):
-            raise TypeError(f"text must be a str, got {type(text).__name__}")
-        return text
-    if not isinstance(path, str | Path):
-        raise TypeError(f"path must be a str or Path, got {type(path).__name__}")
-    return Path(path).read_text()
-
-
 def _root(path, root) -> str | None:
     """
     The directory of relative ``INCLUDE`` files: ``root``, else NLLoc's
-    working directory (the current one) for a file, else none (text).
+    working directory (the current one) for a file on disk, else none
+    (text, bytes or a file object).
     """
     if root is not None:
         if not isinstance(root, str | Path):
             raise TypeError(f"root must be a str or Path, got {type(root).__name__}")
         return str(root)
-    return None if path is None else str(Path.cwd())
+    return str(Path.cwd()) if is_path(path) else None
 
 
-def parse_control(
+def read_control(
     path=None, *, text: str | None = None, root=None
 ) -> list[tuple[str, dict]]:
     """
-    Read the statements of a NonLinLoc control file.
+    Read the statements of a NonLinLoc control file as written.
 
     Statements listed in `CONTROL_FIELDS` have named fields (``LAYER``
     gives ``depth``, ``vp``, ``vp_grad``...); others a single ``text``
@@ -65,21 +63,23 @@ def parse_control(
 
     Parameters
     ----------
-    path : str or Path, optional
-        Control file; give `path` or `text`.
+    path : str, os.PathLike, bytes or file object, optional
+        Control file: a path, its contents, or a binary or text file object
+        (compressed or not); give ``path`` or ``text``.
     text : str, optional
-        Control-file text, instead of `path`.
+        Control-file text, instead of ``path``.
     root : str or Path, optional
-        Directory that relative `INCLUDE` paths are relative to. By default
-        the current directory for `path`, as NLLoc opens them relative to
-        its working directory; `text` with a relative `INCLUDE` needs it.
+        Directory that relative ``INCLUDE`` paths are relative to. By
+        default the current directory for a path, as NLLoc opens them
+        relative to its working directory; contents or text with a
+        relative ``INCLUDE`` need it.
 
     Returns
     -------
     list of (str, dict)
         `(keyword, fields)` of each statement, in file order, with the
         values as written (NonLinLoc's km and km/s: a syntax tree of the
-        file, which `format_control()` writes back; `control_inputs()`
+        file, which `write_control()` writes back; `read_control_inputs()`
         gives the inputs in m and m/s).
 
     Raises
@@ -88,46 +88,45 @@ def parse_control(
         An `INCLUDE` file is missing (other read errors raise their
         `OSError`).
     ValueError
-        A statement does not parse, or a relative `INCLUDE` in `text` has
-        no `root`.
+        A statement does not parse, or a relative ``INCLUDE`` in contents
+        or text has no ``root``.
     """
-    text = _text(path, text)
+    text = source_text(path, text=text)
     return [(k, dict(v)) for k, v in _nll.parse_control(text, root=_root(path, root))]
 
 
-def format_control(statements) -> str:
+def write_control(statements, path) -> None:
     """
-    Write control-file text, the inverse of `parse_control()`.
+    Write a control file, the inverse of `read_control()`.
 
     Parameters
     ----------
     statements : sequence of (str, dict)
-        ``(keyword, fields)`` statements, as `parse_control()` gives.
-
-    Returns
-    -------
-    str
-        The control-file text, one statement per line.
+        ``(keyword, fields)`` statements, as `read_control()` gives, one
+        per line.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    return _nll.format_control([(k, dict(v)) for k, v in statements])
+    write_text(path, _nll.format_control([(k, dict(v)) for k, v in statements]))
 
 
-def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
+def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     """
-    Read a control file as arguments of this package's functions.
+    Read a control file as the arguments of this package's functions.
 
-    Comments and `INCLUDE` statements are read as `parse_control()` reads
+    Comments and ``INCLUDE`` statements are read as `read_control()` reads
     them.
 
     Parameters
     ----------
-    path : str or Path, optional
-        Control file; give ``path`` or ``text``.
+    path : str, os.PathLike, bytes or file object, optional
+        Control file: a path, its contents, or a binary or text file object
+        (compressed or not); give ``path`` or ``text``.
     text : str, optional
         Control-file text, instead of ``path``.
     root : str or Path, optional
-        Directory of relative `INCLUDE` paths, as in `parse_control()` (by
-        default the current directory for `path`, NLLoc's working
+        Directory of relative ``INCLUDE`` paths, as in `read_control()` (by
+        default the current directory for a path, NLLoc's working
         directory).
 
     Returns
@@ -165,8 +164,8 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     import seis.io as aio
     import seis.locate.nonlinloc as nll
 
-    control = nll.control_inputs("nlloc.in")
-    picks = nll.obs_inputs(
+    control = nll.io.read_control_inputs("nlloc.in")
+    picks = nll.io.read_obs_inputs(
         "picks.obs",
         qual2err=control["qual2err"],
         phase_ids=control["phase_ids"],
@@ -175,7 +174,7 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
     ```
     """
-    out = _nll.control_inputs(_text(path, text), root=_root(path, root))
+    out = _nll.control_inputs(source_text(path, text=text), root=_root(path, root))
     loc = out["locate"]
     if loc is not None:
         loc["search_grid"] = (
@@ -186,23 +185,24 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     return out
 
 
-def parse_obs(
+def read_obs(
     path=None, *, text: str | None = None, qual2err=None, phase_ids=None
 ) -> dict:
     """
-    Read every column of an NLLOC_OBS observation file.
+    Read every column of an NLLOC_OBS observation file, as written.
 
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
     into errors by ``qual2err``; a negative ``GAU`` error takes the class 0
     error for P phases and the class 1 error otherwise, where ``phase_ids``
-    decides which codes are P. `obs_inputs()` gives the columns that
-    `locate_arrays()` takes, and `write_obs()` writes these columns
-    back.
+    decides which codes are P. `read_obs_inputs()` gives the columns that
+    `seis.locate.nonlinloc.locate_arrays()` takes, and `write_obs()`
+    writes these columns back.
 
     Parameters
     ----------
-    path : str or Path, optional
-        Observation file; give ``path`` or ``text``.
+    path : str, os.PathLike, bytes or file object, optional
+        Observation file: a path, its contents, or a binary or text file
+        object (compressed or not); give ``path`` or ``text``.
     text : str, optional
         Observation text, instead of ``path``.
     qual2err : sequence of float, optional
@@ -222,49 +222,54 @@ def parse_obs(
         ``i`` is ``offsets[i]:offsets[i + 1]``) and ``public_id`` (per
         event, None if absent).
     """
-    return _nll.parse_obs(_text(path, text), qual2err=qual2err, phase_ids=phase_ids)
+    text = source_text(path, text=text)
+    return _nll.parse_obs(text, qual2err=qual2err, phase_ids=phase_ids)
 
 
-def obs_inputs(
+def read_obs_inputs(
     path=None, *, text: str | None = None, qual2err=None, phase_ids=None
 ) -> dict:
     """
-    Read an NLLOC_OBS file as the pick arguments of `locate_arrays()`.
+    Read an NLLOC_OBS file as the pick arguments of
+    `seis.locate.nonlinloc.locate_arrays()`.
 
-    The picks are those of `parse_obs()`, as NLLoc uses them: a pick
+    The picks are those of `read_obs()`, as NLLoc uses them: a pick
     with a ``BOX`` error has weight 0 (NLLoc ignores it). Pass the result
-    straight on: ``locate_arrays(**obs_inputs(path), grids=grids, ...)``.
+    straight on: ``nll.locate_arrays(**nll.io.read_obs_inputs(path),
+    grids=grids, ...)``.
 
     Parameters
     ----------
-    path : str or Path, optional
-        Observation file; give ``path`` or ``text``.
+    path : str, os.PathLike, bytes or file object, optional
+        Observation file: a path, its contents, or a binary or text file
+        object (compressed or not); give ``path`` or ``text``.
     text : str, optional
         Observation text, instead of ``path``.
     qual2err : sequence of float, optional
         Error (s) of each quality class (``LOCQUAL2ERR``), as for
-        `parse_obs()`.
+        `read_obs()`.
     phase_ids : sequence of (str, list of str), optional
         ``(phase, [codes])`` pairs (``LOCPHASEID``), as for
-        `parse_obs()`.
+        `read_obs()`.
 
     Returns
     -------
     dict
         ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s
         since 1970), ``error`` (s), ``weight`` and ``offsets``: the
-        arguments of the same names of `locate_arrays()`.
+        arguments of the same names of `seis.locate.nonlinloc.locate_arrays()`.
     """
-    return _nll.obs_inputs(_text(path, text), qual2err=qual2err, phase_ids=phase_ids)
+    text = source_text(path, text=text)
+    return _nll.obs_inputs(text, qual2err=qual2err, phase_ids=phase_ids)
 
 
 def write_obs(
-    path,
     station,
     phase,
     time,
     error,
     offsets,
+    path,
     *,
     instrument=None,
     component=None,
@@ -280,18 +285,16 @@ def write_obs(
     """
     Write picks as an NLLOC_OBS observation file.
 
-    The columns are those of `parse_obs()`, so ``write_obs(path,
-    **parse_obs(other))`` copies a file, to the format's precision (0.1 ms
-    and three significant digits of the error). Each event gets its
-    ``PUBLIC_ID`` line (if it has one), its picks and a blank line.
+    The columns are those of `read_obs()`, so ``write_obs(**read_obs(other),
+    path=path)`` copies a file, to the format's precision (0.1 ms and three
+    significant digits of the error). Each event gets its ``PUBLIC_ID``
+    line (if it has one), its picks and a blank line.
 
     Parameters
     ----------
-    path : str or Path
-        File to write.
     station : sequence of str
         Station label of each pick (``NET_STA_LOC``, see
-        `station_label()`).
+        `seis.core.grid.station_label()`).
     phase : sequence of str
         Phase of each pick.
     time : array_like of float
@@ -300,6 +303,8 @@ def write_obs(
         Pick error (s; a quality class for ``QUAL`` errors).
     offsets : array_like of int
         Event offsets: event ``i`` is picks ``offsets[i]:offsets[i + 1]``.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     instrument : sequence of str, optional
         Instrument (``"?"`` if not given).
     component : sequence of str, optional
@@ -355,7 +360,7 @@ def write_obs(
         weight=_floats(weight),
         public_id=None if public_id is None else list(public_id),
     )
-    Path(path).write_text(text)
+    write_text(path, text)
 
 
 def _strings(values) -> list[str] | None:
@@ -366,14 +371,16 @@ def _floats(values) -> np.ndarray | None:
     return None if values is None else np.asarray(values, dtype=np.float64)
 
 
-def parse_hyp(path=None, *, text: str | None = None) -> list[dict]:
+def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
     """
-    Read the events of a hypocenter-phase (``.hyp``) file.
+    Read the events of a hypocenter-phase (``.hyp``) file as written.
 
     Parameters
     ----------
-    path : str or Path, optional
-        Hyp file (single or multi-event); give ``path`` or ``text``.
+    path : str, os.PathLike, bytes or file object, optional
+        Hyp file (single or multi-event): a path, its contents, or a binary
+        or text file object (compressed or not); give ``path`` or
+        ``text``.
     text : str, optional
         Hyp text, instead of ``path``.
 
@@ -389,33 +396,34 @@ def parse_hyp(path=None, *, text: str | None = None) -> list[dict]:
         kept), ``text`` (tag
         -> rest of the line: ``SIGNATURE``, ``TRANSFORM``...),
         ``origin_time`` (s since 1970) and ``phases``: the columns of
-        `parse_obs()` plus
+        `read_obs()` plus
         ``travel_time``, ``residual``, ``weight`` (posterior),
         ``station_x``/``_y``/``_z`` and ``distance`` (m), ``azimuth``,
         ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
         ``travel_time_error``; ``prior_weight`` is the pick weight.
     """
-    return _nll.parse_hyp(_text(path, text))
+    return _nll.parse_hyp(source_text(path, text=text))
 
 
 def read_scatter(path) -> tuple[float, np.ndarray]:
     """
-    Read a NonLinLoc scatter (``.scat``) file.
+    Read a NonLinLoc scatter (``.scat``) file as written.
 
     Parameters
     ----------
-    path : str or Path
-        Scatter file.
+    path : str, os.PathLike, bytes or file object
+        Scatter file: a path, its contents, or a binary file object
+        (compressed or not). The file is binary, so there is no ``text=``.
 
     Returns
     -------
     tuple of (float, numpy.ndarray)
         ``prob_max`` and the samples ``(n, 4)``: x, y, z (m) and pdf value.
     """
-    return _nll.parse_scatter(Path(path).read_bytes())
+    return _nll.parse_scatter(open_source(path).data())
 
 
-def write_scatter(path, samples, prob_max: float | None = None) -> None:
+def write_scatter(samples, path, *, prob_max: float | None = None) -> None:
     """
     Write pdf samples as a NonLinLoc scatter (``.scat``) file.
 
@@ -423,10 +431,10 @@ def write_scatter(path, samples, prob_max: float | None = None) -> None:
 
     Parameters
     ----------
-    path : str or Path
-        File to write.
     samples : array_like
         Samples ``(n, 4)``: x, y, z (m) and pdf value.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     prob_max : float, optional
         Largest pdf value of the header; by default the largest sample
         value (0 without samples).
@@ -434,17 +442,18 @@ def write_scatter(path, samples, prob_max: float | None = None) -> None:
     samples = np.asarray(samples, dtype=np.float64)
     if prob_max is None:
         prob_max = float(samples[:, 3].max()) if samples.size else 0.0
-    Path(path).write_bytes(_nll.format_scatter(float(prob_max), samples))
+    write_bytes(path, _nll.format_scatter(float(prob_max), samples))
 
 
-def parse_grid_header(path=None, *, text: str | None = None) -> dict:
+def read_grid_header(path=None, *, text: str | None = None) -> dict:
     """
-    Read a NonLinLoc grid header (``.hdr``) file.
+    Read a NonLinLoc grid header (``.hdr``) file as written.
 
     Parameters
     ----------
-    path : str or Path, optional
-        Header file; give ``path`` or ``text``.
+    path : str, os.PathLike, bytes or file object, optional
+        Header file: a path, its contents, or a binary or text file object
+        (compressed or not); give ``path`` or ``text``.
     text : str, optional
         Header text, instead of ``path``.
 
@@ -461,62 +470,19 @@ def parse_grid_header(path=None, *, text: str | None = None) -> dict:
     --------
     seis.io.read_grid : Read a grid file as an xarray grid.
     """
-    return _common.parse_grid_header(_text(path, text))
+    return _common.parse_grid_header(source_text(path, text=text))
 
 
-def format_grid_header(
-    shape,
-    origin,
-    spacing,
-    grid_type,
-    *,
-    float_type=None,
-    source=None,
-    projection=None,
-    transform=None,
-) -> str:
-    """
-    Write grid header text, the inverse of `parse_grid_header()`.
-
-    Parameters
-    ----------
-    shape : sequence of int
-        Nodes along x, y and z.
-    origin : sequence of float
-        Coordinates (m) of the first node.
-    spacing : sequence of float
-        Node spacing (m) along x, y and z.
-    grid_type : str
-        One of `seis.core.grid.GRID_TYPES`, e.g. ``"TIME2D"`` or
-        ``"PROB_DENSITY"``.
-    float_type : str, default "FLOAT"
-        ``"FLOAT"`` or ``"DOUBLE"``.
-    source : tuple of (str, float, float, float), optional
-        Source label and x, y, z (m); required by travel-time and angle
-        grid types, refused by the others.
-    projection : Projection or str, optional
-        A `seis.core.proj.Projection` NonLinLoc can express, or
-        its text (e.g. TRANS arguments ``"AZIMUTHAL_EQUIDIST WGS-84 40.0
-        -120.0 0.0"``); ``TRANSFORM NONE`` if not given.
-    transform : str, optional
-        A ``TRANSFORM`` line (as `parse_grid_header()` returns it), used
-        when ``projection`` is not given.
-
-    Returns
-    -------
-    str
-        The header text.
-
-    See Also
-    --------
-    seis.core.grid.grid_header : The header of an xarray grid.
-    """
-    return _common.format_grid_header(
-        list(shape),
-        list(origin),
-        list(spacing),
-        grid_type,
-        float_type=float_type,
-        source=None if source is None else tuple(source),
-        projection=as_projection(transform if projection is None else projection),
-    )
+__all__ = [
+    "CONTROL_FIELDS",
+    "read_control",
+    "read_control_inputs",
+    "read_grid_header",
+    "read_hyp",
+    "read_obs",
+    "read_obs_inputs",
+    "read_scatter",
+    "write_control",
+    "write_obs",
+    "write_scatter",
+]

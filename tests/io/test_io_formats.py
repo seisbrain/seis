@@ -354,7 +354,7 @@ def test_epochs_round_trip(tmp_path, name):
 
 def test_inventories_write_as_they_are(tmp_path, synthetic):
     inv = synthetic.inventory
-    assert stationxml.inventory_of(inv) is inv
+    assert stationxml._inventory_of(inv) is inv
     aio.write_stations(inv, tmp_path / "inv.xml")
     got = aio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))

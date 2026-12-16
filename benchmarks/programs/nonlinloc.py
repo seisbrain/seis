@@ -35,7 +35,7 @@ def _search(size):
     ds = _data.events(size)
     with tempfile.TemporaryDirectory() as wd:
         reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
-        inputs = nll.control_inputs(Path(wd) / "nll_P.in")
+        inputs = nll.io.read_control_inputs(Path(wd) / "nll_P.in")
     return inputs["projection"], inputs["locate"]["search_grid"]
 
 

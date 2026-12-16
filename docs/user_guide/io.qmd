@@ -12,7 +12,7 @@ title: "Files and formats"
 | velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 
-Inventories are read by `seis.read_inventory` ([Instrument responses](inventory.qmd)). Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` functions.
+Inventories are read by `seis.read_inventory` ([Instrument responses](inventory.qmd)). Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
 
 ## Read a file
 
@@ -150,7 +150,7 @@ print(tables)
 
 ## Differential times {#differential-times}
 
-GrowClust and HypoDD take one differential-time table, whoever made it: `locate.catalog_differential_times` (catalog picks), `hdd.ph2dt_differential_times` (pairs selected as HypoDD's ph2dt does), `wf.correlation_differential_times` (waveform cross-correlation), `read_differential_times`, and the readers of the programs' own files (`grow.io.read_differential_times`, `hdd.io.read_inputs`). One row per observation:
+GrowClust and HypoDD take one differential-time table, whoever made it: `locate.catalog_differential_times` (catalog picks), `hdd.ph2dt_differential_times` (pairs selected as HypoDD's ph2dt does), `wf.correlation_differential_times` (waveform cross-correlation), `read_differential_times`, and the readers of the programs' own files (`grow.io.read_xcordat_inputs`, `hdd.io.read_inputs`). One row per observation:
 
 | Column | | Meaning |
 |---|---|---|
@@ -172,6 +172,26 @@ from seis import locate
 dt = locate.catalog_differential_times(catalog, max_separation=50000.0)
 aio.write_differential_times(dt, folder / "dt.parquet")
 print(aio.read_differential_times(folder / "dt.parquet").equals(dt))
+```
+
+## Read and write a program's own files {#read-and-write-a-programs-own-files}
+
+Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `ahash.io`) reads and writes its original's files, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
+
+| Reader | Returns |
+|---|---|
+| `read_<file>(path=None, *, text=None)` | one file as written (raw): its own columns and codes, in SI units (`hdd.io.read_events`: HypoDD's integer `id` and float `time`) |
+| `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on (`hdd.relocate_tables(**hdd.io.read_inputs("hypoDD.inp"))`) |
+| `write_<file>(<data>..., path)` | writes the data to a path (atomically) or a binary file object; returns None |
+
+```{python}
+import numpy as np
+
+import seis.locate.hypoinverse as hypo
+
+hypo.io.write_delays(["STA1"], ["NA"], np.array([0.12]), folder / "sta.del")
+print(hypo.io.read_delays(folder / "sta.del")["delay"])
+print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 ```
 
 ## Number events for integer-id formats

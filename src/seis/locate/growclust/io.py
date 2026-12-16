@@ -4,22 +4,22 @@ Readers of GrowClust's input and output files.
 GrowClust's control file names an event list (``fin_evlist``), a station
 list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
 a velocity model (``fin_vzmdl``, read by `seis.io.read_velocity_model()`
-with ``format="growclust.vzmodel"``). The readers take the format codes the
-control file gives (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``) and
-return the tables `seis.locate.growclust.relocate_tables()` accepts as they
-are: depths in m below sea level in the events table, elevations in m,
-the differential time table of `seis.locate.check_differential_times()`
-(travel time 1 minus travel time 2), and event ids as text in both
-tables. `read_catalog()` and `read_clusters()` read
-the relocated catalog (``fout_cat``) and cluster file (``fout_clust``) of a
-run, with the result table's column names. The files are parsed by the
-Rust crate's readers, the ones its control-file driver uses.
+with ``format="growclust.vzmodel"``). `read_evlist_inputs()`,
+`read_stlist_inputs()` and `read_xcordat_inputs()` read the first three
+as the tables `seis.locate.growclust.relocate_tables()` takes
+(analysis-ready), given the format codes of the control file
+(``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``): depths in m below sea level
+in the events table, elevations in m, the differential time table of
+`seis.locate.check_differential_times()` (travel time 1 minus travel time
+2), and event ids as text in both tables. `read_catalog()` and
+`read_clusters()` read the relocated catalog (``fout_cat``) and cluster
+file (``fout_clust``) of a run as written (raw), under the result table's
+column names. Each reader takes a ``path`` (a path, ``bytes`` or a file
+object, compressed or not) or ``text=``. The files are parsed by the Rust
+crate's readers, the ones its control-file driver uses.
 """
 
 from __future__ import annotations
-
-import os
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -30,14 +30,8 @@ from seis._seis import growclust as _growclust
 from seis.core import warnings as aw
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
+from seis.io._source import open_source
 from seis.locate.growclust._warnings import DifferentialTimeWarning
-
-PathLike = str | os.PathLike
-
-
-def _text(path: PathLike) -> str:
-    """The file's text, invalid UTF-8 replaced as the Rust driver reads it."""
-    return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
 def _times(seconds: np.ndarray) -> np.ndarray:
@@ -45,14 +39,18 @@ def _times(seconds: np.ndarray) -> np.ndarray:
     return np.round(np.asarray(seconds) * 1e6).astype(np.int64).view("datetime64[us]")
 
 
-def read_events(path: PathLike, fmt: int) -> pd.DataFrame:
+def read_evlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.DataFrame:
     """
-    Read a GrowClust event list.
+    Read a GrowClust event list (``fin_evlist``) as the events of
+    `seis.locate.growclust.relocate_tables()`.
 
     Parameters
     ----------
-    path : str or PathLike
-        The event list file (``fin_evlist``).
+    path : str, os.PathLike, bytes or file object, optional
+        The event list: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     fmt : int
         Its format, the control file's ``evlist_fmt``: 0 = evlist, 1 =
         phase-file event lines, 2 = GrowClust catalog, 3 = HypoInverse-like.
@@ -69,10 +67,11 @@ def read_events(path: PathLike, fmt: int) -> pd.DataFrame:
     Raises
     ------
     ValueError
-        For an unknown format or a line that cannot be read (the message
-        names the line).
+        For both or neither of ``path`` and ``text``, an unknown format or
+        a line that cannot be read (the message names the line).
     """
-    d = _growclust.parse_event_list(_text(path), fmt, str(path))
+    src = open_source(path, text=text)
+    d = _growclust.parse_event_list(src.text(), fmt, src.name)
     return pd.DataFrame(
         {
             "event_id": pd.array(d["id"].astype(str), dtype="str"),
@@ -85,14 +84,18 @@ def read_events(path: PathLike, fmt: int) -> pd.DataFrame:
     )
 
 
-def read_stations(path: PathLike, fmt: int) -> pd.DataFrame:
+def read_stlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.DataFrame:
     """
-    Read a GrowClust station list.
+    Read a GrowClust station list (``fin_stlist``) as the stations of
+    `seis.locate.growclust.relocate_tables()`.
 
     Parameters
     ----------
-    path : str or PathLike
-        The station list file (``fin_stlist``).
+    path : str, os.PathLike, bytes or file object, optional
+        The station list: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     fmt : int
         Its format, the control file's ``stlist_fmt``: 0 = SEED channel
         lines, 1 = ``[net] sta lat lon``, 2 = ``[net] sta lat lon elev``.
@@ -109,9 +112,11 @@ def read_stations(path: PathLike, fmt: int) -> pd.DataFrame:
     Raises
     ------
     ValueError
-        For an unknown format or a line that cannot be read.
+        For both or neither of ``path`` and ``text``, an unknown format or
+        a line that cannot be read.
     """
-    d = _growclust.parse_station_list(_text(path), fmt, str(path))
+    src = open_source(path, text=text)
+    d = _growclust.parse_station_list(src.text(), fmt, src.name)
     station = pd.array(d["station"], dtype="str")
     return pd.DataFrame(
         {
@@ -124,15 +129,21 @@ def read_stations(path: PathLike, fmt: int) -> pd.DataFrame:
     )
 
 
-def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
+def read_xcordat_inputs(
+    path=None, *, text: str | None = None, tdif_fmt: int
+) -> pd.DataFrame:
     """
-    Read GrowClust differential times (``xcordata``, text format).
+    Read GrowClust differential times (``fin_xcordat``, text format) as the
+    differential times of `seis.locate.growclust.relocate_tables()`.
 
     Parameters
     ----------
-    path : str or PathLike
-        The differential time file (``fin_xcordat``): ``# id1 id2 [otc]``
-        pair lines, each followed by ``sta dt rxcor phase`` lines.
+    path : str, os.PathLike, bytes or file object, optional
+        The differential time file, ``# id1 id2 [otc]`` pair lines, each
+        followed by ``sta dt rxcor phase`` lines: a path, its contents, or
+        a binary or text file object (compressed or not).
+    text : str, optional
+        Its text, instead of ``path``.
     tdif_fmt : int
         Its sign convention, the control file's ``tdif_fmt``: 12 when ``dt``
         is travel time 1 minus travel time 2, 21 for the reverse.
@@ -142,8 +153,9 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     pandas.DataFrame
         One row per observation, the differential time table of the
         [io guide](../user-guide/io.qmd#differential-times):
-        ``event_id_1``, ``event_id_2`` (ids as text, as `read_events()`
-        gives them), ``network`` (empty, as `read_stations()` gives it),
+        ``event_id_1``, ``event_id_2`` (ids as text, as
+        `read_evlist_inputs()` gives them), ``network`` (empty, as
+        `read_stlist_inputs()` gives it),
         ``station``, ``location`` and ``channel`` (empty), ``phase`` ("P"
         or "S"; a phase other than S is P, as in the original), ``dt``
         (travel time 1 minus travel time 2, s), ``weight`` (``cc**2``, the
@@ -164,12 +176,13 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     Raises
     ------
     ValueError
-        For a ``tdif_fmt`` other than 12 or 21, or a line that cannot be
-        read.
+        For both or neither of ``path`` and ``text``, a ``tdif_fmt`` other
+        than 12 or 21, or a line that cannot be read.
     """
     if tdif_fmt not in (12, 21):
         raise ValueError(f"tdif_fmt must be 12 or 21, got {tdif_fmt!r}")
-    d = _growclust.parse_xcor(_text(path), str(path))
+    src = open_source(path, text=text)
+    d = _growclust.parse_xcor(src.text(), src.name)
     unknown = d["otc"] == -999.0
     if unknown.any():
         aw.warn(
@@ -204,33 +217,23 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     )
 
 
-def _source(path: PathLike | None, text: str | None, name: str) -> tuple[str, str]:
-    """The text to parse and the name of its file in error messages, from
-    exactly one of ``path`` and ``text``."""
-    if path is not None and text is None:
-        return _text(path), str(path)
-    if path is None and text is not None:
-        return text, name
-    raise TypeError("give either path or text=")
-
-
 def _mad(values: np.ndarray) -> np.ndarray:
     """A MAD column (m), NaN for GrowClust's -1 km (no bootstrap)."""
     return np.where(values < 0.0, np.nan, values)
 
 
-def read_catalog(
-    path: PathLike | None = None, *, text: str | None = None
-) -> pd.DataFrame:
+def read_catalog(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read a GrowClust relocated catalog (``fout_cat``, e.g. ``out.growclust_cat``).
+    Read a GrowClust relocated catalog (``fout_cat``, e.g.
+    ``out.growclust_cat``) as written.
 
     Parameters
     ----------
-    path : str or PathLike, optional
-        The catalog file.
+    path : str, os.PathLike, bytes or file object, optional
+        The catalog file: a path, its contents, or a binary or text file object
+        (compressed or not).
     text : str, optional
-        Its text instead of a path.
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -252,18 +255,17 @@ def read_catalog(
 
     Raises
     ------
-    TypeError
-        For both or neither of ``path`` and ``text``.
     ValueError
-        For a line that cannot be read (the message names the line).
+        For both or neither of ``path`` and ``text``, or a line that cannot
+        be read (the message names the line).
 
     Notes
     -----
-    `read_events()` with ``fmt=2`` reads the same file as an event list
-    (the starting locations of a new run).
+    `read_evlist_inputs()` with ``fmt=2`` reads the same file as an event
+    list (the starting locations of a new run).
     """
-    source, name = _source(path, text, "<catalog>")
-    d = _growclust.parse_catalog(source, name)
+    src = open_source(path, text=text)
+    d = _growclust.parse_catalog(src.text(), src.name)
     size = d["cluster_size"]
     return pd.DataFrame(
         {
@@ -292,18 +294,18 @@ def read_catalog(
     )
 
 
-def read_clusters(
-    path: PathLike | None = None, *, text: str | None = None
-) -> pd.DataFrame:
+def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
-    Read a GrowClust cluster file (``fout_clust``, e.g. ``out.growclust_clust``).
+    Read a GrowClust cluster file (``fout_clust``, e.g.
+    ``out.growclust_clust``) as written.
 
     Parameters
     ----------
-    path : str or PathLike, optional
-        The cluster file.
+    path : str, os.PathLike, bytes or file object, optional
+        The cluster file: a path, its contents, or a binary or text file object
+        (compressed or not).
     text : str, optional
-        Its text instead of a path.
+        Its text, instead of ``path``.
 
     Returns
     -------
@@ -321,14 +323,13 @@ def read_clusters(
 
     Raises
     ------
-    TypeError
-        For both or neither of ``path`` and ``text``.
     ValueError
-        For a line that cannot be read, or a header not followed by as
-        many event lines of its cluster as its size.
+        For both or neither of ``path`` and ``text``, a line that cannot be
+        read, or a header not followed by as many event lines of its
+        cluster as its size.
     """
-    source, name = _source(path, text, "<clusters>")
-    d = _growclust.parse_clusters(source, name)
+    src = open_source(path, text=text)
+    d = _growclust.parse_clusters(src.text(), src.name)
     heads, members = d["clusters"], d["members"]
     # (the parser checks that each header is followed by its events)
     sizes = heads["size"]
@@ -354,7 +355,7 @@ def read_clusters(
     )
 
 
-def velocity_model_of(
+def _velocity_model_of(
     text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
 ) -> xr.Dataset:
     """
@@ -400,7 +401,7 @@ def velocity_model_of(
 __all__ = [
     "read_catalog",
     "read_clusters",
-    "read_differential_times",
-    "read_events",
-    "read_stations",
+    "read_evlist_inputs",
+    "read_stlist_inputs",
+    "read_xcordat_inputs",
 ]

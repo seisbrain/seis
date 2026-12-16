@@ -219,15 +219,6 @@ reference:
         - io.stationxml.write_stationxml
         - io.grid.read_grid
         - io.grid.write_grid
-        - io.hash.read_fpfit_phase
-        - io.hash.read_scedc_phase
-        - io.hash.read_amplitudes
-        - io.hash.read_corrections
-        - io.hash.read_reversals
-        - io.hash.apply_reversals
-        - io.hash.read_stations
-        - io.hash.read_stations_5char
-        - io.hash.read_velocity
     - title: Picking
       desc: Characteristic functions, triggers and pickers on ObsPy streams.
       contents:
@@ -287,18 +278,19 @@ reference:
         - locate.hypoinverse.CrustModel
         - locate.hypoinverse.layered_model
     - subtitle: Hypoinverse files
+      desc: read_inputs gives the arguments of locate_arrays; the other readers give one file as written.
       contents:
-        - locate.hypoinverse.read_dataset
-        - locate.hypoinverse.read_stations
-        - locate.hypoinverse.read_crh
-        - locate.hypoinverse.read_crt
-        - locate.hypoinverse.read_delays
-        - locate.hypoinverse.read_archive
-        - locate.hypoinverse.write_stations
-        - locate.hypoinverse.write_crh
-        - locate.hypoinverse.write_crt
-        - locate.hypoinverse.write_delays
-        - locate.hypoinverse.write_archive
+        - locate.hypoinverse.io.read_inputs
+        - locate.hypoinverse.io.read_stations
+        - locate.hypoinverse.io.read_crh
+        - locate.hypoinverse.io.read_crt
+        - locate.hypoinverse.io.read_delays
+        - locate.hypoinverse.io.read_archive
+        - locate.hypoinverse.io.write_stations
+        - locate.hypoinverse.io.write_crh
+        - locate.hypoinverse.io.write_crt
+        - locate.hypoinverse.io.write_delays
+        - locate.hypoinverse.io.write_archive
     - subtitle: NonLinLoc
       desc: Probabilistic, non-linear location on travel-time grids.
       contents:
@@ -308,15 +300,18 @@ reference:
         - locate.nonlinloc.travel_time_angle_grids
         - locate.nonlinloc.pdf_grid
     - subtitle: NonLinLoc files
+      desc: The *_inputs readers give the arguments of locate_arrays; the other readers give one file as written.
       contents:
-        - locate.nonlinloc.control_inputs
-        - locate.nonlinloc.parse_obs
-        - locate.nonlinloc.obs_inputs
-        - locate.nonlinloc.write_obs
-        - locate.nonlinloc.read_scatter
-        - locate.nonlinloc.write_scatter
-        - locate.nonlinloc.parse_control
-        - locate.nonlinloc.format_control
+        - locate.nonlinloc.io.read_control_inputs
+        - locate.nonlinloc.io.read_obs_inputs
+        - locate.nonlinloc.io.read_control
+        - locate.nonlinloc.io.read_obs
+        - locate.nonlinloc.io.read_hyp
+        - locate.nonlinloc.io.read_scatter
+        - locate.nonlinloc.io.read_grid_header
+        - locate.nonlinloc.io.write_control
+        - locate.nonlinloc.io.write_obs
+        - locate.nonlinloc.io.write_scatter
     - subtitle: GrowClust
       desc: Relative relocation by hierarchical clustering of differential times.
       contents:
@@ -327,10 +322,11 @@ reference:
         - locate.growclust.table_grid
         - locate.growclust.TravelTimeTables
     - subtitle: GrowClust files
+      desc: The *_inputs readers give the tables of relocate_tables; read_catalog and read_clusters give the output files as written.
       contents:
-        - locate.growclust.io.read_events
-        - locate.growclust.io.read_stations
-        - locate.growclust.io.read_differential_times
+        - locate.growclust.io.read_evlist_inputs
+        - locate.growclust.io.read_stlist_inputs
+        - locate.growclust.io.read_xcordat_inputs
         - locate.growclust.io.read_catalog
         - locate.growclust.io.read_clusters
     - subtitle: HypoDD
@@ -343,19 +339,30 @@ reference:
         - locate.hypodd.ph2dt_differential_times_arrays
         - locate.hypodd.travel_times
     - subtitle: HypoDD files
+      desc: read_inputs gives the keywords of relocate_tables; the other readers give one file as written.
       contents:
         - locate.hypodd.io.read_inputs
         - locate.hypodd.io.read_hypodd_inp
+        - locate.hypodd.io.read_ph2dt_inp
         - locate.hypodd.io.read_stations
         - locate.hypodd.io.read_phase
         - locate.hypodd.io.read_events
         - locate.hypodd.io.read_dt_ct
         - locate.hypodd.io.read_dt_cc
+        - locate.hypodd.io.read_reloc
+        - locate.hypodd.io.read_res
+        - locate.hypodd.io.read_sta
+        - locate.hypodd.io.write_hypodd_inp
+        - locate.hypodd.io.write_ph2dt_inp
         - locate.hypodd.io.write_stations
         - locate.hypodd.io.write_phase
         - locate.hypodd.io.write_events
         - locate.hypodd.io.write_dt_ct
         - locate.hypodd.io.write_dt_cc
+        - locate.hypodd.io.write_reloc
+        - locate.hypodd.io.write_loc
+        - locate.hypodd.io.write_res
+        - locate.hypodd.io.write_sta
     - title: Source
       desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
       contents:
@@ -387,6 +394,18 @@ reference:
         - source.hash.focal_mechanisms_arrays
         - source.hash.takeoff_table
         - source.hash.TakeoffTable
+    - subtitle: HASH files
+      desc: The input files of HASH's sample drivers, each read as written; seis.io's readers give the tables focal_mechanisms takes.
+      contents:
+        - source.hash.io.read_fpfit_phase
+        - source.hash.io.read_scedc_phase
+        - source.hash.io.read_amplitudes
+        - source.hash.io.read_corrections
+        - source.hash.io.read_reversals
+        - source.hash.io.apply_reversals
+        - source.hash.io.read_stations
+        - source.hash.io.read_stations_5char
+        - source.hash.io.read_velocity
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

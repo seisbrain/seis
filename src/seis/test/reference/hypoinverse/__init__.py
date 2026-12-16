@@ -2,7 +2,7 @@
 Hypoinverse (Klein, USGS) earthquake location.
 
 Use `locate()` to locate the events of an ObsPy catalog; the format
-helpers in `seis.locate.hypoinverse.formats` read and write the station,
+helpers in `seis.test.reference.hypoinverse.formats` read and write the station,
 crust model and Y2000 archive files.
 """
 

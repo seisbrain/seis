@@ -25,7 +25,7 @@ from seis.io._source import Source, write_bytes
 __all__ = ["write_stationxml"]
 
 
-def inventory_of(stations) -> Inventory:
+def _inventory_of(stations) -> Inventory:
     """
     ``stations`` as an ObsPy Inventory: an Inventory as it is; a station or
     channel table (`seis.core.stations.channel_table()`) as networks
@@ -87,12 +87,12 @@ def _date(value) -> UTCDateTime | None:
     return None if pd.isna(value) else UTCDateTime(pd.Timestamp(value).isoformat())
 
 
-def write_inventory(stations, path, format: str, **options) -> None:
+def _write_inventory(stations, path, format: str, **options) -> None:
     """Write ``stations`` (an Inventory or a station table) with ObsPy's
     ``format`` writer to ``path`` (atomically) or a binary file object."""
     from seis.io._obspy import obspy_bytes
 
-    inventory = inventory_of(stations)
+    inventory = _inventory_of(stations)
     write_bytes(path, obspy_bytes(inventory, format, "stations", options))
 
 
@@ -110,10 +110,10 @@ def write_stationxml(stations, path) -> None:
         A path, written atomically and compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix, or a binary file object.
     """
-    write_inventory(stations, path, "STATIONXML")
+    _write_inventory(stations, path, "STATIONXML")
 
 
-def read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
+def _read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
     """The channel table of an inventory file read by
     `seis.read_inventory()` (``format`` None: StationXML or detected by
     ObsPy)."""
@@ -135,7 +135,7 @@ def read_stations(src: Source, format: str | None = None, **options) -> pd.DataF
 
 
 def _read(src: Source, kind: str) -> pd.DataFrame:
-    return read_stations(src, "STATIONXML")
+    return _read_stations(src, "STATIONXML")
 
 
 def _write(data, dest, kind: str) -> None:
@@ -148,7 +148,7 @@ def _sniff(src: Source, kind: str | None) -> bool:
     return xml_root(src) == "fdsnstationxml"
 
 
-FORMATS = (
+_FORMATS = (
     Format(
         name="stationxml",
         module="seis.io.stationxml",

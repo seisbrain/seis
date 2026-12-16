@@ -206,7 +206,9 @@ def _station_rows(stations: StationsLike, *, warn: bool = True):
     at its first channel's receiver (`seis.core.stations.receiver_elevation()`),
     with one warning (unless not ``warn``) for labels whose channels are at
     different positions; and the ``(n, 3)`` latitude, longitude and z of
-    every channel epoch, which size the grids and the search.
+    the distinct receivers of every channel epoch (sorted), which size and
+    centre the grids and the search: a station counts once, however many
+    channels it lists, in any order.
     """
     table = channel_table(stations)
     labels = [
@@ -227,7 +229,7 @@ def _station_rows(stations: StationsLike, *, warn: bool = True):
     rows = {}
     for label, position in zip(labels, every, strict=True):
         rows.setdefault(label, tuple(map(float, position)))
-    return rows, every
+    return rows, np.unique(every, axis=0)
 
 
 #: Keywords that size the grids of a 1D model; a 3D model's grids are on

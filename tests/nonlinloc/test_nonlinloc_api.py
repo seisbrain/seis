@@ -335,6 +335,23 @@ def test_default_grids_ignore_which_epochs_are_picked():
         assert a[key] == b[key], key
 
 
+def test_grids_count_each_receiver_once(synthetic):
+    """The grids and the search are centred on the distinct receivers: a
+    station listing more channels (here 5 more at its position), or the
+    channels in another order, gives the same origin."""
+    table = channel_table(synthetic.inventory)
+    extra = pd.concat([table.iloc[[0]]] * 5, ignore_index=True)
+    extra["channel"] = [f"HH{i}" for i in range(5)]
+    more = pd.concat([table, extra], ignore_index=True)
+    kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
+    cat = synthetic.catalog[:1]
+    want = nll.locate(cat, table, synthetic.model, **kw)[0].preferred_origin()
+    for given in (more, table.iloc[::-1]):
+        got = nll.locate(cat, given, synthetic.model, **kw)[0].preferred_origin()
+        for key in ("time", "latitude", "longitude", "depth"):
+            assert got[key] == want[key], key
+
+
 def test_warnings_and_skipped_data(synthetic):
     ds = synthetic
     cat = ds.catalog.copy()

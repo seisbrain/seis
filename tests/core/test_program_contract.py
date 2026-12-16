@@ -391,13 +391,10 @@ def test_receivers_are_in_the_epoch_of_the_pick(prog):
         ],
         ignore_index=True,
     )
-    (values, times), (want, want_times) = (
+    assert_same_summary(
         prog.summary(_run_with_stations(prog, moved)),
         prog.summary(_run_with_stations(prog, table)),
     )
-    # (NonLinLoc's projection centre sums the positions of every row)
-    np.testing.assert_allclose(values, want, rtol=1e-12)
-    assert (np.abs(times - want_times) < 1000).all()
 
 
 #: When the stations of `test_receivers_are_in_the_epoch_of_the_pick` moved

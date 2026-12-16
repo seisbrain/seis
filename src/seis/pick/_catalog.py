@@ -327,7 +327,7 @@ def write_objects(source, rows: Rows, res: Results):
     for event, key in zip(events, _objects.event_keys(events), strict=True):
         found = changes.get(key)
         if not found:
-            out.append(_objects.updated(event, _objects.own_lists(event), False))
+            out.append(_objects.updated(event, _objects.own_lists(event)))
             continue
         new_picks = []
         ids = _objects.child_ids(event.picks, key, "pick")
@@ -349,7 +349,7 @@ def write_objects(source, rows: Rows, res: Results):
                     else None
                 )
                 updates["comments"] = _with_comment(pick.comments, comment)
-            new_picks.append(_objects.updated(pick, updates, False))
+            new_picks.append(_objects.updated(pick, updates))
         updates = {"picks": new_picks}
         if relink:
             # Copies of the objects referring to the picks (origins with
@@ -360,10 +360,10 @@ def write_objects(source, rows: Rows, res: Results):
                 if name in updates and current:
                     updates[column] = k.rid(current)
         updates = _objects.own_lists(event, updates)
-        target = _objects.updated(event, updates, False)
+        target = _objects.updated(event, updates)
         if relink:
             T._bind_references(target, updates, {})
         out.append(target)
     if len(events) == 1 and events[0] is source:  # one Event
         return out[0]
-    return _objects.updated(source, _objects.own_lists(source, {"events": out}), False)
+    return _objects.updated(source, _objects.own_lists(source, {"events": out}))

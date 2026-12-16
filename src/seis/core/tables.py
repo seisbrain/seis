@@ -1388,11 +1388,11 @@ def _output(source, tables: EventTables, results, output: str):
 def _attach_objects(source, combined: EventTables, results, output: str):
     """
     The object output of `_output()`. The caller's objects are never
-    changed: changed events and objects are shallow copies. Only events
-    converted from the other object kind, which this call made (``own``),
-    are changed directly.
+    changed: changed events and objects are shallow copies. Events
+    converted from the other object kind are this call's own copies, so
+    an unchanged one is not copied again.
     """
-    own = False
+    converted = False
     new = {name: df for name, df in results.items() if len(df)}
     if "arrivals" in new:
         origins = new.get("origins", combined.origins.iloc[:0])
@@ -1421,7 +1421,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
             )
         _objects.warn_untimed(skipped)
         attributes = None if single else _objects.catalog_attributes(source, k)
-        source, own = None, True
+        source, converted = None, True
     notes, station_mags = {}, {}
     if "events" in new:
         for eid, texts, mags in zip(
@@ -1450,37 +1450,28 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         for name, column in PREFERRED.items()
     }
     # Objects without an id get copies carrying their ids of the tables
-    # (also an origin whose arrivals lack one, which keeps its id; and, on
-    # own events, an object shared with an event handled before): references
-    # to them are bound to the copies, and the caller's references, in
-    # every event (objects may be shared), are bound first.
+    # (also an origin whose arrivals lack one, which keeps its id):
+    # references to them are bound to the copies, and the caller's
+    # references, in every event (objects may be shared), are bound first.
     lacking = [_objects.lacks_ids(e) for e in events]  # (before any is given)
     relinking = output == "obspy" and any(lacking)
     if relinking:
         for event in events:
             _pin_references(event)
-    # (On own events, references are rebound on the objects themselves,
-    # except on objects shared between events, which are copied.)
-    shared = _shared_objects(events) if relinking and own else None
     out_events = []
-    given = set()  # objects given an id directly (see _objects.with_ids)
     for event, key, lacks in zip(events, event_keys, lacking, strict=True):
         # (Every event, with results or not, carries the ids of its tables.)
-        updates = (
-            _objects.with_ids(event, key, k, own, given)
-            if lacks or key in affected
-            else {}
-        )
+        updates = _objects.with_ids(event, key, k) if lacks or key in affected else {}
         if key not in affected and not updates:
-            # (A copy with lists of its own, unless the event is our own.)
+            # (A copy with lists of its own, unless converted: our own.)
             out_events.append(
                 event
-                if own
-                else _objects.updated(event, _objects.own_lists(event), False)
+                if converted
+                else _objects.updated(event, _objects.own_lists(event))
             )
             continue
         if relinking:
-            _relink(event, updates, shared)
+            _relink(event, updates)
         added = {
             n: by_event[key] for n, by_event in children.items() if key in by_event
         }
@@ -1499,9 +1490,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
                 current = id_string(getattr(event, column))
                 if current:
                     updates[column] = k.rid(current)
-        if not own:
-            updates = _objects.own_lists(event, updates)
-        target = _objects.updated(event, updates, own)
+        target = _objects.updated(event, _objects.own_lists(event, updates))
         if output == "obspy":
             _bind_references(target, updates, added)
         out_events.append(target)
@@ -1510,9 +1499,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
     if source is None:  # converted
         assert attributes is not None  # converted and not single
         return k.catalog(out_events, **attributes)
-    return _objects.updated(
-        source, _objects.own_lists(source, {"events": out_events}), False
-    )
+    return _objects.updated(source, _objects.own_lists(source, {"events": out_events}))
 
 
 def _comments(event, key: str, texts: list, k) -> list:
@@ -1636,16 +1623,13 @@ _RELINK_ORDER = (
 )
 
 
-def _relinked(obj, lookup: dict, shared: set | None):
+def _relinked(obj, lookup: dict):
     """
     ``obj`` with its references to ids of ``lookup`` (event list name to
     {id: object}) that resolve to another object replaced by new resource
-    ids bound to the object of ``lookup``: on ``obj`` itself (and its
-    nested objects) when ``shared`` (own events) does not hold its ``id()``,
-    else on a shallow copy (with copies of the nested objects on the way).
+    ids bound to the object of ``lookup``, on a shallow copy (with copies
+    of the nested objects on the way); ``obj`` itself is not changed.
     """
-    if shared is not None and id(obj) in shared:
-        shared = None  # (its nested objects are shared too: copies)
     d = obj.__dict__
     changes: dict[str, Any] = {}
     for name in _plan(type(obj))[0]:
@@ -1655,7 +1639,7 @@ def _relinked(obj, lookup: dict, shared: set | None):
             changes[name] = _objects.obspy_rid(rid.id)
             _objects.obspy_bind(changes[name], target)
     for name, i, part in _parts(obj):
-        new = _relinked(part, lookup, shared)
+        new = _relinked(part, lookup)
         if new is part:
             continue
         if i is None:
@@ -1666,43 +1650,18 @@ def _relinked(obj, lookup: dict, shared: set | None):
             changes[name][i] = new
     if not changes:
         return obj
-    return _objects.updated(obj, changes, shared is not None)
+    return _objects.updated(obj, changes)
 
 
-def _shared_objects(events) -> set:
-    """
-    The ``id()`` of the objects reachable (at any depth, by `_parts()`)
-    from the lists of more than one event.
-    """
-    seen, shared = set(), set()
-    for event in events:
-        mine = set()
-
-        def reach(obj, mine=mine):
-            if id(obj) not in mine:
-                mine.add(id(obj))
-                for _, _, part in _parts(obj):
-                    reach(part)
-
-        for attr in _RELINK_ORDER:
-            for obj in getattr(event, attr):
-                reach(obj)
-        shared |= seen & mine
-        seen |= mine
-    return shared
-
-
-def _relink(event, updates: dict, shared: set | None = None) -> None:
+def _relink(event, updates: dict) -> None:
     """
     Make the output's references name the output's objects: where
     ``updates`` (from `seis.core._objects.with_ids()`) replace objects
     of the caller's ObsPy ``event`` by copies, every reference to an id of
     the event's objects that resolves to another object than the first
     with that id in the output (the one the tables keep) is bound to that
-    object, list by list. Without ``shared``, on copies of the objects
-    holding them, so the caller's objects keep their own references; with
-    it (own events), on the objects themselves, except those that
-    ``shared`` names (held by other events too), which are copied.
+    object, list by list, on copies of the objects holding them, so the
+    caller's objects keep their own references.
     """
     if not any(
         any(
@@ -1717,7 +1676,7 @@ def _relink(event, updates: dict, shared: set | None = None) -> None:
         warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
         for attr in _RELINK_ORDER:
             current = updates.get(attr, getattr(event, attr))
-            new = [_relinked(o, lookup, shared) for o in current]
+            new = [_relinked(o, lookup) for o in current]
             if any(a is not b for a, b in zip(new, current, strict=True)):
                 updates[attr] = new
             lookup[attr] = _first_by_id(o for o in new if o.resource_id is not None)

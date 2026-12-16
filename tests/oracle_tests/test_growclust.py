@@ -142,7 +142,13 @@ def varied_cc_dts(dataset, seed=6):
 def run_both(dataset, dts, kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ref = reference(dataset.catalog, dataset.inventory, dts, dataset.model, **kw)
+        ref = reference(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **kw,
+        )
         new = relocate(
             dataset.catalog,
             dataset.inventory,
@@ -316,8 +322,8 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         new = relocate(dataset.catalog, inventory, model, differential_times=dts)
-        ref = reference(dataset.catalog, inventory, dts, model)
-        old = reference(dataset.catalog, inventory, dts, former)
+        ref = reference(dataset.catalog, inventory, model, differential_times=dts)
+        old = reference(dataset.catalog, inventory, former, differential_times=dts)
     assert assert_same(ref, new, LOOSE) >= 8
     with pytest.raises(AssertionError):
         assert_same(old, new, LOOSE)
@@ -351,7 +357,9 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        reference(ds.catalog, inventory, dts, model, workdir=tmp_path)
+        reference(
+            ds.catalog, inventory, model, differential_times=dts, workdir=tmp_path
+        )
     original = read_catalog(tmp_path / "out.growclust_cat")
 
     stations = io.read_stations(tmp_path / "stlist.txt", 2)

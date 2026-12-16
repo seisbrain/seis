@@ -7,11 +7,10 @@ title: "Waveforms"
 ::: {.callout-important}
 ## Methods return new objects
 
-seis's processing methods (`detrend`, `taper`, `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, `remove_response`, `remove_sensitivity`) return a new `Trace` or `Stream` and leave their input unchanged; ObsPy's change the trace in place. Keep the result: a call whose result is discarded does nothing.
+seis's processing methods (`detrend`, `taper`, `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, `remove_response`, `remove_sensitivity`) return a new `Trace` or `Stream` and leave their input unchanged; ObsPy's change the trace in place. Keep the result, since a call whose result is discarded does nothing:
 
 ```python
-st.filter("bandpass", freqmin=1, freqmax=10)       # does nothing: the result is discarded
-st = st.filter("bandpass", freqmin=1, freqmax=10)  # keeps the filtered stream
+st = st.filter("bandpass", freqmin=1, freqmax=10)
 ```
 
 Pass `wf.to_obspy(st)` to libraries that expect ObsPy's in-place methods, such as SeisBench's preprocessing: plain ObsPy objects that share the data. `inplace=True` changes the input where you need it. ObsPy methods seis does not override, such as `resample` and `decimate`, still work in place. Why: [About waveform processing](../about/waveform.qmd#methods-return-new-objects).

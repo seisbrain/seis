@@ -393,14 +393,16 @@ def test_differential_time_extra_columns_are_kept(tmp_path):
     # of the catalog selectors, lag and n_components of cross-correlation),
     # also with missing values (a catalog table joined to a correlation
     # one); other columns are not written.
-    dt = differential_times().assign(other=1.0, n_components=[1.0, np.nan, 2.0])
+    counts = pd.array([1, None, 2], dtype="Int64")
+    dt = differential_times().assign(other=1.0, n_components=counts)
     for name in ("dt.csv", "dt.parquet"):
         aio.write_differential_times(dt, tmp_path / name)
         got = aio.read_differential_times(tmp_path / name)
-        assert list(got.columns) == list(check_differential_times(dt).columns)
+        # The same table, dtypes included, from either format.
+        pd.testing.assert_frame_equal(got, check_differential_times(dt))
         assert "other" not in got.columns
         for col in (*DT_PROVENANCE, "origin_time_correction"):
-            np.testing.assert_array_equal(got[col], dt[col])
+            np.testing.assert_array_equal(got[col], dt[col].astype(got[col].dtype))
         assert got["pick_id_2"].tolist() == ["smi:x/p2", "smi:x/p4", ""]
 
 

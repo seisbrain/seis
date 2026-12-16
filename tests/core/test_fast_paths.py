@@ -493,6 +493,19 @@ class TestDtKinds:
         )
 
 
+def test_phase_codes():
+    # One read-only mapping, 0 P and 1 S, for every public array.
+    assert dict(select.PHASE_CODES) == {"P": 0, "S": 1}
+    with pytest.raises(TypeError):
+        select.PHASE_CODES["P"] = 2  # type: ignore[index]
+    for phases in (["P", "s", "S"], np.array([b"P", b"s", b"S"]), ("p", "S", "s")):
+        assert select.phase_codes(phases).tolist() == [0, 1, 1]
+    assert select.phase_codes(pd.Series(["S"], dtype="str")).dtype == np.int64
+    for bad in (["P", "Pg"], [1, 0], ["P", None]):
+        with pytest.raises(ValueError, match="phases must be 'P' or 'S'"):
+            select.phase_codes(bad)
+
+
 def test_pick_weights():
     weights = select.pick_weights([0.5, np.nan, np.inf, None, 0.0])
     assert weights.tolist() == [0.5, 1.0, 1.0, 1.0, 0.0]

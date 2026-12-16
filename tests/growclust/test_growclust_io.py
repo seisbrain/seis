@@ -12,11 +12,15 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _growclust
 
-from seis.core._relative import DT_COLUMNS, check_differential_times
+from seis.core._relative import (
+    DT_COLUMNS,
+    check_differential_times,
+    travel_time_differences,
+)
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layer_nodes
 from seis.examples import make_synthetic
-from seis.locate.growclust import io
+from seis.locate.growclust import DifferentialTimeWarning, io
 
 EVLIST = """\
 2012 10 13 5 53 3.920 39.66333 -119.68800 7.500 0.01 0.000 0.000 0.000 956586
@@ -95,7 +99,7 @@ def test_read_differential_times(tmp_path):
     # The shared differential-time schema, weight (seis's correlation
     # weight, cc squared) included, so the table runs in HypoDD as read
     # (before: no weight, location or channel).
-    assert list(dts.columns) == [*DT_COLUMNS, "cc", "kind"]
+    assert list(dts.columns) == [*DT_COLUMNS, "cc", "kind", "origin_time_correction"]
     assert list(dts["location"]) == list(dts["channel"]) == [""] * 3
     np.testing.assert_allclose(dts["weight"], np.square([0.93, -0.5, 0.7]))
     pd.testing.assert_frame_equal(check_differential_times(dts), dts)
@@ -105,6 +109,26 @@ def test_read_differential_times(tmp_path):
     )
     with pytest.raises(ValueError, match="tdif_fmt must be 12 or 21"):
         io.read_differential_times(path, 1)
+
+
+def test_read_differential_times_keeps_the_otc(tmp_path):
+    """The pair lines' origin time correction is kept (negated with
+    tdif_fmt 21), so that dt - origin_time_correction is the corrected
+    travel time 1 minus travel time 2 for every reader; an unknown one
+    (-999) leaves its observations out with a warning, as HypoDD does
+    (before: the OTC was not read, so one dt.cc relocated with or without
+    its corrections depending on the reader)."""
+    text = "# 956586 17 0.02\n PAH 0.3 0.9 P\n# 17 956586\n PAH 0.1 0.8 S\n"
+    text += "# 17 956586 -999\n SRV2 0.5 0.7 P\n"
+    path = write(tmp_path, "xcordata.txt", text)
+    with pytest.warns(DifferentialTimeWarning, match="1 differential time.*-999"):
+        dts = io.read_differential_times(path, 12)
+    np.testing.assert_array_equal(dts["dt"], [0.3, 0.1])
+    np.testing.assert_array_equal(dts["origin_time_correction"], [0.02, 0.0])
+    np.testing.assert_allclose(travel_time_differences(dts), [0.28, 0.1])
+    with pytest.warns(DifferentialTimeWarning):
+        reverse = io.read_differential_times(path, 21)
+    np.testing.assert_allclose(travel_time_differences(reverse), [-0.28, -0.1])
 
 
 def test_read_velocity_model(tmp_path):

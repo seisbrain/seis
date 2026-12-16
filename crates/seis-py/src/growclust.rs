@@ -418,8 +418,9 @@ fn parse_station_list<'py>(
 /// Parse GrowClust differential times (``fin_xcordat``, text format):
 /// ``# id1 id2 [otc]`` pair lines, each followed by ``sta dt rxcor phase``
 /// lines. Returns columns ``id1``, ``id2`` (int64), ``station`` (text),
-/// ``dt`` (s, as written), ``rxcor`` and ``phase`` (0 = P, 1 = S, seis's
-/// codes; phases other than S are P, as in the original).
+/// ``dt`` (s, as written), ``rxcor``, ``phase`` (0 = P, 1 = S, seis's
+/// codes; phases other than S are P, as in the original) and ``otc`` (s,
+/// the pair line's origin-time correction, 0 where it has none).
 #[pyfunction]
 #[pyo3(signature = (text, path = "<xcordata>"))]
 fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -432,7 +433,8 @@ fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'p
         .put_str("station", &x.station)?
         .put("dt", x.dt)?
         .put("rxcor", x.rxcor)?
-        .put("phase", x.phase)?;
+        .put("phase", x.phase)?
+        .put("otc", x.otc)?;
     Ok(out.into_dict())
 }
 

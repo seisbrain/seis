@@ -93,7 +93,7 @@ len(dt)
 | `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
 
-All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are from the model top; stations below it are moved onto it.
+All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are in m below sea level and elevations above it, in the arrays too; HypoDD's surface is the model top, and stations below it are moved onto it.
 
 ### Set the iterations {#iteration-sets}
 

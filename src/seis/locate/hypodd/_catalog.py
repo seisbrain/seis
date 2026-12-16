@@ -199,19 +199,26 @@ def _station_rows(stations: StationsLike):
 EVENT_COLUMNS = ("event_id", "time", "latitude", "longitude", "depth")
 
 
+def events_input(catalog):
+    """``catalog`` as `collect()` reads it: an events table
+    (`seis.locate.events_table()`, its columns checked) becomes the event
+    tables it is; anything else is returned as given."""
+    if isinstance(catalog, pd.DataFrame):
+        require_columns(catalog, EVENT_COLUMNS, "events")
+        return {"events": catalog}
+    return catalog
+
+
 def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
     """
     The events of ``catalog`` (anything `seis.core.tables.to_tables()`
-    reads, or an events table of `seis.locate.events_table()`) whose
+    reads) whose
     reference origin (preferred, else last) has a time, latitude,
     longitude and depth, and the stations, in HypoDD's terms; the other
     events are skipped with an `EventSkippedWarning`. Without
     ``read_picks`` the picks and arrivals are not read (`catalog_picks()`
     then finds none).
     """
-    if isinstance(catalog, pd.DataFrame):
-        require_columns(catalog, EVENT_COLUMNS, "events")
-        catalog = {"events": catalog}
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)
@@ -386,9 +393,9 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     """
     table = check_differential_times(dt)
     values = table["dt"].to_numpy(np.float64)
-    if {"travel_time_1", "travel_time_2"} <= set(dt.columns):
-        tt1 = pd.to_numeric(dt["travel_time_1"]).to_numpy(np.float64)
-        tt2 = pd.to_numeric(dt["travel_time_2"]).to_numpy(np.float64)
+    if {"travel_time_1", "travel_time_2"} <= set(table.columns):
+        tt1 = table["travel_time_1"].to_numpy(np.float64)
+        tt2 = table["travel_time_2"].to_numpy(np.float64)
         # (missing travel times are not given; infinite ones are checked)
         given = (table["kind"] == "ct").to_numpy() & ~np.isnan(tt1) & ~np.isnan(tt2)
         bad = np.flatnonzero(given & ~(np.abs(tt1 - tt2 - values) <= DT_TOLERANCE))

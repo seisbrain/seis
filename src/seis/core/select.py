@@ -214,10 +214,10 @@ def phase_codes(phases) -> np.ndarray:
     The `PHASE_CODES` code (int64) of each phase, ``"P"`` or ``"S"`` in
     either case; ``ValueError`` for any other value.
     """
-    upper = pd.Series(np.asarray(phases, dtype=object), dtype=object).str.upper()
+    upper = pd.Series(phases, dtype=str).str.upper()
     codes = upper.map(PHASE_CODES)
     if codes.isna().any():
-        bad = pd.unique(np.asarray(phases, dtype=object)[codes.isna().to_numpy()])
+        bad = pd.unique(upper[codes.isna()])
         raise ValueError(f"phases must be 'P' or 'S', not {bad[:5].tolist()}")
     return codes.to_numpy(dtype=np.int64)
 

@@ -232,6 +232,23 @@ def test_bootstrap_matches_reference_statistically(dataset):
         assert 1 / 1.5 < values[1] / values[0] < 1.5, (name, values)
 
 
+def test_origin_time_corrections_match_reference(dataset):
+    """An ``origin_time_correction`` column is subtracted from ``dt`` once,
+    by the port and by the reference wrapper's xcordata (the original reads
+    no correction): both agree, and the port's result is that of the times
+    corrected beforehand and not that of the uncorrected ones."""
+    dts = noisy_dts(dataset, 0.003)
+    rng = np.random.default_rng(9)
+    otc = rng.choice([0.0, 0.01, -0.015], len(dts))
+    given = dts.assign(origin_time_correction=otc)
+    ref, new = run_both(dataset, given, {})
+    assert assert_same(ref, new, TIGHT) >= 8
+    _, same = run_both(dataset, dts.assign(dt=dts["dt"] - otc), {})
+    _, plain = run_both(dataset, dts, {})
+    assert [summary(e) for e in new] == [summary(e) for e in same]
+    assert [summary(e) for e in new] != [summary(e) for e in plain]
+
+
 def test_correlation_cuts_match_reference(dataset):
     """``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut rows
     and pairs in both programs alike, on correlations from -1 to 1 with

@@ -80,8 +80,6 @@ _NUMERIC = {
     ),
     "velocity_model": ("depth", "vp", "vs"),
 }
-#: Numeric columns read back as int64 when a CSV file has no empty field.
-_INTEGERS = ("n_components",)
 
 
 def _csv(src: Source) -> pd.DataFrame:
@@ -229,8 +227,7 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
                 number = pd.to_numeric(values.where(values != "", np.nan))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"{name}: column {col!r}: {e}") from e
-            integral = col in _INTEGERS and pd.api.types.is_integer_dtype(number)
-            df[col] = number.astype("int64" if integral else "float64")
+            df[col] = number.astype("float64")
     return df
 
 

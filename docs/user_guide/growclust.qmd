@@ -28,7 +28,7 @@ Catalog differential times depend on the origin times, so make them from the cat
 
 ## Prepare differential times
 
-One row per pair, station and phase:
+One row per pair, station and phase, in the [differential-time table](io.qmd#differential-times) that HypoDD takes too. GrowClust reads:
 
 | Column | Unit | Meaning |
 |---|---|---|
@@ -37,12 +37,14 @@ One row per pair, station and phase:
 | `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
 | `dt` | s | Travel time of event 1 minus event 2. |
 | `cc` | | Correlation coefficient; NaN if not measured. |
-| `kind` | | Optional: `"ct"` (catalog) or `"cc"` (cross-correlation). |
+| `origin_time_correction` | s | Optional: subtracted from `dt`, as in HypoDD's dt.cc. |
 
-: Differential-time columns {tbl-colwidths="[32,8,60]"}
+: Differential-time columns GrowClust reads {tbl-colwidths="[32,8,60]"}
+
+The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
 
 - **Cross-correlation times:** [measure them on waveforms](waveform.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
-- **Correlations:** catalog times without `cc` count as fully correlated; `"cc"` rows with NaN `cc` are dropped.
+- **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Both kinds for one station and phase:** both are used, and the catalog one counts as fully correlated in the pair's similarity. To rank pairs by measured correlations alone, drop the catalog rows that a cross-correlation row duplicates, or give them a lower `cc`.
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}

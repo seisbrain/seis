@@ -23,11 +23,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import xarray as xr
 
 from seis._seis import growclust as _growclust
+from seis.core import warnings as aw
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
+from seis.locate.growclust._warnings import DifferentialTimeWarning
 
 PathLike = str | os.PathLike
 
@@ -145,9 +148,18 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
         or "S"; a phase other than S is P, as in the original), ``dt``
         (travel time 1 minus travel time 2, s), ``weight`` (``cc**2``, the
         weight of `seis.waveform.correlation_differential_times()`; GrowClust
-        does not read it), ``cc`` (the file's rxcor) and ``kind`` ("cc").
-        The pair lines' origin time correction is not read, as GrowClust
-        does not read it.
+        does not read it), ``cc`` (the file's rxcor), ``kind`` ("cc") and
+        ``origin_time_correction`` (s, the pair line's OTC, 0 where it has
+        none; negated with ``tdif_fmt`` 21, so that ``dt -
+        origin_time_correction`` is the corrected travel time 1 minus
+        travel time 2). The original GrowClust reads and ignores the OTC;
+        seis's relocators subtract it, as HypoDD does with dt.cc.
+
+    Warns
+    -----
+    DifferentialTimeWarning
+        For observations of an unknown origin time correction (OTC -999,
+        as in HypoDD's dt.cc), left out as HypoDD leaves them out.
 
     Raises
     ------
@@ -158,9 +170,22 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     if tdif_fmt not in (12, 21):
         raise ValueError(f"tdif_fmt must be 12 or 21, got {tdif_fmt!r}")
     d = _growclust.parse_xcor(_text(path), str(path))
+    unknown = d["otc"] == -999.0
+    if unknown.any():
+        aw.warn(
+            DifferentialTimeWarning,
+            f"{int(unknown.sum())} differential time(s) of an unknown origin time "
+            "correction (-999) left out",
+        )
+        keep = ~unknown
+        d = {
+            k: v[keep] if isinstance(v, np.ndarray) else v.filter(pa.array(keep))
+            for k, v in d.items()
+        }
     n = len(d["dt"])
     empty = pd.array([""] * n, dtype="str")
     is_s = d["phase"] == PHASE_CODES["S"]
+    sign = 1.0 if tdif_fmt == 12 else -1.0
     return pd.DataFrame(
         {
             "event_id_1": pd.array(d["id1"].astype(str), dtype="str"),
@@ -170,10 +195,11 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
             "location": empty,
             "channel": empty,
             "phase": pd.array(np.where(is_s, "S", "P"), dtype="str"),
-            "dt": d["dt"] if tdif_fmt == 12 else -d["dt"],
+            "dt": sign * d["dt"],
             "weight": d["rxcor"] ** 2,
             "cc": d["rxcor"],
             "kind": pd.array(["cc"] * n, dtype="str"),
+            "origin_time_correction": sign * d["otc"],
         }
     )
 

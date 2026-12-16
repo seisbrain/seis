@@ -435,6 +435,10 @@ pub struct XcorData {
     pub rxcor: Vec<f64>,
     /// Phase (0 = P, 1 = S, [`Phase::index`]; the file's phase letter).
     pub phase: Vec<i64>,
+    /// Origin-time correction (s) of each observation's pair line, as
+    /// written (0 where the line has none). The original reads and ignores
+    /// it; `seis.locate.growclust.io` keeps it for the shared table.
+    pub otc: Vec<f64>,
 }
 
 /// Differential times resolved to event and station indices (owned).
@@ -533,6 +537,7 @@ impl XcorData {
                 dt: self.dt[k],
                 rxcor: self.rxcor[k],
                 phase: self.phase[k],
+                otc: self.otc[k],
             };
             r.push(&o, &mut out)?;
         }
@@ -549,13 +554,15 @@ struct XcorObs<'l> {
     rxcor: f64,
     /// Phase (0 = P, 1 = S).
     phase: i64,
+    /// The pair line's origin-time correction (s; 0 where not given).
+    otc: f64,
 }
 
 /// The line-by-line reader of dt.cc files: `# id1 id2 [otc]` pair lines
 /// followed by `sta dt rxcor phase` lines.
 #[derive(Default)]
 struct XcorScanner {
-    pair: Option<(i64, i64)>,
+    pair: Option<(i64, i64, f64)>,
 }
 
 impl XcorScanner {
@@ -573,13 +580,18 @@ impl XcorScanner {
                     "pair line needs two event ids",
                 ));
             }
+            let otc = match t.get(2) {
+                Some(v) => need(parse_real(v), path, ln, "origin-time correction")?,
+                None => 0.0,
+            };
             self.pair = Some((
                 need(parse_int(t[0]), path, ln, "event id")?,
                 need(parse_int(t[1]), path, ln, "event id")?,
+                otc,
             ));
             return Ok(None);
         }
-        let (id1, id2) = self.pair.ok_or_else(|| {
+        let (id1, id2, otc) = self.pair.ok_or_else(|| {
             GrowClustError::parse(path, ln, "observation before the first pair line")
         })?;
         let t = tokens(line);
@@ -605,6 +617,7 @@ impl XcorScanner {
             dt,
             rxcor,
             phase,
+            otc,
         }))
     }
 }
@@ -624,6 +637,7 @@ pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
             x.dt.push(o.dt);
             x.rxcor.push(o.rxcor);
             x.phase.push(o.phase);
+            x.otc.push(o.otc);
         }
     }
     Ok(x)
@@ -704,14 +718,14 @@ pub(super) fn scan_xcor(
 }
 
 /// Format differential times as dt.cc. Consecutive observations of the
-/// same pair share a pair line.
+/// same pair and origin-time correction share a pair line.
 pub fn format_xcor(x: &XcorData) -> String {
     let mut s = String::new();
     let mut last = None;
     for k in 0..x.dt.len() {
-        let key = (x.id1[k], x.id2[k]);
+        let key = (x.id1[k], x.id2[k], x.otc[k].to_bits());
         if last != Some(key) {
-            let _ = writeln!(s, "# {:>9} {:>9} 0.0", key.0, key.1);
+            let _ = writeln!(s, "# {:>9} {:>9} {:?}", key.0, key.1, x.otc[k]);
             last = Some(key);
         }
         let ph = if x.phase[k] == Phase::S.index() {
@@ -1015,14 +1029,21 @@ mod tests {
 
     #[test]
     fn xcor_round_trip_and_resolution() {
-        let text = "#   956586   17  0.000\n    PAH -0.05600 0.9300 P\n   SRV2 0.1 0.5 s\n\n# 17 956586\nPAH 0.2 0.8 S\n";
+        let text = "#   956586   17  0.025\n    PAH -0.05600 0.9300 P\n   SRV2 0.1 0.5 s\n\n# 17 956586\nPAH 0.2 0.8 S\n";
         let x = parse_xcor(text, "x").unwrap();
         // the file's values as they are (the sign convention is a config)
         assert_eq!(x.dt, vec![-0.056, 0.1, 0.2]);
         assert_eq!(x.phase, vec![0, 1, 1]);
+        // the pair line's correction, 0 where it has none
+        assert_eq!(x.otc, vec![0.025, 0.025, 0.0]);
         assert_eq!(x.id1, vec![956586, 956586, 17]);
         let back = parse_xcor(&format_xcor(&x), "x").unwrap();
         assert_eq!(back, x);
+        // a correction that changes within a pair starts a new pair line
+        let mut z = x.clone();
+        z.otc[1] = 0.5;
+        assert_eq!(format_xcor(&z).matches('#').count(), 3);
+        assert_eq!(parse_xcor(&format_xcor(&z), "x").unwrap(), z);
         let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
         let d = x.resolve(&events(), &st).unwrap();
         assert_eq!(d.ev1, vec![0, 0, 1]);
@@ -1045,6 +1066,7 @@ mod tests {
             "# 1 x\n",
             "# 1 2\nPAH 0.1 0.5\n",
             "# 1 2\nPAH x 0.5 P\n",
+            "# 1 2 x\nPAH 0.1 0.5 P\n",
         ] {
             assert!(parse_xcor(bad, "x").is_err(), "{bad}");
         }

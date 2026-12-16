@@ -38,10 +38,12 @@ Optional columns (`DT_OPTIONAL`):
   missing is no correction.
 
 Provenance columns (`DT_PROVENANCE`), kept by the checks and by every
-reader and writer but read by no program: ``pick_id_1``, ``pick_id_2``
-(the picks paired), ``travel_time_1``, ``travel_time_2`` (s, the catalog
-travel times whose difference is ``dt``), ``lag`` (s) and ``n_components``
-(of a cross-correlation measurement).
+reader and writer: ``pick_id_1``, ``pick_id_2`` (the picks paired),
+``travel_time_1``, ``travel_time_2`` (s, the catalog travel times whose
+difference is ``dt``), ``lag`` (s) and ``n_components`` (of a
+cross-correlation measurement). No program reads them, except that HypoDD
+writes a catalog row's two travel times, where both are given, to its
+dt.ct (they must agree with ``dt``; only their difference counts).
 """
 
 from __future__ import annotations
@@ -96,7 +98,9 @@ DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
 DT_KINDS = ("ct", "cc")
 
 #: Text columns of the table (missing values become ``""``).
-_TEXT = ("network", "station", "location", "channel", "pick_id_1", "pick_id_2")
+_TEXT = ("network", "station", "location", "channel")
+#: Id columns of the table (resource ids give their id; missing ``""``).
+_IDS = ("pick_id_1", "pick_id_2")
 #: Float columns besides ``dt``, ``weight`` and ``cc``.
 _FLOATS = ("origin_time_correction", "travel_time_1", "travel_time_2", "lag")
 
@@ -222,9 +226,19 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     for c in _TEXT:
         if c in out.columns:
             out[c] = _text_column(out[c])
+    for c in _IDS:
+        if c in out.columns:
+            ids = out[c].astype(object)
+            out[c] = id_strings(ids.where(ids.notna(), ""))
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
             out[c] = pd.to_numeric(out[c]).astype(np.float64)
+    if "n_components" in out.columns:
+        # A count: int64, or float64 with NaN where some are missing (as a
+        # catalog table joined to a correlation one has them).
+        n = pd.to_numeric(out["n_components"]).astype(np.float64)
+        whole = np.isfinite(n).all() and (n == np.round(n)).all()
+        out["n_components"] = n.astype(np.int64) if whole else n
     if "origin_time_correction" in out.columns:
         otc = out["origin_time_correction"].to_numpy()
         if np.isinf(otc).any():

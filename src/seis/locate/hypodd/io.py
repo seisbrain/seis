@@ -21,6 +21,7 @@ import xarray as xr
 
 from seis._seis import hypodd as _hypodd
 from seis.core import warnings as aw
+from seis.core._relative import check_differential_times
 from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
@@ -529,7 +530,8 @@ def read_inputs(path: PathLike) -> dict:
     Returns
     -------
     dict
-        ``catalog`` (``{"events": table}``: event_id, time (s since 1970),
+        ``catalog`` (``{"events": table}``: event_id (the file's number as
+        text, as in the differential times), time (s since 1970),
         latitude, longitude, depth (m)), ``stations`` (network, empty;
         station, latitude, longitude, elevation (m)),
         ``velocity_model``, ``differential_times`` (the differential time
@@ -615,7 +617,9 @@ def read_inputs(path: PathLike) -> dict:
         "catalog": {
             "events": pd.DataFrame(
                 {
-                    "event_id": events["id"],
+                    # (text ids, as in every events and differential
+                    # time table; the files' numbers)
+                    "event_id": pd.array(events["id"].astype(str), dtype="str"),
                     "time": events["time"],
                     "latitude": events["latitude"],
                     "longitude": events["longitude"],
@@ -662,7 +666,9 @@ def read_inputs(path: PathLike) -> dict:
                 origin_time_correction=otc.to_numpy(np.float64)
             )
         )
-    out["differential_times"] = pd.concat(tables, ignore_index=True)
+    out["differential_times"] = check_differential_times(
+        pd.concat(tables, ignore_index=True)
+    )
     if len(tables) == 2 and not all(len(t) for t in tables):
         # The kinds in the table are the data used; with one kind left, its
         # link threshold is hypoDD's for both kinds, their sum.

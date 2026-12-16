@@ -196,15 +196,19 @@ def _phase_file(events, objects, codes) -> tuple[str, int]:
 def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
     """dt.ct or dt.cc of a differential time table (rows of unknown events
     or stations dropped with a warning); and the rows written."""
-    tt = None
-    if kind == "ct" and {"travel_time_1", "travel_time_2"} <= set(table.columns):
-        tt = table[["travel_time_1", "travel_time_2"]].to_numpy(np.float64)
     table = check_differential_times(table)
-    if tt is not None:
-        dt = table["dt"].to_numpy(np.float64)
-        if not (np.abs(tt[:, 0] - tt[:, 1] - dt) <= 2e-6).all():
+    # A catalog row's travel times: its own where both are given (they must
+    # agree with dt), else dt and 0, row by row (a joined table has both).
+    dt = table["dt"].to_numpy(np.float64)
+    tt1, tt2 = dt, np.zeros(len(dt))
+    if {"travel_time_1", "travel_time_2"} <= set(table.columns):
+        given = table[["travel_time_1", "travel_time_2"]].to_numpy(np.float64)
+        both = np.isfinite(given).all(axis=1)
+        if not (np.abs(given[both, 0] - given[both, 1] - dt[both]) <= 2e-6).all():
             raise ValueError("dt differs from travel_time_1 - travel_time_2")
-        table = table.assign(travel_time_1=tt[:, 0], travel_time_2=tt[:, 1])
+        tt1 = np.where(both, given[:, 0], dt)
+        tt2 = np.where(both, given[:, 1], 0.0)
+    table = table.assign(tt1=tt1, tt2=tt2)
     keep = (
         table["event_id_1"].isin(events.index)
         & table["event_id_2"].isin(events.index)
@@ -233,21 +237,21 @@ def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
     )
     table = table.assign(otc=otc.to_numpy(np.float64))
     out = []
-    for (e1, e2), group in table.groupby(["event_id_1", "event_id_2"], sort=False):
+    # (A pair line per pair and correction: dt.cc has one OTC per line.)
+    keys = ["event_id_1", "event_id_2", "otc"]
+    for (e1, e2, otc), group in table.groupby(keys, sort=False):
         head = f"# {numbers[e1]:9} {numbers[e2]:9}"
-        out.append(head if kind == "ct" else f"{head} {group['otc'].iat[0]:12.6f}")
+        out.append(head if kind == "ct" else f"{head} {otc:12.6f}")
         for row in group.itertuples(index=False):
             code = codes[(row.network, row.station)]
             if kind == "cc":
                 w = _weight_text(row.weight, 7)
                 out.append(f"{code:<7} {row.dt:12.6f} {w} {row.phase}")
                 continue
-            if tt is None:
-                tt1, tt2 = row.dt - row.otc, 0.0
-            else:
-                tt1, tt2 = row.travel_time_1 - row.otc, row.travel_time_2
             w = _weight_text(row.weight, 6)
-            out.append(f"{code:<7} {tt1:7.3f} {tt2:7.3f} {w} {row.phase}")
+            out.append(
+                f"{code:<7} {row.tt1 - row.otc:7.3f} {row.tt2:7.3f} {w} {row.phase}"
+            )
     return "".join(f"{line}\n" for line in out), len(table)
 
 

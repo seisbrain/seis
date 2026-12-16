@@ -1338,6 +1338,32 @@ def test_a_3d_velocity_model_is_refused(dataset, name):
         )
 
 
+def test_origin_time_corrections_are_applied_once(dataset):
+    """``origin_time_correction`` on catalog and cross-correlation rows: the
+    relocation is that of the times corrected beforehand (DT - OTC; a
+    catalog row's first travel time less it), not that of the uncorrected
+    ones (before: the column was ignored on the table path)."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
+    otc = np.where(np.arange(len(dt)) % 3 == 0, 0.01, np.nan)
+    cc = dt[DT_COLUMNS].assign(weight=0.8, kind="cc")
+    table = pd.concat([dt, cc]).assign(origin_time_correction=np.r_[otc, otc[::-1]])
+    fix, fix_cc = np.nan_to_num(otc), np.nan_to_num(otc[::-1])
+    corrected = pd.concat(
+        [
+            dt.assign(dt=dt["dt"] - fix, travel_time_1=dt["travel_time_1"] - fix),
+            cc.assign(dt=cc["dt"] - fix_cc),
+        ]
+    )
+    both = [[10, 1.0, 0.5, -9, -9, 1.0, 0.5, -9, -9, 0]]
+    kw = dict(min_obs_cc=4, iterations=both, **SMALL)
+    got = hypodd.relocate_tables(*args, differential_times=table, **kw)
+    want = hypodd.relocate_tables(*args, differential_times=corrected, **kw)
+    plain = hypodd.relocate_tables(*args, differential_times=pd.concat([dt, cc]), **kw)
+    pd.testing.assert_frame_equal(got, want)
+    assert not np.allclose(got["depth"], plain["depth"], rtol=0, atol=1e-3)
+
+
 def test_relocate_tables_takes_an_events_table(dataset):
     """``relocate_tables`` takes the events table GrowClust's takes
     (`seis.locate.events_table()`), with the same result as the catalog
@@ -1354,6 +1380,9 @@ def test_relocate_tables_takes_an_events_table(dataset):
     pd.testing.assert_frame_equal(got, want)
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate_tables(events.drop(columns="depth"), *args, **kw)
+    # ph2dt needs picks: an events table is no catalog for it.
+    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+        hypodd.ph2dt_differential_times(events, dataset.inventory)
 
 
 def test_ph2dt_takes_no_velocity_model(dataset):

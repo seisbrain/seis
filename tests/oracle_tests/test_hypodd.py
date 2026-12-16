@@ -352,6 +352,63 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
     assert (stations["elevation"] == -1500.0).all()
 
 
+def test_origin_time_corrections_match(noisy, tmp_path):
+    """Origin time corrections on catalog and cross-correlation rows, some
+    changing within a pair: the port relocates DT - OTC once, as with the
+    times corrected beforehand, and the reference wrapper writes them so
+    that the compiled hypoDD agrees (dt.cc's OTC, a pair line per pair and
+    correction; dt.ct's first travel time less the correction)."""
+    dt = hypodd.ph2dt_differential_times(
+        noisy.catalog,
+        noisy.inventory,
+        min_links=2,
+        min_observations=4,
+        max_distance=200000.0,
+    )
+    rng = np.random.default_rng(8)
+    otc = rng.choice([0.0, 0.004, -0.006], len(dt))
+    ct = dt.assign(origin_time_correction=otc)
+    cc = dt[DT_COLUMNS].assign(weight=0.8, kind="cc", origin_time_correction=otc[::-1])
+    table = pd.concat([ct, cc])
+    corrected = pd.concat(
+        [
+            dt.assign(dt=dt["dt"] - otc, travel_time_1=dt["travel_time_1"] - otc),
+            cc.assign(dt=cc["dt"] - otc[::-1]).drop(columns="origin_time_correction"),
+        ]
+    )
+    kw = dict(solver="svd", min_obs_cc=4)
+    args = (noisy.catalog, noisy.inventory, noisy.model)
+    ours = hypodd.relocate(*args, differential_times=table, **SMALL, **kw)
+    same = hypodd.relocate(*args, differential_times=corrected, **SMALL, **kw)
+    plain = hypodd.relocate(
+        *args,
+        differential_times=pd.concat([dt, cc.drop(columns="origin_time_correction")]),
+        **SMALL,
+        **kw,
+    )
+    compare(ours, same, h_max=1e-6, z_max=1e-6, err_max=1e-9)
+    moved = [
+        abs(a.preferred_origin().depth - b.preferred_origin().depth)
+        for a, b in zip(ours, plain, strict=True)
+    ]
+    assert max(moved) > 1.0
+    theirs = reference.relocate(
+        *args,
+        workdir=tmp_path,
+        catalog_dt=ct,
+        cross_dt=cc,
+        **BOTH,
+        **kw,
+    )
+    # (Errors within 0.65% measured; cap 1.3 x.)
+    compare(ours, theirs, h_max=1.9, z_max=2.8, err_max=0.0084)
+    events = io.read_events(tmp_path / "event.dat")
+    stations = io.read_stations(tmp_path / "station.dat")
+    written = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
+    assert len(written) == len(cc)
+    assert set(np.round(written["origin_time_correction"], 6)) == {0.0, 0.004, -0.006}
+
+
 def test_defaults_match_the_reference(tmp_path):
     """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
     150000 m, which drops two of the stations out to 160000 m). The distant

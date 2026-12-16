@@ -30,6 +30,7 @@ from seis.locate.hypodd._catalog import (
     data_kinds,
     differential_time_columns,
     dt_frame,
+    events_input,
     model_columns,
     model_path,
     results,
@@ -167,8 +168,11 @@ def ph2dt_differential_times_arrays(
         `PH2DT_STATUS`), ``invalid_row`` (the invalid pick of events with status
         3, else -1) and ``stats`` (counts and averages, as ph2dt.log reports them;
         separations in m). The selection depends on differences of depths
-        only, so any common datum selects the same; only the offsets of
-        ``stats`` change.
+        only, so any common datum selects the same, up to ph2dt's single
+        precision (depths are rounded to float32 first, which can move a
+        separation that equals ``max_separation`` to within that rounding
+        across it); only the
+        offsets of ``stats`` change.
 
     Notes
     -----
@@ -361,10 +365,8 @@ def relocate_arrays(
     velocity_model = model_path(velocity_model)
     top, vp, vs = model_columns(velocity_model)
     datum = float(velocity_model["depth"].values[0])
-    events, stations = (
-        _to_datum(events, "depth", -datum),
-        _to_datum(stations, "elevation", datum),
-    )
+    events = _to_datum(events, "depth", -datum, LIMITS["max_events"])
+    stations = _to_datum(stations, "elevation", datum, LIMITS["max_stations"])
     result = _hypodd.relocate(
         events,
         stations,
@@ -396,12 +398,16 @@ def relocate_arrays(
     return result
 
 
-def _to_datum(table: dict, name: str, shift: float) -> dict:
+def _to_datum(table: dict, name: str, shift: float, limit: int) -> dict:
     """``table`` with its column ``name`` shifted by ``shift`` (a new
-    array), as given when there is no shift or no such column."""
+    array), as given when there is no shift, no such column, or more than
+    ``limit`` values (which the binding refuses before it allocates)."""
     if not shift or not isinstance(table, dict) or name not in table:
         return table
-    return {**table, name: np.asarray(table[name], dtype=np.float64) + shift}
+    values = np.asarray(table[name])
+    if values.ndim != 1 or len(values) > limit:
+        return table
+    return {**table, name: values.astype(np.float64) + shift}
 
 
 def _holds_every_ray(a: np.ndarray, n: int) -> bool:
@@ -595,7 +601,8 @@ def ph2dt_differential_times(
     `ph2dt_differential_times_arrays()`), not by the rule of
     `seis.locate.catalog_differential_times()` (every two events within a
     distance) that the rest of seis shares. The selection depends on
-    differences of depths only, so it needs no velocity model.
+    differences of depths only (up to ph2dt's single-precision rounding of
+    depths), so it needs no velocity model.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
@@ -1067,7 +1074,7 @@ def relocate_tables(
     errors within the cluster.
     """
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
-    return _run(catalog, stations, velocity_model, options)[1]
+    return _run(events_input(catalog), stations, velocity_model, options)[1]
 
 
 def relocate(

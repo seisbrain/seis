@@ -598,6 +598,13 @@ def test_broadcast_tables_are_bounded():
             _hypodd.relocate(evs, stations, top, vp, vs, **data)
     with pytest.raises(ValueError, match="event_ids has"):
         _hypodd.relocate(events, stations, top, vp, vs, cross_dt=cc, event_ids=i)
+    # Also through relocate_arrays with a model top off sea level, whose
+    # depths and elevations it shifts (not before the limits are checked).
+    up = layered_model(MODEL["depth"] - 1000.0, MODEL["vp"], MODEL["vs"])
+    no_cc = {k: v[:0] for k, v in cc.items()}
+    for evs, sts in ((big_events, stations), (events, big_stations)):
+        with pytest.raises(ValueError, match=limit):
+            hypodd.relocate_arrays(evs, sts, up, cross_dt=no_cc)
     # The binding limits travel_times only when every input is broadcast
     # (stored inputs bound its outputs).
     broadcast = "rows of broadcast inputs is 4294967296, more than the limit"

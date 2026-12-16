@@ -185,6 +185,25 @@ class TestRelative:
             dt.assign(other=[1], origin_time_correction=[0.01], **extra)
         )
         assert list(full.columns) == [c for c in relative.DT_ALL_COLUMNS if c != "cc"]
+        # Pick ids are ids (a resource id gives its id, missing ""), and a
+        # count of components int64, float64 where some are missing.
+        picks = relative.check_differential_times(
+            dt.assign(
+                pick_id_1=[sc.ResourceIdentifier(id="smi:a/p1")],
+                pick_id_2=[None],
+                n_components=[2.0],
+                weight=[1],
+            )
+        )
+        assert picks["pick_id_1"].tolist() == ["smi:a/p1"]
+        assert picks["pick_id_2"].tolist() == [""]
+        assert picks["n_components"].dtype == np.int64
+        assert picks["weight"].dtype == np.float64
+        some = relative.check_differential_times(
+            pd.concat([dt, dt.assign(n_components=pd.array([1], dtype="Int64"))])
+        )
+        assert some["n_components"].dtype == np.float64
+        assert np.isnan(some["n_components"].iloc[0])
         with pytest.raises(ValueError, match="origin_time_correction must be finite"):
             relative.check_differential_times(dt.assign(origin_time_correction=np.inf))
         for column in ("location", "channel", "weight"):

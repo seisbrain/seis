@@ -79,7 +79,7 @@ def test_locations_recover_the_truth(synthetic, located):
         assert 0 < q.minimum_distance <= q.median_distance <= q.maximum_distance < 1
         u = o.origin_uncertainty
         e = u.confidence_ellipsoid
-        assert u.confidence_level == 68.3
+        assert u.confidence_level == 68.27
         assert (
             e.semi_minor_axis_length
             <= e.semi_intermediate_axis_length
@@ -136,6 +136,25 @@ def test_arrival_takeoff_angles_and_azimuths(synthetic, located):
     assert np.median(diffs) < 1.0 and np.mean(diffs < 5.0) > 0.9, np.percentile(
         diffs, [50, 90, 100]
     )
+
+
+def test_arrivals_keep_the_ray_azimuth(located):
+    """The ray's take-off azimuth (``arrival_ray_azimuth``) is kept as
+    seis's own ``takeoff_azimuth`` (ObsPy ``extra``), next to QuakeML's
+    station ``azimuth``; HASH prefers it."""
+    cat, res = located
+    used = res["arrival_ignored"] == 0
+    rays = np.sort(res["arrival_ray_azimuth"][used])
+    got = np.sort(
+        [
+            a.extra.takeoff_azimuth.value
+            for e in cat
+            for a in e.preferred_origin().arrivals
+        ]
+    )
+    np.testing.assert_array_equal(got, rays)
+    t = T.to_tables(cat)
+    assert t.arrivals["takeoff_azimuth"].notna().any()
 
 
 def test_stream_ids():

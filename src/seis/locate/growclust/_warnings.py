@@ -14,7 +14,8 @@ class GrowClustWarning(aw.SeisWarning):
 
 
 class UnusableEventWarning(GrowClustWarning, aw.EventSkippedWarning):
-    """Events without a usable origin (time, latitude, longitude) are left out."""
+    """Events without a usable origin (time, latitude, longitude, depth) are
+    left out."""
 
 
 class UnknownEventWarning(GrowClustWarning):
@@ -55,9 +56,8 @@ class MissingCorrelationWarning(GrowClustWarning, aw.MissingCorrelationWarning):
     Differential times lack a correlation.
 
     Cross-correlation differential times (``kind`` "cc") without a
-    correlation (``cc`` NaN: failed) are left out; or rows without a
-    ``kind`` and with ``cc`` NaN are read as catalog times (rxcor 1.0) next
-    to cross-correlation ones.
+    correlation (``cc`` NaN: none measured, as in a dt.cc file) are read as
+    rxcor 1.0, which passes every ``min_cc`` cut.
     """
 
 

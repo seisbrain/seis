@@ -21,14 +21,21 @@ import seis
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
+from seis import locate
 from seis.core._relative import (
-    DT_ALL_COLUMNS,
+    DT_COLUMNS,
     catalog_differential_times,
     check_differential_times,
     pick_pairs,
+    travel_time_differences,
 )
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
+#: The columns of a correlation table, in the order of the shared schema.
+XCORR_COLUMNS = [
+    *DT_COLUMNS,
+    *("cc", "kind", "pick_id_1", "pick_id_2", "lag", "n_components"),
+]
 
 
 def arrays(a, b, i1=300.0, i2=300.0, **kw):
@@ -99,7 +106,7 @@ def test_synthetic_catalog_dt_is_the_true_travel_time_difference():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
     out = wf.correlation_differential_times(noisy, st)
     truth = catalog_differential_times(exact)
-    assert list(out.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert list(out.columns) == XCORR_COLUMNS
     assert len(out) == len(truth) > 50
     m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
     assert np.abs(m["dt"] - m["dt_true"]).max() < 1e-4  # (0.01 sample)
@@ -221,7 +228,7 @@ def test_missing_and_partial_waveforms():
     one = noisy.copy()
     one.events = one.events[:1]
     empty = wf.correlation_differential_times(one, st[0])
-    assert list(empty.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert list(empty.columns) == XCORR_COLUMNS
     assert len(empty) == 0
 
 
@@ -381,7 +388,7 @@ def test_growclust_and_hypodd_take_the_table(measured):
     from seis.examples import DEFAULT_MODEL
 
     catalog, inv, dt = measured
-    events = grow.events_table(catalog)
+    events = locate.events_table(catalog)
     both = pd.concat([catalog_differential_times(catalog), dt], ignore_index=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -425,9 +432,9 @@ def _dt_cc_table(dt, third, otc=0.0, dt_values=None):
 def test_dt_cc_round_trip(measured, tmp_path):
     """dt.cc written with OTC 0 and DT the travel-time difference reads back
     as written by both programs' readers: hypoDD uses DT - OTC, and
-    GrowClust (tdif_fmt 12) reads DT as travel time 1 minus travel time 2,
-    ignores the OTC and reads the third column as rxcor (so its file
-    takes ``cc`` there, HypoDD's ``weight``)."""
+    GrowClust (tdif_fmt 12) reads DT and the OTC the same way and the third
+    column as rxcor (so its file takes ``cc`` there, HypoDD's
+    ``weight``)."""
     catalog, _, dt = measured
     numbers, table = _dt_cc_table(dt, "weight")
     path = tmp_path / "dt.cc"
@@ -446,8 +453,8 @@ def test_dt_cc_round_trip(measured, tmp_path):
     np.testing.assert_allclose(gc["dt"], dt["dt"], rtol=0, atol=5e-7)
     np.testing.assert_allclose(gc["cc"], dt["cc"], rtol=0, atol=5e-5)
     # The other convention, DT the arrival-time difference with OTC the
-    # origin-time difference, is the same to hypoDD but not to GrowClust,
-    # which ignores the OTC: hence OTC 0.
+    # origin-time difference, is the same to both readers (the compiled
+    # GrowClust ignores the OTC, seis's reader keeps it).
     origins = {
         e.resource_id.id: (e.preferred_origin() or e.origins[-1]).time for e in catalog
     }
@@ -463,3 +470,4 @@ def test_dt_cc_round_trip(measured, tmp_path):
     )
     gc = grow.io.read_differential_times(path, 12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
+    np.testing.assert_allclose(travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6)

@@ -54,11 +54,12 @@ def assert_same_streams(a, b):
 
 
 def test_pick(phasenet, data):
-    picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
-    direct = asb.picks_table(phasenet.classify(data.stream, **THRESHOLDS).picks)
+    plain = wf.to_obspy(data.stream)  # what SeisBench is written for
+    picks = asb.pick(phasenet, plain, **THRESHOLDS)
+    direct = asb.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
-    # An seis Stream gives the same picks.
-    seis_picks = asb.pick(phasenet, wf.from_obspy(data.stream), **THRESHOLDS)
+    # An seis Stream (as make_source gives) gives the same picks.
+    seis_picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
     pd.testing.assert_frame_equal(
         seis_picks.drop(columns=NEW), direct.drop(columns=NEW)
     )
@@ -87,7 +88,8 @@ def test_characteristic(phasenet, data):
     cf = asb.characteristic(phasenet, data.stream, overlap=1500)
     assert isinstance(cf, wf.Stream)
     assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
-    assert_same_streams(cf, phasenet.annotate(data.stream, overlap=1500))
+    expected = phasenet.annotate(wf.to_obspy(data.stream), overlap=1500)
+    assert_same_streams(cf, expected)
 
 
 def test_seis_stream_is_converted(phasenet):
@@ -97,9 +99,10 @@ def test_seis_stream_is_converted(phasenet):
     st = examples.make_source(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08, sampling_rate=200.0
     ).stream
-    expected = phasenet.annotate(st)
-    assert_same_streams(asb.characteristic(phasenet, wf.from_obspy(st)), expected)
-    unconverted = phasenet.annotate(wf.from_obspy(st))
+    assert isinstance(st, wf.Stream)
+    expected = phasenet.annotate(wf.to_obspy(st))
+    assert_same_streams(asb.characteristic(phasenet, st), expected)
+    unconverted = phasenet.annotate(st)
     pairs = zip(unconverted, expected, strict=True)
     worst = max(np.nanmax(np.abs(x.data - y.data)) for x, y in pairs)
     assert worst > 0.01
@@ -121,7 +124,7 @@ def test_detections():
     st = examples.make_source(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08
     ).stream
-    output = eqt.classify(st, detection_threshold=0.1)
+    output = eqt.classify(wf.to_obspy(st), detection_threshold=0.1)
     assert len(output.detections) > 0
     detections = asb.detections_table(output.detections)
     expected = sorted(output.detections, key=lambda d: d.start_time)

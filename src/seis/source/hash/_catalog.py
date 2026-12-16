@@ -20,6 +20,7 @@ from seis._seis import common
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
+from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
     _reference_arrivals,
@@ -98,7 +99,8 @@ class Inputs:
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
-    0 when unknown), ``depth_error`` (m, NaN when unknown) and ``stream``
+    0 when unknown), ``depth_error`` (standard deviation in m, from the
+    uncertainty and its confidence level, NaN when unknown) and ``stream``
     (the event's random stream, `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -144,7 +146,7 @@ def _events(tables: T.EventTables, bottom: float | None):
     keep = np.flatnonzero(complete)
     o = ref.iloc[keep]
     h_err = o["horizontal_uncertainty"].to_numpy(dtype=np.float64)
-    d_err = o["depth_uncertainty"].to_numpy(dtype=np.float64)
+    d_err = standard_deviation(o["depth_uncertainty"], o["depth_confidence_level"])
     events = pd.DataFrame(
         {
             "event_id": ids[keep],
@@ -198,19 +200,32 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
     pick from the reference origin's arrival that uses it (the last one if
     several do), NaN where it has none or the arrival lacks an azimuth or
     takeoff angle, and the first such ray of each station of each event.
+    The azimuth is the ray's (``takeoff_azimuth``) where the arrival has
+    one, else the station's (``azimuth``).
     """
     arr = _reference_arrivals(tables)
-    cols = ["azimuth", "takeoff_angle", "takeoff_angle_uncertainty", "distance"]
+    cols = [
+        "azimuth",
+        "takeoff_azimuth",
+        "takeoff_angle",
+        "takeoff_angle_uncertainty",
+        "takeoff_angle_confidence_level",
+        "distance",
+    ]
     merged = picks[["event_id", "resource_id"]].merge(
         arr[["event_id", "pick_id", *cols]],
         how="left",
         left_on=["event_id", "resource_id"],
         right_on=["event_id", "pick_id"],
     )
-    sigma = merged["takeoff_angle_uncertainty"].to_numpy(dtype=np.float64)
+    sigma = standard_deviation(
+        merged["takeoff_angle_uncertainty"], merged["takeoff_angle_confidence_level"]
+    )
     dist = merged["distance"].to_numpy(dtype=np.float64)
+    ray_azimuth = merged["takeoff_azimuth"].to_numpy(dtype=np.float64)
+    station_azimuth = merged["azimuth"].to_numpy(dtype=np.float64)
     rays = picks.assign(
-        azimuth=merged["azimuth"].to_numpy(dtype=np.float64),
+        azimuth=np.where(np.isnan(ray_azimuth), station_azimuth, ray_azimuth),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
         takeoff_sigma=np.where(_known(sigma), sigma, float(takeoff_uncertainty)),
         distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
@@ -219,6 +234,12 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
     by_station = rays[usable].drop_duplicates(["event", "network", "station"])
     return rays, usable.to_numpy(), by_station
 
+
+#: How to get rays where arrivals lack them (`MissingRayWarning`).
+MISSING_RAY_HINT = (
+    "; arrivals need a takeoff angle (relocated origins have none): give "
+    "stations and velocity_models to trace the rays in 1D models"
+)
 
 #: The ray columns of an observation.
 RAY = ["azimuth", "takeoff", "takeoff_sigma", "distance"]
@@ -327,8 +348,10 @@ def collect(
     receiver (`seis.core.stations.StationLookup`); observations at stations
     without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
-    arrival for the pick (azimuth, takeoff angle, its uncertainty or
-    ``takeoff_uncertainty``, and distance, 0 when missing); a pick without
+    arrival for the pick (the ray's ``takeoff_azimuth`` where given, else
+    the station ``azimuth``; takeoff angle, its uncertainty as a standard
+    deviation or ``takeoff_uncertainty``, and distance, 0 when missing); a
+    pick without
     a usable arrival takes the ray of another P arrival at the same station
     (the first in pick order, whatever its polarity), and is left out if
     there is none (one `MissingRayWarning` for all such polarities
@@ -379,13 +402,17 @@ def collect(
             for r in rayless
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
-        aw.warn_events(
-            MissingRayWarning,
-            "without an arrival ray at their station left out",
-            lost,
-            noun="observation(s)",
-            count=len(lost),
-        )
+        if lost:
+            aw.warn(
+                MissingRayWarning,
+                aw.warning_message(
+                    "without an arrival ray at their station left out",
+                    lost,
+                    noun="observation(s)",
+                    count=len(lost),
+                )
+                + MISSING_RAY_HINT,
+            )
     parts = [pol.assign(_kind=0)]
     if sp is not None:
         parts.append(sp.assign(_kind=1))

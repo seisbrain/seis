@@ -2,7 +2,7 @@
 title: "About seis"
 ---
 
-seis, the Seismic Environment with Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program. An agent layer on top of seis will come as a separate package, `aseis` (Agentic SEIS).
+seis, the Seismic Environment of Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program. An agent layer on top of seis will come as a separate package, `aseis` (Agentic SEIS).
 
 ## How it is made
 
@@ -18,7 +18,7 @@ Validate seis's results before serious use.
 
 - **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the compiled programs and the PyPI packages of PyOcto and FilterPicker run on the developers' machines, since they need those originals.
 - **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program's about page under "Differences from the original", with a `legacy_*` switch where the original's behaviour can be restored.
-- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. Each about page lists what is not included.
+- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. `seis.test.test()` runs one such case through every program to check an installation. Each about page lists what is not included.
 - **What to check:** run your own data through seis and through a trusted solution (the original program, `seis.test.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
 
 `seis.test.reference` runs the compiled original programs for such comparisons. seis does not ship them; most users do not need it.

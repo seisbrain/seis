@@ -78,7 +78,7 @@ The triggers, FilterPicker and Baer pick only vertical components and label thei
 | `ar_aic(st)` | P and S per station | — |
 | `refine(st, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
-Triggers start late, so `refine` is useful after them. The carl function is in data units; its default thresholds (20 and −20) suit raw counts.
+Triggers start late, so `refine` is useful after them. A pick without a channel code (SeisBench's) is refined on its phase's component: P on Z, S on the first of N, E, 1, 2 holding it. The carl function is in data units; its default thresholds (20 and −20) suit raw counts.
 
 ## Set the main options
 

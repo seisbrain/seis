@@ -27,7 +27,7 @@ from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees, wrap_longitude
 from seis.core.proj import Projection, as_projection
-from seis.core.select import join_stations, phase_kind
+from seis.core.select import PHASE_CODES, join_stations, phase_kind
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -513,7 +513,9 @@ def pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarray
         raise ValueError(f"station ids must be unique; repeated: {dup}")
     station = index.get_indexer(picks["station"].astype(str))
     first = picks["phase"].astype(str).str[:1].to_numpy()
-    phase = np.select([first == "P", first == "S"], [0, 1], -1)
+    phase = np.select(
+        [first == "P", first == "S"], [PHASE_CODES["P"], PHASE_CODES["S"]], -1
+    )
     aw.warn_events(
         MissingStationWarning,
         "without station information left out",
@@ -978,7 +980,7 @@ def associate(
     seconds = seconds_since(ns, reference)
     station = pd.Index(ids).get_indexer(keys).astype(np.int64)
     station[~use] = -1
-    phase = np.where(kind == "S", 1, 0).astype(np.int64)
+    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
     out = associate_arrays(
         sx,
         sy,

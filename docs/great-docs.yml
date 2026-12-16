@@ -42,7 +42,7 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "A complete earthquake seismology environment"
+  tagline: "Seismic Environment of Integrated Software"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)
@@ -96,8 +96,9 @@ user_guide:
     contents:
       - basics.qmd
 
-# The about-notes (background, validation, licences): a top-level navbar
-# section with its own sidebar, after the API reference.
+# The about-notes (background, validation, licences) and the developer pages
+# (tests, building, contributing): top-level navbar sections with their own
+# sidebars, after the API reference.
 sections:
   - title: About
     dir: about
@@ -132,6 +133,20 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+  # Benchmarks: timings against the originals, next to About; its pages in
+  # docs/benchmarks (numeric prefixes set the sidebar order).
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: About
+  - title: Developers
+    dir: developers
+    navbar_after: Benchmarks
+    sidebar_groups:
+      - section: Developers
+        contents:
+          - tests.qmd
+          - building.qmd
+          - contributing.qmd
 
 members_on_same_page: true
 
@@ -260,6 +275,7 @@ reference:
       contents:
         - locate.catalog_differential_times
         - locate.check_differential_times
+        - locate.events_table
     - subtitle: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:
@@ -321,8 +337,8 @@ reference:
         - locate.hypodd.relocate
         - locate.hypodd.relocate_tables
         - locate.hypodd.relocate_arrays
-        - locate.hypodd.catalog_differential_times
-        - locate.hypodd.catalog_differential_times_arrays
+        - locate.hypodd.ph2dt_differential_times
+        - locate.hypodd.ph2dt_differential_times_arrays
         - locate.hypodd.travel_times
     - subtitle: HypoDD files
       contents:
@@ -418,3 +434,7 @@ reference:
         - examples.make_dvv_pair
         - examples.double_couple_tensor
         - examples.radiation
+    - title: Self-test
+      desc: A few seconds' check that every program works in this installation.
+      contents:
+        - test.test

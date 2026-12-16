@@ -210,18 +210,21 @@ class _Lookup:
             self.by_station.setdefault(key, []).append(k)
         self.start = [tr.stats.starttime.ns for tr in traces]
 
-    def find(self, pick: tuple, letter: str) -> tuple[int, float]:
+    def find(
+        self, pick: tuple, letter: str, exact_location: bool = False
+    ) -> tuple[int, float]:
         """The trace of the pick's station, its location and band and
         instrument codes where the pick has them, and component
         ``letter``, that holds the pick's time farthest from its ends
         (overlapping traces: the one most likely to hold the windows; the
         first in stream order of equals); and the pick's sample position
-        in it. (-1, NaN) if none."""
+        in it. With ``exact_location`` an empty location matches only an
+        empty one. (-1, NaN) if none."""
         net, sta, loc, cha, time = pick
         best, margin = (-1, np.nan), -1.0
         for k in self.by_station.get((net, sta), ()):
             s = self.traces[k].stats
-            if (loc and s.location != loc) or (
+            if ((loc or exact_location) and s.location != loc) or (
                 len(cha) >= 2 and s.channel[:2] != cha[:2]
             ):
                 continue
@@ -251,13 +254,13 @@ def correlation_differential_times(
     Differential times of a catalog's picks measured by waveform cross-correlation.
 
     The pairs of picks are those of
-    `seis.locate.catalog_differential_times()` (P and S picks at
-    the same station of events within ``max_separation`` of each other,
-    pairs with at least ``min_links`` of them); each is measured on the
-    traces of ``stream`` that hold both picks. The table goes to
-    `seis.locate.growclust.relocate()` and `seis.locate.hypodd.relocate()` as
-    ``differential_times``, alone or joined with the catalog's
-    (``pd.concat``; ``kind`` tells the rows apart).
+    `seis.locate.catalog_differential_times()`, whose docstring states the
+    rule (``max_separation`` and ``min_links`` are its options); each is
+    measured on the traces of ``stream`` that hold both picks. The table
+    goes to `seis.locate.growclust.relocate()` and
+    `seis.locate.hypodd.relocate()` as ``differential_times``, alone or
+    joined with the catalog's (``pd.concat``; ``kind`` tells the rows
+    apart).
 
     Parameters
     ----------
@@ -273,7 +276,8 @@ def correlation_differential_times(
         `seis.locate.catalog_differential_times()`.
     min_links : int, default 1
         Pairs of events with fewer picks in common are left out (counted
-        before correlation).
+        before correlation), as in
+        `seis.locate.catalog_differential_times()`.
     channels : mapping of str to str, optional
         The trace components (last letters of the channel codes) used for
         each phase, ``DEFAULTS["channels"]`` (P on ``"Z"``, S on
@@ -303,18 +307,19 @@ def correlation_differential_times(
     Returns
     -------
     pandas.DataFrame
-        The pairs measured, with the columns
-        `seis.core._relative.DT_ALL_COLUMNS`: ``event_id_1``,
-        ``event_id_2``, ``network``, ``station``, ``phase``, ``dt``
-        (travel time at event 1 minus travel time at event 2, s, from the
-        catalog's origin times: the picks' travel-time difference minus
-        ``lag``), ``weight`` (``cc**2``), ``cc`` (the peak correlation
-        coefficient) and ``kind`` ("cc"); and ``lag`` (s, the time added
-        to the pick of event 2 to align it with that of event 1) and
-        ``n_components``. Rows are in the order of
-        `seis.locate.catalog_differential_times()`; pairs not
-        measured are left out (`correlation_differential_times_arrays()`
-        gives the reasons).
+        The pairs measured, as the differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times): ``event_id_1``,
+        ``event_id_2``, ``network``, ``station``, ``location`` and
+        ``channel`` (the picks', ``""`` where the two differ), ``phase``,
+        ``dt`` (travel time at event 1 minus travel time at event 2, s,
+        from the catalog's origin times: the picks' travel-time difference
+        minus ``lag``), ``weight`` (``cc**2``), ``cc`` (the peak
+        correlation coefficient), ``kind`` ("cc"), ``pick_id_1`` and
+        ``pick_id_2``, ``lag`` (s, the time added to the pick of event 2
+        to align it with that of event 1) and ``n_components``. Rows are in
+        the order of `seis.locate.catalog_differential_times()`; pairs not
+        measured, failed correlations included, are left out
+        (`correlation_differential_times_arrays()` gives the reasons).
 
     Warns
     -----
@@ -394,7 +399,7 @@ def correlation_differential_times(
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)
     _xcorr.check_params(**params)
-    links = pick_pairs(catalog, max_separation, min_links)
+    links = pick_pairs(catalog, max_separation=max_separation, min_links=min_links)
     picks, travel = links.picks, links.travel_times
     wanted = np.array([bool(rule[p]) for p in _text(picks["phase"])], dtype=bool)
     keep = wanted[links.pick_1]

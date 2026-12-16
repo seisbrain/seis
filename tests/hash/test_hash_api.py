@@ -45,7 +45,7 @@ from seis.source.hash import (
     focal_mechanisms_arrays,
     takeoff_table,
 )
-from seis.source.hash._catalog import collect
+from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
@@ -911,7 +911,7 @@ def test_arrival_details(with_arrivals):
     wid = pick.waveform_id
     assert [str(w.message) for w in record] == [
         "1 observation(s) without an arrival ray at their station left out: "
-        f"{event.resource_id} {wid.network_code}.{wid.station_code}"
+        f"{event.resource_id} {wid.network_code}.{wid.station_code}" + MISSING_RAY_HINT
     ]
 
 
@@ -943,7 +943,7 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
     assert len(record) == 3
     assert one_warning(record, MissingRayWarning) == (
         "1 observation(s) without an arrival ray at their station left out: "
-        f"{eid} XX.NOPE"
+        f"{eid} XX.NOPE" + MISSING_RAY_HINT
     )
     assert one_warning(record, RatioSkippedWarning) == (
         "2 S/P ratio(s) of no event in the catalog left out: "
@@ -985,3 +985,46 @@ def test_a_3d_velocity_model_is_refused(dataset, wrap):
     match = "HASH supports 1D velocity models only; .*seis.locate.nonlinloc.locate"
     with pytest.raises(ValueError, match=match):
         focal_mechanisms(dataset.catalog, dataset.inventory, wrap(grid))
+
+
+def test_uncertainties_become_standard_deviations(with_arrivals):
+    """
+    A depth uncertainty at a confidence level becomes a standard deviation
+    (HypoDD's 95%: divided by 1.959964; GrowClust's MAD at 50%: times
+    1.4826); one without a level is used as it is. Takeoff angle
+    uncertainties likewise.
+    """
+    cat = with_arrivals.catalog.copy()[:3]
+    for event, level in zip(cat, (95.0, 50.0, None), strict=True):
+        origin = event.preferred_origin() or event.origins[-1]
+        origin.depth_errors.uncertainty = 1959.964
+        origin.depth_errors.confidence_level = level
+        for arrival in origin.arrivals:
+            arrival.takeoff_angle_errors.uncertainty = 19.59964
+            arrival.takeoff_angle_errors.confidence_level = level
+    tables = collect(
+        cat, with_arrivals.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
+    )
+    np.testing.assert_allclose(
+        tables.events["depth_error"], [1000.0, 1959.964 * 1.482602, 1959.964], rtol=1e-6
+    )
+    given = collect(cat, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    sigma = given.observations.groupby(np.repeat(np.arange(3), np.diff(given.offsets)))
+    np.testing.assert_allclose(
+        sigma["takeoff_sigma"].first(), [10.0, 19.59964 * 1.482602, 19.59964], rtol=1e-6
+    )
+
+
+def test_ray_azimuth_is_preferred(with_arrivals):
+    """An arrival's ray azimuth (``takeoff_azimuth``, NonLinLoc's) is used
+    in place of the station azimuth (which is used without one)."""
+    t = T.to_tables(with_arrivals.catalog.copy()[:1])
+    station = t.arrivals["azimuth"].to_numpy()
+    before = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    assert np.isin(before.observations["azimuth"], station).all()
+    ray = (station + 40.0) % 360.0
+    t.arrivals["takeoff_azimuth"] = ray
+    after = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    used = after.observations["azimuth"].to_numpy()
+    assert len(used) == len(before.observations) > 0
+    assert np.isin(used, ray).all() and not np.isin(used, station).any()

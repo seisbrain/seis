@@ -206,10 +206,7 @@ def test_hypodd(files):
     tables = to_tables(ds.catalog)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        dt = hdd.catalog_differential_times(tables, ds.inventory, files["csv"])
-        pd.testing.assert_frame_equal(
-            dt, hdd.catalog_differential_times(tables, ds.inventory, ds.model)
-        )
+        dt = hdd.ph2dt_differential_times(tables, ds.inventory)
         kw = dict(differential_times=dt, max_distance=200000.0, solver="svd")
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)

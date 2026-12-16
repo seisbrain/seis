@@ -131,8 +131,13 @@ class EventTables:
       ``time_weight``, and the origin's ``used_phase_count``, tell whether
       it was used): ``event_id``,
       ``origin_id``, ``pick_id``, ``phase``, ``distance`` (epicentral,
-      degrees), ``azimuth`` and ``takeoff_angle`` (degrees),
-      ``time_residual`` (s), ``time_weight``.
+      degrees), ``azimuth`` (to the station) and ``takeoff_angle``
+      (degrees), ``time_residual`` (s), ``time_weight``, and seis's own
+      ``takeoff_azimuth`` (degrees): the azimuth of the ray at the source
+      where a program traces rays (NonLinLoc; in a 3D model it differs from
+      ``azimuth``). QuakeML has no such field: ObsPy arrivals hold it in
+      ``extra`` (namespace ``https://seisbrain.github.io/seis``), obsplus
+      pydantic arrivals as a comment ``"seis:takeoff_azimuth=<value>"``.
     - ``focal_mechanisms``, one per mechanism: ``event_id``, ``preferred``,
       ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
       ``rake_2`` (degrees).
@@ -144,6 +149,15 @@ class EventTables:
     Times are ``datetime64[ns]`` (UTC); depths are in m and epicentral
     distances in degrees, as in QuakeML (uncertainties of a position, such
     as ``horizontal_uncertainty``, in m); missing text is ``""``, a missing number NaN.
+    An uncertainty's confidence level (``depth_confidence_level``,
+    ``confidence_level`` of the horizontal one, in %) says what it is; seis's
+    programs record it: 68.27 for one sigma (Hypoinverse, NonLinLoc), 95
+    for HypoDD's 1.96 sigma, 50 for GrowClust's bootstrap median absolute
+    deviations of depth and time (the half-width of the central half; its
+    horizontal one, a quadrature sum of two, has none). A program that needs a
+    standard deviation (HASH) divides a value by the Gaussian half-width of
+    its level (1.96 at 95%, 0.6745 at 50%) and takes a value without a
+    level as one standard deviation.
     Names follow obsplus (``picks_to_df``, ``arrivals_to_df``,
     ``events_to_df``), and ``seis.core.tables.SCHEMAS`` lists every column
     of every table.

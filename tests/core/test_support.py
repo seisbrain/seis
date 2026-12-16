@@ -166,6 +166,8 @@ class TestRelative:
                 "event_id_2": [2],
                 "network": ["XX"],
                 "station": ["A"],
+                "location": [None],
+                "channel": ["HHZ"],
                 "phase": ["p"],
                 "dt": [0.1],
                 "weight": [1.0],
@@ -173,7 +175,40 @@ class TestRelative:
         )
         out = relative.check_differential_times(dt)
         assert out["phase"].tolist() == ["P"] and out["event_id_1"].tolist() == ["1"]
-        assert list(out.columns) == relative.DT_ALL_COLUMNS and out["cc"].isna().all()
+        assert out["location"].tolist() == [""]  # (missing codes are "")
+        # No cc is made up.
+        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
+        # The optional and provenance columns are kept, in the schema's
+        # order, and other columns left out.
+        extra = {c: [0.5] for c in reversed(relative.DT_PROVENANCE)}
+        full = relative.check_differential_times(
+            dt.assign(other=[1], origin_time_correction=[0.01], **extra)
+        )
+        assert list(full.columns) == [c for c in relative.DT_ALL_COLUMNS if c != "cc"]
+        # Pick ids are ids (a resource id gives its id, missing ""), and a
+        # count of components int64, float64 where some are missing.
+        picks = relative.check_differential_times(
+            dt.assign(
+                pick_id_1=[sc.ResourceIdentifier(id="smi:a/p1")],
+                pick_id_2=[None],
+                n_components=[2.0],
+                weight=[1],
+            )
+        )
+        assert picks["pick_id_1"].tolist() == ["smi:a/p1"]
+        assert picks["pick_id_2"].tolist() == [""]
+        assert picks["n_components"].dtype == np.int64
+        assert picks["weight"].dtype == np.float64
+        some = relative.check_differential_times(
+            pd.concat([dt, dt.assign(n_components=pd.array([1], dtype="Int64"))])
+        )
+        assert some["n_components"].dtype == np.float64
+        assert np.isnan(some["n_components"].iloc[0])
+        with pytest.raises(ValueError, match="origin_time_correction must be finite"):
+            relative.check_differential_times(dt.assign(origin_time_correction=np.inf))
+        for column in ("location", "channel", "weight"):
+            with pytest.raises(ValueError, match=rf"missing columns \['{column}'\]"):
+                relative.check_differential_times(dt.drop(columns=column))
         spaced = relative.check_differential_times(dt.assign(phase=" s"))
         assert spaced["phase"].tolist() == ["S"]  # the one P/S rule
         kept = relative.check_differential_times(dt.assign(cc=0.8))
@@ -218,7 +253,8 @@ class TestRelative:
     def test_catalog_differential_times(self, small_synthetic):
         cat = small_synthetic.catalog
         dt = relative.catalog_differential_times(cat, max_separation=1e6)
-        assert list(dt.columns) == relative.DT_ALL_COLUMNS
+        columns = [*relative.DT_COLUMNS, "cc", "kind", "pick_id_1", "pick_id_2"]
+        assert list(dt.columns) == columns
         n_pairs = len(cat.events) * (len(cat.events) - 1) // 2
         assert len(dt) == n_pairs * 12
         row = dt.iloc[0]
@@ -229,15 +265,62 @@ class TestRelative:
             t2.time - e2.preferred_origin().time
         )
         assert row["dt"] == pytest.approx(expected, abs=1e-6)
-        assert len(relative.catalog_differential_times(cat, 1.0)) == 0
-        assert len(relative.catalog_differential_times(cat, 1e6, min_links=100)) == 0
+        assert len(relative.catalog_differential_times(cat, max_separation=1.0)) == 0
+        assert (
+            len(
+                relative.catalog_differential_times(
+                    cat, max_separation=1e6, min_links=100
+                )
+            )
+            == 0
+        )
         no_origin = cat.copy()
         no_origin.events[0].origins = []
         no_origin.events[0].preferred_origin_id = None
-        fewer = relative.catalog_differential_times(no_origin, 1e6)
+        fewer = relative.catalog_differential_times(no_origin, max_separation=1e6)
         assert len(fewer) == (n_pairs - (len(cat.events) - 1)) * 12
-        one = relative.catalog_differential_times(cat.events[0], 1e6)
-        assert list(one.columns) == relative.DT_ALL_COLUMNS and len(one) == 0
+        one = relative.catalog_differential_times(cat.events[0], max_separation=1e6)
+        assert list(one.columns) == columns and len(one) == 0
+
+    def test_catalog_differential_times_options(self, small_synthetic):
+        # Keyword-only, and checked before any early return (a catalog of
+        # one event has no pairs to make).
+        cat = small_synthetic.catalog
+        with pytest.raises(TypeError, match="positional"):
+            relative.catalog_differential_times(cat, 1e6)
+        one = cat.events[0]
+        bad = [
+            ({"max_separation": -1.0}, ValueError, "max_separation: must be"),
+            ({"max_separation": np.nan}, ValueError, "max_separation: must be"),
+            ({"max_separation": "far"}, TypeError, "max_separation must be"),
+            ({"max_separation": True}, TypeError, "max_separation must be"),
+            ({"min_links": 0}, ValueError, "min_links: must be at least 1"),
+            ({"min_links": 1.5}, TypeError, "min_links must be an integer"),
+        ]
+        for kw, error, match in bad:
+            with pytest.raises(error, match=match):
+                relative.catalog_differential_times(one, **kw)
+        ok = relative.catalog_differential_times(
+            cat, max_separation=np.float32(1e6), min_links=np.int64(1)
+        )
+        assert len(ok) == len(
+            relative.catalog_differential_times(cat, max_separation=1e6)
+        )
+
+    def test_missing_depth_is_skipped(self, small_synthetic):
+        # An origin without a depth is not a surface hypocentre: its event
+        # is left out of the pairs, with one warning naming it.
+        cat = small_synthetic.catalog.copy()
+        full = relative.catalog_differential_times(cat, max_separation=1e6)
+        first = cat.events[0]
+        first.preferred_origin().depth = None
+        with pytest.warns(aw.EventSkippedWarning, match="without an origin depth") as w:
+            dt = relative.catalog_differential_times(cat, max_separation=1e6)
+        assert len(w) == 1 and first.resource_id.id in str(w[0].message)
+        gone = first.resource_id.id
+        involved = (full["event_id_1"] == gone) | (full["event_id_2"] == gone)
+        assert len(dt) == (~involved).sum() > 0
+        assert gone not in set(dt["event_id_1"]) | set(dt["event_id_2"])
 
     def test_catalog_differential_times_brute_force(self):
         from seis.examples import make_synthetic
@@ -808,21 +891,19 @@ class TestGrowClustInputs:
         return pd.DataFrame(
             {"event_id_1": ["a", "a"], "event_id_2": ["b", "b"]}
             | {"network": ["XX", "XX"], "station": ["A", "B"], "phase": ["P", "S"]}
+            | {"location": ["", ""], "channel": ["", ""]}
             | {"dt": [0.5, 0.7], "weight": [0.6, 0.9]}
             | extra
         )
 
-    def test_missing_cc_warns_when_read(self):
-        with pytest.warns(aw.MissingCorrelationWarning, match=r"rxcor is set to 1\.0"):
-            out = relative.check_differential_times(self._table(), reads_cc=True)
-        assert relative.growclust_rxcor(out).tolist() == [1.0, 1.0]
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            relative.check_differential_times(
-                self._table(cc=[0.8, np.nan]), reads_cc=True
-            )
-            relative.check_differential_times(self._table())  # (not read)
-            relative.check_differential_times(self._table().iloc[:0], reads_cc=True)
+    def test_origin_time_correction_is_applied_once(self):
+        # DT - OTC, as hypoDD applies dt.cc's OTC; NaN or no column is none.
+        table = self._table(origin_time_correction=[0.02, np.nan])
+        assert relative.travel_time_differences(table).tolist() == [0.48, 0.7]
+        assert relative.travel_time_differences(self._table()).tolist() == [0.5, 0.7]
+        # The checked table keeps dt as measured.
+        out = relative.check_differential_times(table)
+        assert out["dt"].tolist() == [0.5, 0.7]
 
     def test_growclust_reference_warns(self, small_synthetic, tmp_path):
         from seis.test.reference.growclust.core import write_inputs
@@ -851,10 +932,11 @@ class TestGrowClustInputs:
     def test_cc_is_optional(self):
         dt = pd.DataFrame(
             {"event_id_1": ["a"], "event_id_2": ["b"], "network": ["XX"]}
-            | {"station": ["A"], "phase": ["P"], "dt": [0.5], "weight": [1.0]}
+            | {"station": ["A"], "location": [""], "channel": [""]}
+            | {"phase": ["P"], "dt": [0.5], "weight": [1.0]}
         )
         out = relative.check_differential_times(dt)
-        assert list(out.columns) == relative.DT_ALL_COLUMNS and out["cc"].isna().all()
+        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
 
     def test_event_numbers_name_copies(self, small_synthetic):
         cat = small_synthetic.catalog + small_synthetic.catalog.copy()

@@ -2,7 +2,7 @@
 title: "HypoDD"
 ---
 
-`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.catalog_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
+`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
 
 Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
 
@@ -13,7 +13,7 @@ import seis.locate.hypodd as hdd
 from seis import examples
 
 ex = examples.load()
-dt = hdd.catalog_differential_times(ex.catalog, ex.inventory, ex.model)
+dt = hdd.ph2dt_differential_times(ex.catalog, ex.inventory)
 relocated = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, differential_times=dt
 )
@@ -60,11 +60,11 @@ plt.show()
 
 ## Select the pairs
 
-`catalog_differential_times` returns a table you can filter, save and reuse:
+`ph2dt_differential_times` returns a table you can filter, save and reuse:
 
 ```{python}
-dt = hdd.catalog_differential_times(
-    ex.catalog, ex.inventory, ex.model, max_separation=8000.0, max_observations=30
+dt = hdd.ph2dt_differential_times(
+    ex.catalog, ex.inventory, max_separation=8000.0, max_observations=30
 )
 len(dt)
 ```
@@ -93,7 +93,7 @@ len(dt)
 | `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
 
-All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are from the model top; stations below it are moved onto it.
+All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are in m below sea level and elevations above it, in the arrays too; HypoDD's surface is the model top, and stations below it are moved onto it.
 
 ### Set the iterations {#iteration-sets}
 
@@ -131,6 +131,7 @@ with_cc = hdd.relocate(
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`), commented with its cluster and data counts.
 - **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
 - **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
+- **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
 - **Table:** `relocate_tables` gives cluster, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
 - **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning`; base `HypoddWarning`.
 
@@ -160,7 +161,7 @@ os.chdir("../..")
 ```
 
 - **Selections** (CID k, ID lines) raise `ValueError`. For CID k, set CID to 0 and keep the rows with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events in `inputs["catalog"]["events"]` and their pairs in `inputs["differential_times"]`. `relocate_arrays` takes both.
-- **dt.cc:** unknown origin-time corrections (OTC -999) are dropped; `cc` is NaN (the file holds weights): set it before passing the table to GrowClust.
+- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC, which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights), which GrowClust reads as fully correlated with a warning: set it from your correlations where you have them.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
 

@@ -201,9 +201,9 @@ def read_differential_times(
     Returns
     -------
     DataFrame
-        The table of `seis.locate.check_differential_times()`
-        (event ids as text, network, station, phase P or S, dt in s, weight,
-        cc, kind).
+        The table of `seis.locate.check_differential_times()`, with the
+        optional and provenance columns the file has (columns in the
+        [io guide](../user-guide/io.qmd#differential-times)).
 
     Raises
     ------
@@ -560,7 +560,8 @@ def write_differential_times(differential_times, path, format=None, **options) -
     ----------
     differential_times : DataFrame
         Differential times, checked with
-        `seis.locate.check_differential_times()`.
+        `seis.locate.check_differential_times()`; its optional and
+        provenance columns are written too, other columns are not.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

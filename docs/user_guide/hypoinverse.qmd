@@ -20,7 +20,7 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
 - **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel` (CRH layers, CRT travel-time table, CRL or CRV gradients) and give S by `s_velocity_model`, or by `vp_vs`{.gd-no-link} and `s_offset`.
 
 ## Choose the main options

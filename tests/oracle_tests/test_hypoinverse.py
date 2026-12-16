@@ -79,7 +79,10 @@ def compare(ours, theirs, tol):
         )
         erz = (o.depth_errors.uncertainty, r.depth_errors.uncertainty)
         for x, y in (erh, erz):
-            check("error", max(abs(x - y) - 0.05 * y, 0.0))
+            # (None on both sides: a held depth has no uncertainty.)
+            assert (x is None) == (y is None)
+            if x is not None:
+                check("error", max(abs(x - y) - 0.05 * y, 0.0))
         mine = {str(x.pick_id): x for x in o.arrivals}
         assert len(mine) == len(r.arrivals)
         for y in r.arrivals:

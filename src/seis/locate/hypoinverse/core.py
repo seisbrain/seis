@@ -20,8 +20,8 @@ from seis.core.velocity import require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
+    check_thresholds,
     layered_model,
-    weight_codes,
 )
 from seis.locate.hypoinverse._warnings import (
     PickSkippedWarning,
@@ -546,12 +546,14 @@ def locate(
         earliest weighted P, 2 s before it, at ``trial_depth``.
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
-        are assigned; larger uncertainties, infinite ones too, get code 4
-        (unused). A pick's uncertainty is its ``time_errors.uncertainty``;
-        where that is missing (or NaN) and a lower uncertainty is given, the
-        mean of the lower and upper uncertainties (a missing upper counting
-        as 0); an upper uncertainty alone is not used. Picks without
-        uncertainty get full weight.
+        are assigned (1 to 4 finite, non-negative values in increasing
+        order); larger uncertainties get code 4 (unused). A pick's
+        uncertainty follows seis's shared rule
+        (`seis.core.select.derived_uncertainty()`): its
+        ``time_errors.uncertainty``, else the mean of the lower and upper
+        uncertainties, else the one given. Picks without uncertainty get
+        full weight; picks with an infinite or negative one are left out
+        with a `PickSkippedWarning`.
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR].
@@ -632,8 +634,9 @@ def locate(
     Warns
     -----
     PickSkippedWarning
-        Picks without a time, or more than 6 minutes from their event's
-        reference minute (skipped as Hypoinverse does).
+        Picks without a time or with an infinite or negative time
+        uncertainty, or more than 6 minutes from their event's reference
+        minute (skipped as Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
     DuplicatePickWarning
@@ -694,7 +697,7 @@ def locate(
     settings = DEFAULTS.collect(locals(), _SETTINGS)
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
-    weight_codes(np.zeros(0), thresholds)  # checks the thresholds
+    check_thresholds(thresholds)
     velocity_model, s_velocity_model, vp_vs = _model_path(
         velocity_model, s_velocity_model, vp_vs
     )

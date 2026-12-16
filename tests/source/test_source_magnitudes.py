@@ -158,6 +158,18 @@ def test_wood_anderson_matches_obspy():
     assert not np.allclose(acc[0].data, vel[0].data)
 
 
+def test_wood_anderson_returns_seis_waveforms():
+    """ObsPy input gives an seis Stream, whose methods return new objects."""
+    import seis
+
+    tr = Trace(np.ones(100), header={"sampling_rate": 50.0})
+    wa = asrc.wood_anderson(Stream([tr]))
+    assert type(wa) is seis.Stream and type(wa[0]) is seis.Trace
+    before = wa[0].data.copy()
+    assert wa.detrend("constant") is not wa
+    np.testing.assert_array_equal(wa[0].data, before)
+
+
 def test_local_magnitudes_of_the_synthetic_catalog():
     d = dataset()
     wa = asrc.wood_anderson(d.stream)

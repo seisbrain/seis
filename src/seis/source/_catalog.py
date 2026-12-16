@@ -14,6 +14,7 @@ from obspy import Trace
 
 from seis.core import tables as T
 from seis.core import warnings as aw
+from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import NSLC, join_stations, phase_picks, reference_origins
 from seis.core.stations import channel_table, receiver_elevation
@@ -246,7 +247,7 @@ def magnitude_rows(
         mag_uncertainty=0.5 * (lower + upper),
         mag_lower_uncertainty=lower,
         mag_upper_uncertainty=upper,
-        mag_confidence_level=np.full(len(lower), 68.27),
+        mag_confidence_level=np.full(len(lower), ONE_SIGMA),
         magnitude_type=[kind] * len(lower),
         station_count=np.asarray(count, dtype=np.float64),
         method_id=[f"smi:local/seis/method/{PROGRAM}/{kind}"] * len(lower),

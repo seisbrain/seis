@@ -1,0 +1,756 @@
+"""
+The self-test: one small case through every program, in a few seconds.
+
+Every check calls seis's public API as a user would, on the example data
+(`seis.examples`, ObsPy's example waveforms for the processing checks)
+or on a few synthetic onsets, and compares the result with the known
+truth or with ObsPy. Nothing is downloaded and no original program runs.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import platform
+import sys
+import tempfile
+import time
+import traceback
+import warnings
+from collections.abc import Callable
+from functools import cached_property
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+#: The developer docs page on running the full test suite.
+TESTS_URL = "https://seisbrain.github.io/seis/developers/tests.html"
+
+#: The columns of the result, one row per check.
+COLUMNS = ("check", "status", "seconds", "detail", "error")
+
+
+class _Skip(Exception):
+    """A check that cannot run here: an optional dependency is missing."""
+
+
+class _Failed(Exception):
+    """A check whose result is not the expected one."""
+
+
+def _expect(condition, message: str) -> None:
+    """Fail the check with ``message`` unless ``condition`` holds (works
+    under ``python -O``, unlike ``assert``)."""
+    if not condition:
+        raise _Failed(message)
+
+
+class _Data:
+    """The datasets the checks share, made on first use. A dataset that
+    fails to build fails every check that uses it, and only those."""
+
+    @cached_property
+    def example(self):
+        from seis import examples
+
+        return examples.load()
+
+    @cached_property
+    def located(self):
+        """The example located by Hypoinverse, where relocation and
+        mechanisms start, as in the tutorial."""
+        import seis.locate.hypoinverse as hypo
+
+        ex = self.example
+        return hypo.locate(ex.catalog, ex.inventory, ex.model)
+
+    @cached_property
+    def source(self):
+        from seis import examples
+
+        return examples.make_source(n_events=2, n_stations=4, mw=(2.5, 3.5))
+
+    @cached_property
+    def onsets(self):
+        """Three 60 s traces of noise with an onset 30, 31 and 32 s in,
+        the second of negative polarity, and their true picks."""
+        import obspy
+
+        import seis
+
+        rng = np.random.default_rng(0)
+        t = np.arange(6000) / 100.0
+        start = obspy.UTCDateTime(2024, 1, 1)
+        traces, rows = [], []
+        for k, sign in enumerate((1.0, -1.0, 1.0)):
+            after = np.clip(t - 30.0 - k, 0.0, None)
+            onset = sign * 20.0 * np.sin(2 * np.pi * 6.0 * after) * np.exp(-after)
+            header = dict(
+                network="XX",
+                station=f"ON{k}",
+                channel="HHZ",
+                sampling_rate=100.0,
+                starttime=start,
+            )
+            traces.append(seis.Trace(rng.normal(size=t.size) + onset, header=header))
+            rows.append(
+                dict(
+                    network="XX",
+                    station=f"ON{k}",
+                    location="",
+                    channel="HHZ",
+                    phase_hint="P",
+                    time=pd.Timestamp((start + 30.0 + k).datetime),
+                    polarity="positive" if sign > 0 else "negative",
+                )
+            )
+        return seis.Stream(traces), pd.DataFrame(rows)
+
+
+def _preferred(result) -> pd.DataFrame:
+    """The preferred origin of each event, by event id, with the program
+    that made it (the last part of its method id)."""
+    from seis import core
+
+    origins = core.to_tables(result).origins
+    origins = origins[origins["preferred"]].set_index("event_id")
+    return origins.assign(program=origins["method_id"].str.rsplit("/", n=1).str[-1])
+
+
+def _location_errors(origins: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
+    """The distance (m) of each true event's origin in ``origins`` (by
+    event id) from the truth."""
+    from seis.core import geo
+
+    missing = set(truth["event_id"]) - set(origins.index)
+    _expect(not missing, f"{len(missing)} events have no preferred origin")
+    o = origins.loc[truth["event_id"]]
+    horizontal, _, _ = geo.gps2dist_azimuth(
+        o["latitude"].to_numpy(),
+        o["longitude"].to_numpy(),
+        truth["latitude"].to_numpy(),
+        truth["longitude"].to_numpy(),
+    )
+    errors = np.hypot(horizontal, o["depth"].to_numpy() - truth["depth"].to_numpy())
+    _expect(np.isfinite(errors).all(), "an origin is not finite")
+    return errors
+
+
+def _perturbed(located):
+    """The event tables of ``located`` with the preferred depths moved
+    300 m up and down in turn: relocation must move them back."""
+    from seis import core
+
+    tables = core.to_tables(located)
+    origins = tables.origins
+    rows = origins.index[origins["preferred"]]
+    shift = np.where(np.arange(len(rows)) % 2 == 0, 300.0, -300.0)
+    origins.loc[rows, "depth"] = origins.loc[rows, "depth"] + shift
+    return tables
+
+
+def _relative_difference(out, ref) -> float:
+    """The largest difference between the traces of two streams, relative
+    to each reference trace's peak; their data must be finite."""
+    _expect(len(out) == len(ref), f"{len(out)} traces, not {len(ref)}")
+    diffs = []
+    for a, b in zip(out, ref, strict=True):
+        _expect(a.data.shape == b.data.shape, f"{a.id}: {a.stats.npts} samples")
+        _expect(np.isfinite(a.data).all(), f"{a.id}: data not finite")
+        diffs.append(np.abs(a.data - b.data).max() / np.abs(b.data).max())
+    return float(max(diffs))
+
+
+def _kagan(a: np.ndarray, b: np.ndarray) -> float:
+    """The smallest rotation (degrees) between two double couples, given
+    as moment tensors (Kagan, 1991)."""
+
+    def axes(m):
+        _, v = np.linalg.eigh(m)  # P, B, T by ascending eigenvalue
+        t, p = v[:, 2], v[:, 0]
+        return np.column_stack([t, p, np.cross(t, p)])
+
+    r = axes(a).T @ axes(b)
+    angles = [
+        np.degrees(np.arccos(np.clip((np.trace(r @ np.diag(s)) - 1) / 2, -1, 1)))
+        for s in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
+    ]
+    return float(min(angles))
+
+
+def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
+    """The time (s) from each true pick to the nearest found pick of its
+    station."""
+    errors = []
+    for station, when in zip(truth["station"], truth["time"], strict=True):
+        times = found.loc[found["station"] == station, "time"]
+        _expect(len(times), f"no pick at {station}")
+        errors.append((times - when).abs().min().total_seconds())
+    return np.array(errors)
+
+
+# The checks: each returns its one-line detail, raises _Failed for a wrong
+# result and _Skip when it cannot run here.
+
+
+def _check_examples(data: _Data) -> str:
+    ex, src = data.example, data.source
+    stations = {(net.code, s.code) for net in ex.inventory for s in net}
+    picks = sum(len(event.picks) for event in ex.catalog)
+    _expect(len(ex.catalog) == len(ex.truth) == 12, f"{len(ex.catalog)} events")
+    _expect(len(stations) == 16, f"{len(stations)} stations, not 16")
+    _expect(picks == 2 * 12 * 16, f"{picks} picks, not {2 * 12 * 16}")
+    _expect(len(src.stream) == 3 * 2 * 4, f"{len(src.stream)} traces, not 24")
+    return (
+        f"{len(ex.catalog)} events, {len(stations)} stations, {picks} picks; "
+        f"{len(src.stream)} source traces"
+    )
+
+
+def _check_processing(data: _Data) -> str:
+    import obspy
+
+    import seis
+
+    st = seis.read()  # ObsPy's example waveforms
+    out = (
+        st.detrend("linear")
+        .taper(0.05)
+        .filter("bandpass", freqmin=1.0, freqmax=10.0)
+        .resample(50.0)
+    )
+    ref = (
+        obspy.read()
+        .detrend("linear")
+        .taper(0.05)
+        .filter("bandpass", freqmin=1.0, freqmax=10.0)
+        .resample(50.0)
+    )
+    _expect(st[0].stats.sampling_rate == 100.0, "the input stream was changed")
+    diff = _relative_difference(out, ref)
+    _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
+    return f"detrend, taper, filter, resample {len(out)} traces: ObsPy's to {diff:.0e}"
+
+
+def _check_response(data: _Data) -> str:
+    import obspy
+
+    import seis
+
+    inv = obspy.read_inventory()  # the inventory of ObsPy's example waveforms
+    out = seis.read().remove_response(inv, output="VEL", water_level=60)
+    ref = obspy.read().remove_response(inv, output="VEL", water_level=60)
+    diff = _relative_difference(out, ref)
+    _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
+    peak = max(np.abs(tr.data).max() for tr in out)
+    return f"{len(out)} traces to m/s (peak {peak:.2g} m/s): ObsPy's to {diff:.0e}"
+
+
+def _late_picks(catalog, seconds: float):
+    """A copy of ``catalog`` with the picks of its second event ``seconds``
+    late."""
+    late = catalog.copy()
+    for pick in late[1].picks:
+        pick.time += seconds
+    return late
+
+
+def _check_correlation(data: _Data) -> str:
+    import seis.waveform as wf
+    from seis import locate
+
+    src = data.source
+    stream = src.stream.copy().filter(
+        "bandpass", freqmin=1.0, freqmax=15.0, zerophase=True
+    )
+    # the second event's picks 50 ms late: the lags must take them back to
+    # the true differential times (the example's events are tens of km apart)
+    late = _late_picks(src.catalog, 0.05)
+    cc = wf.correlation_differential_times(late, stream, max_separation=100000.0)
+    ct = locate.catalog_differential_times(src.catalog, max_separation=100000.0)
+    key = ["event_id_1", "event_id_2", "network", "station", "phase"]
+    both = cc.merge(ct, on=key, suffixes=("", "_true"))
+    _expect(len(both) == len(ct) == len(cc) > 0, f"{len(cc)} of {len(ct)} measured")
+    error = float(np.abs(both["dt"] - both["dt_true"]).max())
+    lag = float(np.abs(both["lag"] + 0.05).max())
+    _expect(error < 0.005, f"dt {error * 1000:.1f} ms from the truth")
+    _expect(lag < 0.005, f"lag {lag * 1000:.1f} ms from the 50 ms put in")
+    _expect(both["cc"].min() > 0.9, f"smallest cc {both['cc'].min():.2f}")
+    ms = error * 1000
+    return f"{len(cc)} pick pairs, picks 50 ms off: dt within {ms:.1f} ms of truth"
+
+
+def _check_cluster(data: _Data) -> str:
+    import seis.waveform as wf
+
+    src = data.source
+    vertical = src.stream.copy().select(channel="HHZ")
+    late = _late_picks(src.catalog, 0.05)
+    windows = wf.trim_to(vertical, late, pre=0.5, post=1.5)
+    _expect(len(windows) == len(vertical), f"{len(windows)} of {len(vertical)} cut")
+    filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+    clusters = wf.cluster(filtered, max_lag=0.2)
+    _expect(clusters.sizes["trace"] == len(windows), "a window is missing")
+    n = len(set(clusters["cluster"].values.tolist()))
+    _expect(n == 1, f"{n} clusters of one waveform shape")
+    # lined up, every reference time is the same time after its true P
+    true_p = np.array(
+        [p.time.ns for event in src.catalog for p in event.picks if p.phase_hint == "P"]
+    )
+    reference = clusters["reference_time"].values.astype("datetime64[ns]").astype(int)
+    offsets = (reference[:, None] - true_p[None, :]) * 1e-9  # s
+    after = offsets[np.arange(len(offsets)), np.abs(offsets).argmin(axis=1)]
+    spread = float(after.max() - after.min())
+    _expect(spread < 0.005, f"lined up to {spread * 1000:.1f} ms, not 1 sample")
+    ms = spread * 1000
+    return (
+        f"{len(windows)} P windows, picks 50 ms off, 1 cluster: lined up to {ms:.1f} ms"
+    )
+
+
+def _check_dvv(data: _Data) -> str:
+    import seis.waveform as wf
+    from seis import examples
+
+    truth = [0.004, -0.002]
+    reference, current = examples.make_dvv_pair(dvv=truth)
+    out = wf.stretching(
+        reference, current, freqmin=0.5, freqmax=2.0, lag_window=(5.0, 60.0)
+    )
+    error = float(np.abs(out["dvv"].to_numpy() - truth).max())
+    _expect(np.isfinite(error), "dv/v not finite")
+    _expect(error < 1e-4, f"dv/v off by {error:.1e}")
+    return f"stretching: {len(out)} dv/v values, error {error:.0e}"
+
+
+def _check_io(data: _Data) -> str:
+    import seis.io as aio
+    from seis import core
+
+    ex = data.example
+    stations = core.channel_table(ex.inventory)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        aio.write_stations(ex.inventory, d / "stations.xml")
+        _expect(
+            aio.read_stations(d / "stations.xml").equals(stations),
+            "StationXML stations changed",
+        )
+        aio.write_stations(stations, d / "stations.csv")
+        _expect(
+            aio.read_stations(d / "stations.csv").equals(stations),
+            "CSV stations changed",
+        )
+        aio.write_velocity_model(ex.model, d / "model.nc")
+        _expect(
+            aio.read_velocity_model(d / "model.nc").equals(ex.model),
+            "NetCDF velocity model changed",
+        )
+        dt = ex.differential_times
+        aio.write_differential_times(dt, d / "dt.parquet")
+        _expect(
+            aio.read_differential_times(d / "dt.parquet").equals(dt),
+            "Parquet differential times changed",
+        )
+        aio.write_events(ex.catalog, d / "events.xml")
+        picks = aio.read_events(d / "events.xml").picks
+    before = core.to_tables(ex.catalog).picks.set_index("resource_id")["time"]
+    after = picks.set_index("resource_id")["time"]
+    _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
+    error = (after.loc[before.index] - before).abs().max()
+    _expect(error <= pd.Timedelta("1us"), f"QuakeML pick times moved by {error}")
+    return "stations (StationXML, CSV), model (NetCDF), dt (Parquet), QuakeML"
+
+
+def _check_classic(data: _Data) -> str:
+    import seis.pick as apick
+
+    st, truth = data.onsets
+    trig = _pick_errors(apick.trigger(st, "recursive", on=3.5, off=1.5), truth)
+    baer = _pick_errors(apick.baer(st), truth)
+    worst = max(trig.max(), baer.max())
+    _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
+    return f"STA/LTA and Baer: {len(truth)} onsets each, within {worst * 1000:.0f} ms"
+
+
+def _check_filterpicker(data: _Data) -> str:
+    import seis.pick as apick
+
+    st, truth = data.onsets
+    errors = _pick_errors(apick.filterpicker(st), truth)
+    _expect(errors.max() <= 0.05, f"a pick {errors.max():.2f} s from its onset")
+    return f"{len(truth)} onsets picked within {errors.max() * 1000:.0f} ms"
+
+
+def _check_polarity(data: _Data) -> str:
+    import seis.pick as apick
+
+    st, truth = data.onsets
+    out = apick.polarity(st, truth.assign(polarity=None))
+    found = out.set_index("station").loc[truth["station"], "polarity"].tolist()
+    _expect(
+        found == truth["polarity"].tolist(),
+        f"polarities {found}, not {truth['polarity'].tolist()}",
+    )
+    return f"{len(truth)} first motions, up and down, all right"
+
+
+def _check_seisbench(data: _Data) -> str:
+    spec = importlib.util.find_spec("seisbench")
+    if spec is None or spec.origin is None:  # absent, or a bare seisbench/ folder
+        raise _Skip("skipped (optional): seisbench is not installed")
+    sbu = importlib.import_module("seisbench.util")  # a broken install fails
+    import obspy
+
+    import seis.pick.seisbench as asb
+
+    t0 = obspy.UTCDateTime(2024, 1, 1)
+    picks = asb.picks_table(
+        [
+            sbu.Pick(
+                "XX.A.",
+                start_time=t0 + 1.9,
+                end_time=t0 + 2.3,
+                peak_time=t0 + 2.0,
+                peak_value=0.9,
+                phase="P",
+            ),
+            sbu.Pick(
+                "XX.B.",
+                start_time=t0 + 2.9,
+                end_time=t0 + 3.3,
+                peak_time=t0 + 3.0,
+                peak_value=0.6,
+                phase="S",
+            ),
+        ]
+    )
+    detections = asb.detections_table(
+        [sbu.Detection("XX.C.", t0 + 1.0, t0 + 9.0, peak_value=0.8)]
+    )
+    _expect(
+        picks["station"].tolist() == ["A", "B"]
+        and picks["phase_hint"].tolist() == ["P", "S"]
+        and picks["strength"].tolist() == [0.9, 0.6],
+        "picks converted wrongly",
+    )
+    _expect(
+        picks["time"].tolist()
+        == [pd.Timestamp((t0 + 2.0).datetime), pd.Timestamp((t0 + 3.0).datetime)],
+        "pick times converted wrongly",
+    )
+    _expect(
+        detections["station"].tolist() == ["C"]
+        and detections["time"].iloc[0] == pd.Timestamp((t0 + 1.0).datetime)
+        and detections["end_time"].iloc[0] == pd.Timestamp((t0 + 9.0).datetime),
+        "detection converted wrongly",
+    )
+    return f"{len(picks)} picks and {len(detections)} detection converted"
+
+
+def _check_octo(data: _Data) -> str:
+    import seis.associate.octo as octo
+    from seis import core
+
+    ex = data.example
+    picks = core.to_tables(ex.catalog).picks
+    out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model)
+
+    def groups(table):
+        """The pick ids of each event, as a set of sets."""
+        table = table.dropna(subset=["event_id"])
+        by_event = table.groupby("event_id")["resource_id"]
+        return {frozenset(ids) for _, ids in by_event}
+
+    true, found = groups(picks), groups(out.picks)
+    _expect(
+        len(out.events) == len(true),
+        f"{len(out.events)} events, not {len(true)}",
+    )
+    _expect(found == true, "the picks are not grouped as their true events")
+    return f"{len(picks)} picks into {len(out.events)} events, each as the truth"
+
+
+def _check_hypoinverse(data: _Data) -> str:
+    origins = _preferred(data.located)
+    errors = _location_errors(origins, data.example.truth)
+    _expect((origins["program"] == "hypoinverse").all(), "an event was not located")
+    _expect(errors.max() < 100.0, f"an event {errors.max():.0f} m from the truth")
+    return f"located {len(errors)} events, max error {errors.max():.0f} m"
+
+
+def _check_nonlinloc(data: _Data) -> str:
+    import seis.locate.nonlinloc as nll
+
+    ex = data.example
+    catalog = ex.catalog[:3]  # (three events: the grid search takes time)
+    truth = ex.truth[ex.truth["event_id"].isin([str(e.resource_id) for e in catalog])]
+    origins = _preferred(nll.locate(catalog, ex.inventory, ex.model))
+    errors = _location_errors(origins, truth)
+    _expect((origins["program"] == "nonlinloc").all(), "an event was not located")
+    _expect(errors.max() < 250.0, f"an event {errors.max():.0f} m from the truth")
+    return f"located {len(errors)} events, max error {errors.max():.0f} m"
+
+
+def _check_growclust(data: _Data) -> str:
+    import seis.locate.growclust as grow
+    from seis import locate
+
+    ex = data.example
+    start = _perturbed(data.located)
+    dt = locate.catalog_differential_times(start)
+    origins = _preferred(
+        grow.relocate(start, ex.inventory, ex.model, differential_times=dt)
+    )
+    moved = ex.truth[
+        ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])
+    ]
+    _expect(len(moved) >= len(ex.truth) - 3, f"{len(moved)} of 12 events relocated")
+    errors = _location_errors(origins, moved)
+    _expect(errors.max() < 100.0, f"an event {errors.max():.0f} m from the truth")
+    return (
+        f"relocated {len(moved)} of {len(ex.truth)} events moved 300 m, "
+        f"max error {errors.max():.0f} m"
+    )
+
+
+def _check_hypodd(data: _Data) -> str:
+    import seis.locate.hypodd as hdd
+
+    ex = data.example
+    start = _perturbed(data.located)
+    dt = hdd.ph2dt_differential_times(start, ex.inventory)
+    origins = _preferred(
+        hdd.relocate(start, ex.inventory, ex.model, differential_times=dt)
+    )
+    n = int((origins["program"] == "hypodd").sum())
+    errors = _location_errors(origins, ex.truth)
+    _expect(n == len(errors), f"{n} of {len(errors)} events relocated")
+    _expect(errors.max() < 100.0, f"an event {errors.max():.0f} m from the truth")
+    return f"relocated {n} events moved 300 m, max error {errors.max():.0f} m"
+
+
+def _check_hash(data: _Data) -> str:
+    import seis.source.hash as ahash
+    from seis import core, examples
+
+    ex = data.example
+    result = ahash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    fm = core.to_tables(result).focal_mechanisms
+    fm = fm[fm["preferred"]]
+    _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
+    true = examples.double_couple_tensor(30.0, 60.0, 90.0)  # the example's
+    angles = [
+        _kagan(true, examples.double_couple_tensor(s, d, r))
+        for s, d, r in zip(fm["strike_1"], fm["dip_1"], fm["rake_1"], strict=True)
+    ]
+    _expect(max(angles) < 30.0, f"a mechanism {max(angles):.0f} deg from the truth")
+    return f"{len(fm)} mechanisms within {max(angles):.0f} deg of 30/60/90"
+
+
+def _check_spectra(data: _Data) -> str:
+    import seis.source as asrc
+
+    src = data.source
+    spec = asrc.spectra(src.catalog, src.stream)
+    fits = asrc.fit_spectra(src.catalog, src.inventory, src.model, spec)
+    params = asrc.source_parameters(fits).set_index("event_id")
+    truth = src.truth.set_index("event_id")
+    params = params.loc[truth.index]
+    mw = np.abs(params["mw"].to_numpy() - truth["mw"].to_numpy()).max()
+    fc = np.abs(params["fc"].to_numpy() / truth["fc"].to_numpy() - 1).max()
+    _expect(np.isfinite([mw, fc]).all(), "Mw or fc not finite")
+    _expect(mw < 0.1, f"Mw off by {mw:.2f}")
+    _expect(fc < 0.1, f"corner frequency off by {fc:.0%}")
+    return f"{len(params)} events: Mw within {mw:.2f}, fc within {fc:.0%}"
+
+
+def _check_magnitudes(data: _Data) -> str:
+    import seis.source as asrc
+
+    src = data.source
+    wa = asrc.wood_anderson(src.stream)
+    cat = asrc.local_magnitudes(src.catalog, src.inventory, wa)
+    found = {
+        str(e.resource_id): m.mag
+        for e in cat
+        for m in e.magnitudes
+        if m.magnitude_type == "ML"
+    }
+    _expect(len(found) == len(src.truth), f"{len(found)} of {len(src.truth)} ML")
+    ml = np.array([found[i] for i in src.truth["event_id"]])
+    mw = src.truth["mw"].to_numpy()  # 2.5 and 3.5
+    _expect(np.isfinite(ml).all(), "ML not finite")
+    off = float(np.abs(ml - mw).max())
+    step = float(np.diff(ml)[0])
+    _expect(off < 1.0, f"ML {off:.2f} from Mw")
+    _expect(0.5 < step < 2.0, f"ML grows by {step:.2f} for 1 unit of Mw")
+    peaks = asrc.peak_ground_motion(src.stream)["peak"].to_numpy()
+    true = np.array([np.abs(tr.data).max() for tr in src.stream])
+    _expect(np.array_equal(peaks, true), "PGV is not the largest sample")
+    return f"ML within {off:.2f} of Mw (2.5, 3.5), {len(peaks)} PGV exact"
+
+
+#: The checks in the order of the documentation's tasks.
+CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
+    ("example data", _check_examples),
+    ("waveform processing", _check_processing),
+    ("response removal", _check_response),
+    ("cross-correlation dt", _check_correlation),
+    ("trim_to and cluster", _check_cluster),
+    ("dv/v", _check_dvv),
+    ("seis.io round trips", _check_io),
+    ("STA/LTA and Baer picks", _check_classic),
+    ("FilterPicker", _check_filterpicker),
+    ("polarity", _check_polarity),
+    ("SeisBench conversions", _check_seisbench),
+    ("Octo association", _check_octo),
+    ("Hypoinverse location", _check_hypoinverse),
+    ("NonLinLoc location", _check_nonlinloc),
+    ("GrowClust relocation", _check_growclust),
+    ("HypoDD relocation", _check_hypodd),
+    ("HASH mechanisms", _check_hash),
+    ("spectra, Mw and fc", _check_spectra),
+    ("ML and PGV", _check_magnitudes),
+)
+
+
+def _short(error: BaseException) -> str:
+    """The first line of an error, with its type unless it is a wrong
+    result, at most 100 characters."""
+    text = str(error).strip().splitlines()
+    line = f"{type(error).__name__}: {text[0]}" if text else type(error).__name__
+    if isinstance(error, _Failed):
+        line = text[0]
+    return line if len(line) <= 100 else line[:97] + "..."
+
+
+def _versions() -> dict[str, str]:
+    import obspy
+
+    import seis
+
+    return {
+        "seis": seis.__version__,
+        "Python": platform.python_version(),
+        "numpy": np.__version__,
+        "ObsPy": obspy.__version__,
+        "platform": platform.platform(),
+    }
+
+
+def _threads() -> int | None:
+    """The threads of seis's pool, or None if it cannot start."""
+    try:
+        from seis._seis.common import _testing
+
+        return int(_testing._pool_threads())
+    except Exception:
+        return None
+
+
+def _print(text: str) -> None:
+    """Print ``text``, replacing what the console cannot show."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "replace").decode(encoding), flush=True)
+
+
+def test(*, verbose: bool = True) -> pd.DataFrame:
+    """
+    Run a small case through every program and report what works.
+
+    A quick check of an installation, in a few seconds, without the test
+    suite: each check runs one program on the example data
+    (`seis.examples`) or ObsPy's example waveforms, through the public
+    API, and compares the result with the known truth or with ObsPy:
+    waveform processing and response removal, cross-correlation
+    differential times, `seis.waveform.trim_to` and
+    `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
+    polarities, SeisBench's conversions (skipped without SeisBench), Octo,
+    Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, and source spectra
+    and magnitudes. Nothing is downloaded and no original program runs.
+
+    A failed check does not stop the others and raises nothing: it is
+    reported with its error. The full test suite is not installed with
+    seis; how to run it: <https://seisbrain.github.io/seis/developers/tests.html>.
+
+    Parameters
+    ----------
+    verbose : bool, default True
+        Print each check as it finishes, then the total time, the versions
+        of seis, Python, numpy and ObsPy, the platform and seis's thread
+        count. Printing only: the result is the same.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per check: ``check`` (its name), ``status`` (``"ok"``,
+        ``"FAILED"`` or ``"skipped"``), ``seconds``, ``detail`` (a
+        one-line summary, or the short error) and ``error`` (the full
+        traceback of a failed check, else empty). ``attrs`` holds
+        ``"seconds"`` (the total), ``"versions"`` and ``"threads"`` (seis's
+        thread count, None if its thread pool cannot start).
+
+    Examples
+    --------
+    The installation works if no check failed:
+
+    ```python
+    from seis import test
+
+    result = test.test()
+    assert (result.status != "FAILED").all()
+    ```
+
+    In a CI job or a shell script, `python -m seis.test` runs the same
+    checks and exits with status 1 if one failed.
+    """
+    data = _Data()
+    rows = []
+    width = max(len(name) for name, _ in CHECKS)
+    if verbose:
+        _print(f"seis self-test: {len(CHECKS)} checks, one small case each\n")
+        _print(f"{'check':<{width}}  {'status':<7}  {'time':>6}  detail")
+    start = time.perf_counter()
+    for name, check in CHECKS:
+        t0 = time.perf_counter()
+        error = ""
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                detail, status = check(data), "ok"
+        except _Skip as skip:
+            detail, status = str(skip), "skipped"
+        except Exception as exc:
+            detail, status = _short(exc), "FAILED"
+            error = traceback.format_exc()
+        seconds = time.perf_counter() - t0
+        rows.append((name, status, seconds, detail, error))
+        if verbose:
+            _print(f"{name:<{width}}  {status:<7}  {seconds:5.2f}s  {detail}")
+    total = time.perf_counter() - start
+    result = pd.DataFrame(rows, columns=list(COLUMNS))
+    result.attrs.update(seconds=total, versions=_versions(), threads=_threads())
+    if verbose:
+        counts = result["status"].value_counts()
+        _print(
+            f"\n{len(result)} checks in {total:.1f} s: {counts.get('ok', 0)} ok, "
+            f"{counts.get('FAILED', 0)} FAILED, {counts.get('skipped', 0)} skipped"
+        )
+        versions = [f"{k} {v}" for k, v in result.attrs["versions"].items()]
+        threads = result.attrs["threads"]
+        versions[-1] = result.attrs["versions"]["platform"]
+        versions.append(f"{threads} threads" if threads else "threads unknown")
+        _print(" | ".join(versions))
+        _print(f"Run the full test suite: {TESTS_URL}")
+    return result
+
+
+def main() -> int:
+    """`python -m seis.test`: run `test()`; 1 if a check failed, else 0."""
+    result = test()
+    return int((result["status"] == "FAILED").any())
+
+
+__all__ = ["test"]

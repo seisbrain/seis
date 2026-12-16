@@ -923,6 +923,33 @@ class TestEpochs:
             ]
         )
 
+    def test_relocated_arrivals_are_to_the_receiver_of_the_epoch(self):
+        """Distances and azimuths carried to a relocated origin are to the
+        receiver in the epoch of each pick."""
+        from seis.locate._relocated import carried_arrivals
+
+        def event(year):
+            pick = ev.Pick(
+                time=UTCDateTime(year, 1, 1),
+                waveform_id=ev.WaveformStreamID("XX", "A", "", "HHZ"),
+                phase_hint="P",
+            )
+            origin = ev.Origin(
+                time=UTCDateTime(year, 1, 1),
+                latitude=40.5,
+                longitude=-120.0,
+                depth=5000.0,
+                arrivals=[ev.Arrival(pick_id=pick.resource_id, phase="P")],
+            )
+            return ev.Event(picks=[pick], origins=[origin])
+
+        tables = T.to_tables(ev.Catalog([event(2005), event(2015)]))
+        origins = tables.origins.assign(resource_id=["a", "b"])
+        got = carried_arrivals(tables, origins, self.inventory(), "test")
+        # 0.5 degree south of the first epoch, north of the second
+        assert got["azimuth"].round().tolist() == [180.0, 0.0]
+        assert got["distance"].to_numpy() == pytest.approx([0.5, 0.5], rel=1e-2)
+
     def test_channel_table_keeps_epochs(self):
         from seis.core.stations import channel_table, is_channel_table
 
@@ -1146,3 +1173,22 @@ class TestGeodesic:
         lat = np.broadcast_to(np.float64(10.0), (4,))
         out = geo.gps2dist_azimuth(lat, np.arange(4.0), lat, np.arange(4.0) + 1.0)
         assert out[0].shape == (4,) and np.isfinite(out[0]).all()
+
+
+def test_standard_deviation_of_uncertainties():
+    """Uncertainties at a confidence level become Gaussian standard
+    deviations; without a level (or with one outside (0, 100)) they are
+    taken as one."""
+    from seis.core._uncertainty import MAD_LEVEL, ONE_SIGMA, standard_deviation
+
+    got = standard_deviation(
+        [1959.964, 1.0, 1.0, 2.0, 3.0, 4.0, np.nan, 5.0],
+        [95.0, MAD_LEVEL, ONE_SIGMA, np.nan, 100.0, 0.0, 95.0, 68.3],
+    )
+    # One-sigma levels as catalogs round them leave the value exactly.
+    assert got[2] == 1.0 and got[7] == 5.0
+    np.testing.assert_allclose(
+        got, [1000.0, 1.482602, 1.0, 2.0, 3.0, 4.0, np.nan, 5.0], rtol=1e-6
+    )
+    assert standard_deviation(5.0, np.nan) == 5.0
+    assert standard_deviation([], []).shape == (0,)

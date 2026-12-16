@@ -28,7 +28,7 @@ Catalog differential times depend on the origin times, so make them from the cat
 
 ## Prepare differential times
 
-One row per pair, station and phase:
+One row per pair, station and phase, in the [differential-time table](io.qmd#differential-times) that HypoDD takes too. GrowClust reads:
 
 | Column | Unit | Meaning |
 |---|---|---|
@@ -37,12 +37,14 @@ One row per pair, station and phase:
 | `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
 | `dt` | s | Travel time of event 1 minus event 2. |
 | `cc` | | Correlation coefficient; NaN if not measured. |
-| `kind` | | Optional: `"ct"` (catalog) or `"cc"` (cross-correlation). |
+| `origin_time_correction` | s | Optional: subtracted from `dt`, as in HypoDD's dt.cc. |
 
-: Differential-time columns {tbl-colwidths="[32,8,60]"}
+: Differential-time columns GrowClust reads {tbl-colwidths="[32,8,60]"}
+
+The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
 
 - **Cross-correlation times:** [measure them on waveforms](waveform.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
-- **Correlations:** catalog times without `cc` count as fully correlated; `"cc"` rows with NaN `cc` are dropped.
+- **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Both kinds for one station and phase:** both are used, and the catalog one counts as fully correlated in the pair's similarity. To rank pairs by measured correlations alone, drop the catalog rows that a cross-correlation row duplicates, or give them a lower `cc`.
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
@@ -63,7 +65,7 @@ labels = set(map(grid.station_label, used.network, used.station, used.location))
 grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
 
 # One row per event, with its cluster size (relocate_tables).
-events = grow.events_table(ex3.catalog)
+events = locate.events_table(ex3.catalog)
 three_d = grow.relocate_tables(events, ex3.inventory, differential_times=dt3, grids=grids)
 three_d[["event_id", "cluster_size", "depth"]].head(3)
 ```
@@ -158,13 +160,14 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 
 - Clustered events get a new preferred origin; others are unchanged.
 - `quality.standard_error`: RMS residual (s); a comment gives the cluster, counts and P and S RMS.
-- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s).
-- `relocate_tables(grow.events_table(catalog), ...)`: one row per event.
+- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
+- The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
+- `relocate_tables(locate.events_table(catalog), ...)`: one row per event.
 - Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
 
 ### Inspect the merge history {#merge-history}
 
-`relocate_arrays` returns the merges in order, with their residuals, next to the per-event results. It takes indices of events and stations, phase 1 (P) or 2 (S), and travel-time tables:
+`relocate_arrays` returns the merges in order, with their residuals, next to the per-event results. It takes indices of events and stations, phase 0 (P) or 1 (S) as every seis array does, and travel-time tables:
 
 ```{python}
 import numpy as np
@@ -172,7 +175,7 @@ import pandas as pd
 
 from seis.core import channel_table
 
-events = grow.events_table(located)
+events = locate.events_table(located)
 stations = channel_table(ex.inventory).drop_duplicates(["network", "station"])
 event = pd.Index(events["event_id"])
 station = pd.MultiIndex.from_frame(stations[["network", "station"]])
@@ -184,17 +187,17 @@ arrays = dict(
     station_latitude=stations["latitude"],
     station_longitude=stations["longitude"],
     station_elevation=stations["elevation"],
-    event1=event.get_indexer(dt["event_id_1"]),
-    event2=event.get_indexer(dt["event_id_2"]),
+    event_1=event.get_indexer(dt["event_id_1"]),
+    event_2=event.get_indexer(dt["event_id_2"]),
     station=station.get_indexer(pd.MultiIndex.from_frame(dt[["network", "station"]])),
-    phase=np.where(dt["phase"].str.startswith("S"), 2, 1),
+    phase=np.where(dt["phase"] == "S", 1, 0),
     dt=dt["dt"],
-    rxcor=dt["cc"].fillna(1.0),  # catalog times: fully correlated
+    cc=dt["cc"].fillna(1.0),  # catalog times: fully correlated
 )
 tables = grow.travel_time_tables(ex.model, events["depth"].max(), 100000.0)
 out = grow.relocate_arrays(**arrays, tables=tables)
 merges = pd.DataFrame(out["merges"])
-print(merges[["event1", "event2", "size1", "size2", "n_pairs", "n_dt", "rms"]].head(3))
+print(merges[["event_1", "event_2", "size1", "size2", "n_pairs", "n_dt", "rms"]].head(3))
 print(pd.DataFrame(out["events"])[["cluster", "n_dt_p", "rms_p", "rms_s"]].head(3))
 ```
 

@@ -295,6 +295,22 @@ def test_bad_fit_inputs(spec, kw, match):
     assert xr_empty is None
 
 
+def test_fit_spectra_read_the_dims_by_name():
+    """Transposed spectra fit as the originals; spectra without a
+    coordinate the fit reads, or with other dims, raise a ValueError
+    naming it."""
+    d = dataset()
+    spec = s_spectra()
+    flipped = spec.transpose("frequency", "spectrum")
+    fits = asrc.fit_spectra(d.catalog, d.inventory, d.model, flipped)
+    pd.testing.assert_frame_equal(fits, s_fits())
+    with pytest.raises(ValueError, match="no 'network'"):
+        asrc.fit_spectra(d.catalog, d.inventory, d.model, spec.drop_vars("network"))
+    renamed = spec.rename_dims(frequency="f")
+    with pytest.raises(ValueError, match=r"spectra\['signal'\] must have the dims"):
+        asrc.fit_spectra(d.catalog, d.inventory, d.model, renamed)
+
+
 def test_spectral_magnitudes():
     d = dataset()
     par = asrc.source_parameters(s_fits())
@@ -355,6 +371,57 @@ def test_spectral_magnitudes_warn_for_events_without_one():
     mixed = pd.concat([par, asrc.source_parameters(fits, n_iqr=1.0)])
     with pytest.raises(ValueError, match="one source_parameters"):
         asrc.spectral_magnitudes(d.catalog, fits, mixed)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["energy", "me_upper", "mw_stations", "fc", "drop_event", "twin_event"],
+)
+def test_spectral_magnitudes_check_every_parameter_they_use(change):
+    """Parameters with the right Mw but another value used (the energy,
+    an uncertainty, a count, a comment's value) or other events are
+    refused, naming what differs."""
+    d = dataset()
+    fits = s_fits()
+    par = asrc.source_parameters(fits)
+    if change == "drop_event":
+        par, name = par.iloc[1:], "event_id"
+    elif change == "twin_event":
+        par, name = pd.concat([par, par.iloc[:1]]), "event_id"
+    else:
+        par, name = par.copy(), change
+        par.loc[0, change] *= 2
+    with pytest.raises(ValueError, match=f"{name} differs"):
+        asrc.spectral_magnitudes(d.catalog, fits, par)
+
+
+def test_spectral_magnitudes_use_the_checked_parameters():
+    """The magnitudes are the parameters as checked: numeric event ids of
+    string ones (``1`` of ``"1"``) still reach their events, a station
+    count must be equal, not close, and a negative outlier limit is refused
+    as by source_parameters()."""
+    d = dataset()
+    fits = s_fits()
+    ids = {e: str(k + 1) for k, e in enumerate(fits["event_id"].unique())}
+    tables = T.to_tables(d.catalog).as_dict()
+    for name, df in tables.items():
+        if "event_id" in df.columns:
+            tables[name] = df.assign(event_id=df["event_id"].replace(ids))
+    renamed = fits.assign(event_id=fits["event_id"].map(ids))
+    par = asrc.source_parameters(renamed)
+    numeric = par.assign(event_id=par["event_id"].astype(int))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = asrc.spectral_magnitudes(tables, renamed, numeric)
+    mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
+    assert mw["event_id"].tolist() == ["1", "2"]
+    np.testing.assert_allclose(mw["mag"], par["mw"])
+    near = par.astype({"mw_stations": float})
+    near.loc[0, "mw_stations"] -= 1e-10
+    with pytest.raises(ValueError, match="mw_stations differs"):
+        asrc.spectral_magnitudes(tables, renamed, near)
+    with pytest.raises(ValueError, match="n_iqr must be non-negative"):
+        asrc.spectral_magnitudes(tables, renamed, par.assign(n_iqr=-np.inf))
 
 
 def test_geometry_uses_the_instrument_and_its_burial_depth():

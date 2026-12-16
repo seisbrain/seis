@@ -17,6 +17,7 @@ from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 
+from seis import locate
 from seis.core import warnings as aw
 from seis.core.tables import to_tables
 from seis.examples import make_synthetic
@@ -25,7 +26,6 @@ from seis.locate.growclust import (
     GrowClustWarning,
     MissingCorrelationWarning,
     UnusableEventWarning,
-    events_table,
     relocate,
     relocate_tables,
 )
@@ -80,7 +80,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     to the other event's origin, which the port used before)."""
     cat = dataset.catalog.copy()
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
-    ev = events_table(cat)
+    ev = locate.events_table(cat)
     own = cat[1].origins[-1]
     assert (ev["latitude"][1], ev["depth"][1]) == (own.latitude, own.depth)
     rows, _ = run(cat, dataset, dts)
@@ -101,7 +101,7 @@ def test_events_without_ids_and_repeated_events(dataset):
     cat[1].resource_id = None
     cat.append(cat[2].copy())
     dts = catalog_differential_times(cat)
-    ids = events_table(cat)["event_id"]
+    ids = locate.events_table(cat)["event_id"]
     assert ids.is_unique and ids[12] == f"{cat[2].resource_id}#2"
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
     with warnings.catch_warnings():
@@ -121,9 +121,10 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     """A reference origin time outside datetime64[ns] leaves its event out
     with the shared ``EventSkippedWarning`` and unchanged (before: pandas'
     ``OutOfBoundsDatetime``); an unused origin or pick out of range is
-    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Picks are
-    not read (``to_tables(..., read_picks=False)``): one out of range is not
-    even seen, and the output keeps it."""
+    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Without
+    arrivals to carry, picks are not read (``to_tables(...,
+    read_picks=False)``): one out of range is not even seen, and the
+    output keeps it."""
     cat = dataset.catalog.copy()
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
@@ -212,8 +213,8 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
 
 def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     """A mapping of tables gives what its EventTables give: its picks,
-    arrivals and amplitudes stay in the result (GrowClust reads none of
-    them, but the result is built from the tables)."""
+    arrivals and amplitudes stay in the result, which adds the arrivals of
+    the new origins."""
     tables = to_tables(dataset.catalog)
     pick = tables.picks.iloc[:1]
     origin = tables.origins[tables.origins["event_id"] == pick["event_id"].iloc[0]]
@@ -239,17 +240,27 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     got = relocate(tables.as_dict(), *args, differential_times=dts, **SHIFTS)
     for name in ("picks", "arrivals", "amplitudes"):
         assert len(getattr(tables, name)), name
-        pd.testing.assert_frame_equal(getattr(got, name), getattr(tables, name))
-        pd.testing.assert_frame_equal(getattr(want, name), getattr(tables, name))
-    ids = ["resource_id", "creation_time", "comments"]  # (new ids per call)
-    pd.testing.assert_frame_equal(
-        got.origins.drop(columns=ids), want.origins.drop(columns=ids)
-    )
+        for out in (got, want):
+            df = getattr(out, name)
+            old = df[df["resource_id"].isin(getattr(tables, name)["resource_id"])]
+            pd.testing.assert_frame_equal(
+                old.reset_index(drop=True), getattr(tables, name)
+            )
+    ids = ["resource_id", "origin_id", "creation_time", "comments"]  # (new ids)
+    for name in ("origins", "arrivals"):
+        a, b = getattr(got, name), getattr(want, name)
+        pd.testing.assert_frame_equal(
+            a.drop(columns=ids, errors="ignore"), b.drop(columns=ids, errors="ignore")
+        )
+    # The relocated origin of the event with the arrival carries a copy.
+    carried = got.arrivals[got.arrivals["pick_id"] == pick["resource_id"].iloc[0]]
+    assert len(carried) == 2 and carried["phase"].nunique() == 1
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     """A repeated origin id warns (``DuplicateWarning``); a repeated pick
-    id is not seen, since picks are not read, and both change nothing."""
+    id is not seen, since picks are not read without arrivals to carry,
+    and both change nothing."""
     cat = dataset.catalog.copy()
     cat[2].origins.insert(0, cat[2].origins[0].copy())
     with pytest.warns(aw.DuplicateWarning, match="repeat a resource id"):
@@ -265,15 +276,14 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
 
 def test_correlations(dataset, dts, clean):
     """rxcor is ``cc`` as given in [-1, 1], for either ``kind``, and 1.0
-    where NaN for a catalog time (kind "ct", as
-    ``catalog_differential_times`` makes); ``weight`` is never read. A
-    cross-correlation time (kind "cc") with ``cc`` NaN failed and is left
-    out with a warning that counts them; rows without a kind and with
-    ``cc`` NaN read as catalog times and warn next to cross-correlation
-    ones. ``cc`` outside [-1, 1] and a table without ``cc`` (the former
-    format, where ``weight`` was the correlation) are errors (before:
-    rxcor was ``weight``, then ``cc`` with NaN and +-inf read as 1.0, then
-    every NaN read as 1.0 whatever its kind)."""
+    where NaN (no correlation measured, as in a dt.cc file; a failed
+    correlation is not in the table); ``weight`` is never read. A
+    cross-correlation time (kind "cc") without a ``cc`` warns with a count,
+    since it passes every ``min_cc`` cut. ``cc`` outside [-1, 1] and a
+    table without ``cc`` (the former format, where ``weight`` was the
+    correlation) are errors (before: kind "cc" rows with ``cc`` NaN were
+    taken for failed correlations and left out, unlike the reference
+    wrapper's dt.cc rows)."""
     assert (dts["kind"] == "ct").all()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -294,29 +304,19 @@ def test_correlations(dataset, dts, clean):
         assert run(dataset.catalog, dataset, some)[0] == filled[0]
         kinds = some.assign(kind=np.where(nan, "ct", "cc"))
         assert run(dataset.catalog, dataset, kinds)[0] == filled[0]
-        unknown = dts.assign(cc=np.nan).drop(columns="kind")
-        assert run(dataset.catalog, dataset, unknown)[0] == ones[0]
-        kept = run(dataset.catalog, dataset, some[~nan])
-    assert kept[0] not in (filled[0], clean[0])
-    # Failed correlations are left out, counted.
-    failed = f"^{n} cross-correlation differential time.* left out$"
-    with pytest.warns(MissingCorrelationWarning, match=failed) as record:
+        # Without a kind (no column, a missing value or ""), it is inferred
+        # from cc: NaN is a catalog time.
+        for kind in (None, pd.NA, ""):
+            table = some.drop(columns="kind")
+            if kind is not None:
+                table["kind"] = np.where(nan, kind, "cc")
+            assert run(dataset.catalog, dataset, table)[0] == filled[0]
+    # Cross-correlation times without a cc read as 1.0 too, counted.
+    missing = f"^{n} cross-correlation differential time.* rxcor 1\\.0"
+    with pytest.warns(MissingCorrelationWarning, match=missing) as record:
         got = run(dataset.catalog, dataset, some.assign(kind="cc"))
     assert len(record) == 1
-    assert got[0] == kept[0]
-    assert got[1]["summary"]["n_dt_p"] + got[1]["summary"]["n_dt_s"] == (
-        kept[1]["summary"]["n_dt_p"] + kept[1]["summary"]["n_dt_s"]
-    )
-    # Without a kind (no column, a missing value or ""), NaN reads as 1.0
-    # and warns next to the finite cc of cross-correlation rows.
-    guessed = f"^{n} of {len(dts)} differential time.* no kind"
-    for kind in (None, pd.NA, ""):
-        table = some.drop(columns="kind")
-        if kind is not None:
-            table["kind"] = np.where(nan, kind, "cc")
-        with pytest.warns(MissingCorrelationWarning, match=guessed) as record:
-            assert run(dataset.catalog, dataset, table)[0] == filled[0]
-        assert len(record) == 1
+    assert got[0] == filled[0]
     assert issubclass(MissingCorrelationWarning, GrowClustWarning)
     assert issubclass(MissingCorrelationWarning, aw.MissingCorrelationWarning)
     for bad in (np.inf, -np.inf, 1.0001, -1.5):
@@ -324,35 +324,41 @@ def test_correlations(dataset, dts, clean):
         wrong.loc[wrong.index[5], "cc"] = bad
         with pytest.raises(ValueError, match=r"cc must lie in \[-1, 1\].* 1 diff"):
             run(dataset.catalog, dataset, wrong)
-    with pytest.raises(ValueError, match="rename weight to cc if it holds corr"):
+    with pytest.raises(ValueError, match=r"no cc column.*weight is not read"):
         run(dataset.catalog, dataset, dts.drop(columns="cc"))
     # An empty table needs no cc.
     empty = dts.drop(columns="cc").iloc[:0]
     assert run(dataset.catalog, dataset, empty)[0] == [None] * len(dataset.catalog)
 
 
-def test_weight_column_is_optional(dataset, dts, clean):
-    """GrowClust does not read ``weight``, so a table without it (e.g. a
-    hand-built cross-correlation table) is relocated as with it, in the
-    catalog and the table API (before: a ValueError naming the missing
-    column). The other shared columns stay required."""
-    bare = dts.drop(columns="weight")
+def test_origin_time_correction_is_applied(dataset, dts, clean):
+    """GrowClust relocates dt less ``origin_time_correction`` (DT - OTC, as
+    hypoDD reads dt.cc), NaN being none: the same result as the corrected
+    times without the column (before: the column was ignored, so a table
+    read from a dt.cc file relocated differently in the two programs)."""
+    otc = np.where(np.arange(len(dts)) % 3 == 0, np.nan, 0.05)
+    given = dts.assign(origin_time_correction=otc)
+    corrected = dts.assign(dt=dts["dt"] - np.nan_to_num(otc))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert run(dataset.catalog, dataset, bare)[0] == clean[0]
-        events = events_table(dataset.catalog)
-        args = (events, dataset.inventory)
-        np.testing.assert_array_equal(
-            relocate_tables(*args, dataset.model, differential_times=bare, **SHIFTS)[
-                "depth"
-            ],
-            relocate_tables(*args, dataset.model, differential_times=dts, **SHIFTS)[
-                "depth"
-            ],
+        got = run(dataset.catalog, dataset, given)
+        want = run(dataset.catalog, dataset, corrected)
+    assert got[0] == want[0] and got[0] != clean[0]
+
+
+def test_weight_column_is_required(dataset, dts, clean):
+    """GrowClust does not read ``weight``, but the differential-time schema
+    shared by every reader, writer and program requires it (a table made
+    for one program runs in the other): a table without it is refused, in
+    the catalog and the table API (before: GrowClust alone accepted it)."""
+    bare = dts.drop(columns="weight")
+    with pytest.raises(ValueError, match=r"missing columns \['weight'\]"):
+        run(dataset.catalog, dataset, bare)
+    events = locate.events_table(dataset.catalog)
+    with pytest.raises(ValueError, match=r"missing columns \['weight'\]"):
+        relocate_tables(
+            events, dataset.inventory, dataset.model, differential_times=bare
         )
-    assert "weight" not in bare.columns  # (not added to the caller's table)
-    with pytest.raises(ValueError, match="phase"):
-        run(dataset.catalog, dataset, bare.drop(columns="phase"))
 
 
 @pytest.mark.parametrize("min_cc_keep", [None, 0.7])
@@ -381,7 +387,7 @@ def test_events_table_keeps_nanoseconds(dataset):
     cat = dataset.catalog.copy()
     cat[3].origins = []
     cat[3].preferred_origin_id = None
-    ev = events_table(cat)
+    ev = locate.events_table(cat)
     assert pd.isna(ev["time"][3]) and ev["time"].dtype == "datetime64[ns]"
     for k in (0, 1, 2, 4):
         assert ev["time"][k].value == cat[k].preferred_origin().time.ns
@@ -424,7 +430,7 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
     from seis.core.tables import to_pydantic
 
     pydantic = to_pydantic(dataset.catalog)
-    ev = events_table(dataset.catalog)
+    ev = locate.events_table(dataset.catalog)
     plain = relocate_tables(
         ev, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
     )
@@ -497,7 +503,7 @@ def test_result_table_of_unusable_events(dataset, dts, form):
     run, for numbers and then for datetime64 and Timestamps); left-out
     events have cluster -1 and the ids are an Arrow ``str`` column, as in
     HypoDD's results."""
-    ev = events_table(dataset.catalog)
+    ev = locate.events_table(dataset.catalog)
     make, bad_values = TIME_FORMS[form]
     times = make(ev["time"].to_numpy("datetime64[ns]").astype(np.int64))
     clean = relocate_tables(
@@ -542,7 +548,7 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     relocated one is its input time shifted by the time offset rounded to
     the ns (before: both went through float seconds since 1970, about
     0.24 us)."""
-    ev = events_table(dataset.catalog)
+    ev = locate.events_table(dataset.catalog)
     ev["time"] = ev["time"] + pd.to_timedelta(np.arange(len(ev)) * 37 + 1, "ns")
     alone = ev["event_id"][11]
     d = dts[(dts["event_id_1"] != alone) & (dts["event_id_2"] != alone)]
@@ -571,7 +577,7 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     :class:`seis.locate.growclust.TimeOutOfRangeWarning`."""
     from seis.locate.growclust import TimeOutOfRangeWarning
 
-    ev = events_table(dataset.catalog)
+    ev = locate.events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
     table, res = with_arrays(
         relocate_tables,
@@ -714,7 +720,7 @@ def test_shared_result_columns(dataset, dts):
 
     assert "depth_uncertainty" in RESULT_COLUMNS
     assert "vertical_uncertainty" not in RESULT_COLUMNS
-    ev = events_table(dataset.catalog)
+    ev = locate.events_table(dataset.catalog)
     table, res = with_arrays(
         relocate_tables,
         ev,
@@ -735,3 +741,59 @@ def test_shared_result_columns(dataset, dts):
             for e in ev["event_id"]
         ]
         assert table[column].tolist() == expected
+
+
+def test_relocated_origins_carry_the_arrivals(dataset, dts):
+    """
+    Relocated origins carry the arrivals of the origin they started from
+    (pick, phase, weight; distance and azimuth from the new epicentre; no
+    takeoff angle or residual), so phases resolved from arrivals survive
+    relocation. HASH then asks for rays, and traces them in 1D models.
+    """
+    from obspy.core.event import ResourceIdentifier
+    from shared import check_carried_arrivals
+
+    import seis.locate.hypoinverse as hypo
+    import seis.source.hash as ahash
+    from seis.core.select import phase_picks
+
+    located = hypo.locate(dataset.catalog, dataset.inventory, dataset.model)
+    for event in located:
+        for pick in event.picks:  # phases only from the arrivals
+            pick.phase_hint = None
+    # Two arrivals of one pick (e.g. Pg and Pn) are both carried, in order.
+    first = located[0].preferred_origin()
+    twin = first.arrivals[0].copy()
+    twin.resource_id = ResourceIdentifier()
+    twin.phase, twin.time_weight = first.arrivals[0].phase + "n", 0.4
+    first.arrivals.append(twin)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UnusableEventWarning)
+        out = relocate(
+            located, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
+    assert check_carried_arrivals(located, out, dataset.inventory) == len(out)
+    assert out[0].preferred_origin().arrivals[-1].phase == twin.phase
+    picks = phase_picks(to_tables(out))
+    assert len(picks) == sum(len(e.picks) for e in out)
+    # Uncertainties are bootstrap MADs, of depth and time at the 50%
+    # confidence level; the horizontal one (hypot of two MADs) has none.
+    boot = relocate(
+        located,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        n_bootstrap=5,
+        **SHIFTS,
+    )
+    origin = boot[0].preferred_origin()
+    assert origin.depth_errors.uncertainty > 0
+    assert origin.depth_errors.confidence_level == 50.0
+    assert origin.time_errors.confidence_level == 50.0
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    assert origin.origin_uncertainty.confidence_level is None
+    with pytest.warns(ahash.MissingRayWarning, match="give stations and velocity"):
+        ahash.focal_mechanisms(out, n_trials=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ahash.MissingRayWarning)
+        ahash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)

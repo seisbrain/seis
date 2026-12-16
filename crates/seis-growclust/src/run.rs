@@ -872,7 +872,7 @@ pub(crate) mod tests {
                         d.ev1.push(a as i64);
                         d.ev2.push(b as i64);
                         d.sta.push(s as i64);
-                        d.phase.push(ph.code());
+                        d.phase.push(ph.index());
                         d.dt.push(tt(a) - tt(b));
                         d.w.push(0.9);
                     }

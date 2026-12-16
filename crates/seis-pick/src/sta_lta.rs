@@ -43,7 +43,7 @@ fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
 }
 
 /// `x` checked as by [`check`], and safely scaled
-/// ([`crate::util::safely_scaled`]), in one pass over the data.
+/// ([`crate::util::finite_safely_scaled`]), in one pass over the data.
 fn checked<'a>(x: &'a [f64], out: &[f64]) -> Result<Cow<'a, [f64]>, PickError> {
     check_length(x, out)?;
     finite_safely_scaled("data", x)
@@ -78,7 +78,8 @@ fn ratio(num: f64, den: f64) -> f64 {
 /// ending at `i` divided by its mean over the `nlta` samples ending at `i`,
 /// for `i >= nlta - 1`, and 0 before. Running sums, as ObsPy's C code (same
 /// operations in the same order). Data shorter than `nlta` give zeros
-/// (ObsPy raises).
+/// (ObsPy raises). On an error about the data, `out` may have been
+/// written (the data are checked as the ratios are computed).
 pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
     check_length(x, out)?;
     if let Err(e) = short_long(nsta, nlta) {
@@ -125,9 +126,6 @@ fn classic_unscaled(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> boo
     let mut start = nlta;
     while start < n {
         let end = (start + BLOCK).min(n);
-        let (m, f) = scan(&x[start..end]);
-        max = max.max(m);
-        finite &= f;
         // (Zipped slices: no bounds checks in the loop.)
         let new = x[start..end].iter();
         let leaving_sta = x[start - nsta..end - nsta].iter();
@@ -143,6 +141,12 @@ fn classic_unscaled(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> boo
             lta += b - l * l;
             *o = ratio(sta, lta) * frac;
         }
+        // The block's range, read again from the cache: the loop above,
+        // bound by its chain of additions, has time to wait for memory,
+        // and this scan does not.
+        let (m, f) = scan(&x[start..end]);
+        max = max.max(m);
+        finite &= f;
         start = end;
     }
     unscaled((max, finite))
@@ -502,7 +506,9 @@ mod tests {
             let x = noise(n, n as u64);
             for (nsta, nlta) in [(1, 1), (5, 50), (50, 50), (100, 1000)] {
                 let got = run(|x, o| classic(x, nsta, nlta, o), &x);
-                assert_eq!(got, classic_indexed(&x, nsta, nlta), "{n} {nsta} {nlta}");
+                let want = classic_indexed(&x, nsta, nlta);
+                let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&got), bits(&want), "{n} {nsta} {nlta}");
             }
         }
     }
@@ -543,6 +549,15 @@ mod tests {
             run(|x, o| classic(x, 5, 50, o), &x),
             classic_indexed(&scaled, 5, 50)
         );
+        // A late value whose square overflows unscaled: finite ratios.
+        let mut x = noise(9000, 5);
+        x[8500] = 1e200;
+        assert!(classic_indexed(&x, 5, 50)[8500].is_nan());
+        let k = 2f64.powi(-(1e200f64.log2().floor() as i32));
+        let scaled: Vec<f64> = x.iter().map(|v| v * k).collect();
+        let got = run(|x, o| classic(x, 5, 50, o), &x);
+        assert!(got.iter().all(|v| v.is_finite()) && got[8500] > 1.0);
+        assert_eq!(got, classic_indexed(&scaled, 5, 50));
     }
 
     #[test]

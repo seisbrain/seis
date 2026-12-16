@@ -29,7 +29,7 @@ import re
 from collections.abc import Mapping
 from contextlib import contextmanager
 from itertools import repeat
-from operator import is_, is_not, itemgetter
+from operator import index, is_, is_not, itemgetter
 
 import numpy as np
 import pandas as pd
@@ -956,12 +956,13 @@ _QE = _ev.QuantityError
 
 
 def _obspy_rid(rid: str):
-    """``ResourceIdentifier(rid)`` of an id string."""
-    return _obspy_rids([rid])[0]
+    """``ResourceIdentifier(rid)``, made directly for an id string."""
+    return _obspy_rids([rid])[0] if type(rid) is str else _RID(rid)
 
 
 def _obspy_rids(values: list) -> list:
-    """`_obspy_rid()` of each id string (None stays None)."""
+    """`_obspy_rid()` of each id string (None stays None; anything else
+    goes to ObsPy's constructor, which checks it)."""
     key_class = _resourceid._ResourceKey
     keys = key_class._singleton_cache  # (id string: its key, the singleton)
     get, make = keys.get, _RID.__new__
@@ -969,6 +970,9 @@ def _obspy_rids(values: list) -> list:
     for v in values:
         if v is None:
             out.append(None)
+            continue
+        if type(v) is not str:
+            out.append(_RID(v))
             continue
         key = get(v)
         if key is None:
@@ -1565,6 +1569,7 @@ def new_ids(prefix: str, n: int) -> list[str]:
     uuids are random (version 4) as `uuid.uuid4()` makes them, from one
     `os.urandom()` call for all.
     """
+    n = max(index(n), 0)  # (any integer, as ``range(n)``)
     head = f"smi:local/seis/{prefix}/"
     raw = np.frombuffer(os.urandom(16 * n), dtype=np.uint8).reshape(n, 16).copy()
     raw[:, 6] = raw[:, 6] & 0x0F | 0x40  # version 4

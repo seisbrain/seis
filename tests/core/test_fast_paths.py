@@ -543,8 +543,23 @@ class TestObsPyMakers:
     def test_new_ids_are_random_uuids(self):
         import uuid
 
-        ids = O.new_ids("pick", 500)
+        calls, urandom = [], O.os.urandom
+
+        def spy(n):
+            calls.append(n)
+            return urandom(n)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(O.os, "urandom", spy)
+            ids = O.new_ids("pick", 500)
+        assert calls == [16 * 500]  # (one call for all)
         assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
+        # Any integer counts, as range(n) did.
+        assert O.new_ids("pick", -3) == [] and len(O.new_ids("pick", True)) == 1
+        for n in (np.int8(4), np.uint8(8), np.int16(1024)):
+            assert len(set(O.new_ids("pick", n))) == int(n)
+        with pytest.raises(TypeError):
+            O.new_ids("pick", 2.0)
         for s in ids:
             head, text = s.rsplit("/", 1)
             u = uuid.UUID(text)
@@ -552,8 +567,14 @@ class TestObsPyMakers:
             assert u.version == 4 and u.variant == uuid.RFC_4122
 
     def test_makers_agree_with_obspy_or_are_not_used(self):
-        assert O._agree()
-        assert O._makers(True)[0] is O.obspy_rid is O._obspy_rid
+        import obspy
+
+        chosen = O._makers(O._agree())
+        assert O.obspy_rid is chosen[0] and O.obspy_bind is chosen[2]
+        assert O.obspy_error is chosen[3] and O.obspy_attribs is chosen[4]
+        # (Checked on ObsPy 1.5: there seis's own makers are used.)
+        assert O._agree() or not obspy.__version__.startswith("1.5.")
+        assert O._makers(True)[0] is O._obspy_rid
         assert not O._agree(bind=lambda rid, obj: None)
         assert not O._agree(error=lambda *a: ev.QuantityError(1.0))
 
@@ -594,6 +615,14 @@ class TestObsPyMakers:
         for rid in (scoped, prefixed):
             O._obspy_bind(rid, obj)
             assert rid.get_referred_object() is obj
+        # Anything but an id string is ObsPy's to check or make.
+        with pytest.raises(TypeError, match="string"):
+            O._obspy_rids(["smi:local/a", 7])
+        with pytest.raises(TypeError, match="string"):
+            O._obspy_rid(7)
+        assert O._obspy_rid(None).id.startswith("smi:local/")
+        made = O._obspy_rids([None, ev.ResourceIdentifier("smi:local/b")])
+        assert made[0] is None and made[1] == ev.ResourceIdentifier("smi:local/b")
         plain = O._obspy_rid("smi:local/seis/test/plain")
         O._obspy_bind(plain, other)
         assert (
@@ -604,7 +633,8 @@ class TestObsPyMakers:
     @pytest.mark.parametrize("output", ["obspy", "pydantic"])
     def test_new_each_is_new_of_each_row(self, output):
         k = O.kit(output)
-        rids = k.rids(["smi:local/a/1", "smi:local/a/2"])
+        names = ["smi:local/a/1", "smi:local/a/2"]
+        rids = k.rids(names)
         columns = {
             "resource_id": rids,
             "pick_id": k.rids(["smi:local/p/1", None]),
@@ -616,12 +646,17 @@ class TestObsPyMakers:
             dict(zip(columns, r, strict=True))
             for r in zip(*columns.values(), strict=True)
         ]
-        got = k.new_each("Arrival", columns)
-        want = [k.new("Arrival", **row) for row in rows]
+        want = [
+            k.new("Arrival", **{**row, "resource_id": k.rid(name)})
+            for row, name in zip(rows, names, strict=True)
+        ]
+        got = k.new_each("Arrival", columns)  # (bound after want: the newest)
         assert got == want
-        assert [a.resource_id.id for a in got] == ["smi:local/a/1", "smi:local/a/2"]
+        assert [a.resource_id.id for a in got] == names
         if output == "obspy":
-            assert [r.get_referred_object() for r in rids] == got
+            for rid, a, b in zip(rids, got, want, strict=True):
+                assert rid.get_referred_object() is a and a is not b
+                assert ev.ResourceIdentifier(rid.id).get_referred_object() is a
             assert got[0].takeoff_angle_errors == ev.QuantityError()
             assert got[1].takeoff_angle_errors.uncertainty == 2.0
 

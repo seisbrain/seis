@@ -15,9 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-The arrays functions of `seis.pick` against ObsPy's characteristic functions and pickers (`obspy.signal.trigger`, C) and FilterPicker 1.1.0 (PyPI `filterpicker`, Python), through the wrappers the differential tests use (`seis.test.reference.pick`: the same parameters, in each one's units). Each trace is an hour of noise at 100 Hz with an onset every ten minutes; AR-AIC takes three such traces per station. seis takes all traces in one call and runs them in parallel; the originals take one trace at a time, in a Python loop.
-
-Original: ObsPy 1.5.2 (C) and FilterPicker 1.1.0 (Python).
+`seis.pick` against ObsPy 1.5.2 and FilterPicker 1.1.0 on hour-long traces at 100 Hz with an onset every ten minutes (three traces per station for AR-AIC). seis takes all traces in one call; the originals loop over them.
 
 seis also fixes 8 bugs of the originals (4 in FilterPicker, 4 in ObsPy's pickers); see [Differences from the originals](../about/pick.qmd#differences-from-the-originals).
 
@@ -25,6 +23,7 @@ seis also fixes 8 bugs of the originals (4 in FilterPicker, 4 in ObsPy's pickers
 #| echo: false
 #| output: asis
 print(bp.load_note("pick"))
+print(bp.slower("pick"))
 print(bp.problems("pick"))
 ```
 
@@ -37,18 +36,6 @@ print(bp.problems("pick"))
 bp.show(bp.case_figure, "pick", "filterpicker")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("pick", "filterpicker"))
-```
-
-```{python}
-#| echo: false
-#| output: asis
-print(bp.why("pick", "filterpicker", 'FilterPicker 1.1.0 is pure Python. A profile puts 91% of its time in `_loopOverBands`, a Python loop over every sample of every band: 2.9 million iterations for one hour at 100 Hz. seis runs the same recursion compiled, about {seis_per} per trace on one thread ({one}). With {threads} threads it runs the ten traces at once ({all}).'))
-```
-
 ## Classic STA/LTA
 
 ```{python}
@@ -56,12 +43,6 @@ print(bp.why("pick", "filterpicker", 'FilterPicker 1.1.0 is pure Python. A profi
 #| renderings: [light, dark]
 #| classes: bench-figure
 bp.show(bp.case_figure, "pick", "classic")
-```
-
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("pick", "classic"))
 ```
 
 ## Recursive STA/LTA
@@ -73,12 +54,6 @@ print(bp.case_table("pick", "classic"))
 bp.show(bp.case_figure, "pick", "recursive")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("pick", "recursive"))
-```
-
 ## Baer-Kradolfer
 
 ```{python}
@@ -86,12 +61,6 @@ print(bp.case_table("pick", "recursive"))
 #| renderings: [light, dark]
 #| classes: bench-figure
 bp.show(bp.case_figure, "pick", "baer")
-```
-
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("pick", "baer"))
 ```
 
 ## AR-AIC
@@ -103,10 +72,4 @@ print(bp.case_table("pick", "baer"))
 bp.show(bp.case_figure, "pick", "ar_aic")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("pick", "ar_aic"))
-```
-
-Raw data: [pick.csv](data/pick.csv) (one row per timed repetition).
+[Raw timings (pick.csv)](data/pick.csv)

@@ -15,14 +15,15 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-`seis.waveform.cluster` against what an ObsPy user writes for the same job: ObsPy's `correlate` and `xcorr_max` for every pair of traces, then SciPy's `linkage` and `fcluster` on `1 - cc` (single linkage, `min_cc=0.5`). Each trace is a 4 s window at 100 Hz of one of three wavelets, shifted by up to 0.2 s, with noise; lags up to 0.5 s. The original does less than seis: it neither refines the lags between samples nor walks the dendrogram to line up the traces of each cluster, so the comparison favours it. No program implements seis's clustering as such.
+`seis.waveform.cluster` and an ObsPy/SciPy workflow cluster noisy 4 s waveforms sampled at 100 Hz.
 
-Original: ObsPy 1.5.2 correlate and SciPy linkage.
+The comparison favours the original, which does less: only seis refines lags between samples and aligns the traces of each cluster.
 
 ```{python}
 #| echo: false
 #| output: asis
 print(bp.load_note("cluster"))
+print(bp.slower("cluster"))
 print(bp.problems("cluster"))
 ```
 
@@ -33,10 +34,4 @@ print(bp.problems("cluster"))
 bp.show(bp.case_figure, "cluster", "cluster")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("cluster", "cluster"))
-```
-
-Raw data: [cluster.csv](data/cluster.csv) (one row per timed repetition).
+[Raw timings (cluster.csv)](data/cluster.csv)

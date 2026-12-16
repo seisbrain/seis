@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-`seis.pick.polarity_arrays` on one 10 s trace per pick, an onset of random sign at the pick. No other implementation of these methods exists, so this is throughput only.
+The benchmark measures only the throughput of `seis.pick.polarity_arrays` on 10 s traces with one onset of random polarity per trace.
 
 ```{python}
 #| echo: false
@@ -31,10 +31,4 @@ print(bp.problems("polarity"))
 bp.show(bp.case_figure, "polarity", "polarity")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("polarity", "polarity"))
-```
-
-Raw data: [polarity.csv](data/polarity.csv) (one row per timed repetition).
+[Raw timings (polarity.csv)](data/polarity.csv)

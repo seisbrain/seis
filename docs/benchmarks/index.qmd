@@ -21,11 +21,7 @@ import _plots as bp
 print(bp.provisional_note())
 ```
 
-How long seis takes against the programs it rewrites, on the same inputs and the same machine. Each program's page has the scaling with input size and threads, the numbers, and the raw timings as CSV. Speed is not the only difference: seis also fixes bugs of several originals, and each program's page links to the list in its About note.
-
-## Summary
-
-The original's time divided by seis's, at a realistic size of each case. seis's time is its whole Python call (a catalog, stream or arrays in; results out). Where the original is a separate program, its time is its own run on its input files: process start and its own file reading and writing, but not the Python that writes those files and reads its results. That is the measure most favourable to the original. PyOcto is threaded, so its all-threads bar compares with PyOcto on as many threads. Bars left of 1× are cases where seis is slower.
+The summary compares seis with the original programs at a realistic size of each case. Speed-up is the original's runtime divided by that of seis, so values below 1× mean seis was slower.
 
 ```{python}
 #| echo: false
@@ -42,10 +38,11 @@ print(bp.speedup_table())
 
 ## Method
 
-- **Same inputs.** Each comparison gives both implementations the same data and parameters: synthetic catalogs and waveforms from `seis.examples`, or the generators of the original's own benchmark (PyOcto). Programs that read files get them from the wrappers of the differential tests (`seis.test.reference`).
-- **What is timed.** *seis*: the public Python call, end to end. *seis engine* (dotted lines): the part of that call spent in its arrays functions, the Rust work without building catalogs or tables. *Original, own run*: the original program's processes. *Original, Python call*: the same run through its `seis.test.reference` wrapper, which writes the input files and reads the results.
-- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting seis's threads (and the BLAS, OpenMP and Julia thread counts set to the same, for both sides): 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as seis.
-- **Repetitions.** One untimed warm-up run, then 5 timed runs (at least 3 when 5 would take over 3 minutes). Graphs show the median, with bars from the fastest to the slowest run. SeisDvv.jl is timed inside Julia after it has compiled each method, so Julia's start and compilation are excluded.
+- Both implementations use the same synthetic inputs.
+- Speed-ups compare seis's whole Python call with the original's own run where it is a separate program (its start and file I/O included, the Python that writes its files not), else with its Python call: the measure most favourable to the original.
+- In the case plots, *seis engine* isolates the computation. The original's *Python call* includes its wrapper.
+- Each thread count runs in a fresh process. PyOcto runs on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
+- Timings show the median of repeated runs after a warm-up. Error bars show the range.
 
 ## Commit, hardware and software
 
@@ -59,21 +56,12 @@ print(bp.load_table())
 
 ## Run the benchmarks yourself
 
-The benchmarks come with seis:
-
 ```bash
-seis benchmark --quick                       # small sizes, a few minutes per program
-seis benchmark --program hash growclust      # chosen programs at full size
-seis benchmark --help                        # all options (--sizes, --threads, --out)
+seis benchmark --quick                      # small sizes
+seis benchmark --program hash growclust     # two programs, full size
+seis benchmark --out docs/benchmarks/data   # all (about 4 h): these pages
 ```
 
-It prints a summary table (program, case, size, seis's time, the original's and the speed-up) and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out DIR`). The full run takes about four hours; use a release build.
+It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options.
 
-seis is always timed. The comparisons with ObsPy and SciPy need nothing more; the others need their original, and without it their rows say "original not available" with the reason: the reference programs built by `scripts/build_reference.sh` from a source checkout, with `SEIS_BIN_DIR` pointing at their `bin` directory (HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD), the PyPI packages (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`), and SeisDvv.jl for dv/v (with `SEIS_SEISDVV_PROJECT`, see [Running the tests](../developers/tests.qmd)). `--seis-only` skips the originals on purpose. These pages are drawn from `seis benchmark --out docs/benchmarks/data`.
-
-## Caveats
-
-- Timings depend on the machine: the CPU, its core count, and other work running at the time (each page gives the load average around its run).
-- The inputs are synthetic; real data with more stations, gaps or longer records shift the numbers.
-- The originals are single-threaded (except PyOcto), so the all-threads bars include parallelism the original does not have; the 1-thread bars compare the implementations alone.
-- Subprocess timings include process start and the original's own file input and output, which matter most at small sizes.
+For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone.

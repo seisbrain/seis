@@ -86,7 +86,7 @@ MODEL_1D = {
 
 def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
-    model = velocity.layered_model(**MODEL)
+    model = velocity.layered_model(MODEL["depth"], MODEL["vp"], MODEL["vs"])
     return octo.travel_time_table(
         model, delta=delta * KM, xdist=xdist * KM, zdist=zdist * KM
     )
@@ -184,6 +184,7 @@ def prepare(case, inputs, impl):
     timed call."""
     stations, picks, path = inputs
     module = octo if impl == "seis" else reference.load()
+    assert module is not None  # (`missing` said the original is installed)
     xlim, ylim = limits(stations)
     config = dict(CONFIG[NETWORK], xlim=xlim, ylim=ylim)
     if case == "0d":

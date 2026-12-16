@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 aseis-core = { path = "../aseis-core" }
+aseis-dvv = { path = "../aseis-dvv" }
 aseis-growclust = { path = "../aseis-growclust" }
 aseis-hash = { path = "../aseis-hash" }
 aseis-hypodd = { path = "../aseis-hypodd" }

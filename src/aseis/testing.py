@@ -375,6 +375,107 @@ def make_source_dataset(
     return SourceDataset(ds.catalog, ds.inventory, ds.model, Stream(traces), truth)
 
 
+def _coda(t, freqs, amplitudes, phases, decay):
+    """A coda at lags ``t`` (s): the sum of cosines of ``freqs`` (Hz) under
+    an exponential envelope of time constant ``decay`` (s). Negative lags
+    take ``phases[1]``, positive ones ``phases[0]`` (a correlation
+    function's two sides)."""
+    side = (t < 0).astype(int)
+    arg = 2 * np.pi * np.abs(t)[:, None] * freqs[None, :]
+    waves = np.cos(arg + np.take(phases, side, axis=0)) @ amplitudes
+    return np.exp(-np.abs(t) / decay) * waves
+
+
+def make_dvv_pair(
+    dvv=0.004,
+    *,
+    sampling_rate: float = 20.0,
+    duration: float = 80.0,
+    freqmin: float = 0.5,
+    freqmax: float = 2.0,
+    noise: float = 0.0,
+    correlation: bool = False,
+    seed: int = 0,
+) -> tuple[Trace, Stream]:
+    """
+    A reference waveform and current waveforms of known velocity changes,
+    for the dv/v measurements of `aseis.waveform`.
+
+    The reference is a band-limited coda: 200 cosines of random
+    frequencies in ``freqmin``-``freqmax`` and random phases, under an
+    exponential envelope decaying over ``duration / 3``. Current trace
+    ``k`` is the reference with its lag axis stretched by ``dvv[k]``,
+    ``current(t) = reference(t (1 + dvv[k]))`` (evaluated exactly, not
+    interpolated), plus independent band-limited noise of ``noise`` times
+    the reference's rms amplitude.
+
+    Parameters
+    ----------
+    dvv : float or sequence of float, default 0.004
+        The velocity change of each current trace (a fraction).
+    sampling_rate : float, default 20.0
+        Samples per second (Hz).
+    duration : float, default 80.0
+        The largest lag (s).
+    freqmin, freqmax : float, default 0.5 and 2.0
+        The band of the waveforms (Hz).
+    noise : float, default 0.0
+        The rms of the noise added to each current trace, relative to the
+        reference's.
+    correlation : bool, default False
+        Make correlation functions of lags ``-duration..duration`` (zero
+        lag at the middle sample, ``zero_lag="center"``; the two sides
+        differ) instead of codas of lags ``0..duration`` (zero lag at the
+        start).
+    seed : int, default 0
+        The random seed.
+
+    Returns
+    -------
+    tuple of obspy.Trace and obspy.Stream
+        The reference (``XX.DVV..HHZ``, starting 2020-01-01) and one current
+        trace per value of ``dvv`` (the same id, starting a day apart).
+    """
+    from aseis.waveform import Stream as AseisStream
+    from aseis.waveform import Trace as AseisTrace
+
+    rng = np.random.default_rng(seed)
+    values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
+    n = round(duration * sampling_rate)
+    lag = np.arange(-n if correlation else 0, n + 1) / sampling_rate
+
+    def draw():
+        return (
+            rng.uniform(freqmin, freqmax, 200),
+            rng.uniform(0.5, 1.0, 200),
+            rng.uniform(0, 2 * np.pi, (2, 200)),
+        )
+
+    freqs, amplitudes, phases = draw()
+    decay = duration / 3.0
+    reference = _coda(lag, freqs, amplitudes, phases, decay)
+    rms = np.sqrt(np.mean(reference**2))
+    start = UTCDateTime(2020, 1, 1)
+    header = {
+        "network": "XX",
+        "station": "DVV",
+        "channel": "HHZ",
+        "sampling_rate": sampling_rate,
+    }
+    current = []
+    for k, change in enumerate(values):
+        data = _coda(lag * (1.0 + change), freqs, amplitudes, phases, decay)
+        if noise > 0:
+            f, a, p = draw()
+            extra = _coda(lag, f, a, p, np.inf)
+            data = data + noise * rms * extra / np.sqrt(np.mean(extra**2))
+        current.append(
+            AseisTrace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
+        )
+    ref_trace = AseisTrace(reference, header={**header, "starttime": start})
+    return ref_trace, AseisStream(current)
+
+
 def epicentral_distance(lat1, lon1, lat2, lon2) -> float:
     """WGS84 distance in m between two points."""
     return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0]
@@ -518,6 +619,7 @@ __all__ = [
     "double_couple_tensor",
     "epicentral_distance",
     "kilometers2degrees",
+    "make_dvv_pair",
     "make_source_dataset",
     "make_synthetic_dataset",
     "radiation",

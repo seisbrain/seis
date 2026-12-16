@@ -138,6 +138,15 @@ def test_missing_oracles(tmp_path, monkeypatch):
     assert shared.hypodd_examples() == examples.resolve()
     monkeypatch.setenv("ASEIS_HYPODD_EXAMPLES", str(examples))
     assert shared.hypodd_examples() == examples
+    # SeisDvv.jl: a Julia project with a Manifest.toml.
+    monkeypatch.setenv("ASEIS_SEISDVV_PROJECT", str(tmp_path / "none"))
+    (problem,) = shared.missing_oracles(["seisdvv"])
+    assert "ASEIS_SEISDVV_PROJECT" in problem and "setup.jl" in problem
+    (tmp_path / "jl").mkdir()
+    (tmp_path / "jl/Manifest.toml").write_text("")
+    monkeypatch.setenv("ASEIS_SEISDVV_PROJECT", str(tmp_path / "jl"))
+    monkeypatch.setenv("ASEIS_JULIA", sys.executable)
+    assert shared.missing_oracles(["seisdvv"]) == []
     assert shared.missing_oracles(["hypodd_examples"]) == []
     with pytest.raises(AssertionError, match="unknown oracles"):
         shared.requires_reference("no_such_program")

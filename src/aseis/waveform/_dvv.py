@@ -1,0 +1,798 @@
+"""
+Relative velocity change (dv/v) by coda wave interferometry (the Rust crate
+``aseis-dvv``): stretching, MWCS, WCC and DTW, each on traces and on
+arrays.
+"""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+
+import numpy as np
+import obspy
+import pandas as pd
+
+from aseis._aseis import dvv as _dvv
+from aseis.core import warnings as aw
+from aseis.core.params import Defaults
+from aseis.waveform._warnings import DvvWarning
+
+#: Defaults of the keywords of each method (``"stretching"``, ``"mwcs"``,
+#: ``"wcc"``, ``"dtw"``), for its trace and array functions. ``None``
+#: marks a keyword the caller must give (``lag_window`` and, where the
+#: method takes them, ``window_length``, ``freqmin`` and ``freqmax``),
+#: except ``window_step``, which defaults to half ``window_length``.
+DVV_DEFAULTS = Defaults(_dvv.DEFAULTS)
+
+#: Meaning of the ``status`` codes of the dv/v functions (0: measured).
+DVV_STATUS = MappingProxyType(dict(_dvv.STATUS))
+
+#: Largest inputs of a call: ``max_dtw_cells``, the samples of a side of
+#: the lag window times the shifts DTW searches (``2 L + 1``);
+#: ``max_spectrum_values``, the reference windows of MWCS and WCC times
+#: the values of each one's spectrum; ``max_stretch``, the points of the
+#: stretching grid.
+DVV_LIMITS = MappingProxyType(dict(_dvv.LIMITS))
+
+#: The status `aseis.waveform` gives a trace that does not match the
+#: reference (sampling rate or number of samples).
+_MISMATCH = 6
+
+#: The per-trace columns of each method's table, after ``seed_id`` and
+#: ``starttime``.
+_COLUMNS = {
+    "stretching": ("dvv", "dvv_error", "cc", "status"),
+    "mwcs": (
+        "dvv",
+        "dvv_error",
+        "intercept",
+        "coherence",
+        "n_windows",
+        "status",
+    ),
+    "wcc": ("dvv", "dvv_error", "intercept", "cc", "n_windows", "status"),
+    "dtw": ("dvv", "dvv_error", "intercept", "distance", "status"),
+}
+
+
+def _unmasked(values) -> np.ndarray:
+    """``values`` as float64, masked samples NaN."""
+    if np.ma.isMaskedArray(values):
+        return np.ma.filled(values.astype(np.float64), np.nan)
+    return np.asarray(values, dtype=np.float64)
+
+
+def _arrays(method, reference, current, sampling_rate, start_lag, params, debug):
+    reference = np.ascontiguousarray(_unmasked(reference))
+    current = _unmasked(current)
+    if current.ndim == 1:
+        current = current[np.newaxis, :]
+    if params.get("lag_window") is not None:
+        params["lag_window"] = tuple(float(v) for v in params["lag_window"])
+    function = getattr(_dvv, method)
+    return function(
+        reference,
+        np.ascontiguousarray(current),
+        float(sampling_rate),
+        float(start_lag),
+        _debug_input_addresses=debug,
+        **params,
+    )
+
+
+def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
+    """The lag of a trace's first sample, from ``zero_lag``."""
+    if not (np.isfinite(sampling_rate) and sampling_rate > 0):
+        raise ValueError(
+            f"the reference's sampling rate must be positive, not {sampling_rate}"
+        )
+    if isinstance(zero_lag, str):
+        if zero_lag != "center":
+            raise ValueError(
+                f"zero_lag must be a time in s after the trace start or 'center', "
+                f"not {zero_lag!r}"
+            )
+        return -(npts - 1) / (2.0 * sampling_rate)
+    value = float(zero_lag)
+    if not np.isfinite(value):
+        raise ValueError(f"zero_lag must be finite, not {zero_lag!r}")
+    return -value
+
+
+def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
+    """The table of ``method`` for traces (see `stretching()`)."""
+    if not isinstance(reference, obspy.Trace):
+        raise ValueError(
+            f"reference must be an obspy Trace, not {type(reference).__name__}"
+        )
+    if params.get("lag_window") is not None:
+        params["lag_window"] = tuple(float(v) for v in params["lag_window"])
+    _dvv.check_params(method, **params)
+    traces = [current] if isinstance(current, obspy.Trace) else list(current)
+    fs, npts = reference.stats.sampling_rate, reference.stats.npts
+    start_lag = _start_lag(zero_lag, npts, fs)
+    match = np.array(
+        [tr.stats.sampling_rate == fs and tr.stats.npts == npts for tr in traces],
+        dtype=bool,
+    )
+    data = np.empty((int(match.sum()), npts))
+    for row, k in enumerate(np.flatnonzero(match)):
+        data[row] = _unmasked(traces[k].data)
+    out = _arrays(method, reference.data, data, fs, start_lag, params, False)
+    table = {
+        "seed_id": pd.array([tr.id for tr in traces], dtype="str"),
+        "starttime": pd.to_datetime(
+            [tr.stats.starttime.ns for tr in traces], unit="ns"
+        ).as_unit("ns"),
+    }
+    for name in _COLUMNS[method]:
+        values = out[name]
+        fill = _MISMATCH if name == "status" else (0 if name == "n_windows" else np.nan)
+        column = np.full(len(traces), fill, dtype=values.dtype)
+        column[match] = values
+        table[name] = column
+    frame = pd.DataFrame(table)
+    _warn_failed(frame["status"].to_numpy(), method)
+    return frame
+
+
+def _warn_failed(status: np.ndarray, method: str) -> None:
+    """One `DvvWarning` counting the traces not measured, by reason."""
+    failed = status != 0
+    if failed.any():
+        codes, counts = np.unique(status[failed], return_counts=True)
+        reasons = "; ".join(
+            f"{n} {DVV_STATUS[int(c)]}" for c, n in zip(codes, counts, strict=True)
+        )
+        aw.warn(
+            DvvWarning,
+            f"{int(failed.sum())} of {len(status)} current trace(s) without a {method} "
+            f"dv/v: {reasons}",
+        )
+
+
+def stretching_arrays(
+    reference,
+    current,
+    sampling_rate,
+    *,
+    start_lag: float = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    max_dvv: float | None = None,
+    n_stretch: int | None = None,
+    freqmin: float | None = None,
+    freqmax: float | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """
+    dv/v by stretching, on arrays. See `stretching()` for the method and
+    the keywords.
+
+    Parameters
+    ----------
+    reference : numpy.ndarray
+        The reference waveform, 1-D float64 (read without a copy).
+    current : numpy.ndarray
+        The current waveforms, 2-D (one per row; a 1-D array is one row),
+        as long as ``reference`` (float64 C-contiguous arrays are read
+        without a copy).
+    sampling_rate : float
+        Samples per second (Hz).
+    start_lag : float, default 0.0
+        The lag of the first sample (s): sample ``i`` is at lag
+        ``start_lag + i / sampling_rate``; ``-max_lag`` for a correlation
+        function of lags ``-max_lag..max_lag``.
+    lag_window : tuple of float
+        As for `stretching()`.
+    side : str
+        As for `stretching()`.
+    max_dvv, freqmin, freqmax : float
+        As for `stretching()`.
+    n_stretch : int
+        As for `stretching()`.
+
+    Returns
+    -------
+    dict
+        One numpy array per key, one value per current trace: ``dvv``,
+        ``dvv_error``, ``cc`` and ``status`` (`DVV_STATUS`); NaN where
+        ``status`` is not 0.
+
+    Raises
+    ------
+    ValueError
+        Invalid parameters or inputs (lengths, a lag window outside the
+        traces, a non-finite or constant reference). Bad data in a current
+        trace fails that trace only (``status``).
+    """
+    params = DVV_DEFAULTS["stretching"].collect(locals(), _NAMES["stretching"])
+    return _arrays(
+        "stretching",
+        reference,
+        current,
+        sampling_rate,
+        start_lag,
+        params,
+        _debug_input_addresses,
+    )
+
+
+def stretching(
+    reference,
+    current,
+    *,
+    zero_lag: float | str = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    max_dvv: float | None = None,
+    n_stretch: int | None = None,
+    freqmin: float | None = None,
+    freqmax: float | None = None,
+) -> pd.DataFrame:
+    """
+    Relative velocity change (dv/v) of current waveforms by stretching.
+
+    A homogeneous velocity change ``dv/v`` scales every lag of the coda:
+    the current waveform is the reference with its lag axis stretched,
+    ``current(t) = reference(t (1 + dv/v))``. The current trace is
+    resampled at ``t / (1 + e)`` for trial values ``e`` (linear
+    interpolation) and correlated with the reference over the lag window;
+    the ``e`` of the largest correlation coefficient is dv/v (Lobkis and
+    Weaver, 2003; Sens-Schönfelder and Wegler, 2006). A grid of
+    ``n_stretch`` values over ``[-max_dvv, max_dvv]`` brackets it and a
+    golden-section search refines it between the grid's neighbours.
+
+    Parameters
+    ----------
+    reference : obspy.Trace
+        The reference waveform: a stack of noise correlation functions or
+        a repeating event's coda, filtered to ``freqmin``-``freqmax``.
+    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+        The current waveforms, prepared like the reference; each must have
+        its sampling rate and number of samples (others get ``status`` 6).
+    zero_lag : float or str, default 0
+        Where zero lag is in every trace: the time after its start (s;
+        0 for codas cut at their origin times), or ``"center"``, its
+        middle sample (a correlation function of symmetric lags).
+    lag_window : tuple of float
+        ``(min_lag, max_lag)``, the lags measured (s, ``0 <= min_lag <
+        max_lag``), required: the coda after the direct waves, before the
+        noise.
+    side : str, default "causal"
+        ``"causal"``, lags ``min_lag..max_lag``; ``"acausal"``, lags
+        ``-max_lag..-min_lag``; ``"both"``, both sides together (a
+        correlation function; needs ``min_lag > 0``).
+    max_dvv : float, default 0.1
+        The largest ``|dv/v|`` searched; a best stretch at it is not a
+        measurement (``status`` 4).
+    n_stretch : int, optional
+        Points of the grid over ``[-max_dvv, max_dvv]``. By default an odd
+        number (the grid holds 0) whose step is at most ``1 / (4 freqmax
+        t_max)`` for the largest lag ``t_max``: a coarser grid can miss the
+        coefficient's central peak and find a side lobe. At most
+        ``DVV_LIMITS["max_stretch"]``.
+    freqmin, freqmax : float
+        The band the traces were filtered to (Hz), required, for the error.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per current trace: ``seed_id``, ``starttime``
+        (``datetime64[ns]``), ``dvv`` (a fraction, positive for faster
+        waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
+        18, from ``cc``, the band and the lag window), ``cc`` (the
+        correlation coefficient at the best stretch) and ``status``
+        (`DVV_STATUS`); NaN where ``status`` is not 0.
+
+    Warns
+    -----
+    DvvWarning
+        Current traces not measured, counted by status.
+
+    Notes
+    -----
+    Stretching suits small changes measured on broadband codas. It assumes
+    one homogeneous change over the whole lag window; for changes that
+    vary with lag or frequency, see `mwcs()`, `wcc()` and `dtw()`. The
+    traces are measured as given: filter, and for noise, correlate and
+    stack, before. Current traces run in parallel in Rust; the results do
+    not depend on the number of threads.
+
+    Examples
+    --------
+    A synthetic coda and its copy 0.4 % faster:
+
+    ```python
+    import aseis.waveform as wf
+    from aseis import testing
+
+    reference, current = testing.make_dvv_pair(dvv=0.004)
+    table = wf.stretching(reference, current, lag_window=(10.0, 60.0),
+                          freqmin=0.5, freqmax=2.0)
+    print(table["dvv"].round(4).tolist())  # [0.004]
+    ```
+    """
+    params = DVV_DEFAULTS["stretching"].collect(locals(), _NAMES["stretching"])
+    return _measure("stretching", reference, current, zero_lag, params)
+
+
+def mwcs_arrays(
+    reference,
+    current,
+    sampling_rate,
+    *,
+    start_lag: float = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    window_length: float | None = None,
+    window_step: float | None = None,
+    freqmin: float | None = None,
+    freqmax: float | None = None,
+    smoothing_half_window: int | None = None,
+    min_coherence: float | None = None,
+    max_delay_error: float | None = None,
+    max_dvv: float | None = None,
+    fit_intercept: bool | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """
+    dv/v by the moving-window cross-spectrum (MWCS), on arrays. See `mwcs()`
+    for the method and the keywords.
+
+    Parameters
+    ----------
+    reference : numpy.ndarray
+        The reference waveform, 1-D float64 (read without a copy).
+    current : numpy.ndarray
+        The current waveforms, 2-D (one per row; a 1-D array is one row),
+        as long as ``reference`` (float64 C-contiguous arrays are read
+        without a copy).
+    sampling_rate : float
+        Samples per second (Hz).
+    start_lag : float, default 0.0
+        The lag of the first sample (s).
+    lag_window : tuple of float
+        As for `mwcs()`.
+    side : str
+        As for `mwcs()`.
+    window_length, window_step, freqmin, freqmax : float
+        As for `mwcs()`.
+    smoothing_half_window : int
+        As for `mwcs()`.
+    min_coherence, max_delay_error, max_dvv : float
+        As for `mwcs()`.
+    fit_intercept : bool
+        As for `mwcs()`.
+
+    Returns
+    -------
+    dict
+        Per current trace: ``dvv``, ``dvv_error``, ``intercept`` (s),
+        ``coherence``, ``n_windows`` and ``status`` (`DVV_STATUS`). Per
+        window: ``window_lag`` (s, its central lag). Per current trace and
+        window (2-D): ``delay`` (s, positive when the current waveform
+        arrives later), ``delay_error`` (s), ``window_coherence`` and
+        ``used`` (bool, the window passed the selection and was fitted).
+
+    Raises
+    ------
+    ValueError
+        Invalid parameters or inputs. Bad data in a current trace fails that
+        trace only (``status``).
+    """
+    params = DVV_DEFAULTS["mwcs"].collect(locals(), _NAMES["mwcs"])
+    return _arrays(
+        "mwcs",
+        reference,
+        current,
+        sampling_rate,
+        start_lag,
+        params,
+        _debug_input_addresses,
+    )
+
+
+def mwcs(
+    reference,
+    current,
+    *,
+    zero_lag: float | str = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    window_length: float | None = None,
+    window_step: float | None = None,
+    freqmin: float | None = None,
+    freqmax: float | None = None,
+    smoothing_half_window: int | None = None,
+    min_coherence: float | None = None,
+    max_delay_error: float | None = None,
+    max_dvv: float | None = None,
+    fit_intercept: bool | None = None,
+) -> pd.DataFrame:
+    """
+    Relative velocity change (dv/v) by the moving-window cross-spectrum (MWCS).
+
+    The lag window is cut into windows of ``window_length``,
+    ``window_step`` apart. In each, the delay of the current waveform is
+    the slope of the cross-spectrum phase against angular frequency over
+    ``freqmin``-``freqmax`` (Poupinet et al., 1984), fitted with the
+    coherence weights and error of Clarke et al. (2011); dv/v is minus the
+    slope of the delays against lag, a weighted least-squares line through
+    the windows that pass the selection (as MSNoise before 2.0 and
+    SeisDvv.jl).
+
+    Parameters
+    ----------
+    reference : obspy.Trace
+        The reference waveform (see `stretching()`).
+    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+        The current waveforms (see `stretching()`).
+    zero_lag : float or str, default 0
+        Where zero lag is in every trace (see `stretching()`).
+    lag_window : tuple of float
+        ``(min_lag, max_lag)`` (s), required (see `stretching()`).
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"`` (see `stretching()`).
+    window_length : float
+        Length of the moving windows (s), required: several periods of
+        ``freqmin``.
+    window_step : float, optional
+        Step between windows (s); half ``window_length`` by default.
+    freqmin, freqmax : float
+        The band of the phase fit (Hz), required.
+    smoothing_half_window : int, default 5
+        Half width, in frequencies of the zero-padded windows, of the
+        moving mean that smooths the cross and power spectra.
+    min_coherence : float, default 0.65
+        Windows of a lower mean coherence over the band are not fitted.
+    max_delay_error : float, default 0.1
+        Windows whose delay error exceeds this (s) are not fitted.
+    max_dvv : float, default 0.1
+        Windows whose ``|delay / lag|`` exceeds this are not fitted.
+    fit_intercept : bool, default True
+        Fit the delays with an intercept (a shift common to all lags, such
+        as a clock error), or through the origin (``intercept`` 0).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
+        ``dvv_error`` (the standard error of the slope), ``intercept`` (s,
+        the delay at zero lag), ``coherence`` (the mean of the fitted
+        windows), ``n_windows`` (fitted) and ``status`` (`DVV_STATUS`).
+        `mwcs_arrays()` also gives each window's delay.
+
+    Warns
+    -----
+    DvvWarning
+        Current traces not measured, counted by status.
+
+    Notes
+    -----
+    MWCS measures delays in a frequency band, and the delays it fits show
+    whether the change is homogeneous (a line through the origin) or not.
+    Each window's spectrum is that of the window detrended and tapered
+    (a Hann taper over 85 % of it), zero-padded to four times the next
+    power of two of its length.
+
+    Examples
+    --------
+    ```python
+    import aseis.waveform as wf
+    from aseis import testing
+
+    reference, current = testing.make_dvv_pair(dvv=0.004)
+    table = wf.mwcs(reference, current, lag_window=(10.0, 60.0),
+                    window_length=10.0, freqmin=0.5, freqmax=2.0)
+    print(table["dvv"].round(3).tolist())  # [0.004]
+    ```
+    """
+    params = DVV_DEFAULTS["mwcs"].collect(locals(), _NAMES["mwcs"])
+    return _measure("mwcs", reference, current, zero_lag, params)
+
+
+def wcc_arrays(
+    reference,
+    current,
+    sampling_rate,
+    *,
+    start_lag: float = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    window_length: float | None = None,
+    window_step: float | None = None,
+    fit_intercept: bool | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """
+    dv/v by windowed cross-correlation (WCC), on arrays. See `wcc()` for the
+    method and the keywords.
+
+    Parameters
+    ----------
+    reference : numpy.ndarray
+        The reference waveform, 1-D float64 (read without a copy).
+    current : numpy.ndarray
+        The current waveforms, 2-D (one per row; a 1-D array is one row),
+        as long as ``reference`` (float64 C-contiguous arrays are read
+        without a copy).
+    sampling_rate : float
+        Samples per second (Hz).
+    start_lag : float, default 0.0
+        The lag of the first sample (s).
+    lag_window : tuple of float
+        As for `wcc()`.
+    side : str
+        As for `wcc()`.
+    window_length, window_step : float
+        As for `wcc()`.
+    fit_intercept : bool
+        As for `wcc()`.
+
+    Returns
+    -------
+    dict
+        Per current trace: ``dvv``, ``dvv_error``, ``intercept`` (s),
+        ``cc``, ``n_windows`` and ``status`` (`DVV_STATUS`). Per window:
+        ``window_lag`` (s). Per current trace and window (2-D): ``delay``
+        (s, positive when the current waveform arrives later; NaN for a
+        window without a positive correlation) and ``window_cc``.
+
+    Raises
+    ------
+    ValueError
+        Invalid parameters or inputs. Bad data in a current trace fails that
+        trace only (``status``).
+    """
+    params = DVV_DEFAULTS["wcc"].collect(locals(), _NAMES["wcc"])
+    return _arrays(
+        "wcc",
+        reference,
+        current,
+        sampling_rate,
+        start_lag,
+        params,
+        _debug_input_addresses,
+    )
+
+
+def wcc(
+    reference,
+    current,
+    *,
+    zero_lag: float | str = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    window_length: float | None = None,
+    window_step: float | None = None,
+    fit_intercept: bool | None = None,
+) -> pd.DataFrame:
+    """
+    Relative velocity change (dv/v) by windowed cross-correlation (WCC).
+
+    The lag window is cut into windows of ``window_length``,
+    ``window_step`` apart. In each, the delay of the current waveform is
+    the lag of the largest positive value of the cross-correlation of the
+    detrended, Hann-tapered windows (Snieder et al., 2002), refined between
+    samples by a cosine through the peak and its neighbours; dv/v is minus
+    the slope of the delays against lag (least squares).
+
+    Parameters
+    ----------
+    reference : obspy.Trace
+        The reference waveform (see `stretching()`).
+    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+        The current waveforms (see `stretching()`).
+    zero_lag : float or str, default 0
+        Where zero lag is in every trace (see `stretching()`).
+    lag_window : tuple of float
+        ``(min_lag, max_lag)`` (s), required (see `stretching()`).
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"`` (see `stretching()`).
+    window_length : float
+        Length of the moving windows (s), required.
+    window_step : float, optional
+        Step between windows (s); half ``window_length`` by default.
+    fit_intercept : bool, default True
+        Fit the delays with an intercept, or through the origin.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
+        ``dvv_error`` (the standard error of the slope), ``intercept`` (s),
+        ``cc`` (the mean coefficient of the fitted windows), ``n_windows``
+        and ``status`` (`DVV_STATUS`).
+
+    Warns
+    -----
+    DvvWarning
+        Current traces not measured, counted by status.
+
+    Notes
+    -----
+    A window's delay is ambiguous by whole periods once it exceeds half a
+    period (cycle skipping), so WCC, like MWCS, suits delays smaller than
+    that across the lag window.
+
+    Examples
+    --------
+    ```python
+    import aseis.waveform as wf
+    from aseis import testing
+
+    reference, current = testing.make_dvv_pair(dvv=0.004)
+    table = wf.wcc(reference, current, lag_window=(10.0, 60.0), window_length=10.0)
+    print(table["dvv"].round(3).tolist())  # [0.004]
+    ```
+    """
+    params = DVV_DEFAULTS["wcc"].collect(locals(), _NAMES["wcc"])
+    return _measure("wcc", reference, current, zero_lag, params)
+
+
+def dtw_arrays(
+    reference,
+    current,
+    sampling_rate,
+    *,
+    start_lag: float = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    max_dvv: float | None = None,
+    b: int | None = None,
+    fit_intercept: bool | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """
+    dv/v by dynamic time warping (DTW), on arrays. See `dtw()` for the method
+    and the keywords.
+
+    Parameters
+    ----------
+    reference : numpy.ndarray
+        The reference waveform, 1-D float64 (read without a copy).
+    current : numpy.ndarray
+        The current waveforms, 2-D (one per row; a 1-D array is one row),
+        as long as ``reference`` (float64 C-contiguous arrays are read
+        without a copy).
+    sampling_rate : float
+        Samples per second (Hz).
+    start_lag : float, default 0.0
+        The lag of the first sample (s).
+    lag_window : tuple of float
+        As for `dtw()`.
+    side : str
+        As for `dtw()`.
+    max_dvv : float
+        As for `dtw()`.
+    b : int
+        As for `dtw()`.
+    fit_intercept : bool
+        As for `dtw()`.
+
+    Returns
+    -------
+    dict
+        Per current trace: ``dvv``, ``dvv_error``, ``intercept`` (s),
+        ``distance`` and ``status`` (`DVV_STATUS`). Per sample of the lag
+        window: ``lag`` (s). Per current trace and sample (2-D): ``shift``
+        (s, the warping path: positive when the current waveform arrives
+        later).
+
+    Raises
+    ------
+    ValueError
+        Invalid parameters or inputs (also a largest shift not shorter than
+        the lag window, or more than ``DVV_LIMITS["max_dtw_cells"]``
+        samples times shifts). Bad data in a current trace fails that trace
+        only (``status``).
+    """
+    params = DVV_DEFAULTS["dtw"].collect(locals(), _NAMES["dtw"])
+    return _arrays(
+        "dtw",
+        reference,
+        current,
+        sampling_rate,
+        start_lag,
+        params,
+        _debug_input_addresses,
+    )
+
+
+def dtw(
+    reference,
+    current,
+    *,
+    zero_lag: float | str = 0.0,
+    lag_window: tuple[float, float] | None = None,
+    side: str | None = None,
+    max_dvv: float | None = None,
+    b: int | None = None,
+    fit_intercept: bool | None = None,
+) -> pd.DataFrame:
+    """
+    Relative velocity change (dv/v) by dynamic time warping (DTW).
+
+    The warping path is the shift of each sample of the current waveform
+    (whole samples, within ``+-L``) that minimizes the summed squared
+    difference from the reference, the shift changing by at most one
+    sample every ``b`` samples (Hale, 2013; Mikesell et al., 2015); dv/v is
+    minus the slope of the shifts against lag (least squares).
+
+    Parameters
+    ----------
+    reference : obspy.Trace
+        The reference waveform (see `stretching()`).
+    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+        The current waveforms (see `stretching()`).
+    zero_lag : float or str, default 0
+        Where zero lag is in every trace (see `stretching()`).
+    lag_window : tuple of float
+        ``(min_lag, max_lag)`` (s), required (see `stretching()`).
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"`` (see `stretching()`).
+    max_dvv : float, default 0.1
+        The largest ``|dv/v|`` the path can follow: it sets the largest
+        shift, ``L = ceil(max_dvv * t_max * sampling_rate)`` samples for the
+        largest lag ``t_max`` of the window.
+    b : int, default 1
+        The strain limit of Hale (2013): the shift changes by at most one
+        sample every ``b`` samples, so the path follows ``|dv/v|`` up to
+        ``1 / b``. A larger ``b`` smooths the path; keep it well below
+        ``1 / |dv/v|``.
+    fit_intercept : bool, default True
+        Fit the shifts with an intercept, or through the origin.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
+        ``dvv_error`` (the standard error of the slope, which treats every
+        sample as independent), ``intercept`` (s), ``distance`` (the summed
+        squared difference along the path) and ``status`` (`DVV_STATUS`).
+        `dtw_arrays()` also gives the warping path.
+
+    Warns
+    -----
+    DvvWarning
+        Current traces not measured, counted by status.
+
+    Notes
+    -----
+    DTW follows shifts of many periods without cycle skipping, so it suits
+    large or lag-dependent changes. Shifts the trace cannot provide (at the
+    window's ends) take the error of the nearest sample that can, as in
+    SeisDvv.jl. Memory grows as the window's samples times ``2 L + 1``.
+
+    Examples
+    --------
+    ```python
+    import aseis.waveform as wf
+    from aseis import testing
+
+    reference, current = testing.make_dvv_pair(dvv=0.004)
+    table = wf.dtw(reference, current, lag_window=(10.0, 60.0), max_dvv=0.02)
+    print(table["dvv"].round(3).tolist())  # [0.004]
+    ```
+    """
+    params = DVV_DEFAULTS["dtw"].collect(locals(), _NAMES["dtw"])
+    return _measure("dtw", reference, current, zero_lag, params)
+
+
+#: The keywords of each method passed to the binding.
+_NAMES = {method: tuple(names) for method, names in DVV_DEFAULTS.items()}
+
+__all__ = [
+    "DVV_DEFAULTS",
+    "DVV_LIMITS",
+    "DVV_STATUS",
+    "dtw",
+    "dtw_arrays",
+    "mwcs",
+    "mwcs_arrays",
+    "stretching",
+    "stretching_arrays",
+    "wcc",
+    "wcc_arrays",
+]

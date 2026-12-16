@@ -15,6 +15,7 @@
 use pyo3::prelude::*;
 
 mod common;
+mod dvv;
 mod growclust;
 mod hash;
 mod hypodd;
@@ -48,6 +49,7 @@ fn add_submodule(
 fn _aseis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     add_submodule(m, "common", common::register)?;
+    add_submodule(m, "dvv", dvv::register)?;
     add_submodule(m, "growclust", growclust::register)?;
     add_submodule(m, "hash", hash::register)?;
     add_submodule(m, "hypodd", hypodd::register)?;

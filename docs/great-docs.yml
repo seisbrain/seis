@@ -104,7 +104,7 @@ reference:
   package: aseis
   sections:
     - title: Waveforms
-      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, and trace alignment.
+      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, trace alignment, and velocity changes (dv/v).
       contents:
         - waveform.Trace
         - waveform.Stream
@@ -116,6 +116,15 @@ reference:
         - waveform.align_picks
         - waveform.align_similarity
         - waveform.align_similarity_arrays
+        - waveform.stretching
+        - waveform.stretching_arrays
+        - waveform.mwcs
+        - waveform.mwcs_arrays
+        - waveform.wcc
+        - waveform.wcc_arrays
+        - waveform.dtw
+        - waveform.dtw_arrays
+        - waveform.DvvWarning
         - waveform.MissingWaveformWarning
         - waveform.UnalignedTraceWarning
         - waveform.WaveformWarning

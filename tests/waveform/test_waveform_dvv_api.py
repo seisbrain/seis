@@ -1,0 +1,213 @@
+"""The dv/v functions of `aseis.waveform` on traces: synthetic truth, lag
+conventions, statuses and warnings."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+
+import aseis.waveform as wf
+from aseis import testing
+
+TRUTH = [0.004, -0.002, 0.0]
+
+#: A valid call of each method on the default pair, and the tolerance on
+#: dv/v against the truth (noise 0.1).
+CALLS = {
+    "stretching": (dict(freqmin=0.5, freqmax=2.0), 2e-4),
+    "mwcs": (dict(window_length=10.0, freqmin=0.5, freqmax=2.0), 5e-4),
+    "wcc": (dict(window_length=10.0), 5e-4),
+    "dtw": (dict(max_dvv=0.02, b=2), 1e-3),
+}
+
+COLUMNS = {
+    "stretching": ["dvv", "dvv_error", "cc", "status"],
+    "mwcs": ["dvv", "dvv_error", "intercept", "coherence", "n_windows", "status"],
+    "wcc": ["dvv", "dvv_error", "intercept", "cc", "n_windows", "status"],
+    "dtw": ["dvv", "dvv_error", "intercept", "distance", "status"],
+}
+
+METHODS = list(CALLS)
+
+
+def _run(method, reference, current, **kw):
+    params, _ = CALLS[method]
+    return getattr(wf, method)(
+        reference, current, **{"lag_window": (10.0, 60.0), **params, **kw}
+    )
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_recovers_known_dvv_of_codas(method):
+    reference, current = testing.make_dvv_pair(dvv=TRUTH, noise=0.1, seed=4)
+    table = _run(method, reference, current)
+    assert list(table.columns) == ["seed_id", "starttime", *COLUMNS[method]]
+    assert table["seed_id"].tolist() == ["XX.DVV..HHZ"] * 3
+    assert table["starttime"].dtype == "datetime64[ns]"
+    assert table["starttime"].iloc[0] == pd.Timestamp("2020-01-02")
+    assert (table["status"] == 0).all()
+    np.testing.assert_allclose(table["dvv"], TRUTH, atol=CALLS[method][1])
+    assert (table["dvv_error"] > 0).all()
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("side", ["causal", "acausal", "both"])
+def test_correlation_functions_on_each_side(method, side):
+    reference, current = testing.make_dvv_pair(dvv=TRUTH[:2], correlation=True, seed=6)
+    table = _run(method, reference, current, zero_lag="center", side=side)
+    np.testing.assert_allclose(table["dvv"], TRUTH[:2], atol=CALLS[method][1])
+
+
+def test_zero_lag_after_the_start():
+    """A coda cut 5 s before its origin, with zero_lag=5, measures as the
+    coda cut at the origin."""
+    reference, current = testing.make_dvv_pair(dvv=[0.003], seed=7)
+    at_origin = wf.stretching(
+        reference, current, lag_window=[10.0, 50.0], freqmin=0.5, freqmax=2.0
+    )
+    pad = np.zeros(100)  # 5 s at 20 Hz
+
+    def early(tr):
+        out = tr.copy()
+        out.data = np.concatenate([pad, tr.data])
+        out.stats.starttime -= 5.0
+        return out
+
+    shifted = wf.stretching(
+        early(reference),
+        [early(tr) for tr in current],
+        zero_lag=5.0,
+        lag_window=(10.0, 50.0),
+        freqmin=0.5,
+        freqmax=2.0,
+    )
+    # The lags round differently, and a maximum is located only to about
+    # the square root of the rounding (3e-10 apart on macOS x86_64).
+    np.testing.assert_allclose(shifted["dvv"], at_origin["dvv"], atol=1e-8)
+    assert shifted["starttime"].iloc[0] == at_origin["starttime"].iloc[
+        0
+    ] - pd.Timedelta("5s")
+
+
+def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
+    reference, current = testing.make_dvv_pair(dvv=[0.002, 0.002, 0.002, 0.002])
+    current[1].stats.sampling_rate = 40.0
+    current[2].data = current[2].data[:-1]
+    masked = np.ma.masked_array(
+        current[3].data, mask=np.zeros(len(current[3].data), bool)
+    )
+    masked.mask[50] = True
+    current[3].data = masked
+    with pytest.warns(
+        wf.DvvWarning, match=r"3 of 4 current trace\(s\) without a wcc dv/v"
+    ):
+        table = _run("wcc", reference, current)
+    assert table["status"].tolist() == [0, 6, 6, 1]
+    assert table["dvv"].isna().tolist() == [False, True, True, True]
+    assert table["n_windows"].tolist()[1:] == [0, 0, 0]
+    assert issubclass(wf.DvvWarning, wf.WaveformWarning)
+
+
+def test_a_single_trace_and_an_empty_stream():
+    reference, current = testing.make_dvv_pair(dvv=0.001)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        one = _run("dtw", reference, current[0])
+        none = _run("dtw", reference, obspy.Stream())
+    assert len(one) == 1 and one["status"].iat[0] == 0
+    assert len(none) == 0 and list(none.columns) == list(one.columns)
+
+
+def test_errors():
+    reference, current = testing.make_dvv_pair(dvv=0.001)
+    with pytest.raises(ValueError, match="reference must be an obspy Trace"):
+        wf.wcc(reference.data, current, lag_window=(10.0, 60.0), window_length=10.0)
+    with pytest.raises(ValueError, match="zero_lag must be"):
+        _run("wcc", reference, current, zero_lag="middle")
+    with pytest.raises(ValueError, match="zero_lag must be finite"):
+        _run("wcc", reference, current, zero_lag=np.nan)
+    still = reference.copy()
+    still.stats.sampling_rate = 0.0
+    with pytest.raises(ValueError, match="sampling rate must be positive"):
+        _run("wcc", still, current, zero_lag="center")
+    with pytest.raises(ValueError, match="n_stretch must be in"):
+        _run("stretching", reference, current, n_stretch=2**61)
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        wf.dtw(reference, current, lag_window=(10.0, 60.0), maxLag=80)
+    with pytest.raises(ValueError, match="lag_window is required"):
+        wf.dtw(reference, current)
+    # Checked before any trace is read.
+    with pytest.raises(ValueError, match="window_length is required"):
+        wf.mwcs(
+            reference,
+            ["not a trace"],
+            lag_window=(10.0, 60.0),
+            freqmin=0.5,
+            freqmax=2.0,
+        )
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_arrays_match_traces(method):
+    reference, current = testing.make_dvv_pair(dvv=TRUTH, correlation=True, seed=8)
+    table = _run(method, reference, current, zero_lag="center", side="both")
+    params, _ = CALLS[method]
+    out = getattr(wf, f"{method}_arrays")(
+        reference.data,
+        np.array([tr.data for tr in current]),
+        reference.stats.sampling_rate,
+        start_lag=-80.0,
+        lag_window=(10.0, 60.0),
+        side="both",
+        **params,
+    )
+    for column in COLUMNS[method]:
+        np.testing.assert_array_equal(table[column].to_numpy(), out[column])
+
+
+def test_masked_arrays():
+    """Masked samples count as NaN in the array functions too: a masked
+    reference is an error, a masked current trace fails (status 1)."""
+    reference, current = testing.make_dvv_pair(dvv=[0.002, 0.002])
+    data = np.ma.masked_array(np.array([tr.data for tr in current]))
+    data[1, 5] = np.ma.masked
+    kw = dict(lag_window=(10.0, 60.0), window_length=10.0)
+    out = wf.wcc_arrays(reference.data, data, 20.0, **kw)
+    assert out["status"].tolist() == [0, 1]
+    masked = np.ma.masked_array(reference.data, mask=reference.data > 0.9)
+    with pytest.raises(ValueError, match="non-finite"):
+        wf.wcc_arrays(masked, data, 20.0, **kw)
+
+
+def test_mwcs_selection_and_intercept():
+    reference, current = testing.make_dvv_pair(dvv=[0.003], noise=0.2, seed=9)
+    kw = dict(lag_window=(10.0, 60.0), window_length=10.0, freqmin=0.5, freqmax=2.0)
+    out = wf.mwcs_arrays(reference.data, current[0].data, 20.0, **kw)
+    assert out["used"].all() and out["n_windows"][0] == out["used"].shape[1]
+    # Windows of a coherence above every window's: none fitted.
+    strict = wf.mwcs_arrays(
+        reference.data, current[0].data, 20.0, min_coherence=1.0, **kw
+    )
+    assert strict["status"].tolist() == [3] and not strict["used"].any()
+    origin = wf.mwcs_arrays(
+        reference.data, current[0].data, 20.0, fit_intercept=False, **kw
+    )
+    assert origin["intercept"][0] == 0.0
+    assert origin["dvv"][0] == pytest.approx(0.003, abs=5e-4)
+
+
+def test_testing_pair():
+    reference, current = testing.make_dvv_pair(dvv=[0.01], noise=0.5, correlation=True)
+    assert reference.stats.npts == 3201 and len(current) == 1
+    assert isinstance(reference, wf.Trace) and isinstance(current, wf.Stream)
+    rms = np.sqrt(np.mean(reference.data**2))
+    _, clean = testing.make_dvv_pair(dvv=[0.01], correlation=True)
+    added = current[0].data - clean[0].data
+    assert np.sqrt(np.mean(added**2)) == pytest.approx(0.5 * rms, rel=1e-9)
+    # Negative lags have their own phases: the two sides differ.
+    half = reference.stats.npts // 2
+    assert not np.allclose(reference.data[:half][::-1], reference.data[half + 1 :])

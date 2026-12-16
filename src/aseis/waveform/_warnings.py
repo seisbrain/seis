@@ -17,6 +17,16 @@ class MissingWaveformWarning(WaveformWarning, aw.PickSkippedWarning):
     """
 
 
+class DvvWarning(WaveformWarning):
+    """
+    Current traces without a dv/v measurement (see
+    `aseis.waveform.DVV_STATUS`): non-finite samples, a trace constant in
+    the lag window or not matching the reference, too few usable windows,
+    a best stretch at the edge of the search or no positive correlation.
+    Their rows stay in the table, NaN, with their ``status``.
+    """
+
+
 class UnalignedTraceWarning(WaveformWarning):
     """
     Traces left out of `aseis.waveform.align_picks()`: without a pick of
@@ -25,4 +35,9 @@ class UnalignedTraceWarning(WaveformWarning):
     """
 
 
-__all__ = ["MissingWaveformWarning", "UnalignedTraceWarning", "WaveformWarning"]
+__all__ = [
+    "DvvWarning",
+    "MissingWaveformWarning",
+    "UnalignedTraceWarning",
+    "WaveformWarning",
+]

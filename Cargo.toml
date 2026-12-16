@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/aseis-core",
+  "crates/aseis-dvv",
   "crates/aseis-growclust",
   "crates/aseis-hash",
   "crates/aseis-hypodd",

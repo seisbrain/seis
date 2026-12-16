@@ -75,18 +75,23 @@ ORACLE_REQUIREMENTS = {"sourcespec": ("six",)}
 #: The HypoDD example data (``hypodd_examples``) is an oracle too.
 HYPODD_EXAMPLES = "hypodd_examples"
 
+#: SeisDvv.jl, run through Julia (`aseis.reference.dvv`), is the oracle of
+#: the dv/v measurements: ``ASEIS_SEISDVV_PROJECT`` names its pinned Julia
+#: project and ``ASEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
+SEISDVV = "seisdvv"
+
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`aseis.core.programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``ASEIS_BIN_DIR``),
-    :data:`ORACLE_PACKAGES` or :data:`HYPODD_EXAMPLES`.
+    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES` or :data:`SEISDVV`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
     an oracle they name is missing (:func:`missing_oracles`).
     """
-    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES}
+    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, SEISDVV}
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
     return pytest.mark.oracle(*names)
@@ -144,6 +149,15 @@ def missing_oracles(names) -> list[str]:
             "examples directory (the one holding example1), or build HypoDD with "
             "scripts/build_reference.sh and set ASEIS_BIN_DIR"
         )
+    if SEISDVV in names:
+        from aseis.reference import dvv
+
+        if not dvv.have_seisdvv():
+            problems.append(
+                f"SeisDvv.jl is missing: set {dvv.PROJECT_VARIABLE} to a Julia project "
+                f"made by `julia {dvv.SETUP} <directory>`, and {dvv.JULIA_VARIABLE} "
+                "to Julia (1.10) unless julia is on PATH"
+            )
     return problems
 
 

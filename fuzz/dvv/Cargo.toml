@@ -1,0 +1,48 @@
+[package]
+name = "aseis-dvv-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+aseis-dvv = { path = "../../crates/aseis-dvv" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "stretching"
+path = "fuzz_targets/stretching.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mwcs"
+path = "fuzz_targets/mwcs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wcc"
+path = "fuzz_targets/wcc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dtw"
+path = "fuzz_targets/dtw.rs"
+test = false
+doc = false
+bench = false

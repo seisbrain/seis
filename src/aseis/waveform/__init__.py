@@ -20,6 +20,11 @@ is its form for numpy arrays.
 `align_picks()` and `align_similarity()` align a stream's traces on
 their picks or by waveform similarity (`align_similarity_arrays()` for
 arrays).
+
+`stretching()`, `mwcs()`, `wcc()` and `dtw()` measure the relative
+velocity change (dv/v) of current waveforms against a reference (coda
+wave interferometry on repeating-event codas or noise correlation
+functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
 """
 
 from aseis.waveform._align import (
@@ -31,7 +36,21 @@ from aseis.waveform._align import (
     align_similarity_arrays,
 )
 from aseis.waveform._core import Stream, Trace, from_obspy, read, to_obspy
+from aseis.waveform._dvv import (
+    DVV_DEFAULTS,
+    DVV_LIMITS,
+    DVV_STATUS,
+    dtw,
+    dtw_arrays,
+    mwcs,
+    mwcs_arrays,
+    stretching,
+    stretching_arrays,
+    wcc,
+    wcc_arrays,
+)
 from aseis.waveform._warnings import (
+    DvvWarning,
     MissingWaveformWarning,
     UnalignedTraceWarning,
     WaveformWarning,
@@ -53,6 +72,10 @@ __all__ = [
     "CORRELATION_LIMITS",
     "CORRELATION_STATUS",
     "DEFAULTS",
+    "DVV_DEFAULTS",
+    "DVV_LIMITS",
+    "DVV_STATUS",
+    "DvvWarning",
     "MissingWaveformWarning",
     "Stream",
     "Trace",
@@ -63,7 +86,15 @@ __all__ = [
     "align_similarity_arrays",
     "correlation_differential_times",
     "correlation_differential_times_arrays",
+    "dtw",
+    "dtw_arrays",
     "from_obspy",
+    "mwcs",
+    "mwcs_arrays",
     "read",
+    "stretching",
+    "stretching_arrays",
     "to_obspy",
+    "wcc",
+    "wcc_arrays",
 ]

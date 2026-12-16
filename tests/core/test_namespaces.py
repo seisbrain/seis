@@ -57,3 +57,34 @@ def test_dir_lists_the_lazy_names():
 def test_unknown_names_raise_attribute_errors(module):
     with pytest.raises(AttributeError, match="has no attribute 'nope'"):
         module.nope  # noqa: B018
+
+
+#: Implementation names that left the public namespaces (finding 31).
+PRIVATE = {
+    "seis.core": ["pick_table"],
+    "seis.core.select": ["event_picks", "phase_kind_codes"],
+    "seis.core.grid": ["nll_arrays"],
+    "seis.inventory": ["compile_responses", "warn_diagnostics"],
+    "seis.locate.growclust": ["origin_rows"],
+    "seis.associate.octo": ["run_df", "merge_picks", "model_file", "table_extent"],
+    "seis.associate.octo.core": ["run_df", "merge_picks", "model_file", "pick_codes"],
+    "seis.associate.octo.models": ["table_of"],
+}
+
+
+@pytest.mark.parametrize("module", sorted(PRIVATE))
+def test_implementation_names_are_private(module):
+    import importlib
+
+    mod = importlib.import_module(module)
+    for name in PRIVATE[module]:
+        assert not hasattr(mod, name), f"{module}.{name}"
+        assert name not in getattr(mod, "__all__", ())
+
+
+def test_one_public_pick_table():
+    """`seis.core.select.phase_picks` is the one public pick-table
+    conversion: on event tables, every program's."""
+    from seis.core import select
+
+    assert "phase_picks" in select.__all__

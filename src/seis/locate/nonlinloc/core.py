@@ -28,10 +28,10 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.grid import (
+    _nll_arrays,
     check_grid,
     geometry,
     make_grid,
-    nll_arrays,
     projection_of,
     station_label,
     time_dataset,
@@ -841,9 +841,9 @@ def _grid_inputs(grids) -> dict:
             )
         if a is not None and a.attrs["grid_type"] != kind.replace("TIME", "ANGLE"):
             raise ValueError(f"the angles of a {kind} grid must be its ANGLE grid")
-        values, origin, spacing = nll_arrays(t)
+        values, origin, spacing = _nll_arrays(t)
         times.append(values)
-        angles.append(None if a is None else nll_arrays(a)[0])
+        angles.append(None if a is None else _nll_arrays(a)[0])
         labels.append(t.attrs["station"])
         phases.append(phase)
         modes.append("2D" if t.ndim == 2 else "3D")

@@ -430,7 +430,7 @@ def test_grid_files_round_trip(run, tmp_path):
         g = g["time"] if isinstance(g, xr.Dataset) else g
         assert is_mapped(g.values)
         h = nll.parse_grid_header(path.with_name(path.name + ".hdr"))
-        assert G.nll_arrays(g)[0].shape == tuple(h["shape"])
+        assert G._nll_arrays(g)[0].shape == tuple(h["shape"])
         out = G._write_grid(g, tmp_path / path.name)
         written = out.with_name(out.name + ".buf").read_bytes()
         assert len(written) == 4 * g.size

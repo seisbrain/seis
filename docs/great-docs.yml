@@ -407,7 +407,7 @@ reference:
         - core.channel_table
         - core.stations.StationLookup
         - core.stations.receiver_elevation
-        - core.pick_table
+        - core.select.phase_picks
     - title: Grids, projections and 3D models
       desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.
       contents:

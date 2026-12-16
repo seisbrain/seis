@@ -66,7 +66,6 @@ __all__ = [
     "interpolate",
     "interpolate_latlon",
     "make_grid",
-    "nll_arrays",
     "pack_angles",
     "projection_of",
     "station_label",
@@ -407,7 +406,7 @@ def projection_of(grid) -> Projection | None:
     return None if text is None else Projection.from_string(text)
 
 
-def nll_arrays(da: xr.DataArray):
+def _nll_arrays(da: xr.DataArray):
     """
     The ``(values, origin, spacing)`` of a grid in NonLinLoc's 3D layout.
 
@@ -515,7 +514,7 @@ def _interpolate(grid: xr.DataArray, coords, debug: bool):
     if len(coords) != da.ndim:
         raise ValueError(f"{grid_type} grids take {da.ndim} coordinates {da.dims}")
     pts, shape = _points(*coords)
-    values, origin, spacing = nll_arrays(da)
+    values, origin, spacing = _nll_arrays(da)
     if da.ndim == 2:
         pts = [np.broadcast_to(origin[0], pts[0].shape), *pts]
     out = _common.grid_interpolate(
@@ -645,9 +644,9 @@ def _travel_times(grid, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]
         if angles is None:
             raise ValueError("the grid has no angles (a Dataset with an 'angles' grid)")
         # a Dataset's variables share their coordinates, so the shapes agree
-        packed = nll_arrays(angles)[0]
+        packed = _nll_arrays(angles)[0]
     pts, shape = _points(x, y, depth)
-    values, origin, spacing = nll_arrays(times)
+    values, origin, spacing = _nll_arrays(times)
     out = _common.grid_travel_times(
         values,
         origin,
@@ -671,7 +670,7 @@ def _projection_arg(da: xr.DataArray) -> Projection | None:
 
 
 def _header_args(da: xr.DataArray):
-    values, origin, spacing = nll_arrays(da)
+    values, origin, spacing = _nll_arrays(da)
     source = None
     if da.attrs["grid_type"] in _SOURCE_TYPES:
         source = (da.attrs["station"], *_floats("source", da.attrs["source"], 3))
@@ -986,7 +985,7 @@ def unpack_angles(grid) -> xr.Dataset:
     check_grid(da)
     if not da.attrs["grid_type"].startswith("ANGLE"):
         raise ValueError("unpack_angles needs an ANGLE or ANGLE2D grid")
-    values = nll_arrays(da)[0]
+    values = _nll_arrays(da)[0]
     azimuth, dip, quality = _common.unpack_angles(values)
     if da.ndim == 2:
         azimuth, dip, quality = azimuth[0], dip[0], quality[0]

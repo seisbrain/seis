@@ -155,7 +155,7 @@ class TestSelect:
         t = T.to_tables(small_synthetic.catalog)
         reversed_picks = t.picks.iloc[::-1].reset_index(drop=True)
         t = T.EventTables(**{**t.as_dict(), "picks": reversed_picks})
-        picks = select.event_picks(t, ("P",))
+        picks = select._event_picks(t, ("P",))
         assert (np.diff(picks["event"].to_numpy()) >= 0).all()
         assert (picks["phase"] == "P").all() and "time_weight" not in picks
         for _, group in picks.groupby("event"):
@@ -168,7 +168,7 @@ class TestSelect:
             np.diff(off), np.bincount(row, minlength=len(t.events))
         )
         np.testing.assert_array_equal(select.offsets([], 2), [0, 0, 0])
-        assert "time_weight" in select.event_picks(t, arrivals=True)
+        assert "time_weight" in select._event_picks(t, arrivals=True)
 
     def test_seed_ids(self):
         rows = pd.DataFrame(

@@ -29,7 +29,7 @@ from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
     PHASE_CODES,
-    event_picks,
+    _event_picks,
     offsets,
     reference_origins,
     seed_ids,
@@ -409,7 +409,7 @@ def collect(
     ev = tables.events
     # Each event's picks in catalog order (table row order); tables may
     # interleave the picks of several events, which does not matter.
-    picks = event_picks(tables)
+    picks = _event_picks(tables)
     found, station_row, channels = _channels(picks, stations)
     timed = picks["time"].notna().to_numpy()
     # The shared rule (seis.core.select.derived_uncertainty): NaN (not

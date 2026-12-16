@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
     let rates = Array1::from_iter((0..n_traces).map(|_| b.rate()));
     let n = b.below(6);
     let trace = Array1::from_iter((0..n).map(|_| b.below(n_traces + 1) as i64));
-    let mut col = |b: &mut Bytes| Array1::from_iter((0..n).map(|_| b.f64(-5.0, 20.0)));
+    let col = |b: &mut Bytes| Array1::from_iter((0..n).map(|_| b.f64(-5.0, 20.0)));
     let (ss, se, ns, ne) = (col(&mut b), col(&mut b), col(&mut b), col(&mut b));
     let group = Array1::from_iter((0..n).map(|_| b.below(4) as i64 - 1));
     let p = SpectraParams {

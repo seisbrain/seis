@@ -25,8 +25,10 @@
 //! 7. The weight of each spectrum is SourceSpec's noise weighting: the
 //!    log10 of the signal-to-noise ratio of the smoothed spectra, smoothed
 //!    again, normalized to 1, tapered at low frequencies, set to 1e-9 at
-//!    and below 0.2, and sampled on the grid (normalized again, at least
-//!    0.001). Without noise (all zero) the weight is 1.
+//!    and below 0.2 on the spectrum's own frequencies, then interpolated
+//!    to the grid (so values between 1e-9 and 0.2 remain next to a
+//!    cutoff) and normalized again (a value not positive becomes 0.001).
+//!    Without noise (all zero) the weight is 1.
 //!
 //! Rows run in parallel; each depends only on its own data (and its group's
 //! window length), so results do not depend on the number of threads.

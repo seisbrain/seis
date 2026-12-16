@@ -25,6 +25,7 @@ from aseis.core.params import Defaults, reject_unknown
 from aseis.core.velocity import velocity_at
 from aseis.source import _catalog as C
 from aseis.source._warnings import (
+    EnergyFailedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
     SpectrumSkippedWarning,
@@ -51,6 +52,9 @@ PHASE = "S"
 SPECTRUM_STATUS = MappingProxyType(dict(_src.SPECTRUM_STATUS))
 #: Status codes of `fit_spectra()` (0 is success).
 STATUS = MappingProxyType(dict(_src.FIT_STATUS))
+#: Status codes of the radiated energy of `fit_spectra()` (its
+#: ``energy_status`` column; 0 is success).
+ENERGY_STATUS = MappingProxyType(dict(_src.ENERGY_STATUS))
 #: Status codes of `local_magnitudes()` amplitudes (0 is success).
 LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 #: Size limits of the inputs.
@@ -198,7 +202,8 @@ def energy_magnitude(energy):
     """
     Energy magnitude of radiated energies, IASPEI (2013):
     ``Me = (2/3) (log10 Er - 4.4)``. (Choy & Boatwright, 1995, use
-    ``(2/3) log10 Er - 2.9``, the same with Er in J.)
+    ``(2/3) log10 Er - 2.9``, with the constant 2.933 rounded: 0.033
+    lower.)
 
     Parameters
     ----------
@@ -277,6 +282,9 @@ def local_magnitude(amplitude, distance, *, distance_correction=None):
     and ``r`` the hypocentral distance in km, as the formula is published
     (``distance`` is given in m and converted).
 
+    The amplitudes are those of `wood_anderson()`, at its static
+    magnification of 2080 (Uhrhammer & Collins, 1990).
+
     Parameters
     ----------
     amplitude : float or array_like
@@ -286,8 +294,12 @@ def local_magnitude(amplitude, distance, *, distance_correction=None):
     distance_correction : str, optional
         The ``-log10 A0`` curve: ``"hutton_boore_1987"`` (default; a =
         1.110, b = 0.00189 /km, c = 3.0; Hutton & Boore, 1987, southern
-        California) or ``"bakun_joyner_1984"`` (a = 1.0, b = 0.00301 /km,
-        c = 3.0; central California, as ObsPy's ``estimate_magnitude``).
+        California), ``"bakun_joyner_1984"`` (a = 1.0, b = 0.00301 /km,
+        c = 3.0; central California, as ObsPy's ``estimate_magnitude``) or
+        ``"iaspei_2013"`` (the IASPEI standard,
+        ``ML = log10(A) + 1.11 log10(r) + 0.00189 r - 2.09`` with ``A`` in
+        nm at a magnification of 1, the amplitude divided by 2080; within
+        0.001 of ``"hutton_boore_1987"``).
 
     Returns
     -------
@@ -853,9 +865,14 @@ def fit_spectra(
         ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
         ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
         (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
-        ends of its one-sigma interval), ``misfit``, ``energy`` (J) and
-        ``me``. Spectra at stations without coordinates are left out with
-        a warning; failed fits keep their row with a `FitFailedWarning`.
+        ends of its one-sigma interval), ``misfit``, ``energy`` (J),
+        ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
+        stations without coordinates are left out with a warning; failed
+        fits keep their row with a `FitFailedWarning`. Fits (status 0)
+        without an energy (energy status other than 0, most often 3: the
+        noise integral is at least the signal's) keep their other
+        parameters, with NaN energy, Me and apparent stress, and are
+        named in one `EnergyFailedWarning`.
 
     Examples
     --------
@@ -913,19 +930,29 @@ def fit_spectra(
         travel_time=(pick_ns - geo.origin_ns) / C.NS,
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
-    failed = table[table["status"] != 0]
+
+    def named(rows, column):
+        """``event:NET.STA.LOC.CHA (<column> <code>)`` of each of ``rows``."""
+        label = column.replace("_", " ")
+        return [
+            f"{r.event_id}:{r.network}.{r.station}.{r.location}.{r.channel} "
+            f"({label} {code})"
+            for r, code in zip(rows.itertuples(), rows[column], strict=True)
+        ]
+
     aw.warn_events(
         FitFailedWarning,
         "have no usable fit (see aseis.source.STATUS)",
-        failed["event_id"]
-        + ":"
-        + failed["network"]
-        + "."
-        + failed["station"]
-        + " (status "
-        + failed["status"].astype(str)
-        + ")",
+        named(table[table["status"] != 0], "status"),
         noun="spectra",
+    )
+    lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
+    aw.warn_events(
+        EnergyFailedWarning,
+        "have no radiated energy, Me or apparent stress "
+        "(see aseis.source.ENERGY_STATUS)",
+        named(lost, "energy_status"),
+        noun="fits",
     )
     return table
 
@@ -1334,8 +1361,9 @@ def wood_anderson(stream, *, motion=None) -> Stream:
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
-    The response is ObsPy's (poles ``-6.283 ± 4.7124j``, two zeros, gain
-    2080; Uhrhammer & Collins, 1990), applied in the frequency domain as
+    The response is ObsPy's (poles ``-6.283 ± 4.7124j``, a period of
+    0.8 s and damping 0.8, two zeros, static magnification 2080 as
+    measured by Uhrhammer & Collins, 1990), applied in the frequency domain as
     ObsPy's ``simulate_seismometer`` does without its taper, mean
     removal and PITSA detrend (remove the mean and taper first if needed).
 

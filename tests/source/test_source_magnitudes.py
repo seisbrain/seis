@@ -54,6 +54,37 @@ def test_local_magnitude_matches_obspy():
         assert got == pytest.approx(want, abs=1e-12)
     # Hutton & Boore at 100 km is log10(A mm) + 3.
     assert asrc.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
+
+
+def test_iaspei_local_magnitude_is_its_closed_form():
+    """IASPEI (2013), eq. 1: ML = log10(A) + 1.11 log10(R) + 0.00189 R - 2.09,
+    A in nm on a Wood-Anderson of magnification 1 (the simulation's 2080
+    divided out), R in km; Hutton & Boore's c = 3.0 at 2080 is -2.09 to
+    within 0.001."""
+    amp = np.array([1e-6, 2.5e-4, 3e-2])  # m on the simulated (x2080) record
+    dist = np.array([8e3, 95e3, 640e3])  # m
+    r = dist / 1e3
+    want = np.log10(amp * 1e9 / 2080) + 1.11 * np.log10(r) + 0.00189 * r - 2.09
+    got = asrc.local_magnitude(amp, dist, distance_correction="iaspei_2013")
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
+    hb = asrc.local_magnitude(amp, dist)
+    offset = 3.0 - 2 * 1.11 - 100 * 0.00189 + np.log10(2080) - 6 + 2.09
+    np.testing.assert_allclose(hb - got, offset, atol=1e-12)
+    assert abs(offset) < 1e-3
+    # A nominal magnification of 2800 would read log10(2800 / 2080) higher.
+    assert np.log10(2800 / 2080) == pytest.approx(0.129, abs=5e-4)
+    # The catalog layer applies it too.
+    d = dataset()
+    wa = asrc.wood_anderson(d.stream)
+    default = T.to_tables(asrc.local_magnitudes(d.catalog, d.inventory, wa))
+    iaspei = T.to_tables(
+        asrc.local_magnitudes(
+            d.catalog, d.inventory, wa, distance_correction="iaspei_2013"
+        )
+    )
+    np.testing.assert_allclose(
+        default.magnitudes.mag - iaspei.magnitudes.mag, offset, atol=1e-9
+    )
     with pytest.raises(ValueError, match="distance_correction"):
         asrc.local_magnitude(1e-3, 1e5, distance_correction="richter")
 

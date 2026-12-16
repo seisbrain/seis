@@ -89,7 +89,7 @@ print(station_mag.waveform_id.get_seed_string(), f"Mw {station_mag.mag:.2f}, wei
 | Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes in the catalog | `asrc.local_magnitudes` |
 | numbers | conversions | `asrc.moment_magnitude`, `asrc.seismic_moment`, `asrc.energy_magnitude`, `asrc.local_magnitude`, `asrc.brune_spectrum`, `asrc.radiation_pattern` |
 
-Each step is one call; none removes the instrument response, filters or reads files. With real data, remove the response first: `st.remove_response(inventory, output="VEL")`.
+Each step is one call; none removes the instrument response, filters or reads files. With real data, remove the response first and keep the result: aseis's `Stream` methods return a new stream and leave the input as it was, so `vel = st.remove_response(inventory, output="VEL")`, not `st.remove_response(...)` alone (see [Real data](#real-data)).
 
 **Method:** SourceSpec 1.8 (Claudio Satriano and co-authors, CeCILL-2.1), rewritten in Rust; its functions are the oracle of the differential tests · **Not included:** teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitudes, moment-tensor inversion · [Differences](#differences-from-sourcespec)
 
@@ -105,7 +105,116 @@ for event in cat:
     print(f"ML {ml.mag:.2f} ± {ml.mag_errors.uncertainty:.2f} from {ml.station_count} stations")
 ```
 
-The default distance correction is Hutton & Boore (1987), for southern California; `distance_correction="bakun_joyner_1984"` uses Bakun & Joyner (1984), as ObsPy's `estimate_magnitude`. Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick and window, and its `ML` as a station magnitude that refers to it. The magnitude's station magnitude contributions give each channel its station's equal share of the average (0 for an outlier station), split between the station's channels.
+The default distance correction is Hutton & Boore (1987), for southern California; `distance_correction="bakun_joyner_1984"` uses Bakun & Joyner (1984), as ObsPy's `estimate_magnitude`, and `distance_correction="iaspei_2013"` the IASPEI (2013) standard. Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick and window, and its `ML` as a station magnitude that refers to it. The magnitude's station magnitude contributions give each channel its station's equal share of the average (0 for an outlier station), split between the station's channels.
+
+### Wood-Anderson magnification
+
+`asrc.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value Uhrhammer & Collins (1990) measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
+
+- The IASPEI (2013) standard is `ML = log10(A) + 1.11 log10(R) + 0.00189 R − 2.09`, with A in nm "measured on output from a horizontal-component instrument that is filtered so that the response of the seismograph/filter system replicates that of a Wood-Anderson standard seismograph but with a static magnification of 1" and R the hypocentral distance in km. `"iaspei_2013"` divides the simulated amplitude by 2080.
+- IASPEI calls its equation an expansion of Hutton & Boore's, and its constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800". Hutton & Boore's c = 3.0 at 2080 is −2.091 in IASPEI's form, so `"iaspei_2013"` and the default differ by 0.0009.
+- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's, Bakun & Joyner's, or IASPEI's with 2080 divided out) reads log10(2800/2080) = 0.129 higher. IASPEI's form avoids this when the amplitude is divided by the magnification actually simulated, so a difference of about 0.13 between two agencies is a sign of the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
+
+Otherwise, ML differs between agencies because of:
+
+- the distance correction (all three curves here are Californian);
+- station corrections, which aseis does not apply;
+- the amplitude: aseis takes zero-to-peak, IASPEI half of peak-to-adjacent-trough;
+- the response's damping: 0.8 in ObsPy's poles, 0.7 in IASPEI's Table 1;
+- the processing before the simulation (pre-filter, band-pass, picks).
+
+## Real data
+
+The documentation is built offline, so this example on the 2007 Crandall Canyon, Utah, sequence (obsplus's `crandall_test` dataset) is not run here. `obsplus.load_dataset` downloads the data the first time and reads the local copy afterwards. The steps are:
+
+1. Remove the response through `aseis.waveform` and keep the stream it returns.
+2. Simulate the Wood-Anderson records and compute ML.
+3. Compare with the catalog's ML of one agency at the preferred origin.
+
+```python
+import obsplus
+import obspy
+
+import aseis.source as asrc
+import aseis.waveform as wf
+
+ds = obsplus.load_dataset("crandall_test")
+inv = ds.station_client.get_stations()
+cat = ds.event_client.get_events()
+event = next(e for e in cat if str(e.resource_id) == "smi:local/248839")
+origin = event.preferred_origin()
+raw = ds.waveform_client.get_waveforms(
+    starttime=origin.time - 10, endtime=origin.time + 60
+)
+
+# A new stream: `raw` keeps its counts.
+vel = wf.from_obspy(raw).remove_response(
+    inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60
+)
+wa = asrc.wood_anderson(vel)
+out = asrc.local_magnitudes(obspy.Catalog([event]), inv, wa)[0]
+
+
+def catalog_ml(event, agency):
+    """The agency's ML at the event's preferred origin."""
+    origin_id = event.preferred_origin().resource_id
+    return [
+        m.mag
+        for m in event.magnitudes
+        if (m.magnitude_type or "").lower() == "ml"
+        and m.creation_info is not None
+        and m.creation_info.agency_id == agency
+        and m.origin_id == origin_id
+    ]
+
+
+ours = [m for m in out.magnitudes if m.method_id == "smi:local/aseis/method/source/ML"]
+print(catalog_ml(out, "UUSS"), [(m.mag, m.station_count) for m in ours])
+```
+
+The catalog carries four magnitudes for this event: NEIC mb 4.2, SLC ml 3.9, UUSS ml 3.92 and dbevproc ml 4.37. Only UUSS's refers to the preferred origin, so it is the one to compare with. aseis's `ML` refers to the reference origin it used and has the method id `smi:local/aseis/method/source/ML`. On this record set the code gives ML 3.85 from 12 stations, against UUSS's 3.92. It also warns about the picked stations with no trace in the 70 s of records.
+
+## Quality control
+
+A fit's status says whether the fit is usable; a few more columns say how well it is constrained. Most come from the tables already returned; the band each fit saw comes from the spectra:
+
+- the corner frequency near a bound: `status` 3 (within 10% of `fc_min`) or 4 (at `fc_max`), left out of the averages;
+- t* at a bound: not a status of its own, so a fit with status 0 can have it; worth flagging;
+- the lowest and highest frequencies where the signal-to-noise weight is above 0.2, and the weight at fc (the band can have gaps, so a corner between its ends is not necessarily well recorded);
+- the mean spectral S/N (`snr`) and the number of fitted frequencies (`n_frequencies`);
+- the energy's `energy_status` (`asrc.ENERGY_STATUS`).
+
+```{python}
+t_min, t_max = asrc.DEFAULTS["t_star_min"], asrc.DEFAULTS["t_star_max"]  # or your own
+keys = ["event_id", "network", "station", "location", "channel"]
+combined = spec.where(spec.combined, drop=True)
+fitted = combined.frequency.where(np.isfinite(combined.signal) & (combined.weight > 0.2))
+band = pd.DataFrame({k: combined[k].values for k in keys}).assign(
+    band_low=fitted.min("frequency").values,
+    band_high=fitted.max("frequency").values,
+    weight=list(combined.weight.values),
+)
+qc = fits[[*keys, "status", "energy_status", "snr", "n_frequencies", "fc", "t_star"]]
+qc = qc.merge(band, on=keys, how="left")
+log_f = np.log10(spec.frequency.values)
+qc["fc_weight"] = [
+    np.interp(np.log10(fc), log_f, w) for fc, w in zip(qc.fc, qc.pop("weight"))
+]
+qc = qc.assign(
+    fc_at_bound=qc.status.isin([3, 4]),
+    t_star_at_bound=np.isclose(qc.t_star, t_min, atol=1e-6)
+    | np.isclose(qc.t_star, t_max, atol=1e-6),
+)
+qc.drop(columns=["network", "location", "channel"]).round(3).head()
+```
+
+The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations). A local magnitude's `station_count` is in the catalog.
+
+```{python}
+params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
+```
+
+**Missing energy.** A fit with status 0 can still have no radiated energy: its `energy`, `me` and `apparent_stress` are then NaN and its `energy_status` says why. Status 3 means the noise window's energy integral is at least the signal's (noisy records, or a noise window with other arrivals). Status 2 means fewer than two fitted frequencies with a finite noise spectrum fall in the energy band, and status 4 that the integrals overflow. `fit_spectra` names these fits in one `EnergyFailedWarning`. Their Mw, fc and stress drop still count, and the energy averages leave them out, so `energy_count` can be lower than `mw_count` (each parameter rejects its own outliers, so the counts can also differ for other reasons). Lowering `energy_freq_max` to where the signal clearly exceeds the noise often gives an energy, but the finite-bandwidth correction then restores more of it.
 
 ## Peak ground motion
 
@@ -122,14 +231,14 @@ For PGA, convert first, e.g. `st.remove_response(inventory, output="ACC")` or `s
 ## Formulas
 
 - **Moment magnitude** (IASPEI, 2013): `Mw = (2/3)(log10 M0 − 9.1)`, M0 in N·m.
-- **Energy magnitude** (IASPEI, 2013): `Me = (2/3)(log10 Er − 4.4)`, Er in J; Choy & Boatwright (1995) write `(2/3) log10 Er − 2.9`, the same.
-- **Spectra** (SourceSpec): each window tapered (cosine, 5% at each end), its amplitude spectrum `|DFT|·Δt` divided by `2πf` (velocity) to displacement, cut to `[freq_min, freq_max]`, smoothed over 0.2 decades in log frequency and sampled on a log grid with steps of 0.04 decades. The weight is the normalized, smoothed log10 signal-to-noise ratio, set to zero (1e-9) at and below 0.2.
+- **Energy magnitude** (IASPEI, 2013): `Me = (2/3)(log10 Er − 4.4)`, Er in J; Choy & Boatwright (1995) write `(2/3) log10 Er − 2.9`, with the constant 2.933 rounded (0.033 lower).
+- **Spectra** (SourceSpec): each window tapered (cosine, 5% at each end), its amplitude spectrum `|DFT|·Δt` divided by `2πf` (velocity) to displacement, cut to `[freq_min, freq_max]`, smoothed over 0.2 decades in log frequency and sampled on a log grid with steps of 0.04 decades. The weight is the normalized, smoothed log10 signal-to-noise ratio. As in SourceSpec, it is set to 1e-9 at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between 1e-9 and 0.2.
 - **Brune model** (Brune, 1970): `M0(f) = M0 / (1 + (f/fc)²) · exp(−π f t*)`, fitted in magnitude units to `(2/3)(log10(C·G(r)·U(f)) − 9.1)` with the moment coefficient `C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F R)` (Aki & Richards, 2002), free-surface factor F = 2, average radiation pattern R = 0.62 for S and 0.52 for P (Boore & Boatwright, 1984), and geometric spreading `G = r` (or Boatwright et al., 2002).
 - **Source radius**: `a = k β / fc`, k = 0.3724 for S (Brune, 1970), 0.38 for P (Kaneko & Shearer, 2014); Madariaga (1976) gives 0.21 and 0.32 (`radius_constant=`).
 - **Static stress drop** (Eshelby, 1957): `Δσ = 7 M0 / (16 a³)`, in Pa.
-- **Radiated energy** (Boatwright et al., 2002; Lancieri et al., 2012): `Er = 8π C² ρ β ∫ (2π f r U(f) exp(π f t*))² df`, the noise's integral subtracted, `C = R̄ / (R F)`, times `1 + 1/15.6` for S (or `1 + 15.6` for P; Boatwright & Choy, 1986), divided by the finite-bandwidth ratio `(2/π)(atan(fmax/fc) − (fmax/fc)/(1 + (fmax/fc)²))` (Di Bona & Rovelli, 1988; Ide & Beroza, 2001).
+- **Radiated energy** (Boatwright et al., 2002; Lancieri et al., 2012): `Er = 8π C² ρ β ∫ (2π f r U(f) exp(π f t*))² df`, the noise's integral subtracted, `C = R̄ / (R F)`, times `1 + 1/15.6` for S (or `1 + 15.6` for P; Boatwright & Choy, 1986), divided by the finite-bandwidth ratio `(2/π)(atan(fmax/fc) − (fmax/fc)/(1 + (fmax/fc)²))` (Di Bona & Rovelli, 1988; Ide & Beroza, 2001). Not positive after the noise is subtracted, it is NaN with `energy_status` 3 (see [Quality control](#quality-control)).
 - **Apparent stress** (Wyss & Brune, 1968): `σa = μ Er / M0`, `μ = ρ β²`.
-- **Local magnitude**: `ML = log10 A + a log10(r/100) + b (r − 100) + c`, A the zero-to-peak Wood-Anderson amplitude in mm and r the hypocentral distance in km, as the formula is published (`distance` is given in m, like every length); Hutton & Boore (1987): a = 1.110, b = 0.00189, c = 3.0; Bakun & Joyner (1984): a = 1.0, b = 0.00301, c = 3.0. The Wood-Anderson response is ObsPy's (poles −6.283 ± 4.7124j, gain 2080; Uhrhammer & Collins, 1990).
+- **Local magnitude**: `ML = log10 A + a log10(r/100) + b (r − 100) + c`, A the zero-to-peak Wood-Anderson amplitude in mm and r the hypocentral distance in km, as the formula is published (`distance` is given in m, like every length); Hutton & Boore (1987): a = 1.110, b = 0.00189, c = 3.0; Bakun & Joyner (1984): a = 1.0, b = 0.00301, c = 3.0. IASPEI (2013): `ML = log10 A + 1.11 log10 R + 0.00189 R − 2.09`, A in nm at a magnification of 1 (the simulated amplitude divided by 2080). The Wood-Anderson response is ObsPy's: poles −6.283 ± 4.7124j (period 0.8 s, damping 0.8) and static magnification 2080 (Uhrhammer & Collins, 1990; see [Wood-Anderson magnification](#wood-anderson-magnification)).
 - **Horizontal peaks** (Boore et al., 2006; Boore, 2010): RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 
 ## Differences from SourceSpec
@@ -144,6 +253,14 @@ For PGA, convert first, e.g. `st.remove_response(inventory, output="ACC")` or `s
 - A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.
 - Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
 - More in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-source/PORTING.md).
+
+### Comparing with SourceSpec
+
+- **Tolerances.** The agreement above (0.001 in Mw, 0.5% in fc) is for fitting SourceSpec's own spectra.
+- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. aseis starts one grid at `freq_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
+- **Running the oracle tests.** `pytest tests/oracle_tests/test_source.py --oracle`, after `pip install sourcespec==1.8 six` (SourceSpec 1.8 imports `six` without requiring it), compares the two programs function by function. (`pytest tests --oracle` also needs the other programs' oracles.)
+- **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
+- **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
 
 ## Limitations and future work
 
@@ -163,7 +280,7 @@ Teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inve
 - Di Bona, M., & Rovelli, A. (1988). Effects of the bandwidth limitation on stress drops estimated from integrals of the ground motion. *BSSA*, 78(5), 1818–1825.
 - Eshelby, J. D. (1957). The determination of the elastic field of an ellipsoidal inclusion. *Proc. R. Soc. Lond. A*, 241, 376–396.
 - Hutton, L. K., & Boore, D. M. (1987). The ML scale in southern California. *BSSA*, 77(6), 2074–2094.
-- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data.
+- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://www.isc.ac.uk/docs/papers/download/Summary_WG_recommendations_20130327.pdf>
 - Ide, S., & Beroza, G. C. (2001). Does apparent stress vary with earthquake size? *GRL*, 28(17), 3349–3352.
 - Kaneko, Y., & Shearer, P. M. (2014). Seismic source spectra and estimated stress drop derived from cohesive-zone models of circular subshear rupture. *GJI*, 197(2), 1002–1015.
 - Lancieri, M., Madariaga, R., & Bonilla, F. (2012). Spectral scaling of the aftershocks of the Tocopilla 2007 earthquake in northern Chile. *GJI*, 189(1), 469–480.

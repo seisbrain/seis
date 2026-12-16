@@ -9,6 +9,20 @@ The windows have an odd number of samples, where SourceSpec's FFT uses
 every sample (it drops the last one of an even window but keeps the
 frequencies of the full length: see PORTING.md), and ``freq_min`` is a
 frequency of the spectrum, where both log grids start.
+
+SourceSpec 1.8 on a current stack: run with
+``pytest tests/oracle_tests/test_source.py --oracle`` after
+``pip install sourcespec==1.8 six``. Two incompatibilities are
+handled here, without changing the installed package. Its
+``ssp_build_spectra`` imports ``scipy.integrate.cumtrapz``, which SciPy
+1.14 removed: `ssp()` supplies ``cumulative_trapezoid`` under that name
+for the import only (the functions compared never call it). Its
+``ssp_setup.configure`` (the command line's set-up) exits on Matplotlib
+3.9 or newer through ``_check_library_versions``: these tests never call
+it, but build each configuration as an ``AttributeDict`` of the settings
+compared, so the version check is never reached (a full SourceSpec run
+skips it with ``mock.patch.object(ssp_setup, "_check_library_versions")``
+around ``configure``).
 """
 
 from __future__ import annotations
@@ -31,22 +45,29 @@ FMAX = 30.0
 
 
 def ssp():
+    """The SourceSpec modules compared, imported with SciPy's
+    ``cumulative_trapezoid`` as ``cumtrapz`` (removed in SciPy 1.14) for
+    the import only; SciPy is left as it was."""
+    from unittest import mock
+
     import scipy.integrate
 
-    # SourceSpec 1.8 imports ``cumtrapz``, which SciPy 1.14 removed; the
-    # functions compared here do not use it.
-    if not hasattr(scipy.integrate, "cumtrapz"):
-        scipy.integrate.cumtrapz = scipy.integrate.cumulative_trapezoid
-    from sourcespec import (
-        ssp_build_spectra,
-        ssp_data_types,
-        ssp_inversion,
-        ssp_radiated_energy,
-        ssp_spectral_model,
-        ssp_summary_statistics,
-        ssp_util,
-    )
-    from sourcespec.spectrum import AttributeDict, Spectrum
+    with mock.patch.object(
+        scipy.integrate,
+        "cumtrapz",
+        scipy.integrate.cumulative_trapezoid,
+        create=True,
+    ):
+        from sourcespec import (
+            ssp_build_spectra,
+            ssp_data_types,
+            ssp_inversion,
+            ssp_radiated_energy,
+            ssp_spectral_model,
+            ssp_summary_statistics,
+            ssp_util,
+        )
+        from sourcespec.spectrum import AttributeDict, Spectrum
 
     return {
         "ssp_build_spectra": ssp_build_spectra,

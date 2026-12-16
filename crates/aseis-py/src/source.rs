@@ -70,6 +70,7 @@ const SPREADINGS: &[(&str, SpreadingModel)] = &[
 const CORRECTIONS: &[(&str, DistanceCorrection)] = &[
     ("hutton_boore_1987", DistanceCorrection::HuttonBoore1987),
     ("bakun_joyner_1984", DistanceCorrection::BakunJoyner1984),
+    ("iaspei_2013", DistanceCorrection::Iaspei2013),
 ];
 
 named!(MotionName, Motion, MOTIONS);
@@ -306,6 +307,10 @@ fn fit_spectra<'py>(
     )?
     .put("misfit", col(&|f| f.misfit))?
     .put("energy", col(&|f| f.energy))?
+    .put(
+        "energy_status",
+        fits.iter().map(|f| f.energy_status).collect::<Vec<i64>>(),
+    )?
     .put("me", col(&|f| f.me))?;
     type Get = fn(&fit::Fit) -> fit::Bounded;
     let bounded: [(&str, Get); 8] = [
@@ -657,6 +662,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DEFAULTS", defaults(py)?)?;
     m.add("SPECTRUM_STATUS", status_dict(py, &spectrum::STATUS)?)?;
     m.add("FIT_STATUS", status_dict(py, &fit::STATUS)?)?;
+    m.add("ENERGY_STATUS", status_dict(py, &fit::ENERGY_STATUS)?)?;
     m.add("LOCAL_STATUS", status_dict(py, &local::STATUS)?)?;
     let limits = PyDict::new(py);
     limits.set_item("max_rows", spectrum::MAX_ROWS)?;

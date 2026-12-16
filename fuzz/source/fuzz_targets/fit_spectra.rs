@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
     let n = b.below(3);
     let frequency = Array1::from_iter((0..nf).map(|k| 0.5 * 1.1f64.powi(k as i32)));
     let shape = (b.f64(-12.0, -6.0), b.f64(0.3, 20.0), b.f64(0.0, 0.1));
-    let mut spec = |b: &mut Bytes, raw: bool| {
+    let spec = |b: &mut Bytes, raw: bool| {
         Array2::from_shape_fn((n, nf), |(_, k)| {
             if raw {
                 b.f64(-1e-6, 1e-6)
@@ -30,7 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let signal = spec(&mut b, raw);
     let noise = signal.mapv(|v| v * 0.01);
     let weight = Array2::from_shape_fn((n, nf), |_| b.f64(0.0, 1.0));
-    let mut per = |b: &mut Bytes, lo, hi| Array1::from_iter((0..n).map(|_| b.f64(lo, hi)));
+    let per = |b: &mut Bytes, lo, hi| Array1::from_iter((0..n).map(|_| b.f64(lo, hi)));
     let distance = per(&mut b, 1.0, 1e6);
     let travel = per(&mut b, 0.0, 100.0);
     let (rs, vs, bs, rr, vr) = (
@@ -77,6 +77,11 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(fits) = fit_spectra(&x, &p) {
         assert_eq!(fits.len(), n);
+        for f in &fits {
+            // An energy, and only an energy, with energy status 0.
+            assert_eq!(f.energy_status == 0, f.energy > 0.0 && f.energy.is_finite());
+            assert_eq!(f.energy_status == 1, f.status != 0 && f.mw.value.is_nan());
+        }
         for f in fits.iter().filter(|f| f.status == 0) {
             assert!(f.mw.value.is_finite() && f.fc.value > 0.0);
             assert!(

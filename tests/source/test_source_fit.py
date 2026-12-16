@@ -3,6 +3,8 @@ synthetic truth."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -157,6 +159,56 @@ def test_failed_fits_warn_and_keep_their_rows():
         )
     assert (fits.status == 5).all() and len(fits) == 16
     assert asrc.source_parameters(fits).empty
+
+
+def test_energy_below_the_noise_has_its_own_status_and_warning():
+    """Noise above the signal leaves the fit (status 0) without an energy:
+    energy status 3, one warning naming the fit, and the energy averages
+    without it."""
+    d = dataset()
+    spec = s_spectra().copy(deep=True)
+    k = int(np.flatnonzero(spec.combined.values & (spec.station == "S002").values)[0])
+    spec["noise"][k] = 2 * spec["signal"][k]  # the fit weights are unchanged
+    message = r"1 fits.*XX\.S002\.\.HHH \(energy status 3\)"
+    with pytest.warns(asrc.EnergyFailedWarning, match=message):
+        fits = asrc.fit_spectra(d.catalog, d.inventory, d.model, spec)
+    lost = (fits.station == "S002") & (fits.event_id == spec.event_id.values[k])
+    assert (fits.status == 0).all()
+    assert (fits.energy_status[lost] == 3).all()
+    assert (fits.energy_status[~lost] == 0).all()
+    assert fits[lost][["energy", "me", "apparent_stress"]].isna().all().all()
+    np.testing.assert_array_equal(fits.mw, s_fits().mw)
+    par = asrc.source_parameters(fits).set_index("event_id")
+    event = spec.event_id.values[k]
+    assert par.energy_count[event] == 7 and par.mw_count[event] == 8
+    assert dict(asrc.ENERGY_STATUS)[3].startswith("not positive")
+
+
+def test_energy_warnings_are_one_per_call_and_only_for_good_fits():
+    d = dataset()
+    # An energy band without two frequencies: status 2 for every fit, named
+    # in one warning.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        band = asrc.fit_spectra(
+            d.catalog, d.inventory, d.model, s_spectra(), energy_freq_min=1e4
+        )
+    assert [type(w.message) for w in caught] == [asrc.EnergyFailedWarning]
+    assert str(caught[0].message).startswith("16 fits")
+    assert (band.status == 0).all() and (band.energy_status == 2).all()
+    # Rejected fits without an energy get only their FitFailedWarning.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        failed = asrc.fit_spectra(
+            d.catalog,
+            d.inventory,
+            d.model,
+            s_spectra(),
+            max_misfit=1e-9,
+            energy_freq_min=1e4,
+        )
+    assert [type(w.message) for w in caught] == [asrc.FitFailedWarning]
+    assert (failed.status == 5).all() and (failed.energy_status == 2).all()
 
 
 def test_density_scales_the_moment():

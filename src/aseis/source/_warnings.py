@@ -40,6 +40,15 @@ class FitFailedWarning(SourceWarning):
     """
 
 
+class EnergyFailedWarning(SourceWarning):
+    """
+    Fits without a radiated energy (see `aseis.source.ENERGY_STATUS`),
+    most often because the noise energy is at least the signal energy;
+    their energy, Me and apparent stress are NaN and left out of those
+    averages, their other parameters kept.
+    """
+
+
 class MagnitudeFailedWarning(SourceWarning):
     """
     Events without a magnitude: no station value passed (no usable fit or
@@ -48,6 +57,7 @@ class MagnitudeFailedWarning(SourceWarning):
 
 
 __all__ = [
+    "EnergyFailedWarning",
     "EventSkippedWarning",
     "FitFailedWarning",
     "MagnitudeFailedWarning",

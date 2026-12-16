@@ -17,6 +17,7 @@ import aseis.source as asrc
 """
 
 from aseis.source._warnings import (
+    EnergyFailedWarning,
     EventSkippedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
@@ -27,6 +28,7 @@ from aseis.source._warnings import (
 )
 from aseis.source.core import (
     DEFAULTS,
+    ENERGY_STATUS,
     LIMITS,
     LOCAL_STATUS,
     PHASE,
@@ -55,11 +57,13 @@ from aseis.source.core import (
 
 __all__ = [
     "DEFAULTS",
+    "ENERGY_STATUS",
     "LIMITS",
     "LOCAL_STATUS",
     "PHASE",
     "SPECTRUM_STATUS",
     "STATUS",
+    "EnergyFailedWarning",
     "EventSkippedWarning",
     "FitFailedWarning",
     "MagnitudeFailedWarning",

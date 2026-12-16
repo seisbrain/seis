@@ -22,17 +22,17 @@ fuzz_target!(|data: &[u8]| {
     }
     let n = b.below(5);
     let trace = Array1::from_iter((0..n).map(|_| b.below(n_traces + 1) as i64));
-    let mut col = |b: &mut Bytes, lo, hi| Array1::from_iter((0..n).map(|_| b.f64(lo, hi)));
+    let col = |b: &mut Bytes, lo, hi| Array1::from_iter((0..n).map(|_| b.f64(lo, hi)));
     let (s, e, d) = (
         col(&mut b, -5.0, 30.0),
         col(&mut b, -5.0, 40.0),
         col(&mut b, -1.0, 1e6),
     );
-    let corr = if b.bool() {
-        DistanceCorrection::HuttonBoore1987
-    } else {
-        DistanceCorrection::BakunJoyner1984
-    };
+    let corr = [
+        DistanceCorrection::HuttonBoore1987,
+        DistanceCorrection::BakunJoyner1984,
+        DistanceCorrection::Iaspei2013,
+    ][b.below(3)];
     if let Ok(m) = local_magnitudes(
         &refs,
         rates.view(),

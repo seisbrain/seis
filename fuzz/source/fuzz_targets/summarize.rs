@@ -11,7 +11,7 @@ use ndarray::Array1;
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let n = b.below(30);
-    let mut col = |b: &mut Bytes| Array1::from_iter((0..n).map(|_| b.f64(-10.0, 10.0)));
+    let col = |b: &mut Bytes| Array1::from_iter((0..n).map(|_| b.f64(-10.0, 10.0)));
     let (v, lo, hi) = (col(&mut b), col(&mut b), col(&mut b));
     let mut offsets = vec![0i64];
     while (*offsets.last().unwrap() as usize) < n && offsets.len() < 8 {

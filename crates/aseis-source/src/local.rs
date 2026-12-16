@@ -2,8 +2,10 @@
 //! the Richter-type magnitude of its peak amplitude.
 //!
 //! The Wood-Anderson seismometer has the poles and zeros of ObsPy's
-//! ``obspy.signal.invsim.WOODANDERSON`` (Uhrhammer & Collins, 1990: poles
-//! `-6.283 ± 4.7124i` rad/s, static magnification 2080), simulated as
+//! ``obspy.signal.invsim.WOODANDERSON`` (poles `-6.283 ± 4.7124i` rad/s,
+//! a period of 0.8 s and damping 0.8; static magnification 2080, measured
+//! by Uhrhammer & Collins, 1990; IASPEI, 2013, Table 1, gives damping 0.7
+//! with poles `-5.49779 ± 5.60886i`), simulated as
 //! ObsPy's ``simulate_seismometer`` does without its taper and demeaning
 //! (the caller's choices): the trace, zero-padded to ObsPy's FFT length,
 //! times the response in the frequency domain.
@@ -13,7 +15,13 @@
 //! (the formula's units; the functions take metres): Hutton & Boore
 //! (1987) `(1.110, 0.00189, 3.0)` for southern California, Bakun & Joyner
 //! (1984) `(1.0, 0.00301, 3.0)` for central California (ObsPy's
-//! ``estimate_magnitude`` and SourceSpec's default).
+//! ``estimate_magnitude`` and SourceSpec's default). The IASPEI (2013)
+//! standard, `ML = log10(A) + 1.11 log10(r) + 0.00189 r - 2.09`, takes `A`
+//! in nm on a Wood-Anderson of static magnification 1: the amplitude of
+//! the simulation divided by [`WOOD_ANDERSON_GAIN`]. With the 2080 of the
+//! simulation it is Hutton & Boore's formula to within 0.001 (IASPEI's
+//! constant is Hutton & Boore's at a magnification of 2080, not the
+//! nominal 2800).
 
 use std::f64::consts::PI;
 
@@ -30,7 +38,9 @@ use crate::spectrum::{MAX_ROWS, Motion};
 /// ObsPy's rounded value, not 2π).
 #[allow(clippy::approx_constant)]
 pub const WOOD_ANDERSON_POLES: [(f64, f64); 2] = [(-6.283, 4.7124), (-6.283, -4.7124)];
-/// Static magnification of the Wood-Anderson seismometer, ObsPy's.
+/// Static magnification of the Wood-Anderson seismometer, ObsPy's: the
+/// measured 2080 of Uhrhammer & Collins (1990), as IASPEI (2013) assumes,
+/// not the manufacturer's nominal 2800.
 pub const WOOD_ANDERSON_GAIN: f64 = 2080.0;
 
 /// Default length of the amplitude window (s) of the catalog layer, from
@@ -58,28 +68,29 @@ pub enum DistanceCorrection {
     HuttonBoore1987,
     /// Bakun & Joyner (1984), central California.
     BakunJoyner1984,
+    /// The IASPEI (2013) standard (Hutton & Boore's curve for ground
+    /// displacement at a Wood-Anderson magnification of 1).
+    Iaspei2013,
 }
 
-impl DistanceCorrection {
-    /// `(a, b, c)` of the formula.
-    #[must_use]
-    pub fn coefficients(self) -> (f64, f64, f64) {
-        match self {
-            Self::HuttonBoore1987 => (1.110, 0.00189, 3.0),
-            Self::BakunJoyner1984 => (1.0, 0.00301, 3.0),
-        }
-    }
-}
-
-/// Local magnitude of a peak Wood-Anderson amplitude `amplitude` (m) at
+/// Local magnitude of a peak Wood-Anderson amplitude `amplitude` (m, at the
+/// magnification [`WOOD_ANDERSON_GAIN`] of [`wood_anderson`]) at
 /// hypocentral distance `distance` (m); NaN where either is not positive.
 #[must_use]
 pub fn local_magnitude(amplitude: f64, distance: f64, correction: DistanceCorrection) -> f64 {
     if !(amplitude > 0.0 && distance > 0.0) {
         return f64::NAN;
     }
-    let (a, b, c) = correction.coefficients();
     let r = distance / 1000.0;
+    let (a, b, c) = match correction {
+        DistanceCorrection::HuttonBoore1987 => (1.110, 0.00189, 3.0),
+        DistanceCorrection::BakunJoyner1984 => (1.0, 0.00301, 3.0),
+        DistanceCorrection::Iaspei2013 => {
+            // IASPEI (2013), eq. 1: A in nm at a magnification of 1.
+            let nm = amplitude * 1e9 / WOOD_ANDERSON_GAIN;
+            return nm.log10() + 1.11 * r.log10() + 0.00189 * r - 2.09;
+        }
+    };
     (amplitude * 1000.0).log10() + a * (r / 100.0).log10() + b * (r - 100.0) + c
 }
 
@@ -239,6 +250,21 @@ mod tests {
         }
         let hb = local_magnitude(1e-3, 10e3, DistanceCorrection::HuttonBoore1987);
         assert_relative_eq!(hb, 3.0 - 1.11 + 0.00189 * -90.0, epsilon = 1e-12);
+        // IASPEI: 2080 nm on the simulation is 1 nm at a magnification of 1,
+        // so at 10 km ML = 1.11 + 0.0189 - 2.09.
+        let iaspei = local_magnitude(2080e-9, 10e3, DistanceCorrection::Iaspei2013);
+        assert_relative_eq!(iaspei, 1.11 + 0.0189 - 2.09, epsilon = 1e-12);
+        // Hutton & Boore's constant 3.0 at a magnification of 2080 is
+        // IASPEI's -2.09 to within 0.001 at every distance.
+        for r in [5e3, 100e3, 600e3] {
+            let d = local_magnitude(1e-3, r, DistanceCorrection::Iaspei2013)
+                - local_magnitude(1e-3, r, DistanceCorrection::HuttonBoore1987);
+            let want =
+                -2.09 - (3.0 - 2.0 * 1.11 - 100.0 * 0.00189 + WOOD_ANDERSON_GAIN.log10() - 6.0);
+            assert_relative_eq!(d, want, epsilon = 1e-12);
+            assert!(d.abs() < 1e-3);
+        }
+        assert!(local_magnitude(-1.0, 1e4, DistanceCorrection::Iaspei2013).is_nan());
         assert!(local_magnitude(0.0, 1e4, DistanceCorrection::HuttonBoore1987).is_nan());
         assert!(local_magnitude(1.0, f64::NAN, DistanceCorrection::HuttonBoore1987).is_nan());
     }
@@ -349,7 +375,11 @@ mod tests {
 
         #[test]
         fn magnitude_grows_with_amplitude(a in 1e-9f64..1.0, r in 1e3f64..6e5) {
-            for c in [DistanceCorrection::HuttonBoore1987, DistanceCorrection::BakunJoyner1984] {
+            for c in [
+                DistanceCorrection::HuttonBoore1987,
+                DistanceCorrection::BakunJoyner1984,
+                DistanceCorrection::Iaspei2013,
+            ] {
                 let m = local_magnitude(a, r, c);
                 prop_assert!((local_magnitude(10.0 * a, r, c) - m - 1.0).abs() < 1e-9);
                 prop_assert!(local_magnitude(a, r * 1.5, c) > m);

@@ -43,6 +43,22 @@ use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS};
 /// ``rho_source``.
 pub const DENSITY: f64 = 2500.0;
 
+/// Status codes of the radiated energy of a fit (0 is success); without
+/// it the energy, Me and apparent stress are NaN.
+pub const ENERGY_STATUS: [(i64, &str); 5] = [
+    (0, "energy computed"),
+    (1, "no fit (status 1, 2 or 6)"),
+    (
+        2,
+        "fewer than 2 fitted frequencies with a finite noise spectrum in the energy band",
+    ),
+    (
+        3,
+        "not positive: the noise energy is at least the signal energy",
+    ),
+    (4, "not finite: the integrals overflow"),
+];
+
 /// Status codes of a fit (0 is success).
 pub const STATUS: [(i64, &str); 7] = [
     (0, "fitted"),
@@ -315,6 +331,8 @@ pub struct Fit {
     pub quality_factor: Bounded,
     /// Radiated energy (J), all waves.
     pub energy: f64,
+    /// Status code of the energy ([`ENERGY_STATUS`]).
+    pub energy_status: i64,
     /// Apparent stress (Pa).
     pub apparent_stress: Bounded,
     /// Energy magnitude.
@@ -335,6 +353,7 @@ impl Fit {
             stress_drop: Bounded::NAN,
             quality_factor: Bounded::NAN,
             energy: f64::NAN,
+            energy_status: 1,
             apparent_stress: Bounded::NAN,
             me: f64::NAN,
         }
@@ -672,7 +691,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         .filter(|&k| f[k] >= e_lo && f[k] <= e_hi && un[k].is_finite())
         .collect();
     let pick = |v: &[f64]| band.iter().map(|&k| v[k]).collect::<Vec<f64>>();
-    let energy = if band.len() >= 2 {
+    let (energy, energy_status) = if band.len() >= 2 {
         let (fb, gb) = (pick(&f), pick(&g));
         let integral =
             energy_integral(&fb, &gb, &pick(&u), ts) - energy_integral(&fb, &gb, &pick(&un), ts);
@@ -683,9 +702,15 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         };
         let er = 8.0 * PI * c * c * medium[3] * medium[4] * total * integral
             / finite_bandwidth_correction(fb[fb.len() - 1], fc);
-        if er > 0.0 { er } else { f64::NAN }
+        if !er.is_finite() {
+            (f64::NAN, 4)
+        } else if er > 0.0 {
+            (er, 0)
+        } else {
+            (f64::NAN, 3)
+        }
     } else {
-        f64::NAN
+        (f64::NAN, 2)
     };
     let mu = medium[0] * beta * beta;
     Fit {
@@ -716,6 +741,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         ),
         quality_factor: quality,
         energy,
+        energy_status,
         apparent_stress: Bounded::new(
             apparent_stress(mu, energy, m0),
             apparent_stress(mu, energy, m0_hi),
@@ -1055,18 +1081,36 @@ mod tests {
             energy_freq_max: Some(10.0),
             ..FitParams::default()
         };
-        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
-        assert_eq!(fit.status, 0);
+        let fits = fit_spectra(&inputs(&c), &p).unwrap();
+        let fit = fits[3];
+        assert_eq!((fit.status, fit.energy_status), (0, 0));
         assert!(fit.energy > 0.0);
-        // Energy below the noise is NaN.
-        c.noise = &c.signal * 2.0;
-        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
-        assert!(fit.energy.is_nan() && fit.me.is_nan());
-        let p = FitParams {
-            energy_freq_min: Some(100.0),
-            ..FitParams::default()
+        // A fit that failed has no energy either.
+        assert_eq!((fits[1].status, fits[1].energy_status), (1, 1));
+        // An energy band without two frequencies: status 2.
+        let last = *c.f.last().unwrap();
+        let band = FitParams {
+            energy_freq_min: Some(last),
+            energy_freq_max: None,
+            ..p
         };
-        assert!(fit_spectra(&inputs(&c), &p).unwrap()[3].energy.is_nan());
+        let fit = fit_spectra(&inputs(&c), &band).unwrap()[3];
+        assert!(fit.energy.is_nan());
+        assert_eq!((fit.status, fit.energy_status), (0, 2));
+        // Energy below the noise is NaN, status 3; the fit is unaffected.
+        // Equal noise (zero energy) is refused too (SourceSpec: below zero).
+        for scale in [2.0, 1.0] {
+            c.noise = &c.signal * scale;
+            let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
+            assert!(fit.energy.is_nan() && fit.me.is_nan() && fit.apparent_stress.value.is_nan());
+            assert_eq!((fit.status, fit.energy_status), (0, 3));
+        }
+        // Integrals that overflow: status 4, not a false energy.
+        c.signal.row_mut(3).mapv_inplace(|v| v * 1e200);
+        c.noise.row_mut(3).fill(0.0);
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
+        assert!(fit.energy.is_nan() && fit.mw.value.is_finite());
+        assert_eq!(fit.energy_status, 4);
     }
 
     #[test]

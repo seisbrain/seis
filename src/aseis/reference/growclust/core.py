@@ -28,7 +28,7 @@ from aseis.reference import km_model
 PROGRAM = "growclust"
 
 #: Values written to the control file for keywords given as None (those of
-#: the rewrite, :data:`aseis.growclust.DEFAULTS`, in aseis's units: m and
+#: the rewrite, `aseis.growclust.DEFAULTS`, in aseis's units: m and
 #: s/m). The namelist parameters (``distmax`` ... ``samp_type``) given as
 #: None are not written, so the values compiled into grow_params.f90 apply.
 DEFAULTS = {
@@ -165,7 +165,7 @@ def _station_rows(stations) -> pd.DataFrame:
     )
 
 
-#: Events per block of :func:`_max_distance_km` (memory: block x stations).
+#: Events per block of `_max_distance_km()` (memory: block x stations).
 _DISTANCE_BLOCK = 4096
 
 

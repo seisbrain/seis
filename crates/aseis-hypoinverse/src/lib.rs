@@ -37,7 +37,7 @@ pub use input::{
     CARD_CENTISECONDS, FixMode, MAX_DELAY, MAX_ELEVATION, MAX_EVENTS, MAX_PICKS, MAX_STATIONS,
     PHASE_WINDOW_MINUTES, Phase, Picks, Stations, Trials, fits_card,
 };
-pub use locate::{locate, trial_datums};
+pub use locate::{check, locate, trial_datums};
 pub use model::{
     CrustModel, GradientOverHalfspace, LayeredModel, LinearGradient, MAX_TABLE_ELEMENTS,
     MAX_TABLE_POINTS, MAX_VP_VS, MIN_VELOCITY, SModel, TableGrid, TravelTimeTable, VelocityModel,

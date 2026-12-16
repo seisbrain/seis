@@ -31,7 +31,7 @@ from aseis.io._source import Source, require_path
 
 __all__ = ["grid_header", "read_grid", "write_grid"]
 
-#: The NonLinLoc header of a grid (:func:`aseis.core.grid.grid_header`).
+#: The NonLinLoc header of a grid (`aseis.core.grid.grid_header()`).
 grid_header = _grid.grid_header
 
 
@@ -123,7 +123,7 @@ def header_path(path: Path) -> Path:
 
 
 def _sniff(src: Source, kind: str | None) -> bool:
-    if src.path is None:
+    if src.path is None or not src.path.name:  # (no grid is named "." or "/")
         return False
     hdr = header_path(src.path)
     try:

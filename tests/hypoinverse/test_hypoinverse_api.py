@@ -14,6 +14,7 @@ from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
+from shared import doc_sections, parameter_entries
 
 import aseis.hypoinverse as hp
 from aseis.core import tables as T
@@ -545,20 +546,6 @@ def test_crust_models(dataset):
         locate(cat, dataset.inventory, slow)
 
 
-def _sections(doc: str) -> dict[str, list[str]]:
-    """The numpydoc sections of a docstring: title to lines."""
-    lines = inspect.cleandoc(doc).splitlines()
-    out: dict[str, list[str]] = {"": []}
-    title = ""
-    for k, line in enumerate(lines):
-        if k + 1 < len(lines) and set(lines[k + 1]) == {"-"} and line.strip():
-            title = line.strip()
-            out[title] = []
-        elif set(line) != {"-"}:
-            out[title].append(line)
-    return out
-
-
 @pytest.mark.parametrize("name", sorted(hp.__all__))
 def test_docstrings_document_every_parameter(name):
     # The API reference reads the docstrings statically (numpydoc): a one
@@ -569,15 +556,10 @@ def test_docstrings_document_every_parameter(name):
         return
     doc = obj.__doc__
     assert doc and doc.strip(), name
-    sections = _sections(doc)
+    sections = doc_sections(doc)
     summary = sections[""][0]
     assert summary.endswith(".") and (len(sections[""]) == 1 or not sections[""][1])
-    entries = [
-        n.strip()
-        for line in sections.get("Parameters", [])
-        if line and not line[0].isspace()
-        for n in line.split(" : ")[0].split(",")
-    ]
+    entries = parameter_entries(sections)
     params = [
         p.name
         for p in inspect.signature(obj).parameters.values()

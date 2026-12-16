@@ -471,7 +471,7 @@ def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
         inputs.events["model_depth"] = np.where(z > p_model.min_depth, z, np.nan)
 
 
-#: Columns of the solutions given to :func:`results`, one row per located
+#: Columns of the solutions given to `results()`, one row per located
 #: event.
 SOLUTION_COLUMNS = (
     "event",  # row of Inputs.events
@@ -493,7 +493,7 @@ SOLUTION_COLUMNS = (
     "quality",
 )
 
-#: Columns of the readings given to :func:`results`.
+#: Columns of the readings given to `results()`.
 READING_COLUMNS = (
     "event",  # row of Inputs.events (a located one)
     "pick_id",

@@ -18,7 +18,7 @@ from aseis.io import _models, _obspy, grid, hash, stationxml, table, xarray
 from aseis.io._format import KINDS, Format, FormatError
 from aseis.io._source import Source
 
-#: Every format, in the order of :func:`formats`.
+#: Every format, in the order of `formats()`.
 FORMATS: tuple[Format, ...] = (
     *table.FORMATS,
     *xarray.FORMATS,

@@ -1308,32 +1308,14 @@ class Trace(obspy.Trace):
         from aseis.waveform import _response
 
         _response.check_inventory(inventory)
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy and not plot:
-            out = _response.remove_response(
-                [self],
-                inplace,
-                inventory,
-                output,
-                water_level,
-                pre_filt,
-                zero_mean,
-                taper,
-                taper_fraction,
-                plot,
-                fig,
-                kwargs,
-            )
-            if out is not None:
-                return out[0]
-        return _response.guarded(
+        return _response.run(
             self,
+            "remove_response",
+            lambda out, inplace: out[0],
+            inplace or _obspy_caller(),
+            not legacy_obspy and not plot,
             inventory,
-            lambda: _fallback(
-                self,
-                "remove_response",
-                inplace,
-                inventory,
+            (
                 output,
                 water_level,
                 pre_filt,
@@ -1342,8 +1324,8 @@ class Trace(obspy.Trace):
                 taper_fraction,
                 plot,
                 fig,
-                **kwargs,
             ),
+            kwargs,
         )
 
     def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
@@ -1384,15 +1366,13 @@ class Trace(obspy.Trace):
         from aseis.waveform import _response
 
         _response.check_inventory(inventory)
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _response.remove_sensitivity([self], inplace, inventory)
-            if out is not None:
-                return out[0]
-        return _response.guarded(
+        return _response.run(
             self,
+            "remove_sensitivity",
+            lambda out, inplace: out[0],
+            inplace or _obspy_caller(),
+            not legacy_obspy,
             inventory,
-            lambda: _fallback(self, "remove_sensitivity", inplace, inventory),
         )
 
 
@@ -2073,32 +2053,14 @@ class Stream(obspy.Stream):
         from aseis.waveform import _response
 
         _response.check_inventory(inventory)
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy and not plot:
-            out = _response.remove_response(
-                self.traces,
-                inplace,
-                inventory,
-                output,
-                water_level,
-                pre_filt,
-                zero_mean,
-                taper,
-                taper_fraction,
-                plot,
-                fig,
-                kwargs,
-            )
-            if out is not None:
-                return self._done(out, inplace)
-        return _response.guarded(
+        return _response.run(
             self,
+            "remove_response",
+            self._done,
+            inplace or _obspy_caller(),
+            not legacy_obspy and not plot,
             inventory,
-            lambda: _fallback(
-                self,
-                "remove_response",
-                inplace,
-                inventory,
+            (
                 output,
                 water_level,
                 pre_filt,
@@ -2107,8 +2069,8 @@ class Stream(obspy.Stream):
                 taper_fraction,
                 plot,
                 fig,
-                **kwargs,
             ),
+            kwargs,
         )
 
     def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
@@ -2150,15 +2112,13 @@ class Stream(obspy.Stream):
         from aseis.waveform import _response
 
         _response.check_inventory(inventory)
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _response.remove_sensitivity(self.traces, inplace, inventory)
-            if out is not None:
-                return self._done(out, inplace)
-        return _response.guarded(
+        return _response.run(
             self,
+            "remove_sensitivity",
+            self._done,
+            inplace or _obspy_caller(),
+            not legacy_obspy,
             inventory,
-            lambda: _fallback(self, "remove_sensitivity", inplace, inventory),
         )
 
 

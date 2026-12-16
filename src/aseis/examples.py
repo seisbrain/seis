@@ -22,7 +22,7 @@ import xarray as xr
 from obspy import Catalog, Inventory
 from obspy.geodetics import gps2dist_azimuth
 
-from aseis.core.grid import make_grid, station_label, travel_time_and_angles
+from aseis.core.grid import station_label, travel_time_and_angles
 from aseis.core.proj import Projection
 from aseis.core.relative import catalog_differential_times
 from aseis.core.velocity import layered_to_grid
@@ -88,7 +88,7 @@ _DEPTH = np.arange(-1000.0, 25500.0, _SPACING)
 
 
 def _synthetic3d() -> Example:
-    import aseis._aseis.nonlinloc as _nll
+    import aseis.nonlinloc as nll
 
     data = make_synthetic_dataset(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
@@ -98,52 +98,20 @@ def _synthetic3d() -> Example:
     for v in ("vp", "vs"):
         model[v].values *= 1.0 + 0.05 * np.tanh(x / 15000.0)
 
+    # Named, so the dataset does not change with NonLinLoc's default.
+    grids = nll.travel_time_angle_grids(data.inventory, model, solver="plfd")
     stations = [s for net in data.inventory for s in net]
-    labels = [station_label("XX", s.code) for s in stations]
-    sx, sy = projection.to_xy(
-        np.array([s.latitude for s in stations]),
-        np.array([s.longitude for s in stations]),
-    )
-    sxyz = np.column_stack([sx, sy, np.zeros(len(stations))])
-    origin, spacing = [_X[0], _X[0], _DEPTH[0]], [_SPACING] * 3
-    grids = _nll.grid2time(
-        # SLOW_LEN: spacing / velocity (s)
-        [spacing[0] / model[v].values for v in ("vp", "vs")],
-        origin,
-        spacing,
-        labels,
-        sxyz,
-        phase=["P", "S"],
-        mode="3D",
-        angles=True,
-        # Named, so the dataset does not change with NonLinLoc's default.
-        solver="plfd",
-    )
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)
     ez = truth["depth"].values
     tensor = double_couple_tensor(30.0, 60.0, 90.0)
-    times = {}
-    for k, g in enumerate(grids):
-        phase, i = ("P", "S")[k // len(labels)], k % len(labels)
-        attrs = dict(station=labels[i], source=tuple(sxyz[i]), phase=phase)
-        grid = xr.Dataset(
-            {
-                name: make_grid(
-                    g[key],
-                    origin=origin,
-                    spacing=spacing,
-                    grid_type=kind,
-                    projection=projection,
-                    **attrs,
-                )
-                for name, key, kind in (
-                    ("time", "times", "TIME"),
-                    ("angles", "angles", "ANGLE"),
-                )
-            }
+    times = {
+        (s.code, phase): travel_time_and_angles(
+            grids[station_label("XX", s.code), phase], ex, ey, ez
         )
-        times[stations[i].code, phase] = travel_time_and_angles(grid, ex, ey, ez)
+        for s in stations
+        for phase in ("P", "S")
+    }
     for e, event in enumerate(data.catalog):
         t0, row = truth["time"].iloc[e], truth.iloc[e]
         for pick in event.picks:

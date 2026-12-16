@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -269,8 +270,9 @@ class TestResolveModel:
         read = po.TravelTimeTable.read(tmp_path / "t")
         assert po.resolve_model(read).kind == "table"
         assert po.resolve_model(po.VelocityModel1D(tmp_path / "t", 1.0)).kind == "table"
-        # a path is a velocity model file, never a table (file or directory)
-        for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path):
+        # a path is a velocity model file, never a table (file or directory,
+        # one without a name too)
+        for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path, Path(".")):
             with pytest.raises(aio.FormatError, match=r"TravelTimeTable\.read"):
                 po.resolve_model(path)
         kw = dict(xdist=20000.0, zdist=10000.0)

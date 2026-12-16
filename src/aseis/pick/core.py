@@ -12,6 +12,8 @@ from obspy import Stream, Trace
 from aseis._aseis import pick as _pick
 from aseis.core import tables as T
 from aseis.core import warnings as aw
+from aseis.core._traces import array_rows, split_traces
+from aseis.core._traces import rates as _rates
 from aseis.core.params import Defaults, reject_unknown
 from aseis.pick._warnings import (
     PickSkippedWarning,
@@ -26,11 +28,11 @@ from aseis.pick._warnings import (
 #: ``delete_long``) and ``"phases"``, the phase hint by component.
 DEFAULTS = Defaults(_pick.DEFAULTS)
 
-#: Methods of :func:`characteristic` and :func:`trigger`.
+#: Methods of `characteristic()` and `trigger()`.
 METHODS = tuple(_pick.METHODS)
 
 #: Columns of the pick tables after the pick schema of
-#: :mod:`aseis.core.schema` (``event_id`` left out): ``strength`` (the
+#: `aseis.core.schema` (``event_id`` left out): ``strength`` (the
 #: method's measure of the pick, see each function), ``end_time`` (the
 #: trigger's end; NaT for pickers) and ``period`` (s, FilterPicker's trigger
 #: band; NaN otherwise).
@@ -71,29 +73,7 @@ def _given(section: str, params: Mapping[str, Any], function: str) -> dict[str, 
 def _array_traces(data) -> list[np.ndarray]:
     """A 1-D array, the rows of a 2-D array, or a sequence of 1-D arrays, as
     float64 arrays (not copied when already float64)."""
-    if isinstance(data, np.ndarray) and data.ndim in (1, 2):
-        rows = [data] if data.ndim == 1 else list(data)
-    elif isinstance(data, np.ndarray):
-        raise ValueError(f"data must be 1-D or 2-D, not {data.ndim}-D")
-    else:
-        rows = list(data)
-    return [np.asarray(r, dtype=np.float64) for r in rows]
-
-
-def _rates(sampling_rate, n: int) -> np.ndarray:
-    rate = np.asarray(sampling_rate, dtype=np.float64)
-    if rate.ndim == 0:
-        return np.full(n, float(rate))
-    return np.ascontiguousarray(rate)
-
-
-def _stream(stream) -> list[Trace]:
-    """The traces of a Stream, Trace or sequence of traces, split at gaps
-    (masked samples)."""
-    st = Stream([stream]) if isinstance(stream, Trace) else Stream(list(stream))
-    if any(np.ma.is_masked(tr.data) for tr in st):
-        st = st.split()
-    return list(st)
+    return [np.asarray(r, dtype=np.float64) for r in array_rows(data)]
 
 
 def _data(tr: Trace) -> np.ndarray:
@@ -468,7 +448,7 @@ def trigger(
             "trigger", {"max_length": max_length, "delete_long": delete_long}, "trigger"
         )
     )
-    picked = _phased(_stream(stream), phases)
+    picked = _phased(split_traces(stream), phases)
     traces = [tr for tr, _ in picked]
     r = _pick.trigger(
         [_data(tr) for tr in traces],
@@ -653,7 +633,7 @@ def filterpicker(
     params = _given("filterpicker", params, "filterpicker")
     params.pop("on", None)
     params.pop("off", None)
-    picked = _phased(_stream(stream), phases)
+    picked = _phased(split_traces(stream), phases)
     traces = [tr for tr, _ in picked]
     r = _pick.filterpicker(
         [_data(tr) for tr in traces],
@@ -734,7 +714,7 @@ def baer(
         1, else emergent) and ``strength``, the ratio of the maximum amplitude
         after the pick to that before it.
     """
-    picked = _phased(_stream(stream), phases)
+    picked = _phased(split_traces(stream), phases)
     traces = [tr for tr, _ in picked]
     r = _pick.baer(
         [_data(tr) for tr in traces],
@@ -890,7 +870,7 @@ def ar_aic(stream, **params) -> pd.DataFrame:
         For groups left out (no vertical and two horizontals at the same
         time, or components of different sampling rates or sample times).
     """
-    found, skipped = _stations(_stream(stream))
+    found, skipped = _stations(split_traces(stream))
     aw.warn_events(
         StationSkippedWarning,
         "left out: no vertical and two horizontals at the same time",
@@ -1012,7 +992,7 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
         Picks without a trace are kept unchanged with a warning.
     """
     out = picks.copy()
-    traces = _stream(stream)
+    traces = split_traces(stream)
     by_id: dict[tuple, list[int]] = {}
     for i, tr in enumerate(traces):
         s = tr.stats

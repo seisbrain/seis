@@ -130,7 +130,7 @@ _ENGINE_KEYWORDS = (
     "keep_pdf",
     "legacy_nonlinloc",
 )
-#: Those that :func:`locate` passes on as they are (it sets the projection,
+#: Those that `locate()` passes on as they are (it sets the projection,
 #: uses every pick's weight and returns no pdf).
 _CATALOG_KEYWORDS = tuple(
     k
@@ -138,7 +138,7 @@ _CATALOG_KEYWORDS = tuple(
     if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
-#: Keywords of :func:`aseis.reference.nonlinloc.locate`, some former, and their
+#: Keywords of `aseis.reference.nonlinloc.locate()`, some former, and their
 #: names here.
 _REPLACED = {
     "margin_km": "margin (m)",

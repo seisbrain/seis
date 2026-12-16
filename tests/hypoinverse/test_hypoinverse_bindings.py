@@ -420,6 +420,19 @@ def test_settings():
     ):
         with pytest.raises(ValueError, match=match):
             _hyp.locate(**data, p_model=model, **settings_)
+    # check_params checks the models and the S model choice with p_model.
+    _hyp.check_params(p_model=model, s_model=model, min_stations=4)
+    for kw, match in (
+        ({"s_model": model, "vp_vs": 1.7}, "either s_model or vp_vs"),
+        ({"trial_depths": [-1000.0]}, "above the model top"),
+        ({"vp_vs": -1.0}, "vp_vs"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _hyp.check_params(p_model=model, **kw)
+        with pytest.raises(ValueError, match=match):
+            _hyp.locate(**data, p_model=model, **kw)
+    with pytest.raises(ValueError, match="need p_model"):
+        _hyp.check_params(vp_vs=1.7)
 
 
 # Files.

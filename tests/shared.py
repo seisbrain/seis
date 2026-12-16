@@ -10,6 +10,7 @@ hypothesis.
 from __future__ import annotations
 
 import importlib.metadata
+import inspect
 import os
 import pickle
 import subprocess
@@ -302,6 +303,36 @@ def fresh_value_error(code: str) -> str:
     )
     [message] = run_with_threads(script, threads=(None,))
     return message
+
+
+# --------------------------------------------------------------------------
+# docstrings
+# --------------------------------------------------------------------------
+
+
+def doc_sections(doc: str) -> dict[str, list[str]]:
+    """The numpydoc sections of a docstring: title to lines."""
+    lines = inspect.cleandoc(doc).splitlines()
+    out: dict[str, list[str]] = {"": []}
+    title = ""
+    for k, line in enumerate(lines):
+        if k + 1 < len(lines) and set(lines[k + 1]) == {"-"} and line.strip():
+            title = line.strip()
+            out[title] = []
+        elif set(line) != {"-"}:
+            out[title].append(line)
+    return out
+
+
+def parameter_entries(sections: dict[str, list[str]]) -> list[str]:
+    """The names of the Parameters entries of `doc_sections()`, repeats
+    kept (an entry may name several, ``a, b : type``)."""
+    return [
+        n.strip()
+        for line in sections.get("Parameters", [])
+        if line and not line[0].isspace()
+        for n in line.split(" : ")[0].split(",")
+    ]
 
 
 # --------------------------------------------------------------------------

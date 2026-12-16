@@ -50,7 +50,7 @@ from aseis.pyocto.core import (
 )
 from aseis.pyocto.models import _M_PER_KM
 
-#: Constructor arguments of :class:`OctoAssociator` that set association
+#: Constructor arguments of `OctoAssociator` that set association
 #: settings, with PyOcto 0.2.2's defaults.
 _ARGUMENTS = {
     "min_node_size": 10.0,

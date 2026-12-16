@@ -33,7 +33,7 @@ from aseis.pyocto.models import (
 )
 
 #: Settings of the association, from the Rust binding, and of the
-#: catalog interface :func:`associate` (read-only; ``dict(DEFAULTS)`` is a
+#: catalog interface `associate()` (read-only; ``dict(DEFAULTS)`` is a
 #: mutable copy), in SI units (``min_node_size`` and
 #: ``min_node_size_location`` m, a second counting as 5000 m).
 #: ``tolerance`` (s), ``association_cutoff_distance`` and
@@ -41,7 +41,7 @@ from aseis.pyocto.models import (
 #: as velocities, tables or files; ``table_spacing`` (m) and ``solver``
 #: the tables built from 1D velocity models; ``zlim`` (m below sea level)
 #: and ``padding`` (m around the stations) the search volume of
-#: :func:`associate`; ``time_before`` None is computed from the model.
+#: `associate()`; ``time_before`` None is computed from the model.
 DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
     | {
@@ -592,7 +592,7 @@ def run_df(
     return _frames(out)
 
 
-#: Settings of :func:`resolve_model` (``table_spacing`` and ``solver`` too).
+#: Settings of `resolve_model()` (``table_spacing`` and ``solver`` too).
 _MODEL_SETTINGS = (
     "tolerance",
     "association_cutoff_distance",

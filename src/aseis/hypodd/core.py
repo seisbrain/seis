@@ -44,7 +44,7 @@ from aseis.hypodd._warnings import (
 #: iteration sets for cross-correlation, catalog and both kinds of data as
 #: ``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
 #: arrays). ``solver`` ("lsqr") is the default of
-#: :func:`relocate_arrays` only: :func:`relocate` and :func:`relocate_tables`
+#: `relocate_arrays()` only: `relocate()` and `relocate_tables()`
 #: choose by the number of events (SVD up to ``auto_svd_events``, else
 #: LSQR) when ``solver`` is None.
 DEFAULTS = Defaults(
@@ -62,22 +62,22 @@ DEFAULTS = Defaults(
 #: Largest inputs of a call (more are a ValueError, checked before
 #: anything is allocated): rows of events, stations, picks, and
 #: differential times of each kind (also the rows ph2dt keeps);
-#: ``max_broadcast_rays``, the most rays of a :func:`travel_times` call
+#: ``max_broadcast_rays``, the most rays of a `travel_times()` call
 #: unless an input holds a value for every ray (broadcast inputs describe
 #: many rays in little memory); ``max_svd_events``, the largest cluster
 #: the SVD solver takes.
 LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
 
-#: Meaning of the ``status`` codes of :func:`relocate_arrays` (0:
-#: relocated), and of -1 in the tables of :func:`relocate_tables`.
+#: Meaning of the ``status`` codes of `relocate_arrays()` (0:
+#: relocated), and of -1 in the tables of `relocate_tables()`.
 STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
 
 #: Meaning of the ``status`` codes of
-#: :func:`catalog_differential_times_arrays` (0: linked).
+#: `catalog_differential_times_arrays()` (0: linked).
 PH2DT_STATUS = dict(_hypodd.PH2DT_STATUS)
 
 #: Meaning of the ``status`` codes of the ``clusters`` table of
-#: :func:`relocate_arrays` (0: relocated, 1: not selected by ``cluster``,
+#: `relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
 #: 2: failed, with the reason in its ``message``).
 CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
 
@@ -85,7 +85,7 @@ CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
 #: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
 _TYPE_WEIGHT_COLUMNS = {"cc": (1, 2), "ct": (5, 6)}
 
-#: Columns of the per-event results of :func:`relocate_arrays`.
+#: Columns of the per-event results of `relocate_arrays()`.
 EVENT_RESULT_COLUMNS = (
     "status",
     "invalid_row",
@@ -498,18 +498,6 @@ def travel_times(
     )
 
 
-def _empty_events() -> dict[str, np.ndarray]:
-    empty = np.zeros(0)
-    return {
-        "id": np.zeros(0, np.int64),
-        **dict.fromkeys(("time", "latitude", "longitude", "depth"), empty),
-    }
-
-
-def _empty_stations() -> dict[str, np.ndarray]:
-    return dict.fromkeys(("latitude", "longitude", "elevation"), np.zeros(0))
-
-
 def catalog_differential_times(
     catalog,
     stations: StationsLike,
@@ -651,10 +639,10 @@ def catalog_differential_times(
     return dt_frame(out["dt"], picks, cols["time"])
 
 
-#: Columns of :func:`relocate_tables` (the names of the origins table of
-#: :mod:`aseis.core.tables` where they exist; depths and spatial
+#: Columns of `relocate_tables()` (the names of the origins table of
+#: `aseis.core.tables` where they exist; depths and spatial
 #: uncertainties in m; the uncertainties are 95% half-widths, see
-#: :func:`relocate_tables`).
+#: `relocate_tables()`).
 ORIGIN_COLUMNS = (
     "event_id",
     "time",
@@ -681,8 +669,8 @@ ORIGIN_COLUMNS = (
     "rms_ct",
 )
 
-#: The hypoDD keywords of :func:`relocate_tables` and :func:`relocate`,
-#: which :func:`relocate_arrays` takes too.
+#: The hypoDD keywords of `relocate_tables()` and `relocate()`,
+#: which `relocate_arrays()` takes too.
 _HYPODD_KEYWORDS = (
     "phases",
     "max_distance",
@@ -698,16 +686,16 @@ _HYPODD_KEYWORDS = (
     "lsqr_errors",
 )
 
-#: Keywords of :func:`relocate_tables` and :func:`relocate` (besides
+#: Keywords of `relocate_tables()` and `relocate()` (besides
 #: ``inplace``): the data and the hypoDD keywords.
 _KEYWORDS = ("differential_times", *_HYPODD_KEYWORDS)
 
 
 def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
     """
-    Raise TypeError or ValueError for invalid parameters (a call of
-    hypoDD without data, and the check of the table given), before the
-    catalog is read. Returns the checked table
+    Raise TypeError or ValueError for invalid parameters (the bindings'
+    ``check_params`` with the model, and the check of the table given),
+    before the catalog is read. Returns the checked table
     (`checked_differential_times()`).
     """
     if not isinstance(opt["differential_times"], pd.DataFrame):
@@ -716,25 +704,15 @@ def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
             "(aseis.hypodd.catalog_differential_times), cross-correlation ones "
             "(aseis.waveform.correlation_differential_times) or both in one table"
         )
-    model_columns(velocity_model)
+    model = model_columns(velocity_model)
     table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
         raise ValueError(f"solver must be 'svd' or 'lsqr', not {opt['solver']!r}")
-    empty = np.zeros(0)
-    no_dt = {
-        "event_1": np.zeros(0, np.int64),
-        "event_2": np.zeros(0, np.int64),
-        "station": np.zeros(0, np.int64),
-        "phase": np.zeros(0, np.int64),
-        "dt": empty,
-        "weight": empty,
-    }
-    relocate_arrays(
-        _empty_events(),
-        _empty_stations(),
-        velocity_model,
-        cross_dt=no_dt,
-        **{k: opt[k] for k in _HYPODD_KEYWORDS},
+    _hypodd.check_params(
+        data="cc",
+        model=model,
+        iterations=_iterations(opt["iterations"]),
+        **{k: opt[k] for k in _HYPODD_KEYWORDS if k != "iterations"},
     )
     _warn_type_weights(opt["iterations"], data_kinds(table))
     return table

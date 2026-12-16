@@ -443,6 +443,12 @@ def test_detection_lists_the_candidates():
     assert list(got["depth"].values) == [0.0, 4000.0]
     with pytest.raises(aio.FormatError, match="no format of velocity_model"):
         aio.read_velocity_model(b"\x00\x01")
+    # (paths without a name are no NonLinLoc grid or model root)
+    for path in (Path("."), Path("/")):
+        with pytest.raises(aio.FormatError, match="no format of velocity_model"):
+            aio.read_velocity_model(path)
+        with pytest.raises(aio.FormatError, match="no format recognized"):
+            aio.detect_format(path)
 
 
 def test_formats_table_lists_the_model_formats():

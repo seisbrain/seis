@@ -38,14 +38,7 @@ pub fn locate(
     picks: &Picks,
     trials: Option<&Trials>,
 ) -> Result<Locations, HypoError> {
-    config.validate()?;
-    model.validate()?;
-    let top = model.p.min_depth();
-    if config.trial_depths.iter().any(|&z| z < top) {
-        return Err(invalid(format!(
-            "trial depths must not be above the model top ({top} km)"
-        )));
-    }
+    check(config, model)?;
     stations.validate()?;
     picks.validate()?;
     if let Some(t) = trials {
@@ -57,6 +50,20 @@ pub fn locate(
         .map(|e| locate_one(config, model, &net, picks, trials, e))
         .collect();
     Ok(Locations::collect(results))
+}
+
+/// The checks of [`locate`] that need no data: the configuration, the
+/// models, and the trial depths against the top of the P model.
+pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
+    config.validate()?;
+    model.validate()?;
+    let top = model.p.min_depth();
+    if config.trial_depths.iter().any(|&z| z < top) {
+        return Err(invalid(format!(
+            "trial depths must not be above the model top ({top} km)"
+        )));
+    }
+    Ok(())
 }
 
 /// Station quantities shared by all events.

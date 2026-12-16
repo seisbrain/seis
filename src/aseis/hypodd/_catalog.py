@@ -31,9 +31,10 @@ from aseis.core.relative import (
     station_codes,
 )
 from aseis.core.select import (
+    _preferred_rows,
     phase_picks,
     pick_weights,
-    preferred_origins,
+    reference_origins,
     relative_seconds,
 )
 from aseis.core.stations import StationsLike, channel_table, first_channels
@@ -61,7 +62,7 @@ SKIPPED = -1
 DT_TOLERANCE = 2e-6
 
 
-#: Whether :class:`PickWeightChangeWarning` was shown.
+#: Whether `PickWeightChangeWarning` was shown.
 _weight_change_shown = False
 
 
@@ -125,16 +126,9 @@ def _preferred_magnitudes(tables: T.EventTables) -> pd.Series:
     mags = tables.magnitudes
     if not len(mags):
         return pd.Series(np.nan, index=pd.Index(tables.events["event_id"]))
-    order = pd.DataFrame(
-        {
-            "event_id": mags["event_id"].to_numpy(dtype=object),
-            "rank": mags["preferred"].to_numpy().astype(int),
-            "pos": np.arange(len(mags)),
-        }
-    ).sort_values(["event_id", "rank", "pos"])
-    best = order.drop_duplicates("event_id", keep="last")
-    values = mags["mag"].to_numpy(dtype=np.float64)[best["pos"].to_numpy()]
-    by_event = pd.Series(values, index=pd.Index(best["event_id"]))
+    best = _preferred_rows(mags)
+    values = mags["mag"].to_numpy(dtype=np.float64)[best]
+    by_event = pd.Series(values, index=pd.Index(mags["event_id"].iloc[best]))
     return by_event.reindex(pd.Index(tables.events["event_id"]))
 
 
@@ -156,7 +150,7 @@ class Inputs:
     #: depth in m below the datum; errors in m; NaN when unknown).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
-    #: (:func:`aseis.core.select.preferred_origins`).
+    #: (`aseis.core.select.preferred_origins()`).
     origins: pd.DataFrame
     #: (network, station) of each station row.
     station_keys: list[tuple[str, str]]
@@ -216,21 +210,12 @@ def collect(
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)
-    origins = preferred_origins(tables)
-    pos = pd.Index(origins.index).get_indexer(ids)
-    o = origins.iloc[np.maximum(pos, 0)] if len(origins) else None
+    ref = reference_origins(tables)
 
     def value(name):
-        if o is None:
-            return np.full(len(ids), np.nan)
-        v = o[name].to_numpy(dtype=np.float64)
-        return np.where(pos >= 0, v, np.nan)
+        return ref[name].to_numpy(dtype=np.float64)
 
-    if o is None:
-        ns = np.full(len(ids), np.iinfo(np.int64).min)
-    else:
-        ns = o["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-        ns = np.where(pos >= 0, ns, np.iinfo(np.int64).min)
+    ns = ref["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
     lat, lon, depth = value("latitude"), value("longitude"), value("depth")
     missing = {
         "time": ns == np.iinfo(np.int64).min,
@@ -241,7 +226,7 @@ def collect(
     reasons = []
     for i in range(len(ids)):
         absent = [k for k, m in missing.items() if m[i]]
-        if pos[i] < 0 or len(absent) == len(missing):
+        if len(absent) == len(missing):
             reasons.append("no origin")
         else:
             reasons.append(f"no {', '.join(absent)} in its origin" if absent else "")
@@ -270,7 +255,7 @@ def collect(
         rows=rows,
         event_ids=ids[rows],
         events={k: np.ascontiguousarray(v) for k, v in cols.items()},
-        origins=origins.loc[ids[rows]] if len(rows) else origins.iloc[:0],
+        origins=ref.iloc[rows].set_index("event_id", drop=False),
         station_keys=keys,
         codes=codes,
         stations=station_columns,

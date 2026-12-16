@@ -35,16 +35,26 @@ def preferred_origins(tables) -> pd.DataFrame:
     origins = tables.origins
     if not len(origins):
         return origins.set_index("event_id", drop=False)
-    rank = np.where(origins["preferred"].to_numpy(), 1, 0)
-    order = pd.DataFrame({"rank": rank, "pos": np.arange(len(origins))})
-    keys = order.assign(event_id=origins["event_id"].to_numpy())
-    best = keys.sort_values(["event_id", "rank", "pos"]).drop_duplicates(
-        "event_id", keep="last"
-    )
-    out = origins.iloc[best["pos"].to_numpy()]
+    out = origins.iloc[_preferred_rows(origins)]
     events = pd.Index(tables.events["event_id"])
     out = out.iloc[np.argsort(events.get_indexer(out["event_id"]), kind="stable")]
     return out.set_index("event_id", drop=False)
+
+
+def _preferred_rows(rows: pd.DataFrame) -> np.ndarray:
+    """
+    The position in ``rows`` (``event_id`` and ``preferred`` columns) of
+    one row per event id, in event-id order: its preferred row, else the
+    last one listed.
+    """
+    order = pd.DataFrame(
+        {
+            "event_id": rows["event_id"].to_numpy(),
+            "rank": np.where(rows["preferred"].to_numpy(), 1, 0),
+            "pos": np.arange(len(rows)),
+        }
+    ).sort_values(["event_id", "rank", "pos"])
+    return order.drop_duplicates("event_id", keep="last")["pos"].to_numpy()
 
 
 def reference_origins(tables) -> pd.DataFrame:
@@ -115,7 +125,7 @@ def _arrow_strings(values):
     return chunked.combine_chunks() if chunked.num_chunks != 1 else chunked.chunk(0)
 
 
-#: The kinds that :func:`_arrow_phase_codes` codes refer to.
+#: The kinds that `_arrow_phase_codes()` codes refer to.
 _KINDS = np.array(["P", "S", ""], dtype=object)
 
 
@@ -226,6 +236,26 @@ def derived_uncertainty(uncertainty, lower, upper) -> np.ndarray:
     return np.where(np.isnan(unc), side, unc)
 
 
+def _reference_arrivals(tables) -> pd.DataFrame:
+    """
+    The arrivals of each event's reference origin (`preferred_origins()`),
+    the last one of each event and pick.
+    """
+    arrivals = tables.arrivals
+    if not len(arrivals):
+        return arrivals
+    ref = preferred_origins(tables)
+    # (event, origin) keys: origin ids may repeat across events.
+    arr = arrivals[
+        isin(
+            keys(arrivals, "event_id", "origin_id"),
+            keys(ref, "event_id", "resource_id"),
+        )
+    ]
+    # Arrivals name picks of their own event only.
+    return arr.drop_duplicates(["event_id", "pick_id"], keep="last")
+
+
 def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataFrame:
     """
     The picks of the given phases, with a ``phase`` column (P or S, by
@@ -250,16 +280,7 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     weight = np.full(len(picks), np.nan)
     arrival_id = np.full(len(picks), "", dtype=object)
     if len(tables.arrivals):
-        ref = preferred_origins(tables)
-        # (event, origin) keys: origin ids may repeat across events.
-        arr = tables.arrivals[
-            isin(
-                keys(tables.arrivals, "event_id", "origin_id"),
-                keys(ref, "event_id", "resource_id"),
-            )
-        ]
-        # Arrivals name picks of their own event only.
-        arr = arr.drop_duplicates(["event_id", "pick_id"], keep="last")
+        arr = _reference_arrivals(tables)
         pos = pd.Index(keys(arr, "event_id", "pick_id")).get_indexer(
             keys(picks, "event_id", "resource_id")
         )

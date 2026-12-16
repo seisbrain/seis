@@ -21,6 +21,7 @@ from obspy import Stream, Trace
 from aseis._aseis import source as _src
 from aseis.core import tables as T
 from aseis.core import warnings as aw
+from aseis.core._traces import split_traces
 from aseis.core.params import Defaults, reject_unknown
 from aseis.core.velocity import velocity_at
 from aseis.source import _catalog as C
@@ -200,10 +201,10 @@ def seismic_moment(mw):
 
 def energy_magnitude(energy):
     """
-    Energy magnitude of radiated energies, IASPEI (2013):
-    ``Me = (2/3) (log10 Er - 4.4)``. (Choy & Boatwright, 1995, use
-    ``(2/3) log10 Er - 2.9``, with the constant 2.933 rounded: 0.033
-    lower.)
+    Energy magnitude of radiated energies (Choy & Boatwright, 1995):
+    ``Me = (2/3) (log10 Er - 4.4)``, their regression
+    ``log10 Er = 4.4 + 1.5 Ms`` with Me for Ms. (The NEIC's earlier
+    ``(2/3) log10 Er - 2.9`` rounds the constant 2.933: 0.033 lower.)
 
     Parameters
     ----------
@@ -565,7 +566,7 @@ def spectra(
     )
     T.check_input(catalog)
     tables = T.to_tables(catalog)
-    traces = C.traces_of(stream)
+    traces = split_traces(stream)
     rows = _spectra_rows(tables, traces, phase, window_length, pre, noise_pre)
     data, rates = _trace_inputs(traces)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
@@ -1237,7 +1238,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     >>> float(asrc.peak_ground_motion(obspy.Stream([tr])).peak[0])
     2.0
     """
-    traces = C.traces_of(stream)
+    traces = split_traces(stream)
     out = _src.peaks([C.data(tr) for tr in traces])
     times = np.array(
         [
@@ -1328,7 +1329,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
         codes), ``larger``, ``geometric_mean``, ``vector_sum``,
         ``rotd50`` and ``rotd100``.
     """
-    traces = C.traces_of(stream)
+    traces = split_traces(stream)
     pairs: dict[tuple, dict[str, list[Trace]]] = {}
     for tr in traces:
         st = tr.stats
@@ -1381,7 +1382,7 @@ def wood_anderson(stream, *, motion=None) -> Stream:
         New traces of Wood-Anderson displacement (m), the stats copied.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
-    traces = C.traces_of(stream)
+    traces = split_traces(stream)
     data, rates = _trace_inputs(traces)
     out = _src.wood_anderson(data, rates, **params)
     return Stream(
@@ -1512,7 +1513,7 @@ def local_magnitudes(
     refs = C.origins(tables)
     picks = C.station_picks(tables)
     picks = picks[picks["event_id"].isin(refs.index)]
-    traces = C.traces_of(stream)
+    traces = split_traces(stream)
     index = C.stream_index(traces)
     rows, missing = [], []
     for pk in picks.itertuples(index=False):

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Stream, Trace
+from obspy import Trace
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
@@ -41,14 +41,6 @@ def checked_model(velocity_model) -> xr.Dataset:
         only_1d="use a 1D model of the source region",
     )
     return check_layered_model(model)
-
-
-def traces_of(stream) -> list[Trace]:
-    """The traces of a Stream, Trace or sequence of traces, split at gaps."""
-    st = Stream([stream]) if isinstance(stream, Trace) else Stream(list(stream))
-    if any(np.ma.is_masked(tr.data) for tr in st):
-        st = st.split()
-    return list(st)
 
 
 def data(tr: Trace) -> np.ndarray:

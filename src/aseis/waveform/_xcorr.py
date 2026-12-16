@@ -14,6 +14,7 @@ import pandas as pd
 
 from aseis._aseis import xcorr as _xcorr
 from aseis.core import warnings as aw
+from aseis.core._traces import array_rows, rates, split_traces
 from aseis.core.params import Defaults
 from aseis.core.relative import dt_table, pick_pairs
 from aseis.waveform._warnings import MissingWaveformWarning
@@ -49,17 +50,11 @@ def _array_traces(data) -> list[np.ndarray]:
     """A 1-D array, the rows of a 2-D array, or a sequence of 1-D arrays, as
     float64 arrays (not copied when already float64 and not masked; masked
     samples become NaN)."""
-    if isinstance(data, np.ndarray) and data.ndim in (1, 2):
-        rows = [data] if data.ndim == 1 else list(data)
-    elif isinstance(data, np.ndarray):
-        raise ValueError(f"data must be 1-D or 2-D, not {data.ndim}-D")
-    else:
-        rows = list(data)
     return [
         np.ma.filled(r.astype(np.float64), np.nan)
         if np.ma.isMaskedArray(r)
         else np.asarray(r, dtype=np.float64)
-        for r in rows
+        for r in array_rows(data)
     ]
 
 
@@ -166,11 +161,9 @@ def correlation_differential_times_arrays(
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     arrays = _array_traces(data)
-    rate = np.asarray(sampling_rate, dtype=np.float64)
-    rate = np.full(len(arrays), float(rate)) if rate.ndim == 0 else rate
     return _xcorr.measure(
         arrays,
-        np.ascontiguousarray(rate),
+        rates(sampling_rate, len(arrays)),
         np.asarray(trace_1, dtype=np.int64),
         np.asarray(index_1, dtype=np.float64),
         np.asarray(trace_2, dtype=np.int64),
@@ -200,17 +193,6 @@ def _channels(channels: Mapping[str, str] | None) -> dict[str, str]:
             )
         rule[phase] = letters
     return {phase: letters.upper() for phase, letters in rule.items()}
-
-
-def _traces(stream) -> list[obspy.Trace]:
-    """The traces of a Stream, Trace or sequence of traces, split at gaps
-    (masked samples)."""
-    if isinstance(stream, obspy.Trace):
-        stream = [stream]
-    st = obspy.Stream(list(stream))
-    if any(np.ma.is_masked(tr.data) for tr in st):
-        st = st.split()
-    return list(st)
 
 
 def _text(values) -> list[str]:
@@ -420,7 +402,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    traces = _traces(stream)
+    traces = split_traces(stream)
     lookup = _Lookup(traces)
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),

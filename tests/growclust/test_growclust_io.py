@@ -8,19 +8,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from aseis._aseis import growclust as _growclust
+from growclust_helpers import read_vzmodel
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import aseis.io as aio
 from aseis.core.velocity import layer_nodes
 from aseis.growclust import io
 from aseis.testing import make_synthetic_dataset
-
-
-def read_vzmodel(path, **options):
-    """GrowClust's velocity model file, read by aseis.io."""
-    return aio.read_velocity_model(path, format="growclust.vzmodel", **options)
-
 
 EVLIST = """\
 2012 10 13 5 53 3.920 39.66333 -119.68800 7.500 0.01 0.000 0.000 0.000 956586

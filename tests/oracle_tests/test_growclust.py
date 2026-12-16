@@ -29,11 +29,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from growclust_helpers import COMMENT, with_arrays
+from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
 from shared import requires_reference
 
-import aseis.io as aio
 from aseis.core.programs import run_program
 from aseis.core.velocity import layered_model
 from aseis.growclust import catalog_differential_times, io, relocate, relocate_tables
@@ -42,12 +41,6 @@ from aseis.reference.growclust import relocate as reference
 from aseis.reference.growclust.core import DEFAULTS as CONTROL
 from aseis.reference.growclust.core import control_file, write_inputs
 from aseis.testing import make_synthetic_dataset
-
-
-def read_vzmodel(path, **options):
-    """GrowClust's velocity model file, read by aseis.io."""
-    return aio.read_velocity_model(path, format="growclust.vzmodel", **options)
-
 
 pytestmark = requires_reference("growclust")
 

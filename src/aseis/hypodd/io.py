@@ -501,8 +501,8 @@ def velocity_model_of(inp: dict, name: str) -> xr.Dataset:
     return layered_model(top, inp["model_vp"], inp["model_vs"])
 
 
-#: The hypoDD.inp parameters that :func:`read_inputs` passes on, under the
-#: names of :func:`aseis.hypodd.relocate_tables`.
+#: The hypoDD.inp parameters that `read_inputs()` passes on, under the
+#: names of `aseis.hypodd.relocate_tables()`.
 INPUT_PARAMETERS = (
     "phases",
     "max_distance",

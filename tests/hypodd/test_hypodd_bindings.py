@@ -216,6 +216,12 @@ def test_input_validation(arrays):
         reloc(ev, st_, np.array([0.0, 0.0]), np.ones(2), np.ones(2), catalog_dt=ct)
     with pytest.raises(ValueError, match="needs the column"):
         reloc(ev, st_, top, vp, vs, cross_dt={"dt": np.zeros(1)})
+    # check_params checks a model given first, as relocate does.
+    _hypodd.check_params(data="cc", model=(top, vp, vs), phases="P")
+    with pytest.raises(ValueError, match="velocities"):
+        _hypodd.check_params(model=(top, vp, -vs), phases="Q")
+    with pytest.raises(ValueError, match="phases"):
+        _hypodd.check_params(model=(top, vp, vs), phases="Q")
     with pytest.raises(ValueError, match="source_x has 1 elements but phase has 2"):
         _hypodd.travel_times(
             top, vp, vs, np.zeros(2, dtype=np.int64), *[np.zeros(1)] * 6

@@ -27,13 +27,13 @@ import aseis.io as aio
 from aseis._aseis import pyocto as _po
 from aseis.core.velocity import require_1d, velocity_at
 
-#: A 1D travel-time table (:class:`aseis._aseis.pyocto.TravelTimeTable`):
+#: A 1D travel-time table (`aseis._aseis.pyocto.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``delta`` m by epicentral
 #: distance and depth below the station. ``TravelTimeTable.read(path)``
 #: and ``table.write(path)`` use PyOcto's binary file format.
 TravelTimeTable = _po.TravelTimeTable
 
-#: A model of the associator (:class:`aseis._aseis.pyocto.TravelTimeModel`):
+#: A model of the associator (`aseis._aseis.pyocto.TravelTimeModel`):
 #: ``TravelTimeModel.homogeneous``, ``.table`` or ``.station_tables``.
 TravelTimeModel = _po.TravelTimeModel
 

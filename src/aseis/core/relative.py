@@ -19,14 +19,14 @@ from aseis.core.checks import require_columns
 #: weight is the observation's quality weight (0 to 1).
 DT_COLUMNS = ["event_id_1", "event_id_2", "network", "station", "phase", "dt", "weight"]
 
-#: The columns of the differential time tables made here: :data:`DT_COLUMNS`
+#: The columns of the differential time tables made here: `DT_COLUMNS`
 #: and two optional ones. ``cc`` is the cross-correlation coefficient, in
 #: [-1, 1], NaN where none was measured. ``kind`` is where the row came
-#: from (:data:`DT_KINDS`): ``"ct"`` a catalog differential time (HypoDD's
+#: from (`DT_KINDS`): ``"ct"`` a catalog differential time (HypoDD's
 #: dt.ct), ``"cc"`` a waveform cross-correlation one (dt.cc), so a "cc" row
 #: with ``cc`` NaN is a failed correlation, not a catalog time. GrowClust
 #: reads ``cc`` as its rxcor (``min_cc`` selects on it; 1.0 where NaN,
-#: :func:`growclust_rxcor`); ``weight`` is never read as a correlation.
+#: `growclust_rxcor()`); ``weight`` is never read as a correlation.
 DT_ALL_COLUMNS = [*DT_COLUMNS, "cc", "kind"]
 
 #: The values of ``kind``: catalog ("ct") and cross-correlation ("cc").

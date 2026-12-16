@@ -208,6 +208,32 @@ def guarded(obj, inventory, run):
                 s.value, s.frequency = numbers
 
 
+def run(
+    obj, name: str, done, inplace: bool, rust: bool, inventory, args=(), kwargs=None
+):
+    """
+    ``Trace.<name>`` or ``Stream.<name>`` (``name``: ``"remove_response"``
+    with its other arguments ``args`` and ``kwargs``, or
+    ``"remove_sensitivity"``) of the trace or stream ``obj``: with
+    ``rust`` the traces of the Rust path as ``done(traces, inplace)``,
+    else (or when it takes ObsPy's code) ObsPy's method, `guarded()`.
+    """
+    kwargs = kwargs or {}
+    traces = obj.traces if isinstance(obj, obspy.Stream) else [obj]
+    if rust:
+        if name == "remove_response":
+            out = remove_response(traces, inplace, inventory, *args, kwargs)
+        else:
+            out = remove_sensitivity(traces, inplace, inventory)
+        if out is not None:
+            return done(out, inplace)
+    return guarded(
+        obj,
+        inventory,
+        lambda: _core._fallback(obj, name, inplace, inventory, *args, **kwargs),
+    )
+
+
 def remove_response(
     traces: Sequence[obspy.Trace],
     inplace: bool,
@@ -297,11 +323,11 @@ def remove_response(
         for k, i in enumerate(rest):
             outs[i] = _store(traces[i], res["arrays"][k], arrays[k], inplace, info)
         # (Attributed to the caller of the Trace or Stream method.)
-        warn_diagnostics(res, names, hide, stacklevel=3)
+        warn_diagnostics(res, names, hide, stacklevel=4)
     for i, data in polynomial_out.items():
         outs[i] = _attach(traces[i], data, inplace, info)
-    warn("several", several, 3)
-    warn("gain", no_gain, 3)
+    warn("several", several, 4)
+    warn("gain", no_gain, 4)
     return outs
 
 
@@ -344,5 +370,5 @@ def remove_sensitivity(
         _store(tr, arr, given, inplace, info)
         for tr, arr, given in zip(traces, res["arrays"], arrays, strict=True)
     ]
-    warn("several", several, 3)
+    warn("several", several, 4)
     return outs

@@ -19,7 +19,12 @@ from aseis.core._keys import id_strings
 from aseis.core.checks import require_columns
 from aseis.core.params import Defaults, reject_unknown
 from aseis.core.proj import Projection, as_projection
-from aseis.core.relative import DT_COLUMNS, check_differential_times, dt_events
+from aseis.core.relative import (
+    DT_COLUMNS,
+    check_differential_times,
+    dt_events,
+    growclust_rxcor,
+)
 from aseis.core.stations import StationsLike, channel_table, first_channels
 from aseis.core.times import checked_ns, epoch_seconds
 from aseis.core.velocity import (
@@ -822,28 +827,19 @@ def _kind_missing(dts: pd.DataFrame) -> np.ndarray:
     return kind.isna().to_numpy() | (kind.to_numpy(dtype=object) == "")
 
 
-def _rxcor(
-    cc: np.ndarray, kind: np.ndarray, inferred: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
+def _rxcor(dts: pd.DataFrame, inferred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
-    GrowClust's rxcor of each differential time and the failed
-    correlations: ``cc`` as given, and 1.0 where NaN for a catalog time
-    (``kind`` "ct"), which counts as fully correlated. A cross-correlation
-    time (``kind`` "cc") with ``cc`` NaN is a failed correlation: those
-    rows are returned to be left out, with a
-    `MissingCorrelationWarning` that counts them. ``cc`` outside
-    [-1, 1] (infinite included) is a ValueError. Rows without a ``kind``
-    (``inferred``) and with ``cc`` NaN read as catalog times; next to
-    cross-correlation rows they warn too.
+    GrowClust's rxcor of each checked differential time
+    (`aseis.core.relative.growclust_rxcor()`: ``cc`` in [-1, 1] as given,
+    1.0 where NaN) and the failed correlations: a cross-correlation time
+    (``kind`` "cc") with ``cc`` NaN is a failed correlation: those rows are
+    returned to be left out, with a `MissingCorrelationWarning` that
+    counts them. Rows without a ``kind`` (``inferred``) and with ``cc`` NaN
+    read as catalog times; next to cross-correlation rows they warn too.
     """
-    bad = np.flatnonzero(np.abs(cc) > 1.0)  # infinite included, NaN not
-    if len(bad):
-        raise ValueError(
-            f"cc must lie in [-1, 1], or be NaN where no correlation was "
-            f"measured; {len(bad)} differential time(s) are not, e.g. "
-            f"{float(cc[bad[0]])} in row {bad[0]}"
-        )
-    catalog = kind == "ct"
+    cc = dts["cc"].to_numpy(np.float64)
+    rxcor = growclust_rxcor(pd.DataFrame({"cc": cc}, copy=False))
+    catalog = dts["kind"].to_numpy(dtype=object) == "ct"
     missing = np.isnan(cc)
     failed = missing & ~catalog
     if failed.any():
@@ -861,7 +857,7 @@ def _rxcor(
             "while others are cross-correlation times; give kind 'cc' to leave "
             "out failed correlations",
         )
-    return np.where(missing, 1.0, cc), failed
+    return rxcor, failed
 
 
 def _inputs(
@@ -883,9 +879,7 @@ def _inputs(
     _check_cc(dts)
     inferred = _kind_missing(dts)
     dts = check_differential_times(dts)
-    rxcor, failed = _rxcor(
-        dts["cc"].to_numpy(np.float64), dts["kind"].to_numpy(dtype=object), inferred
-    )
+    rxcor, failed = _rxcor(dts, inferred)
     # The station-level coordinates: each station's first channel
     # (aseis.core.select.join_stations' rule for rows without a channel).
     first = first_channels(channel_table(stations))

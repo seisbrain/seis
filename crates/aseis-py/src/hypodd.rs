@@ -464,18 +464,30 @@ fn placeholder_model() -> PyResult<LayeredModel> {
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value or an
 /// invalid combination (``HypoddConfig::validate``). ``data`` (``"cc"``,
 /// ``"ct"`` or ``"both"``, the differential times that will be given)
-/// chooses the default iteration sets. The velocity model is not checked.
+/// chooses the default iteration sets. ``model``, the ``(model_top,
+/// model_vp, model_vs)`` arrays of :func:`relocate`, is checked first, as
+/// :func:`relocate` checks it; by default no model is checked.
 #[pyfunction]
-#[pyo3(signature = (*, data="both", iterations=None, event_ids=None, **params))]
+#[pyo3(signature = (*, data="both", model=None, iterations=None, event_ids=None, **params))]
 fn check_params(
     data: &str,
+    model: Option<(
+        PyReadonlyArray1<'_, f64>,
+        PyReadonlyArray1<'_, f64>,
+        PyReadonlyArray1<'_, f64>,
+    )>,
     iterations: Option<PyReadonlyArray2<'_, f64>>,
     event_ids: Option<PyReadonlyArray1<'_, i64>>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
+    let data = data_of(data)?;
+    let model = match &model {
+        Some((top, vp, vs)) => self::model(top, vp, vs)?,
+        None => placeholder_model()?,
+    };
     hypodd_config(
-        data_of(data)?,
-        placeholder_model()?,
+        data,
+        model,
         view_opt(&iterations, "iterations")?,
         view_opt(&event_ids, "event_ids")?,
         params,

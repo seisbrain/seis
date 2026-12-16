@@ -23,7 +23,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pytest
-from shared import Unreadable, as_kind
+from shared import Unreadable, as_kind, doc_sections, parameter_entries
 
 from aseis.core import tables as T
 from aseis.core.params import Defaults
@@ -390,20 +390,6 @@ def test_defaults_are_read_only(prog):
     assert all(signature[n].default is None for n in named), named
 
 
-def _sections(doc: str) -> dict[str, list[str]]:
-    """The numpydoc sections of a docstring: title to lines."""
-    lines = inspect.cleandoc(doc).splitlines()
-    out: dict[str, list[str]] = {"": []}
-    title = ""
-    for k, line in enumerate(lines):
-        if k + 1 < len(lines) and set(lines[k + 1]) == {"-"} and line.strip():
-            title = line.strip()
-            out[title] = []
-        elif set(line) != {"-"}:
-            out[title].append(line)
-    return out
-
-
 def _public_callables() -> list[str]:
     """``package.name`` of every public function (not class) of the
     packages of :data:`DOC_PACKAGES` with a Parameters section."""
@@ -414,7 +400,7 @@ def _public_callables() -> list[str]:
             obj = getattr(module, name)
             if not callable(obj) or isinstance(obj, type):
                 continue
-            if "Parameters" in _sections(obj.__doc__ or ""):
+            if "Parameters" in doc_sections(obj.__doc__ or ""):
                 names.append(f"{package}.{name}")
     return names
 
@@ -423,12 +409,7 @@ def documented_parameters_match(obj) -> bool:
     """Whether the Parameters entries of ``obj``'s docstring (an entry may
     name several, ``a, b : type``) are exactly its signature's parameters:
     ``*args`` and ``**kwargs`` may be documented (as ``**kwargs``) or not."""
-    entries = {
-        n.strip()
-        for line in _sections(obj.__doc__)["Parameters"]
-        if line and not line[0].isspace()
-        for n in line.split(" : ")[0].split(",")
-    }
+    entries = set(parameter_entries(doc_sections(obj.__doc__)))
     params, variadic = set(), set()
     for p in inspect.signature(obj).parameters.values():
         if p.kind == p.VAR_POSITIONAL:

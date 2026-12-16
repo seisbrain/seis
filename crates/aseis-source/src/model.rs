@@ -23,9 +23,10 @@ pub fn seismic_moment(mw: f64) -> f64 {
     10f64.powf(1.5 * mw + 9.1)
 }
 
-/// Energy magnitude of a radiated energy `er` (J), the IASPEI (2013)
-/// standard: `Me = (2/3) (log10 Er - 4.4)` (Choy & Boatwright, 1995, with
-/// the constant IASPEI adopted). NaN for `er <= 0` or NaN.
+/// Energy magnitude of a radiated energy `er` (J):
+/// `Me = (2/3) (log10 Er - 4.4)`, the regression `log10 Er = 4.4 + 1.5 Ms`
+/// of Choy & Boatwright (1995) with Me for Ms (NMSOP-2 IS 3.6, eq. 11).
+/// NaN for `er <= 0` or NaN.
 #[must_use]
 pub fn energy_magnitude(er: f64) -> f64 {
     if er > 0.0 {

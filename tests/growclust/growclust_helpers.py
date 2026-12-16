@@ -13,6 +13,7 @@ from hypothesis.extra.numpy import arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Origin
 
+import aseis.io as aio
 from aseis.core.grid import make_grid, station_label
 from aseis.core.proj import Projection
 from aseis.core.velocity import layer_nodes
@@ -283,3 +284,8 @@ def with_arrays(call, *args, **kwargs):
     return shared.spy_arrays(
         "aseis.growclust.core.relocate_arrays", call, *args, **kwargs
     )
+
+
+def read_vzmodel(path, **options):
+    """GrowClust's velocity model file, read by aseis.io."""
+    return aio.read_velocity_model(path, format="growclust.vzmodel", **options)

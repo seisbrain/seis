@@ -75,8 +75,8 @@ They differ from `DEFAULTS` in ``trial_depth`` (7000 m) and
 ``reading_error`` (0.15 s).
 """
 
-#: The location settings: the keywords both :func:`locate_arrays` and
-#: :func:`locate` take, with the binding's names.
+#: The location settings: the keywords both `locate_arrays()` and
+#: `locate()` take, with the binding's names.
 _SETTINGS = (
     "trial_depth",
     "fix_depth",
@@ -409,7 +409,7 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
     ``(velocity_model, s_velocity_model, vp_vs)`` with a path
     ``velocity_model`` read (`aseis.io.as_velocity_model()`), its CRH
     options from ``vp_vs`` and ``s_velocity_model`` (the S CRH file), which
-    it takes; other models as given.
+    it takes; other models as given, a `read_crh` result as its model.
     """
     if isinstance(velocity_model, str | os.PathLike):
         options = {"vp_vs": vp_vs, "s_source": s_velocity_model}
@@ -426,25 +426,23 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
             "velocity_model (the P CRH file); with a CrustModel, give a "
             "CrustModel (aseis.hypoinverse.formats.read_crh)"
         )
+    if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
+        velocity_model = velocity_model[1]  # (name, model) from read_crh
     return velocity_model, s_velocity_model, vp_vs
 
 
-def _models(velocity_model, s_velocity_model, vp_vs, s_offset, has_s: bool):
-    """The P model and the S model keywords of ``locate_arrays``."""
+def _models(velocity_model, s_velocity_model, vp_vs, s_offset):
+    """The P model and the S model keywords of ``locate_arrays``; none for a
+    1D model (Dataset), whose S model `locate()` builds when needed."""
     for model in (velocity_model, s_velocity_model):
         require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
-    if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
-        velocity_model = velocity_model[1]  # (name, model) from read_crh
     if isinstance(velocity_model, xr.Dataset):
         if s_velocity_model is not None or vp_vs is not None or s_offset is not None:
             raise ValueError(
                 "a 1D velocity model (Dataset) has its own S velocities; "
                 "s_velocity_model, vp_vs and s_offset apply to CrustModel models"
             )
-        p = layered_model(velocity_model, "P")
-        # Built only when needed, so a model without usable S velocities
-        # still locates P-only catalogs.
-        return p, {"s_model": layered_model(velocity_model, "S")} if has_s else {}
+        return layered_model(velocity_model, "P"), {}
     if not isinstance(velocity_model, CrustModel):
         raise TypeError(
             "velocity_model must be a 1D velocity model (an xarray.Dataset, "
@@ -697,17 +695,19 @@ def locate(
     velocity_model, s_velocity_model, vp_vs = _model_path(
         velocity_model, s_velocity_model, vp_vs
     )
-    p_model, s_kw = _models(velocity_model, s_velocity_model, vp_vs, s_offset, False)
+    p_model, s_kw = _models(velocity_model, s_velocity_model, vp_vs, s_offset)
     # Bad settings and models fail before the catalog is read.
-    _check(p_model, s_kw, _binding(settings))
+    _hyp.check_params(p_model=p_model, **s_kw, **_binding(settings))
     inputs = _catalog.collect(
         catalog,
         stations,
         weight_thresholds=thresholds,
         use_catalog_trial=use_catalog_trial,
     )
-    if (inputs.picks["phase"] == "S").any():
-        s_kw = _models(velocity_model, s_velocity_model, vp_vs, s_offset, True)[1]
+    if isinstance(velocity_model, xr.Dataset) and (inputs.picks["phase"] == "S").any():
+        # Built only when needed, so a model without usable S velocities
+        # still locates P-only catalogs.
+        s_kw = {"s_model": layered_model(velocity_model, "S")}
     if use_catalog_trial:
         _catalog.trial_model_depths(inputs, p_model, **_binding(settings))
     out = locate_arrays(
@@ -721,24 +721,6 @@ def locate(
     fixed = bool(DEFAULTS.value("fix_depth", fix_depth))
     return T.output_results(
         catalog, inputs.tables, _results(inputs, out, fixed), inplace=inplace
-    )
-
-
-def _check(p_model, s_kw: dict, settings: dict) -> None:
-    """Raise ValueError for invalid settings or models (no events located)."""
-    empty_f, empty_i = np.zeros(0), np.zeros(0, dtype=np.int64)
-    _hyp.locate(
-        empty_f,
-        empty_f,
-        empty_f,
-        np.zeros(1, dtype=np.int64),
-        empty_i,
-        empty_i,
-        empty_f,
-        empty_i,
-        p_model=p_model,
-        **s_kw,
-        **settings,
     )
 
 

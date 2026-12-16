@@ -18,7 +18,7 @@
 | Quantity | Formula | Reference | Code |
 |---|---|---|---|
 | Moment magnitude | `Mw = (2/3)(log10 M0 − 9.1)`, M0 in N·m | IASPEI (2013), Standard practice for magnitude determination; Hanks & Kanamori (1979) | `model::moment_magnitude`, `seismic_moment` |
-| Energy magnitude | `Me = (2/3)(log10 Er − 4.4)`, Er in J (Choy & Boatwright, 1995, write `(2/3) log10 Er − 2.9`, with the constant 2.933 rounded: 0.033 lower) | IASPEI (2013); Choy & Boatwright (1995) | `model::energy_magnitude` |
+| Energy magnitude | `Me = (2/3)(log10 Er − 4.4)`, Er in J: Choy & Boatwright's regression `log10 Er = 4.4 + 1.5 Ms` with Me for Ms (the GFZ's and NEIC's form; the NEIC's earlier `(2/3) log10 Er − 2.9` rounds the constant 2.933: 0.033 lower) | Choy & Boatwright (1995); Choy & Boatwright (2012), NMSOP-2 IS 3.6, eqs. 9–11; Di Giacomo et al. (2010), GJI 180, eqs. 2–3 | `model::energy_magnitude` |
 | Brune spectrum | `M0(f) = M0 / (1 + (f/fc)²) · exp(−π f t*)`, fitted in magnitude units `Mw − (2/3) log10(1 + (f/fc)²) − (2/3) π f t* log10 e` | Brune (1970); SourceSpec `spectral_model` | `model::brune_magnitude` |
 | Moment coefficient | `4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F R)` | Aki & Richards (2002, eq. 4.97); SourceSpec `_displacement_to_moment` | `model::moment_coefficient` |
 | Geometric spreading | `r^n` (default n = 1); Boatwright: `r` within `r0`, then `r0 (r/r0)^γ(f)` with γ = 0.5 up to 0.2 Hz, `0.5 + 2 log10(5f)` up to 0.25 Hz, 0.7 above (as SourceSpec's `geom_spread_boatwright`) | Boatwright et al. (2002, eq. 8) | `model::Spreading` |

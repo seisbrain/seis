@@ -36,7 +36,15 @@ from obspy.core import event as _ev
 
 from aseis.core import warnings as aw
 from aseis.core._keys import isin, obsplus_schema
-from aseis.core.schema import OBJECT_CLASSES, SCHEMAS
+from aseis.core.schema import (
+    _ELLIPSOID,
+    _QUALITY_COUNTS,
+    _QUALITY_OTHER,
+    _UNCERTAINTY,
+    OBJECT_CLASSES,
+    ORIGIN_SCHEMA,
+    SCHEMAS,
+)
 from aseis.core.times import (
     _scalar_ns,
     checked_ns,
@@ -223,7 +231,7 @@ def _nslc(objs, out: dict, wids=None) -> None:
 
 
 #: The prefix of the key of an event without a resource id, followed by
-#: 16 hex digits of :func:`content_digest`.
+#: 16 hex digits of `content_digest()`.
 CONTENT_KEY_PREFIX = "smi:local/aseis/event/"
 
 
@@ -473,41 +481,16 @@ def _origin_columns(events, keys) -> dict:
     out["earth_model_id"] = _rids(_get(objs, "earth_model_id"))
     for name in ("origin_type", "region", "evaluation_mode", "evaluation_status"):
         out[name] = _texts(_get(objs, name))
-    quality = _get(objs, "quality")
-    for name in (
-        "associated_phase_count",
-        "used_phase_count",
-        "associated_station_count",
-        "used_station_count",
-        "depth_phase_count",
-        "standard_error",
-        "azimuthal_gap",
-        "secondary_azimuthal_gap",
-    ):
-        out[name] = _floats(_get(quality, name))
-    out["ground_truth_level"] = _texts(_get(quality, "ground_truth_level"))
-    for name in ("minimum_distance", "maximum_distance", "median_distance"):
-        out[name] = _floats(_get(quality, name))
     unc = _get(objs, "origin_uncertainty")
-    for name in (
-        "horizontal_uncertainty",
-        "min_horizontal_uncertainty",
-        "max_horizontal_uncertainty",
-        "azimuth_max_horizontal_uncertainty",
+    for parent, names in (
+        (_get(objs, "quality"), _QUALITY_COUNTS + _QUALITY_OTHER),
+        (unc, _UNCERTAINTY),
+        (_get(unc, "confidence_ellipsoid"), _ELLIPSOID),
     ):
-        out[name] = _floats(_get(unc, name))
-    out["preferred_description"] = _texts(_get(unc, "preferred_description"))
-    out["confidence_level"] = _floats(_get(unc, "confidence_level"))
-    ellipsoid = _get(unc, "confidence_ellipsoid")
-    for name in (
-        "semi_major_axis_length",
-        "semi_minor_axis_length",
-        "semi_intermediate_axis_length",
-        "major_axis_plunge",
-        "major_axis_azimuth",
-        "major_axis_rotation",
-    ):
-        out[name] = _floats(_get(ellipsoid, name))
+        for name in names:
+            values = _get(parent, name)
+            text = ORIGIN_SCHEMA[name] == "str"
+            out[name] = _texts(values) if text else _floats(values)
     out["composite_times"] = _models(
         _get(objs, "composite_times"), "composite_times", rids
     )
@@ -528,7 +511,7 @@ _PICK_ATTRS = (
     *_PICK_FLOATS,
     *(f"{n}_errors" for n in _PICK_FLOATS),
 )
-#: What :func:`aseis.core.events.pick_table` reads (``brief``).
+#: What `aseis.core.events.pick_table()` reads (``brief``).
 _PICK_BRIEF = ("time", "waveform_id", "time_errors", "phase_hint", "polarity", "onset")
 
 
@@ -1499,40 +1482,6 @@ def build_arrivals(df: pd.DataFrame, k) -> list:
     ]
 
 
-_QUALITY_INTS = (
-    "associated_phase_count",
-    "used_phase_count",
-    "associated_station_count",
-    "used_station_count",
-    "depth_phase_count",
-)
-_QUALITY_OTHER = (
-    "standard_error",
-    "azimuthal_gap",
-    "secondary_azimuthal_gap",
-    "ground_truth_level",
-    "minimum_distance",
-    "maximum_distance",
-    "median_distance",
-)
-_ELLIPSOID = (
-    "semi_major_axis_length",
-    "semi_minor_axis_length",
-    "semi_intermediate_axis_length",
-    "major_axis_plunge",
-    "major_axis_azimuth",
-    "major_axis_rotation",
-)
-_UNCERTAINTY = (
-    "horizontal_uncertainty",
-    "min_horizontal_uncertainty",
-    "max_horizontal_uncertainty",
-    "azimuth_max_horizontal_uncertainty",
-    "preferred_description",
-    "confidence_level",
-)
-
-
 def _optional(new, name: str, values: dict, **extra):
     return (
         new(name, **values, **extra)
@@ -1548,8 +1497,8 @@ def build_origins(df: pd.DataFrame, arrivals: dict[tuple, list], k) -> list:
     """
     c = _Columns(df, k)
     new = k.new
-    quality = [c.ints(n) for n in _QUALITY_INTS] + [c[n] for n in _QUALITY_OTHER]
-    q_names = _QUALITY_INTS + _QUALITY_OTHER
+    quality = [c.ints(n) for n in _QUALITY_COUNTS] + [c[n] for n in _QUALITY_OTHER]
+    q_names = _QUALITY_COUNTS + _QUALITY_OTHER
     ellipsoid = [c[n] for n in _ELLIPSOID]
     uncertainty = [c[n] for n in _UNCERTAINTY]
     errs = {n: c.errors(f"{n}_") for n in ("time", "latitude", "longitude", "depth")}

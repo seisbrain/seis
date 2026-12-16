@@ -423,13 +423,31 @@ fn defaults(py: Python<'_>, hypoinverse: bool) -> PyResult<Bound<'_, PyDict>> {
 /// Hypoinverse's own defaults with ``hypoinverse_defaults``) without any
 /// data: ``TypeError`` for an unknown name, ``ValueError`` for a bad value
 /// or an invalid combination (``Config::validate``, which :func:`locate`
-/// runs first). The models and the S model choice are not checked.
+/// runs first). With ``p_model``, the models and the S model choice
+/// (``s_model``, ``vp_vs``, ``s_offset``) are checked too, in the order
+/// :func:`locate` checks them; those need ``p_model``.
 #[pyfunction]
-#[pyo3(signature = (*, hypoinverse_defaults=false, **settings))]
-fn check_params(hypoinverse_defaults: bool, settings: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    config(settings, hypoinverse_defaults, "check_params")?
-        .validate()
-        .map_err(value_error)
+#[pyo3(signature = (
+    *, p_model=None, s_model=None, vp_vs=None, s_offset=None, hypoinverse_defaults=false,
+    **settings
+))]
+fn check_params(
+    p_model: Option<&Bound<'_, PyCrustModel>>,
+    s_model: Option<&Bound<'_, PyCrustModel>>,
+    vp_vs: Option<f64>,
+    s_offset: Option<f64>,
+    hypoinverse_defaults: bool,
+    settings: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    let cfg = config(settings, hypoinverse_defaults, "check_params")?;
+    match p_model {
+        Some(p) => aseis_hypoinverse::check(&cfg, &crust_model(p, s_model, vp_vs, s_offset)?),
+        None if s_model.is_some() || vp_vs.is_some() || s_offset.is_some() => {
+            return Err(value_error("s_model, vp_vs and s_offset need p_model"));
+        }
+        None => cfg.validate(),
+    }
+    .map_err(value_error)
 }
 
 /// P/S velocity ratio when neither `s_model` nor `vp_vs` is given.

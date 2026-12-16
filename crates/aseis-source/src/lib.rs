@@ -19,9 +19,9 @@
 //!
 //! # Modules
 //!
-//! * [`model`]: the Brune model in magnitude units, Mw and Me (IASPEI
-//!   2013), source radius, stress drop, radiation pattern, geometric
-//!   spreading and the moment coefficient.
+//! * [`model`]: the Brune model in magnitude units, Mw (IASPEI 2013) and
+//!   Me (Choy & Boatwright 1995), source radius, stress drop, radiation
+//!   pattern, geometric spreading and the moment coefficient.
 //! * [`spectrum`]: signal and noise displacement spectra with SourceSpec's
 //!   windowing, tapering, frequency-domain integration, log-frequency
 //!   smoothing and noise weights.

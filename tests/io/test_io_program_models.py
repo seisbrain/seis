@@ -25,7 +25,7 @@ from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.examples import make_synthetic
 from seis.io import grid as agrid
-from seis.locate.hypoinverse import formats as hpf
+from seis.locate.hypoinverse import io as hpf
 
 #: A Hypoinverse CRH file of P layers (tops from 0, two decimals).
 CRH = "model\n 5.00 0.00\n 6.00 4.00\n 6.60 15.0\n 8.00 30.0\n"
@@ -134,7 +134,7 @@ def test_hypoinverse(files, tmp_path):
     with pytest.raises(ValueError, match="s_offset apply to CrustModel"):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh", vp_vs=1.7, s_offset=1.0)
     with pytest.raises(ValueError, match="only with a path velocity_model"):
-        _, crust = hpf.read_crh(CRH)
+        _, crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
     with pytest.raises(ValueError, match="Hypoinverse supports 1D velocity models"):
         hypo.locate(tables, ds.inventory, files["3d"])
@@ -152,7 +152,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
     from seis.locate.hypoinverse._catalog import layered_model
 
     (tmp_path / "p.crh").write_text(CRH)
-    _, crust = hpf.read_crh(CRH)
+    _, crust = hpf.read_crh(text=CRH)
     model = aio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
     for key, value in layered_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
@@ -210,6 +210,11 @@ def test_hypodd(files):
         kw = dict(differential_times=dt, max_distance=200000.0, solver="svd")
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
+        # relocate_tables takes a path too (its Raises section says so)
+        pd.testing.assert_frame_equal(
+            hdd.relocate_tables(tables, ds.inventory, files["csv"], **kw),
+            hdd.relocate_tables(tables, ds.inventory, ds.model, **kw),
+        )
     args = ("P", [0.0], [0.0], [5000.0], [10000.0], [0.0], [0.0])
     got = hdd.travel_times(files["csv"], *args)
     for key, value in hdd.travel_times(ds.model, *args).items():

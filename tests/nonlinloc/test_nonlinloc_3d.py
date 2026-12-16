@@ -345,9 +345,11 @@ def test_model_checks(ex):
 def test_control_inputs_without_a_projection():
     """``TRANS NONE`` (or none) is the identity projection, which passed on
     keeps rectangular coordinates."""
-    inputs = nll.control_inputs(text="TRANS NONE\n")
+    inputs = nll.io.read_control_inputs(text="TRANS NONE\n")
     p = inputs["projection"]
-    assert p.kind == "identity" and nll.control_inputs(text="")["projection"] == p
+    assert (
+        p.kind == "identity" and nll.io.read_control_inputs(text="")["projection"] == p
+    )
     sta = pd.DataFrame(
         dict(
             network="XX",

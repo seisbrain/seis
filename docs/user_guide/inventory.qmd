@@ -54,12 +54,12 @@ import numpy as np
 import seis.inventory as ainv
 
 response = inv.get_response("BW.RJOB..EHZ", obspy.UTCDateTime(2009, 8, 24))
-f = ainv.fft_frequencies(t_samp=0.01, nfft=1024)
+f = ainv.evalresp_frequencies(t_samp=0.01, nfft=1024)
 h = ainv.response_spectrum(response, f, output="VEL")
 print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 ```
 
-`fft_frequencies` gives the grid of ObsPy's `get_evalresp_response`.
+`evalresp_frequencies` gives the grid of ObsPy's `get_evalresp_response`: `nfft // 2 + 1` points up to the Nyquist frequency, the real FFT's bins only for an even `nfft`.
 
 ## Coming from ObsPy
 

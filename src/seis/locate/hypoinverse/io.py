@@ -1,11 +1,20 @@
-"""Hypoinverse station, delay, crust model and archive (phase) files.
+"""
+Hypoinverse station, delay, crust model and archive (phase) files.
 
-Readers return dicts of columns: numbers as float64, int64 or bool arrays
-and text as pandas ``str`` arrays (Arrow-backed, moved from Rust without a
-copy; their values are Python ``str``). Writers take the same columns, and
-text as any sequence of ``str`` too: lists, numpy ``U`` arrays, pandas
-``str`` Series or pyarrow string arrays. The archive writer writes a phase
-file for locating (input fields only).
+`read_stations()`, `read_delays()`, `read_crh()`, `read_crt()` and
+`read_archive()` read one file as written (raw): dicts of its columns,
+numbers as float64, int64 or bool arrays and text as pandas ``str`` arrays
+(Arrow-backed, moved from Rust without a copy; their values are Python
+``str``), lengths in m (the files' km converted). Each takes a ``path`` (a
+path, ``bytes`` or a file object, compressed or not) or ``text=``.
+`read_inputs()` reads a station, archive and delay file as the arrays of
+`seis.locate.hypoinverse.locate_arrays()` (analysis-ready).
+
+Writers take the readers' columns, and text as any sequence of ``str``
+too: lists, numpy ``U`` arrays, pandas ``str`` Series or pyarrow string
+arrays; the file goes to ``path`` last, a path (written atomically) or a
+binary file object. The archive writer writes a phase file for locating
+(input fields only).
 """
 
 from __future__ import annotations
@@ -16,6 +25,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis._seis import hypoinverse as _hyp
+from seis.io._source import source_text, write_text
 
 if TYPE_CHECKING:
     from seis.locate.hypoinverse.core import CrustModel
@@ -32,14 +42,17 @@ def _text_arrays(columns: dict) -> dict:
     }
 
 
-def read_stations(text: str) -> dict:
+def read_stations(path=None, *, text: str | None = None) -> dict:
     """
-    Read a Hypoinverse station file (format #2).
+    Read a Hypoinverse station file (format #2) as written.
 
     Parameters
     ----------
-    text : str
-        The file's text.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        The file's text, instead of ``path``.
 
     Returns
     -------
@@ -48,7 +61,7 @@ def read_stations(text: str) -> dict:
         and location (text), latitude and longitude (degrees), elevation (m)
         and weight (0 to 1).
     """
-    return _text_arrays(_hyp.read_stations(text))
+    return _text_arrays(_hyp.read_stations(source_text(path, text=text)))
 
 
 def write_stations(
@@ -59,10 +72,11 @@ def write_stations(
     latitude,
     longitude,
     elevation,
+    path,
     *,
     weight=None,
     component=None,
-) -> str:
+) -> None:
     """
     Write a Hypoinverse station file (format #2) from columns.
 
@@ -74,17 +88,14 @@ def write_stations(
         Coordinates (degrees).
     elevation : numpy.ndarray of float64
         Elevations (m).
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     weight : numpy.ndarray of float64, optional
         Weights in whole tenths from 0 to 1 (default 1).
     component : sequence of str, optional
         One-letter component codes (default blank).
-
-    Returns
-    -------
-    str
-        The file's text.
     """
-    return _hyp.write_stations(
+    text = _hyp.write_stations(
         station,
         network,
         channel,
@@ -95,26 +106,30 @@ def write_stations(
         weight=weight,
         component=component,
     )
+    write_text(path, text)
 
 
-def read_delays(text: str) -> dict:
+def read_delays(path=None, *, text: str | None = None) -> dict:
     """
-    Read a Hypoinverse station delay file.
+    Read a Hypoinverse station delay file as written.
 
     Parameters
     ----------
-    text : str
-        The file's text (it has no header line).
+    path : str, os.PathLike, bytes or file object, optional
+        The file (it has no header line): a path, its contents, or a
+        binary or text file object (compressed or not).
+    text : str, optional
+        The file's text, instead of ``path``.
 
     Returns
     -------
     dict
         Columns: station and network (text) and delay (s).
     """
-    return _text_arrays(_hyp.read_delays(text))
+    return _text_arrays(_hyp.read_delays(source_text(path, text=text)))
 
 
-def write_delays(station, network, delay) -> str:
+def write_delays(station, network, delay, path) -> None:
     """
     Write a Hypoinverse station delay file from columns.
 
@@ -124,33 +139,33 @@ def write_delays(station, network, delay) -> str:
         Codes of each row.
     delay : numpy.ndarray of float64
         Delays (s).
-
-    Returns
-    -------
-    str
-        The file's text.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    return _hyp.write_delays(station, network, delay)
+    write_text(path, _hyp.write_delays(station, network, delay))
 
 
-def read_crh(text: str) -> tuple[str, CrustModel]:
+def read_crh(path=None, *, text: str | None = None) -> tuple[str, CrustModel]:
     """
-    Read a Hypoinverse CRH (layered) model file.
+    Read a Hypoinverse CRH (layered) model file as written.
 
     Parameters
     ----------
-    text : str
-        The file's text.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        The file's text, instead of ``path``.
 
     Returns
     -------
     tuple of (str, CrustModel)
         The model's name and the model.
     """
-    return _hyp.read_crh(text)
+    return _hyp.read_crh(source_text(path, text=text))
 
 
-def write_crh(name: str, model: CrustModel) -> str:
+def write_crh(name: str, model: CrustModel, path) -> None:
     """
     Write a layered model as a Hypoinverse CRH file.
 
@@ -160,33 +175,33 @@ def write_crh(name: str, model: CrustModel) -> str:
         The model's name (the file's first line).
     model : CrustModel
         A layered model (``CrustModel.layered``).
-
-    Returns
-    -------
-    str
-        The file's text.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    return _hyp.write_crh(name, model)
+    write_text(path, _hyp.write_crh(name, model))
 
 
-def read_crt(text: str) -> CrustModel:
+def read_crt(path=None, *, text: str | None = None) -> CrustModel:
     """
-    Read a Hypoinverse CRT (travel-time table) model file.
+    Read a Hypoinverse CRT (travel-time table) model file as written.
 
     Parameters
     ----------
-    text : str
-        The file's text.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        The file's text, instead of ``path``.
 
     Returns
     -------
     CrustModel
         The table model.
     """
-    return _hyp.read_crt(text)
+    return _hyp.read_crt(source_text(path, text=text))
 
 
-def write_crt(model: CrustModel) -> str:
+def write_crt(model: CrustModel, path) -> None:
     """
     Write a travel-time table model as a Hypoinverse CRT file.
 
@@ -194,23 +209,23 @@ def write_crt(model: CrustModel) -> str:
     ----------
     model : CrustModel
         A table model (``CrustModel.table``).
-
-    Returns
-    -------
-    str
-        The file's text.
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object.
     """
-    return _hyp.write_crt(model)
+    write_text(path, _hyp.write_crt(model))
 
 
-def read_archive(text: str) -> dict:
+def read_archive(path=None, *, text: str | None = None) -> dict:
     """
-    Read a Hypoinverse Y2000 archive (phase) file.
+    Read a Hypoinverse Y2000 archive (phase) file as written.
 
     Parameters
     ----------
-    text : str
-        The file's text.
+    path : str, os.PathLike, bytes or file object, optional
+        The file: a path, its contents, or a binary or text file object
+        (compressed or not).
+    text : str, optional
+        The file's text, instead of ``path``.
 
     Returns
     -------
@@ -229,10 +244,10 @@ def read_archive(text: str) -> dict:
         floats, -1 integers and empty text; blank latitudes, longitudes and
         depths read as 0. The file holds km; the columns are metres.
     """
-    return _text_arrays(_hyp.read_archive(text))
+    return _text_arrays(_hyp.read_archive(source_text(path, text=text)))
 
 
-def write_archive(columns: dict) -> str:
+def write_archive(columns: dict, path) -> None:
     """
     Write a Hypoinverse Y2000 archive (phase) file for locating.
 
@@ -244,48 +259,48 @@ def write_archive(columns: dict) -> str:
         station line ``phase_event`` (event row, non-decreasing),
         ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Every column
         must be present. Lengths are metres (the file holds km).
-
-    Returns
-    -------
-    str
-        The file's text, with the input fields only (times, epicenters,
-        depths, event IDs, codes, remarks, weight codes and fix codes).
+    path : str, os.PathLike or file object
+        The file: a path (written atomically) or a binary file object. It
+        gets the input fields only (times, epicenters, depths, event IDs,
+        codes, remarks, weight codes and fix codes).
     """
-    return _hyp.write_archive(columns)
+    write_text(path, _hyp.write_archive(columns))
 
 
-#: The line bookkeeping columns of `read_dataset()`.
+#: The line bookkeeping columns of `read_inputs()`.
 _LINES = ("pick_line", "skipped_event", "skipped_line")
 
 
-def read_dataset(
-    stations: str,
-    archive: str,
+def read_inputs(
+    stations,
+    archive,
     *,
-    delays: str = "",
+    delays=None,
     letters: tuple[int, int, int, int] = (5, 2, 3, 2),
     trials: str = "terminator",
 ) -> tuple[dict, dict]:
     """
-    Read Hypoinverse station, archive and delay files for locating.
+    Read Hypoinverse station, archive and delay files as the inputs of
+    `seis.locate.hypoinverse.locate_arrays()`.
 
     The picks are matched to the stations as Hypoinverse does. The first
     dict passes directly to `seis.locate.hypoinverse.locate_arrays()`, the
     second joins the picks back to the archive's lines:
 
     ```python
-    data, lines = hypo.read_dataset(stations, archive)
+    data, lines = hypo.io.read_inputs("stations.sta", "archive.phs")
     out = hypo.locate_arrays(**data, p_model=crh)
     ```
 
     Parameters
     ----------
-    stations : str
-        Text of a station file (format #2).
-    archive : str
-        Text of a Y2000 archive (phase) file.
-    delays : str, default ""
-        Text of a station delay file.
+    stations : str, os.PathLike, bytes or file object
+        A station file (format #2): a path, its contents, or a binary or
+        text file object (compressed or not), as for `read_stations()`.
+    archive : str, os.PathLike, bytes or file object
+        A Y2000 archive (phase) file, likewise.
+    delays : str, os.PathLike, bytes or file object, optional
+        A station delay file, likewise; no delays when not given.
     letters : tuple of int, default (5, 2, 3, 2)
         Letters of the station, network, channel and location codes that
         must match, as Hypoinverse's ``LET`` command.
@@ -306,6 +321,25 @@ def read_dataset(
         row) and ``skipped_line`` (station line within it).
     """
     data = _hyp.read_dataset(
-        stations, archive, delays=delays, letters=letters, trials=trials
+        source_text(stations),
+        source_text(archive),
+        delays="" if delays is None else source_text(delays),
+        letters=letters,
+        trials=trials,
     )
     return data, {key: data.pop(key) for key in _LINES}
+
+
+__all__ = [
+    "read_archive",
+    "read_crh",
+    "read_crt",
+    "read_delays",
+    "read_inputs",
+    "read_stations",
+    "write_archive",
+    "write_crh",
+    "write_crt",
+    "write_delays",
+    "write_stations",
+]

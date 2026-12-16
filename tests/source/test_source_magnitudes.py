@@ -284,6 +284,33 @@ def test_peak_ground_motion():
     assert arrays["index"][0] == 1
 
 
+def test_peak_ground_motion_of_each_segment():
+    """Finding 32: a trace with a gap gives one row per contiguous segment,
+    each with its start time."""
+    data = np.ma.masked_array([1.0, -4.0, 0.0, 0.0, 2.0, 0.5], mask=[0, 0, 1, 1, 0, 0])
+    tr = Trace(data, header={"channel": "HHZ", "sampling_rate": 1.0})
+    out = asrc.peak_ground_motion(tr)
+    start = tr.stats.starttime.ns
+    assert out.peak.tolist() == [4.0, 2.0]
+    assert out.starttime.tolist() == [
+        pd.Timestamp(start),
+        pd.Timestamp(start + 4_000_000_000),
+    ]
+    assert out.time.tolist() == [
+        pd.Timestamp(start + 1_000_000_000),
+        pd.Timestamp(start + 4_000_000_000),
+    ]
+    assert list(out.columns) == [
+        "network",
+        "station",
+        "location",
+        "channel",
+        "starttime",
+        "peak",
+        "time",
+    ]
+
+
 def rotd(x, y, q):
     angles = np.deg2rad(np.arange(180))
     peaks = [np.abs(x * np.cos(t) + y * np.sin(t)).max() for t in angles]

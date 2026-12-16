@@ -16,8 +16,8 @@ from shared import requires_reference
 
 from seis.core._params import Defaults
 from seis.examples import make_synthetic
-from seis.io import hash as hio
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
+from seis.source.hash import io as hio
 from seis.test.reference.hash import focal_mechanisms as reference
 
 pytestmark = requires_reference("hash_seis")
@@ -213,7 +213,7 @@ def test_depths_below_sea_level(dataset):
 
 def test_example1_from_the_files():
     """HASH's example 1 (hash_driver1, example1.inp) from its input files,
-    read with seis.io.hash, against the vendored example1.out: the
+    read with seis.source.hash.io, against the vendored example1.out: the
     polarity counts exactly, and the preferred mechanisms within the
     Monte-Carlo noise of the two random generators (as test_mc's tolerance:
     median rotation at most 10 degrees, at most 2 of 24 events beyond 25)."""

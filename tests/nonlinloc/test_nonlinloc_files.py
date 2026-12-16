@@ -19,8 +19,9 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from nll_helpers import PROJECTION, Draws, pick_arrays, small_grids
+from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from shared import SAMPLE_SEED
+from shared import SAMPLE_SEED, written
 
 from seis.locate import nonlinloc as nll
 
@@ -52,7 +53,7 @@ JUNK = [
 
 
 def test_hyp():
-    (h,) = nll.parse_hyp(text=HYP)
+    (h,) = nll.io.read_hyp(text=HYP)
     v = h["values"]
     assert h["status"] == "LOCATED" and h["status_comment"] == "Location completed."
     assert h["file_root"] == "./loc/seis.20240501.120056_1.grid0"
@@ -67,7 +68,7 @@ def test_hyp():
     # density per km^3 in the file, per m^3 here
     assert v["QUALITY.Pmax"] == 8.96637e107
     grid = re.sub(r"(?m)^SEARCH OCTREE.*$", "SEARCH GRID nPts 9261", HYP)
-    (g,) = nll.parse_hyp(text=grid)
+    (g,) = nll.io.read_hyp(text=grid)
     assert g["values"]["QUALITY.Pmax"] == pytest.approx(8.96637e98, rel=1e-15)
     assert g["values"]["HYPOCENTER.x"] == v["HYPOCENTER.x"]
     assert h["text"]["PUBLIC_ID"] == "1"
@@ -85,7 +86,7 @@ def test_hyp():
     assert ph["ray_quality"].dtype == np.int64 and ph["ray_quality"][0] == 9
     assert ph["time"][0] == pytest.approx(1714564856.2287, abs=1e-6)
     # multi-event text
-    two = nll.parse_hyp(text=HYP + HYP)
+    two = nll.io.read_hyp(text=HYP + HYP)
     assert len(two) == 2
     for bad in (
         HYP.replace("END_NLLOC", ""),
@@ -93,12 +94,12 @@ def test_hyp():
         "NLLOC x\nNLLOC y\nEND_NLLOC\n",
     ):
         with pytest.raises(ValueError):
-            nll.parse_hyp(text=bad)
-    assert nll.parse_hyp(text="") == []
+            nll.io.read_hyp(text=bad)
+    assert nll.io.read_hyp(text="") == []
 
 
 def test_obs():
-    obs = nll.parse_obs(text=OBS)
+    obs = nll.io.read_obs(text=OBS)
     assert obs["public_id"] == ["1"] and list(obs["offsets"]) == [0, 8]
     assert obs["station"][0] == "XX_S000_--" and obs["phase"][:2] == ["P", "S"]
     assert (
@@ -117,47 +118,52 @@ def test_obs():
         "STA ? ? ? Pg ? 20240101 0000 1.0 GAU -1 -1 -1 -1\n"
         "STA ? ? ? Px ? 20240101 0000 1.0 QUAL 2 -1 -1 -1\n"
     )
-    alt = nll.parse_obs(
+    alt = nll.io.read_obs(
         text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pg", "Pn"])]
     )
     assert alt["phase"] == ["Pg", "Px"] and list(alt["error"]) == [0.1, 0.7]
-    alt = nll.parse_obs(text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pn"])])
+    alt = nll.io.read_obs(
+        text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pn"])]
+    )
     assert list(alt["error"]) == [0.5, 0.7]
-    two = nll.parse_obs(text=OBS + "\n" + OBS)
+    two = nll.io.read_obs(text=OBS + "\n" + OBS)
     assert list(two["offsets"]) == [0, 8, 16] and two["public_id"] == ["1", "1"]
     # lines that are not phase lines are skipped, as by the original
     assert (
-        nll.parse_obs(text="STA ? ? ? P ? 2024 0000 x GAU 0.1 -1 -1 -1\n")["station"]
+        nll.io.read_obs(text="STA ? ? ? P ? 2024 0000 x GAU 0.1 -1 -1 -1\n")["station"]
         == []
     )
     # classes beyond the table take its last error, as in the original
     assert (
-        nll.parse_obs(
+        nll.io.read_obs(
             text="STA ? ? ? P ? 20240101 0000 1.0 QUAL 7 -1 -1 -1\n",
             qual2err=[0.1, 0.3],
         )["error"][0]
         == 0.3
     )
     with pytest.raises(ValueError, match="LOCQUAL2ERR"):
-        nll.parse_obs(
+        nll.io.read_obs(
             text="STA ? ? ? P ? 20240101 0000 1.0 QUAL 7 -1 -1 -1\n", qual2err=[]
         )
 
 
 def test_control():
-    statements = nll.parse_control(text=CONTROL)
+    statements = nll.io.read_control(text=CONTROL)
     d = dict(statements)
     assert d["CONTROL"] == {"message_flag": 1, "random_seed": 54321}
     assert d["LOCGRID"]["save"] == "SAVE"
-    assert nll.parse_control(text=nll.format_control(statements)) == statements
-    assert set(nll.CONTROL_FIELDS) >= {
+    assert (
+        nll.io.read_control(text=written(nll.io.write_control, statements))
+        == statements
+    )
+    assert set(nll.io.CONTROL_FIELDS) >= {
         "LAYER",
         "LOCSEARCH",
         "GTSRCE",
         "TRANS",
         "LOCMETH",
     }
-    inputs = nll.control_inputs(text=CONTROL)
+    inputs = nll.io.read_control_inputs(text=CONTROL)
     assert inputs["layers"].shape == (4, 7) and inputs["station"] == [
         "XX_S000_--",
         "XX_S001_--",
@@ -176,22 +182,24 @@ def test_control():
     assert inputs["locate"]["octree"][3] == 10.0
     assert inputs["locate"]["max_station_distance"] == 9999000.0
     assert inputs["locate"]["search_grid"][1][0] == pytest.approx(-61903.2)
-    layer = next(f for k, f in nll.parse_control(text=CONTROL) if k == "LAYER")
+    layer = next(f for k, f in nll.io.read_control(text=CONTROL) if k == "LAYER")
     assert (layer["depth"], layer["vp"]) == (-1.0, 5.0)
     # comments and unknown statements
-    parsed = nll.parse_control(text="# c\nFOO bar baz\n\nLOCGAU 0.1 0.0\n")
+    parsed = nll.io.read_control(text="# c\nFOO bar baz\n\nLOCGAU 0.1 0.0\n")
     assert parsed[0] == ("FOO", {"text": "bar baz"})
     with pytest.raises(ValueError):
-        nll.parse_control(text="LOCGAU x 0.0\n")
+        nll.io.read_control(text="LOCGAU x 0.0\n")
     with pytest.raises(ValueError):
-        nll.format_control([("LOCGAU", {"nonsense": 1})])
+        written(nll.io.write_control, [("LOCGAU", {"nonsense": 1})])
     # a negative seed reads back as given
-    neg = nll.control_inputs(text=CONTROL.replace("CONTROL 1 54321", "CONTROL 1 -1"))
+    neg = nll.io.read_control_inputs(
+        text=CONTROL.replace("CONTROL 1 54321", "CONTROL 1 -1")
+    )
     assert neg["locate"]["seed"] == -1
     # without a search: no locate arguments
-    assert nll.control_inputs(text="LAYER 0 5 0 3 0 2.7 0\n")["locate"] is None
+    assert nll.io.read_control_inputs(text="LAYER 0 5 0 3 0 2.7 0\n")["locate"] is None
     with pytest.raises(ValueError):
-        nll.control_inputs(
+        nll.io.read_control_inputs(
             text=CONTROL.replace(
                 "LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1",
                 "LOCSEARCH OCT 10 10 5 0.01 20000 1000 1 1",
@@ -208,14 +216,14 @@ def test_control_trailing_comments():
         "GTFILES  ./model/layer  ./time/layer P\t  # P travel times\n"
         "LOCCOM a comment # kept\n"
     )
-    inputs = nll.control_inputs(text=text)
+    inputs = nll.io.read_control_inputs(text=text)
     assert inputs["model_grid"] == (
         [2, 401, 106],
         [0.0, 0.0, -5000.0],
         [1000.0] * 3,
         "SLOW_LEN",
     )
-    d = dict(nll.parse_control(text=text))
+    d = dict(nll.io.read_control(text=text))
     assert d["GTFILES"] == {
         "model_root": "./model/layer",
         "time_root": "./time/layer",
@@ -223,20 +231,20 @@ def test_control_trailing_comments():
     }
     assert d["LOCCOM"] == {"text": "a comment # kept"}
     with pytest.raises(ValueError, match=r"too many values.*#"):
-        nll.parse_control(text="LOCGAU 0.2 0.0 extra\n")
+        nll.io.read_control(text="LOCGAU 0.2 0.0 extra\n")
 
 
 def test_control_vp_vs_ratio_reaches_locate():
     """A positive ``LOCMETH`` Vp/Vs ratio is the ``vp_vs_ratio`` of
-    ``control_inputs(...)["locate"]``; a negative one is None."""
+    ``read_control_inputs(...)["locate"]``; a negative one is None."""
     text = (
         "LOCSEARCH OCT 10 10 4 0.01 20000 5000 0 1\n"
         "LOCGRID 201 201 106 -100 -100 -5 1 1 1 PROB_DENSITY SAVE\n"
         "LOCGAU 0.2 0\n"
         "LOCMETH EDT_OT_WT 9999 4 -1 -1 1.68 6 -1 1\n"
     )
-    on = nll.control_inputs(text=text)["locate"]
-    off = nll.control_inputs(text=text.replace("1.68", "-1"))["locate"]
+    on = nll.io.read_control_inputs(text=text)["locate"]
+    off = nll.io.read_control_inputs(text=text.replace("1.68", "-1"))["locate"]
     assert on["vp_vs_ratio"] == 1.68 and off["vp_vs_ratio"] is None
     assert {k: v for k, v in on.items() if k != "vp_vs_ratio"} == {
         k: v for k, v in off.items() if k != "vp_vs_ratio"
@@ -263,29 +271,31 @@ def test_control_includes(tmp_path, monkeypatch):
     control = tmp_path / "run" / "nll.in"
     control.write_text(text)
     labels = ["NP_8040_D0", "AK_RC01_--", "AT_PMR_--"]
-    assert nll.control_inputs(control, root=tmp_path)["station"] == labels
-    assert nll.control_inputs(text=text, root=str(tmp_path))["station"] == labels
-    keywords = [k for k, _ in nll.parse_control(text=text, root=tmp_path)]
+    assert nll.io.read_control_inputs(control, root=tmp_path)["station"] == labels
+    assert (
+        nll.io.read_control_inputs(text=text, root=str(tmp_path))["station"] == labels
+    )
+    keywords = [k for k, _ in nll.io.read_control(text=text, root=tmp_path)]
     assert keywords == ["TRANS", "GTSRCE", "GTSRCE", "GTSRCE"]
     monkeypatch.chdir(tmp_path)
-    assert nll.control_inputs(control)["station"] == labels
+    assert nll.io.read_control_inputs(control)["station"] == labels
     absolute = text.replace("obs/sta.txt", str(tmp_path / "obs" / "sta.txt"))
-    assert nll.control_inputs(text=absolute)["station"] == labels
+    assert nll.io.read_control_inputs(text=absolute)["station"] == labels
     with pytest.raises(ValueError, match=r"INCLUDE obs/sta\.txt: a relative path"):
-        nll.control_inputs(text=text)
+        nll.io.read_control_inputs(text=text)
     with pytest.raises(ValueError, match="relative path"):
-        nll.parse_control(text=text)
+        nll.io.read_control(text=text)
     with pytest.raises(FileNotFoundError, match=r"gone\.txt"):
-        nll.control_inputs(text="INCLUDE gone.txt\n", root=tmp_path)
+        nll.io.read_control_inputs(text="INCLUDE gone.txt\n", root=tmp_path)
     monkeypatch.chdir(tmp_path / "run")
     with pytest.raises(FileNotFoundError, match=r"sta\.txt"):
-        nll.control_inputs(control)
+        nll.io.read_control_inputs(control)
     with pytest.raises(TypeError, match="root"):
-        nll.control_inputs(control, root=1)
+        nll.io.read_control_inputs(control, root=1)
 
 
 def test_control_inputs_pass_to_locate_arrays():
-    """The documented round trip: ``control_inputs(...)["locate"]`` goes
+    """The documented round trip: ``read_control_inputs(...)["locate"]`` goes
     straight into ``locate_arrays`` (``LOCGRID`` as ``search_grid``,
     ``TRANS`` as the projection)."""
     trans = PROJECTION.trans
@@ -298,7 +308,7 @@ def test_control_inputs_pass_to_locate_arrays():
         "LOCGAU 0.1 0.0\n"
         "LOCPHASEID P P Pg\n"
     )
-    inputs = nll.control_inputs(text=text)
+    inputs = nll.io.read_control_inputs(text=text)
     kw = inputs["locate"]
     assert kw["search_grid"] == (
         [21, 21, 13],
@@ -317,12 +327,12 @@ def test_control_inputs_pass_to_locate_arrays():
 
 
 def test_obs_round_trip(tmp_path):
-    """``write_obs`` takes the columns of ``parse_obs`` and writes a file
+    """``write_obs`` takes the columns of ``read_obs`` and writes a file
     that reads back to them, to the format's precision; columns left out
     take the format's null values."""
-    obs = nll.parse_obs(text=OBS + "\n" + OBS.replace("PUBLIC_ID 1", "PUBLIC_ID x2"))
-    nll.write_obs(tmp_path / "a.obs", **obs)
-    back = nll.parse_obs(tmp_path / "a.obs")
+    obs = nll.io.read_obs(text=OBS + "\n" + OBS.replace("PUBLIC_ID 1", "PUBLIC_ID x2"))
+    nll.io.write_obs(**obs, path=tmp_path / "a.obs")
+    back = nll.io.read_obs(tmp_path / "a.obs")
     assert back.keys() == obs.keys()
     for key, value in obs.items():
         if isinstance(value, np.ndarray) and value.dtype == np.float64:
@@ -333,12 +343,12 @@ def test_obs_round_trip(tmp_path):
             assert list(back[key]) == list(value), key
     assert back["public_id"] == ["1", "x2"]
     # written again, the text is the same
-    nll.write_obs(tmp_path / "b.obs", **back)
+    nll.io.write_obs(**back, path=tmp_path / "b.obs")
     assert (tmp_path / "b.obs").read_text() == (tmp_path / "a.obs").read_text()
     # only the needed columns
     picks = pick_arrays(small_grids(), [(2000.0, -1500.0, 6000.0)], [1.7e9])
-    nll.write_obs(tmp_path / "c.obs", **picks)
-    c = nll.parse_obs(tmp_path / "c.obs")
+    nll.io.write_obs(**picks, path=tmp_path / "c.obs")
+    c = nll.io.read_obs(tmp_path / "c.obs")
     assert c["station"] == picks["station"] and c["phase"] == picks["phase"]
     np.testing.assert_allclose(c["time"], picks["time"], rtol=0, atol=TIME_TOL)
     assert set(c["instrument"] + c["onset"]) == {"?"} and set(c["error_type"]) == {
@@ -369,7 +379,7 @@ def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
         ({"public_id": ["a b"]}, "public id of event 0"),
     ]:
         with pytest.raises(ValueError, match=match):
-            nll.write_obs(tmp_path / "x.obs", **{**picks, **change})
+            nll.io.write_obs(**{**picks, **change}, path=tmp_path / "x.obs")
     assert not (tmp_path / "x.obs").exists()
 
 
@@ -383,8 +393,8 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     picks = pick_arrays(grids, [truth], [1.7e9])
     error_type = ["GAU"] * len(picks["station"])
     error_type[0] = "BOX"
-    nll.write_obs(tmp_path / "p.obs", **picks, error_type=error_type)
-    kw = nll.control_inputs(
+    nll.io.write_obs(**picks, path=tmp_path / "p.obs", error_type=error_type)
+    kw = nll.io.read_control_inputs(
         text=(
             f"TRANS {PROJECTION.trans}\n"
             "LOCSEARCH OCT 6 6 3 0.05 2000 200 0 1\n"
@@ -393,7 +403,7 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
             "LOCGAU 0.1 0.0\n"
         )
     )["locate"]
-    inputs = nll.obs_inputs(tmp_path / "p.obs")
+    inputs = nll.io.read_obs_inputs(tmp_path / "p.obs")
     assert set(inputs) == {
         "station",
         "phase",
@@ -414,9 +424,9 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     first = res["arrival_pick"] == 0
     assert first.sum() == 1 and res["arrival_weight"][first][0] == 0
     assert nll.IGNORE_REASONS[int(res["arrival_ignored"][first][0])] != "used"
-    # the same as parse_obs's text input
+    # the same as read_obs's text input
     text = (tmp_path / "p.obs").read_text()
-    same = nll.obs_inputs(text=text)
+    same = nll.io.read_obs_inputs(text=text)
     assert same["station"] == inputs["station"]
     np.testing.assert_array_equal(same["time"], inputs["time"])
 
@@ -426,17 +436,17 @@ def test_scatter(tmp_path):
     # x, y, z in m, written as float32 km
     samples = rng.normal(size=(50, 4)).astype(np.float32).astype(np.float64)
     samples[:, :3] *= 1000
-    nll.write_scatter(tmp_path / "a.scat", samples)
-    p, back = nll.read_scatter(tmp_path / "a.scat")
+    nll.io.write_scatter(samples, tmp_path / "a.scat")
+    p, back = nll.io.read_scatter(tmp_path / "a.scat")
     np.testing.assert_allclose(back, samples, rtol=1e-7)
     assert p == pytest.approx(samples[:, 3].max())
-    nll.write_scatter(tmp_path / "b.scat", np.zeros((0, 4)))
-    assert nll.read_scatter(tmp_path / "b.scat")[1].shape == (0, 4)
+    nll.io.write_scatter(np.zeros((0, 4)), tmp_path / "b.scat")
+    assert nll.io.read_scatter(tmp_path / "b.scat")[1].shape == (0, 4)
     with pytest.raises(ValueError):
-        nll.write_scatter(tmp_path / "c.scat", np.zeros((3, 3)), 1.0)
+        nll.io.write_scatter(np.zeros((3, 3)), tmp_path / "c.scat", prob_max=1.0)
     (tmp_path / "d.scat").write_bytes(b"\x05\0\0\0" + b"\0" * 12)
     with pytest.raises(ValueError):
-        nll.read_scatter(tmp_path / "d.scat")
+        nll.io.read_scatter(tmp_path / "d.scat")
     # checked before the km copy: broadcast samples of any shape or count
     # take no memory, the copy would
     wide = np.broadcast_to(np.zeros(1), (2**31, 3))
@@ -452,19 +462,20 @@ def test_paths_and_text_are_explicit(tmp_path):
     (tmp_path / "x.hyp").write_text(HYP)
     for source in (tmp_path / "x.hyp", str(tmp_path / "x.hyp")):
         assert (
-            nll.parse_hyp(source)[0]["values"] == nll.parse_hyp(text=HYP)[0]["values"]
+            nll.io.read_hyp(source)[0]["values"]
+            == nll.io.read_hyp(text=HYP)[0]["values"]
         )
     (tmp_path / "h.hdr").write_text(HEADER)
-    assert nll.parse_grid_header(tmp_path / "h.hdr") == nll.parse_grid_header(
+    assert nll.io.read_grid_header(tmp_path / "h.hdr") == nll.io.read_grid_header(
         text=HEADER
     )
     funcs = (
-        nll.parse_hyp,
-        nll.parse_obs,
-        nll.obs_inputs,
-        nll.parse_control,
-        nll.control_inputs,
-        nll.parse_grid_header,
+        nll.io.read_hyp,
+        nll.io.read_obs,
+        nll.io.read_obs_inputs,
+        nll.io.read_control,
+        nll.io.read_control_inputs,
+        nll.io.read_grid_header,
     )
     for f in funcs:
         # text passed as a path is a missing file, never parsed
@@ -472,13 +483,13 @@ def test_paths_and_text_are_explicit(tmp_path):
             f(str(tmp_path / "missing"))
         with pytest.raises(FileNotFoundError):
             f("LOCGAU 0.1 0.0")
-        with pytest.raises(TypeError, match="not both or neither"):
+        with pytest.raises(ValueError, match="give a file"):
             f()
-        with pytest.raises(TypeError, match="not both or neither"):
+        with pytest.raises(ValueError, match="not both"):
             f(tmp_path / "x.hyp", text="")
-        with pytest.raises(TypeError, match="text must be a str"):
+        with pytest.raises(TypeError, match="text= must be a str"):
             f(text=b"")
-        with pytest.raises(TypeError, match="path must be a str or Path"):
+        with pytest.raises(TypeError, match="a source is a path"):
             f(3)
 
 
@@ -544,7 +555,7 @@ FUZZ = settings(
 
 def check_hyp(case, outcomes: Counter) -> None:
     kind, text = case
-    out = attempt(outcomes, "hyp", lambda t: nll.parse_hyp(text=t), text)
+    out = attempt(outcomes, "hyp", lambda t: nll.io.read_hyp(text=t), text)
     if kind is None:
         assert out is not None and len(out) == 1
     if out:
@@ -560,7 +571,7 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
         if with_options
         else {}
     )
-    out = attempt(outcomes, "obs", lambda t: nll.parse_obs(text=t, **kw), text)
+    out = attempt(outcomes, "obs", lambda t: nll.io.read_obs(text=t, **kw), text)
     if kind is None:
         assert out is not None
     if out:
@@ -568,9 +579,9 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
         assert out["offsets"][-1] == n and np.all(np.diff(out["offsets"]) >= 0)
         assert len(out["offsets"]) == len(out["public_id"]) + 1
         # what parses is written back (or refused) and reads back the same
-        written = attempt(outcomes, "write obs", lambda o: _nll.format_obs(**o), out)
-        if written is not None:
-            back = nll.parse_obs(text=written)
+        again = attempt(outcomes, "write obs", lambda o: _nll.format_obs(**o), out)
+        if again is not None:
+            back = nll.io.read_obs(text=again)
             assert back["station"] == out["station"]
             np.testing.assert_array_equal(back["offsets"], out["offsets"])
             assert back["public_id"] == out["public_id"]
@@ -607,7 +618,7 @@ def check_write_obs(d: Draws, outcomes: Counter) -> None:
             )
     out = attempt(outcomes, "write obs columns", lambda c: _nll.format_obs(**c), cols)
     if out is not None:
-        back = nll.parse_obs(text=out)
+        back = nll.io.read_obs(text=out)
         assert back["station"] == cols["station"] and back["phase"] == cols["phase"]
         np.testing.assert_array_equal(back["offsets"], cols["offsets"])
         np.testing.assert_allclose(back["time"], cols["time"], rtol=0, atol=TIME_TOL)
@@ -615,18 +626,23 @@ def check_write_obs(d: Draws, outcomes: Counter) -> None:
 
 def check_control(case, outcomes: Counter) -> None:
     kind, text = case
-    out = attempt(outcomes, "control", lambda t: nll.parse_control(text=t), text)
+    out = attempt(outcomes, "control", lambda t: nll.io.read_control(text=t), text)
     if kind is None:
         assert out is not None
     if out is not None:
         # what parses formats back to the same statements
-        assert nll.parse_control(text=nll.format_control(out)) == out
-        attempt(outcomes, "control inputs", lambda t: nll.control_inputs(text=t), text)
+        assert nll.io.read_control(text=written(nll.io.write_control, out)) == out
+        attempt(
+            outcomes,
+            "control inputs",
+            lambda t: nll.io.read_control_inputs(text=t),
+            text,
+        )
 
 
 def check_header(case, outcomes: Counter) -> None:
     kind, text = case
-    out = attempt(outcomes, "header", lambda t: nll.parse_grid_header(text=t), text)
+    out = attempt(outcomes, "header", lambda t: nll.io.read_grid_header(text=t), text)
     if kind is None:
         assert out is not None
     if out is not None:
@@ -634,7 +650,7 @@ def check_header(case, outcomes: Counter) -> None:
         # the text is a fixed point after one round, and the origin (m)
         # moves by at most half the last decimal, 5e-7 km = 5e-4 m
         again = fmt_header(out)
-        back = nll.parse_grid_header(text=again)
+        back = nll.io.read_grid_header(text=again)
         assert fmt_header(back) == again
         assert back["shape"] == out["shape"] and back["source"] is not None
         np.testing.assert_allclose(back["origin"], out["origin"], atol=5.001e-4)
@@ -687,10 +703,10 @@ def test_fuzz_grid_header(case):
 
 
 def fmt_header(h):
-    return nll.format_grid_header(
-        h["shape"],
-        h["origin"],
-        h["spacing"],
+    return _common.format_grid_header(
+        list(h["shape"]),
+        list(h["origin"]),
+        list(h["spacing"]),
         h["grid_type"],
         float_type=h["float_type"],
         source=h["source"],

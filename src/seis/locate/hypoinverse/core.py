@@ -33,7 +33,8 @@ A Hypoinverse P or S velocity model.
 
 Built with ``CrustModel.layered`` (CRH), ``CrustModel.table`` (CRT),
 ``CrustModel.linear_gradient`` (CRL) or ``CrustModel.gradient_over_halfspace``
-(CRV); `read_crh()` and `read_crt()` also return them.
+(CRV); `seis.locate.hypoinverse.io.read_crh()` and
+`seis.locate.hypoinverse.io.read_crt()` also return them.
 ``CrustModel.ray`` computes travel times and takeoff angles.
 """
 
@@ -200,7 +201,7 @@ def locate_arrays(
     min_datum_elevation: float | None = None,
     legacy_hypoinverse141: bool | None = None,
     _debug_input_addresses: bool | None = None,
-) -> dict[str, np.ndarray]:
+) -> dict:
     r"""
     Locate many events from arrays.
 
@@ -310,7 +311,7 @@ def locate_arrays(
 
     Returns
     -------
-    dict of numpy.ndarray
+    dict of numpy.ndarray or pyarrow.Array
         Columns per event: status (see `STATUS`), invalid_pick (row
         of the first invalid pick, -1 for an invalid trial or none),
         origin_time (s, on the time scale of the picks), latitude and
@@ -324,7 +325,7 @@ def locate_arrays(
         computes them), n_weighted, n_s_weighted, n_valid, gap
         (degrees), min_distance (m), iterations, n_free, remark (``" "``,
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
-        (``"A"`` to ``"D"``, blank when not located) as pandas ``str`` arrays,
+        (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
         stopped_far (iterations stopped because the second closest station
         was beyond ``d2far``) and trial_depth (m, model depth). Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
@@ -399,6 +400,11 @@ def locate_arrays(
 
     Arrays of the right dtype (float64, int64) are used without copying,
     and the models are shared, not copied.
+
+    Text columns are pyarrow string arrays, as in every seis array result:
+    ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a
+    list and ``a[i].as_py()`` one ``str``; a pyarrow scalar never equals a
+    ``str``.
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
     f, i = np.float64, np.int64
@@ -430,8 +436,6 @@ def locate_arrays(
         **{k: v for k, v in options.items() if v is not None},
         **settings,
     )
-    for key in ("remark", "quality"):
-        out[key] = pd.array(out[key], dtype="str")
     return out
 
 
@@ -455,7 +459,7 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
         raise ValueError(
             "s_velocity_model is a path (an S CRH file) only with a path "
             "velocity_model (the P CRH file); with a CrustModel, give a "
-            "CrustModel (seis.locate.hypoinverse.formats.read_crh)"
+            "CrustModel (seis.locate.hypoinverse.io.read_crh)"
         )
     if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
         velocity_model = velocity_model[1]  # (name, model) from read_crh
@@ -797,8 +801,8 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
         "error_azimuth": out["error_axis_azimuth"][located],
         "error_dip": out["error_axis_dip"][located],
         "error_length": out["error_axis_length"][located],
-        "remark": out["remark"][located],
-        "quality": out["quality"][located],
+        "remark": pd.array(out["remark"], dtype="str")[located],
+        "quality": pd.array(out["quality"], dtype="str")[located],
     }
     readings = {
         "event": event[rows],

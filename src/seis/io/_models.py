@@ -7,7 +7,7 @@ The velocity model files of the programs, read as velocity models
   file of the S layers; the model's layers are split at the tops of both).
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read by
-  ``seis.locate.growclust.io.velocity_model_of`` (gradients cut into layers of
+  ``seis.locate.growclust.io`` (gradients cut into layers of
   ``gradient_step`` m, depths from ``datum``).
 - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
   file (or of a file of them); velocity gradients need ``gradient_step=``
@@ -46,7 +46,7 @@ from seis.core.velocity import (
 )
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, open_source
-from seis.io.grid import header_path
+from seis.io.grid import _header_path
 
 #: Formats that hold 3D models only (a 1D-only program refuses them unread).
 THREE_D_ONLY = ("nonlinloc.model",)
@@ -120,7 +120,7 @@ def _read_crt(src: Source, kind: str) -> xr.Dataset:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
         "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
-        "(seis.locate.hypoinverse.formats.read_crt)"
+        "(seis.locate.hypoinverse.io.read_crt)"
     )
 
 
@@ -147,9 +147,9 @@ def _read_vzmodel(
     vpvs_factor: float = 1.732,
     gradient_step: float = 250.0,
 ) -> xr.Dataset:
-    from seis.locate.growclust.io import velocity_model_of
+    from seis.locate.growclust.io import _velocity_model_of
 
-    return velocity_model_of(src.text(), src.name, datum, vpvs_factor, gradient_step)
+    return _velocity_model_of(src.text(), src.name, datum, vpvs_factor, gradient_step)
 
 
 def _vzmodel_points(text: str) -> None:
@@ -302,7 +302,7 @@ def model_roots(path: Path) -> dict[str, Path]:
     match = _MODEL_NAME.fullmatch(path.name)
     base = path.with_name(match.group(1)) if match else path
     roots = {w: base.with_name(f"{base.name}.{w}.mod") for w in ("P", "S")}
-    return {w: r for w, r in roots.items() if header_path(r).is_file()}
+    return {w: r for w, r in roots.items() if _header_path(r).is_file()}
 
 
 def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
@@ -363,13 +363,13 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
     file or root, which is ``nonlinloc.grid``."""
     if src.path is None or not src.path.name:  # (".", "/": no model root)
         return False
-    if kind is None and header_path(src.path).exists():
+    if kind is None and _header_path(src.path).exists():
         return False
     roots = model_roots(src.path)
     if "P" not in roots:
         return False
     try:
-        header = _common.parse_grid_header(_common.read_text(header_path(roots["P"])))
+        header = _common.parse_grid_header(_common.read_text(_header_path(roots["P"])))
     except (OSError, ValueError):
         return False
     return header["grid_type"] in _MODEL_TYPES
@@ -379,19 +379,19 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
 
 
 def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
-    from seis.locate.hypodd.io import velocity_model_of
+    from seis.locate.hypodd.io import _velocity_model_of
 
     try:
         inp = _hypodd.parse_hypodd_inp(src.text())
     except ValueError as e:
         raise ValueError(f"{src.name}: not a hypoDD.inp file: {e}") from e
-    return velocity_model_of(inp, src.name)
+    return _velocity_model_of(inp, src.name)
 
 
 FORMATS = (
     Format(
         name="hypoinverse.crh",
-        module="seis.locate.hypoinverse.formats",
+        module="seis.locate.hypoinverse.io",
         description="Hypoinverse CRH layered model (one wave: needs vp_vs= or "
         "s_source=)",
         reads=_KIND,
@@ -403,7 +403,7 @@ FORMATS = (
     ),
     Format(
         name="hypoinverse.crt",
-        module="seis.locate.hypoinverse.formats",
+        module="seis.locate.hypoinverse.io",
         description="Hypoinverse CRT travel-time table (not a velocity model: refused)",
         reads=_KIND,
         writes=(),
@@ -424,7 +424,7 @@ FORMATS = (
     ),
     Format(
         name="nonlinloc.layer",
-        module="seis.locate.nonlinloc",
+        module="seis.locate.nonlinloc.io",
         description="NonLinLoc LAYER statements (a control file or a file of "
         "them; gradients need gradient_step=)",
         reads=_KIND,

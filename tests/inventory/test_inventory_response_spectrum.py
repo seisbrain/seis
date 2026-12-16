@@ -36,7 +36,7 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
 )
 
-from seis.inventory import ResponseWarning, fft_frequencies, response_spectrum
+from seis.inventory import ResponseWarning, evalresp_frequencies, response_spectrum
 
 # Responses evalresp (or ObsPy's code around it) rejects and seis
 # evaluates: units that do not chain from stage to stage
@@ -188,8 +188,8 @@ def test_bundled_responses_match_evalresp():
     for key, r, fs in channels:
         grids = (
             np.linspace(0, fs / 2, 2049),
-            fft_frequencies(1 / fs, 2000),
-            fft_frequencies(1 / 20, 12000),
+            evalresp_frequencies(1 / fs, 2000),
+            evalresp_frequencies(1 / 20, 12000),
             np.logspace(-3, np.log10(fs / 2), 200),
         )
         for freqs in grids:
@@ -606,7 +606,7 @@ def test_non_motion_units(units):
 
 def test_many_responses_at_once():
     rs = [seismometer(1500.0), seismometer(1600.0), response([pz(1), gain(2)], 7.0)]
-    f = fft_frequencies(0.01, 3000)
+    f = evalresp_frequencies(0.01, 3000)
     rows = response_spectrum(rs, f)
     assert rows.shape == (3, len(f)) and rows.dtype == np.complex128
     for row, r in zip(rows, rs, strict=True):
@@ -618,8 +618,24 @@ def test_many_responses_at_once():
     assert legacy.shape == rows.shape
     assert response_spectrum(rs[0], f, legacy_obspy=True).shape == (len(f),)
     np.testing.assert_array_equal(
-        fft_frequencies(0.01, 3001), np.linspace(0, 1 / (0.01 * 2.0), 1501)
+        evalresp_frequencies(0.01, 3001), np.linspace(0, 1 / (0.01 * 2.0), 1501)
     )
+
+
+def test_evalresp_frequencies_end_at_nyquist():
+    """Finding 32: ObsPy's grid, the real FFT's bins for an even ``nfft``
+    only: for an odd one it still ends at the Nyquist frequency."""
+    np.testing.assert_array_equal(
+        evalresp_frequencies(0.01, 6), np.fft.rfftfreq(6, 0.01)
+    )
+    np.testing.assert_array_equal(evalresp_frequencies(0.01, 5), [0.0, 25.0, 50.0])
+    assert np.fft.rfftfreq(5, 0.01).tolist() == [0.0, 20.0, 40.0]
+    import seis.inventory as ainv
+
+    assert not hasattr(ainv, "fft_frequencies")
+    # finding 31: the implementation's helpers are not the namespace's
+    for name in ("compile_responses", "warn_diagnostics"):
+        assert not hasattr(ainv, name)
 
 
 def test_responses_are_not_modified():

@@ -128,7 +128,7 @@ To prepare them as HASH's example 3 does, keep a station when its P amplitude is
 
 ## Run HASH's input files {#hashs-example-files}
 
-`seis.io.hash` reads the input files of HASH's sample drivers into DataFrames. Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse).
+`ahash.io` reads the input files of HASH's sample drivers into DataFrames, as written (`seis.io.read_events` reads a phase file as event tables instead). Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse).
 
 ```{python}
 #| echo: false
@@ -138,11 +138,9 @@ os.chdir("data/hash")
 ```
 
 ```{python}
-import seis.io as aio
-
-events, picks = aio.hash.read_fpfit_phase("north1.phase")
-reversals = aio.hash.read_reversals("scsn.reverse")
-fixed = aio.hash.apply_reversals(picks, events, reversals)  # by station and date
+events, picks = ahash.io.read_fpfit_phase("north1.phase")
+reversals = ahash.io.read_reversals("scsn.reverse")
+fixed = ahash.io.apply_reversals(picks, events, reversals)  # by station and date
 print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
 picks.iloc[0]
 ```

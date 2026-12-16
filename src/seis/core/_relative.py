@@ -254,7 +254,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
         otc = out["origin_time_correction"].to_numpy()
         if np.isinf(otc).any():
             raise ValueError("origin_time_correction must be finite, or NaN for none")
-    codes, kinds = select.phase_kind_codes(out["phase"])
+    codes, kinds = select._phase_kind_codes(out["phase"])
     if (kinds == "")[codes].any():
         bad = pd.unique(out["phase"][(kinds == "")[codes]])[:5].tolist()
         raise ValueError(

@@ -96,11 +96,11 @@ def phase_kind(hints) -> np.ndarray:
     `FIRST_ARRIVALS` once stripped of surrounding whitespace, else
     "" (``pP``, ``PKP``, empty or missing hints...).
     """
-    codes, kinds = phase_kind_codes(hints)
+    codes, kinds = _phase_kind_codes(hints)
     return kinds[codes]
 
 
-def phase_kind_codes(hints) -> tuple[np.ndarray, np.ndarray]:
+def _phase_kind_codes(hints) -> tuple[np.ndarray, np.ndarray]:
     """
     `phase_kind()` factorized: ``(codes, kinds)`` with
     ``kinds[codes]`` the phase kind of each hint, worked out once per
@@ -158,7 +158,7 @@ _BYTE_CODES = _byte_tables()
 
 def _arrow_phase_codes(array) -> tuple[np.ndarray, np.ndarray]:
     """
-    `phase_kind_codes()` of a pyarrow string array from the bytes of
+    `_phase_kind_codes()` of a pyarrow string array from the bytes of
     each string (no Python object per row): its length, first and last
     byte give its code (`_byte_tables()`); only hints that start or
     end with a byte that may be stripped take the general rule, once per
@@ -298,6 +298,32 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     (`derived_uncertainty()`: the uncertainty, else the mean of both
     bounds, else the one bound given, else NaN for missing; a negative or
     infinite value given stays visible as negative or infinite).
+
+    It is the one pick table of seis: every program reads its picks with it.
+
+    Parameters
+    ----------
+    tables : seis.core.tables.EventTables
+        The event tables (`seis.core.tables.to_tables()` of a catalog).
+    phases : tuple of str, default ("P", "S")
+        The phase kinds of the picks to keep.
+    arrivals : bool, default True
+        Join the ``time_weight`` and ``arrival_id`` of each pick's arrival.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The kept rows of ``tables.picks`` (a new index), with ``phase``,
+        ``derived_uncertainty`` and, with ``arrivals``, ``time_weight`` and
+        ``arrival_id``.
+
+    Examples
+    --------
+    >>> from seis import examples
+    >>> from seis.core import select, to_tables
+    >>> tables = to_tables(examples.make_synthetic(n_events=2).catalog)
+    >>> sorted(set(select.phase_picks(tables)["phase"]))
+    ['P', 'S']
     """
     picks = tables.picks
     hint = picks["phase_hint"].to_numpy(dtype=object)
@@ -331,7 +357,7 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     return out.reset_index(drop=True)
 
 
-def event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
+def _event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
     """
     `phase_picks()` with ``event``, the row in ``tables.events`` of each
     pick's event, and ``listed``, the pick's position in the picks table:
@@ -423,13 +449,11 @@ __all__ = [
     "PHASE_CODES",
     "POLARITY_CODES",
     "derived_uncertainty",
-    "event_picks",
     "join_stations",
     "missing_stations",
     "offsets",
     "phase_codes",
     "phase_kind",
-    "phase_kind_codes",
     "phase_picks",
     "pick_weights",
     "polarity_codes",

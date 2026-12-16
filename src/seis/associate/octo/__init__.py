@@ -6,23 +6,25 @@ Octo: phase association by octree space-time partitioning, based on PyOcto
 returned as event tables (`seis.core.EventTables`, which
 `seis.core.to_obspy()` makes an ObsPy catalog), ready to be located
 (`seis.locate.hypoinverse.locate()`, `seis.locate.nonlinloc.locate()`)
-or relocated; `associate_arrays()` and `associate_tables()` work on arrays
-and on PyOcto's DataFrames, with the settings and their defaults in
-`DEFAULTS`. `OctoAssociator` and the model classes take PyOcto's
-arguments, so PyOcto scripts only need
-``import seis.associate.octo as pyocto``.
+or relocated; `associate_tables()` works on stations in projected
+coordinates and `associate_arrays()` on arrays, with the settings and
+their defaults in `DEFAULTS`. Everything here is in SI units (m, m/s, s).
+
+PyOcto's own interface, in its km and km/s, is
+`seis.associate.octo.compat`: PyOcto scripts run with
+``import seis.associate.octo.compat as pyocto``.
 
 ```python
 import seis.associate.octo as octo
 ```
 """
 
+from seis.associate.octo import compat
 from seis.associate.octo._warnings import (
     MissingStationWarning,
     OctoWarning,
     PickSkippedWarning,
 )
-from seis.associate.octo.compat import OctoAssociator
 from seis.associate.octo.core import (
     DEFAULTS,
     associate,
@@ -32,29 +34,27 @@ from seis.associate.octo.core import (
     station_projection,
 )
 from seis.associate.octo.models import (
-    StationSpecificVelocityModel1D,
+    StationTables,
     TravelTimeModel,
     TravelTimeTable,
-    VelocityModel0D,
-    VelocityModel1D,
+    station_tables,
     travel_time_table,
 )
 
 __all__ = [
     "DEFAULTS",
     "MissingStationWarning",
-    "OctoAssociator",
     "OctoWarning",
     "PickSkippedWarning",
-    "StationSpecificVelocityModel1D",
+    "StationTables",
     "TravelTimeModel",
     "TravelTimeTable",
-    "VelocityModel0D",
-    "VelocityModel1D",
     "associate",
     "associate_arrays",
     "associate_tables",
+    "compat",
     "resolve_model",
     "station_projection",
+    "station_tables",
     "travel_time_table",
 ]

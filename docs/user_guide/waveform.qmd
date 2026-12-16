@@ -256,8 +256,8 @@ import seis.io as aio
 
 _, ids = aio.number_events(catalog)
 numbered = cc.assign(id_1=cc.event_id_1.map(ids), id_2=cc.event_id_2.map(ids))
-hdd.io.write_dt_cc("dt.cc", numbered)                                    # HypoDD
-hdd.io.write_dt_cc("xcordata.txt", numbered.assign(weight=numbered.cc))  # GrowClust, tdif_fmt 12
+hdd.io.write_dt_cc(numbered, "dt.cc")                                    # HypoDD
+hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowClust, tdif_fmt 12
 ```
 
 ## Window traces

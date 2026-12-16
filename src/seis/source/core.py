@@ -1442,9 +1442,11 @@ def peak_ground_motion_arrays(traces) -> dict[str, np.ndarray]:
 
 def peak_ground_motion(stream) -> pd.DataFrame:
     """
-    Peak ground motion of each trace: the largest absolute value.
+    Peak ground motion of each trace segment: the largest absolute value.
 
-    The units are the stream's: displacement (m) gives PGD, velocity
+    A trace with gaps (masked samples) is split at them, and each
+    contiguous segment gets its own row, with its start time. The units
+    are the stream's: displacement (m) gives PGD, velocity
     (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
     ``acc = st.remove_response(inv, output="ACC")`` or
     ``acc = vel.differentiate()``: seis methods return a new stream);
@@ -1458,8 +1460,10 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per trace: ``network``, ``station``, ``location``,
-        ``channel``, ``peak`` and ``time`` (of the peak, NaT for none).
+        One row per contiguous segment (per trace without gaps):
+        ``network``, ``station``, ``location``, ``channel``, ``starttime``
+        (of the segment, ``datetime64[ns]``), ``peak`` and ``time`` (of
+        the peak, NaT for none).
 
     Examples
     --------
@@ -1487,6 +1491,9 @@ def peak_ground_motion(stream) -> pd.DataFrame:
             "station": [tr.stats.station for tr in traces],
             "location": [tr.stats.location for tr in traces],
             "channel": [tr.stats.channel for tr in traces],
+            "starttime": np.array(
+                [tr.stats.starttime.ns for tr in traces], dtype=np.int64
+            ).view("datetime64[ns]"),
             "peak": out["peak"],
             "time": times,
         }

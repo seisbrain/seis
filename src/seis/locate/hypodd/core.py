@@ -1037,7 +1037,8 @@ def relocate_tables(
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
+        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
+        nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
@@ -1227,7 +1228,8 @@ def relocate(
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
+        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
+        nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D

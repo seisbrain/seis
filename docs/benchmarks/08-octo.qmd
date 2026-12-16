@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-Octo and PyOcto 0.2.2 associate a day of synthetic picks from a 10 × 10 station grid, including one false pick for every two true picks.
+Octo's PyOcto interface (`seis.associate.octo.compat`) and PyOcto 0.2.2 associate a day of synthetic picks from a 10 × 10 station grid, including one false pick for every two true picks.
 
 Both use the same thread count. Timings include associator setup and exclude velocity model construction.
 

@@ -90,3 +90,25 @@ class TestWorkdir:
         with workdir.working_directory(kept) as path:
             assert path == kept and kept.is_dir()
         assert kept.is_dir()
+
+
+def test_reference_growclust_takes_production_arguments():
+    """Finding 32: the oracle's ``relocate`` takes its arguments as
+    ``seis.locate.growclust.relocate`` does, so that a comparison script
+    can switch between them."""
+    import inspect
+
+    import seis.locate.growclust as grow
+    from seis.test.reference import growclust as reference
+
+    def leading(function):
+        params = inspect.signature(function).parameters.values()
+        positional = [p.name for p in params if p.kind is p.POSITIONAL_OR_KEYWORD]
+        keyword = {p.name for p in params if p.kind is p.KEYWORD_ONLY}
+        return positional, "differential_times" in keyword
+
+    assert leading(reference.relocate) == leading(grow.relocate)
+    assert leading(grow.relocate) == (
+        ["catalog", "stations", "velocity_model"],
+        True,
+    )

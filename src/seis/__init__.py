@@ -30,26 +30,45 @@ namespaces, by task (with the alias the documentation imports them as):
 """
 
 from importlib.metadata import version as _version
+from typing import TYPE_CHECKING
+
+from seis import _lazy
+
+if TYPE_CHECKING:  # the lazy names below, for type checkers
+    from seis.inventory import Inventory as Inventory
+    from seis.inventory import read_inventory as read_inventory
+    from seis.waveform import Stream as Stream
+    from seis.waveform import Trace as Trace
+    from seis.waveform import read as read
 
 __version__ = _version("seis")
 
-_WAVEFORM = ("Stream", "Trace", "read")
-_INVENTORY = ("Inventory", "read_inventory")
-
-
-def __getattr__(name: str):
-    # seis.Trace, seis.Stream, seis.read, seis.Inventory and
-    # seis.read_inventory, without importing ObsPy when seis is imported.
-    if name in _WAVEFORM:
-        from seis import waveform
-
-        return getattr(waveform, name)
-    if name in _INVENTORY:
-        from seis import inventory
-
-        return getattr(inventory, name)
-    raise AttributeError(f"module 'seis' has no attribute {name!r}")
-
+# The task namespaces, and ObsPy's entry points (seis.read, ...), are
+# imported on first access, so that ``import seis`` imports neither them
+# nor ObsPy.
+__getattr__, __dir__ = _lazy.attributes(
+    __name__,
+    globals(),
+    modules=(
+        "associate",
+        "core",
+        "examples",
+        "inventory",
+        "io",
+        "locate",
+        "pick",
+        "source",
+        "test",
+        "waveform",
+    ),
+    names={
+        "Stream": "seis.waveform",
+        "Trace": "seis.waveform",
+        "read": "seis.waveform",
+        "Inventory": "seis.inventory",
+        "read_inventory": "seis.inventory",
+    },
+)
 
 __all__ = [
     "Inventory",

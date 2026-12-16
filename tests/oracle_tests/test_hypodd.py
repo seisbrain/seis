@@ -136,7 +136,9 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
     # ph2dt chose the same differential times.
     inputs_events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
-    oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", inputs_events, stations)
+    oracle_dt = io.read_dt_ct(
+        tmp_path / "dt.ct", events=inputs_events, stations=stations
+    )
     ours_dt = hypodd.ph2dt_differential_times(
         noisy.catalog,
         noisy.inventory,
@@ -169,7 +171,7 @@ def _ph2dt_rows(tmp_path, ours, catalog):
     that both chose the same rows."""
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
-    oracle = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
+    oracle = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     position = {str(e.resource_id): i + 1 for i, e in enumerate(catalog)}
     mine = pd.DataFrame(
         {
@@ -270,7 +272,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     ph = dict(min_links=2, min_observations=4, max_distance=200000.0)
     reference.relocate(*args, workdir=tmp_path, solver="lsqr", **ph)
     stations = io.read_stations(tmp_path / "station.dat")
-    _, oracle = io.read_phase(tmp_path / "phase.dat", stations)
+    _, oracle = io.read_phase(tmp_path / "phase.dat", stations=stations)
     origin = event.preferred_origin().time
     expected = real.time - origin
     code = real.waveform_id.station_code
@@ -298,7 +300,7 @@ def test_reference_reads_travel_time_columns(noisy, tmp_path):
     assert dt["travel_time_2"].min() > 1.0
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
-    written = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
+    written = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     # dt.ct prints travel times to 1 ms; the rows are in the table's order.
     np.testing.assert_allclose(written["travel_time_1"], dt["travel_time_1"], atol=6e-4)
     np.testing.assert_allclose(written["travel_time_2"], dt["travel_time_2"], atol=6e-4)
@@ -404,7 +406,7 @@ def test_origin_time_corrections_match(noisy, tmp_path):
     compare(ours, theirs, h_max=1.9, z_max=2.8, err_max=0.0084)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
-    written = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
+    written = io.read_dt_cc(tmp_path / "dt.cc", events=events, stations=stations)
     assert len(written) == len(cc)
     assert set(np.round(written["origin_time_correction"], 6)) == {0.0, 0.004, -0.006}
 
@@ -426,7 +428,7 @@ def test_defaults_match_the_reference(tmp_path):
     compare(ours, theirs, h_max=7.4, z_max=4.12, err_max=0.0096, t_slack=5.6e-3)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
-    oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
+    oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     assert len(hypodd.ph2dt_differential_times(*args[:2])) == len(oracle_dt) > 1000
     assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["max_distance"] == 500000.0
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
@@ -564,7 +566,9 @@ def _oracle_dt_frame(path, catalog, inventory, model):
     codes = station_codes(keys, 7)
     by_code = {codes[k]: k for k in keys}
     events = pd.DataFrame({"id": list(numbers.values())})
-    d = io.read_dt_ct(path, events, pd.DataFrame({"code": list(by_code)}))
+    d = io.read_dt_ct(
+        path, events=events, stations=pd.DataFrame({"code": list(by_code)})
+    )
     by_number = {v: k for k, v in numbers.items()}
     return pd.DataFrame(
         {
@@ -799,11 +803,11 @@ def test_read_the_example_files(tmp_path):
     assert len(stations) > 10 and stations["code"].str.len().max() <= 7
     events = io.read_events(ex / "event.dat")
     assert len(events) > 10 and events["id"].is_unique
-    phase_events, picks = io.read_phase(ex / "El16.pha", stations)
+    phase_events, picks = io.read_phase(ex / "El16.pha", stations=stations)
     assert set(picks["phase"]) <= {"P", "S"} and len(picks) > 100
     assert picks["event_id"].isin(phase_events["id"]).all()
-    ct = io.read_dt_ct(ex / "dt.ct", events, stations)
-    cc = io.read_dt_cc(ex / "dt.cc", events, stations)
+    ct = io.read_dt_ct(ex / "dt.ct", events=events, stations=stations)
+    cc = io.read_dt_cc(ex / "dt.cc", events=events, stations=stations)
     assert len(ct) > 1000 and len(cc) > 1000
     assert ct["id_1"].isin(events["id"]).all()
     assert not cc["origin_time_correction"].isna().all()
@@ -824,27 +828,27 @@ def test_read_the_example_files(tmp_path):
         ("s.dat", io.read_stations, io.write_stations, (stations,)),
         ("e.dat", io.read_events, io.write_events, (events,)),
     ):
-        write(tmp_path / name, *args)
+        write(*args, tmp_path / name)
         again = read(tmp_path / name)
         pd.testing.assert_frame_equal(
             again, args[0], check_exact=False, atol=1e-5, rtol=0
         )
-    io.write_phase(tmp_path / "p.dat", phase_events, picks)
-    e2, p2_ = io.read_phase(tmp_path / "p.dat", stations)
+    io.write_phase(phase_events, picks, tmp_path / "p.dat")
+    e2, p2_ = io.read_phase(tmp_path / "p.dat", stations=stations)
     pd.testing.assert_frame_equal(p2_, picks, check_exact=False, atol=1e-6, rtol=0)
     np.testing.assert_array_equal(e2["id"], phase_events["id"])
-    io.write_dt_ct(tmp_path / "dt.ct", ct)
-    again = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
+    io.write_dt_ct(ct, tmp_path / "dt.ct")
+    again = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     pd.testing.assert_frame_equal(again, ct, check_exact=False, atol=1e-6, rtol=0)
-    io.write_dt_cc(tmp_path / "dt.cc", cc)
-    again = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
+    io.write_dt_cc(cc, tmp_path / "dt.cc")
+    again = io.read_dt_cc(tmp_path / "dt.cc", events=events, stations=stations)
     pd.testing.assert_frame_equal(again, cc, check_exact=False, atol=1e-6, rtol=0)
     io.write_hypodd_inp(
-        tmp_path / "h.inp",
         inp.pop("files"),
         inp.pop("model_top"),
         inp.pop("model_vp"),
         inp.pop("model_vs"),
+        tmp_path / "h.inp",
         **inp,
     )
     again = io.read_hypodd_inp(tmp_path / "h.inp")
@@ -855,9 +859,9 @@ def test_read_the_example_files(tmp_path):
     expected[:, [4, 8]] = np.where(off, -9000.0, expected[:, [4, 8]])
     np.testing.assert_allclose(again["iterations"], expected)
     io.write_ph2dt_inp(
-        tmp_path / "p.inp",
         "station.dat",
         "phase.dat",
+        tmp_path / "p.inp",
         max_separation=p2["max_separation"],
     )
     assert (

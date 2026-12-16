@@ -6,8 +6,9 @@ The tables, models and helpers shared by every task.
   `to_obspy()`, `to_pydantic()`).
 - `seis.core.stations`: station and channel tables (`station_table()`,
   `channel_table()`) from inventories and tables.
-- `seis.core.select`: preferred origins, P/S picks, polarity codes,
-  relative times, picks joined to stations.
+- `seis.core.select`: preferred origins, P/S picks
+  (`~~seis.core.select.phase_picks()`), polarity codes, relative times,
+  picks joined to stations.
 - `seis.core.velocity`: velocity models as xarray Datasets:
   `~~seis.core.velocity.layered_model()` makes 1D models and
   `~~seis.core.velocity.velocity_grid()` 3D ones.
@@ -26,7 +27,6 @@ Differential times are in `seis.locate`
 (`seis.locate.catalog_differential_times()`).
 """
 
-from seis.core._events import pick_table
 from seis.core.stations import channel_table, station_table
 from seis.core.tables import (
     EventTables,
@@ -40,7 +40,6 @@ __all__ = [
     "EventTables",
     "channel_table",
     "output_results",
-    "pick_table",
     "station_table",
     "to_obspy",
     "to_pydantic",

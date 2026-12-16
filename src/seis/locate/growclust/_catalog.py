@@ -51,7 +51,7 @@ def _comment(row) -> str:
     )
 
 
-def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
+def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
     """
     Build new ``origins`` rows from a result table of `relocate_tables()`.
 
@@ -374,9 +374,9 @@ def relocate(
         projection=projection,
         **options,
     )
-    origins = origin_rows(table)
+    origins = _origin_rows(table)
     arrivals = carried_arrivals(tables, origins, channels, PROGRAM)
     return T.output_results(catalog, tables, {"origins": origins, "arrivals": arrivals})
 
 
-__all__ = ["origin_rows", "relocate"]
+__all__ = ["relocate"]

@@ -99,18 +99,14 @@ A few events per case take another branch of a discrete decision (a ray branch a
 #| code-fold: true
 #| code-summary: "Setup: locate testone"
 import os
-from pathlib import Path
 
 import numpy as np
 
 import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
-read = lambda name: Path(name).read_text()
-data, lines = hypo.read_dataset(
-    read("testone.sta"), read("testone.phs"), delays=read("testone.del")
-)
-_, crh = hypo.read_crh(read("gey.crh"))
+data, lines = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
+_, crh = hypo.io.read_crh("gey.crh")
 out = hypo.locate_arrays(
     **data,
     p_model=crh,
@@ -130,7 +126,7 @@ print(
     f" = model depth {out['model_depth'][0]:.0f} m"
     f" - depth datum {out['depth_datum'][0]:.0f} m"
 )
-print(f"quality {out['quality'][0]}, remark {out['remark'][0]!r}")
+print(f"quality {out['quality'][0].as_py()}, remark {out['remark'][0].as_py()!r}")
 ```
 
 Hypoinverse 1.41 (the version that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run) gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and in `testone.arc` the same model depth to the file's 10 m precision (2.45 km), with a 710 m datum and 1.74 km below sea level. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level).

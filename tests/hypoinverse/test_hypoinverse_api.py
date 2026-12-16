@@ -9,12 +9,13 @@ import warnings
 import numpy as np
 import obspy
 import pandas as pd
+import pyarrow as pa
 import pytest
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
-from shared import doc_sections, parameter_entries
+from shared import doc_sections, parameter_entries, written
 
 import seis.locate.hypoinverse as hp
 from seis.core import tables as T
@@ -32,12 +33,11 @@ from seis.locate.hypoinverse import (
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    io,
     layered_model,
     locate,
     locate_arrays,
-    read_crh,
     weight_code,
-    write_crh,
 )
 
 
@@ -238,7 +238,11 @@ def test_locate_arrays_with_trials_and_fixes():
         trial_fix=[1, 0, 2],
     )
     np.testing.assert_array_equal(out["status"], [0, 0, 0])
-    assert isinstance(out["remark"].dtype, pd.StringDtype)
+    # text as pyarrow strings, as in every array result (finding 29)
+    for key in ("remark", "quality"):
+        assert isinstance(out[key], pa.Array) and pa.types.is_large_string(
+            out[key].type
+        )
     assert out["remark"].tolist() == ["-", " ", "X"]
     assert out["quality"].tolist() == ["B", "A", "C"]
     assert out["model_depth"][0] == pytest.approx(8000.0)
@@ -518,7 +522,7 @@ def test_crust_models(dataset):
     cat = dataset.catalog[:1]
     base = locate(cat, dataset.inventory, dataset.model)[0].preferred_origin()
     p, s = layered_model(dataset.model, "P"), layered_model(dataset.model, "S")
-    crh = read_crh(write_crh("P", p))
+    crh = io.read_crh(text=written(io.write_crh, "P", p))
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),

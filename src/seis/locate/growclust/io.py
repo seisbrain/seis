@@ -297,7 +297,9 @@ def read_catalog(path=None, *, text: str | None = None) -> pd.DataFrame:
 def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read a GrowClust cluster file (``fout_clust``, e.g.
-    ``out.growclust_clust``) as written.
+    ``out.growclust_clust``) as written: its cluster headers and the
+    locations of its event lines (each event's time, magnitude and errors
+    are those of `read_catalog()`).
 
     Parameters
     ----------

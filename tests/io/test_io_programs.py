@@ -321,7 +321,7 @@ def test_writers_take_data_then_a_path_or_file(write, data, read, keywords, tmp_
     assert (tmp_path / "again").read_bytes() == out.getvalue()
     back = read(path, **keywords())
     same(read(text=out.getvalue().decode(), **keywords()), back)
-    # what is written reads back, and writes the same file again
+    # the same data writes the same bytes again
     again = io.BytesIO()
     write(*data()[0], again, **kw)
     assert again.getvalue() == out.getvalue()

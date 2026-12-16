@@ -201,7 +201,7 @@ def locate_arrays(
     min_datum_elevation: float | None = None,
     legacy_hypoinverse141: bool | None = None,
     _debug_input_addresses: bool | None = None,
-) -> dict[str, np.ndarray]:
+) -> dict:
     """
     Locate many events from arrays.
 
@@ -311,7 +311,7 @@ def locate_arrays(
 
     Returns
     -------
-    dict of numpy.ndarray
+    dict of numpy.ndarray or pyarrow.Array
         Columns per event: status (see `STATUS`), invalid_pick (row
         of the first invalid pick, -1 for an invalid trial or none),
         origin_time (s, on the time scale of the picks), latitude and

@@ -180,7 +180,7 @@ Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `ahash.io`
 
 | Reader | Returns |
 |---|---|
-| `read_<file>(path=None, *, text=None)` | one file as written (raw): its own columns and codes, in SI units (`hdd.io.read_events`: HypoDD's integer `id` and float `time`) |
+| `read_<file>(path=None, *, text=None)` | one file as written (raw): its own columns and codes, in SI units (`hdd.io.read_events`: HypoDD's integer `id` and float `time`; `nll.io.read_control` keeps the control file's km for `write_control`) |
 | `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on (`hdd.relocate_tables(**hdd.io.read_inputs("hypoDD.inp"))`) |
 | `write_<file>(<data>..., path)` | writes the data to a path (atomically) or a binary file object; returns None |
 

@@ -192,11 +192,13 @@ def read_obs(
     Read every column of an NLLOC_OBS observation file, as written.
 
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
-    into errors by ``qual2err``; a negative ``GAU`` error takes the class 0
-    error for P phases and the class 1 error otherwise, where ``phase_ids``
-    decides which codes are P. `read_obs_inputs()` gives the columns that
-    `seis.locate.nonlinloc.locate_arrays()` takes, and `write_obs()`
-    writes these columns back.
+    into errors by ``qual2err`` as NLLoc reads them (``error_type`` ``GAU``
+    and the class's error, which `write_obs()` writes back as such); a
+    negative ``GAU`` error takes the class 0 error for P phases and the
+    class 1 error otherwise, where ``phase_ids`` decides which codes are P.
+    `read_obs_inputs()` gives the columns that
+    `seis.locate.nonlinloc.locate_arrays()` takes, and `write_obs()` writes
+    these columns back.
 
     Parameters
     ----------

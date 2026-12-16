@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 from obspy import Trace
+
+#: The SourceSpec modules the fit uses.
+MODULES = ("ssp_build_spectra", "ssp_data_types", "ssp_inversion", "ssp_util")
+MODULES += ("spectrum",)
 
 
 def available() -> bool:
@@ -23,20 +28,15 @@ def modules() -> SimpleNamespace:
     with mock.patch.object(
         scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True
     ):
-        from sourcespec import (
-            ssp_build_spectra,
-            ssp_data_types,
-            ssp_inversion,
-            ssp_util,
-        )
-        from sourcespec.spectrum import AttributeDict, Spectrum
+        # By name: SourceSpec is optional (a test-only oracle).
+        ssp = {name: importlib.import_module(f"sourcespec.{name}") for name in MODULES}
     return SimpleNamespace(
-        build=ssp_build_spectra,
-        data_types=ssp_data_types,
-        inversion=ssp_inversion,
-        util=ssp_util,
-        AttributeDict=AttributeDict,
-        Spectrum=Spectrum,
+        build=ssp["ssp_build_spectra"],
+        data_types=ssp["ssp_data_types"],
+        inversion=ssp["ssp_inversion"],
+        util=ssp["ssp_util"],
+        AttributeDict=ssp["spectrum"].AttributeDict,
+        Spectrum=ssp["spectrum"].Spectrum,
     )
 
 

@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "seis"
 version = "0.1.0"
-description = "Seismic Environment with Integrated Software: picking, association, location, relocation, focal mechanisms and magnitudes in Python"
+description = "Seismic Environment of Integrated Software: picking, association, location, relocation, focal mechanisms and magnitudes in Python"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"

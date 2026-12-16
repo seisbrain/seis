@@ -135,8 +135,8 @@ impl Scenario {
         for i in 0..n_events {
             for j in (i + 1..n_events).filter(|&j| group[j] == group[i]) {
                 for (k, st) in st_xy.iter().enumerate() {
-                    for ph in [1i64, 2] {
-                        let f = if ph == 1 { 1.0 } else { VPVS };
+                    for ph in [0i64, 1] {
+                        let f = if ph == 0 { 1.0 } else { VPVS };
                         let t = |e: usize| true_time(true_xyz[e], *st) * f;
                         s.ev1.push(i as i64);
                         s.ev2.push(j as i64);

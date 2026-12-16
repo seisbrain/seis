@@ -24,7 +24,7 @@ from obspy import Inventory, read_inventory
 
 import seis
 import seis.io as aio
-from seis.core._relative import check_differential_times
+from seis.core._relative import DT_PROVENANCE, check_differential_times
 from seis.core.grid import check_grid
 from seis.core.stations import channel_table
 from seis.core.tables import to_tables
@@ -389,14 +389,21 @@ def test_csv_rows_longer_than_the_header_are_errors(text):
 
 
 def test_differential_time_extra_columns_are_kept(tmp_path):
-    dt = differential_times().assign(
-        origin_time_correction=0.25, travel_time_1=3.0, travel_time_2=np.nan
-    )
+    # The optional and provenance columns of the schema round trip (pick ids
+    # of the catalog selectors, lag and n_components of cross-correlation),
+    # also with missing values (a catalog table joined to a correlation
+    # one); other columns are not written.
+    counts = pd.array([1, None, 2], dtype="Int64")
+    dt = differential_times().assign(other=1.0, n_components=counts)
     for name in ("dt.csv", "dt.parquet"):
         aio.write_differential_times(dt, tmp_path / name)
         got = aio.read_differential_times(tmp_path / name)
-        for col in ("origin_time_correction", "travel_time_1", "travel_time_2"):
-            np.testing.assert_array_equal(got[col], dt[col])
+        # The same table, dtypes included, from either format.
+        pd.testing.assert_frame_equal(got, check_differential_times(dt))
+        assert "other" not in got.columns
+        for col in (*DT_PROVENANCE, "origin_time_correction"):
+            np.testing.assert_array_equal(got[col], dt[col].astype(got[col].dtype))
+        assert got["pick_id_2"].tolist() == ["smi:x/p2", "smi:x/p4", ""]
 
 
 def test_csv_refuses_carriage_returns_in_fields(tmp_path):

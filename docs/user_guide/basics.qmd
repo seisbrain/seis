@@ -8,7 +8,7 @@ What every program takes and returns, in which units. The location, relocation a
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
-| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.catalog_differential_times` (pair selection) |
+| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
 | Mechanisms | `ahash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
 | Pick | `apick.filterpicker(st)` and the other pickers: a stream only |
 

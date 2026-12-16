@@ -147,7 +147,7 @@ impl Dataset {
                 xc += &format!("# {} {} 0.0\n", 1001 + pair.0, 1001 + pair.1);
                 last = pair;
             }
-            let ph = if sc.phase[k] == 1 { "P" } else { "S" };
+            let ph = if sc.phase[k] == 0 { "P" } else { "S" };
             xc += &format!(
                 "    ST{:02} {:.5} {:.4} {ph}\n",
                 sc.sta[k], sc.dt[k], sc.w[k]

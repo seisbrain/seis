@@ -65,6 +65,7 @@ fn reorder_pairs(x: &XcorData, perm: &[usize]) -> XcorData {
             out.dt.push(x.dt[r]);
             out.rxcor.push(x.rxcor[r]);
             out.phase.push(x.phase[r]);
+            out.otc.push(x.otc[r]);
         }
     }
     out

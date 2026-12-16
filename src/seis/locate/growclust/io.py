@@ -8,8 +8,9 @@ with ``format="growclust.vzmodel"``). The readers take the format codes the
 control file gives (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``) and
 return the tables `seis.locate.growclust.relocate_tables()` accepts as they
 are: depths in m below sea level in the events table, elevations in m,
-differential times as travel time 1 minus travel time 2, and event ids as
-text in both tables. `read_catalog()` and `read_clusters()` read
+the differential time table of `seis.locate.check_differential_times()`
+(travel time 1 minus travel time 2), and event ids as text in both
+tables. `read_catalog()` and `read_clusters()` read
 the relocated catalog (``fout_cat``) and cluster file (``fout_clust``) of a
 run, with the result table's column names. The files are parsed by the
 Rust crate's readers, the ones its control-file driver uses.
@@ -22,10 +23,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import xarray as xr
 
 from seis._seis import growclust as _growclust
+from seis.core import warnings as aw
+from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
+from seis.locate.growclust._warnings import DifferentialTimeWarning
 
 PathLike = str | os.PathLike
 
@@ -135,13 +140,26 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per observation, the differential times of
-        `seis.locate.growclust.relocate_tables()`: ``event_id_1``,
-        ``event_id_2`` (ids as text, as `read_events()` gives them),
-        ``network`` (empty, as `read_stations()` gives it),
-        ``station``, ``phase`` ("P" or "S"; a phase other than S is P, as in
-        the original), ``dt`` (travel time 1 minus travel time 2, s), ``cc``
-        (the file's rxcor) and ``kind`` ("cc").
+        One row per observation, the differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times):
+        ``event_id_1``, ``event_id_2`` (ids as text, as `read_events()`
+        gives them), ``network`` (empty, as `read_stations()` gives it),
+        ``station``, ``location`` and ``channel`` (empty), ``phase`` ("P"
+        or "S"; a phase other than S is P, as in the original), ``dt``
+        (travel time 1 minus travel time 2, s), ``weight`` (``cc**2``, the
+        weight of `seis.waveform.correlation_differential_times()`; GrowClust
+        does not read it), ``cc`` (the file's rxcor), ``kind`` ("cc") and
+        ``origin_time_correction`` (s, the pair line's OTC, 0 where it has
+        none; negated with ``tdif_fmt`` 21, so that ``dt -
+        origin_time_correction`` is the corrected travel time 1 minus
+        travel time 2). The original GrowClust reads and ignores the OTC;
+        seis's relocators subtract it, as HypoDD does with dt.cc.
+
+    Warns
+    -----
+    DifferentialTimeWarning
+        For observations of an unknown origin time correction (OTC -999,
+        as in HypoDD's dt.cc), left out as HypoDD leaves them out.
 
     Raises
     ------
@@ -152,17 +170,36 @@ def read_differential_times(path: PathLike, tdif_fmt: int) -> pd.DataFrame:
     if tdif_fmt not in (12, 21):
         raise ValueError(f"tdif_fmt must be 12 or 21, got {tdif_fmt!r}")
     d = _growclust.parse_xcor(_text(path), str(path))
+    unknown = d["otc"] == -999.0
+    if unknown.any():
+        aw.warn(
+            DifferentialTimeWarning,
+            f"{int(unknown.sum())} differential time(s) of an unknown origin time "
+            "correction (-999) left out",
+        )
+        keep = ~unknown
+        d = {
+            k: v[keep] if isinstance(v, np.ndarray) else v.filter(pa.array(keep))
+            for k, v in d.items()
+        }
     n = len(d["dt"])
+    empty = pd.array([""] * n, dtype="str")
+    is_s = d["phase"] == PHASE_CODES["S"]
+    sign = 1.0 if tdif_fmt == 12 else -1.0
     return pd.DataFrame(
         {
             "event_id_1": pd.array(d["id1"].astype(str), dtype="str"),
             "event_id_2": pd.array(d["id2"].astype(str), dtype="str"),
-            "network": pd.array([""] * n, dtype="str"),
+            "network": empty,
             "station": pd.array(d["station"], dtype="str"),
-            "phase": pd.array(np.where(d["phase"] == 2, "S", "P"), dtype="str"),
-            "dt": d["dt"] if tdif_fmt == 12 else -d["dt"],
+            "location": empty,
+            "channel": empty,
+            "phase": pd.array(np.where(is_s, "S", "P"), dtype="str"),
+            "dt": sign * d["dt"],
+            "weight": d["rxcor"] ** 2,
             "cc": d["rxcor"],
             "kind": pd.array(["cc"] * n, dtype="str"),
+            "origin_time_correction": sign * d["otc"],
         }
     )
 

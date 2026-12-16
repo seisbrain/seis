@@ -15,7 +15,7 @@ catalogs, arrays and keywords).
 """
 
 from seis.locate.growclust import io
-from seis.locate.growclust._catalog import events_table, origin_rows, relocate
+from seis.locate.growclust._catalog import origin_rows, relocate
 from seis.locate.growclust._warnings import (
     DifferentialTimeWarning,
     GridSourceWarning,
@@ -52,7 +52,6 @@ __all__ = [
     "TravelTimeWarning",
     "UnknownEventWarning",
     "UnusableEventWarning",
-    "events_table",
     "io",
     "origin_rows",
     "relocate",

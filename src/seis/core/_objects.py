@@ -1399,15 +1399,16 @@ def catalog_attributes(catalog, k) -> dict:
     }
 
 
-def updated(obj, updates: dict, inplace: bool):
+def updated(obj, updates: dict, own: bool):
     """
     ``obj`` (ObsPy or pydantic) with the attributes ``updates``: the object
-    itself with ``inplace``, else a shallow copy (sharing every other
-    attribute). An ObsPy copy gets its own resource id object, bound to it,
-    and a new resource id is bound to its object.
+    itself with ``own`` (an object the caller made, never a user's input),
+    else a shallow copy (sharing every other attribute). An ObsPy copy gets
+    its own resource id object, bound to it, and a new resource id is bound
+    to its object.
     """
     if hasattr(type(obj), "model_fields"):  # pydantic
-        if inplace:
+        if own:
             obj.__dict__.update(updates)
             obj.__pydantic_fields_set__.update(updates)
             return obj
@@ -1417,7 +1418,7 @@ def updated(obj, updates: dict, inplace: bool):
             obj.__pydantic_fields_set__ | updates.keys(),
         )
     target = obj
-    if not inplace:
+    if not own:
         target = type(obj).__new__(type(obj))
         target.__dict__.update(obj.__dict__)
         rid = obj.__dict__.get("resource_id")
@@ -1443,16 +1444,17 @@ def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
     return out
 
 
-def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dict:
+def with_ids(event, key: str, k, own: bool, given: set | None = None) -> dict:
     """
     The child lists of an event that hold objects without a resource id
     (or origins with arrivals without one), with those objects replaced by
-    copies (the objects themselves with ``inplace``) that carry the ids the
+    copies (the objects themselves with ``own``: objects the caller made,
+    never a user's input) that carry the ids the
     tables gave them, so that outputs can refer to them; an event without
     an id also takes its id of the tables (``resource_id``).
 
     ``given`` (one set for all the events of a call) collects the ``id()``
-    of the objects given an id in place. An object shared by events gets
+    of the objects given an id directly. An object shared by events gets
     an id of the tables of each (``.../e/pick/0``, ``.../f/pick/0``): the
     first event's id is written onto the object, and a later event that
     gives it another id gets a copy carrying that id, so every event's
@@ -1464,7 +1466,7 @@ def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dic
         return bool(_rid(o.resource_id)) and id(o) not in given
 
     def with_id(o, changes):
-        if inplace and id(o) not in given:
+        if own and id(o) not in given:
             if "resource_id" in changes:
                 given.add(id(o))
             return updated(o, changes, True)

@@ -716,8 +716,8 @@ _HYPODD_KEYWORDS = (
     "lsqr_errors",
 )
 
-#: Keywords of `relocate_tables()` and `relocate()` (besides
-#: ``inplace``): the data and the hypoDD keywords.
+#: Keywords of `relocate_tables()` and `relocate()`: the data and the
+#: hypoDD keywords.
 _KEYWORDS = ("differential_times", *_HYPODD_KEYWORDS)
 
 
@@ -1101,7 +1101,6 @@ def relocate(
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
-    inplace: bool = False,
 ):
     """
     Relocate a catalog with HypoDD's double-difference method.
@@ -1153,9 +1152,6 @@ def relocate(
     lsqr_errors : bool, default False
         Report LSQR location errors (NaN otherwise); they are not comparable with
         hypoDD's.
-    inplace : bool, default False
-        Add the results to ``catalog`` itself and return it; otherwise ``catalog`` is
-        not changed (see Notes).
 
     Returns
     -------
@@ -1257,7 +1253,7 @@ def relocate(
     `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
     errors within the cluster.
 
-    With ``inplace=False`` results share unchanged objects with the input; deepcopy to
+    ``catalog`` is not changed. Results share unchanged objects with it; deepcopy to
     edit them: an object result has a shallow copy of every event,
     with its own lists, holding the same picks, origins and other objects as
     ``catalog``.
@@ -1278,10 +1274,10 @@ def relocate(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
     # The picks and arrivals are read: the new origins carry the arrivals.
     inputs, frame = _run(catalog, stations, velocity_model, options, True)
     return T.output_results(
-        catalog, inputs.tables, results(frame, inputs.tables, stations), inplace=inplace
+        catalog, inputs.tables, results(frame, inputs.tables, stations)
     )

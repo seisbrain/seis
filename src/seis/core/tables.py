@@ -8,15 +8,14 @@ which returns the kind of catalog it was given in every program::
 
     from seis.core import tables as T
 
-    def locate(catalog, stations, *, inplace=False, **params):
-        T.check_input(catalog, inplace=inplace)  # fail fast
+    def locate(catalog, stations, **params):
+        T.check_input(catalog)  # fail fast
         tables = T.to_tables(catalog)
         ...  # read tables.picks, tables.origins; run Rust
         origins = T.new_rows("origins", "hypoinverse", event_id=..., time=..., ...)
         arrivals = T.new_rows("arrivals", "hypoinverse", origin_id=..., ...)
         return T.output_results(
-            catalog, tables, {"origins": origins, "arrivals": arrivals},
-            inplace=inplace,
+            catalog, tables, {"origins": origins, "arrivals": arrivals}
         )
 
 Kinds: ObsPy (a ``Catalog`` or ``Event``), obsplus pydantic (a
@@ -34,7 +33,7 @@ shallow copy of the input's with lists of its own (picks, origins,
 magnitudes, comments, ...), and so is the catalog with its events and
 comments, so appending to or removing from any output list never changes
 the input; the objects in those lists (picks, origins, ...) are the
-input's. With ``inplace`` the input itself is changed and returned.
+input's. The input itself is never changed.
 `to_obspy()` and `to_pydantic()` copy an input of the other
 object kind (`seis.core._objects.Converter`), so the result
 shares nothing with it, and an ObsPy input loses in pydantic the fields
@@ -995,23 +994,15 @@ def _converted(obj, kind: str):
     """`to_obspy()` or `to_pydantic()` (``kind``) of ``obj``."""
     if object_kind(obj) == "tables":
         return _objects.build_catalog(to_tables(obj), kind)
-    return _output(obj, EventTables._trusted({}), {}, kind, False)
+    return _output(obj, EventTables._trusted({}), {}, kind)
 
 
-def check_input(source, *, inplace: bool = False) -> str:
+def check_input(source) -> str:
     """
     The kind of a catalog input (`object_kind()`), checked before any
-    work: ``TypeError`` for anything `to_tables()` does not read, and
-    ``ValueError`` for ``inplace=True`` with a mapping of tables, which
-    cannot be changed in place (pass `EventTables`).
+    work: ``TypeError`` for anything `to_tables()` does not read.
     """
-    kind = object_kind(source)
-    if inplace and kind == "tables" and not isinstance(source, EventTables):
-        raise ValueError(
-            "inplace=True modifies the input, so tables must be EventTables, not a "
-            f"{type(source).__name__}; convert them with to_tables first"
-        )
-    return kind
+    return object_kind(source)
 
 
 # ----------------------------------------------------------------- results
@@ -1282,9 +1273,7 @@ def _normalize_results(results: Mapping[str, pd.DataFrame], tables) -> dict:
     return out
 
 
-def attach(
-    tables: EventTables, results: Mapping[str, pd.DataFrame], *, inplace: bool = False
-) -> EventTables:
+def attach(tables: EventTables, results: Mapping[str, pd.DataFrame]) -> EventTables:
     """
     ``tables`` with the rows of ``results`` (a mapping of table names to
     new rows, e.g. from `new_rows()`) appended. In origins, focal
@@ -1293,13 +1282,13 @@ def attach(
     event's preferred one; rows with ``preferred=False`` keep the old
     preference. Rows of ``"events"`` append their comments to their
     events' comments, and their station magnitudes to the events' station
-    magnitudes. Unchanged tables are shared, not copied; ``inplace``
-    updates ``tables`` itself.
+    magnitudes. Unchanged tables are shared, not copied; ``tables`` itself
+    is not changed.
     """
-    return _attach(tables, _normalize_results(results, tables), inplace)
+    return _attach(tables, _normalize_results(results, tables))
 
 
-def _attach(tables: EventTables, new: dict, inplace: bool) -> EventTables:
+def _attach(tables: EventTables, new: dict) -> EventTables:
     """`attach()` of results already through `_normalize_results()`."""
     known = pd.Index(tables.events["event_id"])
     known_set = set(known)
@@ -1341,10 +1330,6 @@ def _attach(tables: EventTables, new: dict, inplace: bool) -> EventTables:
     for name, column in PREFERRED.items():
         if name in new or events is not tables.events:
             frames[name] = _set_preferred(frames[name], events, column)
-    if inplace:
-        for name in TABLES:
-            setattr(tables, name, frames[name])
-        return tables
     return EventTables._trusted(frames, tables.unread)
 
 
@@ -1352,8 +1337,6 @@ def output_results(
     source,
     tables: EventTables,
     results: Mapping[str, pd.DataFrame],
-    *,
-    inplace: bool = False,
 ):
     """
     The result of a catalog API: ``tables`` (from ``source``) with
@@ -1363,18 +1346,17 @@ def output_results(
     For an object input, results share unchanged objects with the input;
     deepcopy to edit them. The new objects are attached to shallow copies
     of the input's events, which (like the copy of the catalog) have lists
-    of their own, or to the input itself with ``inplace``; unchanged events
-    are copied the same way. Objects of a changed event that had no
-    resource id are replaced by copies (with ``inplace``, given) carrying
-    the id the tables gave them, so new objects can refer to them. A
-    tables input gives tables. A single input Event gives an Event, of
-    either object kind.
+    of their own; unchanged events are copied the same way. The input is
+    never changed. Objects of a changed event that had no resource id are
+    replaced by copies carrying the id the tables gave them, so new
+    objects can refer to them. A tables input gives tables. A single input
+    Event gives an Event, of either object kind.
     """
-    kind = check_input(source, inplace=inplace)
-    return _output(source, tables, results, kind, inplace)
+    kind = check_input(source)
+    return _output(source, tables, results, kind)
 
 
-def _output(source, tables: EventTables, results, output: str, inplace: bool):
+def _output(source, tables: EventTables, results, output: str):
     """
     `output_results()` as ``output`` (``"obspy"``, ``"pydantic"`` or
     ``"tables"``): an object input of the other object kind is first
@@ -1397,13 +1379,20 @@ def _output(source, tables: EventTables, results, output: str, inplace: bool):
                 "new origins without a time cannot be obsplus pydantic origins, "
                 "which require one; pass an ObsPy catalog or EventTables"
             )
+        combined = _attach(tables, results)
         if output == "tables":
-            return _attach(source if inplace else tables, results, inplace)
-        combined = _attach(tables, results, False)
-        return _attach_objects(source, combined, results, output, inplace)
+            return combined
+        return _attach_objects(source, combined, results, output)
 
 
-def _attach_objects(source, combined: EventTables, results, output: str, inplace: bool):
+def _attach_objects(source, combined: EventTables, results, output: str):
+    """
+    The object output of `_output()`. The caller's objects are never
+    changed: changed events and objects are shallow copies. Only events
+    converted from the other object kind, which this call made (``own``),
+    are changed directly.
+    """
+    own = False
     new = {name: df for name, df in results.items() if len(df)}
     if "arrivals" in new:
         origins = new.get("origins", combined.origins.iloc[:0])
@@ -1432,7 +1421,7 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
             )
         _objects.warn_untimed(skipped)
         attributes = None if single else _objects.catalog_attributes(source, k)
-        source, inplace = None, True
+        source, own = None, True
     notes, station_mags = {}, {}
     if "events" in new:
         for eid, texts, mags in zip(
@@ -1461,8 +1450,8 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
         for name, column in PREFERRED.items()
     }
     # Objects without an id get copies carrying their ids of the tables
-    # (also an origin whose arrivals lack one, which keeps its id; and, in
-    # place, an object shared with an event handled before): references
+    # (also an origin whose arrivals lack one, which keeps its id; and, on
+    # own events, an object shared with an event handled before): references
     # to them are bound to the copies, and the caller's references, in
     # every event (objects may be shared), are bound first.
     lacking = [_objects.lacks_ids(e) for e in events]  # (before any is given)
@@ -1470,23 +1459,23 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
     if relinking:
         for event in events:
             _pin_references(event)
-    # (In place, references are rebound on the caller's objects, except on
-    # objects shared between events, which are copied.)
-    shared = _shared_objects(events) if relinking and inplace else None
+    # (On own events, references are rebound on the objects themselves,
+    # except on objects shared between events, which are copied.)
+    shared = _shared_objects(events) if relinking and own else None
     out_events = []
-    given = set()  # objects given an id in place (see _objects.with_ids)
+    given = set()  # objects given an id directly (see _objects.with_ids)
     for event, key, lacks in zip(events, event_keys, lacking, strict=True):
         # (Every event, with results or not, carries the ids of its tables.)
         updates = (
-            _objects.with_ids(event, key, k, inplace, given)
+            _objects.with_ids(event, key, k, own, given)
             if lacks or key in affected
             else {}
         )
         if key not in affected and not updates:
-            # (A copy with lists of its own, unless the input is the output.)
+            # (A copy with lists of its own, unless the event is our own.)
             out_events.append(
                 event
-                if inplace
+                if own
                 else _objects.updated(event, _objects.own_lists(event), False)
             )
             continue
@@ -1510,9 +1499,9 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
                 current = id_string(getattr(event, column))
                 if current:
                     updates[column] = k.rid(current)
-        if not inplace:
+        if not own:
             updates = _objects.own_lists(event, updates)
-        target = _objects.updated(event, updates, inplace)
+        target = _objects.updated(event, updates, own)
         if output == "obspy":
             _bind_references(target, updates, added)
         out_events.append(target)
@@ -1521,8 +1510,6 @@ def _attach_objects(source, combined: EventTables, results, output: str, inplace
     if source is None:  # converted
         assert attributes is not None  # converted and not single
         return k.catalog(out_events, **attributes)
-    if inplace:
-        return source
     return _objects.updated(
         source, _objects.own_lists(source, {"events": out_events}), False
     )
@@ -1654,7 +1641,7 @@ def _relinked(obj, lookup: dict, shared: set | None):
     ``obj`` with its references to ids of ``lookup`` (event list name to
     {id: object}) that resolve to another object replaced by new resource
     ids bound to the object of ``lookup``: on ``obj`` itself (and its
-    nested objects) when ``shared`` (in place) does not hold its ``id()``,
+    nested objects) when ``shared`` (own events) does not hold its ``id()``,
     else on a shallow copy (with copies of the nested objects on the way).
     """
     if shared is not None and id(obj) in shared:
@@ -1714,7 +1701,7 @@ def _relink(event, updates: dict, shared: set | None = None) -> None:
     with that id in the output (the one the tables keep) is bound to that
     object, list by list. Without ``shared``, on copies of the objects
     holding them, so the caller's objects keep their own references; with
-    it (in place), on the caller's objects themselves, except those that
+    it (own events), on the objects themselves, except those that
     ``shared`` names (held by other events too), which are copied.
     """
     if not any(

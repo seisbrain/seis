@@ -590,7 +590,6 @@ def focal_mechanisms(
     max_depth: float | None = None,
     seed: int | None = None,
     legacy_hash_v12: bool | None = None,
-    inplace: bool = False,
 ):
     """
     Compute focal mechanisms of a catalog with HASH (Hardebeck & Shearer).
@@ -685,8 +684,6 @@ def focal_mechanisms(
         Seed of the random perturbations.
     legacy_hash_v12 : bool, default False
         Reproduce HASH v1.2's gap, misfit and probability bugs.
-    inplace : bool, default False
-        Add the mechanisms to the events of ``catalog`` and return it.
 
     Returns
     -------
@@ -727,8 +724,8 @@ def focal_mechanisms(
     Notes
     -----
     Parameters left ``None`` take the value of `DEFAULTS`. Parameters
-    are checked before the catalog is read. For ``inplace`` see
-    `seis.core.tables.check_input()`.
+    are checked before the catalog is read. ``catalog`` is not changed; an
+    object result shares its unchanged objects (deepcopy it to edit them).
 
     Each event draws its random numbers from a stream derived from its
     resource id, so its result does not depend on the other events in the
@@ -792,7 +789,7 @@ def focal_mechanisms(
 
     More in the [HASH guide](../user-guide/hash.qmd).
     """
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     params: dict[str, Any] = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS) | {
         "max_output": 0
     }
@@ -826,7 +823,7 @@ def focal_mechanisms(
                 if n
             ],
         )
-    return T.output_results(catalog, inputs.tables, results, inplace=inplace)
+    return T.output_results(catalog, inputs.tables, results)
 
 
 def _solutions(out: dict) -> pd.DataFrame:

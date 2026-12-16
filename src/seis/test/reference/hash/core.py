@@ -193,7 +193,7 @@ def focal_mechanisms(
     the input's kind). The parameters it shares with
     `seis.source.hash.focal_mechanisms()` have the same names, meanings and
     defaults (`seis.source.hash.DEFAULTS`); it has no ``max_mechanisms``,
-    ``max_depth``, ``seed``, ``legacy_hash_v12`` or ``inplace``, and works
+    ``max_depth``, ``seed`` or ``legacy_hash_v12``, and works
     within the limits compiled into HASH: up to 10 velocity models, which
     must share their surface depth; tables to 100000 m below the models'
     surface (deeper events are skipped) and to 300000 m distance; at most 500

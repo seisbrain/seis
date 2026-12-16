@@ -74,7 +74,7 @@ def test_each_format_is_detected_by_extension_and_by_content(tmp_path, synthetic
             data = path.read_bytes()
             assert aio.detect_format(data) == name
             assert aio.detect_format(io.BytesIO(data), kind) == name
-        for other in _registry.FORMATS:
+        for other in _registry.all_formats():
             if other.name != name and other.sniff is not None:
                 src = aio._api._source(path, None)
                 assert not other.sniff(src, kind), (name, other.name)
@@ -149,7 +149,7 @@ def test_extension_shared_by_formats_falls_back_to_content(tmp_path):
 
 def test_options_are_checked(tmp_path):
     with pytest.raises(TypeError, match=r"read_stations\(\) got an unexpected keyword"):
-        aio.read_stations(text=table.REQUIRED["stations"][0], format="csv", sep=";")
+        aio.read_stations(text=table._REQUIRED["stations"][0], format="csv", sep=";")
     with pytest.raises(TypeError, match="unexpected keyword argument 'mmap'"):
         aio.read_grid(tmp_path, format="netcdf", mmap=False)
     with pytest.raises(TypeError, match=r"write_grid\(\) got an unexpected"):
@@ -175,7 +175,7 @@ def test_large_csv_is_detected_from_its_start(tmp_path):
     assert len(data) > 64 << 10
     assert aio.detect_format(data, "stations") == "csv"
     assert len(aio.read_stations(data)) == 4000
-    assert agrid.header_path(Path("a.P.mod.buf")) == Path("a.P.mod.hdr")
+    assert agrid._header_path(Path("a.P.mod.buf")) == Path("a.P.mod.hdr")
 
 
 def test_formats_table():
@@ -190,7 +190,7 @@ def test_formats_table():
         "module",
         "description",
     ]
-    assert df["name"].tolist() == [f.name for f in _registry.FORMATS]
+    assert df["name"].tolist() == [f.name for f in _registry.all_formats()]
     assert set(aio.formats("events")["name"]) == {
         "quakeml",
         "hash.fpfit_phase",

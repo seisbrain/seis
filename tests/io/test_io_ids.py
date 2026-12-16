@@ -135,25 +135,25 @@ def test_hypodd_writers_refuse_text_ids(tmp_path):
     )
     match = r"id: event id 'smi:x' is not an integer; .*number_events"
     with pytest.raises(ValueError, match=match):
-        hio.write_events(tmp_path / "event.dat", events)
+        hio.write_events(events, tmp_path / "event.dat")
     with pytest.raises(ValueError, match=match):
-        hio.write_phase(tmp_path / "phase.dat", events, picks)
+        hio.write_phase(events, picks, tmp_path / "phase.dat")
     with pytest.raises(ValueError, match="id_2: event id '007'"):
-        hio.write_dt_cc(tmp_path / "dt.cc", dt)
+        hio.write_dt_cc(dt, tmp_path / "dt.cc")
     with pytest.raises(ValueError, match="id_2: event id '007'"):
         hio.write_dt_ct(
-            tmp_path / "dt.ct", dt.assign(travel_time_1=1.0, travel_time_2=0.9)
+            dt.assign(travel_time_1=1.0, travel_time_2=0.9), tmp_path / "dt.ct"
         )
     with pytest.raises(ValueError, match="event_id: event id 'x'"):
         hio.write_phase(
-            tmp_path / "phase.dat", events.assign(id=[1, 2]), picks.assign(event_id="x")
+            events.assign(id=[1, 2]), picks.assign(event_id="x"), tmp_path / "phase.dat"
         )
     with pytest.raises(ValueError, match="ids: event id 'a'"):
-        hio.write_res(tmp_path / "hypoDD.res", {}, ["a"], ["A"])
+        hio.write_res({}, ["a"], ["A"], tmp_path / "hypoDD.res")
     with pytest.raises(ValueError, match=r"event_ids: event id 1\.9"):
         hio.write_hypodd_inp(
-            tmp_path / "hypoDD.inp", {}, [0.0], [5.0], [3.0], data="ct", event_ids=[1.9]
+            {}, [0.0], [5.0], [3.0], tmp_path / "hypoDD.inp", data="ct", event_ids=[1.9]
         )
     # decimal text writes as its number
-    hio.write_events(tmp_path / "event.dat", events.assign(id=["1", "2"]))
+    hio.write_events(events.assign(id=["1", "2"]), tmp_path / "event.dat")
     assert hio.read_events(tmp_path / "event.dat")["id"].tolist() == [1, 2]

@@ -115,7 +115,7 @@ def write_grid(grid: xr.DataArray | xr.Dataset, path) -> None:
     _grid._write_grid(grid, require_path(path, "a NonLinLoc grid"))
 
 
-def header_path(path: Path) -> Path:
+def _header_path(path: Path) -> Path:
     """The ``.hdr`` file of a grid path (either file or the root)."""
     if path.suffix in (".hdr", ".buf"):
         return path.with_suffix(".hdr")
@@ -125,7 +125,7 @@ def header_path(path: Path) -> Path:
 def _sniff(src: Source, kind: str | None) -> bool:
     if src.path is None or not src.path.name:  # (no grid is named "." or "/")
         return False
-    hdr = header_path(src.path)
+    hdr = _header_path(src.path)
     try:
         _grid._common.parse_grid_header(_common.read_text(hdr))
     except (OSError, ValueError):
@@ -142,7 +142,7 @@ def _write(data, dest, kind: str) -> None:
     write_grid(data, dest)
 
 
-FORMATS = (
+_FORMATS = (
     Format(
         name="nonlinloc.grid",
         module="seis.io.grid",

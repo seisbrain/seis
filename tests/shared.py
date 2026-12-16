@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
+import io
 import os
 import pickle
 import subprocess
@@ -262,6 +263,14 @@ def run_fuzz(build, check, success, *, sampled: bool, max_examples=150, draws=Dr
 # --------------------------------------------------------------------------
 # thread-count determinism
 # --------------------------------------------------------------------------
+
+
+def written(write, *args, **kwargs) -> str:
+    """The text a program file writer (``write(*args, path, **kwargs)``)
+    writes, through a binary file object."""
+    out = io.BytesIO()
+    assert write(*args, out, **kwargs) is None
+    return out.getvalue().decode("utf-8")
 
 
 def assert_same(a, b, where: str = "result") -> None:

@@ -34,6 +34,7 @@ from octo_helpers import (
 from shared import requires_reference
 
 import seis.associate.octo as po
+import seis.associate.octo.compat as compat
 from seis.test.reference import pyocto as ref
 
 pytestmark = requires_reference("pyocto")
@@ -84,7 +85,9 @@ def _groups(events, assignments) -> dict:
 def _port(picks, stations, model, legacy, **config):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assoc = po.OctoAssociator(velocity_model=model, legacy_pyocto=legacy, **config)
+        assoc = compat.OctoAssociator(
+            velocity_model=model, legacy_pyocto=legacy, **config
+        )
     return assoc.associate(picks, stations)
 
 
@@ -101,7 +104,7 @@ def table_path(tmp_path_factory):
     df = pd.DataFrame(
         {"depth": [0.0, 10.0, 30.0], "vp": [5.8, 6.3, 7.0], "vs": [3.4, 3.6, 4.0]}
     )
-    po.VelocityModel1D.create_model(df, 1.0, 200.0, 60.0, path)
+    compat.VelocityModel1D.create_model(df, 1.0, 200.0, 60.0, path)
     return path
 
 
@@ -112,7 +115,7 @@ def test_synthetic(synthetic, table_path, kind, legacy):
     config = limits(stations) | SMALL | {"time_slicing": 300.0}
     args = (VP, VS, 1.0) if kind == "0d" else (str(table_path), 1.0)
     orig = ref.associate(picks, stations, (kind, *args), **config)
-    model = (po.VelocityModel0D if kind == "0d" else po.VelocityModel1D)(*args)
+    model = (compat.VelocityModel0D if kind == "0d" else compat.VelocityModel1D)(*args)
     port = _port(picks, stations, model, legacy, **config)
     assert len(orig[0]) > 40
     _compare(orig, port, exact=legacy)
@@ -132,9 +135,9 @@ def test_second_pass_and_location_model(synthetic, table_path):
     port = _port(
         picks,
         stations,
-        po.VelocityModel0D(VP, VS, 1.0),
+        compat.VelocityModel0D(VP, VS, 1.0),
         True,
-        velocity_model_location=po.VelocityModel1D(table_path, 1.0),
+        velocity_model_location=compat.VelocityModel1D(table_path, 1.0),
         **config,
     )
     _compare(orig, port, exact=True)
@@ -147,7 +150,9 @@ def test_search_above_sea_level_with_a_1d_table(synthetic, table_path):
     stations, picks = synthetic
     config = limits(stations, zlim=(-5.0, 40.0)) | SMALL | {"time_slicing": 300.0}
     orig = ref.associate(picks, stations, ("1d", str(table_path), 1.0), **config)
-    port = _port(picks, stations, po.VelocityModel1D(table_path, 1.0), True, **config)
+    port = _port(
+        picks, stations, compat.VelocityModel1D(table_path, 1.0), True, **config
+    )
     assert len(orig[0]) > 40 and np.all(orig[0]["z"] >= 0)
     _compare(orig, port, exact=True)
 
@@ -163,14 +168,14 @@ def test_sources_above_sea_level_with_station_tables(tmp_path, legacy):
     picks = picks[["station", "phase", "time"]]
     frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
     elevations = pd.DataFrame({"id": stations["id"], "elevation": 2000.0})
-    po.StationSpecificVelocityModel1D.create_model(
+    compat.StationSpecificVelocityModel1D.create_model(
         frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
     )
     config = limits(stations, zlim=(-2.5, 10.0)) | SMALL
     config["min_node_size_location"] = 0.5
     original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
     orig = ref.associate(picks, stations, original, **config)
-    model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+    model = compat.StationSpecificVelocityModel1D(tmp_path, 1.0)
     port = _port(picks, stations, model, legacy, **config)
     _compare(orig, port, exact=legacy)
     events = port[0]
@@ -189,21 +194,22 @@ def test_search_above_station_tables(tmp_path):
     picks = picks[["station", "phase", "time"]]
     frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
     elevations = pd.DataFrame({"id": stations["id"], "elevation": 2000.0})
-    po.StationSpecificVelocityModel1D.create_model(
+    compat.StationSpecificVelocityModel1D.create_model(
         frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
     )
     config = limits(stations, zlim=(-3.5, 10.0)) | SMALL
     config["min_node_size_location"] = 0.5
     original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
     orig = ref.associate(picks, stations, original, **config)
-    model = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+    model = compat.StationSpecificVelocityModel1D(tmp_path, 1.0)
     port = _port(picks, stations, model, True, **config)
     assert len(orig[0]) > 0
     _compare(orig, port, exact=True)
     native = limits_m(in_metres(stations), zlim=(-3500.0, 10000.0)) | SMALL
     native["min_node_size_location"] = 500.0
+    tables = po.StationTables.read(tmp_path)  # the same tables, natively
     with pytest.raises(ValueError, match="above the top of the velocity model's"):
-        po.associate_tables(picks, in_metres(stations), model, **native)
+        po.associate_tables(picks, in_metres(stations), tables, **native)
 
 
 @pytest.mark.skipif(not (DATA / "picks").exists(), reason="SEIS_PYOCTO_SDIST not set")
@@ -236,10 +242,10 @@ def test_original_test_data(kind, legacy, tmp_path):
     else:
         path = tmp_path / "graeber"
         layers = pd.read_csv(DATA / "graeber.csv")
-        po.VelocityModel1D.create_model(layers, 1.0, 400.0, 250.0, path)
+        compat.VelocityModel1D.create_model(layers, 1.0, 400.0, 250.0, path)
         args = (str(path), 2.0)
     orig = ref.associate(picks, stations, (kind, *args), **config)
-    model = (po.VelocityModel0D if kind == "0d" else po.VelocityModel1D)(*args)
+    model = (compat.VelocityModel0D if kind == "0d" else compat.VelocityModel1D)(*args)
     port = _port(picks, stations, model, legacy, **config)
     assert len(orig[0]) > 40
     _compare(orig, port, exact=legacy)
@@ -259,7 +265,7 @@ def test_projection_matches_pyproj():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         a = pyocto.OctoAssociator(velocity_model=None, crs=crs, **kw)
-        b = po.OctoAssociator(velocity_model=None, crs=crs, **kw)
+        b = compat.OctoAssociator(velocity_model=None, crs=crs, **kw)
     sa = a.transform_stations(stations.copy())
     sb = b.transform_stations(stations.copy())
     np.testing.assert_allclose(sa[["x", "y", "z"]], sb[["x", "y", "z"]], atol=1e-9)
@@ -267,7 +273,7 @@ def test_projection_matches_pyproj():
     eb = b.transform_events(sa.assign(z=5.0)[["x", "y", "z"]].copy())
     np.testing.assert_allclose(ea, eb, atol=1e-9)
     fa = pyocto.OctoAssociator.from_area((-22, -20), (-70, -68), (0, 30), None, 60)
-    fb = po.OctoAssociator.from_area((-22, -20), (-70, -68), (0, 30), None, 60)
+    fb = compat.OctoAssociator.from_area((-22, -20), (-70, -68), (0, 30), None, 60)
     np.testing.assert_allclose(fa.xlim, fb.xlim, atol=1e-6)
     np.testing.assert_allclose(fa.ylim, fb.ylim, atol=1e-6)
 
@@ -290,7 +296,7 @@ def test_tables_against_pyrocko(tmp_path, solver):
         }
     )
     pyocto.VelocityModel1D.create_model(df, 1.0, 300.0, 100.0, tmp_path / "o")
-    po.VelocityModel1D.create_model(
+    compat.VelocityModel1D.create_model(
         df, 1.0, 300.0, 100.0, tmp_path / "a", solver=solver
     )
     o = po.TravelTimeTable.read(tmp_path / "o")

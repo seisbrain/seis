@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import seis.associate.octo as octo_port
+import seis.associate.octo.compat as octo_port
 from seis.benchmark import PROGRAMS, _harness
 from seis.test.reference import _programs as reference_programs
 
@@ -134,8 +134,10 @@ def test_original_side_of_the_reference_programs(monkeypatch, cache, name, entry
     catalog = inputs[0].catalog if hasattr(inputs[0], "catalog") else inputs[0]
     assert [e.resource_id for e in args[0]] == [e.resource_id for e in catalog]
     if name == "growclust":
-        assert kwargs == {"n_bootstrap": mod.BOOTSTRAP[case]}
-        assert args[2].equals(inputs[1])  # the same differential times
+        assert kwargs.keys() == {"differential_times", "n_bootstrap"}
+        assert kwargs["n_bootstrap"] == mod.BOOTSTRAP[case]
+        # the same differential times, keyword-only as in production
+        assert kwargs["differential_times"].equals(inputs[1])
 
 
 def test_original_side_of_hash_prints_no_planes(monkeypatch, cache):

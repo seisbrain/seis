@@ -626,6 +626,24 @@ def _short(error: BaseException) -> str:
     return line if len(line) <= 100 else line[:97] + "..."
 
 
+def _os_name() -> str:
+    """The operating system's name and release, with the machine: e.g.
+    ``Ubuntu 24.04 x86_64``, ``macOS 15.1 arm64`` or ``Windows 11 AMD64``;
+    not the kernel build that `platform.platform()` gives on Linux."""
+    system, machine = platform.system(), platform.machine()
+    if system == "Darwin":
+        name = f"macOS {platform.mac_ver()[0]}"
+    elif system == "Linux":
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:  # (no os-release file: the kernel's release)
+            release = {"NAME": "Linux", "VERSION_ID": platform.release()}
+        name = f"{release.get('NAME', 'Linux')} {release.get('VERSION_ID', '')}"
+    else:
+        name = f"{system} {platform.release()}"
+    return " ".join(f"{name} {machine}".split())
+
+
 def _versions() -> dict[str, str]:
     import obspy
 
@@ -636,7 +654,7 @@ def _versions() -> dict[str, str]:
         "Python": platform.python_version(),
         "numpy": np.__version__,
         "ObsPy": obspy.__version__,
-        "platform": platform.platform(),
+        "platform": _os_name(),
     }
 
 

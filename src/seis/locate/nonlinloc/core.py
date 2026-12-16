@@ -28,10 +28,10 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.grid import (
+    _nll_arrays,
     check_grid,
     geometry,
     make_grid,
-    nll_arrays,
     projection_of,
     station_label,
     time_dataset,
@@ -841,9 +841,9 @@ def _grid_inputs(grids) -> dict:
             )
         if a is not None and a.attrs["grid_type"] != kind.replace("TIME", "ANGLE"):
             raise ValueError(f"the angles of a {kind} grid must be its ANGLE grid")
-        values, origin, spacing = nll_arrays(t)
+        values, origin, spacing = _nll_arrays(t)
         times.append(values)
-        angles.append(None if a is None else nll_arrays(a)[0])
+        angles.append(None if a is None else _nll_arrays(a)[0])
         labels.append(t.attrs["station"])
         phases.append(phase)
         modes.append("2D" if t.ndim == 2 else "3D")
@@ -1029,7 +1029,8 @@ def locate_arrays(
     Returns
     -------
     dict
-        Numpy columns. Per event: ``status`` (`STATUS`), ``reason``
+        Numpy columns, text as pyarrow string arrays (see Notes). Per
+        event: ``status`` (`STATUS`), ``reason``
         (`REASONS`), ``failure_index`` (offending pick or -1),
         ``hypocenter`` (n, 3: x, y, z m), ``origin_time``, ``latitude``,
         ``longitude`` (NaN without ``projection``), ``prob_max`` (see
@@ -1043,7 +1044,7 @@ def locate_arrays(
         axes, shortest first; 68%), ``ellipse`` (n, 3: azimuth of the short
         axis, short and long semi-axes (m)), ``confidence_ellipsoid`` (n, 6: QuakeML
         semi-major, semi-minor, semi-intermediate (m), plunge, azimuth,
-        rotation (deg)) and ``search_info``. Per arrival:
+        rotation (deg)) and ``search_info`` (text). Per arrival:
         ``arrival_event``, ``arrival_pick`` (input row),
         ``arrival_ignored`` (`IGNORE_REASONS`),
         ``arrival_travel_time``, ``arrival_residual``, ``arrival_weight``,

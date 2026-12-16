@@ -90,7 +90,7 @@ def contents(draw) -> bytes:
 
 
 def _formats_of(kind: str) -> list[str | None]:
-    return [None, *(f.name for f in _registry.FORMATS if kind in f.reads)]
+    return [None, *(f.name for f in _registry.all_formats() if kind in f.reads)]
 
 
 def _call(reader, *args, **kwargs):
@@ -145,7 +145,7 @@ def test_detection_takes_any_bytes(data, kind):
         name = aio.detect_format(data, kind)
     except ValueError:
         return
-    assert name in {f.name for f in _registry.FORMATS}
+    assert name in {f.name for f in _registry.all_formats()}
 
 
 @settings(max_examples=50, deadline=None)

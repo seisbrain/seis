@@ -145,10 +145,10 @@ def fallback(name: str, kind: str | None, mode: str) -> Format | None:
         reads, writes = ("stations",), ("stations",)
 
         def read(src, kind, **options):
-            return stationxml.read_stations(src, upper, **options)
+            return stationxml._read_stations(src, upper, **options)
 
         def write(data, dest, kind, **options):
-            stationxml.write_inventory(data, dest, upper, **options)
+            stationxml._write_inventory(data, dest, upper, **options)
 
     else:
         reads, writes = ("events",), ("events",)
@@ -177,7 +177,7 @@ def detected(src: Source, kind: str):
     (events: ``obspy.read_events``; stations:
     ``seis.read_inventory``)."""
     if kind == "stations":
-        return stationxml.read_stations(src)
+        return stationxml._read_stations(src)
     return read_events(src)
 
 

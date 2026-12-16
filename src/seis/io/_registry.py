@@ -11,25 +11,36 @@ header) with the format's own parser, and exactly one must recognize it.
 
 from __future__ import annotations
 
+import functools
+
 import pandas as pd
 
 from seis.core._params import reject_unknown
-from seis.io import _models, _obspy, grid, hash, stationxml, table, xarray
+from seis.io import _models, _obspy, grid, stationxml, table, xarray
 from seis.io._format import KINDS, Format, FormatError
 from seis.io._source import Source
 
-#: Every format, in the order of `formats()`.
-FORMATS: tuple[Format, ...] = (
-    *table.FORMATS,
-    *xarray.FORMATS,
-    *grid.FORMATS,
-    *_models.FORMATS,
-    *stationxml.FORMATS,
-    *_obspy.FORMATS,
-    *hash.FORMATS,
-)
 
-_BY_NAME = {n: f for f in FORMATS for n in (f.name, *f.aliases)}
+@functools.cache
+def all_formats() -> tuple[Format, ...]:
+    """Every format, in the order of `formats()`. The programs' formats
+    are imported on first use: their packages import `seis.io`."""
+    from seis.source.hash import io as hash_io
+
+    return (
+        *table._FORMATS,
+        *xarray._FORMATS,
+        *grid._FORMATS,
+        *_models.FORMATS,
+        *stationxml._FORMATS,
+        *_obspy.FORMATS,
+        *hash_io._FORMATS,
+    )
+
+
+@functools.cache
+def _by_name() -> dict[str, Format]:
+    return {n: f for f in all_formats() for n in (f.name, *f.aliases)}
 
 
 def check_kind(kind: str | None, allow_none: bool = True) -> None:
@@ -40,7 +51,7 @@ def check_kind(kind: str | None, allow_none: bool = True) -> None:
 
 
 def _names(kind: str | None, mode: str) -> list[str]:
-    return [f.name for f in FORMATS if kind in _kinds(f, mode)]
+    return [f.name for f in all_formats() if kind in _kinds(f, mode)]
 
 
 def _kinds(fmt: Format, mode: str) -> tuple[str, ...]:
@@ -56,7 +67,7 @@ def resolve(name, kind: str, mode: str) -> Format:
     """
     if not isinstance(name, str):
         raise TypeError(f"format must be a str, not {type(name).__name__}")
-    fmt = _BY_NAME.get(name.lower())
+    fmt = _by_name().get(name.lower())
     if fmt is not None and kind in _kinds(fmt, mode):
         return fmt
     obspy = _obspy.fallback(name, kind, mode)
@@ -71,7 +82,11 @@ def resolve(name, kind: str, mode: str) -> Format:
 
 def by_extension(extension: str, kind: str, mode: str) -> list[Format]:
     """The formats of ``kind`` (and ``mode``) named by a file extension."""
-    return [f for f in FORMATS if kind in _kinds(f, mode) and extension in f.extensions]
+    return [
+        f
+        for f in all_formats()
+        if kind in _kinds(f, mode) and extension in f.extensions
+    ]
 
 
 def _sniffs(fmt: Format, src: Source, kind: str | None) -> bool:
@@ -84,7 +99,7 @@ def detect(src: Source, kind: str | None) -> Format:
     extension and then content (see the module docstring);
     `FormatError` if none or several are recognized.
     """
-    candidates = [f for f in FORMATS if kind is None or kind in f.reads]
+    candidates = [f for f in all_formats() if kind is None or kind in f.reads]
     if src.extension:
         named = [f for f in candidates if src.extension in f.extensions]
         if len(named) == 1:
@@ -151,7 +166,7 @@ def formats(kind: str | None = None) -> pd.DataFrame:
             "module": f.module,
             "description": f.description,
         }
-        for f in FORMATS
+        for f in all_formats()
         if kind is None or kind in f.reads or kind in f.writes
     ]
     return pd.DataFrame(rows)  # (every kind has formats)

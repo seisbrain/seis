@@ -257,7 +257,7 @@ Compare with a magnitude at the same origin: of this event's four catalog magnit
 
 ## Peak ground motion
 
-`peak_ground_motion` gives each trace's largest absolute value in the stream's units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
+`peak_ground_motion` gives each trace's largest absolute value (one row per contiguous segment of a trace with gaps, with its `starttime`) in the stream's units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
 
 ```{python}
 pgv = asrc.peak_ground_motion(data.stream)

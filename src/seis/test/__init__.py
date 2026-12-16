@@ -101,17 +101,34 @@ def thread_census() -> dict[str, int]:
     return dict(census)
 
 
+# A pool worker names itself when it first runs; until then it has the
+# process's name, as a worker of rayon's global pool keeps for good. So the
+# census after the call is retaken until no new unnamed thread is left and
+# the pool's workers are all named, or ``settle`` seconds pass: a worker
+# that starts late is waited for, a global pool still fails.
 _POOL_CHECK = """
-import json, sys
+import json, sys, time
 from seis.test import thread_census
 before = thread_census()
 exec(compile(sys.argv[1], "<pool check>", "exec"), {"__name__": "__pool_check__"})
-print(json.dumps([before, thread_census()]))
+threads, deadline = int(sys.argv[2]), time.monotonic() + float(sys.argv[3])
+after = thread_census()
+while (
+    after["unnamed"] > before["unnamed"] or after["seis"] < threads
+) and time.monotonic() < deadline:
+    time.sleep(0.01)
+    after = thread_census()
+print(json.dumps([before, after]))
 """
 
 
 def assert_runs_on_seis_pool(
-    code: str, *, threads: int = 2, env: dict | None = None, timeout: float = 300
+    code: str,
+    *,
+    threads: int = 2,
+    env: dict | None = None,
+    timeout: float = 300,
+    settle: float = 5.0,
 ) -> dict[str, int]:
     r"""
     Linux only: run ``code`` (Python source calling seis) in a new Python
@@ -120,7 +137,10 @@ def assert_runs_on_seis_pool(
     process has ``threads`` ``seis-<i>`` threads and no unnamed thread
     that was not there before ``code`` ran (rayon's global pool, built on
     first use in a new process, leaves its unnamed workers running).
-    Returns the census after the call (`thread_census()`).
+    Returns the census after the call (`thread_census()`). A pool worker
+    names itself when it first runs, so a census that finds one still
+    unnamed (or too few ``seis-<i>`` threads) is retaken for up to
+    ``settle`` seconds before the check fails.
 
     A program test passes the calls of its entry points:
 
@@ -148,7 +168,7 @@ def assert_runs_on_seis_pool(
         "RAYON_NUM_THREADS": str(threads),
     }
     proc = subprocess.run(
-        [sys.executable, "-c", _POOL_CHECK, code],
+        [sys.executable, "-c", _POOL_CHECK, code, str(threads), str(settle)],
         capture_output=True,
         text=True,
         env=env,

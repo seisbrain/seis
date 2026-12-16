@@ -1,4 +1,4 @@
-"""The readers of HASH's own input files (seis.io.hash) on the files of
+"""The readers of HASH's own input files (seis.source.hash.io) on the files of
 vendor/hash, checked against the original drivers' outputs."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from seis._seis import hash as _hash
 import seis.io as aio
 import seis.source.hash as ahash
 from seis.core.geo import metres_to_degrees
-from seis.io import hash as hio
+from seis.source.hash import io as hio
 
 HASH = Path(__file__).parents[2] / "vendor" / "hash"
 
@@ -317,9 +317,7 @@ def test_velocity_profiles_become_layers():
 
 
 def test_sniffers_reject_other_content():
-    sniff = {
-        f.name: f.sniff for f in aio._registry.FORMATS if f.module.endswith("hash")
-    }
+    sniff = {f.name: f.sniff for f in hio._FORMATS}
     src = aio._api._source
 
     def claims(text):

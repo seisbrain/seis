@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,9 @@ from seis.core._keys import id_string
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
+
+if TYPE_CHECKING:
+    from seis.waveform import Stream as SeisStream
 
 #: A simple crustal model used by default (each dataset gets its own copy):
 #: layer tops in m, velocities in m/s, Vp/Vs 1.75.
@@ -288,8 +292,9 @@ class SourceExample:
         The stations, with HHZ, HHN and HHE channels.
     model : xarray.Dataset
         The 1D velocity model.
-    stream : obspy.Stream
-        Velocity records (m/s) of every event at every station.
+    stream : seis.waveform.Stream
+        Velocity records (m/s) of every event at every station, as an seis
+        Stream (its processing methods return new streams).
     truth : pandas.DataFrame
         One row per event: ``event_id``, ``mw``, ``m0`` (N·m), ``fc`` (Hz)
         and ``t_star`` (s).
@@ -298,7 +303,7 @@ class SourceExample:
     catalog: Catalog
     inventory: Inventory
     model: xr.Dataset
-    stream: Stream
+    stream: SeisStream
     truth: pd.DataFrame
 
 
@@ -375,6 +380,8 @@ def make_source(
     from seis._seis import source as _src
     from seis.core import tables as T
     from seis.source import _catalog as C
+    from seis.waveform import Stream as SeisStream
+    from seis.waveform import Trace as SeisTrace
 
     ds = make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     tables = T.to_tables(ds.catalog)
@@ -421,8 +428,9 @@ def make_source(
                 sampling_rate=sampling_rate,
                 starttime=start,
             )
-            traces.append(Trace(x + scale * rng.standard_normal(n), header=header))
-    return SourceExample(ds.catalog, ds.inventory, ds.model, Stream(traces), truth)
+            data = x + scale * rng.standard_normal(n)
+            traces.append(SeisTrace(data, header=header))
+    return SourceExample(ds.catalog, ds.inventory, ds.model, SeisStream(traces), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):

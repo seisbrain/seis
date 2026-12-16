@@ -265,8 +265,8 @@ def relocate(
     Raises
     ------
     TypeError
-        For a former keyword name (``rmin``, ``nboot``, ...), which the
-        message replaces, and for a DataFrame as ``catalog``.
+        For a keyword name of the original (``rmin``, ``nboot``, ...),
+        which the message replaces, and for a DataFrame as ``catalog``.
     ValueError
         As `seis.locate.growclust.relocate_tables()`.
 

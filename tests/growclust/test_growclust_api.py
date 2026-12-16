@@ -243,14 +243,11 @@ def test_parameters(dataset, dts):
         )
     assert " 0 S differential" in p_only[0].preferred_origin().comments[0].text
     assert " 0 S differential" not in base[0].preferred_origin().comments[0].text
-    # One keyword surface: the binding's and the original's names, and the
-    # former params= dict, are TypeErrors that name the replacement.
+    # One keyword surface: the binding's and the original's names are
+    # TypeErrors that name the replacement; params= is a plain unknown keyword.
     for bad, match in [
         ({"rmsmax": 1.0}, "argument 'rmsmax': use max_rms"),
-        (
-            {"params": {"distmax": 1.0}},
-            "argument 'params': use flat keywords",
-        ),
+        ({"params": {"distmax": 1.0}}, "argument 'params'$"),
         ({"irelonorm": 2}, "argument 'irelonorm': use norm"),
         ({"iseed": 2}, "argument 'iseed': use seed"),
         (
@@ -393,11 +390,11 @@ def test_lower_level_functions():
     assert big["tt_ddep"] == 1600.0 and big["tt_ddel"] == 2100.0
     # Up to the next whole km, as the reference wrapper's control file.
     assert table_grid(10001.0, 50001.0)["tt_dep1"] == 26000.0
-    # The former weight= names its replacement, also next to cc; cc is
+    # weight= (HypoDD's column) names cc, also next to cc; cc is
     # required (no correlation coefficient is made up).
     cc = arrays.pop("cc")
     for kw, match in (
-        ({"weight": cc, "cc": cc}, "'weight': use cc"),
+        ({"weight": cc, "cc": cc}, "'weight': GrowClust reads cc"),
         ({}, "missing 1 required positional argument: 'cc'"),
     ):
         with pytest.raises(TypeError, match=match):

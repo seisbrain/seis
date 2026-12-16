@@ -626,8 +626,6 @@ def ph2dt_differential_times(
         Events without a complete origin, skipped.
     MissingStationWarning
         Picks at stations not in ``stations``, dropped.
-    PickWeightChangeWarning
-        Once per session, when pick weights differ from the rule before.
 
     Notes
     -----

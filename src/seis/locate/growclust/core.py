@@ -139,9 +139,8 @@ The grid keywords ``tt_dep0`` ... ``tt_ddel`` default to None: the grid of
 #: bootstrap values (``n_bootstrap`` x number of events).
 LIMITS = MappingProxyType(dict(_growclust.LIMITS))
 
-#: Former or original parameter names and the keyword that replaces each.
+#: Original parameter names and the keyword that replaces each.
 _REPLACED = {
-    "params": "use flat keywords (e.g. distmax=5000.0)",
     "irelonorm": "use norm",
     "iseed": "use seed",
     "shallowmode": "use shallow",
@@ -175,7 +174,10 @@ _ARRAY_REPLACED = {
         "result's clusters of size >= nbranch_min instead"
     ),
     "tdif_fmt": "dt is travel time 1 minus travel time 2 (the original's tdif_fmt 12)",
-    "weight": "use cc, the cross-correlation coefficient of each differential time",
+    "weight": (
+        "GrowClust reads cc, the cross-correlation coefficient of each differential "
+        "time; the weight column of the differential-time table is HypoDD's"
+    ),
 }
 #: The binding's names of the results' ``settings``, as `relocate_arrays()`
 #: returns them (the keywords' names).
@@ -563,7 +565,7 @@ def relocate_arrays(
         For a setting of the travel-time tables (``min_ray_parameter``,
         ``tt_dep0`` ... ``tt_ddel``), the binding's model arrays
         (``model_depth``, ``model_vp``, ``model_vs``), ``nbranch_min``,
-        ``tdif_fmt``, the former ``weight``, or a name of the original
+        ``tdif_fmt``, ``weight`` (HypoDD's column), or a name of the original
         (``rmin``, ``nboot``, ...): the message names the replacement.
     ValueError
         For grids without a projection, grids that are not travel-time

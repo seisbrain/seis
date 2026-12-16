@@ -189,7 +189,6 @@ def _ph2dt_rows(tmp_path, ours, catalog):
     return merged
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_arrival_weights_match_the_reference(noisy, tmp_path):
     """Picks weighted by their arrivals (some flagged negative, some named
     by two arrivals, some without a phase hint, and a later origin with
@@ -214,7 +213,6 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     np.testing.assert_allclose(merged["weight"], merged["weight_oracle"], atol=5.1e-5)
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_tiny_negative_weights_keep_their_flag(tmp_path):
     """All picks of one event weigh -0.00001: ph2dt's flag of picks to use
     always, beyond max_observations. The oracle's phase.dat keeps the sign

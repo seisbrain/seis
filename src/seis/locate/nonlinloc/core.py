@@ -143,11 +143,8 @@ _CATALOG_KEYWORDS = tuple(
     if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
-#: Keywords of `seis.test.reference.nonlinloc.locate()`, some former, and their
-#: names here.
+#: Keywords of `seis.test.reference.nonlinloc.locate()` and their names here.
 _REPLACED = {
-    "margin_km": "margin (m)",
-    "max_depth_km": "max_depth (m)",
     "octtree": "octree (with num_scatter for the scatter count)",
     "default_uncertainty": "pick_uncertainty",
 }
@@ -863,7 +860,8 @@ def _grid_inputs(grids) -> dict:
 
 
 def _check_octree(octree) -> None:
-    """``TypeError`` for an ``octree`` of the old form (with the scatter count)."""
+    """``TypeError`` for an ``octree`` in the form of NonLinLoc's ``LOCSEARCH OCT``
+    (with the scatter count)."""
     if octree is not None and not (
         len(octree) == 6 and isinstance(octree[5], bool | np.bool_)
     ):

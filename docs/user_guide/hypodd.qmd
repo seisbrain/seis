@@ -133,7 +133,7 @@ with_cc = hdd.relocate(
 - **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
 - **Table:** `relocate_tables` gives cluster, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
-- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`, `PickWeightChangeWarning`; base `HypoddWarning`.
+- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`; base `HypoddWarning`.
 
 ## Relocate from HypoDD files {#from-hypodd-files}
 

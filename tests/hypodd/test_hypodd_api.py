@@ -534,7 +534,6 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
     assert str(missing.message) == stations
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_negative_weights_of_the_core_table_are_named(dataset):
     """Picks flagged by a negative weight: seis.core._relative.
     ph2dt_differential_times weighs their pairs (|w1| + |w2|) / 2, as
@@ -844,8 +843,6 @@ def test_warnings_subclass_the_shared_kinds():
     # Stations without coordinates are the shared kind.
     assert issubclass(hypodd.MissingStationWarning, hypodd.HypoddWarning)
     assert issubclass(hypodd.MissingStationWarning, aw.MissingStationWarning)
-    assert issubclass(hypodd.PickWeightChangeWarning, hypodd.HypoddWarning)
-    assert issubclass(hypodd.PickWeightChangeWarning, FutureWarning)
 
 
 def test_repeated_events_are_numbered(dataset):
@@ -995,37 +992,19 @@ def test_result_columns_shared_with_growclust(dataset):
         assert frame[f"n_cc_{phase}"].gt(0).all() and frame[f"n_ct_{phase}"].gt(0).all()
 
 
-def test_pick_weight_change_is_announced_once(dataset, monkeypatch):
-    """Upgraders learn, once per session, that pick weights follow the
-    shared rule now: when some pick weighs otherwise than under the rule
-    before (its uncertainty, through reference_uncertainty)."""
-    from obspy.core.event import Arrival, QuantityError
+def test_pick_uncertainties_raise_no_migration_notice(dataset):
+    """Picks with uncertainties weigh by the shared catalog rule, with no
+    notice about an earlier rule (nothing was released before it)."""
+    from obspy.core.event import QuantityError
 
-    from seis.locate.hypodd import _catalog
-
-    monkeypatch.setattr(_catalog, "_weight_change_shown", False)
-    args = (dataset.inventory, dataset.model)
-    # Uncertainties of 0.02 s and no arrivals: 1 by both rules.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        hypodd.ph2dt_differential_times(dataset.catalog, *args[:1], **PH)
-    # 0.1 s weighed (0.05 / 0.1)**2 = 0.25 before, 1 now.
     uncertain = dataset.catalog.copy()
-    uncertain[3].picks[0].time_errors = QuantityError(uncertainty=0.1)
-    with pytest.warns(hypodd.PickWeightChangeWarning, match="1 of 384 picks"):
-        hypodd.ph2dt_differential_times(uncertain, *args[:1], **PH)
-    weighted = dataset.catalog.copy()
-    origin = weighted[0].preferred_origin()
-    for pick in weighted[0].picks:
-        origin.arrivals.append(Arrival(pick_id=pick.resource_id, time_weight=0.5))
+    for event in uncertain:
+        for pick in event.picks:
+            pick.time_errors = QuantityError(uncertainty=0.15)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        hypodd.ph2dt_differential_times(weighted, *args[:1], **PH)
-    monkeypatch.setattr(_catalog, "_weight_change_shown", False)
-    with pytest.warns(hypodd.PickWeightChangeWarning, match="32 of 384") as record:
-        hypodd.ph2dt_differential_times(weighted, *args[:1], **PH)
-    assert {w.filename for w in record} == {__file__}
-    assert "time_weight of its arrival" in str(record[0].message)
+        dt = hypodd.ph2dt_differential_times(uncertain, dataset.inventory, **PH)
+    assert len(dt) and not hasattr(hypodd, "PickWeightChangeWarning")
 
 
 def test_picks_are_read_only_where_needed(dataset, monkeypatch):

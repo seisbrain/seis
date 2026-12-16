@@ -14,6 +14,15 @@ import pytest
 import seis
 from seis.benchmark import _harness, _versions
 from seis.benchmark._harness import Case
+from seis.test.reference import _programs
+
+
+def fake_program(bin_dir: Path, name: str) -> Path:
+    """An empty executable named as the reference program ``name``."""
+    path = bin_dir / _programs._executable_name(name)
+    path.write_text("")
+    path.chmod(0o755)
+    return path
 
 
 def module(run, **extra):
@@ -145,8 +154,7 @@ def sources(tmp_path, monkeypatch):
     bin_dir = build / "seis" / "bin"
     bin_dir.mkdir(parents=True)
     for name in ("hyp2000", "hash_seis", "growclust", "NLLoc", "hypoDD", "ph2dt"):
-        (bin_dir / name).write_text("")
-        (bin_dir / name).chmod(0o755)
+        fake_program(bin_dir, name)
     files = build / "cmake" / "CMakeFiles" / "4.0"
     files.mkdir(parents=True)
     (build / "cmake" / "CMakeCache.txt").write_text(
@@ -167,7 +175,7 @@ def sources(tmp_path, monkeypatch):
         "gcc": "gcc 15.3.0\n",
     }
     monkeypatch.setattr(
-        _versions, "_output", lambda command, stdin="": banners[Path(command[0]).name]
+        _versions, "_output", lambda command, stdin="": banners[Path(command[0]).stem]
     )
     return root
 
@@ -215,7 +223,8 @@ def test_programs_found_through_a_relative_path(sources, monkeypatch):
     monkeypatch.chdir(bin_dir.parent)
     monkeypatch.setenv("SEIS_BIN_DIR", bin_dir.name)
     path = Path(_versions._bin("growclust"))
-    assert path.is_absolute() and path == bin_dir / "growclust"
+    assert path.is_absolute()
+    assert path == bin_dir / _programs._executable_name("growclust")
 
 
 def test_the_software_without_the_originals(monkeypatch, tmp_path):
@@ -263,8 +272,7 @@ def test_where_the_sources_are(monkeypatch, tmp_path):
     bin_dir.mkdir(parents=True)
     monkeypatch.setenv("SEIS_BIN_DIR", str(bin_dir))
     assert _versions.sources() == here  # no reference programs
-    (bin_dir / "growclust").write_text("")
-    (bin_dir / "growclust").chmod(0o755)
+    fake_program(bin_dir, "growclust")
     assert _versions.sources() == here  # no CMake cache
     cache = tmp_path / "build" / "reference" / "cmake" / "CMakeCache.txt"
     cache.parent.mkdir()

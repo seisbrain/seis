@@ -39,7 +39,12 @@ from seis.core.select import (
     reference_origins,
     relative_seconds,
 )
-from seis.core.stations import StationsLike, channel_table, first_channels
+from seis.core.stations import (
+    StationsLike,
+    channel_table,
+    first_channels,
+    receiver_elevation,
+)
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import carried_arrivals
@@ -169,9 +174,9 @@ class Inputs:
 
 def _station_rows(stations: StationsLike):
     """One row per network and station: the coordinates of its first
-    channel (the station-level rule of
-    `seis.core.select.join_stations()`; HypoDD has one position per
-    station code)."""
+    channel's receiver (`seis.core.stations.first_channels()`; HypoDD has
+    one position per station code), the elevation its receiver's
+    (`seis.core.stations.receiver_elevation()`)."""
     first = first_channels(channel_table(stations))
     keys = list(
         zip(
@@ -190,7 +195,7 @@ def _station_rows(stations: StationsLike):
     columns = {
         "latitude": column("latitude"),
         "longitude": column("longitude"),
-        "elevation": column("elevation"),
+        "elevation": receiver_elevation(first),
     }
     return keys, [codes[k] for k in keys], columns
 

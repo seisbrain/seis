@@ -25,7 +25,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis.core._keys import isin, keys
-from seis.core.stations import StationsLike, channel_table, first_channels
+from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
 
 
@@ -384,33 +384,29 @@ def join_stations(
     rows: pd.DataFrame, stations: StationsLike, *, how: str = "inner"
 ) -> pd.DataFrame:
     """
-    ``rows`` (with network, station, location and channel columns) joined
-    to station coordinates (latitude, longitude, elevation in m, depth in
-    m): by channel, else by station (its first channel), so a station-level
-    inventory serves picks of any channel. ``how="inner"`` drops rows
-    without coordinates (see `missing_stations()` to warn about them),
+    ``rows`` (with network, station, location and channel columns, and
+    optionally ``time``) joined to the coordinates of their receivers
+    (latitude, longitude, elevation in m, depth in m), found by
+    `seis.core.stations.StationLookup`: by channel, else by location,
+    else by station, in the channel epoch containing the row's ``time``;
+    candidates at different positions match nothing (with a
+    `seis.core.warnings.StationPositionWarning`). ``how="inner"`` drops
+    rows without coordinates (see `missing_stations()` to warn about them),
     ``"left"`` keeps them with NaN. ``stations`` may be a channel table
     (`seis.core.stations.channel_table()`), used as is: build it once
     for several joins.
     """
     if how not in ("inner", "left"):
         raise ValueError(f"how must be 'inner' or 'left', not {how!r}")
-    chan = channel_table(stations)
-    coords = ["latitude", "longitude", "elevation", "depth"]
-    nslc = ("network", "station", "location", "channel")
-    pos = pd.Index(keys(chan, *nslc)).get_indexer(keys(rows, *nslc))
-    first = first_channels(chan)
-    pos_sta = pd.Index(keys(first, "network", "station")).get_indexer(
-        keys(rows, "network", "station")
-    )
+    lookup = StationLookup(stations)
+    pos = lookup.resolve(rows, rows["time"] if "time" in rows.columns else None)
     out = rows.copy()
-    for col in coords:
+    for col in ("latitude", "longitude", "elevation", "depth"):
         # Index -1 (not found) picks the NaN appended last.
-        by_chan = np.append(chan[col].to_numpy(dtype=np.float64), np.nan)[pos]
-        by_sta = np.append(first[col].to_numpy(dtype=np.float64), np.nan)[pos_sta]
-        out[col] = np.where(pos >= 0, by_chan, by_sta)
+        values = lookup.channels[col].to_numpy(dtype=np.float64)
+        out[col] = np.append(values, np.nan)[pos]
     if how == "inner":
-        out = out[(pos >= 0) | (pos_sta >= 0)].reset_index(drop=True)
+        out = out[pos >= 0].reset_index(drop=True)
     return out
 
 

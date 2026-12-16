@@ -28,7 +28,11 @@ from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees, wrap_longitude
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES, join_stations, phase_kind
-from seis.core.stations import StationsLike
+from seis.core.stations import (
+    StationsLike,
+    receiver_elevation,
+    warn_split_positions,
+)
 from seis.core.times import from_seconds, seconds_since, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d, velocity_at
 
@@ -797,9 +801,10 @@ def associate(
         An ObsPy Inventory or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network, station and location code, at the
-        coordinates of its first picked channel (by channel, else the
-        station's first channel); picks without coordinates are left out
-        with a `MissingStationWarning`.
+        receiver of its first pick (`seis.core.stations.StationLookup`:
+        by channel, else location, else station, in the epoch of the pick
+        time; elevation less burial depth); picks without coordinates are
+        left out with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D seis model (a Dataset,
         `seis.core.velocity.layered_model()`; a travel-time table is
@@ -927,6 +932,7 @@ def associate(
     )
     use = ok & has_coords
     keys = _station_keys(picks)
+    warn_split_positions(keys[use], joined[use], "network, station and location")
     first = joined[use].assign(key=keys[use]).drop_duplicates("key")
     ids = first["key"].tolist()
     if len(ids) == 0:
@@ -938,9 +944,7 @@ def associate(
         first["latitude"].to_numpy(dtype=float),
         first["longitude"].to_numpy(dtype=float),
     )
-    sz = -(
-        first["elevation"].to_numpy(dtype=float) - first["depth"].to_numpy(dtype=float)
-    )
+    sz = -receiver_elevation(first)
     pad = float(DEFAULTS.value("padding", padding))
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)

@@ -31,9 +31,11 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.proj import Projection, as_projection
+from seis.core.stations import StationLookup, channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid
 
 
@@ -243,6 +245,111 @@ def test_default_grids_ignore_which_stations_are_picked():
     a, b = alone[0].preferred_origin(), both[0].preferred_origin()
     for key in ("time", "latitude", "longitude", "depth"):
         assert a[key] == b[key], key
+
+
+def test_grid_labels_are_those_of_the_receivers(synthetic):
+    """Picks of location 00 at a station-level inventory (no location) use
+    the station's grids, labelled ``XX_STA_--``, and keep their own codes
+    (finding 15: the grids were asked for ``XX_STA_00``)."""
+    cat = synthetic.catalog[:1].copy()
+    for pick in cat[0].picks:
+        pick.waveform_id.location_code = "00"
+    table = channel_table(synthetic.inventory)
+    stations = table.drop_duplicates(["network", "station"])[
+        ["network", "station", "latitude", "longitude", "elevation"]
+    ]
+    kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
+    got = nll.locate(cat, stations, synthetic.model, **kw)
+    want = nll.locate(synthetic.catalog[:1], synthetic.inventory, synthetic.model, **kw)
+    a, b = got[0].preferred_origin(), want[0].preferred_origin()
+    for key in ("time", "latitude", "longitude", "depth"):
+        assert a[key] == b[key], key
+    assert {p.waveform_id.location_code for p in got[0].picks} == {"00"}
+    # labels follow the receivers: the grids of the label a pick resolves to
+    picks = T.to_tables(cat).picks.assign(event=0)
+
+    lookup = StationLookup(stations)
+    picks["receiver"] = lookup.resolve(picks, picks["time"])
+    grid_table = grid_stations(lookup.channels, picks)
+    assert set(picks["label"]) <= {
+        G.station_label(n, s, loc)
+        for n, s, loc in zip(
+            grid_table["network"],
+            grid_table["station"],
+            grid_table["location"],
+            strict=True,
+        )
+    }
+    assert picks["label"].str.endswith("_--").all()
+
+
+def test_label_with_receivers_at_two_positions_warns(synthetic):
+    """Picks of one label resolved to two epochs at different positions:
+    one grid per label, the first pick's position, with a warning."""
+    table = channel_table(synthetic.inventory)
+    t0 = synthetic.catalog[0].preferred_origin().time
+    split = pd.Timestamp((t0 + 3600).datetime)
+    stations = pd.concat(
+        [
+            table.assign(end_date=split),
+            table.assign(start_date=split, latitude=table["latitude"] + 0.01),
+        ],
+        ignore_index=True,
+    )
+    cat = synthetic.catalog[:1].copy()
+    later = cat[0].copy()
+    for pick in later.picks:
+        pick.time += 7200
+    for origin in later.origins:
+        origin.time += 7200
+    cat.append(later)
+    kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
+    with pytest.warns(aw.StationPositionWarning, match="one position per grid label"):
+        nll.locate(cat, stations, synthetic.model, **kw)
+
+
+def test_default_grids_ignore_which_epochs_are_picked():
+    """A station that moved (its earlier epoch 0.5 degree away): an event
+    not picked there gets the same origin alone or with an event picked
+    there, as the grids and the search are sized from every epoch."""
+    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5.0, seed=5)
+    table = channel_table(ds.inventory)
+    moved = table["station"] == table["station"].iloc[0]
+    split = pd.Timestamp("2000-01-01")
+    stations = pd.concat(
+        [
+            table[moved].assign(latitude=table["latitude"] + 0.5, end_date=split),
+            table.assign(start_date=np.where(moved, split, pd.NaT)),
+        ],
+        ignore_index=True,
+    )
+    low = ds.catalog[0].copy()
+    low.picks = [
+        p for p in low.picks if p.waveform_id.station_code != table["station"].iloc[0]
+    ]
+    kw = dict(grid_spacing=1000.0, search_spacing=250.0)
+    alone = nll.locate(Catalog([low]), stations, ds.model, **kw)
+    both = nll.locate(Catalog([low, ds.catalog[1]]), stations, ds.model, **kw)
+    a, b = alone[0].preferred_origin(), both[0].preferred_origin()
+    for key in ("time", "latitude", "longitude", "depth"):
+        assert a[key] == b[key], key
+
+
+def test_grids_count_each_receiver_once(synthetic):
+    """The grids and the search are centred on the distinct receivers: a
+    station listing more channels (here 5 more at its position), or the
+    channels in another order, gives the same origin."""
+    table = channel_table(synthetic.inventory)
+    extra = pd.concat([table.iloc[[0]]] * 5, ignore_index=True)
+    extra["channel"] = [f"HH{i}" for i in range(5)]
+    more = pd.concat([table, extra], ignore_index=True)
+    kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
+    cat = synthetic.catalog[:1]
+    want = nll.locate(cat, table, synthetic.model, **kw)[0].preferred_origin()
+    for given in (more, table.iloc[::-1]):
+        got = nll.locate(cat, given, synthetic.model, **kw)[0].preferred_origin()
+        for key in ("time", "latitude", "longitude", "depth"):
+            assert got[key] == want[key], key
 
 
 def test_warnings_and_skipped_data(synthetic):

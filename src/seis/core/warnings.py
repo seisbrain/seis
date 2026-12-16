@@ -40,8 +40,8 @@ else); otherwise it subclasses only its program's base class. The kinds:
   subclass it.
 - `DepthClampedWarning`: source depths moved to the edge of a model
   or table. HASH ``DepthClampedWarning``.
-- `TimeOutOfRangeWarning`, `MissingCorrelationWarning`: core
-  only.
+- `TimeOutOfRangeWarning`, `MissingCorrelationWarning`,
+  `StationPositionWarning`: core only.
 
 Warnings about a program's own conditions (GrowClust
 ``TravelTimeWarning``, NonLinLoc ``GridFailedWarning``, HypoDD
@@ -108,6 +108,16 @@ class MissingCorrelationWarning(SeisWarning):
     column, or ``cc`` NaN) given to a program that reads one (GrowClust's
     rxcor, which ``min_cc`` selects on): those coefficients are taken as
     1.0. GrowClust's ``MissingCorrelationWarning`` subclasses it.
+    """
+
+
+class StationPositionWarning(SeisWarning):
+    """
+    Channels or epochs of one station at different positions where one
+    position is needed (`seis.core.stations`): a pick whose candidate
+    channels are at several positions (left without coordinates), rows of
+    one channel epoch listed twice (the first kept), or a program with one
+    position per station or label (the first listed used).
     """
 
 
@@ -194,6 +204,7 @@ __all__ = [
     "MissingStationWarning",
     "PickSkippedWarning",
     "SeisWarning",
+    "StationPositionWarning",
     "TimeOutOfRangeWarning",
     "warn",
     "warn_events",

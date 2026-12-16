@@ -114,6 +114,12 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Reason: a catalog origin should be a usable location. `seis.locate.hypoinverse.locate` leaves such events unchanged and lists them in one `LocationFailedWarning` (status 1 and `stopped_far`); the array API reports them as the original does.
 - Test: `tests/hypoinverse/test_hypoinverse_api.py::test_zero_epicenter_and_stopped_far`, `test_events_that_cannot_be_located_warn`.
 
+### Station elevations from an inventory (Python API)
+
+- Original: the station file holds one elevation per channel, as written.
+- Reason: `seis.locate.hypoinverse.locate` writes no station file; it gives each channel the elevation of its sensor, the inventory's elevation less the channel's burial depth (seis's receiver rule, `seis.core.stations.receiver_elevation`), in the channel's epoch at the pick time, with a row per channel and epoch. The depth datum is computed from these elevations; a site is one network, station and location at one position. Before, the burial depth was ignored. The crate is unchanged.
+- Tests: `tests/core/test_program_contract.py::test_receivers_are_at_the_sensor`, `test_receivers_are_in_the_epoch_of_the_pick`.
+
 ### Iteration guard and limits
 
 - Original: `hyloc.for` counts iterations against `ITRLIM` but an event that keeps moving back after RMS increases can iterate without a bound.

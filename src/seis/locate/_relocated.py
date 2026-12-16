@@ -33,8 +33,9 @@ def carried_arrivals(
     relocation started from; several of one pick too, e.g. Pg and Pn), in
     their order: its pick, phase and time weight, with the
     epicentral distance (degrees) and azimuth recomputed from the new
-    epicentre to the pick's station (by channel, else the station's first
-    channel; NaN without coordinates). Take-off angles and residuals are
+    epicentre to the pick's receiver (`seis.core.select.join_stations()`:
+    by channel, else location, else station, in the epoch of the pick's
+    time; NaN without coordinates). Take-off angles and residuals are
     left empty: those of the old hypocentre do not hold at the new one.
     """
     arr = _reference_arrivals(tables, one_per_pick=False)
@@ -49,6 +50,11 @@ def carried_arrivals(
     # (A pick the tables lack gives empty codes, so no coordinates.)
     codes = pd.DataFrame(
         {c: np.append(picks[c].to_numpy(dtype=object), "")[pick] for c in NSLC}
+    ).assign(
+        time=np.append(
+            picks["time"].to_numpy(dtype="datetime64[ns]"),
+            np.datetime64("NaT", "ns"),
+        )[pick]
     )
     station = join_stations(codes, stations, how="left")
     distance, azimuth, _ = gps2dist_azimuth(

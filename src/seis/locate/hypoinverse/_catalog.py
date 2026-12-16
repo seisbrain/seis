@@ -30,12 +30,11 @@ from seis.core.select import (
     NSLC,
     PHASE_CODES,
     event_picks,
-    join_stations,
     offsets,
     reference_origins,
     seed_ids,
 )
-from seis.core.stations import StationsLike
+from seis.core.stations import StationLookup, StationsLike, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate.hypoinverse._warnings import (
@@ -256,8 +255,10 @@ class Inputs:
     (the pick's position in the catalog, which orders the arrivals) and
     ``station_row``, a row of ``stations``: the channels of the picks with
     coordinates (`NSLC`, ``latitude``, ``longitude``, ``elevation``
-    in m, and ``site``, shared by the channels of one network, station and
-    location), in order of their first pick.
+    in m (the receiver's, `seis.core.stations.receiver_elevation()`; a
+    channel with receivers in several epochs has a row for each), and
+    ``site``, shared by the channels of one network, station and location
+    at one position), in order of their first pick.
     """
 
     tables: T.EventTables
@@ -322,22 +323,35 @@ class Inputs:
 
 def _channels(picks: pd.DataFrame, stations: StationsLike):
     """
-    The coordinates of the picks' channels (`join_stations()`: by
-    channel, else the station's first channel): whether each pick has
-    them, its row in the table of channels with coordinates (in order of
-    first pick), and that table.
+    The receivers of the picks' channels (`seis.core.stations.StationLookup`,
+    at the pick's time): whether each pick has one, its row in the table of
+    channels with coordinates (one row per channel and receiver, in order
+    of first pick), and that table, whose ``elevation`` is the receiver's
+    (`seis.core.stations.receiver_elevation()`).
     """
-    joined = join_stations(picks[list(NSLC)], stations, how="left")
-    found = joined["latitude"].notna().to_numpy()
-    key = keys(picks, *NSLC)
-    rows = pd.factorize(key[found])[0]
+    lookup = StationLookup(stations)
+    receiver = lookup.resolve(picks, picks["time"])
+    # a receiver with a NaN latitude has no coordinates
+    found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
+    channel = pd.factorize(keys(picks, *NSLC)[found])[0]
+    rows = pd.factorize(channel * (len(lookup.channels) + 1) + receiver[found])[0]
     first = np.flatnonzero(found)[np.unique(rows, return_index=True)[1]]
-    table = joined.iloc[first][[*NSLC, "latitude", "longitude", "elevation"]]
-    table = table.reset_index(drop=True)
-    table["site"] = pd.factorize(keys(table, "network", "station", "location"))[0]
+    coords = lookup.channels.iloc[receiver[first]]
+    table = picks.iloc[first][list(NSLC)].reset_index(drop=True)
+    table["latitude"] = coords["latitude"].to_numpy(dtype=np.float64)
+    table["longitude"] = coords["longitude"].to_numpy(dtype=np.float64)
+    table["elevation"] = receiver_elevation(coords)
+    # a site: one network, station and location at one position
+    table["site"] = pd.factorize(
+        keys(table, "network", "station", "location", *_POSITION),
+        use_na_sentinel=False,
+    )[0]
     station_row = np.full(len(picks), -1, dtype=np.int64)
     station_row[found] = rows
     return found, station_row, table
+
+
+_POSITION = ("latitude", "longitude", "elevation")
 
 
 def _trials(tables: T.EventTables, picks: pd.DataFrame) -> pd.DataFrame:

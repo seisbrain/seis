@@ -404,6 +404,8 @@ reference:
         - core.to_pydantic
         - core.station_table
         - core.channel_table
+        - core.stations.StationLookup
+        - core.stations.receiver_elevation
         - core.pick_table
     - title: Grids, projections and 3D models
       desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.

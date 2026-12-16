@@ -806,34 +806,255 @@ def test_preferred_origin_is_per_event():
     assert out.loc["b", "phase"] == "S" and out.loc["b", "time_weight"] == 0.5
 
 
-def test_station_rules_agree():
-    from seis.core.stations import StationLookup
+def _channels(**cols) -> pd.DataFrame:
+    """A station DataFrame of network XX, station A, default coordinates."""
+    base = {"network": "XX", "station": "A", "latitude": 40.0}
+    base |= {"longitude": -120.0, "elevation": 100.0, "depth": 0.0}
+    return pd.DataFrame(base | cols)
 
-    chans = pd.DataFrame(
-        {
-            "network": "XX",
-            "station": ["A", "A", "B"],
-            "location": "",
-            "channel": ["HHZ", "HHN", "HHZ"],
-            "latitude": [1.0, 2.0, 3.0],
-            "longitude": 0.0,
-            "elevation": 0.0,
-        }
+
+def _rows(*codes, **cols) -> pd.DataFrame:
+    """Rows of XX.A with (location, channel) ``codes``."""
+    loc, cha = zip(*codes, strict=True)
+    return pd.DataFrame(
+        {"network": "XX", "station": "A", "location": loc} | {"channel": cha} | cols
     )
-    rows = pd.DataFrame(
-        {
-            "network": "XX",
-            "station": ["A", "A", "B", "C"],
-            "location": "",
-            "channel": ["HHN", "EHZ", "EHZ", "HHZ"],
-        }
+
+
+class TestReceivers:
+    """The one receiver rule (finding 4): channel, location, then station."""
+
+    inventory = _channels(
+        location=["00", "00", "10"], channel=["HHZ", "HNZ", "HHZ"], depth=[0, 0, 500.0]
     )
-    joined = select.join_stations(rows, chans, how="left")
-    lookup = StationLookup(chans)
-    by_row = [lookup.get(*r) for r in rows.itertuples(index=False)]
-    assert joined["latitude"].tolist()[:3] == [r.latitude for r in by_row[:3]]
-    assert by_row[3] is None and np.isnan(joined["latitude"][3])
-    assert joined["latitude"].tolist()[:3] == [2.0, 1.0, 3.0]
+
+    @pytest.mark.parametrize(
+        "location, channel, depth",
+        [
+            ("10", "HHZ", 500.0),  # the channel
+            ("10", "", 500.0),  # the location (SeisBench picks have no channel)
+            ("10", "BHZ", 500.0),  # the location, for a channel it lacks
+            ("00", "", 0.0),  # the location, its channels at one position
+            ("", "HHZ", np.nan),  # the station: 00 and 10 differ, ambiguous
+            ("20", "", np.nan),
+        ],
+    )
+    def test_match_order(self, location, channel, depth):
+        from seis.core.stations import StationLookup
+
+        rows = _rows((location, channel))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            joined = select.join_stations(rows, self.inventory, how="left")
+            got = StationLookup(self.inventory).get("XX", "A", location, channel)
+        np.testing.assert_equal(joined["depth"].to_numpy(), [depth])
+        assert (got is None) == np.isnan(depth)
+        if got is not None:
+            assert got.depth == depth
+        ambiguous = [w for w in caught if w.category is aw.StationPositionWarning]
+        assert len(ambiguous) == 2 * np.isnan(depth)
+
+    def test_station_level_when_unambiguous(self):
+        # one location only: picks of any location take it
+        inv = self.inventory[self.inventory["location"] == "10"]
+        joined = select.join_stations(_rows(("", ""), ("00", "HHZ")), inv)
+        assert joined["depth"].tolist() == [500.0, 500.0]
+        # positions within the tolerance are one
+        near = self.inventory.assign(
+            depth=0.0, latitude=40.0 + np.array([0.0, 3e-6, 6e-6])
+        )
+        assert select.join_stations(_rows(("", "")), near)["latitude"].tolist() == [
+            40.0
+        ]
+
+    def test_conflicting_positions_warn_once(self):
+        rows = _rows(("", "HHZ"), ("", "HHZ"), ("30", "X"))
+        with pytest.warns(aw.StationPositionWarning, match="2 channel") as caught:
+            joined = select.join_stations(rows, self.inventory, how="left")
+        assert len(caught) == 1
+        assert str(caught[0].message).endswith(": XX.A..HHZ, XX.A.30.X")
+        assert joined["latitude"].isna().all()
+
+    def test_receiver_elevation(self):
+        from seis.core.stations import receiver_elevation
+
+        table = select.join_stations(_rows(("10", "HHZ")), self.inventory)
+        assert receiver_elevation(table).tolist() == [-400.0]
+        # a missing depth is 0
+        assert receiver_elevation(table.assign(depth=np.nan)).tolist() == [100.0]
+
+
+class TestEpochs:
+    """Epochs are kept and the pick's time selects one (finding 11)."""
+
+    @staticmethod
+    def inventory(end=None):
+        from obspy.core.inventory import Channel
+
+        def channel(lat, start, stop):
+            return Channel(
+                "HHZ",
+                "",
+                lat,
+                -120.0,
+                0.0,
+                0.0,
+                start_date=UTCDateTime(start),
+                end_date=stop and UTCDateTime(stop),
+            )
+
+        return Inventory(
+            [
+                Network(
+                    "XX",
+                    [
+                        Station(
+                            "A",
+                            40.0,
+                            -120.0,
+                            0.0,
+                            channels=[
+                                channel(40.0, "2000-01-01", "2010-01-01"),
+                                channel(41.0, "2010-01-01", end),
+                            ],
+                        )
+                    ],
+                )
+            ]
+        )
+
+    def test_relocated_arrivals_are_to_the_receiver_of_the_epoch(self):
+        """Distances and azimuths carried to a relocated origin are to the
+        receiver in the epoch of each pick."""
+        from seis.locate._relocated import carried_arrivals
+
+        def event(year):
+            pick = ev.Pick(
+                time=UTCDateTime(year, 1, 1),
+                waveform_id=ev.WaveformStreamID("XX", "A", "", "HHZ"),
+                phase_hint="P",
+            )
+            origin = ev.Origin(
+                time=UTCDateTime(year, 1, 1),
+                latitude=40.5,
+                longitude=-120.0,
+                depth=5000.0,
+                arrivals=[ev.Arrival(pick_id=pick.resource_id, phase="P")],
+            )
+            return ev.Event(picks=[pick], origins=[origin])
+
+        tables = T.to_tables(ev.Catalog([event(2005), event(2015)]))
+        origins = tables.origins.assign(resource_id=["a", "b"])
+        got = carried_arrivals(tables, origins, self.inventory(), "test")
+        # 0.5 degree south of the first epoch, north of the second
+        assert got["azimuth"].round().tolist() == [180.0, 0.0]
+        assert got["distance"].to_numpy() == pytest.approx([0.5, 0.5], rel=1e-2)
+
+    def test_channel_table_keeps_epochs(self):
+        from seis.core.stations import channel_table, is_channel_table
+
+        # an end beyond datetime64[ns] (StationXML's 2599 for open) is open
+        table = channel_table(self.inventory("2599-12-31"))
+        assert table["latitude"].tolist() == [40.0, 41.0]
+        assert table["start_date"].dtype == "datetime64[ns]"
+        assert table["end_date"].isna().tolist() == [False, True]
+        assert is_channel_table(table)
+        assert not is_channel_table(table.assign(start_date=0))
+
+    def test_pick_time_selects_the_epoch(self):
+        from seis.core.stations import StationLookup
+
+        times = pd.to_datetime(["2005-01-01", "2015-01-01", "2010-01-01", None])
+        rows = _rows(*[("", "HHZ")] * 4, time=times)
+        with pytest.warns(aw.StationPositionWarning, match="give the pick times"):
+            joined = select.join_stations(rows, self.inventory(), how="left")
+        np.testing.assert_equal(
+            joined["latitude"].to_numpy(), [40.0, 41.0, 41.0, np.nan]
+        )
+        lookup = StationLookup(self.inventory())
+        assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(2003, 1, 1)).latitude == 40
+        # a time outside every epoch: both positions are candidates
+        with pytest.warns(aw.StationPositionWarning):
+            assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1)) is None
+
+    def test_same_position_epochs_need_no_time(self):
+        from seis.core.stations import channel_table
+
+        table = channel_table(self.inventory()).assign(latitude=40.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            joined = select.join_stations(_rows(("", "")), table)
+        assert joined["latitude"].tolist() == [40.0]
+
+    def test_dataframe_epochs_and_repeats(self):
+        from seis.core.stations import channel_table
+
+        df = _channels(
+            channel="HHZ",
+            latitude=[40.0, 41.0, 42.0],
+            start_date=["2000-01-01", "2010-01-01", "2010-01-01"],
+            end_date=["2010-01-01", None, None],
+        )
+        # the third row repeats the second's epoch at another position
+        with pytest.warns(aw.StationPositionWarning, match="listed twice") as caught:
+            table = channel_table(df)
+        assert "XX.A..HHZ" in str(caught[0].message)
+        assert table["latitude"].tolist() == [40.0, 41.0]
+        assert table["start_date"].tolist() == list(
+            pd.to_datetime(["2000-01-01", "2010-01-01"])
+        )
+        # a repeat at the same position is dropped silently
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert len(channel_table(pd.concat([df[:1], df[:1]]))) == 1
+
+    def test_epochs_beyond_datetime64(self):
+        from seis.core.stations import channel_table
+
+        df = _channels(
+            channel=["A", "B", "C", "D", "E"],
+            start_date=["1500-01-01", "2500-01-01", None, None, np.inf],
+            end_date=["2599-12-31", None, "1600-01-01", "3000-01-01", None],
+        )
+        table = channel_table(df)
+        # a start in 2500 never begins and an end in 1600 is over: left out
+        assert table["channel"].tolist() == ["A", "D"]
+        assert table[["start_date", "end_date"]].isna().all().all()
+
+    def test_open_starts_of_two_channels_are_two_epochs(self):
+        from seis.core.stations import channel_table
+
+        df = _channels(station=["A", "A", "B", "B"], latitude=[1.0, 1.0, 2.0, 2.0])
+        # each station repeated at its own position: no warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert channel_table(df)["latitude"].tolist() == [1.0, 2.0]
+
+    def test_colocated_epochs_give_the_one_of_the_time(self):
+        from seis.core.stations import StationLookup
+
+        inv = self.inventory()
+        inv[0][0].channels[1].latitude = 40.000001
+        lookup = StationLookup(inv)
+        late = lookup.get("XX", "A", "", "HHZ", UTCDateTime(2015, 1, 1))
+        assert late.latitude == 40.000001
+        assert lookup.get("XX", "A", "", "HHZ").latitude == 40.0
+
+    def test_one_time_per_row(self):
+        from seis.core.stations import StationLookup
+
+        with pytest.raises(ValueError, match="times: 2 values for 1 rows"):
+            StationLookup(self.inventory()).resolve(_rows(("", "")), [0, 1])
+
+    def test_one_position_per_station(self):
+        from seis.core.stations import channel_table, first_channels, station_table
+
+        table = channel_table(self.inventory())
+        with pytest.warns(aw.StationPositionWarning, match="one position per station"):
+            first = first_channels(table)
+        assert first["latitude"].tolist() == [40.0]
+        with pytest.warns(aw.StationPositionWarning, match="XX.A"):
+            station_table(table)
 
 
 def test_join_empty_station_table():

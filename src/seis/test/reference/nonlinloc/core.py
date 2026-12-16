@@ -73,7 +73,9 @@ def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
 def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
     lats, lons, elevs = [], [], []
     for row in picks.itertuples(index=False):
-        coords = lookup.get(row.network, row.station, row.location, row.channel)
+        coords = lookup.get(
+            row.network, row.station, row.location, row.channel, row.time
+        )
         if coords is not None:
             lats.append(coords.latitude)
             lons.append(coords.longitude)
@@ -180,11 +182,14 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
     for index, _event in enumerate(catalog):
         lines = [f"PUBLIC_ID {index + 1}"]
         for row in picks[picks["event_index"] == index].itertuples(index=False):
-            coords = lookup.get(row.network, row.station, row.location, row.channel)
+            coords = lookup.get(
+                row.network, row.station, row.location, row.channel, row.time
+            )
             if coords is None:
                 missing.add(f"{row.network}.{row.station}.{row.location}.{row.channel}")
                 continue
-            label = station_label(row.network, row.station, row.location)
+            # the label of the receiver, as seis.locate.nonlinloc.locate's
+            label = station_label(coords.network, coords.station, coords.location)
             stations.setdefault(
                 label,
                 (

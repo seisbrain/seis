@@ -12,8 +12,7 @@ use pyo3::prelude::*;
 
 use super::settings::Setting;
 
-/// Metres per kilometre.
-pub(crate) const M_PER_KM: f64 = 1000.0;
+pub(crate) use seis_core::units::M_PER_KM;
 
 /// Kilometres of `m` metres (also km/s of m/s).
 #[inline]

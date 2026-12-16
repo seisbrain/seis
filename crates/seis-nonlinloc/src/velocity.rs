@@ -6,6 +6,7 @@ use ndarray::Array3;
 use crate::GridGeometry;
 use crate::error::{Result, invalid};
 use crate::grid::GridValues;
+use seis_core::units::in_m;
 
 /// One `LAYER` statement: velocities (km/s) and density at the layer top
 /// and their depth gradients (per km).
@@ -170,7 +171,11 @@ pub fn vel2grid(
     for _ in 0..nz {
         let vel = layer_velocity(layers, zdepth, wave).unwrap_or(-1.0);
         if vel < 0.0 || vel.is_nan() {
-            return invalid(format!("velocity {vel} < 0 at depth {zdepth}"));
+            return invalid(format!(
+                "velocity {} m/s < 0 at depth {} m",
+                in_m(vel),
+                in_m(zdepth)
+            ));
         }
         column.push(grid_type.from_velocity(vel, dx));
         zdepth += geometry.spacing[2];
@@ -280,7 +285,12 @@ mod tests {
         assert!(WaveType::parse("X").is_err());
         assert!(vel2grid(&[], &g, WaveType::P, ModelGridType::SlowLen).is_err());
         let neg = vec![layer([0.0, 1.0, -1.0, 1.0, 0.0, 2.7, 0.0])];
-        assert!(vel2grid(&neg, &g, WaveType::P, ModelGridType::SlowLen).is_err());
+        assert_eq!(
+            vel2grid(&neg, &g, WaveType::P, ModelGridType::SlowLen)
+                .unwrap_err()
+                .to_string(),
+            "invalid parameter: velocity -2000 m/s < 0 at depth 3000 m"
+        );
         let huge = GridGeometry::new([1 << 10, 1 << 10, 1 << 8], [0.0; 3], [1.0; 3]).unwrap();
         assert!(vel2grid(&model(), &huge, WaveType::P, ModelGridType::SlowLen).is_err());
     }

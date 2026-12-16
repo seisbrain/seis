@@ -3,6 +3,7 @@
 //! and the parallel driver.
 
 use seis_core::geo;
+use seis_core::units::in_m;
 
 use crate::config::{Config, DistanceWeighting};
 use crate::error::{HypoError, invalid};
@@ -60,7 +61,8 @@ pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
     let top = model.p.min_depth();
     if config.trial_depths.iter().any(|&z| z < top) {
         return Err(invalid(format!(
-            "trial depths must not be above the model top ({top} km)"
+            "trial depths must not be above the model top ({} m)",
+            in_m(top)
         )));
     }
     Ok(())

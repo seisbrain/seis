@@ -6,6 +6,7 @@
 //! built-in defaults of Hypoinverse 1.41 (`hybda.for`).
 
 use crate::error::{HypoError, invalid};
+use seis_core::units::in_m;
 
 /// Cosine-taper distance weighting (DIS, DI1).
 ///
@@ -189,9 +190,10 @@ impl Config {
             .iter()
             .any(|z| !(z.is_finite() && *z <= MAX_DEPTH))
         {
-            return Err(invalid(
-                "trial depths must be finite and at most MAX_DEPTH (1000 km)",
-            ));
+            return Err(invalid(format!(
+                "trial depths must be finite and at most {} m",
+                in_m(MAX_DEPTH)
+            )));
         }
         if self.fix_depth && self.trial_depths.len() > 1 {
             return Err(invalid("a fixed depth needs a single trial depth"));

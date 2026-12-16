@@ -339,7 +339,12 @@ def test_model_grids(tmp_path, p_type):
     assert aio.detect_format(tmp_path / "m.P.mod.hdr") == "nonlinloc.grid"
     # resolved for a program, the values are read, not mapped from the files
     got = aio.as_velocity_model(tmp_path / "m", program="X")
-    assert all(got[var].values.flags.writeable for var in ("vp", "vs"))
+    for var in ("vp", "vs"):
+        values = got[var].values
+        assert not values.flags.writeable  # (seis objects are immutable)
+        while values is not None:
+            assert not isinstance(values, np.memmap)
+            values = values.base if isinstance(values, np.ndarray) else None
 
 
 def test_model_grids_errors(tmp_path):

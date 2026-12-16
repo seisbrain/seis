@@ -1154,9 +1154,8 @@ def test_station_frame_dataframe():
     assert math.isfinite(G.travel_time(g, 0.0, 0.0, 3000.0))
 
 
-def test_copy_or_inplace(synthetic):
-    """Without ``inplace`` the input is untouched and the result's events
-    are new objects; with it the input gets the origins."""
+def test_input_untouched(synthetic):
+    """The input is untouched and the result's events are new objects."""
     ds = synthetic
     cat = Catalog([e.copy() for e in ds.catalog[:2]])
     before = [(len(e.origins), e.preferred_origin_id) for e in cat]
@@ -1171,9 +1170,6 @@ def test_copy_or_inplace(synthetic):
         assert new.preferred_origin().arrivals[0].pick_id.get_referred_object() in (
             old.picks
         )
-    same = nll.locate(cat, ds.inventory, ds.model, inplace=True)
-    assert same is cat
-    assert [len(e.origins) for e in cat] == [n + 1 for n, _ in before]
 
 
 def test_parameters_are_checked_before_the_catalog(synthetic):

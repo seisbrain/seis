@@ -85,14 +85,15 @@ def test_velocity_grid():
     x, y, z = np.arange(4.0), np.arange(3.0), np.arange(5.0)
     vp = np.full((4, 3, 5), 6.0)
     ds = velocity_grid(vp, 1.75, x=x, y=y, depth=z, projection=FRAME)
-    assert ds["vp"].data is vp
+    assert np.shares_memory(ds["vp"].data, vp) and not ds["vp"].data.flags.writeable
     np.testing.assert_array_equal(ds["vs"].values, vp / 1.75)
     assert ds["vp"].attrs["grid_type"] == "VELOCITY_METERS"
     assert set(velocity_grid(vp, x=x, y=y, depth=z, projection=FRAME).data_vars) == {
         "vp"
     }
     vs = vp / 2
-    assert velocity_grid(vp, vs, x=x, y=y, depth=z, projection=FRAME)["vs"].data is vs
+    got = velocity_grid(vp, vs, x=x, y=y, depth=z, projection=FRAME)["vs"].data
+    assert np.shares_memory(got, vs)
     with pytest.raises(ValueError, match="ratio"):
         velocity_grid(vp, 0.5, x=x, y=y, depth=z, projection=FRAME)
     with pytest.raises(ValueError, match="shape"):
@@ -139,3 +140,14 @@ def test_check_velocity_grid():
     )
     assert check_velocity_grid(cubic, cubic=True) is cubic
     assert isinstance(cubic, xr.Dataset)
+
+
+def test_models_hold_read_only_arrays():
+    depth, vp = np.array([0.0, 4000.0]), np.array([5000.0, 6000.0])
+    model = layered_model(depth, vp, vp / 1.73)
+    assert np.shares_memory(model.vp.values, vp) and vp.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        model.vp.values[0] = 1.0
+    data = np.ones((2, 2, 2))
+    grid = G.make_grid(data, origin=(0, 0, 0), spacing=(1e3,) * 3, grid_type="VELOCITY")
+    assert not grid.values.flags.writeable and data.flags.writeable

@@ -104,46 +104,28 @@ def test_spectra_read_the_frequencies_in_place():
     )
 
 
-def test_inplace_writes_into_the_input():
-    xs = data()
-    copies = [x.copy() for x in xs]
-    out = remove(xs, inplace=True, _debug_input_addresses=True)
-    assert out["arrays"] == [None] * len(xs)
-    assert out["_input_addresses"] == [address(x) for x in xs]
-    for x, r in zip(xs, remove(copies)["arrays"], strict=True):
-        np.testing.assert_array_equal(x, r)
-    ys = data()
-    before = [y.copy() for y in ys]
-    assert rs.divide_arrays(ys, np.full(3, 4.0), inplace=True)["arrays"] == [None] * 3
-    for y, b in zip(ys, before, strict=True):
-        np.testing.assert_array_equal(y, b / 4.0)
-
-
-def test_inplace_falls_back_to_new_arrays():
-    ro = data(1)[0]
-    ro.flags.writeable = False
-    for x in (
-        ro,
-        data(1, 4001)[0][::2],
-        data(1, dtype="float32")[0],
-        data(1, dtype="int32")[0],
-    ):
-        before = x.copy()
-        out = remove([x], inplace=True)["arrays"][0]
-        assert out is not None and out.dtype == np.float64
-        np.testing.assert_array_equal(x, before)
-
-
-def test_inplace_aliasing_is_rejected():
-    x = data(1)[0]
-    before = x.copy()
+def test_inputs_are_read_only_and_never_written():
+    # Trace data is read-only: the kernels take read-only arrays, never
+    # write to them (no in-place mode) and return new float64 arrays.
+    for dtype in ("float64", "float32", "int32"):
+        xs = data(dtype=dtype)
+        before = [x.copy() for x in xs]
+        for x in xs:
+            x.flags.writeable = False
+        outs = [
+            remove(xs)["arrays"],
+            rs.divide_arrays(xs, np.full(3, 4.0))["arrays"],
+        ]
+        for out in outs:
+            for x, b, a in zip(xs, before, out, strict=True):
+                np.testing.assert_array_equal(x, b)
+                assert moved(a) and not np.shares_memory(a, x)
     for call in (
-        lambda: remove([x, x], inplace=True),
-        lambda: rs.divide_arrays([x, x], np.ones(2), inplace=True),
+        lambda: remove(xs, inplace=True),
+        lambda: rs.divide_arrays(xs, np.ones(3), inplace=True),
     ):
-        with pytest.raises(ValueError, match="shares memory"):
+        with pytest.raises(TypeError, match="inplace"):
             call()
-    np.testing.assert_array_equal(x, before)
 
 
 def test_float32_division_rounds_like_numpy():
@@ -227,7 +209,7 @@ def test_bad_removal_options(kw, match):
     xs = data(2)
     before = [x.copy() for x in xs]
     with pytest.raises(ValueError, match=match):
-        remove(xs, inplace=True, **kw)
+        remove(xs, **kw)
     for x, b in zip(xs, before, strict=True):
         np.testing.assert_array_equal(x, b)
 
@@ -426,7 +408,6 @@ def fuzz_case(d: Draws, outcomes: Counter):
                 zero_mean=bool(d.integer(0, 1)),
                 taper=bool(d.integer(0, 1)),
                 taper_fraction=d.rare(d.choice([0.05, 1.0]), d.float()),
-                inplace=bool(d.integer(0, 1)),
                 **stages,
             )
 

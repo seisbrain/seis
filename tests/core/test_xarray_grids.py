@@ -98,7 +98,8 @@ class TestMakeAndCheck:
     def test_layout_and_zero_copy(self):
         data = np.zeros((4, 5, 6), dtype=np.float32)
         da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type="VELOCITY")
-        assert da.dims == ("x", "y", "depth") and da.data is data
+        assert da.dims == ("x", "y", "depth") and np.shares_memory(da.data, data)
+        assert not da.data.flags.writeable and data.flags.writeable
         assert da.attrs["spacing"] == SPACING and da.attrs["units"] == "km/s"
         assert da["depth"].attrs == {"units": "m", "positive": "down"}
         assert da["x"].attrs == {"units": "m"}
@@ -563,7 +564,8 @@ class TestFiles:
         base = np.arange(4 * 10 * 6, dtype=np.float64).reshape(4, 10, 6)
         view = base[:, ::2, :]
         da = G.make_grid(view, origin=ORIGIN, spacing=SPACING, grid_type="SLOW_LEN")
-        assert not view.flags.c_contiguous and da.data is view
+        assert not view.flags.c_contiguous and np.shares_memory(da.data, view)
+        assert not da.data.flags.c_contiguous
         G._write_grid(da, tmp_path / "s")
         np.testing.assert_array_equal(G._read_grid(tmp_path / "s").values, view)
 

@@ -34,7 +34,8 @@ def test_loads_are_independent():
     first, second = examples.load(), examples.load()
     vp = second.model.vp[0]
     first.catalog.events.clear()
-    first.model.vp[0] += 1.0
+    with pytest.raises(ValueError, match="read-only"):  # models are immutable
+        first.model.vp[0] += 1.0
     assert len(second.catalog) == 12
     assert second.model.vp[0] == vp
     assert examples.load().model.vp[0] == vp

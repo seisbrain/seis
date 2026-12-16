@@ -210,9 +210,10 @@ def test_characteristic(seisbench, stream):
     cf = asb.characteristic(model, stream, batch_size=4, overlap=100)
     ((name, given, kwargs),) = model.calls
     assert (name, kwargs) == ("annotate", {"batch_size": 4, "overlap": 100})
-    # SeisBench gets a plain ObsPy Stream that shares the data.
+    # SeisBench gets a plain ObsPy Stream with writable copies of the data.
     assert type(given) is obspy.Stream and type(given[0]) is obspy.Trace
-    assert np.shares_memory(given[0].data, stream[0].data)
+    assert given[0].data.flags.writeable
+    assert not np.shares_memory(given[0].data, stream[0].data)
     assert isinstance(cf, seis.Stream)
     assert cf[0].stats.channel == "PhaseNet_P"
     with pytest.raises(TypeError, match="obspy Stream, not Trace"):

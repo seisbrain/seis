@@ -1295,9 +1295,7 @@ def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
             raise ValueError(differ.format(name))
 
 
-def spectral_magnitudes(
-    catalog, fits: pd.DataFrame, parameters: pd.DataFrame, *, inplace: bool = False
-):
+def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
     their station magnitudes, to their events.
@@ -1326,8 +1324,6 @@ def spectral_magnitudes(
         The table of `fit_spectra()` that ``parameters`` averages.
     parameters : pandas.DataFrame
         The table of `source_parameters()` of ``fits``.
-    inplace : bool, default False
-        Change and return ``catalog`` itself.
 
     Returns
     -------
@@ -1357,7 +1353,7 @@ def spectral_magnitudes(
         raise ValueError("parameters must come from one source_parameters() call")
     good, again, weights = _averages(fits, _n_iqr(limit[0]) if len(limit) else None)
     _check_parameters(parameters, again)
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     # The magnitudes are the recomputed parameters (event ids as str, as
@@ -1420,7 +1416,6 @@ def spectral_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(pd.concat(station_rows)),
         },
-        inplace=inplace,
     )
 
 
@@ -1686,7 +1681,6 @@ def local_magnitudes(
     signal_pre_time=None,
     ml_window_length=None,
     n_iqr=None,
-    inplace: bool = False,
     **kwargs,
 ):
     r"""
@@ -1718,8 +1712,6 @@ def local_magnitudes(
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
-    inplace : bool, default False
-        Change and return ``catalog`` itself.
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -1767,7 +1759,7 @@ def local_magnitudes(
         "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
     )
     k = _n_iqr(n_iqr)
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     picks = C.station_picks(tables)
@@ -1863,7 +1855,6 @@ def local_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(station_rows),
         },
-        inplace=inplace,
     )
 
 

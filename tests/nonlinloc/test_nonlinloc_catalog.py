@@ -1,12 +1,13 @@
 """
 The catalog API on the shared event tables (``seis.core``): input and
-output kinds, ``inplace``, pick uncertainties, shared warnings, events and
+output kinds, inputs left unchanged, pick uncertainties, shared warnings, events and
 picks without ids. Each deliberate change of the migration onto the shared
 core (``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 import warnings
 
@@ -186,18 +187,22 @@ def test_output_kinds(synthetic, two):
     ]
 
 
-def test_inplace(synthetic, two):
-    """``inplace`` adds the origins to the input; it needs an input it can
-    change (not a mapping of tables), checked before any work."""
+def test_input_is_unchanged(synthetic, two):
+    """The input (a catalog or event tables) equals a deep copy taken
+    before the call; ``inplace`` is gone."""
     ds = synthetic
     cat = two.copy()
-    n = [len(e.origins) for e in cat]
-    same = quiet_locate(cat, ds, inplace=True)
-    assert same is cat
-    assert [len(e.origins) for e in cat] == [k + 1 for k in n]
-    # before any work: the tables are not read
-    with pytest.raises(ValueError, match="inplace=True modifies the input"):
-        nll.locate({"events": 1}, ds.inventory, ds.model, inplace=True)
+    before = cat.copy()
+    out = quiet_locate(cat, ds)
+    assert cat == before
+    assert [len(e.origins) for e in out] == [len(e.origins) + 1 for e in cat]
+    tables = T.to_tables(cat)
+    frames = copy.deepcopy(tables.as_dict())
+    quiet_locate(tables, ds)
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
+    with pytest.raises(TypeError, match="inplace"):
+        nll.locate(cat, ds.inventory, ds.model, inplace=True)
 
 
 def test_parameters_fail_before_the_catalog_is_read(synthetic):
@@ -494,16 +499,18 @@ def test_each_uncertainty_bound_is_checked(synthetic, two, errors):
     assert str(bad.resource_id) not in used
 
 
-def test_shared_pick_without_id_inplace(synthetic, two):
-    """With ``inplace``, arrivals of a Pick object without an id that two
-    events share link to the id the Pick carries in each event."""
+def test_shared_pick_without_id(synthetic, two):
+    """Arrivals of a Pick object without an id that two events share link
+    to the id the Pick carries in each output event; the input's Pick keeps
+    no id."""
     ds = synthetic
     cat = two.copy()
     shared = cat[0].picks[0]
     shared.resource_id = None
     cat[1].picks.append(shared)
-    quiet_locate(cat, ds, inplace=True)
-    for event in cat:
+    out = quiet_locate(cat, ds)
+    assert shared.resource_id is None
+    for event in out:
         ids = {str(p.resource_id) for p in event.picks}
         arrivals = event.preferred_origin().arrivals
         assert all(str(a.pick_id) in ids for a in arrivals)

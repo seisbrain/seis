@@ -117,9 +117,8 @@ def _synthetic3d() -> Example:
     projection = Projection.from_trans(_FRAME)
     model = layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=_SPACING)
     # 10% faster toward the east, varying over about 30 km
-    x = model["x"].values[:, None, None]
-    for v in ("vp", "vs"):
-        model[v].values *= 1.0 + 0.05 * np.tanh(x / 15000.0)
+    factor = 1.0 + 0.05 * np.tanh(model["x"] / 15000.0)
+    model = model.assign(vp=model["vp"] * factor, vs=model["vs"] * factor)
 
     # Named, so the dataset does not change with NonLinLoc's default.
     grids = nll.travel_time_angle_grids(data.inventory, model, solver="plfd")

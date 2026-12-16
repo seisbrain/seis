@@ -365,7 +365,6 @@ def test_stream_normalize(global_max, dtype):
 LONG = 300_000  # above two pieces of a split trace (seis_waveform::par)
 
 
-@pytest.mark.parametrize("inplace", [False, True])
 @pytest.mark.parametrize(
     ("name", "args", "kwargs", "rtol"),
     [
@@ -376,7 +375,7 @@ LONG = 300_000  # above two pieces of a split trace (seis_waveform::par)
         ("differentiate", (), {}, 0.0),
     ],
 )
-def test_long_trace(name, args, kwargs, rtol, inplace):
+def test_long_trace(name, args, kwargs, rtol):
     """Traces long enough to be processed in parallel pieces: alone, two
     in a stream (one task each), masked, and int32 converted in pieces."""
     tr = trace(LONG, 16)
@@ -387,7 +386,7 @@ def test_long_trace(name, args, kwargs, rtol, inplace):
         if name in ("detrend", "differentiate") and obj is masked:
             continue
         ours, ref = both(obj)
-        out = getattr(ours, name)(*args, inplace=inplace, **kwargs)
+        out = getattr(ours, name)(*args, **kwargs)
         getattr(ref, name)(*args, **kwargs)
         assert_same(out, ref, rtol)
 

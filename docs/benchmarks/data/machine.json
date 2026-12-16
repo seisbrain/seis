@@ -1,13 +1,15 @@
 {
   "programs": {
     "waveform": {
-      "date": "2026-12-16T09:59:57+00:00",
+      "date": "2026-12-16T21:36:54+00:00",
       "quick": false,
-      "load_start": 1.28,
-      "load_end": 5.4,
+      "load_start": 3.23,
+      "load_end": 6.05,
       "under_load": false,
-      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
-      "package": "aseis",
+      "commit": "443a893387ba191952951a0e5d059c3fde658fe7",
+      "dirty": true,
+      "package": "seis",
+      "version": "0.1.0",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
         "physical_cores": 8,

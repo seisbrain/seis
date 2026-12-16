@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 import warnings
@@ -583,13 +584,10 @@ def test_input_and_output_kinds(dataset):
     first = fm[fm.comments.map(lambda c: "solution 1 of" in c[0])]
     assert list(fm.preferred) == list(fm.resource_id.isin(first.resource_id))
     assert list(tab.events.preferred_focal_mechanism_id) == list(first.resource_id)
-    # In place on tables.
-    same = focal_mechanisms(tables, *args, inplace=True, **kw)
-    assert same is tables and mechanisms(tables) == want
 
 
-def test_inplace_needs_a_changeable_input(dataset):
-    with pytest.raises(ValueError, match="inplace"):
+def test_inplace_is_gone(dataset):
+    with pytest.raises(TypeError, match="inplace"):
         focal_mechanisms({}, inplace=True)
 
 
@@ -765,17 +763,14 @@ def test_invalid_arguments(dataset):
             focal_mechanisms(*model, **kw)
 
 
-@pytest.mark.parametrize("inplace", [False, True])
-def test_parameters_are_checked_before_the_catalog_is_read(dataset, inplace):
+def test_parameters_are_checked_before_the_catalog_is_read(dataset):
     for kw, match in [
         (dict(grid_spacing=0.5), "grid_spacing"),
         (dict(seed=-1), "seed"),
         (dict(max_depth=-5000.0), "depth"),
     ]:
         with pytest.raises(ValueError, match=match):
-            focal_mechanisms(
-                Unreadable(), dataset.inventory, dataset.model, inplace=inplace, **kw
-            )
+            focal_mechanisms(Unreadable(), dataset.inventory, dataset.model, **kw)
 
 
 def test_input_catalog_is_unchanged_and_shared(dataset):
@@ -802,20 +797,17 @@ def test_input_catalog_is_unchanged_and_shared(dataset):
     assert empty[0] is not cat[3] and empty[0].resource_id == cat[3].resource_id
 
 
-def test_inplace_changes_the_catalog(dataset):
-    cat = dataset.catalog[:2]
-    events = list(cat)
-    out = focal_mechanisms(
-        cat, dataset.inventory, dataset.model, n_trials=5, inplace=True
-    )
-    assert out is cat and all(a is b for a, b in zip(out, events, strict=True))
-    assert all(e.preferred_focal_mechanism() is not None for e in cat)
-    expected = focal_mechanisms(
-        dataset.catalog[:2], dataset.inventory, dataset.model, n_trials=5
-    )
-    assert [preferred_planes(e.preferred_focal_mechanism()) for e in cat] == [
-        preferred_planes(e.preferred_focal_mechanism()) for e in expected
-    ]
+def test_input_equals_its_deep_copy(dataset):
+    cat = dataset.catalog[:2].copy()
+    before = cat.copy()
+    out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=5)
+    assert cat == before
+    assert all(e.preferred_focal_mechanism() is not None for e in out)
+    tables = to_tables(cat)
+    frames = copy.deepcopy(tables.as_dict())
+    focal_mechanisms(tables, dataset.inventory, dataset.model, n_trials=5)
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
 
 
 def test_takeoff_table(dataset):

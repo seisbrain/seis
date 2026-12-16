@@ -160,10 +160,8 @@ def test_trace_and_stream_agree():
 
 
 def both(st, inv, method="remove_response", **kw):
-    """seis's and ObsPy's results (or their exceptions); ``inplace`` is
-    seis's only."""
-    obspy_kw = {k: v for k, v in kw.items() if k != "inplace"}
-    ref = obspy_result(st, inv, method=method, **obspy_kw)
+    """seis's and ObsPy's results (or their exceptions)."""
+    ref = obspy_result(st, inv, method=method, **kw)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", ResponseWarning)
@@ -182,16 +180,14 @@ def assert_same_outcome(ours, ref):
         assert_like_obspy(ours, ref, rtol=0.0)
 
 
-@pytest.mark.parametrize("inplace", [False, True])
 @pytest.mark.parametrize("value", [None, 1500.0, np.float32(1500.0)])
 @pytest.mark.parametrize(
     "dtype", ["float64", "float32", "int32", "int64", "int16", "uint8", "uint16"]
 )
-def test_dtypes_like_obspy(dtype, value, inplace):
+def test_dtypes_like_obspy(dtype, value):
     """Data types as ObsPy's: float64 from remove_response, numpy's
     promotion of data / sensitivity from remove_sensitivity (which
-    depends on the sensitivity's type too); in place too, where the
-    result is a converted copy of the data."""
+    depends on the sensitivity's type too)."""
     rs = [seismometer(1500.0), seismometer(1600.0)]
     if value is not None:
         rs[0].instrument_sensitivity.value = value
@@ -201,7 +197,7 @@ def test_dtypes_like_obspy(dtype, value, inplace):
             tr.data = (tr.data % 100).astype(dtype)
     inv = inventory_of(st, rs)
     for method in ("remove_response", "remove_sensitivity"):
-        ours, ref = both(st, inv, method, inplace=inplace)
+        ours, ref = both(st, inv, method)
         assert_like_obspy(
             ours, ref, rtol=1e-12 if method == "remove_sensitivity" else 1e-9
         )
@@ -253,14 +249,14 @@ def test_missing_and_wrong_responses():
     with pytest.raises(
         ValueError, match=r"No matching response information found for XX\.S1"
     ):
-        s.remove_response(inv, inplace=True)
+        s.remove_response(inv)
     with pytest.raises(ValueError, match="No matching response"):
-        s.remove_sensitivity(inv, inplace=True)
+        s.remove_sensitivity(inv)
     with pytest.raises(ValueError, match="No response information found"):
-        s.remove_response(inplace=True)
+        s.remove_response()
     s[0].stats.response = "not a response"
     with pytest.raises(TypeError, match="must be of type"):
-        s[0].remove_response(inplace=True)
+        s[0].remove_response()
     # Nothing changed before the errors.
     for tr, b in zip(s, before, strict=True):
         np.testing.assert_array_equal(tr.data, b)
@@ -316,10 +312,9 @@ def test_inventories_are_not_modified():
             assert pickle.dumps(inv) != before  # (ObsPy does modify it)
 
 
-def test_inplace_traces_sharing_data():
-    """A polynomial trace reads its data before another trace sharing it
-    is changed in place (ObsPy processes one trace after the other, each
-    into a new array)."""
+def test_traces_sharing_data():
+    """Traces sharing one array are each processed from it, as ObsPy
+    processes one trace after the other into a new array."""
     rs = [seismometer(1500.0), response([polynomial(1, (0.0, 4.0), 1.0)], None)]
     st = stream_of(rs)
     st[1].data = st[0].data
@@ -327,7 +322,7 @@ def test_inplace_traces_sharing_data():
     ref = obspy.Stream([obspy_result(obspy.Stream([tr]), inv)[0] for tr in st])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ResponseWarning)
-        ours = aw.from_obspy(st).remove_response(inv, inplace=True)
+        ours = aw.from_obspy(st).remove_response(inv)
     assert_like_obspy(ours, ref)
 
 
@@ -350,6 +345,24 @@ def test_fallbacks_do_not_modify_the_inventory():
                 assert pickle.dumps(inv) == before, (kw, method)
     obspy_result(polynomial_stream(), inv)
     assert pickle.dumps(inv) != before  # (ObsPy does modify it)
+
+
+def test_a_failing_fallback_does_not_modify_the_inventory():
+    """ObsPy's code changes the first trace's response before failing on a
+    trace without one; seis restores it all the same."""
+    _require_data()
+    inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
+    before = pickle.dumps(inv)
+    st = aw.from_obspy(polynomial_stream())
+    other = st[0].copy()
+    other.stats.station = "NONE"
+    st = st.append(other)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for method in ("remove_response", "remove_sensitivity"):
+            with pytest.raises(ValueError):
+                getattr(st, method)(inv, legacy_obspy=True)
+            assert pickle.dumps(inv) == before, method
 
 
 def test_errors_name_the_trace_and_skip_unselected_stages():
@@ -391,30 +404,24 @@ def polynomial_stream():
     return obspy.Stream([tr])
 
 
-def test_inplace():
+def test_input_unchanged_and_output_read_only():
     rs = [seismometer(1500.0), seismometer(1600.0)]
-    st = aw.from_obspy(stream_of(rs))
-    inv = inventory_of(st, rs)
-    data = [tr.data.copy() for tr in st]
-    out = st.remove_response(inv)
-    assert out is not st
-    for tr, d in zip(st, data, strict=True):
-        np.testing.assert_array_equal(tr.data, d)
-        assert "processing" not in tr.stats
-    addresses = [tr.data.ctypes.data for tr in st]
-    same = st.remove_response(inv, inplace=True)
-    assert same is st
-    # Written into the float64 input arrays.
-    assert [tr.data.ctypes.data for tr in st] == addresses
-    for a, b in zip(st, out, strict=True):
-        np.testing.assert_array_equal(a.data, b.data)
-        assert a.stats.processing == b.stats.processing
-    tr = aw.from_obspy(stream_of(rs))[0]
-    assert tr.remove_response(inv, inplace=True) is tr
-    assert tr.remove_sensitivity(inv, inplace=True) is tr
-    st = aw.from_obspy(stream_of(rs, dtype="int32"))
-    assert st.remove_sensitivity(inv, inplace=True) is st
-    assert st[0].data.dtype == np.float64
+    for dtype in ("float64", "int32"):
+        st = aw.from_obspy(stream_of(rs, dtype=dtype))
+        inv = inventory_of(st, rs)
+        data = [tr.data.copy() for tr in st]
+        for method in ("remove_response", "remove_sensitivity"):
+            for obj in (st, st[0]):
+                out = getattr(obj, method)(inv)
+                assert out is not obj
+                for tr in out if obj is st else [out]:
+                    assert tr.data.dtype == np.float64
+                    assert not tr.data.flags.writeable
+                with pytest.raises(TypeError, match="inplace"):
+                    getattr(obj, method)(inv, inplace=True)
+        for tr, d in zip(st, data, strict=True):
+            np.testing.assert_array_equal(tr.data, d)
+            assert "processing" not in tr.stats
 
 
 # --------------------------------------------------------------------------
@@ -492,7 +499,7 @@ def test_bad_parameters_change_nothing(kw, error, match):
     st = aw.from_obspy(stream_of(rs))
     before = st[0].data.copy()
     with pytest.raises(error, match=match):
-        st.remove_response(inventory_of(st, rs), inplace=True, **kw)
+        st.remove_response(inventory_of(st, rs), **kw)
     np.testing.assert_array_equal(st[0].data, before)
     assert "processing" not in st[0].stats
 

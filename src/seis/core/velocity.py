@@ -86,7 +86,8 @@ def layered_model(depth, vp, vs, *, name: str = "seis") -> xr.Dataset:
     -------
     xarray.Dataset
         ``vp`` and ``vs`` on the dim ``depth``. float64 arrays are used
-        without a copy (the ``depth`` coordinate is copied into its index).
+        without a copy, as read-only views (the ``depth`` coordinate is
+        copied into its index); the arrays given keep their flags.
 
     Raises
     ------
@@ -114,7 +115,9 @@ def layered_model(depth, vp, vs, *, name: str = "seis") -> xr.Dataset:
     ]
     if any(a.ndim != 1 for a in arrays):
         raise ValueError("depth, vp and vs must be one-dimensional")
-    depth, vp, vs = arrays
+    depth, vp, vs = (a.view() for a in arrays)
+    for a in (depth, vp, vs):
+        a.flags.writeable = False  # (seis objects are immutable)
     if not (len(depth) == len(vp) == len(vs)) or len(depth) == 0:
         raise ValueError("depth, vp and vs must be non-empty and equally long")
     model = xr.Dataset(

@@ -44,7 +44,7 @@ class Rows:
     tables: T.EventTables | None = None
 
 
-def read_picks(picks, inplace: bool) -> Rows:
+def read_picks(picks) -> Rows:
     """The picks of a pick table or of anything `to_tables()` reads."""
     if isinstance(picks, pd.DataFrame):
         need = ("network", "station", "time", "phase_hint")
@@ -52,7 +52,7 @@ def read_picks(picks, inplace: bool) -> Rows:
         if missing:
             raise ValueError(f"picks: a pick table needs the columns {missing}")
         return Rows("frame", picks)
-    kind = T.check_input(picks, inplace=inplace)
+    kind = T.check_input(picks)
     tables = T.to_tables(picks, need_origin=False)
     return Rows(kind, tables.picks, tables)
 
@@ -268,9 +268,9 @@ def _with_comment(old, new) -> list:
     return kept if new is None else [*kept, new]
 
 
-def write_frame(picks: pd.DataFrame, res: Results, inplace: bool) -> pd.DataFrame:
-    """The pick table with ``polarity``, ``p_up`` and ``p_down``."""
-    out = picks if inplace else picks.copy()
+def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
+    """A copy of the pick table with ``polarity``, ``p_up`` and ``p_down``."""
+    out = picks.copy()
     if "polarity" not in out:
         out["polarity"] = pd.array([""] * len(out), dtype="str")
     rows = [i for i, v in enumerate(res.polarity) if v is not None]
@@ -288,26 +288,25 @@ def write_frame(picks: pd.DataFrame, res: Results, inplace: bool) -> pd.DataFram
     return out
 
 
-def write_tables(tables: T.EventTables, res: Results, inplace: bool) -> T.EventTables:
+def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
     """Event tables with the picks' new polarities and comments."""
-    picks = tables.picks.copy()
-    picks = write_frame(picks, res, True).drop(columns=["p_up", "p_down"])
+    picks = write_frame(tables.picks, res).drop(columns=["p_up", "p_down"])
     comments = picks["comments"].to_numpy(dtype=object).copy()
     for i, text in enumerate(res.comment):
         if text is not None:
             comments[i] = tuple(_with_comment(comments[i], text or None))
     picks["comments"] = comments
-    out = tables if inplace else tables.copy()
+    out = tables.copy()
     out.picks = picks
     return out
 
 
-def write_objects(source, rows: Rows, res: Results, inplace: bool):
+def write_objects(source, rows: Rows, res: Results):
     """
     The ObsPy or pydantic input with the picks' new polarities and
-    comments: changed picks are shallow copies (the input's own with
-    ``inplace``), every event and the catalog shallow copies with lists of
-    their own, as for the other programs' results.
+    comments: changed picks are shallow copies, every event and the
+    catalog shallow copies with lists of their own, as for the other
+    programs' results. The input is not changed.
     """
     picks = rows.picks
     changes: dict[str, dict[str, tuple]] = {}
@@ -318,7 +317,7 @@ def write_objects(source, rows: Rows, res: Results, inplace: bool):
             changes.setdefault(key, {})[rid] = (pol, text)
     k = _objects.kit(rows.kind)
     events = T.events_of(source)
-    relink = rows.kind == "obspy" and not inplace
+    relink = rows.kind == "obspy"
     if relink:
         # The caller's references keep naming the caller's picks; the
         # output's name the copies (as `seis.core.tables.output_results`).
@@ -328,11 +327,7 @@ def write_objects(source, rows: Rows, res: Results, inplace: bool):
     for event, key in zip(events, _objects.event_keys(events), strict=True):
         found = changes.get(key)
         if not found:
-            out.append(
-                event
-                if inplace
-                else _objects.updated(event, _objects.own_lists(event), False)
-            )
+            out.append(_objects.updated(event, _objects.own_lists(event)))
             continue
         new_picks = []
         ids = _objects.child_ids(event.picks, key, "pick")
@@ -354,7 +349,7 @@ def write_objects(source, rows: Rows, res: Results, inplace: bool):
                     else None
                 )
                 updates["comments"] = _with_comment(pick.comments, comment)
-            new_picks.append(_objects.updated(pick, updates, inplace))
+            new_picks.append(_objects.updated(pick, updates))
         updates = {"picks": new_picks}
         if relink:
             # Copies of the objects referring to the picks (origins with
@@ -364,14 +359,11 @@ def write_objects(source, rows: Rows, res: Results, inplace: bool):
                 current = id_string(getattr(event, column))
                 if name in updates and current:
                     updates[column] = k.rid(current)
-        if not inplace:
-            updates = _objects.own_lists(event, updates)
-        target = _objects.updated(event, updates, inplace)
+        updates = _objects.own_lists(event, updates)
+        target = _objects.updated(event, updates)
         if relink:
             T._bind_references(target, updates, {})
         out.append(target)
     if len(events) == 1 and events[0] is source:  # one Event
         return out[0]
-    if inplace:
-        return source
-    return _objects.updated(source, _objects.own_lists(source, {"events": out}), False)
+    return _objects.updated(source, _objects.own_lists(source, {"events": out}))

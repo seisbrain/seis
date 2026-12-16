@@ -988,7 +988,9 @@ class OctoAssociator:
             raise ValueError(
                 "Colums 'x', 'y', and 'z' expected in station dataframe but not "
                 "present. The associator needs a local coordinate projection to run. "
-                "Use the transform_stations function to add it or add it manually."
+                "Use the transform_stations function to add it or add it manually "
+                "(it returns a new table: stations = "
+                "associator.transform_stations(stations))."
             )
         passes = [self._settings()]
         second = self.second_pass_overwrites
@@ -1273,7 +1275,10 @@ class OctoAssociator:
 
     def transform_stations(self, stations: pd.DataFrame) -> pd.DataFrame:
         """
-        Add projected coordinates to a station table, in place.
+        A copy of a station table with projected coordinates.
+
+        Unlike PyOcto's, it does not change ``stations``: keep the result
+        (``stations = associator.transform_stations(stations)``).
 
         Parameters
         ----------
@@ -1284,8 +1289,8 @@ class OctoAssociator:
         Returns
         -------
         pandas.DataFrame
-            ``stations``, with x and y (km) and, given an elevation, z (km
-            below zero).
+            A new table: ``stations`` with x and y (km) and, given an
+            elevation, z (km below zero).
 
         Raises
         ------
@@ -1297,15 +1302,16 @@ class OctoAssociator:
             "automatically set a CRS. Alternatively, set a CRS manually."
         )
         x, y = crs.to_xy(stations["latitude"], stations["longitude"])
-        stations["x"] = x
-        stations["y"] = y
+        out = stations.assign(x=x, y=y)
         if "elevation" in stations.columns:
-            stations["z"] = -stations["elevation"] / 1e3
-        return stations
+            out["z"] = -stations["elevation"] / 1e3
+        return out
 
     def transform_events(self, events: pd.DataFrame) -> pd.DataFrame:
         """
-        Add geographic coordinates to an event table, in place.
+        A copy of an event table with geographic coordinates.
+
+        Unlike PyOcto's, it does not change ``events``: keep the result.
 
         Parameters
         ----------
@@ -1316,8 +1322,8 @@ class OctoAssociator:
         Returns
         -------
         pandas.DataFrame
-            ``events``, with latitude, longitude (degrees) and depth (km);
-            an empty table unchanged.
+            A new table: ``events`` with latitude, longitude (degrees) and
+            depth (km); a copy of an empty table.
 
         Raises
         ------
@@ -1329,12 +1335,9 @@ class OctoAssociator:
             "station coordinates. Please manually transform the event coordinates."
         )
         if len(events) == 0:
-            return events
+            return events.copy()
         lat, lon = crs.to_latlon(events["x"], events["y"])
-        events["latitude"] = lat
-        events["longitude"] = lon
-        events["depth"] = events["z"]
-        return events
+        return events.assign(latitude=lat, longitude=lon, depth=events["z"])
 
     @staticmethod
     def to_nonlinloc(

@@ -349,17 +349,29 @@ def test_pickles_are_small():
     assert pickle.loads(pickle.dumps(inv)) == a
 
 
-def test_add_like_obspy():
+def test_adding_networks_returns_a_new_inventory():
     a, inv = pair()
     b, inv2 = pair()
+    n = len(a)
     assert inv + inv2 == a + b
-    # ObsPy's __add__ shallow-copies the left inventory, whose networks
-    # list it then extends: the left inventory sees the networks added.
-    assert len(inv) == 6 and len(a) == 6
-    assert inv == a
+    # ObsPy's __add__ extends the left inventory's list of networks; seis's
+    # leaves both inventories as they were.
+    assert len(inv) == n and inv == pair()[0]
+    new = inv.extend(inv2.networks)
+    assert type(new) is type(inv) and len(new) == 2 * n and len(inv) == n
+    assert len(inv.extend(inv2)) == 2 * n and len(inv) == n
     _, inv3 = pair()
+    same = inv3
     inv3 += obspy.core.inventory.Network("N")
-    assert len(inv3) == 4
+    assert len(inv3) == n + 1 and len(same) == n
+    # ObsPy's own code still extends in place.
+    ns = {
+        "__name__": "obspy.fake",
+        "inv": same,
+        "net": obspy.core.inventory.Network("M"),
+    }
+    exec("inv.extend([net])\ninv += net\n", ns)
+    assert len(same) == n + 2
 
 
 def test_threads_share_what_is_built():
@@ -418,3 +430,12 @@ def test_file_objects_are_left_where_obspy_leaves_them():
     # (A BytesIO at its start can be read again, as with ObsPy.)
     f = io.BytesIO(data)
     assert seis.read_inventory(f) == seis.read_inventory(f) == inv
+
+
+def test_shallow_copies_share_the_built_networks():
+    # As for ObsPy's inventories: a shallow copy shares the networks, built
+    # once by whichever of the two uses them first.
+    a, inv = pair()
+    other = copy.copy(inv)
+    assert other.networks == a.networks
+    assert len(inv) == len(a) and inv.networks is other.networks

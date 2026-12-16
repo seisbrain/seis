@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-`seis.Stream` methods against ObsPy 1.5.2's, both in place on fresh copies of streams of 100,000-sample traces at 100 Hz.
+`seis.Stream` methods against ObsPy 1.5.2's on streams of 100,000-sample traces at 100 Hz: ObsPy's in place on fresh copies, seis's returning new streams.
 
 seis also fixes 2 bugs of ObsPy's waveform processing; see [Differences from ObsPy](../about/waveform.qmd#differences-from-obspy).
 

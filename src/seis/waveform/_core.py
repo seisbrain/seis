@@ -15,6 +15,7 @@ import numpy as np
 import obspy
 from obspy import UTCDateTime
 from obspy.core import compatibility
+from obspy.core.trace import _data_sanity_checks
 from obspy.core.util.base import create_empty_data_chunk
 
 from seis._seis import waveform as _rs
@@ -93,11 +94,36 @@ def _trace_class(tr: obspy.Trace) -> type[Trace]:
     return type(tr) if isinstance(tr, Trace) else Trace
 
 
+def _read_only(data: np.ndarray) -> np.ndarray:
+    """A read-only view of ``data`` (of its data and mask for a masked
+    array); ``data`` itself, and its flags, are not changed."""
+    if isinstance(data, np.ma.MaskedArray):
+        # A read-only mask, all False for np.ma.nomask (numpy would make a
+        # writable one for the first masked sample); the fill value and
+        # hard mask kept, the caller's fill value not set.
+        out = np.ma.MaskedArray(
+            _read_only(np.ma.getdata(data)),
+            mask=_read_only(np.ma.getmaskarray(data)),
+            fill_value=vars(data).get("_fill_value"),
+            hard_mask=data.hardmask,
+        )
+        return out
+    view = data.view()
+    view.flags.writeable = False
+    return view
+
+
+def _thaw(tr: obspy.Trace) -> None:
+    """Give ``tr`` a writable copy of its data (for ObsPy's code, which
+    changes data in place)."""
+    object.__setattr__(tr, "data", tr.data.copy())
+
+
 def _derive(
     tr: obspy.Trace, data: np.ndarray, starttime: UTCDateTime | None = None
 ) -> Trace:
     """A new seis trace with a copy of ``tr``'s stats and ``data`` (not
-    copied)."""
+    copied; stored read-only)."""
     cls = _trace_class(tr)
     new = cls.__new__(cls)
     stats = _copy_stats(tr.stats)
@@ -149,16 +175,37 @@ def _emit(messages: Sequence[str]) -> None:
         warnings.warn(msg, UserWarning, stacklevel=4)
 
 
-def _obspy_caller() -> bool:
-    """Whether the method calling this was called from ObsPy's own code.
+def _obspy_caller(depth: int = 2) -> bool:
+    """Whether the method calling this (``depth - 1`` frames up) was
+    called from ObsPy's own code.
 
-    ObsPy's code (``Stream`` methods seis does not override, signal
-    processing helpers, clients, plotting) calls ``trim``, ``filter``,
-    ``detrend`` and the others for their effect in place; those calls get
-    ``inplace=True`` so that ObsPy keeps working on seis objects.
+    ObsPy's code (``Stream`` methods seis does not override, plotting,
+    signal processing helpers) calls ``trim``, ``sort``, ``copy`` and the
+    others for their effect in place; `_returned` gives it that effect, so
+    that ObsPy keeps working on seis objects.
     """
-    name = sys._getframe(2).f_globals.get("__name__", "")
+    name = sys._getframe(depth).f_globals.get("__name__", "")
     return name == "obspy" or name.startswith("obspy.")
+
+
+def _returned(obj: Any, new: Any, thaw: bool = True) -> Any:
+    """What a method of ``obj`` returns for its result ``new``: ``new``, or,
+    for a call from ObsPy's own code, which expects ObsPy's change in
+    place, ``obj`` changed to ``new``: its stats and data (a trace), or its
+    traces (a stream). With ``thaw``, new data it takes is a writable
+    copy, as ObsPy's code may change it further; no array is written to."""
+    if not _obspy_caller(3) or new is obj:
+        return new
+    if isinstance(obj, obspy.Stream):
+        old = {id(tr) for tr in obj.traces}
+        for tr in new.traces:
+            if thaw and id(tr) not in old:
+                _thaw(tr)
+        obj.traces = list(new.traces)
+        return obj
+    obj.__dict__.update(new.__dict__)
+    _thaw(obj)
+    return obj
 
 
 def _supported(traces: Sequence[obspy.Trace], masked: bool = True) -> bool:
@@ -172,29 +219,76 @@ def _supported(traces: Sequence[obspy.Trace], masked: bool = True) -> bool:
     )
 
 
-def _fallback(obj: Any, name: str, inplace: bool, *args: Any, **kwargs: Any) -> Any:
-    """Run ObsPy's own method on ``obj`` (``inplace``) or on a copy.
+def _fallback(
+    obj: Any,
+    name: str,
+    args: Sequence = (),
+    kwargs: dict | None = None,
+    *,
+    result: bool = False,
+) -> Any:
+    """ObsPy's own method ``name`` on a copy of ``obj`` with writable data.
 
-    The traces are plain ObsPy traces during the call, so ObsPy's code
-    runs all the way down; traces ObsPy creates come back as seis
-    traces."""
-    target = obj if inplace else obj.copy()
+    Returns the copy as ObsPy's method left it, or (``result``) what the
+    method returns; ``obj`` is not changed. The copy is a plain ObsPy
+    object during the call, so ObsPy's code runs all the way down; traces
+    ObsPy creates come back as seis traces, every array read-only.
+    """
+    kwargs = _options(name, kwargs or {})
+    target = obj.copy()
     is_stream = isinstance(target, obspy.Stream)
     traces = list(target) if is_stream else [target]
     classes = {id(tr): type(tr) for tr in traces}
+    container = type(target)
     try:
         for tr in traces:
             tr.__class__ = obspy.Trace
-        base = obspy.Stream if is_stream else obspy.Trace
-        out = getattr(base, name)(target, *args, **kwargs)
+            tr.data = tr.data.copy()
+        if is_stream:
+            target.__class__ = obspy.Stream
+        out = getattr(target, name)(*args, **kwargs)
     finally:
+        target.__class__ = container
         for tr in traces:
             tr.__class__ = classes[id(tr)]
-    out = target if out is None else out
-    for tr in out if is_stream else [out]:
-        if id(tr) not in classes:
-            tr.__class__ = Trace
-    return out
+    return _as_seis(out if result else target)
+
+
+def _options(name: str, options: dict) -> dict:
+    """``options`` for ObsPy's method ``name``: ``TypeError`` for
+    ``inplace`` (removed: seis objects are immutable, even where ObsPy's
+    method ignores unknown options), and copies of dicts and lists, which
+    ObsPy's code may change (``simulate(seedresp=...)``)."""
+    if "inplace" in options and name != "write":  # (a GSE2 writer option)
+        raise TypeError(
+            f"{name}() got an unexpected keyword argument 'inplace': seis objects "
+            "are immutable; use the returned object"
+        )
+    return {
+        k: copy.deepcopy(v) if isinstance(v, dict | list) else v
+        for k, v in options.items()
+    }
+
+
+def _as_seis(obj: Any) -> Any:
+    """``obj``, made by ObsPy's code on objects seis owns, as seis
+    objects: plain traces become `Trace`, a plain stream a `Stream`, and
+    every array is read-only. Other results are returned as they are."""
+    if isinstance(obj, obspy.Stream):
+        for tr in obj.traces:
+            _own(tr)
+        return obj if isinstance(obj, Stream) else Stream(traces=obj.traces)
+    if isinstance(obj, obspy.Trace):
+        _own(obj)
+    return obj
+
+
+def _own(tr: obspy.Trace) -> None:
+    """Make ``tr`` an seis `Trace` with read-only data, keeping its stats
+    (``npts`` of a header-only trace too)."""
+    if not isinstance(tr, Trace):
+        tr.__class__ = Trace
+    object.__setattr__(tr, "data", _read_only(tr.data))
 
 
 def _odd_precision(*times: Any) -> bool:
@@ -247,37 +341,28 @@ class _Batch:
     def finish(
         self,
         result: dict,
-        inplace: bool,
         info: str,
         keep_mask: bool,
         unchanged: Sequence[bool] | None = None,
-    ) -> list[obspy.Trace]:
-        """Attach the kernel outputs: in place, or as new traces."""
+    ) -> list[Trace]:
+        """New traces with the kernel outputs (the data of traces the
+        kernel skipped or left ``unchanged``, read-only, is shared)."""
         if _debug_addresses is not None:
             _debug_addresses.extend(result.get("_input_addresses", []))
-        outs: list[obspy.Trace] = list(self.traces)
-        processed = set(self.index)
-        if not inplace:
-            for i, tr in enumerate(self.traces):
-                if i not in processed:
-                    outs[i] = _derive(tr, tr.data.copy())
-        for k, i in enumerate(self.index):
-            tr = self.traces[i]
-            arr = result["arrays"][k]
-            mask, masked = (
-                (self.masks[k], self.masked[k]) if keep_mask else (None, False)
-            )
-            if unchanged is not None and unchanged[k]:
-                # Left as it was (ObsPy returns before converting the data).
-                target = tr if inplace else _derive(tr, tr.data.copy())
-            elif inplace:
-                if arr is not None:
-                    tr.data = _wrap(arr, mask, masked)
-                target = tr
+        processed = {i: k for k, i in enumerate(self.index)}
+        outs: list[Trace] = []
+        for i, tr in enumerate(self.traces):
+            k = processed.get(i)
+            if k is None or (unchanged is not None and unchanged[k]):
+                out = _derive(tr, tr.data)
             else:
-                target = _derive(tr, _wrap(arr, mask, masked))
-            target._internal_add_processing_info(info)
-            outs[i] = target
+                mask, masked = (
+                    (self.masks[k], self.masked[k]) if keep_mask else (None, False)
+                )
+                out = _derive(tr, _wrap(result["arrays"][k], mask, masked))
+            if k is not None:
+                out._internal_add_processing_info(info)
+            outs.append(out)
         return outs
 
 
@@ -309,7 +394,7 @@ def _detrend_spec(type: str, options: dict) -> dict | None:
     return None
 
 
-def _detrend(traces, inplace, type, options):
+def _detrend(traces, type, options):
     # Masked arrays: ObsPy raises for masked samples and returns masked
     # arrays for some types otherwise; its code handles them.
     if not _supported(traces, masked=False):
@@ -323,11 +408,10 @@ def _detrend(traces, inplace, type, options):
         spec["method"],
         order=spec.get("order"),
         breakpoints=spec.get("breakpoints"),
-        inplace=inplace,
         _debug_input_addresses=_debug_addresses is not None,
     )
     info = _processing_info("detrend", type=type, **options)
-    return b.finish(res, inplace, info, keep_mask=False)
+    return b.finish(res, info, keep_mask=False)
 
 
 def _taper_spec(type: str, kwargs: dict) -> dict | None:
@@ -352,7 +436,7 @@ def _taper_spec(type: str, kwargs: dict) -> dict | None:
     return spec
 
 
-def _taper(traces, inplace, max_percentage, type, max_length, side, kwargs):
+def _taper(traces, max_percentage, type, max_length, side, kwargs):
     if not _supported(traces):
         return None
     spec = _taper_spec(type, kwargs)
@@ -369,7 +453,6 @@ def _taper(traces, inplace, max_percentage, type, max_length, side, kwargs):
         max_length=None if max_length is None else float(max_length),
         side=side.lower(),
         masks=b.masks,
-        inplace=inplace,
         _debug_input_addresses=_debug_addresses is not None,
         **spec,
     )
@@ -388,7 +471,7 @@ def _taper(traces, inplace, max_percentage, type, max_length, side, kwargs):
         side=side,
         **kwargs,
     )
-    return b.finish(res, inplace, info, keep_mask=True)
+    return b.finish(res, info, keep_mask=True)
 
 
 def _filter_spec(type: str, args: tuple, options: dict) -> dict | None:
@@ -411,7 +494,7 @@ def _filter_spec(type: str, args: tuple, options: dict) -> dict | None:
     return spec
 
 
-def _filter(traces, inplace, type, args, options):
+def _filter(traces, type, args, options):
     if not _supported(traces):
         return None
     spec = _filter_spec(type, args, options)
@@ -425,7 +508,6 @@ def _filter(traces, inplace, type, args, options):
         b.arrays,
         rates,
         kind,
-        inplace=inplace,
         _debug_input_addresses=_debug_addresses is not None,
         **spec,
     )
@@ -439,19 +521,20 @@ def _filter(traces, inplace, type, args, options):
             ]
         )
     info = _processing_info("filter", type, *args, **options)
-    return b.finish(res, inplace, info, keep_mask=False)
+    return b.finish(res, info, keep_mask=False)
 
 
-def _calculus(traces, inplace, name, method, options):
+def _calculus(traces, name, method, options):
     # Masked arrays: ObsPy's results (masks spreading in differentiate,
     # masked samples integrated as numbers) come from its code.
     if not _supported(traces, masked=False):
         return None
-    ok = (
-        method.lower() == "gradient" and not options
-        if name == "differentiate"
-        else method.lower() == "cumtrapz"
-    )
+    # (ObsPy's cumtrapz takes and ignores any option, but not inplace.)
+    _options(name, options)
+    if name == "differentiate":
+        ok = method.lower() == "gradient" and not options
+    else:
+        ok = method.lower() == "cumtrapz"
     if not ok:
         return None
     b = _Batch(traces, skip_empty=True)
@@ -459,11 +542,10 @@ def _calculus(traces, inplace, name, method, options):
         b.arrays,
         b.stat("delta"),
         name,
-        inplace=inplace,
         _debug_input_addresses=_debug_addresses is not None,
     )
     info = _processing_info(name, method=method, **options)
-    return b.finish(res, inplace, info, keep_mask=False)
+    return b.finish(res, info, keep_mask=False)
 
 
 def _masked_division(traces, norm) -> bool:
@@ -481,7 +563,7 @@ def _masked_division(traces, norm) -> bool:
     return False
 
 
-def _normalize(traces, inplace, norm, info_norm=None):
+def _normalize(traces, norm, info_norm=None):
     if not _supported(traces):
         return None
     if norm is not None and not _number(norm):
@@ -503,7 +585,6 @@ def _normalize(traces, inplace, norm, info_norm=None):
         b.arrays,
         norms=norms,
         masks=b.masks,
-        inplace=inplace,
         _debug_input_addresses=_debug_addresses is not None,
     )
     skipped = res["skipped"]
@@ -515,7 +596,7 @@ def _normalize(traces, inplace, norm, info_norm=None):
             ]
         )
     info = _processing_info("normalize", norm=norm if info_norm is None else info_norm)
-    return b.finish(res, inplace, info, keep_mask=True, unchanged=skipped)
+    return b.finish(res, info, keep_mask=True, unchanged=skipped)
 
 
 # --------------------------------------------------------------------------
@@ -559,11 +640,10 @@ def _trim(
     pad,
     nearest_sample,
     fill_value,
-    copy_data: bool,
 ) -> list[tuple[UTCDateTime, np.ndarray]]:
     """New start times and data of the trimmed traces (``Trace.trim``
-    without the bookkeeping). ``copy_data`` copies every output; otherwise
-    data that is one run of input samples is a view, as in ObsPy."""
+    without the bookkeeping). Data that is one run of input samples is a
+    view of them (read-only, as every trace's data); padded data is new."""
     if (
         isinstance(starttime, UTCDateTime)
         and isinstance(endtime, UTCDateTime)
@@ -610,7 +690,7 @@ def _trim(
             if plan["masked"][i]:
                 data = tr.data[0:0]
             out[i] = data
-        elif len(pieces) == 1 and pieces[0][0] == 0 and not copy_data:
+        elif len(pieces) == 1 and pieces[0][0] == 0:
             out[i] = tr.data[pieces[0][1] : pieces[0][2]]
         elif (
             dtype.kind in "biuf"
@@ -660,17 +740,12 @@ def _trim(
     return result
 
 
-def _apply_trim(traces, inplace, results, info):
+def _apply_trim(traces, results, info):
     outs = []
     for tr, (start, data) in zip(traces, results, strict=True):
-        if inplace:
-            tr.stats.starttime = start
-            tr.data = data
-            target = tr
-        else:
-            target = _derive(tr, data, starttime=start)
-        target._internal_add_processing_info(info)
-        outs.append(target)
+        out = _derive(tr, data, starttime=start)
+        out._internal_add_processing_info(info)
+        outs.append(out)
     return outs
 
 
@@ -780,36 +855,42 @@ def _merge(st: obspy.Stream, method, fill_value, interpolation_samples, kwargs):
 
 
 class Trace(obspy.Trace):
-    """An ObsPy `~~obspy.core.trace.Trace` whose processing methods run in Rust.
+    """An immutable ObsPy `~~obspy.core.trace.Trace` whose processing runs in Rust.
 
-    A drop-in subclass: ``isinstance(tr, obspy.Trace)`` holds and every
-    method not listed here is ObsPy's. ``detrend``, ``taper``, ``filter``,
-    ``differentiate``, ``integrate``, ``normalize`` and ``trim`` take
-    ObsPy's arguments plus two keywords (``remove_response`` and
-    ``remove_sensitivity`` too):
+    A drop-in subclass: ``isinstance(tr, obspy.Trace)`` holds and ObsPy's
+    methods and arguments work. Unlike ObsPy, a trace is immutable: every
+    method returns a new trace (or stream) and leaves this one unchanged,
+    and ``tr.data`` is read-only (writing to it raises ``ValueError``).
+    Assigning ``tr.data = x`` stores a read-only view of ``x``; ``x``
+    itself stays writable. ``detrend``, ``taper``, ``filter``,
+    ``differentiate``, ``integrate``, ``normalize``, ``trim``,
+    ``remove_response`` and ``remove_sensitivity`` run in Rust and take
+    ``legacy_obspy=False``: ``True`` runs ObsPy's own code, reproducing
+    the ObsPy behaviours seis fixes (see the user guide). Their options
+    not implemented in Rust (e.g. ``detrend("spline")``, Chebyshev or FIR
+    filters, ``chebwin`` and ``dpss`` tapers), and ObsPy's other methods
+    that change a trace (``resample``, ``decimate``, ``interpolate``,
+    ``simulate``, ``trigger``, ...), run ObsPy's code on a copy.
 
-    - ``inplace=False``: unlike ObsPy, the trace is left unchanged and a
-      new trace is returned (its data is a new array). ``inplace=True``
-      modifies the trace and returns it; float64 data is then processed in
-      its own memory without a copy.
-    - ``legacy_obspy=False``: ``True`` runs ObsPy's own code, reproducing
-      the ObsPy behaviours seis fixes (see the user guide).
-
-    Options not implemented in Rust (e.g. ``detrend("spline")``,
-    Chebyshev or FIR filters, ``chebwin`` and ``dpss`` tapers) run ObsPy's
-    code, on a copy unless ``inplace=True``.
-
-    The constructor is ObsPy's, ``Trace(data, header=None)``: ``data`` is a
-    numpy array or masked array of samples (omitted, an empty float64 array)
-    and ``header`` a dict or ``Stats`` of the header fields. The
-    Rust kernels read float64, float32, int64, int32 and int16 data in
+    The Rust kernels read float64, float32, int64, int32 and int16 data in
     native byte order; other dtypes run ObsPy's code.
+
+    Parameters
+    ----------
+    data : numpy.ndarray, optional
+        The samples, a 1-D array or masked array (by default an empty
+        float64 array), held as a read-only view: no samples are copied and
+        ``data`` itself stays writable.
+    header : dict or obspy.core.trace.Stats, optional
+        The header fields, as in ObsPy.
 
     Notes
     -----
     Calls from ObsPy's own code (``Stream`` methods seis does not
-    override, ObsPy's signal processing helpers, clients, plotting) run in
-    place, as ObsPy expects, so that ObsPy keeps working on seis traces.
+    override, ObsPy's signal processing helpers, plotting) still change
+    the trace in place, as ObsPy expects, so that ObsPy keeps working on
+    seis traces. Pass `to_obspy()` copies to other code that changes
+    traces in place (e.g. SeisBench).
 
     See Also
     --------
@@ -817,7 +898,7 @@ class Trace(obspy.Trace):
     from_obspy : An seis trace from an ObsPy one, without copying data.
     """
 
-    def detrend(self, type="simple", *, inplace=False, legacy_obspy=False, **options):
+    def detrend(self, type="simple", *, legacy_obspy=False, **options):
         """Remove a trend from the data.
 
         ``"simple"``, ``"linear"`` (``bp`` breakpoints),
@@ -833,10 +914,6 @@ class Trace(obspy.Trace):
             ``"linear"`` a least-squares line, ``"constant"`` or
             ``"demean"`` the mean, ``"polynomial"`` a polynomial of order
             ``order``; ``"spline"`` runs ObsPy's code.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -850,14 +927,12 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The detrended trace: this one with ``inplace=True``, else a new one.
+            A new detrended trace; this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _detrend([self], inplace, type, options)
-            if out is not None:
-                return out[0]
-        return _fallback(self, "detrend", inplace, type, **options)
+        out = None if legacy_obspy else _detrend([self], type, options)
+        if out is None:
+            return _returned(self, _fallback(self, "detrend", (type,), options))
+        return _returned(self, out[0])
 
     def taper(
         self,
@@ -866,7 +941,6 @@ class Trace(obspy.Trace):
         max_length=None,
         side="both",
         *,
-        inplace=False,
         legacy_obspy=False,
         **kwargs,
     ):
@@ -891,10 +965,6 @@ class Trace(obspy.Trace):
             taper is used; with neither the whole trace is tapered.
         side : str, default "both"
             Taper ``"both"`` ends, only the ``"left"`` or only the ``"right"``.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -906,7 +976,7 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The tapered trace: this one with ``inplace=True``, else a new one.
+            A new tapered trace; this one is unchanged.
 
         Raises
         ------
@@ -919,18 +989,13 @@ class Trace(obspy.Trace):
             If the requested taper is longer than the trace (it is shortened
             to the trace's length).
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _taper(
-                [self], inplace, max_percentage, type, max_length, side, kwargs
-            )
-            if out is not None:
-                return out[0]
-        return _fallback(
-            self, "taper", inplace, max_percentage, type, max_length, side, **kwargs
-        )
+        args = (max_percentage, type, max_length, side)
+        out = None if legacy_obspy else _taper([self], *args, kwargs)
+        if out is None:
+            return _returned(self, _fallback(self, "taper", args, kwargs))
+        return _returned(self, out[0])
 
-    def filter(self, type, *args, inplace=False, legacy_obspy=False, **options):
+    def filter(self, type, *args, legacy_obspy=False, **options):
         r"""Filter the data.
 
         Butterworth ``bandpass``, ``bandstop``, ``lowpass`` and ``highpass``
@@ -944,10 +1009,6 @@ class Trace(obspy.Trace):
             The filter, as in ObsPy (case-insensitive), e.g. ``"bandpass"``.
         *args : float
             The filter frequencies (Hz) given positionally, as in ObsPy.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -960,7 +1021,7 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The filtered trace: this one with ``inplace=True``, else a new one.
+            A new filtered trace; this one is unchanged.
 
         Raises
         ------
@@ -993,16 +1054,12 @@ class Trace(obspy.Trace):
         $|H(f)|^2$: no phase shift, twice the order, $-6$ dB at the corners.
         See [About waveform processing](../about/waveform.qmd#method).
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _filter([self], inplace, type, args, options)
-            if out is not None:
-                return out[0]
-        return _fallback(self, "filter", inplace, type, *args, **options)
+        out = None if legacy_obspy else _filter([self], type, args, options)
+        if out is None:
+            return _returned(self, _fallback(self, "filter", (type, *args), options))
+        return _returned(self, out[0])
 
-    def differentiate(
-        self, method="gradient", *, inplace=False, legacy_obspy=False, **options
-    ):
+    def differentiate(self, method="gradient", *, legacy_obspy=False, **options):
         """Differentiate the data with respect to time (``np.gradient``).
 
         ``"gradient"`` without options runs in Rust; masked data runs ObsPy's
@@ -1013,10 +1070,6 @@ class Trace(obspy.Trace):
         method : str, default "gradient"
             The method, as in ObsPy (case-insensitive): ``"gradient"``,
             central differences inside and first differences at the ends.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1026,19 +1079,18 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The differentiated trace (data units per s): this one with ``inplace=True``,
-            else a new one.
+            A new differentiated trace (data units per s); this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _calculus([self], inplace, "differentiate", method, options)
-            if out is not None:
-                return out[0]
-        return _fallback(self, "differentiate", inplace, method, **options)
+        out = (
+            None
+            if legacy_obspy
+            else _calculus([self], "differentiate", method, options)
+        )
+        if out is None:
+            return _returned(self, _fallback(self, "differentiate", (method,), options))
+        return _returned(self, out[0])
 
-    def integrate(
-        self, method="cumtrapz", *, inplace=False, legacy_obspy=False, **options
-    ):
+    def integrate(self, method="cumtrapz", *, legacy_obspy=False, **options):
         """Integrate the data with respect to time (cumulative trapezoid).
 
         ``"cumtrapz"`` runs in Rust; other methods (``"spline"``) and masked
@@ -1049,10 +1101,6 @@ class Trace(obspy.Trace):
         method : str, default "cumtrapz"
             The method, as in ObsPy (case-insensitive): ``"cumtrapz"``, the
             trapezoidal rule starting from zero, or ``"spline"``.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1063,17 +1111,14 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The integrated trace (data units times s): this one with ``inplace=True``,
-            else a new one.
+            A new integrated trace (data units times s); this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _calculus([self], inplace, "integrate", method, options)
-            if out is not None:
-                return out[0]
-        return _fallback(self, "integrate", inplace, method, **options)
+        out = None if legacy_obspy else _calculus([self], "integrate", method, options)
+        if out is None:
+            return _returned(self, _fallback(self, "integrate", (method,), options))
+        return _returned(self, out[0])
 
-    def normalize(self, norm=None, *, inplace=False, legacy_obspy=False):
+    def normalize(self, norm=None, *, legacy_obspy=False):
         """Divide the data by ``|norm|`` or by the largest absolute sample.
 
         Integer data becomes float64, as in ObsPy. See
@@ -1085,10 +1130,6 @@ class Trace(obspy.Trace):
             Divide by ``|norm|`` (a negative value warns); by default by the
             trace's largest absolute sample. A zero divisor (given, or an
             all-zero trace) warns and leaves the data unchanged.
-        inplace : bool, default False
-            Modify this trace and return it (float64 data is processed in its
-            own memory without a copy); otherwise this trace is left unchanged
-            and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1096,8 +1137,7 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The normalized trace: this one with ``inplace=True``, else a new
-            one.
+            A new normalized trace; this one is unchanged.
 
         Raises
         ------
@@ -1110,25 +1150,23 @@ class Trace(obspy.Trace):
             If ``norm`` is negative (its absolute value is used) or the divisor
             is zero (the data is not changed), as in ObsPy.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            if norm is not None and _number(norm) and not norm:
-                # ObsPy warns and returns before touching the data.
-                out = self if inplace else _derive(self, self.data.copy())
-                _emit(
-                    [
-                        "Attempting to normalize by dividing through zero. This is "
-                        "not allowed and the data will thus not be changed."
-                    ]
-                )
-                out._internal_add_processing_info(
-                    _processing_info("normalize", norm=norm)
-                )
-                return out
-            res = _normalize([self], inplace, norm)
-            if res is not None:
-                return res[0]
-        return _fallback(self, "normalize", inplace, norm)
+        if legacy_obspy:
+            return _returned(self, _fallback(self, "normalize", (norm,)))
+        if norm is not None and _number(norm) and not norm:
+            # ObsPy warns and returns before touching the data.
+            out = _derive(self, self.data)
+            _emit(
+                [
+                    "Attempting to normalize by dividing through zero. This is "
+                    "not allowed and the data will thus not be changed."
+                ]
+            )
+            out._internal_add_processing_info(_processing_info("normalize", norm=norm))
+            return _returned(self, out)
+        res = _normalize([self], norm)
+        if res is None:
+            return _returned(self, _fallback(self, "normalize", (norm,)))
+        return _returned(self, res[0])
 
     def trim(
         self,
@@ -1138,16 +1176,14 @@ class Trace(obspy.Trace):
         nearest_sample=True,
         fill_value=None,
         *,
-        inplace=False,
         legacy_obspy=False,
     ):
         """Cut the trace to ``starttime``-``endtime``.
 
-        See `obspy.core.trace.Trace.trim()`. With ``inplace=False`` the
-        result's data is a new array; with ``inplace=True`` data that is one
-        run of the trace's samples is a view of them, as in ObsPy. Bounds
-        whose `obspy.UTCDateTime` precision is not the default 6 run
-        ObsPy's code.
+        See `obspy.core.trace.Trace.trim()`. Data that is one run of the
+        trace's samples is a view of them (no samples are copied); padded
+        data is a new array. Bounds whose `obspy.UTCDateTime` precision is
+        not the default 6 run ObsPy's code.
 
         Parameters
         ----------
@@ -1167,9 +1203,6 @@ class Trace(obspy.Trace):
         fill_value : int, float or None, default None
             Value of padded samples; ``None`` makes the data a masked array
             when samples are padded, as in ObsPy.
-        inplace : bool, default False
-            Modify this trace and return it; otherwise this trace is left
-            unchanged and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1177,32 +1210,18 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The trimmed trace: this one with ``inplace=True``, else a new one.
+            A new trimmed trace; this one is unchanged.
 
         Raises
         ------
         ValueError
             If ``starttime`` is after ``endtime``.
         """
-        inplace = inplace or _obspy_caller()
+        args = (starttime, endtime, pad, nearest_sample, fill_value)
         if legacy_obspy or _odd_precision(starttime, endtime):
-            return _fallback(
-                self,
-                "trim",
-                inplace,
-                starttime,
-                endtime,
-                pad,
-                nearest_sample,
-                fill_value,
-            )
-        res = _trim(
-            [self], starttime, endtime, pad, nearest_sample, fill_value, not inplace
-        )
-        info = _processing_info(
-            "trim", starttime, endtime, pad, nearest_sample, fill_value
-        )
-        return _apply_trim([self], inplace, res, info)[0]
+            return _returned(self, _fallback(self, "trim", args))
+        info = _processing_info("trim", *args)
+        return _returned(self, _apply_trim([self], _trim([self], *args), info)[0])
 
     def slice(self, starttime=None, endtime=None, nearest_sample=True):
         """Return a new trace that views this trace's data between two times.
@@ -1234,12 +1253,14 @@ class Trace(obspy.Trace):
             If ``starttime`` is after ``endtime``.
         """
         if _odd_precision(starttime, endtime):
-            return _fallback(self, "slice", True, starttime, endtime, nearest_sample)
-        res = _trim([self], starttime, endtime, False, nearest_sample, None, False)
+            return _fallback(
+                self, "slice", (starttime, endtime, nearest_sample), result=True
+            )
+        res = _trim([self], starttime, endtime, False, nearest_sample, None)
         info = _processing_info(
             "trim", starttime=starttime, endtime=endtime, nearest_sample=nearest_sample
         )
-        return _apply_trim([self], False, res, info)[0]
+        return _apply_trim([self], res, info)[0]
 
     def remove_response(
         self,
@@ -1253,7 +1274,6 @@ class Trace(obspy.Trace):
         plot=False,
         fig=None,
         *,
-        inplace=False,
         legacy_obspy=False,
         **kwargs,
     ):
@@ -1295,9 +1315,6 @@ class Trace(obspy.Trace):
             in ObsPy; runs ObsPy's code.
         fig : matplotlib.figure.Figure, optional
             The figure to plot into, as in ObsPy.
-        inplace : bool, default False
-            Modify this trace and return it; otherwise this trace is left
-            unchanged and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1309,8 +1326,7 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The trace in the ``output`` units: this one with ``inplace=True``,
-            else a new one.
+            A new trace in the ``output`` units; this one is unchanged.
 
         Raises
         ------
@@ -1318,8 +1334,7 @@ class Trace(obspy.Trace):
             If no response is found for the trace, or for an ``output`` other
             than the four above, a non-finite ``water_level``, a ``pre_filt``
             that is not four finite frequencies in the order above, or, with
-            ``taper=True``, a ``taper_fraction`` outside 0 to 1. The Rust
-            path checks these before any data changes.
+            ``taper=True``, a ``taper_fraction`` outside 0 to 1.
         TypeError
             For any other keyword in ``**kwargs``, a ``stats.response``
             that is not an ObsPy ``Response``, or a file name as
@@ -1349,11 +1364,10 @@ class Trace(obspy.Trace):
         from seis.waveform import _response
 
         _response.check_inventory(inventory)
-        return _response.run(
+        new = _response.run(
             self,
             "remove_response",
-            lambda out, inplace: out[0],
-            inplace or _obspy_caller(),
+            lambda out: out[0],
             not legacy_obspy and not plot,
             inventory,
             (
@@ -1368,8 +1382,9 @@ class Trace(obspy.Trace):
             ),
             kwargs,
         )
+        return _returned(self, new)
 
-    def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
+    def remove_sensitivity(self, inventory=None, *, legacy_obspy=False):
         """Divide the data by the overall instrument sensitivity.
 
         Masked or complex data and inventory arguments seis does not handle
@@ -1383,9 +1398,6 @@ class Trace(obspy.Trace):
             ``Network`` or a list of them; by default the response attached
             as ``stats.response``. It is not modified. Read a file with
             ``seis.read_inventory(path)`` first.
-        inplace : bool, default False
-            Modify this trace and return it; otherwise this trace is left
-            unchanged and a new trace with a new data array is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1393,8 +1405,7 @@ class Trace(obspy.Trace):
         Returns
         -------
         Trace
-            The trace divided by its sensitivity: this one with
-            ``inplace=True``, else a new one.
+            A new trace divided by its sensitivity; this one is unchanged.
 
         Raises
         ------
@@ -1407,44 +1418,281 @@ class Trace(obspy.Trace):
         from seis.waveform import _response
 
         _response.check_inventory(inventory)
-        return _response.run(
+        new = _response.run(
             self,
             "remove_sensitivity",
-            lambda out, inplace: out[0],
-            inplace or _obspy_caller(),
+            lambda out: out[0],
             not legacy_obspy,
             inventory,
         )
+        return _returned(self, new)
+
+    # ----------------------------------------------------------------------
+    # read-only data, copies
+
+    def __init__(self, data=None, header=None):
+        super().__init__(np.array([]) if data is None else data, header)
+        # (ObsPy stores the data without __setattr__, keeping stats.npts.)
+        object.__setattr__(self, "data", _read_only(self.data))
+
+    def __setattr__(self, key, value):
+        if key != "data":
+            return super().__setattr__(key, value)
+        # ObsPy's checks, then a read-only view of the (contiguous) data.
+        _data_sanity_checks(value)
+        if self._always_contiguous:
+            value = np.require(value, requirements=["C_CONTIGUOUS"])
+        value = _read_only(value)
+        self.stats.npts = len(value)
+        object.__setattr__(self, key, value)
+
+    def __setstate__(self, state):
+        # Unpickling and deepcopy: the data is read-only again.
+        self.__dict__.update(state)
+        if "data" in state:
+            object.__setattr__(self, "data", _read_only(state["data"]))
+
+    def copy(self):
+        """Return a copy of the trace.
+
+        The copy has its own stats and shares this trace's read-only data
+        (no samples are copied). Use ``copy.deepcopy`` for a copy of the
+        samples too.
+
+        Returns
+        -------
+        Trace
+            The copy.
+        """
+        new = _view_as(self, type(self), self.data)
+        if _obspy_caller():
+            _thaw(new)  # ObsPy's code copies to change the copy in place.
+        return new
+
+    def write(self, filename, format=None, **kwargs):
+        """Write the trace to a file with ObsPy's writers.
+
+        ObsPy's writer gets a copy with writable data: some writers change
+        the trace they are given (GSE2 compresses the samples in place,
+        SEG-Y adds headers to the stats). This trace is unchanged.
+
+        Parameters
+        ----------
+        filename : str or file-like
+            The file to write.
+        format : str, optional
+            The format, as in `obspy.core.trace.Trace.write()`.
+        **kwargs
+            The writer's options.
+
+        Returns
+        -------
+        None
+            Nothing; the file is written.
+        """
+        _fallback(self, "write", (filename, format), kwargs, result=True)
+
+    # ----------------------------------------------------------------------
+    # ObsPy's other methods that change a trace, on a copy
+
+    def resample(self, *args, **kwargs):
+        """Resample the data in the frequency domain, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.resample()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new resampled trace; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "resample", args, kwargs))
+
+    def decimate(self, *args, **kwargs):
+        """Downsample the data by an integer factor, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.decimate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new decimated trace; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "decimate", args, kwargs))
+
+    def interpolate(self, *args, **kwargs):
+        """Interpolate the data to a new sampling rate, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.interpolate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new interpolated trace; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "interpolate", args, kwargs))
+
+    def simulate(self, *args, **kwargs):
+        """Correct for a response and simulate another, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.simulate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new trace with the simulated response; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "simulate", args, kwargs))
+
+    def trigger(self, *args, **kwargs):
+        """Compute a trigger's characteristic function, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.trigger()` and, for the functions in
+        Rust, `seis.pick.characteristic()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new trace of the characteristic function; this one is
+            unchanged.
+        """
+        return _returned(self, _fallback(self, "trigger", args, kwargs))
+
+    def newbyteorder(self, *args, **kwargs):
+        """Convert the data to another byte order, with ObsPy's code.
+
+        See `obspy.core.trace.Trace.newbyteorder()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Trace
+            A new trace; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "newbyteorder", args, kwargs))
+
+    def attach_response(self, inventories):
+        """Attach the trace's response from an inventory as ``stats.response``.
+
+        See `obspy.core.trace.Trace.attach_response()`.
+
+        Parameters
+        ----------
+        inventories : obspy.Inventory, Network or list
+            The station metadata to find the response in.
+
+        Returns
+        -------
+        Trace
+            A new trace with the response; this one is unchanged.
+
+        Raises
+        ------
+        Exception
+            If no response is found, as in ObsPy.
+        """
+        new = _derive(self, self.data)
+        new.stats.response = self._get_response(inventories)
+        return _returned(self, new)
+
+    def split(self):
+        """Split the trace at its masked samples into contiguous traces.
+
+        See `obspy.core.trace.Trace.split()`.
+
+        Returns
+        -------
+        Stream
+            New traces of the unmasked runs (views of this trace's data);
+            this trace is unchanged.
+        """
+        if not np.ma.is_masked(self.data):
+            return Stream([_derive(self, np.ma.getdata(self.data))])
+        return _as_seis(obspy.Trace.split(self))
+
+    def __mul__(self, num):
+        return _as_seis(super().__mul__(num))
+
+    def __truediv__(self, num):
+        return _as_seis(super().__truediv__(num))
+
+    def __mod__(self, num):
+        return _as_seis(super().__mod__(num))
 
 
 class Stream(obspy.Stream):
-    """An ObsPy `~~obspy.core.stream.Stream` whose processing methods run in Rust.
+    """An immutable ObsPy `~~obspy.core.stream.Stream` whose processing runs in Rust.
 
     The methods process all traces at once, in parallel. A drop-in
-    subclass: ``isinstance(st, obspy.Stream)`` holds and every method not
-    listed here is ObsPy's. ``detrend``, ``taper``, ``filter``,
-    ``differentiate``, ``integrate``, ``normalize``, ``trim``, ``merge``,
-    ``remove_response`` and ``remove_sensitivity`` take ObsPy's arguments
-    plus two keywords:
+    subclass: ``isinstance(st, obspy.Stream)`` holds and ObsPy's methods
+    and arguments work. Unlike ObsPy, every method returns a new stream and
+    leaves this one and its traces unchanged: the processing methods (see
+    `Trace`), ``merge``, ObsPy's other methods that change traces
+    (``resample``, ``rotate``, ``stack``, ...), and those that change the
+    list of traces and return it (``append``, ``extend``, ``insert``,
+    ``remove``, ``reverse``, ``sort``, ``clear``, ``cutout``, ``+=``).
+    ``pop``, ``st[i] = tr`` and ``del st[i]`` raise ``TypeError``, as for a
+    tuple. Traces' data is read-only.
+    ``detrend``, ``taper``, ``filter``, ``differentiate``, ``integrate``,
+    ``normalize``, ``trim``, ``merge``, ``remove_response`` and
+    ``remove_sensitivity`` run in Rust and take ``legacy_obspy=False``:
+    ``True`` runs ObsPy's own code, reproducing the ObsPy behaviours seis
+    fixes (see the user guide); other options run ObsPy's code on a copy.
 
-    - ``inplace=False``: unlike ObsPy, the stream and its traces are left
-      unchanged and a new stream of new traces is returned.
-      ``inplace=True`` modifies the stream and returns it.
-    - ``legacy_obspy=False``: ``True`` runs ObsPy's own code, reproducing
-      the ObsPy behaviours seis fixes (see the user guide).
-
-    Options not implemented in Rust run ObsPy's code, on a copy unless
-    ``inplace=True`` (see `Trace`). Traces of any ObsPy class are
-    processed; results are `Trace`.
-
-    The constructor is ObsPy's, ``Stream(traces=None)``: an `obspy.Trace`
-    or a list of them, kept as given.
+    Parameters
+    ----------
+    traces : obspy.Trace or list of obspy.Trace, optional
+        The traces, as in ObsPy. Plain ObsPy traces are held as seis
+        `Trace` views of them (`from_obspy()`: their data read-only, not
+        copied; their stats copied).
 
     Notes
     -----
     Calls from ObsPy's own code (``Stream`` methods seis does not
-    override, ObsPy's signal processing helpers, clients, plotting) run in
-    place, as ObsPy expects, so that ObsPy keeps working on seis streams.
+    override, ObsPy's signal processing helpers, plotting) still change
+    the stream in place, as ObsPy expects, so that ObsPy keeps working on
+    seis streams. Pass `to_obspy()` copies to other code that changes
+    streams in place (e.g. SeisBench).
 
     See Also
     --------
@@ -1452,15 +1700,17 @@ class Stream(obspy.Stream):
     read : Read waveform files into a `Stream`.
     """
 
-    def _done(self, traces, inplace):
-        if inplace:
-            self.traces = list(traces)
-            return self
-        new = copy.copy(self)
+    def _new(self, traces):
+        """A new stream of ``traces``, with copies of this one's other
+        attributes."""
+        new = object.__new__(type(self))
+        for k, v in self.__dict__.items():
+            if k != "traces":
+                object.__setattr__(new, k, copy.deepcopy(v))
         new.traces = list(traces)
         return new
 
-    def detrend(self, type="simple", *, inplace=False, legacy_obspy=False, **options):
+    def detrend(self, type="simple", *, legacy_obspy=False, **options):
         """Remove a trend from every trace.
 
         ``"simple"``, ``"linear"`` (``bp`` breakpoints),
@@ -1477,9 +1727,6 @@ class Stream(obspy.Stream):
             ``"linear"`` a least-squares line, ``"constant"`` or
             ``"demean"`` the mean, ``"polynomial"`` a polynomial of order
             ``order``; ``"spline"`` runs ObsPy's code.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1493,15 +1740,12 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The detrended stream: this one with ``inplace=True``, else a new
-            one.
+            A new detrended stream; this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _detrend(self.traces, inplace, type, options)
-            if out is not None:
-                return self._done(out, inplace)
-        return _fallback(self, "detrend", inplace, type, **options)
+        out = None if legacy_obspy else _detrend(self.traces, type, options)
+        if out is None:
+            return _returned(self, _fallback(self, "detrend", (type,), options))
+        return _returned(self, self._new(out))
 
     def taper(
         self,
@@ -1510,7 +1754,6 @@ class Stream(obspy.Stream):
         max_length=None,
         side="both",
         *,
-        inplace=False,
         legacy_obspy=False,
         **kwargs,
     ):
@@ -1536,9 +1779,6 @@ class Stream(obspy.Stream):
             taper is used; with neither the whole trace is tapered.
         side : str, default "both"
             Taper ``"both"`` ends, only the ``"left"`` or only the ``"right"``.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1550,7 +1790,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The tapered stream: this one with ``inplace=True``, else a new one.
+            A new tapered stream; this one is unchanged.
 
         Raises
         ------
@@ -1563,18 +1803,13 @@ class Stream(obspy.Stream):
             If the requested taper is longer than a trace (it is shortened to
             the trace's length).
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _taper(
-                self.traces, inplace, max_percentage, type, max_length, side, kwargs
-            )
-            if out is not None:
-                return self._done(out, inplace)
-        return _fallback(
-            self, "taper", inplace, max_percentage, type, max_length, side, **kwargs
-        )
+        args = (max_percentage, type, max_length, side)
+        out = None if legacy_obspy else _taper(self.traces, *args, kwargs)
+        if out is None:
+            return _returned(self, _fallback(self, "taper", args, kwargs))
+        return _returned(self, self._new(out))
 
-    def filter(self, type, *args, inplace=False, legacy_obspy=False, **options):
+    def filter(self, type, *args, legacy_obspy=False, **options):
         """Filter every trace.
 
         Butterworth ``bandpass``, ``bandstop``, ``lowpass`` and ``highpass``
@@ -1588,9 +1823,6 @@ class Stream(obspy.Stream):
             The filter, as in ObsPy (case-insensitive), e.g. ``"bandpass"``.
         *args : float
             The filter frequencies (Hz) given positionally, as in ObsPy.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1603,8 +1835,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The filtered stream: this one with ``inplace=True``, else a new
-            one.
+            A new filtered stream; this one is unchanged.
 
         Raises
         ------
@@ -1617,14 +1848,12 @@ class Stream(obspy.Stream):
             If the high corner of a bandpass is at or above a trace's Nyquist
             frequency (a high-pass is applied instead), as in ObsPy.
         """
-        inplace = inplace or _obspy_caller()
-        if not legacy_obspy:
-            out = _filter(self.traces, inplace, type, args, options)
-            if out is not None:
-                return self._done(out, inplace)
-        return _fallback(self, "filter", inplace, type, *args, **options)
+        out = None if legacy_obspy else _filter(self.traces, type, args, options)
+        if out is None:
+            return _returned(self, _fallback(self, "filter", (type, *args), options))
+        return _returned(self, self._new(out))
 
-    def differentiate(self, method="gradient", *, inplace=False, legacy_obspy=False):
+    def differentiate(self, method="gradient", *, legacy_obspy=False):
         """Differentiate every trace with respect to time (``np.gradient``).
 
         ``"gradient"`` runs in Rust; masked data runs ObsPy's code. See
@@ -1635,9 +1864,6 @@ class Stream(obspy.Stream):
         method : str, default "gradient"
             The method, as in ObsPy (case-insensitive): ``"gradient"``,
             central differences inside and first differences at the ends.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1645,19 +1871,16 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The differentiated stream (data units per s): this one with
-            ``inplace=True``, else a new one.
+            A new differentiated stream (data units per s); this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
+        out = None
         if not legacy_obspy:
-            out = _calculus(self.traces, inplace, "differentiate", method, {})
-            if out is not None:
-                return self._done(out, inplace)
-        return _fallback(self, "differentiate", inplace, method)
+            out = _calculus(self.traces, "differentiate", method, {})
+        if out is None:
+            return _returned(self, _fallback(self, "differentiate", (method,)))
+        return _returned(self, self._new(out))
 
-    def integrate(
-        self, method="cumtrapz", *, inplace=False, legacy_obspy=False, **options
-    ):
+    def integrate(self, method="cumtrapz", *, legacy_obspy=False, **options):
         """Integrate every trace with respect to time (cumulative trapezoid).
 
         ``"cumtrapz"`` runs in Rust; other methods (``"spline"``) and masked
@@ -1669,9 +1892,6 @@ class Stream(obspy.Stream):
         method : str, default "cumtrapz"
             The method, as in ObsPy (case-insensitive): ``"cumtrapz"``, the
             trapezoidal rule starting from zero, or ``"spline"``.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1682,17 +1902,16 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The integrated stream (data units times s): this one with
-            ``inplace=True``, else a new one.
+            A new integrated stream (data units times s); this one is unchanged.
         """
-        inplace = inplace or _obspy_caller()
+        out = None
         if not legacy_obspy:
-            out = _calculus(self.traces, inplace, "integrate", method, options)
-            if out is not None:
-                return self._done(out, inplace)
-        return _fallback(self, "integrate", inplace, method, **options)
+            out = _calculus(self.traces, "integrate", method, options)
+        if out is None:
+            return _returned(self, _fallback(self, "integrate", (method,), options))
+        return _returned(self, self._new(out))
 
-    def normalize(self, global_max=False, *, inplace=False, legacy_obspy=False):
+    def normalize(self, global_max=False, *, legacy_obspy=False):
         """Normalize every trace, by its own or the stream's largest absolute sample.
 
         Integer data becomes float64, as in ObsPy. See
@@ -1704,9 +1923,6 @@ class Stream(obspy.Stream):
             Divide every trace by the stream's largest absolute sample;
             otherwise each by its own. A zero divisor warns and leaves the
             data unchanged.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1714,8 +1930,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The normalized stream: this one with ``inplace=True``, else a new
-            one.
+            A new normalized stream; this one is unchanged.
 
         Raises
         ------
@@ -1727,15 +1942,14 @@ class Stream(obspy.Stream):
         UserWarning
             If the divisor is zero (the data is not changed), as in ObsPy.
         """
-        inplace = inplace or _obspy_caller()
         if (
             legacy_obspy
             or not _supported(self.traces)
             or _masked_division(self.traces, None)
         ):
-            return _fallback(self, "normalize", inplace, global_max)
+            return _returned(self, _fallback(self, "normalize", (global_max,)))
         if not global_max:
-            return self._done(_normalize(self.traces, inplace, None), inplace)
+            return _returned(self, self._new(_normalize(self.traces, None)))
         if any(not len(tr.data) for tr in self.traces):
             raise ValueError(
                 "zero-size array to reduction operation maximum which has no identity"
@@ -1753,17 +1967,13 @@ class Stream(obspy.Stream):
                     "allowed and the data will thus not be changed."
                 ]
             )
-            outs = [
-                tr if inplace else _derive(tr, tr.data.copy()) for tr in self.traces
-            ]
+            outs = [_derive(tr, tr.data) for tr in self.traces]
             info = _processing_info("normalize", norm=norm)
             for tr in outs:
                 tr._internal_add_processing_info(info)
-            return self._done(outs, inplace)
-        out = _normalize(
-            self.traces, inplace, None if norm is None else float(norm), norm
-        )
-        return self._done(out, inplace)
+            return _returned(self, self._new(outs))
+        out = _normalize(self.traces, None if norm is None else float(norm), norm)
+        return _returned(self, self._new(out))
 
     def trim(
         self,
@@ -1774,13 +1984,12 @@ class Stream(obspy.Stream):
         nearest_sample=True,
         fill_value=None,
         *,
-        inplace=False,
         legacy_obspy=False,
     ):
         """Cut every trace to ``starttime``-``endtime``.
 
-        See `Trace.trim()` and `obspy.core.stream.Stream.trim()`. With
-        ``inplace=False`` the traces' data are new arrays. Bounds whose
+        See `Trace.trim()` and `obspy.core.stream.Stream.trim()`: data that
+        is one run of a trace's samples is a view of them. Bounds whose
         `obspy.UTCDateTime` precision is not the default 6 run ObsPy's code.
 
         Parameters
@@ -1806,9 +2015,6 @@ class Stream(obspy.Stream):
         fill_value : int, float or None, default None
             Value of padded samples; ``None`` makes the data a masked array
             when samples are padded, as in ObsPy.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1816,7 +2022,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The trimmed stream: this one with ``inplace=True``, else a new one.
+            A new trimmed stream; this one is unchanged.
 
         Raises
         ------
@@ -1826,33 +2032,15 @@ class Stream(obspy.Stream):
         ValueError
             If ``starttime`` is after ``endtime``.
         """
-        inplace = inplace or _obspy_caller()
         if legacy_obspy or _odd_precision(starttime, endtime):
-            return _fallback(
-                self,
-                "trim",
-                inplace,
-                starttime,
-                endtime,
-                pad,
-                keep_empty_traces,
-                nearest_sample,
-                fill_value,
-            )
+            args = (starttime, endtime, pad, keep_empty_traces, nearest_sample)
+            return _returned(self, _fallback(self, "trim", (*args, fill_value)))
         if not self:
-            return self._done([], inplace)
+            return _returned(self, self._new([]))
         starttime, endtime = _stream_bounds(
             self, starttime, endtime, nearest_sample, "trim"
         )
-        res = _trim(
-            self.traces,
-            starttime,
-            endtime,
-            pad,
-            nearest_sample,
-            fill_value,
-            not inplace,
-        )
+        res = _trim(self.traces, starttime, endtime, pad, nearest_sample, fill_value)
         info = _processing_info(
             "trim",
             starttime,
@@ -1861,10 +2049,10 @@ class Stream(obspy.Stream):
             nearest_sample=nearest_sample,
             fill_value=fill_value,
         )
-        outs = _apply_trim(self.traces, inplace, res, info)
+        outs = _apply_trim(self.traces, res, info)
         if not keep_empty_traces:
             outs = [tr for tr in outs if tr.stats.npts]
-        return self._done(outs, inplace)
+        return _returned(self, self._new(outs))
 
     def slice(
         self, starttime=None, endtime=None, keep_empty_traces=False, nearest_sample=True
@@ -1906,28 +2094,21 @@ class Stream(obspy.Stream):
             If ``starttime`` is after ``endtime``.
         """
         if not self:
-            return copy.copy(self)
+            return self._new([])
         if _odd_precision(starttime, endtime):
-            return _fallback(
-                self,
-                "slice",
-                True,
-                starttime,
-                endtime,
-                keep_empty_traces,
-                nearest_sample,
-            )
+            args = (starttime, endtime, keep_empty_traces, nearest_sample)
+            return _fallback(self, "slice", args, result=True)
         starttime, endtime = _stream_bounds(
             self, starttime, endtime, nearest_sample, "slice"
         )
-        res = _trim(self.traces, starttime, endtime, False, nearest_sample, None, False)
+        res = _trim(self.traces, starttime, endtime, False, nearest_sample, None)
         info = _processing_info(
             "trim", starttime=starttime, endtime=endtime, nearest_sample=nearest_sample
         )
-        outs = _apply_trim(self.traces, False, res, info)
+        outs = _apply_trim(self.traces, res, info)
         if not keep_empty_traces:
             outs = [tr for tr in outs if tr.stats.npts]
-        return self._done(outs, False)
+        return self._new(outs)
 
     def merge(
         self,
@@ -1935,7 +2116,6 @@ class Stream(obspy.Stream):
         fill_value=None,
         interpolation_samples=0,
         *,
-        inplace=False,
         legacy_obspy=False,
         **kwargs,
     ):
@@ -1960,9 +2140,6 @@ class Stream(obspy.Stream):
         interpolation_samples : int, default 0
             Samples interpolated across overlaps with ``method=1`` (``-1``:
             all overlapping samples), as in ObsPy.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -1974,7 +2151,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The merged stream: this one with ``inplace=True``, else a new one.
+            A new merged stream; this one is unchanged.
 
         Raises
         ------
@@ -1984,24 +2161,22 @@ class Stream(obspy.Stream):
             If traces of one id differ in sampling rate, dtype or calibration
             factor, as in ObsPy (not checked for ``method=-1``).
         """
-        inplace = inplace or _obspy_caller()
+        args = (method, fill_value, interpolation_samples)
+        merged = None
         if not legacy_obspy:
-            merged = _merge(self, method, fill_value, interpolation_samples, kwargs)
-            if merged is not None:
-                outs = []
-                for src, start, unchanged, data, mask in merged:
-                    data = data if mask is None else np.ma.MaskedArray(data, mask=mask)
-                    start = UTCDateTime(ns=start)
-                    if inplace and unchanged:
-                        # Possibly moved onto the sampling grid.
-                        src.stats.starttime = start
-                        outs.append(src)
-                    else:
-                        outs.append(_derive(src, data, starttime=start))
-                return self._done(outs, inplace)
-        return _fallback(
-            self, "merge", inplace, method, fill_value, interpolation_samples, **kwargs
-        )
+            merged = _merge(self, *args, kwargs)
+        if merged is None:
+            return _returned(self, _fallback(self, "merge", args, kwargs))
+        outs = []
+        for src, start, unchanged, data, mask in merged:
+            if unchanged:
+                # The trace's own samples (its start possibly moved onto the
+                # sampling grid): shared, as they are read-only.
+                data = src.data
+            elif mask is not None:
+                data = np.ma.MaskedArray(data, mask=mask)
+            outs.append(_derive(src, data, starttime=UTCDateTime(ns=start)))
+        return _returned(self, self._new(outs))
 
     def remove_response(
         self,
@@ -2015,7 +2190,6 @@ class Stream(obspy.Stream):
         plot=False,
         fig=None,
         *,
-        inplace=False,
         legacy_obspy=False,
         **kwargs,
     ):
@@ -2059,9 +2233,6 @@ class Stream(obspy.Stream):
             in ObsPy; runs ObsPy's code.
         fig : matplotlib.figure.Figure, optional
             The figure to plot into, as in ObsPy.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -2073,8 +2244,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The stream in the ``output`` units: this one with ``inplace=True``,
-            else a new one.
+            A new stream in the ``output`` units; this one is unchanged.
 
         Raises
         ------
@@ -2082,10 +2252,7 @@ class Stream(obspy.Stream):
             If no response is found for a trace, or for an ``output`` other
             than the four above, a non-finite ``water_level``, a ``pre_filt``
             that is not four finite frequencies in the order above, or, with
-            ``taper=True``, a ``taper_fraction`` outside 0 to 1. The Rust
-            path checks these before any data changes; ObsPy's code (the
-            fallback, or ``legacy_obspy=True``) with ``inplace=True`` may
-            leave the traces before the failing one changed.
+            ``taper=True``, a ``taper_fraction`` outside 0 to 1.
         TypeError
             For any other keyword in ``**kwargs``, a ``stats.response``
             that is not an ObsPy ``Response``, or a file name as
@@ -2094,11 +2261,10 @@ class Stream(obspy.Stream):
         from seis.waveform import _response
 
         _response.check_inventory(inventory)
-        return _response.run(
+        new = _response.run(
             self,
             "remove_response",
-            self._done,
-            inplace or _obspy_caller(),
+            self._new,
             not legacy_obspy and not plot,
             inventory,
             (
@@ -2113,8 +2279,9 @@ class Stream(obspy.Stream):
             ),
             kwargs,
         )
+        return _returned(self, new)
 
-    def remove_sensitivity(self, inventory=None, *, inplace=False, legacy_obspy=False):
+    def remove_sensitivity(self, inventory=None, *, legacy_obspy=False):
         """Divide every trace by its overall instrument sensitivity.
 
         Masked or complex data and inventory arguments seis does not handle
@@ -2129,9 +2296,6 @@ class Stream(obspy.Stream):
             ``Network`` or a list of them; by default the response attached
             to each trace as ``stats.response``. It is not modified. Read a
             file with ``seis.read_inventory(path)`` first.
-        inplace : bool, default False
-            Modify this stream and its traces and return it; otherwise they
-            are left unchanged and a new stream of new traces is returned.
         legacy_obspy : bool, default False
             Run ObsPy's own code, reproducing the ObsPy behaviours seis fixes
             (see the user guide).
@@ -2139,8 +2303,7 @@ class Stream(obspy.Stream):
         Returns
         -------
         Stream
-            The stream divided by the sensitivities: this one with
-            ``inplace=True``, else a new one.
+            A new stream divided by the sensitivities; this one is unchanged.
 
         Raises
         ------
@@ -2153,14 +2316,489 @@ class Stream(obspy.Stream):
         from seis.waveform import _response
 
         _response.check_inventory(inventory)
-        return _response.run(
+        new = _response.run(
             self,
             "remove_sensitivity",
-            self._done,
-            inplace or _obspy_caller(),
+            self._new,
             not legacy_obspy,
             inventory,
         )
+        return _returned(self, new)
+
+    # ----------------------------------------------------------------------
+    # construction, copies
+
+    def __init__(self, traces=None):
+        super().__init__(traces=traces)
+        self.traces = [_as_trace(tr) for tr in self.traces]
+
+    def copy(self):
+        """Return a copy of the stream.
+
+        The copy holds copies of the traces: their own stats, this
+        stream's read-only data (no samples are copied). Use
+        ``copy.deepcopy`` for a copy of the samples too.
+
+        Returns
+        -------
+        Stream
+            The copy.
+        """
+        new = self._new(tr.copy() for tr in self.traces)
+        if _obspy_caller():
+            for tr in new.traces:
+                _thaw(tr)  # ObsPy's code copies to change the copy in place.
+        return new
+
+    def write(self, filename, format=None, **kwargs):
+        """Write the stream to a file with ObsPy's writers.
+
+        ObsPy's writer gets a copy with writable data: some writers change
+        the stream they are given (GSE2 compresses the samples in place,
+        SEG-Y adds headers to the stats). This stream is unchanged.
+
+        Parameters
+        ----------
+        filename : str or file-like
+            The file to write.
+        format : str, optional
+            The format, as in `obspy.core.stream.Stream.write()`.
+        **kwargs
+            The writer's options.
+
+        Returns
+        -------
+        None
+            Nothing; the file is written.
+        """
+        _fallback(self, "write", (filename, format), kwargs, result=True)
+
+    def __setitem__(self, index, trace):
+        # Immutable, as a tuple (ObsPy's own code still edits the list; a
+        # plain ObsPy trace is then held as a seis view of it).
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: 'st[i] = trace' would change the "
+                "stream; build a new one, e.g. wf.Stream([*st[:i], trace, "
+                "*st[i + 1:]])"
+            )
+        if isinstance(index, slice):
+            trace = [_as_trace(tr) for tr in trace]
+        else:
+            trace = _as_trace(trace)
+        super().__setitem__(index, trace)
+
+    def __delitem__(self, index):
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: 'del st[i]' would change the stream; "
+                "select the traces to keep instead, e.g. st[:i] + st[i + 1:] or "
+                "st.select(...)"
+            )
+        return super().__delitem__(index)
+
+    def pop(self, index=-1):
+        """Not supported: seis streams are immutable.
+
+        Use ``st[i]`` for a trace and ``st[:i] + st[i + 1:]`` or
+        ``st.select(...)`` for the others. ObsPy's own code calling it gets
+        ObsPy's ``pop``.
+
+        Parameters
+        ----------
+        index : int, default -1
+            As in ObsPy.
+
+        Returns
+        -------
+        Trace
+            The trace removed, for ObsPy's own code only.
+
+        Raises
+        ------
+        TypeError
+            Always, outside ObsPy's code.
+        """
+        if not _obspy_caller():
+            raise TypeError(
+                "seis streams are immutable: pop() would change the stream; use "
+                "st[i] for the trace and st[:i] + st[i + 1:] or st.select(...) "
+                "for the others"
+            )
+        return super().pop(index)
+
+    # ----------------------------------------------------------------------
+    # ObsPy's methods that change the list of traces and return it
+
+    def _listed(self, name, *args):
+        """ObsPy's list method ``name`` on a new stream of these traces."""
+        new = self._new(self.traces)
+        getattr(obspy.Stream, name)(new, *args)
+        new.traces = _copies(new.traces)
+        return new
+
+    def __iadd__(self, other):
+        return _returned(self, self._listed("__iadd__", other), thaw=False)
+
+    def __add__(self, other):
+        return self._listed("__iadd__", other)
+
+    def __getitem__(self, index):
+        out = super().__getitem__(index)
+        if isinstance(index, slice) and not _obspy_caller():
+            return self._new(_copies(out.traces))
+        return out
+
+    def select(self, *args, **kwargs):
+        """Return a new stream of the traces that match.
+
+        The traces are copies (their own stats, the data shared,
+        read-only). See `obspy.core.stream.Stream.select()`.
+
+        Parameters
+        ----------
+        *args
+            As in ObsPy.
+        **kwargs
+            As in ObsPy (``network``, ``station``, ``component``, ...).
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        out = super().select(*args, **kwargs)
+        if _obspy_caller():  # ObsPy's code may change the traces it selects.
+            return out
+        return self._new(_copies(out.traces))
+
+    def __mul__(self, num):
+        return _as_seis(super().__mul__(num))
+
+    def append(self, trace):
+        """Return a new stream with ``trace`` appended.
+
+        See `obspy.core.stream.Stream.append()`.
+
+        Parameters
+        ----------
+        trace : obspy.Trace
+            The trace to append.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, self._listed("append", trace), thaw=False)
+
+    def extend(self, trace_list):
+        """Return a new stream with the traces of ``trace_list`` appended.
+
+        See `obspy.core.stream.Stream.extend()`.
+
+        Parameters
+        ----------
+        trace_list : list of obspy.Trace or obspy.Stream
+            The traces to append.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, self._listed("extend", trace_list), thaw=False)
+
+    def insert(self, position, object):
+        """Return a new stream with a trace or traces inserted at ``position``.
+
+        See `obspy.core.stream.Stream.insert()`.
+
+        Parameters
+        ----------
+        position : int
+            The index to insert at.
+        object : obspy.Trace, list of obspy.Trace or obspy.Stream
+            The traces to insert.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, self._listed("insert", position, object), thaw=False)
+
+    def remove(self, trace):
+        """Return a new stream without the first trace equal to ``trace``.
+
+        See `obspy.core.stream.Stream.remove()`.
+
+        Parameters
+        ----------
+        trace : obspy.Trace
+            The trace to leave out.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+
+        Raises
+        ------
+        ValueError
+            If no trace equals ``trace``, as in ObsPy.
+        """
+        return _returned(self, self._listed("remove", trace), thaw=False)
+
+    def reverse(self):
+        """Return a new stream of the traces in reverse order.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, self._listed("reverse"), thaw=False)
+
+    def sort(
+        self,
+        keys=("network", "station", "location", "channel", "starttime", "endtime"),
+        reverse=False,
+    ):
+        """Return a new stream of the traces sorted by ``keys``.
+
+        See `obspy.core.stream.Stream.sort()`.
+
+        Parameters
+        ----------
+        keys : sequence of str
+            The stats keys to sort by, the first the most significant.
+        reverse : bool, default False
+            Sort in descending order.
+
+        Returns
+        -------
+        Stream
+            A new sorted stream; this one is unchanged.
+        """
+        return _returned(self, self._listed("sort", list(keys), reverse), thaw=False)
+
+    def clear(self):
+        """Return a new empty stream (a copy of this one without traces).
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, self._new([]), thaw=False)
+
+    def cutout(self, starttime, endtime):
+        """Return a new stream without the samples between two times.
+
+        See `obspy.core.stream.Stream.cutout()`.
+
+        Parameters
+        ----------
+        starttime : obspy.UTCDateTime
+            The start of the samples to leave out.
+        endtime : obspy.UTCDateTime
+            The end of the samples to leave out.
+
+        Returns
+        -------
+        Stream
+            A new stream (data views of this one's); this one is unchanged.
+        """
+        return _returned(self, self._listed("cutout", starttime, endtime), thaw=False)
+
+    # ----------------------------------------------------------------------
+    # ObsPy's other methods that change traces, on a copy
+
+    def resample(self, *args, **kwargs):
+        """Resample every trace in the frequency domain, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.resample()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new resampled stream; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "resample", args, kwargs))
+
+    def decimate(self, *args, **kwargs):
+        """Downsample every trace by an integer factor, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.decimate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new decimated stream; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "decimate", args, kwargs))
+
+    def interpolate(self, *args, **kwargs):
+        """Interpolate every trace to a new sampling rate, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.interpolate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new interpolated stream; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "interpolate", args, kwargs))
+
+    def simulate(self, *args, **kwargs):
+        """Correct every trace for a response and simulate another (ObsPy's code).
+
+        See `obspy.core.stream.Stream.simulate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new stream with the simulated response; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "simulate", args, kwargs))
+
+    def trigger(self, *args, **kwargs):
+        """Compute a trigger's characteristic function of every trace (ObsPy's code).
+
+        See `obspy.core.stream.Stream.trigger()` and, for the functions in
+        Rust, `seis.pick.characteristic()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new stream of the characteristic functions; this one is
+            unchanged.
+        """
+        return _returned(self, _fallback(self, "trigger", args, kwargs))
+
+    def newbyteorder(self, *args, **kwargs):
+        """Convert every trace's data to another byte order, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.newbyteorder()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new stream; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "newbyteorder", args, kwargs))
+
+    def rotate(self, *args, **kwargs):
+        """Rotate components, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.rotate()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new stream of the rotated components; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "rotate", args, kwargs))
+
+    def stack(self, *args, **kwargs):
+        """Stack traces by id, station or all together, with ObsPy's code.
+
+        See `obspy.core.stream.Stream.stack()`.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of ObsPy's method.
+        **kwargs
+            Keyword arguments of ObsPy's method.
+
+        Returns
+        -------
+        Stream
+            A new stream of the stacks; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "stack", args, kwargs))
+
+    def attach_response(self, inventories):
+        """Attach every trace's response from an inventory as ``stats.response``.
+
+        A trace without a response in ``inventories`` keeps none and warns,
+        as in ObsPy. See `obspy.core.stream.Stream.attach_response()`.
+
+        Parameters
+        ----------
+        inventories : obspy.Inventory, Network or list
+            The station metadata to find the responses in.
+
+        Returns
+        -------
+        Stream
+            A new stream with the responses; this one is unchanged.
+        """
+        return _returned(self, _fallback(self, "attach_response", (inventories,)))
+
+    def split(self):
+        """Split every trace at its masked samples into contiguous traces.
+
+        See `obspy.core.stream.Stream.split()`.
+
+        Returns
+        -------
+        Stream
+            A new stream of the unmasked runs (views of this stream's data);
+            this one is unchanged.
+        """
+        return self._new(t for tr in self.traces for t in Trace.split(_as_trace(tr)))
 
 
 def from_obspy(obj):
@@ -2169,13 +2807,14 @@ def from_obspy(obj):
     Parameters
     ----------
     obj : obspy.Trace or obspy.Stream
-        The trace or stream, of any ObsPy class.
+        The trace or stream, of any ObsPy class. It is not changed.
 
     Returns
     -------
     Trace or Stream
-        An seis `Trace` or `Stream` sharing the data arrays of ``obj`` (no
-        data is copied; stats are copied).
+        An seis `Trace` or `Stream` whose data are read-only views of the
+        data arrays of ``obj`` (no samples are copied; stats are copied).
+        Changes made later to ``obj``'s arrays show through them.
 
     Raises
     ------
@@ -2189,23 +2828,27 @@ def from_obspy(obj):
     if isinstance(obj, obspy.Stream):
         return Stream(traces=[from_obspy(tr) for tr in obj])
     if isinstance(obj, obspy.Trace):
-        return _view_as(obj, Trace)
+        return _view_as(obj, Trace, _read_only(obj.data))
     raise TypeError(f"expected an obspy Trace or Stream, not {type(obj).__name__}")
 
 
 def to_obspy(obj):
-    """Convert an seis trace or stream to a plain ObsPy one without copying data.
+    """Convert an seis trace or stream to a plain ObsPy one, with writable data.
+
+    For code that changes traces in place, as ObsPy's own methods do (e.g.
+    SeisBench). The cost is one copy of every sample.
 
     Parameters
     ----------
     obj : Trace or Stream
         The trace or stream (any `obspy.Trace` or `obspy.Stream` is taken).
+        It is not changed.
 
     Returns
     -------
     obspy.Trace or obspy.Stream
-        A plain `obspy.Trace` or `obspy.Stream` sharing the data arrays of
-        ``obj`` (no data is copied; stats are copied).
+        A plain `obspy.Trace` or `obspy.Stream` with writable copies of the
+        data of ``obj`` and copies of its stats.
 
     Raises
     ------
@@ -2219,22 +2862,44 @@ def to_obspy(obj):
     if isinstance(obj, obspy.Stream):
         return obspy.Stream(traces=[to_obspy(tr) for tr in obj])
     if isinstance(obj, obspy.Trace):
-        return _view_as(obj, obspy.Trace)
+        return _view_as(obj, obspy.Trace, obj.data.copy())
     raise TypeError(f"expected a Trace or Stream, not {type(obj).__name__}")
 
 
-def _view_as(tr: obspy.Trace, cls: type[obspy.Trace]) -> obspy.Trace:
+def _view_as(tr: obspy.Trace, cls: type[obspy.Trace], data: np.ndarray) -> obspy.Trace:
+    """A new ``cls`` trace with ``data`` and copies of ``tr``'s stats and
+    other attributes."""
     new = object.__new__(cls)
     for k, v in tr.__dict__.items():
-        object.__setattr__(new, k, v if k == "data" else copy.deepcopy(v))
+        if k == "data":
+            v = data
+        elif k == "stats":
+            v = _copy_stats(v)
+        else:
+            v = copy.deepcopy(v)
+        object.__setattr__(new, k, v)
     return new
+
+
+def _copies(traces) -> list:
+    """Copies of ``traces`` as seis traces: their own stats and other
+    attributes, the data shared, read-only (so that editing the headers of
+    a new stream leaves those of the one it came from)."""
+    return [_view_as(tr, Trace, _read_only(tr.data)) for tr in traces]
+
+
+def _as_trace(tr):
+    """``tr`` as an seis `Trace`: itself, or a view of a plain ObsPy trace."""
+    if isinstance(tr, obspy.Trace) and not isinstance(tr, Trace):
+        return from_obspy(tr)
+    return tr
 
 
 def read(*args, **kwargs) -> Stream:
     """Read waveform files with `obspy.read()` into an seis `Stream`.
 
-    The traces ObsPy read, with their data arrays, are kept as seis
-    `Trace`; nothing is copied.
+    The traces ObsPy read are kept as seis `Trace`, their data arrays
+    read-only; no samples are copied.
 
     Parameters
     ----------
@@ -2262,7 +2927,7 @@ def read(*args, **kwargs) -> Stream:
     """
     st = obspy.read(*args, **kwargs)
     for tr in st:
-        tr.__class__ = Trace
+        _own(tr)
     out = Stream.__new__(Stream)
     out.__dict__.update(st.__dict__)
     return out

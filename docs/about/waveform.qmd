@@ -215,7 +215,15 @@ All four recover the dv/v put in to 2e-4 to 1e-3 on these data.
 
 ## Differences from ObsPy
 
-- Methods return new objects; `inplace=True` changes the input. Empty traces come back as empty traces where ObsPy returns `None`.
+### Methods return new objects
+
+ObsPy's processing methods change the trace they are called on and return it. seis's (the methods in the table above, and `remove_response` and `remove_sensitivity`) return a new `Trace` or `Stream` and leave the input unchanged; the methods seis does not override, such as `resample` and `decimate`, are ObsPy's and still change it in place. In-place changes are a common source of silent mistakes: a stream filtered for one purpose is filtered for every other part of the program that holds it, and processing a stream twice (in a notebook cell run again, say) applies the step twice. With new objects, a variable keeps what it was assigned; the price is memory for the copy, which `inplace=True` avoids where it matters.
+
+The cost of the choice is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on an seis Stream it silently does nothing. Hand such code `wf.to_obspy(st)`, plain ObsPy objects that share the data arrays.
+
+### Other differences
+
+- Empty traces come back as empty traces where ObsPy returns `None`.
 - `detrend("simple")` of a single sample gives 0, not NaN.
 - `integrate` of integer data accumulates in float64; ObsPy's int32 sums wrap around.
 - `filter` raises `ValueError` for non-finite frequencies, a zero sampling rate or more than 1000 corners, and returns an empty trace unchanged.

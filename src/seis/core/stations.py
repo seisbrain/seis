@@ -239,6 +239,20 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     -------
     numpy.ndarray
         Elevations in m (float64).
+
+    Notes
+    -----
+    The receiver elevation is
+
+    $$
+    e_r = e - d,
+    $$
+
+    with $e$ the ``elevation`` (m above sea level) and $d$ the burial
+    ``depth`` (m, positive down; 0 where missing). On the depth axis of
+    velocity models and grids (m below sea level) the receiver is at
+    $z_r = -e_r = d - e$. See
+    [About shared conventions](../about/conventions.qmd).
     """
     elevation = channels["elevation"].to_numpy(dtype=np.float64)
     depth = channels["depth"].to_numpy(dtype=np.float64)

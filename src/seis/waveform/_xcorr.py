@@ -75,7 +75,7 @@ def correlation_differential_times_arrays(
     allow_negative: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     Differential times of pairs of picks on arrays, by cross-correlation.
 
     Row ``r`` pairs the pick at sample ``index_1[r]`` of trace
@@ -127,6 +127,21 @@ def correlation_differential_times_arrays(
     ValueError
         Invalid parameters, shapes, trace positions or sampling rates. Bad
         data fails its row only (``status``).
+
+    Notes
+    -----
+    With the peak of the normalized cross-correlation at $\hat\ell$ whole
+    samples, refined by $\delta$ samples (see
+    `correlation_differential_times()`),
+
+    $$
+    \mathrm{lag} = \frac{\hat\ell + \delta + (i_1 - c_1) - (i_2 - c_2)}{f_s},
+    \qquad
+    \mathrm{dt} = T_1 - T_2 - \mathrm{lag},
+    $$
+
+    where $i_k$ is ``index_k``, $c_k$ the nearest whole sample, $f_s$ the
+    sampling rate (Hz) and $T_k$ ``travel_time_k`` (s).
 
     Examples
     --------
@@ -250,7 +265,7 @@ def correlation_differential_times(
     combine: str | None = None,
     allow_negative: bool | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Differential times of a catalog's picks measured by waveform cross-correlation.
 
     The pairs of picks are those of
@@ -349,6 +364,33 @@ def correlation_differential_times(
     a measurement. The picks' offsets from their nearest samples are part of
     ``lag``, so ``dt`` is the travel-time difference of the arrivals,
     whatever the picks' rounding.
+
+    With $x_j$ the window of event 1 and $y_j(\ell)$ the window of event 2
+    moved by $\ell$ samples ($|\ell| \le L$, ``max_lag`` in samples), the
+    coefficient, the peak offset $\delta$ (samples) from the cosine through
+    $C_0 = C(\hat\ell)$ and $C_\pm = C(\hat\ell \pm 1)$, and the results
+    are
+
+    $$
+    C(\ell) = \frac{\sum_j (x_j - \bar x)(y_j(\ell) - \bar y(\ell))}
+      {\sqrt{\sum_j (x_j - \bar x)^2 \sum_j (y_j(\ell) - \bar y(\ell))^2}},
+    \qquad
+    \delta = -\frac{\theta}{\omega_0}, \quad
+    \cos\omega_0 = \frac{C_- + C_+}{2 C_0}, \quad
+    \tan\theta = \frac{C_- - C_+}{2 C_0 \sin\omega_0},
+    $$
+
+    $$
+    \mathrm{lag} = (\hat\ell + \delta)\,\Delta t
+      + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad
+    \mathrm{dt} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \mathrm{lag},
+    $$
+
+    where $\Delta t$ is the sample interval (s), $t_k$ the time of the pick
+    of event $k$, $\hat t_k$ that of its nearest sample and $t_{0,k}$ the
+    event's origin time; ``cc`` is $C_0 / \cos\theta$, at most 1. No
+    threshold is applied to ``cc``: select on it afterwards. See
+    [About waveform processing](../about/waveform.qmd#method).
 
     The traces are measured as given, so filter the stream first
     (``filtered = stream.filter(..., zerophase=True)``; a stream with gaps

@@ -9,6 +9,62 @@ Background on `seis.locate.growclust`: where it comes from, how it was made and 
 - **GrowClust 1.x** (Fortran 90), Daniel T. Trugman with Peter M. Shearer: relative relocation by hierarchical clustering of differential times [@trugman2017].
 - **GrowClust3D.jl** (Julia), Daniel T. Trugman with Calum J. Chamberlain, Alexandros Savvaidis and Anthony Lomax: the same algorithm in a map projection with travel times from 1D tables or 3D grids [@trugman2023].
 
+## Method
+
+GrowClust merges events into clusters, the most similar event pairs first, and relocates the two clusters of each merger relative to each other by a grid search that minimises the L1 norm of the differential-time residuals [@trugman2017]. The core works in km internally; the formulas below are in the API's metres and seconds.
+
+Before clustering, an observation is kept if its correlation coefficient is at least `min_cc_keep` (and it is a P time with `p_only`), and an event pair is kept if it has a kept observation, at least `min_good` good ones (defined below) and a mean correlation over all its observations of at least `min_pair_cc`. Event pairs are then ranked by their similarity coefficient [@trugman2017, eq. 1]:
+
+$$
+Z_{ij} = \sum_{k} c_{ij,k} \qquad \text{over } c_{ij,k} \ge c_{\min} \text{ and } \Delta_k \le \Delta_{\max},
+$$
+
+where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, filling a pair with fewer than $n_b$ with `min_cc_keep`/2, as GrowClust3D.jl does [@trugman2023]:
+
+$$
+Z_{ij}^{\mathrm{3D}} = \frac{1}{n_b} \sum_{m=1}^{n_b} c_{ij,(m)},
+$$
+
+where $c_{ij,(m)}$ is the $m$-th largest correlation of the pair.
+
+Every event starts as its own cluster at its catalog location. For the next pair in the ranking whose events are in different clusters $A$ and $B$, all kept observations of the best-ranked pairs linking $A$ and $B$, from that pair down (at most 10 pairs; GrowClust3D: `maxlink`), give the residuals
+
+$$
+r_k = \left[ T_k(\mathbf{c}_A + \mathbf{o}^i) + \delta t^i - T_k(\mathbf{c}_B + \mathbf{o}^j) - \delta t^j \right] - \mathrm{dt}_k^{ij},
+$$
+
+the predicted minus the observed differential time, as GrowClust computes it, where event $i$ is in $A$ and $j$ in $B$, $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ minus event $j$ (s; `dt` less any `origin_time_correction`, with the pair's events swapped and the sign changed where event 1 is in $B$), $T_k$ is the travel time (s) to the station of observation $k$, $\mathbf{c}_A$ and $\mathbf{c}_B$ are trial centroids of the two clusters (m), and $\mathbf{o}$ and $\delta t$ are an event's offsets from its cluster's centroid (m) and origin time (s), which the merger does not change. The two centroids move symmetrically, $\mathbf{c}_A = \mathbf{c}_0 + \boldsymbol{\delta}$ and $\mathbf{c}_B = \mathbf{c}_0 - \boldsymbol{\delta}$ about the midpoint $\mathbf{c}_0$ of the current centroids, and $\boldsymbol{\delta}$ is found by a grid search of 27 trials about the best so far, with half-widths that start at `boxwid`/2 (adjusted in depth near the surface) and shrink by a factor 0.67 (GrowClust3D: 2/3) in each of `nit` steps. With `norm=1` (the default) each trial's misfit is the L1 norm [@trugman2017, eq. 2]:
+
+$$
+\Phi = \sum_k \left\lvert r_k - \tau \right\rvert, \qquad \tau = \operatorname{med}_k(r_k),
+$$
+
+where $\tau$ is the origin-time difference (s) of cluster $B$ relative to $A$, the origin-time shift that minimises the norm; the merger shifts the origin times of $A$ by $-\tau/2$ and those of $B$ by $+\tau/2$. With `norm=2` the misfit is $\sum_k (r_k - \tau)^2$ with $\tau$ the mean, and with `norm=3` it is $\sum_k w_k (r_k - \tau)^2$ with $\tau$ the weighted mean, the weights $w_k = 1 / (0.1\ \mathrm{s} + \lvert r_k - \tau \rvert)$ updated from the previous mean over 10 iterations. The residuals are not weighted by their correlation coefficients: those only rank the pairs and select the data.
+
+The merger is accepted if neither relocated centroid is shallower than the shallowest catalog event or the datum, whichever is shallower, if their centroids end at most `distmax2` apart (and started at most `distmax` apart), if the shift of each cluster of at least `nclustshiftmin` events, less the shift of the combined centroid, is at most `hshiftmax` horizontally and `vshiftmax` vertically, and if the residual statistics of the best trial are at most `max_rms` and `rmedmax`:
+
+$$
+\mathrm{rms} = \sqrt{\frac{1}{n} \sum_{k=1}^{n} \left(r_k - \tau\right)^2}, \qquad r_{\mathrm{med}} = \operatorname{med}_k \left\lvert r_k - \tau \right\rvert,
+$$
+
+for the $n$ residuals of the merger (GrowClust3D takes $r_{\mathrm{med}}$ about the median of the $r_k - \tau$, the same as here for `norm=1`, and also rejects $\lvert \tau \rvert$ above `torgdifmax`). The paper also describes a minimum ratio of observed to possible links between the two clusters; neither the GrowClust program nor seis applies one. An accepted merger joins the two clusters and moves the merged cluster so that its centroid is the mean catalog location of its events and its mean origin-time offset is zero [@trugman2017]:
+
+$$
+\frac{1}{N_C} \sum_{e \in C} \mathbf{x}_e = \frac{1}{N_C} \sum_{e \in C} \mathbf{x}_e^{\mathrm{cat}}, \qquad \sum_{e \in C} \delta t_e = 0,
+$$
+
+where $\mathbf{x}_e$ is the location of event $e$ of the merged cluster $C$ of $N_C$ events (latitude, longitude and depth for GrowClust, projected coordinates for GrowClust3D) and $\mathbf{x}_e^{\mathrm{cat}}$ its catalog location. Relocation is therefore relative: a cluster keeps the catalog centroid of its events.
+
+The reported `rms_p`, `rms_s` and `standard_error` of an event are the root mean squares of its final residuals $r_k$ (P, S, both) over its good observations with events of its own cluster, with the relocated origin times in $\delta t$ (no $\tau$ is subtracted).
+
+With `n_bootstrap` $B$ resamples, each draws the kept observations with replacement (`samp_type=2`: $N_{\mathrm{ph}}$ draws from all of them; `samp_type=1`: within each pair, as many as it has) and reruns the clustering from the catalog, a resampled pair needing at least three observations (GrowClust3D: `min_good` - 2 good ones). The uncertainties are the median absolute deviations of the $B$ resampled locations of each event [@trugman2017, eq. 3]:
+
+$$
+\mathrm{MAD}(X) = \operatorname{med}_b \left\lvert X_b - \operatorname{med}(X) \right\rvert,
+$$
+
+unscaled (not multiplied by 1.4826), for the depth (`depth_uncertainty`, m) and the origin time (`time_uncertainty`, s); `horizontal_uncertainty` (m) is $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$, with the MADs of latitude and longitude converted to m at the event's latitude (GrowClust3D: of the projected coordinates). Uncertainties need at least 3 resamples (GrowClust3D: 2). seis draws uniformly with an independent random stream per resample, where the original draws its first and last observation half as often, and keeps the first pair in the bootstrap's ranking ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md)).
+
 ## How it was made
 
 `seis.locate.growclust` is a rewrite in Rust of the Fortran source of GrowClust, routine by routine, and of GrowClust3D.jl for the 3D path, called from Python. The compiled Fortran program and GrowClust3D.jl serve as reference oracles in the tests; they are not shipped. The core keeps the original's km internally; the Python API converts to metres, m/s and s/m at its boundary.

@@ -121,6 +121,12 @@ def cluster_arrays(
         samples that are not finite, or more than
         ``CLUSTER_LIMITS["max_traces"]`` traces.
 
+    Notes
+    -----
+    The dendrogram is built on the distance $d_{ij} = 1 - c_{ij}$ of the
+    peak coefficient $c_{ij}$ of traces $i$ and $j$ (2 for a pair not
+    measured), as in `cluster()`.
+
     Examples
     --------
     ```python
@@ -169,7 +175,7 @@ def cluster(
     linkage: str | None = None,
     min_cc: float | None = None,
 ) -> xr.Dataset:
-    """
+    r"""
     Cluster a stream's traces by waveform similarity.
 
     Every pair of traces is cross-correlated, the traces are clustered by
@@ -269,6 +275,22 @@ def cluster(
     have. The method is that of Detex (Chambers), with sub-sample lags.
     Pairs run in parallel; the result does not depend on the number of
     threads.
+
+    The distance of traces $i$ and $j$ is $d_{ij} = 1 - c_{ij}$, with
+    $c_{ij}$ their peak coefficient (2 for a pair not measured). Joining
+    clusters $I$ and $J$ (of $n_I$ and $n_J$ traces) sets the distance of
+    the new cluster to any other cluster $K$ to
+
+    $$
+    \min(d_{IK}, d_{JK}), \quad
+    \max(d_{IK}, d_{JK}), \quad
+    \frac{n_I d_{IK} + n_J d_{JK}}{n_I + n_J} \quad \text{or} \quad
+    \frac{d_{IK} + d_{JK}}{2}
+    $$
+
+    for ``"single"``, ``"complete"``, ``"average"`` and ``"weighted"``
+    linkage (SciPy's `scipy.cluster.hierarchy.linkage`); the clusters are
+    the subtrees joined at $d \le 1 - c_{\min}$ (``min_cc``).
 
     Examples
     --------

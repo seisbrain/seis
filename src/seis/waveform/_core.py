@@ -931,7 +931,7 @@ class Trace(obspy.Trace):
         )
 
     def filter(self, type, *args, inplace=False, legacy_obspy=False, **options):
-        """Filter the data.
+        r"""Filter the data.
 
         Butterworth ``bandpass``, ``bandstop``, ``lowpass`` and ``highpass``
         with keyword frequencies run in Rust; other filters (Chebyshev, FIR)
@@ -972,6 +972,26 @@ class Trace(obspy.Trace):
         UserWarning
             If the high corner of a bandpass is at or above the Nyquist
             frequency (a high-pass is applied instead), as in ObsPy.
+
+        Notes
+        -----
+        The Butterworth filter of order $N$ (``corners``; $2N$ for
+        ``bandpass`` and ``bandstop``) is designed as SciPy's ``iirfilter``
+        designs it: the analogue prototype with
+        $|H_N(i\Omega)|^2 = 1 / (1 + \Omega^{2N})$, each corner $f_c$ (Hz)
+        prewarped to
+
+        $$
+        \Omega_c = \frac{2}{\Delta t}\tan(\pi f_c \Delta t),
+        $$
+
+        the bilinear transform $s = (2/\Delta t)(z - 1)/(z + 1)$
+        ($\Delta t$ the sample interval, s), and second-order sections
+        applied with zero initial state. With ``zerophase=True`` the
+        sections run forwards and then backwards (without padding, as in
+        ObsPy), so the response is
+        $|H(f)|^2$: no phase shift, twice the order, $-6$ dB at the corners.
+        See [About waveform processing](../about/waveform.qmd#method).
         """
         inplace = inplace or _obspy_caller()
         if not legacy_obspy:
@@ -1237,7 +1257,7 @@ class Trace(obspy.Trace):
         legacy_obspy=False,
         **kwargs,
     ):
-        """Deconvolve the instrument response.
+        r"""Deconvolve the instrument response.
 
         The response is evaluated and removed in Rust; ``plot``, masked or
         complex data and parameter values seis does not handle run ObsPy's
@@ -1304,6 +1324,27 @@ class Trace(obspy.Trace):
             For any other keyword in ``**kwargs``, a ``stats.response``
             that is not an ObsPy ``Response``, or a file name as
             ``inventory``.
+
+        Notes
+        -----
+        As in ObsPy, the demeaned and tapered trace is zero-padded and
+        Fourier transformed ($U(f)$), and its spectrum is divided by the
+        response $H(f)$ (counts per ``output`` unit, input units in cm, mm or
+        nm scaled to m) after the water level
+        $w$ (dB) has raised the response's amplitude, keeping its phase, to
+        at least
+
+        $$
+        h_w = 10^{-w/20} \max_f |H(f)|,
+        $$
+
+        giving $\tilde H(f)$; the output spectrum is
+        $V(f) = T(f)\,U(f)/\tilde H(f)$, where $T(f)$ is the ``pre_filt``
+        cosine taper (1 between $f_2$ and $f_3$, falling as a half cosine
+        to 0 at $f_1$ and $f_4$). Where $H(f) = 0$ the inverse is set to 0
+        with a water level; with ``water_level=None`` only the 0 Hz value
+        is set to 0 and the rest is divided directly, as in ObsPy. See
+        [About instrument responses](../about/inventory.qmd#method).
         """
         from seis.waveform import _response
 

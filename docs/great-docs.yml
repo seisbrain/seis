@@ -41,14 +41,14 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "Process waveforms, locate earthquakes and find focal mechanisms in Python."
+  tagline: "A complete earthquake seismology environment"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)
 repo_style: icon
 
 announcement:
-  content: "**Experimental release.** Validate results before research use."
+  content: "**Warning: Highly experimental software.** Validate before serious use."
   url: https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits
   type: warning
   dismissable: true

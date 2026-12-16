@@ -23,7 +23,7 @@ depth = located[0].preferred_origin().depth  # m below sea level
 print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ```
 
-Next: the [Tutorial](workflow.qmd). aseis is experimental: read [Validation and limits](about/aseis.qmd#validation-and-limits) before research use.
+Next: the [Tutorial](workflow.qmd). aseis is highly experimental: read [Validation and limits](about/aseis.qmd#validation-and-limits) before serious use.
 
 ## Troubleshooting
 

@@ -9,12 +9,14 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/aseis/blob/main/LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Faseis-b4441f)](https://seisbrain.github.io/aseis/)
 
+**A complete earthquake seismology environment.**
+
 Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays. The programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto, FilterPicker and ObsPy's waveform processing) are rewritten in Rust.
 
 **Documentation: https://seisbrain.github.io/aseis/**
 
 > [!WARNING]
-> **Experimental release.** Validate results before research use. See [Validation and limits](https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits).
+> **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits).
 
 `Aseis` is the (A)gentic (S)eismic (E)nvironment (I)ncluding (S)kills.
 

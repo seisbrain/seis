@@ -104,7 +104,7 @@ def _read_only(data: np.ndarray) -> np.ndarray:
         out = np.ma.MaskedArray(
             _read_only(np.ma.getdata(data)),
             mask=_read_only(np.ma.getmaskarray(data)),
-            fill_value=data._fill_value,
+            fill_value=vars(data).get("_fill_value"),
             hard_mask=data.hardmask,
         )
         return out
@@ -2881,7 +2881,7 @@ def _view_as(tr: obspy.Trace, cls: type[obspy.Trace], data: np.ndarray) -> obspy
     return new
 
 
-def _copies(traces) -> list[Trace]:
+def _copies(traces) -> list:
     """Copies of ``traces`` as seis traces: their own stats and other
     attributes, the data shared, read-only (so that editing the headers of
     a new stream leaves those of the one it came from)."""

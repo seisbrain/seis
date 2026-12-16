@@ -14,7 +14,7 @@ from __future__ import annotations
 import io
 
 import pandas as pd
-from obspy import Inventory
+from obspy import Inventory, UTCDateTime
 from obspy.core.inventory import Channel, Network, Station
 
 from seis.core.stations import channel_table
@@ -29,8 +29,8 @@ def inventory_of(stations) -> Inventory:
     """
     ``stations`` as an ObsPy Inventory: an Inventory as it is; a station or
     channel table (`seis.core.stations.channel_table()`) as networks
-    of stations of channels with the table's coordinates (a row with an
-    empty channel code is a station without channels; a station's
+    of stations of channels with the table's coordinates and epochs (a row
+    with an empty channel code is a station without channels; a station's
     coordinates are its first row's).
     """
     if isinstance(stations, Inventory):
@@ -49,6 +49,8 @@ def inventory_of(stations) -> Inventory:
                     longitude=r["longitude"],
                     elevation=r["elevation"],
                     depth=r["depth"],
+                    start_date=_date(r["start_date"]),
+                    end_date=_date(r["end_date"]),
                 )
                 for r in ch.to_dict("records")
                 if r["channel"]
@@ -64,6 +66,11 @@ def inventory_of(stations) -> Inventory:
             )
         networks.append(Network(net, stations=out))
     return Inventory(networks=networks, source="seis")
+
+
+def _date(value) -> UTCDateTime | None:
+    """An epoch bound of a channel table as ObsPy takes it (None: open)."""
+    return None if pd.isna(value) else UTCDateTime(pd.Timestamp(value).isoformat())
 
 
 def write_inventory(stations, path, format: str, **options) -> None:

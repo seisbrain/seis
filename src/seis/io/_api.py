@@ -106,7 +106,8 @@ def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataF
     DataFrame
         A channel table (`seis.core.stations.channel_table()`): network,
         station, location, channel, latitude, longitude, elevation and depth
-        in m.
+        in m, and the epoch's start_date and end_date, one row per channel
+        epoch.
 
     Raises
     ------

@@ -604,9 +604,9 @@ def focal_mechanisms(
     * ``velocity_models`` given: takeoff angles are computed in these 1D
       models (see `takeoff_table()`; cycled through the trials) while
       the source depth is perturbed by its uncertainty, and azimuths and
-      distances come from ``stations`` (by channel, else the station's
-      first channel). This is HASH's own approach (hash_driver2). Origin
-      depths and the models' depths are in m below sea level.
+      distances come from ``stations`` (the receiver of each pick,
+      `seis.core.stations.StationLookup`). This is HASH's own approach
+      (hash_driver2). Origin depths and the models' depths are in m below sea level.
     * otherwise: the azimuth, takeoff angle (and its uncertainty, else
       ``takeoff_uncertainty``) and distance of the origin's arrival for each
       pick are used (as written by Hypoinverse or NonLinLoc), perturbed by

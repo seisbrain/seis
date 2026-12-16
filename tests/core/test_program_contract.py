@@ -22,12 +22,14 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import numpy as np
+import pandas as pd
 import pytest
 from shared import Unreadable, as_kind, doc_sections, parameter_entries
 
 from seis.core import tables as T
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
+from seis.core.stations import channel_table
 from seis.examples import make_synthetic
 
 
@@ -336,6 +338,60 @@ def test_bad_parameter_raises_before_the_catalog_is_read(prog, inplace):
     kw, match = prog.bad
     with pytest.raises(ValueError, match=match):
         prog.run(Unreadable(), inplace=inplace, **kw)
+
+
+def _run_with_stations(prog: Program, stations):
+    """``prog`` on its data with ``stations`` for the data's inventory."""
+    data = prog.data()
+    given = SimpleNamespace(**(vars(data) | {"inventory": stations}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return prog.call(prog.function(), fresh(data.input), given)
+
+
+def test_receivers_are_at_the_sensor(prog):
+    """
+    Every program places a receiver at the station elevation less the
+    channel's burial depth (finding 5): sensors 512 m down at stations
+    512 m up give the results of sensors at the surface.
+    """
+    table = channel_table(prog.data().inventory)
+    buried = table.assign(elevation=table["elevation"] + 512.0, depth=512.0)
+    assert (buried["elevation"] - buried["depth"] == table["elevation"]).all()
+    assert_same_summary(
+        prog.summary(_run_with_stations(prog, buried)),
+        prog.summary(_run_with_stations(prog, table)),
+    )
+
+
+#: Programs with one position per station code, whatever the pick times.
+_STATION_LEVEL = ("hypodd", "growclust")
+
+
+def test_receivers_are_in_the_epoch_of_the_pick(prog):
+    """
+    A station that moved: its earlier epoch, listed first and 1 degree
+    away, is not used for picks of the later one (finding 11).
+    """
+    if prog.package.rsplit(".", 1)[-1] in _STATION_LEVEL:
+        pytest.skip("one position per station: the first listed, with a warning")
+    table = channel_table(prog.data().inventory)
+    moved = pd.concat(
+        [
+            table.assign(latitude=table["latitude"] + 1.0, end_date=_MOVED),
+            table.assign(start_date=_MOVED),
+        ],
+        ignore_index=True,
+    )
+    assert_same_summary(
+        prog.summary(_run_with_stations(prog, moved)),
+        prog.summary(_run_with_stations(prog, table)),
+    )
+
+
+#: When the stations of `test_receivers_are_in_the_epoch_of_the_pick` moved
+#: (the synthetic catalogs are of 2024).
+_MOVED = pd.Timestamp("2000-01-01")
 
 
 def test_bad_parameter_raises_value_error(prog):

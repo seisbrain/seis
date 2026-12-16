@@ -303,6 +303,20 @@ class TestVelocity:
         with pytest.raises(ValueError, match="bottom"):
             layer_nodes(m, 5000.0)
 
+    @pytest.mark.parametrize("wave", ["Pg", "compressional", "", "x", None, 1])
+    def test_wave_must_be_p_or_s(self, wave):
+        # finding 9: anything but P or S used to select the S velocities
+        m = layered_model([0.0, 5000.0], [5000.0, 6000.0], [2900.0, 3500.0])
+        for call in (
+            lambda: velocity_at(m, 100.0, wave),
+            lambda: layer_nodes(m, 9000.0, wave),
+            lambda: traveltime.first_arrival(m, 1000.0, 100.0, wave),
+        ):
+            with pytest.raises(ValueError, match="wave must be 'P' or 'S'"):
+                call()
+        assert velocity_at(m, 100.0, "p") == 5000.0
+        assert velocity_at(m, 100.0, "s") == 2900.0
+
     def test_float64_arrays_are_used_without_a_copy(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5.0, 6.0])
         vs = vp / 1.7
@@ -434,6 +448,101 @@ class TestTravelTime:
         slow = layered_model([0.0, 10.0], [6.0, 5.0], [3.5, 3.0])
         t, _ = traveltime.first_arrival(slow, 2.0, 100.0)
         assert t == pytest.approx(math.hypot(100.0, 2.0) / 6.0, rel=1e-6)
+
+
+def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
+    """
+    The least time over paths of straight segments between points of a
+    grid of ``n`` x positions on every interface and on the source and
+    receiver depths (each segment within one layer), and along those
+    depths at the faster neighbouring velocity (head waves): an upper
+    bound of the first arrival, close to it for a fine grid.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    tops = model["depth"].values
+    levels = np.unique([receiver, source, *tops[(tops >= receiver)]])
+    xs = np.linspace(0.0, distance, n)
+    ii, jj = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+    rows, cols, cost = [], [], []
+    for k in range(len(levels) - 1):
+        v = float(velocity_at(model, 0.5 * (levels[k] + levels[k + 1])))
+        t = (np.hypot(xs[ii] - xs[jj], levels[k + 1] - levels[k]) / v).ravel()
+        a, b = (k * n + ii).ravel(), ((k + 1) * n + jj).ravel()
+        rows += [a, b]
+        cols += [b, a]
+        cost += [t, t]
+    i = np.arange(n - 1)
+    for k, z in enumerate(levels):
+        v = max(velocity_at(model, z), velocity_at(model, np.nextafter(z, -np.inf)))
+        t = np.diff(xs) / v
+        rows += [k * n + i, k * n + i + 1]
+        cols += [k * n + i + 1, k * n + i]
+        cost += [t, t]
+    size = len(levels) * n
+    graph = coo_matrix(
+        (np.concatenate(cost), (np.concatenate(rows), np.concatenate(cols))),
+        shape=(size, size),
+    ).tocsr()
+    start = int(np.flatnonzero(levels == source)[0]) * n
+    end = int(np.flatnonzero(levels == receiver)[0]) * n + n - 1
+    return float(dijkstra(graph, indices=start)[end])
+
+
+class TestSourceOnInterface:
+    """Finding 10: a source on an interface has the head wave along it."""
+
+    model = layered_model(
+        [0.0, 1000.0, 3000.0], [4000.0, 6000.0, 8000.0], [2300.0, 3400.0, 4600.0]
+    )
+
+    def test_audit_example(self):
+        m = layered_model([0.0, 1000.0], [4000.0, 8000.0], [2300.0, 4600.0])
+        t, takeoff = traveltime.first_arrival(m, 1000.0, 10000.0)
+        head = 10000.0 / 8000.0 + 1000.0 * math.sqrt(1 - 0.25) / 4000.0
+        assert t == pytest.approx(head, rel=1e-12) and takeoff == 90.0
+        # just below, in the fast layer: the ray along it, not a bisection
+        # that stops short of the distance
+        assert traveltime.first_arrival(m, 1000.001, 10000.0)[0] == pytest.approx(
+            head, rel=1e-9
+        )
+
+    @pytest.mark.parametrize("wave", ["P", "S"])
+    @pytest.mark.parametrize("interface", [1000.0, 3000.0])
+    def test_continuous_across_each_interface(self, interface, wave):
+        dz = 1e-3
+        for distance in (300.0, 5000.0, 20000.0, 60000.0):
+            above, on, below = (
+                traveltime.first_arrival(self.model, z, distance, wave)[0]
+                for z in (interface - dz, interface, interface + dz)
+            )
+            # a source dz deeper changes the time by at most dz / v
+            slowest = 1.0 / self.model["vs" if wave == "S" else "vp"].values.min()
+            assert abs(on - above) <= dz * slowest + 1e-12
+            assert abs(below - on) <= dz * slowest + 1e-12
+
+    @pytest.mark.parametrize(
+        "source", [500.0, 999.0, 1000.0, 1001.0, 2999.0, 3000.0, 3001.0, 5000.0]
+    )
+    def test_against_brute_force(self, source):
+        for distance in (500.0, 5000.0, 20000.0):
+            t = traveltime.first_arrival(self.model, source, distance)[0]
+            bound = _brute_force_time(self.model, source, distance)
+            # the grid's paths are slower than the exact one by under 0.5 ms
+            assert t <= bound + 1e-9 and bound - t < 5e-4
+
+    def test_receiver_and_source_on_one_interface(self):
+        # horizontal ray along the faster side of the interface
+        slow_below = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        t, takeoff = traveltime.first_arrival(
+            slow_below, 1000.0, 6000.0, receiver_depth=1000.0
+        )
+        assert t == pytest.approx(1.0) and takeoff == 90.0
+        t, _ = traveltime.first_arrival(
+            self.model, 1000.0, 6000.0, receiver_depth=1000.0
+        )
+        assert t == pytest.approx(1.0)
 
 
 def _brute_force_dt(cat, max_m):

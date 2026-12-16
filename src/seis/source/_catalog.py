@@ -15,8 +15,8 @@ from obspy import Trace
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core.geo import gps2dist_azimuth
-from seis.core.select import join_stations, phase_picks, reference_origins
-from seis.core.stations import channel_table
+from seis.core.select import NSLC, join_stations, phase_picks, reference_origins
+from seis.core.stations import channel_table, receiver_elevation
 from seis.core.velocity import check_layered_model
 from seis.source._warnings import (
     EventSkippedWarning,
@@ -177,14 +177,19 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
     """
     The geometry of ``rows`` (event_id, network, station, location,
     channel columns): hypocentral distance from the WGS84 epicentral
-    distance and the depth below the sensor (the station's elevation less
-    the channel's burial depth), with one
+    distance and the depth below the receiver
+    (`seis.core.stations.receiver_elevation()`, in the channel epoch of
+    the origin time), with one
     `MissingStationWarning` for rows without station coordinates (left
     out). Rows of events without a reference origin are left out too.
     """
     chan = channel_table(stations)
-    joined = join_stations(_instrument_channels(rows, chan), chan, how="left")
     pos = pd.Index(refs.index).get_indexer(rows["event_id"])
+    times = np.append(
+        refs["time"].to_numpy(dtype="datetime64[ns]"), np.datetime64("NaT", "ns")
+    )
+    channels = _instrument_channels(rows, chan)[list(NSLC)].assign(time=times[pos])
+    joined = join_stations(channels, chan, how="left")
     has_origin = pos >= 0
     has_station = np.isfinite(joined["latitude"].to_numpy(dtype=np.float64))
     has_station &= np.isfinite(joined["longitude"].to_numpy(dtype=np.float64))
@@ -201,8 +206,7 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
     depth = refs["depth"].to_numpy(dtype=np.float64)[p]
     st_lat = joined["latitude"].to_numpy(dtype=np.float64)[keep]
     st_lon = joined["longitude"].to_numpy(dtype=np.float64)[keep]
-    elevation = np.nan_to_num(joined["elevation"].to_numpy(dtype=np.float64)[keep])
-    elevation -= np.nan_to_num(joined["depth"].to_numpy(dtype=np.float64)[keep])
+    elevation = receiver_elevation(joined)[keep]
     epi, az, _ = gps2dist_azimuth(lat, lon, st_lat, st_lon)
     return Geometry(
         keep=keep,

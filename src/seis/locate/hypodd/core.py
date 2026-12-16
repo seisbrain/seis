@@ -576,10 +576,11 @@ def catalog_differential_times(
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
     and elevation (m), or a `seis.core.stations.channel_table()`. Each station
-    takes the coordinates of its first channel (HypoDD has one position per station
-    code). The P and S picks (`seis.core.select.phase_picks()`; the first per
-    event, station and phase) of events with a complete reference origin (preferred,
-    else last) at known stations are paired.
+    takes the position of its first channel's sensor (HypoDD has one position per
+    station code; `seis.core.stations.first_channels()`). The P and S picks
+    (`seis.core.select.phase_picks()`; the first per event, station and phase)
+    of events with a complete reference origin (preferred, else last) at known
+    stations are paired.
 
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
@@ -1003,9 +1004,10 @@ def relocate_tables(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the coordinates of its
-    first channel. Events relocated above the top of ``velocity_model`` are air quakes,
-    and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of its
+    first channel's sensor (its elevation less its burial depth,
+    `seis.core.stations.first_channels()`). Events relocated above the top of
+    ``velocity_model`` are air quakes, and stations below it are put on it.
 
     ``differential_times`` is a differential time table (event_id_1,
     event_id_2, network, station, phase, dt, weight, and optionally cc and kind):
@@ -1175,9 +1177,10 @@ def relocate(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the coordinates of its
-    first channel. Events relocated above the top of ``velocity_model`` are air quakes,
-    and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of its
+    first channel's sensor (its elevation less its burial depth,
+    `seis.core.stations.first_channels()`). Events relocated above the top of
+    ``velocity_model`` are air quakes, and stations below it are put on it.
 
     ``differential_times`` is a differential time table (event_id_1,
     event_id_2, network, station, phase, dt, weight, and optionally cc and kind):

@@ -6,7 +6,7 @@ title: "Files and formats"
 
 | Kind | Reader | Returns | Writer |
 |---|---|---|---|
-| stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m) | `write_stations` |
+| stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m, epoch start_date and end_date) | `write_stations` |
 | events | `read_events` | `seis.core.EventTables` (picks are its `picks` table) | `write_events` |
 | differential times | `read_differential_times` | the table of `seis.locate.check_differential_times` | `write_differential_times` |
 | velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |

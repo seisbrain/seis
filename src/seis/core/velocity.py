@@ -354,7 +354,12 @@ def check_velocity_model(model, *, cubic: bool = False) -> xr.Dataset:
 
 
 def _velocities(model: xr.Dataset, wave: str) -> np.ndarray:
-    return model["vp" if wave.upper() == "P" else "vs"].values
+    """The ``vp`` or ``vs`` values of ``wave`` (``"P"`` or ``"S"``,
+    case-insensitive; anything else raises ``ValueError``)."""
+    name = {"P": "vp", "S": "vs"}.get(wave.upper() if isinstance(wave, str) else "")
+    if name is None:
+        raise ValueError(f"wave must be 'P' or 'S' (case-insensitive), not {wave!r}")
+    return model[name].values
 
 
 def _velocity_at(model: xr.Dataset, depth, wave: str) -> np.ndarray:
@@ -395,8 +400,8 @@ def layer_nodes(
     Raises
     ------
     ValueError
-        If ``bottom`` is not below the top of the half-space, or the model is
-        not valid.
+        If ``bottom`` is not below the top of the half-space, the model is
+        not valid or ``wave`` is not P or S.
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)
@@ -436,7 +441,7 @@ def velocity_at(model: xr.Dataset, depth, wave: str = "P") -> np.ndarray:
     Raises
     ------
     ValueError
-        If the model is not valid.
+        If the model is not valid or ``wave`` is not P or S.
     """
     return _velocity_at(check_layered_model(model), depth, wave)
 

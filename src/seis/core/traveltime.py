@@ -23,6 +23,36 @@ def _slabs(tops, vel, z_top, z_bottom):
     return np.array(h), np.array(v)
 
 
+def _direct(h: np.ndarray, v: np.ndarray, distance: float) -> tuple[float, float]:
+    """
+    Ray parameter (s/m) and travel time (s) of the direct ray through
+    slabs of thicknesses ``h`` and velocities ``v`` to ``distance`` m (> 0).
+    The time is ``p * distance + tau(p)``, which is stationary in ``p`` and
+    so accurate however closely ``p`` is solved; a distance beyond the
+    rays the bisection resolves (a thin fastest slab) takes the limit
+    ``p = 1 / max(v)``, the ray along the fastest slab.
+    """
+    vmax = float(v.max())
+
+    def reach(p: float) -> float:
+        return float(np.sum(h * p * v / np.sqrt(1.0 - (p * v) ** 2)))
+
+    p_hi = (1.0 - 1e-12) / vmax
+    if reach(p_hi) < distance:
+        p = 1.0 / vmax
+    else:
+        lo, hi = 0.0, p_hi
+        for _ in range(200):
+            p = 0.5 * (lo + hi)
+            if reach(p) < distance:
+                lo = p
+            else:
+                hi = p
+        p = 0.5 * (lo + hi)
+    eta = np.sqrt(np.maximum(0.0, 1.0 - (p * v) ** 2))
+    return p, p * distance + float(np.sum(h * eta / v))
+
+
 def first_arrival(
     model: xr.Dataset,
     source_depth: float,
@@ -37,9 +67,11 @@ def first_arrival(
     model, `seis.core.velocity.layered_model()`) from a
     source at ``source_depth`` m to a receiver at ``receiver_depth`` m and
     epicentral ``distance`` m (flat earth). Direct waves and head waves
-    along every faster interface below the source are considered. The
-    takeoff angle follows QuakeML: degrees from the downward vertical, so
-    upgoing rays have angles above 90.
+    along every faster interface at or below the source are considered,
+    so the time is continuous in the source depth: a source exactly on an
+    interface has the head wave along it. The takeoff angle follows
+    QuakeML: degrees from the downward vertical, so upgoing rays have
+    angles above 90.
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)
@@ -49,33 +81,26 @@ def first_arrival(
     if source_depth < receiver_depth:
         raise ValueError("source must not be above the receiver")
     distance = float(abs(distance))
-    v_src = float(_velocity_at(model, source_depth, wave))
     best_t, best_takeoff = math.inf, math.nan
 
     # Direct wave through the layers between receiver and source.
     h, v = _slabs(tops, vel, receiver_depth, source_depth)
     if len(h) == 0:  # source at receiver depth: straight horizontal ray
-        best_t, best_takeoff = distance / v_src, 90.0
+        # on an interface, along the faster side
+        above = _velocity_at(model, np.nextafter(source_depth, -np.inf), wave)
+        v_here = max(float(_velocity_at(model, source_depth, wave)), float(above))
+        best_t, best_takeoff = distance / v_here, 90.0
     elif distance == 0.0:
         best_t, best_takeoff = float(np.sum(h / v)), 180.0
     else:
-        p_hi = (1.0 - 1e-12) / v.max()
-        lo, hi = 0.0, p_hi
-        for _ in range(200):
-            p = 0.5 * (lo + hi)
-            x = np.sum(h * p * v / np.sqrt(1.0 - (p * v) ** 2))
-            if x < distance:
-                lo = p
-            else:
-                hi = p
-        p = 0.5 * (lo + hi)
-        best_t = float(np.sum(h / (v * np.sqrt(1.0 - (p * v) ** 2))))
-        best_takeoff = 180.0 - math.degrees(math.asin(min(1.0, p * v_src)))
+        p, best_t = _direct(h, v, distance)
+        # leaving upward into the deepest slab
+        best_takeoff = 180.0 - math.degrees(math.asin(min(1.0, p * v[-1])))
 
-    # Head waves along the top of each faster layer below the source.
+    # Head waves along the top of each faster layer at or below the source.
     for j in range(len(vel)):
         z_ref = tops[j]
-        if z_ref <= source_depth:
+        if z_ref < source_depth:
             continue
         v_ref = vel[j]
         h_down, v_down = _slabs(tops, vel, source_depth, z_ref)
@@ -92,5 +117,8 @@ def first_arrival(
         t = distance * p + float(np.sum(hh * cos / vv))
         if t < best_t:
             best_t = t
-            best_takeoff = math.degrees(math.asin(p * v_src))
+            # leaving downward into the first slab below (along the
+            # interface for a source on it)
+            v_leave = v_down[0] if len(v_down) else v_ref
+            best_takeoff = math.degrees(math.asin(p * v_leave))
     return best_t, best_takeoff

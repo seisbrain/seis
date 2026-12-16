@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, TypeGuard, cast
+from typing import TypeGuard
 
 import numpy as np
 import xarray as xr
@@ -37,7 +37,12 @@ from seis.core.grid import (
     time_dataset,
 )
 from seis.core.proj import Projection, as_projection
-from seis.core.stations import StationsLike, channel_table
+from seis.core.stations import (
+    StationsLike,
+    channel_table,
+    receiver_elevation,
+    warn_split_positions,
+)
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
 from seis.locate.nonlinloc._catalog import collect, result_rows
@@ -196,16 +201,25 @@ def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
 
 
 def _station_rows(stations: StationsLike):
-    """(label, latitude, longitude, z m) per station (first channel)."""
+    """
+    label: (latitude, longitude, z m) of each grid label (``NET_STA_LOC``),
+    at its first channel's receiver (`seis.core.stations.receiver_elevation()`),
+    with one warning for labels whose channels are at different positions.
+    """
     table = channel_table(stations)
+    labels = [
+        station_label(n, s, loc)
+        for n, s, loc in zip(
+            table["network"], table["station"], table["location"], strict=True
+        )
+    ]
+    warn_split_positions(labels, table, "grid label")
+    z = -receiver_elevation(table)
     rows = {}
-    # itertuples gives namedtuples (the stubs say plain tuples)
-    for r in cast(Iterable[Any], table.itertuples(index=False)):
-        label = station_label(r.network, r.station, r.location)
-        if label in rows:
-            continue
-        z = -(float(r.elevation) - float(r.depth or 0.0))
-        rows[label] = (float(r.latitude), float(r.longitude), z)
+    for label, lat, lon, depth in zip(
+        labels, table["latitude"], table["longitude"], z, strict=True
+    ):
+        rows.setdefault(label, (float(lat), float(lon), float(depth)))
     return rows
 
 
@@ -330,7 +344,10 @@ def travel_time_grids(
         Station coordinates (see `seis.core.channel_table()`); one
         grid per network, station and location, labelled ``NET_STA_LOC``
         (`seis.core.grid.station_label()`), at the first channel's
-        coordinates (elevation and burial depth honoured).
+        receiver (`seis.core.stations.receiver_elevation()`: the
+        elevation less the burial depth); a label whose channels or epochs
+        are at different positions gives a
+        `seis.core.warnings.StationPositionWarning`.
     velocity_model : xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -485,7 +502,10 @@ def travel_time_angle_grids(
         Station coordinates (see `seis.core.channel_table()`); one
         grid per network, station and location, labelled ``NET_STA_LOC``
         (`seis.core.grid.station_label()`), at the first channel's
-        coordinates (elevation and burial depth honoured).
+        receiver (`seis.core.stations.receiver_elevation()`: the
+        elevation less the burial depth); a label whose channels or epochs
+        are at different positions gives a
+        `seis.core.warnings.StationPositionWarning`.
     velocity_model : xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -1575,7 +1595,7 @@ def locate(
     # arrivals), so an unreadable origin leaves out only that origin
     tables = T.to_tables(catalog, need_origin=False)
     ev = tables.events
-    picks = collect(tables, stations, uncertainty)
+    picks, receivers = collect(tables, stations, uncertainty)
     order = np.unique(picks["event"].to_numpy(dtype=np.int64))
     skipped = (
         ev["event_id"]
@@ -1594,7 +1614,7 @@ def locate(
     # The projection, search grid and depths come from the stations and
     # the parameters only, so an event's location does not depend on the
     # other events of the call (convention 12).
-    every = _station_rows(stations)
+    every = _station_rows(receivers)
     lat = np.array([v[0] for v in every.values()])
     lon = np.array([v[1] for v in every.values()])
     if projection is None:
@@ -1626,7 +1646,7 @@ def locate(
         # no grid
         phases = [p for p in wanted if _MODEL_VARIABLE[p] in model.data_vars]
         computed = travel_time_angle_grids(
-            stations, model, phases=phases, labels=lab, solver=solver
+            receivers, model, phases=phases, labels=lab, solver=solver
         )
         grids = list(computed.values())
     elif grids is None:
@@ -1647,7 +1667,7 @@ def locate(
             origin[2], math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         )
         computed = travel_time_angle_grids(
-            stations,
+            receivers,
             velocity_model,
             projection=projection,
             phases=wanted,

@@ -66,7 +66,10 @@ def write_inputs(
     ):
         c = lookup.get(net, sta, loc, cha)
         station_lines.append(
-            station_line(sta, net, cha, loc, c.latitude, c.longitude, c.elevation)
+            # the receiver's elevation, as the port gives it
+            station_line(
+                sta, net, cha, loc, c.latitude, c.longitude, c.elevation - c.depth
+            )
         )
     phase_text = []
     pick_rows = {}

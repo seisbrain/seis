@@ -91,6 +91,7 @@ print(f"{out['rms'][0]:.6f} {np.sqrt(np.sum((w * r) ** 2) / np.sum(w**2)):.6f}")
 - **Bugs fixed:** CRL models shifted by the reference elevation, CRT depth interpolation testing the distance grid, the layered direct-ray search stopping at the midpoint of a wide bracket, an azimuth of 0 for a station due north or south.
 - **Robustness:** no array limits; bad data or an uncomputable travel time fails one event, not the run; iterations always end (a guard 100 iterations after `max_iterations`).
 - **Added:** several trial depths per call; networks across the antimeridian; both the depth below sea level and the model depth are reported (no `GEO` switch).
+- **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
 - **Defaults:** `seis.locate.hypoinverse.DEFAULTS` differs from Hypoinverse's (`hypo.HYPOINVERSE_DEFAULTS`) in `trial_depth` (5000 m, not 7 km) and `reading_error` (0.10 s, not 0.15 s).
 - `legacy_hypoinverse141=True` restores the truncation, rounding and three travel-time bugs.
 

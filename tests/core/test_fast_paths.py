@@ -21,6 +21,7 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _objects as O
 from seis.core import _relative as relative
 from seis.core import select, times
 from seis.core import tables as T
@@ -565,3 +566,145 @@ class TestNaiveDatetimes:
                 assert n == np.iinfo(np.int64).min
             else:
                 assert n == i
+
+
+class TestObsPyMakers:
+    """seis makes ObsPy resource ids, errors and attribute dicts by giving
+    them their state directly (`seis.core._objects`), checked once against
+    ObsPy's own code, which is used otherwise."""
+
+    def test_new_ids_are_random_uuids(self):
+        import uuid
+
+        calls, urandom = [], O.os.urandom
+
+        def spy(n):
+            calls.append(n)
+            return urandom(n)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(O.os, "urandom", spy)
+            ids = O.new_ids("pick", 500)
+        assert calls == [16 * 500]  # (one call for all)
+        assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
+        # Any integer counts, as range(n) did.
+        assert O.new_ids("pick", -3) == [] and len(O.new_ids("pick", True)) == 1
+        for n in (np.int8(4), np.uint8(8), np.int16(1024)):
+            assert len(set(O.new_ids("pick", n))) == int(n)
+        with pytest.raises(TypeError):
+            O.new_ids("pick", 2.0)
+        for s in ids:
+            head, text = s.rsplit("/", 1)
+            u = uuid.UUID(text)
+            assert head == "smi:local/seis/pick" and str(u) == text
+            assert u.version == 4 and u.variant == uuid.RFC_4122
+
+    def test_makers_agree_with_obspy_or_are_not_used(self):
+        import obspy
+
+        chosen = O._makers(O._agree())
+        assert O.obspy_rid is chosen[0] and O.obspy_bind is chosen[2]
+        assert O.obspy_error is chosen[3] and O.obspy_attribs is chosen[4]
+        # (Checked on ObsPy 1.5: there seis's own makers are used.)
+        assert O._agree() or not obspy.__version__.startswith("1.5.")
+        assert O._makers(True)[0] is O._obspy_rid
+        assert not O._agree(bind=lambda rid, obj: None)
+        assert not O._agree(error=lambda *a: ev.QuantityError(1.0))
+
+        def broken(_):
+            raise AttributeError("another ObsPy")
+
+        assert not O._agree(make=broken)
+        slow = O._makers(False)
+        assert slow[0] is ev.ResourceIdentifier and slow[3] is ev.QuantityError
+
+    def test_slow_makers_build_the_same_catalog(self, monkeypatch):
+        from seis.examples import make_synthetic
+
+        cat = make_synthetic(n_events=2, seed=1).catalog
+        tables = T.to_tables(cat)
+        fast = T.to_obspy(tables)
+        names = ("obspy_rid", "obspy_rids", "obspy_bind", "obspy_error")
+        for name, maker in zip(
+            (*names, "obspy_attribs"), O._makers(False), strict=True
+        ):
+            monkeypatch.setattr(O, name, maker)
+        slow = T.to_obspy(tables)
+        assert slow == fast == cat
+        for out in (slow, fast):
+            for event in out:
+                picks = {id(p) for p in event.picks}
+                for origin in event.origins:
+                    for a in origin.arrivals:
+                        assert id(a.pick_id.get_referred_object()) in picks
+
+    def test_bind_of_scoped_and_prefixed_ids_is_obspys(self):
+        class Thing:
+            pass
+
+        parent, obj, other = Thing(), Thing(), Thing()
+        scoped = ev.ResourceIdentifier("smi:local/seis/test/scoped", parent=parent)
+        prefixed = ev.ResourceIdentifier(prefix="smi:local/seis/test")
+        for rid in (scoped, prefixed):
+            O._obspy_bind(rid, obj)
+            assert rid.get_referred_object() is obj
+        # Anything but an id string is ObsPy's to check or make.
+        with pytest.raises(TypeError, match="string"):
+            O._obspy_rids(["smi:local/a", 7])
+        with pytest.raises(TypeError, match="string"):
+            O._obspy_rid(7)
+        assert O._obspy_rid(None).id.startswith("smi:local/")
+        made = O._obspy_rids([None, ev.ResourceIdentifier("smi:local/b")])
+        assert made[0] is None and made[1] == ev.ResourceIdentifier("smi:local/b")
+        plain = O._obspy_rid("smi:local/seis/test/plain")
+        O._obspy_bind(plain, other)
+        assert (
+            ev.ResourceIdentifier("smi:local/seis/test/plain").get_referred_object()
+            is other
+        )
+
+    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
+    def test_new_each_is_new_of_each_row(self, output):
+        k = O.kit(output)
+        names = ["smi:local/a/1", "smi:local/a/2"]
+        rids = k.rids(names)
+        columns = {
+            "resource_id": rids,
+            "pick_id": k.rids(["smi:local/p/1", None]),
+            "phase": ["P", "S"],
+            "takeoff_angle_errors": [None, k.new("QuantityError", uncertainty=2.0)],
+            "time_residual": [0.1, None],
+        }
+        rows = [
+            dict(zip(columns, r, strict=True))
+            for r in zip(*columns.values(), strict=True)
+        ]
+        want = [
+            k.new("Arrival", **{**row, "resource_id": k.rid(name)})
+            for row, name in zip(rows, names, strict=True)
+        ]
+        got = k.new_each("Arrival", columns)  # (bound after want: the newest)
+        assert got == want
+        assert [a.resource_id.id for a in got] == names
+        if output == "obspy":
+            for rid, a, b in zip(rids, got, want, strict=True):
+                assert rid.get_referred_object() is a and a is not b
+                assert ev.ResourceIdentifier(rid.id).get_referred_object() is a
+            assert got[0].takeoff_angle_errors == ev.QuantityError()
+            assert got[1].takeoff_angle_errors.uncertainty == 2.0
+
+    def test_nothing_is_by_identity(self):
+        class Loud:
+            def __eq__(self, other):
+                raise AssertionError("compared")
+
+            __hash__ = object.__hash__
+
+        assert O._nothing([None, None]) and O._all_none([None], [])
+        assert not O._nothing([None, Loud()])
+        assert not O._all_none([None], [Loud()])
+        assert O._has_values([[None, Loud(), None], [None, None, 1.0]]) == [
+            False,
+            True,
+            True,
+        ]

@@ -652,7 +652,12 @@ def solved(error) -> np.ndarray:
 
 
 def results(
-    inputs: Inputs, solutions: dict, readings: dict, *, held_depth=None
+    inputs: Inputs,
+    solutions: dict,
+    readings: dict,
+    *,
+    held_depth=None,
+    pick_rows=None,
 ) -> dict[str, pd.DataFrame]:
     """
     New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
@@ -668,16 +673,21 @@ def results(
     a weight above 0 as used; RMS, gap and closest distance in degrees)
     and comments with the model depth, depth datum, principal errors,
     remark and quality letter (`quality_columns()` reads them back).
+    ``pick_rows``, where known, are the rows of ``inputs.picks`` of the
+    readings; otherwise they are found by event and pick id.
     """
     s = solutions
     # Arrivals by event, in the order the catalog lists the picks (the
     # reference wrapper's readings come in hyp2000's output order).
     picks = inputs.picks
-    rows = pd.MultiIndex.from_arrays([picks["event"], picks["pick_id"]])
-    pos = rows.get_indexer(
-        pd.MultiIndex.from_arrays([readings["event"], readings["pick_id"]])
-    )
-    assert (pos >= 0).all(), "readings of unknown picks"
+    if pick_rows is None:
+        rows = pd.MultiIndex.from_arrays([picks["event"], picks["pick_id"]])
+        pos = rows.get_indexer(
+            pd.MultiIndex.from_arrays([readings["event"], readings["pick_id"]])
+        )
+        assert (pos >= 0).all(), "readings of unknown picks"
+    else:
+        pos = np.asarray(pick_rows, dtype=np.int64)
     listed = picks["listed"].to_numpy(dtype=np.int64)[pos]
     order = np.lexsort((listed, np.asarray(readings["event"], dtype=np.int64)))
     r = {k: np.asarray(v)[order] for k, v in readings.items()}

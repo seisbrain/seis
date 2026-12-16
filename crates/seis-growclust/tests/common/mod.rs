@@ -866,7 +866,8 @@ pub fn synthetic(spec: &SynthSpec) -> Synthetic {
                     syn.xcor
                         .rxcor
                         .push(((0.5 + 0.5 * normal.uniform()) * 1e3).round() / 1e3);
-                    syn.xcor.phase.push(ph.code());
+                    syn.xcor.phase.push(ph.index());
+                    syn.xcor.otc.push(0.0);
                 }
             }
         }

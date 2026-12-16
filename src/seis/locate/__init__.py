@@ -11,8 +11,11 @@ One subpackage per program, imported by name:
   clustering of differential times.
 - `seis.locate.hypodd` (``hdd``): double-difference relative relocation.
 
-The relocation programs share the differential time table:
-`catalog_differential_times()` makes it from catalog picks and
+The relocation programs share their inputs: `events_table()` gives the
+starting locations of a catalog as the events table that their
+``relocate_tables`` take, `catalog_differential_times()` makes the
+differential time table from catalog picks (its columns are in the
+[io guide](../user-guide/io.qmd#differential-times)) and
 `check_differential_times()` validates one, such as cross-correlation
 times of `seis.waveform.correlation_differential_times()`.
 
@@ -28,6 +31,10 @@ relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt
 ```
 """
 
-from seis.core._relative import catalog_differential_times, check_differential_times
+from seis.core._relative import (
+    catalog_differential_times,
+    check_differential_times,
+    events_table,
+)
 
-__all__ = ["catalog_differential_times", "check_differential_times"]
+__all__ = ["catalog_differential_times", "check_differential_times", "events_table"]

@@ -14,9 +14,9 @@ from seis import examples
 from seis.core.grid import station_label, travel_time
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
+from seis.locate import events_table
 from seis.locate.growclust import (
     MissingStationWarning,
-    events_table,
     relocate,
     relocate_tables,
 )

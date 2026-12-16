@@ -58,7 +58,7 @@ def synthetic_arrays():
     """Event, station and pick columns of :func:`exact_dataset`, and the
     picks' rows."""
     dataset = exact_dataset()
-    inputs = collect(dataset.catalog, dataset.inventory, dataset.model)
+    inputs = collect(dataset.catalog, dataset.inventory)
     picks, rows = catalog_picks(inputs)
     return inputs, picks, rows
 
@@ -139,7 +139,7 @@ def write_hypodd_files(
     stations = pd.DataFrame({"code": codes, **inputs.stations})
     columns = ("id", "time", "latitude", "longitude", "depth")
     events = pd.DataFrame({k: inputs.events[k] for k in columns})
-    dt = hypodd.catalog_differential_times_arrays(
+    dt = hypodd.ph2dt_differential_times_arrays(
         inputs.events, inputs.stations, picks, **PH
     )["dt"]
     ct = pd.DataFrame(

@@ -75,7 +75,7 @@ def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
             for k in range(n_stations):
                 da = np.hypot(sx[k] - x[a], sy[k] - y[a])
                 db = np.hypot(sx[k] - x[b], sy[k] - y[b])
-                for phase, table in ((1, tables.p), (2, tables.s)):
+                for phase, table in ((0, tables.p), (1, tables.s)):
                     dt = tt(table, da, z[a]) - tt(table, db, z[b])
                     rows.append((a, b, k, phase, dt + rng.normal(0, noise), 0.9))
     e1, e2, st, ph, dt, w = (np.array(c) for c in zip(*rows, strict=True))
@@ -87,12 +87,12 @@ def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
         station_latitude=st_lat,
         station_longitude=st_lon,
         station_elevation=np.zeros(n_stations),
-        event1=e1.astype(np.int64),
-        event2=e2.astype(np.int64),
+        event_1=e1.astype(np.int64),
+        event_2=e2.astype(np.int64),
         station=st.astype(np.int64),
         phase=ph.astype(np.int64),
         dt=dt,
-        rxcor=w,
+        cc=w,
     )
     truth = dict(latitude=true_lat, longitude=true_lon, depth=z)
     return arrays, truth
@@ -169,6 +169,8 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
                             f"smi:local/e{b}",
                             "XX",
                             names[k],
+                            "",
+                            "HHZ",
                             phase,
                             dt,
                             1.0,
@@ -182,6 +184,8 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
             "event_id_2",
             "network",
             "station",
+            "location",
+            "channel",
             "phase",
             "dt",
             "weight",

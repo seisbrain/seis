@@ -16,8 +16,8 @@ import xarray as xr
 
 from seis.core import tables as T
 from seis.core._params import reject_unknown
+from seis.core._relative import events_table
 from seis.core._uncertainty import MAD_LEVEL
-from seis.core.select import reference_origins
 from seis.core.stations import StationsLike, channel_table
 from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust.core import (
@@ -31,47 +31,6 @@ from seis.locate.growclust.core import (
     _checked,
     relocate_tables,
 )
-
-
-def _events(tables: T.EventTables) -> pd.DataFrame:
-    """
-    The events table of `relocate_tables()` from event tables: each
-    event's id and reference origin (`seis.core.select.preferred_origins()`:
-    the preferred origin, else the last), NaN or NaT where it has none.
-    """
-    ref = reference_origins(tables)
-    return pd.DataFrame(
-        {
-            "event_id": ref["event_id"].to_numpy(dtype=object),
-            "time": ref["time"].to_numpy("datetime64[ns]"),
-            **{
-                c: ref[c].to_numpy(np.float64)
-                for c in ("latitude", "longitude", "depth")
-            },
-        }
-    )
-
-
-def events_table(catalog) -> pd.DataFrame:
-    """
-    Build the events table of `seis.locate.growclust.relocate_tables()` for a catalog.
-
-    Parameters
-    ----------
-    catalog : Catalog, Event, EventTables or Mapping
-        Anything `seis.core.tables.to_tables()` reads.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per event, in catalog order: ``event_id`` (the tables'
-        event ids: an event's resource id, ``x#2`` for the second event
-        with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
-        ``longitude`` and ``depth`` (m below sea level) of each event's
-        reference origin (the preferred one, else the last; NaN or NaT
-        without one).
-    """
-    return _events(T.to_tables(catalog, read_picks=False))
 
 
 def _n_events(catalog) -> int:
@@ -347,7 +306,7 @@ def relocate(
     `seis.locate.growclust.relocate_tables()`: the cluster, cluster size, pair
     and differential-time counts and ``rms_p`` and ``rms_s`` of each event
     are in its new origin's comment. For the table call
-    ``relocate_tables(events_table(catalog), ...)``, whose
+    ``relocate_tables(seis.locate.events_table(catalog), ...)``, whose
     ``attrs["travel_time_grid"]`` also gives the 1D travel-time grid used.
 
     Without ``inplace``, ``catalog`` is not changed; an object result
@@ -411,7 +370,7 @@ def relocate(
     tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
     channels = channel_table(stations)
     table = relocate_tables(
-        _events(tables),
+        events_table(tables),
         channels,
         velocity_model,
         differential_times=differential_times,
@@ -426,4 +385,4 @@ def relocate(
     )
 
 
-__all__ = ["events_table", "origin_rows", "relocate"]
+__all__ = ["origin_rows", "relocate"]

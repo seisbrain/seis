@@ -44,11 +44,21 @@ def differential_times() -> pd.DataFrame:
             "event_id_2": ["2", "smi:x/e2", "8"],
             "network": ["NA", "", "XX"],
             "station": ["A1", "B", "C"],
+            "location": ["00", "", "10"],
+            "channel": ["HHZ", "", "EHZ"],
             "phase": ["P", "S", "P"],
             "dt": [0.125, -1.0 / 3.0, 0.0],
             "weight": [1.0, 0.5, 0.25],
             "cc": [0.9, np.nan, np.nan],
             "kind": ["cc", "ct", "cc"],
+            "origin_time_correction": [0.02, np.nan, -0.5],
+            # (every provenance column, so that round trips keep them)
+            "pick_id_1": ["smi:x/p1", "", "smi:x/p5"],
+            "pick_id_2": ["smi:x/p2", "smi:x/p4", ""],
+            "travel_time_1": [np.nan, 2.0, np.nan],
+            "travel_time_2": [np.nan, 7.0 / 3.0, np.nan],
+            "lag": [0.0125, np.nan, -0.25],
+            "n_components": [1, 2, 2],
         }
     )
 

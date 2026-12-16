@@ -178,7 +178,7 @@ relocated = grow.relocate(located, stations, model, differential_times=dt)
 check(relocated)
 ```
 
-Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import seis.locate.hypodd as hdd`): `dt = hdd.catalog_differential_times(located, stations, model)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
+Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import seis.locate.hypodd as hdd`): `dt = hdd.ph2dt_differential_times(located, stations)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
 
 ## 4. Focal mechanisms
 

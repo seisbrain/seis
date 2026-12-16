@@ -17,7 +17,9 @@ from hypodd_helpers import (
 )
 from obspy import UTCDateTime
 
+import seis.io as aio
 import seis.locate.hypodd as hypodd
+from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 
@@ -182,7 +184,7 @@ def test_published_formats_round_trip(formats, tmp_path):
 
 def test_relocation_outputs_round_trip(tmp_path, arrays):
     inputs, picks, _ = arrays
-    p = hypodd.catalog_differential_times_arrays(
+    p = hypodd.ph2dt_differential_times_arrays(
         inputs.events,
         inputs.stations,
         picks,
@@ -350,10 +352,26 @@ def test_read_inputs_by_data_selection(tmp_path):
     raw = io.read_dt_cc(tmp_path / "dt.cc", events, stations)
     known = raw["origin_time_correction"].notna().to_numpy()
     assert 0 < known.sum() < len(raw) and np.isnan(OTC).any()
+    # dt as measured and the OTC beside it, as in every differential-time
+    # table; consumers subtract it once (before: dt held DT - OTC and the
+    # OTC was dropped).
+    got = cc["differential_times"]
+    np.testing.assert_array_equal(got["dt"], raw["dt"][known])
+    np.testing.assert_array_equal(
+        got["origin_time_correction"], raw["origin_time_correction"][known]
+    )
     np.testing.assert_allclose(
-        cc["differential_times"]["dt"],
+        travel_time_differences(got),
         (raw["dt"] - raw["origin_time_correction"])[known],
     )
+    assert (got["origin_time_correction"] != 0).any()
+    # The table of the shared schema, ids as text with the catalog's, so it
+    # round trips through CSV and Parquet unchanged.
+    assert got["event_id_1"].dtype == cc["catalog"]["events"]["event_id"].dtype
+    assert set(got["event_id_1"]) <= set(cc["catalog"]["events"]["event_id"])
+    for name in ("dt.csv", "dt.parquet"):
+        aio.write_differential_times(got, tmp_path / name)
+        pd.testing.assert_frame_equal(aio.read_differential_times(tmp_path / name), got)
     # The same as relocate_arrays on the files, unknown OTCs included.
     out = hypodd.relocate_tables(**cc)
     arrays = file_arrays(tmp_path)
@@ -414,10 +432,11 @@ def test_the_alternative_to_an_event_selection(tmp_path):
     expected = hypodd.relocate_arrays(**arrays, event_ids=ids)["events"]
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     events, dt = inputs["catalog"]["events"], inputs["differential_times"]
-    keep = events["event_id"].isin(ids)
+    text = ids.astype(str)  # (the tables' ids are text)
+    keep = events["event_id"].isin(text)
     inputs["catalog"] = {"events": events[keep]}
     inputs["differential_times"] = dt[
-        dt["event_id_1"].isin(ids) & dt["event_id_2"].isin(ids)
+        dt["event_id_1"].isin(text) & dt["event_id_2"].isin(text)
     ]
     out = hypodd.relocate_tables(**inputs)
     assert out["relocated"].all() and len(out) == len(ids)

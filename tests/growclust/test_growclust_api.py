@@ -16,6 +16,7 @@ from seis._seis import growclust as _growclust
 from shared import Unreadable
 
 from seis import locate
+from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
@@ -561,6 +562,12 @@ def test_relocate_tables_matches_the_catalog_api(dataset, dts):
         assert o.depth == pytest.approx(table["depth"][k])
         assert o.time.ns == table["time"][k].value
         assert o.quality.standard_error == table["standard_error"][k]
+    # One relocate call gives the cluster and counts too: on the origins
+    # (seis's own fields), as relocate_tables gives them.
+    own = ["cluster", "cluster_size", "n_dt_p", "n_dt_s"]
+    origins = T.to_tables(cat).origins.query("preferred")
+    np.testing.assert_array_equal(origins[own].to_numpy(), table[own].to_numpy())
+    assert cat[0].preferred_origin().extra.cluster_size.value == 12.0
     # A plain events table goes to relocate_tables, not relocate.
     with pytest.raises(
         TypeError, match=r"use seis\.locate\.growclust\.relocate_tables"

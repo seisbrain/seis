@@ -71,7 +71,8 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         confidence level 50 (a MAD is the half-width of the central half of
         the bootstrap locations; a Gaussian's is 0.6745 sigma), horizontal
         without one (the quadrature sum of the east and north MADs, which
-        is no percentile of the horizontal offsets), and a comment with the
+        is no percentile of the horizontal offsets), seis's own ``cluster``,
+        ``cluster_size``, ``n_dt_p`` and ``n_dt_s``, and a comment with the
         cluster number and size and the pair and differential-time counts
         and residuals. Each becomes its event's preferred origin.
     """
@@ -103,6 +104,10 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         depth_confidence_level=at_mad(z),
         time_uncertainty=t,
         time_confidence_level=at_mad(t),
+        **{
+            k: rows[k].to_numpy(dtype=np.float64)
+            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
+        },
         comments=[_comment(r) for r in rows.itertuples(index=False)],
     )
 

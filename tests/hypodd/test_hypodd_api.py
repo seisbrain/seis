@@ -676,6 +676,11 @@ def test_tables_in_and_out(dataset):
     np.testing.assert_array_equal(new["latitude"], frame["latitude"])
     np.testing.assert_array_equal(new["depth"], frame["depth"])
     np.testing.assert_array_equal(new["depth_uncertainty"], frame["depth_uncertainty"])
+    # The cluster, its size and the counts, on the origins as in the frame.
+    own = ["cluster", "cluster_size", "n_dt_p", "n_dt_s"]
+    np.testing.assert_array_equal(new[own].to_numpy(), frame[own].to_numpy())
+    assert (frame["cluster_size"] == len(frame)).all()
+    assert out[0].preferred_origin().extra.n_dt_p.value == frame["n_dt_p"][0]
     assert len(tables.origins) == len(frame)
     # The same differential times from tables (a mapping of DataFrames) as
     # from the catalog.

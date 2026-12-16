@@ -480,7 +480,8 @@ def results(
     `seis.locate.hypodd.relocate_tables()` table: an origin (depth in m below
     sea level; the errors, 1.96 sigma, as uncertainties at the 95%
     confidence level) that becomes the preferred origin of each relocated
-    event, with a comment on its cluster and data and the arrivals of the
+    event, with seis's own ``cluster``, ``cluster_size``, ``n_dt_p`` and
+    ``n_dt_s``, a comment on its cluster and data and the arrivals of the
     origin it started from (`seis.locate._relocated.carried_arrivals()`:
     the picks, phases and weights in ``tables``, with distances and
     azimuths from the new epicentre to ``stations``), and a comment on each
@@ -521,6 +522,10 @@ def results(
         depth_confidence_level=at_95(z),
         time_uncertainty=t,
         time_confidence_level=at_95(t),
+        **{
+            k: moved[k].to_numpy(dtype=np.float64)
+            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
+        },
         comments=[(_comment(r),) for r in moved.itertuples(index=False)],
     )
     failed = frame[~frame["relocated"].to_numpy() & (frame["status"] != SKIPPED)]

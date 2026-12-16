@@ -721,6 +721,7 @@ ORIGIN_COLUMNS = (
     "status",
     "reason",
     "cluster",
+    "cluster_size",
     "n_dt_p",
     "n_dt_s",
     "n_cc_p",
@@ -847,6 +848,13 @@ def _run(
     return inputs, frame
 
 
+def _cluster_sizes(cluster: np.ndarray, relocated: np.ndarray) -> np.ndarray:
+    """The number of relocated events in each event's cluster (0 without
+    one)."""
+    sizes = pd.Series(cluster[relocated]).value_counts()
+    return pd.Series(cluster).map(sizes).fillna(0).to_numpy(dtype=np.int64)
+
+
 def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     """One row per event of the tables: the relocated origins, and the
     reference origins of the events not relocated."""
@@ -905,6 +913,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
             "status": status,
             "reason": pd.array(reason, dtype="str"),
             "cluster": cluster,
+            "cluster_size": _cluster_sizes(cluster, ok),
             "n_dt_p": spread(ev["n_cc_p"] + ev["n_ct_p"], 0, np.int64),
             "n_dt_s": spread(ev["n_cc_s"] + ev["n_ct_s"], 0, np.int64),
             **{
@@ -1021,7 +1030,8 @@ def relocate_tables(
         bootstrap MAD, not a 95% half-width; `relocate()` writes these errors with
         ``confidence_level`` 95. Then ``relocated``, ``status`` (see
         `STATUS`; -1 for events skipped for an incomplete origin) and
-        ``reason`` (empty for relocated events); the ``cluster`` (-1 when none); the
+        ``reason`` (empty for relocated events); the ``cluster`` (-1 when none) and
+        ``cluster_size`` (its number of relocated events, 0 without one); the
         numbers of P and S differential times used, all data (``n_dt_p``, ``n_dt_s``, as
         in `seis.locate.growclust`) and by kind (``n_cc_p``, ``n_cc_s``
         cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by

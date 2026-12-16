@@ -397,7 +397,8 @@ def _check_polarity(data: _Data) -> str:
 
 
 def _check_seisbench(data: _Data) -> str:
-    if importlib.util.find_spec("seisbench") is None:
+    spec = importlib.util.find_spec("seisbench")
+    if spec is None or spec.origin is None:  # absent, or a bare seisbench/ folder
         raise _Skip("skipped (optional): seisbench is not installed")
     sbu = importlib.import_module("seisbench.util")  # a broken install fails
     import obspy

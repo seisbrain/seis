@@ -24,7 +24,8 @@ import seis.test as stest
 import seis.waveform as wf
 from seis.test import _selftest
 
-HAS_SEISBENCH = importlib.util.find_spec("seisbench") is not None
+_SPEC = importlib.util.find_spec("seisbench")
+HAS_SEISBENCH = _SPEC is not None and _SPEC.origin is not None
 
 #: Every program and module the self-test must cover.
 REQUIRED = {
@@ -222,9 +223,24 @@ def test_seisbench_is_optional():
     assert result["detail"][0] == "skipped (optional): seisbench is not installed"
 
 
+def test_a_seisbench_folder_is_not_an_install(tmp_path):
+    """A folder named seisbench on the path (as tests/seisbench) is a
+    namespace package, not SeisBench: the check skips."""
+    (tmp_path / "seisbench").mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.syspath_prepend(str(tmp_path))
+        mp.delitem(sys.modules, "seisbench", raising=False)
+        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
+        result = stest.test(verbose=False)
+    if HAS_SEISBENCH:  # the installed package comes before a namespace one
+        assert result["status"].tolist() == ["ok"]
+    else:
+        assert result["status"].tolist() == ["skipped"]
+
+
 def test_a_broken_seisbench_fails():
     """Installed but not importable is a failure, not a skip."""
-    spec = importlib.machinery.ModuleSpec("seisbench", None)
+    spec = importlib.machinery.ModuleSpec("seisbench", None, origin="installed")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_selftest.importlib.util, "find_spec", lambda name: spec)
         mp.setitem(sys.modules, "seisbench.util", None)
@@ -273,7 +289,9 @@ def test_seisbench_conversions_with_stand_ins():
     util = types.ModuleType("seisbench.util")
     util.Pick, util.Detection = _Pick, _Detection
     package = types.ModuleType("seisbench")
-    package.__spec__ = importlib.machinery.ModuleSpec("seisbench", None)
+    package.__spec__ = importlib.machinery.ModuleSpec(
+        "seisbench", None, origin="stand-in"
+    )
     package.util = util
     with pytest.MonkeyPatch.context() as mp:
         mp.setitem(sys.modules, "seisbench", package)

@@ -200,11 +200,13 @@ def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
     )
 
 
-def _station_rows(stations: StationsLike):
+def _station_rows(stations: StationsLike, *, warn: bool = True):
     """
     label: (latitude, longitude, z m) of each grid label (``NET_STA_LOC``),
     at its first channel's receiver (`seis.core.stations.receiver_elevation()`),
-    with one warning for labels whose channels are at different positions.
+    with one warning (unless not ``warn``) for labels whose channels are at
+    different positions; and the ``(n, 3)`` latitude, longitude and z of
+    every channel epoch, which size the grids and the search.
     """
     table = channel_table(stations)
     labels = [
@@ -213,14 +215,19 @@ def _station_rows(stations: StationsLike):
             table["network"], table["station"], table["location"], strict=True
         )
     ]
-    warn_split_positions(labels, table, "grid label")
-    z = -receiver_elevation(table)
+    if warn:
+        warn_split_positions(labels, table, "grid label")
+    every = np.column_stack(
+        [
+            table["latitude"].to_numpy(dtype=np.float64),
+            table["longitude"].to_numpy(dtype=np.float64),
+            -receiver_elevation(table),
+        ]
+    )
     rows = {}
-    for label, lat, lon, depth in zip(
-        labels, table["latitude"], table["longitude"], z, strict=True
-    ):
-        rows.setdefault(label, (float(lat), float(lon), float(depth)))
-    return rows
+    for label, position in zip(labels, every, strict=True):
+        rows.setdefault(label, tuple(map(float, position)))
+    return rows, every
 
 
 #: Keywords that size the grids of a 1D model; a 3D model's grids are on
@@ -597,8 +604,10 @@ def _travel_time_grids(
     directory,
     max_memory,
     solver,
+    warn=True,
 ):
-    """`travel_time_grids()`, with angles `travel_time_angle_grids()`."""
+    """`travel_time_grids()`, with angles `travel_time_angle_grids()`
+    (``warn``: warn about labels with channels at several positions)."""
     velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     three_d = _is_3d(velocity_model)
     if three_d:
@@ -639,10 +648,10 @@ def _travel_time_grids(
     if directory is not None:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
-    # the grids' size and projection come from all stations, so grids
-    # computed for some of them are those of all (and cover locate's
-    # default search volume)
-    rows = _station_rows(stations)
+    # the grids' size and projection come from all stations (every channel
+    # epoch), so grids computed for some of them are those of all (and
+    # cover locate's default search volume)
+    rows, every = _station_rows(stations, warn=warn)
     if labels is None:
         lab = list(rows)
     else:
@@ -653,21 +662,21 @@ def _travel_time_grids(
         lab = [k for k in rows if k in wanted]
     if not lab:
         raise ValueError("no stations")
-    lat = np.array([v[0] for v in rows.values()])
-    lon = np.array([v[1] for v in rows.values()])
-    z = np.array([v[2] for v in rows.values()])
+    lat, lon, z = every.T
     if projection is None:
         projection = _centre_projection(lat, lon)
     projection = as_projection(projection)
     assert projection is not None  # (not None in, not None out)
     x, y = projection.to_xy(lat, lon)
-    outside = [k for k, a, b in zip(rows, x, y, strict=True) if not np.isfinite(a + b)]
-    if outside:
+    sources = np.array([rows[k] for k in lab])
+    sx, sy = projection.to_xy(sources[:, 0], sources[:, 1])
+    outside = [k for k, a, b in zip(lab, sx, sy, strict=True) if not np.isfinite(a + b)]
+    if outside or not np.isfinite(x + y).all():
         raise ValueError(
             f"stations outside the domain of projection {projection.to_string()!r}: "
-            f"{outside}"
+            f"{outside or 'other channels or epochs'}"
         )
-    xyz = np.column_stack([x, y, z])[np.isin(list(rows), lab)]
+    xyz = np.column_stack([sx, sy, sources[:, 2]])
     if not three_d:
         models, origin, spacings = _layer_inputs(
             velocity_model,
@@ -1614,14 +1623,12 @@ def locate(
     # The projection, search grid and depths come from the stations and
     # the parameters only, so an event's location does not depend on the
     # other events of the call (convention 12).
-    every = _station_rows(receivers)
-    lat = np.array([v[0] for v in every.values()])
-    lon = np.array([v[1] for v in every.values()])
+    _, every = _station_rows(receivers, warn=False)
+    lat, lon, az = every.T
     if projection is None:
         projection = _centre_projection(lat, lon)
     lab = list(dict.fromkeys(picks["label"]))
     ax, ay = projection.to_xy(lat, lon)
-    az = np.array([v[2] for v in every.values()])
     if search_grid is None:
         if max_depth is None:
             max_depth = (
@@ -1645,8 +1652,23 @@ def locate(
         # the phases the model has velocities of; picks of the others have
         # no grid
         phases = [p for p in wanted if _MODEL_VARIABLE[p] in model.data_vars]
-        computed = travel_time_angle_grids(
-            receivers, model, phases=phases, labels=lab, solver=solver
+        computed = _travel_time_grids(
+            receivers,
+            model,
+            True,
+            projection=None,
+            phases=phases,
+            grid_spacing=None,
+            margin=None,
+            max_distance=None,
+            max_depth=None,
+            top=None,
+            mode=None,
+            labels=lab,
+            directory=None,
+            max_memory=None,
+            solver=solver,
+            warn=False,
         )
         grids = list(computed.values())
     elif grids is None:
@@ -1666,18 +1688,23 @@ def locate(
         top = min(
             origin[2], math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         )
-        computed = travel_time_angle_grids(
+        computed = _travel_time_grids(
             receivers,
             velocity_model,
+            True,
             projection=projection,
             phases=wanted,
             grid_spacing=grid_spacing,
+            margin=None,
             max_distance=1.05 * reach + 2 * grid_spacing,
             max_depth=bottom + grid_spacing,
             top=top,
             mode="2D",
             labels=lab,
+            directory=None,
+            max_memory=None,
             solver=solver,
+            warn=False,
         )
         grids = list(computed.values())
 

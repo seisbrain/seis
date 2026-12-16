@@ -206,7 +206,8 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
     depth = refs["depth"].to_numpy(dtype=np.float64)[p]
     st_lat = joined["latitude"].to_numpy(dtype=np.float64)[keep]
     st_lon = joined["longitude"].to_numpy(dtype=np.float64)[keep]
-    elevation = receiver_elevation(joined)[keep]
+    # a missing elevation is sea level
+    elevation = receiver_elevation(joined.fillna({"elevation": 0.0}))[keep]
     epi, az, _ = gps2dist_azimuth(lat, lon, st_lat, st_lon)
     return Geometry(
         keep=keep,

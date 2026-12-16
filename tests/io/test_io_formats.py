@@ -329,6 +329,29 @@ def test_stationxml_of_a_station_without_channels(tmp_path):
     assert got[["network", "station", "channel"]].values.tolist() == [["XX", "B", ""]]
 
 
+@pytest.mark.parametrize("name", ["s.xml", "s.csv", "s.parquet"])
+def test_epochs_round_trip(tmp_path, name):
+    """Channel epochs, and the epochs of a station without channels, are
+    kept (finding 11)."""
+    split = pd.Timestamp("2010-01-01")
+    df = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": ["A", "A", "B", "B"],
+            "channel": ["HHZ", "HHZ", "", ""],
+            "latitude": [1.0, 2.0, 3.0, 4.0],
+            "longitude": 0.0,
+            "elevation": 0.0,
+            "start_date": [pd.NaT, split, pd.Timestamp("2000-01-01"), split],
+            "end_date": [split, pd.NaT, split, pd.NaT],
+        }
+    )
+    aio.write_stations(df, tmp_path / name)
+    got = aio.read_stations(tmp_path / name)
+    want = channel_table(df)
+    pd.testing.assert_frame_equal(got, want)
+
+
 def test_inventories_write_as_they_are(tmp_path, synthetic):
     inv = synthetic.inventory
     assert stationxml.inventory_of(inv) is inv

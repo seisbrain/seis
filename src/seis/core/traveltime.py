@@ -67,8 +67,9 @@ def first_arrival(
     model, `seis.core.velocity.layered_model()`) from a
     source at ``source_depth`` m to a receiver at ``receiver_depth`` m and
     epicentral ``distance`` m (flat earth). Direct waves and head waves
-    along every faster interface at or below the source are considered,
-    so the time is continuous in the source depth: a source exactly on an
+    along every faster layer are considered (along its top at or below the
+    source, or along its bottom at or above the receiver), so the time is
+    continuous in the source and receiver depths: a source exactly on an
     interface has the head wave along it. The takeoff angle follows
     QuakeML: degrees from the downward vertical, so upgoing rays have
     angles above 90.
@@ -97,19 +98,25 @@ def first_arrival(
         # leaving upward into the deepest slab
         best_takeoff = 180.0 - math.degrees(math.asin(min(1.0, p * v[-1])))
 
-    # Head waves along the top of each faster layer at or below the source.
+    # Head waves along each layer faster than the layers its rays cross:
+    # along its top, at or below the source, or along its bottom, at or
+    # above the receiver (a buried receiver under a fast lid).
+    bottoms = np.append(tops[1:], np.inf)
     for j in range(len(vel)):
-        z_ref = tops[j]
-        if z_ref < source_depth:
+        if tops[j] >= source_depth:
+            z_ref, down = tops[j], True
+        elif bottoms[j] <= receiver_depth:
+            z_ref, down = bottoms[j], False
+        else:
             continue
         v_ref = vel[j]
-        h_down, v_down = _slabs(tops, vel, source_depth, z_ref)
-        h_up, v_up = _slabs(tops, vel, receiver_depth, z_ref)
-        if np.any(v_down >= v_ref) or np.any(v_up >= v_ref):
+        h_src, v_src = _slabs(tops, vel, *sorted((source_depth, z_ref)))
+        h_rec, v_rec = _slabs(tops, vel, *sorted((receiver_depth, z_ref)))
+        if np.any(v_src >= v_ref) or np.any(v_rec >= v_ref):
             continue
         p = 1.0 / v_ref
-        hh = np.concatenate([h_down, h_up])
-        vv = np.concatenate([v_down, v_up])
+        hh = np.concatenate([h_src, h_rec])
+        vv = np.concatenate([v_src, v_rec])
         cos = np.sqrt(1.0 - (p * vv) ** 2)
         x_crit = np.sum(hh * p * vv / cos)
         if distance < x_crit:
@@ -117,8 +124,12 @@ def first_arrival(
         t = distance * p + float(np.sum(hh * cos / vv))
         if t < best_t:
             best_t = t
-            # leaving downward into the first slab below (along the
-            # interface for a source on it)
-            v_leave = v_down[0] if len(v_down) else v_ref
-            best_takeoff = math.degrees(math.asin(p * v_leave))
+            # leaving the source into the slab next to it (along the
+            # interface for a source on it), down or up
+            if not len(v_src):
+                best_takeoff = 90.0
+            elif down:
+                best_takeoff = math.degrees(math.asin(p * v_src[0]))
+            else:
+                best_takeoff = 180.0 - math.degrees(math.asin(p * v_src[-1]))
     return best_t, best_takeoff

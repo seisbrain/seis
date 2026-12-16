@@ -30,7 +30,7 @@ Every program finds a pick's receiver with the same rule (`seis.core.stations.St
 - **Match:** the pick's channel (network, station, location, channel), else its location (a SeisBench pick names no channel), else its station. The pick keeps its own codes.
 - **Epochs:** of a channel with several epochs, the one containing the pick's time.
 - **Conflicts:** candidates at different positions (more than 1 m apart) match nothing, with a `StationPositionWarning`: give channel codes, pick times or an inventory of one epoch.
-- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program. HypoDD and GrowClust have one position per station, NonLinLoc and Octo one per location: they take the first listed and warn if its channels or epochs differ.
+- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does). HypoDD and GrowClust have one position per station, the first listed channel's; NonLinLoc and Octo one per location, its first pick's receiver. Each warns when the channels or epochs of one differ.
 
 ## Velocity models and grids
 

@@ -462,7 +462,7 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
     from scipy.sparse.csgraph import dijkstra
 
     tops = model["depth"].values
-    levels = np.unique([receiver, source, *tops[(tops >= receiver)]])
+    levels = np.unique([receiver, source, *tops])
     xs = np.linspace(0.0, distance, n)
     ii, jj = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
     rows, cols, cost = [], [], []
@@ -531,6 +531,41 @@ class TestSourceOnInterface:
             bound = _brute_force_time(self.model, source, distance)
             # the grid's paths are slower than the exact one by under 0.5 ms
             assert t <= bound + 1e-9 and bound - t < 5e-4
+
+    #: A fast lid over slower layers.
+    lid = layered_model(
+        [0.0, 1000.0, 3000.0], [8000.0, 4000.0, 6000.0], [4600.0, 2300.0, 3400.0]
+    )
+
+    @pytest.mark.parametrize(
+        "source, receiver",
+        [
+            (s, r)
+            for r in (1000.0, 1500.0, 3000.0)
+            for s in (1500.0, 2999.0, 3000.0, 3001.0, 6000.0)
+            if s >= r
+        ],
+    )
+    def test_receivers_under_a_fast_lid(self, source, receiver):
+        # the head wave along the lid's base, above the receiver
+        for distance in (500.0, 5000.0, 20000.0):
+            t = traveltime.first_arrival(self.lid, source, distance, "P", receiver)[0]
+            bound = _brute_force_time(self.lid, source, distance, receiver)
+            assert t <= bound + 1e-9 and bound - t < 5e-4
+
+    def test_continuous_in_an_inversion(self):
+        # Codex review: source on and just below an interface over a slower
+        # layer, with the receiver on the interface
+        m = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        times = [
+            traveltime.first_arrival(m, z, 6000.0, receiver_depth=1000.0)[0]
+            for z in (1000.0, 1000.001)
+        ]
+        assert times[0] == pytest.approx(1.0)
+        assert abs(times[1] - times[0]) < 1e-6
+        # leaving upward, to travel along the base of the faster layer
+        _, takeoff = traveltime.first_arrival(m, 1500.0, 9000.0, receiver_depth=1200.0)
+        assert takeoff == pytest.approx(180.0 - math.degrees(math.asin(4 / 6)))
 
     def test_receiver_and_source_on_one_interface(self):
         # horizontal ray along the faster side of the interface

@@ -361,6 +361,22 @@ def test_station_elevation_sets_the_datum(dataset, dts):
     assert not np.allclose(d0, d1)
 
 
+def test_the_datum_is_at_the_sensors(dataset, dts):
+    """Sensors 1000 m down at stations 1000 m up are at sea level: the
+    datum is the mean elevation of the sensors (finding 5)."""
+    table = channel_table(dataset.inventory)
+    buried = table.assign(elevation=1000.0, depth=1000.0)
+    _, res = with_arrays(
+        relocate,
+        dataset.catalog,
+        buried,
+        dataset.model,
+        differential_times=dts,
+        **SHIFTS,
+    )
+    assert res["datum"] == 0.0
+
+
 def test_lower_level_functions():
     arrays, truth = cluster_arrays(n_events=10, noise=0.0)
     out = relocate_arrays(**arrays, tables=small_tables())

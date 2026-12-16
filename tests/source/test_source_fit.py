@@ -400,6 +400,9 @@ def test_geometry_uses_the_instrument_and_its_burial_depth():
     np.testing.assert_allclose(
         geo.distance, [np.hypot(epi[0], 5100.0), np.hypot(epi[1], 5000.0)]
     )
+    # a missing elevation is sea level
+    unknown = C.geometry(rows, refs, chan.assign(elevation=np.nan))
+    np.testing.assert_allclose(unknown.elevation, [-200.0, 0.0])
 
 
 def test_station_magnitudes_round_trip(tmp_path):

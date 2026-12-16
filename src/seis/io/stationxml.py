@@ -30,8 +30,8 @@ def inventory_of(stations) -> Inventory:
     ``stations`` as an ObsPy Inventory: an Inventory as it is; a station or
     channel table (`seis.core.stations.channel_table()`) as networks
     of stations of channels with the table's coordinates and epochs (a row
-    with an empty channel code is a station without channels; a station's
-    coordinates are its first row's).
+    with an empty channel code is a station without channels, one station
+    per epoch; a station's coordinates are its first row's).
     """
     if isinstance(stations, Inventory):
         return stations
@@ -55,15 +55,29 @@ def inventory_of(stations) -> Inventory:
                 for r in ch.to_dict("records")
                 if r["channel"]
             ]
-            out.append(
+            if channels:
+                out.append(
+                    Station(
+                        sta,
+                        latitude=first.latitude,
+                        longitude=first.longitude,
+                        elevation=first.elevation,
+                        channels=channels,
+                    )
+                )
+                continue
+            # a station without channels: one per epoch
+            out += [
                 Station(
                     sta,
-                    latitude=first.latitude,
-                    longitude=first.longitude,
-                    elevation=first.elevation,
-                    channels=channels,
+                    latitude=r["latitude"],
+                    longitude=r["longitude"],
+                    elevation=r["elevation"],
+                    start_date=_date(r["start_date"]),
+                    end_date=_date(r["end_date"]),
                 )
-            )
+                for r in ch.to_dict("records")
+            ]
         networks.append(Network(net, stations=out))
     return Inventory(networks=networks, source="seis")
 

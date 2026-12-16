@@ -352,11 +352,12 @@ def _run_with_stations(prog: Program, stations):
 def test_receivers_are_at_the_sensor(prog):
     """
     Every program places a receiver at the station elevation less the
-    channel's burial depth (finding 5): sensors 512 m down at stations
-    512 m up give the results of sensors at the surface.
+    channel's burial depth (finding 5): sensors 512 m down at every other
+    station, 512 m up, give the results of sensors at the surface.
     """
     table = channel_table(prog.data().inventory)
-    buried = table.assign(elevation=table["elevation"] + 512.0, depth=512.0)
+    depth = 512.0 * (pd.factorize(table["station"])[0] % 2)
+    buried = table.assign(elevation=table["elevation"] + depth, depth=depth)
     assert (buried["elevation"] - buried["depth"] == table["elevation"]).all()
     assert_same_summary(
         prog.summary(_run_with_stations(prog, buried)),

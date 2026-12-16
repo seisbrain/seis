@@ -32,7 +32,7 @@ from typing import Any, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
-from obspy import Inventory
+from obspy import Inventory, UTCDateTime
 
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
@@ -66,6 +66,8 @@ _CODES = ["network", "station", "location", "channel"]
 _EPOCH = ["start_date", "end_date"]
 _NAT = np.iinfo(np.int64).min
 _M_PER_DEG = 6371000.0 * np.pi / 180.0
+#: Picks resolved at a time against channels of several epochs.
+_BATCH = 65536
 
 
 def channel_table(stations: StationsLike) -> pd.DataFrame:
@@ -157,13 +159,19 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     for col in ("latitude", "longitude", "elevation"):
         df[col] = pd.to_numeric(df[col]).astype("float64")
     df["depth"] = pd.to_numeric(df["depth"]).astype("float64").fillna(0.0)
-    for col in _EPOCH:
-        # an epoch bound outside datetime64[ns] (StationXML's 2599 or 3000
-        # for "open") is open
-        df[col] = checked_ns(df[col].to_numpy(dtype=object))[0].view("datetime64[ns]")
+    start, early_start, late_start = _bounds(df["start_date"])
+    end, early_end, late_end = _bounds(df["end_date"])
+    # a start before datetime64[ns] or an end after it (StationXML's 2599 or
+    # 3000 for "open") is open; an epoch wholly outside it is left out
+    df["start_date"] = np.where(early_start, _NAT, start).view("datetime64[ns]")
+    df["end_date"] = np.where(late_end, _NAT, end).view("datetime64[ns]")
+    df = df[~(late_start | early_end)]
     repeated = df.duplicated([*_CODES, "start_date"]).to_numpy()
     if repeated.any():
-        moved = _off_first(df, keys(df, *_CODES, "start_date"))
+        epoch = pd.MultiIndex.from_arrays(
+            [keys(df, *_CODES), df["start_date"].to_numpy().view(np.int64)]
+        )
+        moved = _off_first(df, pd.factorize(epoch)[0])
         aw.warn_events(
             aw.StationPositionWarning,
             "listed twice for one epoch at different positions; the first listed kept",
@@ -171,6 +179,24 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
             noun="channel(s)",
         )
     return df[~repeated].reset_index(drop=True)
+
+
+def _after_range(value) -> bool:
+    """Whether a time outside ``datetime64[ns]`` is after it."""
+    try:
+        return UTCDateTime(value).timestamp > 0
+    except Exception:  # (anything UTCDateTime cannot read: a number)
+        return float(value) > 0
+
+
+def _bounds(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Nanoseconds of epoch bounds (int64, NaT for missing and out of
+    range) and the masks of those before and after ``datetime64[ns]``."""
+    objects = values.to_numpy(dtype=object)
+    ns, bad = checked_ns(objects)
+    late = np.zeros(len(ns), dtype=bool)
+    late[bad] = [_after_range(v) for v in objects[bad]]
+    return ns, bad & ~late, late
 
 
 def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
@@ -195,7 +221,8 @@ def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
 def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     """
     The elevation of each row's sensor: its ``elevation`` less its burial
-    ``depth`` (m above sea level; a missing depth counts as 0).
+    ``depth`` (m above sea level; a missing depth counts as 0, a missing
+    elevation gives NaN).
 
     Every program places receivers at this elevation; programs with one
     elevation per station take it from the station's channel (see
@@ -214,7 +241,8 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
         Elevations in m (float64).
     """
     elevation = channels["elevation"].to_numpy(dtype=np.float64)
-    return elevation - np.nan_to_num(channels["depth"].to_numpy(dtype=np.float64))
+    depth = channels["depth"].to_numpy(dtype=np.float64)
+    return elevation - np.where(np.isnan(depth), 0.0, depth)
 
 
 def _seed_ids(rows: pd.DataFrame) -> list[str]:
@@ -260,7 +288,7 @@ def _off_first(rows: pd.DataFrame, key) -> np.ndarray:
     """Whether each row is at another position than the first row of its
     ``key`` (an array of keys, one per row)."""
     xyz = _xyz(rows)
-    code = pd.factorize(np.asarray(key, dtype=object))[0]
+    code = pd.factorize(np.asarray(key), use_na_sentinel=False)[0]
     first = np.unique(code, return_index=True)[1]
     return _apart(xyz, xyz[first[code]])
 
@@ -363,17 +391,26 @@ class StationLookup:
 
     def _pick(self, cands: np.ndarray, ns: np.ndarray) -> np.ndarray:
         """The row of ``cands`` for each time of ``ns`` (int64, NaT
-        missing), -1 where the candidates left are at several positions."""
-        xyz = self._xyz[cands]
-        if not _apart(xyz, xyz[0]).any():
+        missing): the first candidate whose epoch contains it (any, for a
+        time outside every epoch), -1 where the candidates left are at
+        several positions."""
+        if len(cands) == 1:
             return np.full(len(ns), cands[0], dtype=np.int64)
-        inside = (self._start[cands] <= ns[:, None]) & (ns[:, None] < self._end[cands])
-        inside &= (ns != _NAT)[:, None]
-        # a time outside every epoch keeps them all
-        inside[~inside.any(axis=1)] = True
-        first = np.argmax(inside, axis=1)
-        moved = _apart(xyz[None, :, :], xyz[first][:, None, :]) & inside
-        return np.where(moved.any(axis=1), -1, cands[first]).astype(np.int64)
+        xyz = self._xyz[cands]
+        one_place = not _apart(xyz, xyz[0]).any()
+        out = np.empty(len(ns), dtype=np.int64)
+        # in batches, so the work arrays stay small for many picks
+        for at in range(0, len(ns), _BATCH):
+            t = ns[at : at + _BATCH, None]
+            inside = (self._start[cands] <= t) & (t < self._end[cands]) & (t != _NAT)
+            inside[~inside.any(axis=1)] = True
+            first = np.argmax(inside, axis=1)
+            found = cands[first]
+            if not one_place:
+                moved = inside & _apart(xyz[None, :, :], xyz[first][:, None, :])
+                found = np.where(moved.any(axis=1), -1, found)
+            out[at : at + _BATCH] = found
+        return out
 
     def resolve(self, rows: pd.DataFrame, times=None) -> np.ndarray:
         """
@@ -401,6 +438,8 @@ class StationLookup:
             ns = np.full(n, _NAT, dtype=np.int64)
         else:
             ns = checked_ns(times)[0].reshape(-1)
+            if len(ns) != n:
+                raise ValueError(f"times: {len(ns)} values for {n} rows")
         codes = rows[_CODES].astype(object).where(rows[_CODES].notna(), "")
         code, distinct = pd.factorize(keys(codes, *_CODES))
         out = np.full(n, -1, dtype=np.int64)

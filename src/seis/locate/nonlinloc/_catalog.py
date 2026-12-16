@@ -42,7 +42,7 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     without coordinates or with an infinite or negative uncertainty are
     left out with a warning each. Also returns the stations of the grids:
     a channel table with one row per label, the receiver of the label's
-    first pick where it has picks (`grid_stations()`).
+    first pick listed first (`grid_stations()`).
     """
     ev = tables.events
     picks = phase_picks(tables, ("P", "S"), arrivals=False)
@@ -103,11 +103,13 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
 
 def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
     """
-    The channel table of the travel-time grids, one row per label
-    (``NET_STA_LOC``): the receiver of the label's first pick, else its
-    first channel. Sets each pick's ``label`` from its ``receiver`` (row
-    of ``channels``); a label whose picks have receivers at different
-    positions gives one `seis.core.warnings.StationPositionWarning`.
+    The channel table of the travel-time grids: every row of ``channels``,
+    the receiver of each label's (``NET_STA_LOC``) first pick listed first,
+    so that it is the label's grid source; the other rows size the grids
+    and the search, whichever stations are picked. Sets each pick's
+    ``label`` from its ``receiver`` (row of ``channels``); a label whose
+    picks have receivers at different positions gives one
+    `seis.core.warnings.StationPositionWarning`.
     """
     used = channels.iloc[picks["receiver"].to_numpy(dtype=np.int64)]
     picks["label"] = [
@@ -117,9 +119,14 @@ def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
         )
     ]
     warn_split_positions(picks["label"].to_numpy(dtype=object), used, "grid label")
-    nsl = ["network", "station", "location"]
-    out = pd.concat([used, channels], ignore_index=True)
-    return out.drop_duplicates(nsl).reset_index(drop=True)
+    first = np.unique(picks["receiver"].to_numpy(dtype=np.int64))
+    order = np.concatenate(
+        [
+            picks["receiver"].drop_duplicates().to_numpy(dtype=np.int64),
+            np.setdiff1d(np.arange(len(channels)), first),
+        ]
+    )
+    return channels.iloc[order].reset_index(drop=True)
 
 
 def result_rows(

@@ -60,11 +60,13 @@ def write_inputs(
     write_crh(os.path.join(workdir, "seis_s.crh"), velocity_model, "S")
 
     lookup = StationLookup(stations)
+    # each station row at the time of its first pick (its epoch)
+    first = inputs.picks.drop_duplicates("station_row").set_index("station_row")
     station_lines = []
-    for net, sta, loc, cha in inputs.stations[list(_catalog.NSLC)].itertuples(
-        index=False
+    for row, (net, sta, loc, cha) in enumerate(
+        inputs.stations[list(_catalog.NSLC)].itertuples(index=False)
     ):
-        c = lookup.get(net, sta, loc, cha)
+        c = lookup.get(net, sta, loc, cha, first["time"].get(row))
         station_lines.append(
             # the receiver's elevation, as the port gives it
             station_line(

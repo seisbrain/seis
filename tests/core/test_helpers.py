@@ -981,6 +981,44 @@ class TestEpochs:
             warnings.simplefilter("error")
             assert len(channel_table(pd.concat([df[:1], df[:1]]))) == 1
 
+    def test_epochs_beyond_datetime64(self):
+        from seis.core.stations import channel_table
+
+        df = _channels(
+            channel=["A", "B", "C", "D", "E"],
+            start_date=["1500-01-01", "2500-01-01", None, None, np.inf],
+            end_date=["2599-12-31", None, "1600-01-01", "3000-01-01", None],
+        )
+        table = channel_table(df)
+        # a start in 2500 never begins and an end in 1600 is over: left out
+        assert table["channel"].tolist() == ["A", "D"]
+        assert table[["start_date", "end_date"]].isna().all().all()
+
+    def test_open_starts_of_two_channels_are_two_epochs(self):
+        from seis.core.stations import channel_table
+
+        df = _channels(station=["A", "A", "B", "B"], latitude=[1.0, 1.0, 2.0, 2.0])
+        # each station repeated at its own position: no warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert channel_table(df)["latitude"].tolist() == [1.0, 2.0]
+
+    def test_colocated_epochs_give_the_one_of_the_time(self):
+        from seis.core.stations import StationLookup
+
+        inv = self.inventory()
+        inv[0][0].channels[1].latitude = 40.000001
+        lookup = StationLookup(inv)
+        late = lookup.get("XX", "A", "", "HHZ", UTCDateTime(2015, 1, 1))
+        assert late.latitude == 40.000001
+        assert lookup.get("XX", "A", "", "HHZ").latitude == 40.0
+
+    def test_one_time_per_row(self):
+        from seis.core.stations import StationLookup
+
+        with pytest.raises(ValueError, match="times: 2 values for 1 rows"):
+            StationLookup(self.inventory()).resolve(_rows(("", "")), [0, 1])
+
     def test_one_position_per_station(self):
         from seis.core.stations import channel_table, first_channels, station_table
 

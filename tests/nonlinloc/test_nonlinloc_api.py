@@ -289,6 +289,33 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
         nll.locate(cat, stations, synthetic.model, **kw)
 
 
+def test_default_grids_ignore_which_epochs_are_picked():
+    """A station that moved (its earlier epoch 0.5 degree away): an event
+    not picked there gets the same origin alone or with an event picked
+    there, as the grids and the search are sized from every epoch."""
+    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5.0, seed=5)
+    table = channel_table(ds.inventory)
+    moved = table["station"] == table["station"].iloc[0]
+    split = pd.Timestamp("2000-01-01")
+    stations = pd.concat(
+        [
+            table[moved].assign(latitude=table["latitude"] + 0.5, end_date=split),
+            table.assign(start_date=np.where(moved, split, pd.NaT)),
+        ],
+        ignore_index=True,
+    )
+    low = ds.catalog[0].copy()
+    low.picks = [
+        p for p in low.picks if p.waveform_id.station_code != table["station"].iloc[0]
+    ]
+    kw = dict(grid_spacing=1000.0, search_spacing=250.0)
+    alone = nll.locate(Catalog([low]), stations, ds.model, **kw)
+    both = nll.locate(Catalog([low, ds.catalog[1]]), stations, ds.model, **kw)
+    a, b = alone[0].preferred_origin(), both[0].preferred_origin()
+    for key in ("time", "latitude", "longitude", "depth"):
+        assert a[key] == b[key], key
+
+
 def test_warnings_and_skipped_data(synthetic):
     ds = synthetic
     cat = ds.catalog.copy()

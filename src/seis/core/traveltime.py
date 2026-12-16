@@ -60,7 +60,7 @@ def first_arrival(
     wave: str = "P",
     receiver_depth: float = 0.0,
 ) -> tuple[float, float]:
-    """
+    r"""
     Return the first-arrival travel time (s) and takeoff angle (degrees).
 
     Rays are traced through the constant-velocity layers of ``model`` (a 1D
@@ -73,6 +73,36 @@ def first_arrival(
     interface has the head wave along it. The takeoff angle follows
     QuakeML: degrees from the downward vertical, so upgoing rays have
     angles above 90.
+
+    Notes
+    -----
+    Depths are on the model's depth axis (m below sea level); a receiver
+    at elevation $e_r$ (`seis.core.stations.receiver_elevation()`) is at
+    ``receiver_depth`` $= -e_r$. The layers between receiver and source,
+    cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$
+    (m/s). The direct wave's ray parameter $p$ (s/m) is found by bisection
+    so that it reaches the epicentral distance $\Delta$:
+
+    $$
+    \Delta = \sum_j \frac{h_j\, p\, v_j}{\sqrt{1 - p^2 v_j^2}}, \qquad
+    T = p\,\Delta + \sum_j h_j \frac{\sqrt{1 - p^2 v_j^2}}{v_j},
+    $$
+
+    with takeoff angle $180^\circ - \arcsin(p\, v_s)$, $v_s$ the velocity at
+    the source. A head wave along a layer of velocity $v_n$, faster than
+    every layer its legs cross, arrives at or beyond the critical distance
+    $\sum_j h_j \tan i_j$ ($\sin i_j = v_j / v_n$) at
+
+    $$
+    T_n = \frac{\Delta}{v_n} + \sum_j h_j \sqrt{v_j^{-2} - v_n^{-2}},
+    $$
+
+    the sum running over the layer pieces of both legs, source to
+    refractor and refractor to receiver (a layer above the source with
+    the receiver at the surface counts twice, the usual $2 h_j$). It
+    leaves the source at $\arcsin(v_s / v_n)$ downward or
+    $180^\circ - \arcsin(v_s / v_n)$ upward. The smallest time wins. See
+    [About shared conventions](../about/conventions.qmd).
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)

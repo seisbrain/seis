@@ -10,6 +10,46 @@ Octo is seis's port of PyOcto 0.2.2 by Jannes Münchmeyer [@munchmeyer2024pyocto
 
 PyOcto searches overlapping time slices of the picks with a space-time octree. It keeps the nodes that enough picks could come from and visits those with more picks first. In a small enough node it locates the source by minimizing the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals, and repeats.
 
+## Method
+
+Pick $k$ has arrival time $t_k$ (s) at receiver $\mathbf{x}_k$, and $T_k(\mathbf{x})$ is the predicted travel time (s) of its phase from a source at $\mathbf{x}$: the model's travel time plus the receiver's correction $c_k$ (s), which is the station correction and, for a single 1D table, also an elevation correction (the receiver's height above the table's top divided by the model's surface velocity of the phase). A node $V$ is a box in space and time with widths $w_x, w_y, w_z$ (m) and $w_t$ (s).
+
+**Time slices.** The picks are cut into slices of `time_slicing` (s) starting at the first pick, each extended `time_before` (s) back; a slice with at least `n_picks` picks becomes a root node spanning the whole search volume and the slice's time. Slices are searched independently and their events merged at the end.
+
+**Picks of a node.** A pick belongs to a node when some source in the node could have produced it, up to the tolerance $\epsilon$ (`tolerance`, s) [@munchmeyer2024pyocto, eq. 1]. Octo tests this with the earliest and the latest arrival from the node:
+
+$$
+t_{\min}(V) + T^{\min}_k(V) + c_k - \epsilon \;<\; t_k \;<\; t_{\max}(V) + T^{\max}_k(V) + c_k + \epsilon,
+$$
+
+where $t_{\min}(V)$ and $t_{\max}(V)$ are the node's time bounds and $T^{\min}_k(V)$ and $T^{\max}_k(V)$ the shortest and longest model travel times from the node's space to the receiver, without $c_k$. In a homogeneous model with velocity $v$ (m/s) of the pick's phase, $T^{\min}_k = R^{\min}_k / v$ and $T^{\max}_k = \min(R^{\max}_k, R_\mathrm{cut}) / v$, with $R^{\min}_k$ and $R^{\max}_k$ the distances from the receiver to the nearest and the farthest point of the box (m) and $R_\mathrm{cut}$ the `association_cutoff_distance`; a pick with $R^{\min}_k > R_\mathrm{cut}$ is in no node. In a 1D table, they are the smallest travel time over the node's depths at its nearest epicentral distance and the largest at its farthest, read at the table's nodes (rounded outward), at the top and bottom of the depth range and at the local extrema of the table between them.
+
+**Search.** The node with the most picks is taken next (once `queue_memory_protection_dfs_size` nodes wait in the queue, new ones are searched depth first). Its picks are thinned by the distance criterion: with the stations that have picks in the slice ordered by distance from the node (from its nearest point for stations with picks in the node, from its farthest for the others), the picks of the stations beyond the last one at which at least `min_pick_fraction` of the stations so far have picks in the node are dropped. The node is dropped unless it keeps at least `n_picks` picks, `n_p_picks` stations with a P pick, `n_s_picks` stations with an S pick and `n_p_and_s_picks` stations with both. A node is split in half across its largest extent, a second of time counting as $v_0 = 5000$ m/s,
+
+$$
+\ell(V) = \max\big(w_x,\ w_y,\ w_z,\ v_0\,w_t\big),
+$$
+
+and an event is tried once $\ell(V) \le$ `min_node_size` (m). The paper names the thresholds after picks; Octo, as PyOcto, counts stations for the P, S and P-and-S thresholds.
+
+**Location.** The node's picks are located by the equal differential time (EDT) loss [@lomax2000] over the $n$ picks with a travel time, with the origin time that goes with it:
+
+$$
+L(\mathbf{x}) = \binom{n}{2}^{-1} \sum_{i<j} \Big[\big(T_i(\mathbf{x}) - T_j(\mathbf{x})\big) - \big(t_i - t_j\big)\Big]^2, \qquad t_0(\mathbf{x}) = \frac{1}{n}\sum_{k} \big(t_k - T_k(\mathbf{x})\big).
+$$
+
+With `exponential_edt=True` the loss is instead $-\binom{n}{2}^{-1}\sum_{i<j} \exp\big(-d_{ij}^2 / 2\sigma_\mathrm{EDT}^2\big)$, where $d_{ij}$ is the bracket above and $\sigma_\mathrm{EDT}$ is `edt_pick_std` (s). The search starts from the whole volume (space only): the box is split `location_split_depth` times, $L$ is evaluated at the centre of each smallest box, the search moves to the box `location_split_return` splits above the best one, and this repeats until the box is smaller than `min_node_size_location` (m); its centre and $t_0$ are the location. Octo computes the pair sum as $n \sum_k (d_k - \bar{d})^2$ with $d_k = T_k - t_k$, which is equal and linear in $n$ (see [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md)).
+
+**Pick matching.** For each station with picks in the slice and each phase, the earliest pick with residual
+
+$$
+\lvert r_k \rvert = \big\lvert t_k - t_0 - T_k(\mathbf{x}) \big\rvert < \epsilon_m
+$$
+
+is matched if no event has it yet, where $\epsilon_m$ is `pick_match_tolerance` (s). The matched picks must pass the distance criterion and the thresholds again; they are relocated and matched again, `refinement_iterations` times in all or until the picks no longer change. The event keeps its picks and their residuals $r_k$, and they are not used again in the slice.
+
+**Merging.** Of two events that share more than `max_pick_overlap` picks, the one with fewer picks is removed (the later one on a tie); then, in time order, an event within `min_interevent_time` (s) of the previous kept one replaces it only if it has more picks.
+
 ## How it was made
 
 The Rust crate `seis-octo` translates PyOcto's C++ core; `seis.associate.octo` adds `associate`, `associate_tables` and `associate_arrays` on seis's pick tables and SI units, and a compatibility layer (`OctoAssociator` and the model classes) with PyOcto's arguments and km units. Time slices run in parallel, with results identical for any number of threads. Travel-time tables come from seis's 2D eikonal solvers instead of pyrocko, and projections are seis projections instead of pyproj.

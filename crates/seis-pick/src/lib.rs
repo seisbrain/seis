@@ -50,7 +50,7 @@
 //! al. (1995) (carlSTAtrig); Swindell & Snell (1977) (Z-detector); Maeda
 //! (1985), *Zisin* 38, 365-379 (AIC); Baer & Kradolfer (1987), *BSSA*
 //! 77(4), 1437-1445; Akazawa (2004), 13th WCEE, and Leonard & Kennett
-//! (1999), *PEPI* 113, 247-256 (AR-AIC).
+//! (1999), *PEPI* 113, 247-263 (AR-AIC).
 //!
 //! **First-motion polarity** ([`polarity`]) is written from the
 //! equations of Pugh, D. J., White, R. S. & Christie, P. A. F. (2016),

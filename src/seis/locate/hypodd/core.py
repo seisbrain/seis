@@ -129,7 +129,7 @@ def ph2dt_differential_times_arrays(
     max_observations: int | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     Catalog differential times from absolute picks (ph2dt), on arrays.
 
     Parameters
@@ -193,7 +193,19 @@ def ph2dt_differential_times_arrays(
     not used.
 
     Following the user guide, delay times larger than the inter-event travel time at
-    4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers. At most `LIMITS`
+    4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:
+
+    $$
+    \left\lvert (t_k^i - t_0^i) - (t_k^j - t_0^j) \right\rvert
+    > \frac{s_{ij}}{v} + 0.5\ \mathrm{s},
+    $$
+
+    where $t_k^i - t_0^i$ and $t_k^j - t_0^j$ are the observed travel times (s) of the
+    two events at the same station and phase (pick time less catalog origin time),
+    $s_{ij}$ the hypocentral separation of the pair (m) and $v$ 4000 m/s (P) or
+    2300 m/s (S). A kept observation's ``weight`` is
+    $(\lvert w^i \rvert + \lvert w^j \rvert) / 2$, the mean magnitude of the two
+    pick weights. At most `LIMITS`
     ``["max_diff_times"]`` differential times and outliers are kept (a ValueError
     beyond).
     """
@@ -244,7 +256,7 @@ def relocate_arrays(
     lsqr_errors: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     Relocate events with HypoDD's double-difference method, on arrays.
 
     Parameters
@@ -358,6 +370,28 @@ def relocate_arrays(
 
     The LSQR error estimates of ``lsqr_errors`` are not comparable with hypoDD's (see
     the crate's PORTING.md).
+
+    In ``residuals``, the ``residual`` of a differential time of events $i$ and $j$
+    at the receiver of pick $k$ is its double difference at the final locations (s):
+
+    $$
+    dr_k^{ij} = \mathrm{dt}_k^{ij} - \left(T_k(\mathbf{x}^i) + \delta t_0^i
+    - T_k(\mathbf{x}^j) - \delta t_0^j\right),
+    $$
+
+    where $\mathrm{dt}_k^{ij}$ is the table's ``dt`` (``travel_time_1``
+    minus ``travel_time_2`` of ``catalog_dt``, or ``dt`` of ``cross_dt`` less its
+    ``origin_time_correction``),
+    $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
+    and $\delta t_0$ the change of origin time (s). Its ``weight`` is that of the last
+    iteration: the input weight times the iteration set's type weight (with its sign;
+    -9 is read as -999, and the solution uses the magnitude) times, in a set with a
+    residual cutoff, the misfit weight
+    $\max\left(0, 1 - (\lvert dr \rvert / c)^3\right)^3$, where $c$ is WRCC or WRCT
+    (s) below 1 and otherwise that factor times the median absolute deviation of the
+    class's residuals divided by 0.67449 (with $c = 0$, only an exact fit keeps its
+    weight). In such a set, data whose weight falls below 1e-5 are dropped for the
+    rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
 
     ``message`` is a pyarrow string array, as text is in every seis array result:
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
@@ -915,7 +949,7 @@ def relocate_tables(
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Relocate events with HypoDD's double-difference method into a table.
 
     Parameters
@@ -1077,7 +1111,23 @@ def relocate_tables(
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
     event, times out of range) are reported with its shared warnings, which are not
     `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster.
+    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
+    origin time) is
+
+    $$
+    e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
+    \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)}
+    \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
+    $$
+
+    where $C_{nn}$ is the diagonal element of the solution covariance
+    $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
+    iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
+    with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
+    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
+    (Waldhauser & Ellsworth, 2000, eqs. 12-13;
+    [About HypoDD](../about/hypodd.qmd#method)).
     """
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
     return _run(events_input(catalog), stations, velocity_model, options)[1]
@@ -1102,7 +1152,7 @@ def relocate(
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
 ):
-    """
+    r"""
     Relocate a catalog with HypoDD's double-difference method.
 
     Parameters
@@ -1251,7 +1301,23 @@ def relocate(
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
     event, times out of range) are reported with its shared warnings, which are not
     `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster.
+    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
+    origin time) is
+
+    $$
+    e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
+    \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)}
+    \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
+    $$
+
+    where $C_{nn}$ is the diagonal element of the solution covariance
+    $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
+    iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
+    with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
+    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
+    (Waldhauser & Ellsworth, 2000, eqs. 12-13;
+    [About HypoDD](../about/hypodd.qmd#method)).
 
     ``catalog`` is not changed. Results share unchanged objects with it; deepcopy to
     edit them: an object result has a shallow copy of every event,

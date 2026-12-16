@@ -23,18 +23,19 @@ hour (it takes about 1.7 s per hour-long trace).
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import os
 import subprocess
 import sys
 import time
 import warnings
-from pathlib import Path
 
 import numpy as np
 import obspy
-from obspy.core.inventory import Channel, Inventory, Network, Site, Station
+
+# The networks and streams of `seis benchmark --program inventory`.
+from seis.benchmark._programs.inventory import response_inventory as make_inventory
+from seis.benchmark._programs.inventory import response_stream as make_stream
 
 WORKLOADS = {
     "1 x 1 h": (1, 360_000),
@@ -42,51 +43,6 @@ WORKLOADS = {
     "1000 x 1 h": (1000, 360_000),
     "1000 x 1 min": (1000, 6_000),
 }
-T0 = obspy.UTCDateTime(2024, 1, 1)
-TEMPLATES = (
-    "signal/tests/data/RESP.NZ.CRLZ.10.HHZ",
-    "io/xseed/tests/data/RESP.XX.NR008..HHZ.130.1.100",
-)
-
-
-def make_inventory(n: int) -> Inventory:
-    base = Path(obspy.__file__).parent
-    templates = [
-        obspy.read_inventory(str(base / p))[0][0][0].response for p in TEMPLATES
-    ]
-    rng = np.random.default_rng(42)
-    stations = []
-    for i in range(n):
-        r = copy.deepcopy(templates[i % 2])
-        factor = rng.uniform(0.95, 1.05)
-        r.response_stages[0].stage_gain *= factor
-        r.instrument_sensitivity.value *= factor
-        cha = Channel("HHZ", "00", 0.0, 0.0, 0.0, 0.0, sample_rate=100.0)
-        cha.start_date, cha.response = obspy.UTCDateTime(2010, 1, 1), r
-        sta = Station(f"S{i:04d}", 0.0, 0.0, 0.0, site=Site(name=f"site {i}"))
-        sta.channels.append(cha)
-        stations.append(sta)
-    return Inventory([Network("XX", stations=stations)], source="seis benchmark")
-
-
-def make_stream(n: int, npts: int) -> obspy.Stream:
-    rng = np.random.default_rng(0)
-    return obspy.Stream(
-        [
-            obspy.Trace(
-                (rng.standard_normal(npts) * 1000).astype(np.int32),
-                header={
-                    "network": "XX",
-                    "station": f"S{i:04d}",
-                    "location": "00",
-                    "channel": "HHZ",
-                    "sampling_rate": 100.0,
-                    "starttime": T0,
-                },
-            )
-            for i in range(n)
-        ]
-    )
 
 
 def best(fn, repeat: int, setup=None) -> float:

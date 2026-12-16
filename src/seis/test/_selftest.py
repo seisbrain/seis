@@ -703,8 +703,8 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     assert (result.status != "FAILED").all()
     ```
 
-    In a CI job or a shell script, `python -m seis.test` runs the same
-    checks and exits with status 1 if one failed.
+    In a CI job or a shell script, ``seis test`` runs the same checks and
+    exits with status 1 if one failed.
     """
     data = _Data()
     rows = []
@@ -748,7 +748,7 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
 
 
 def main() -> int:
-    """`python -m seis.test`: run `test()`; 1 if a check failed, else 0."""
+    """``seis test``: run `test()`; 1 if a check failed, else 0."""
     result = test()
     return int((result["status"] == "FAILED").any())
 

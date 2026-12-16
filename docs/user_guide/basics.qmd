@@ -111,6 +111,8 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `aio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
 
+The notation of the equations in the about notes, where receivers are placed, how uncertainties become standard deviations and the sign of differential times are in [About shared conventions](../about/conventions.qmd).
+
 ## Results
 
 Every program returns the kind it was given, whatever its options, and never changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were. The result is a new object that shares unchanged objects (picks, earlier origins) with the input, so deep-copy before editing those.

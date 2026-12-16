@@ -8,7 +8,6 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import io
-import runpy
 import sys
 import types
 
@@ -342,14 +341,3 @@ def test_kagan_angle():
     assert _selftest._kagan(a, auxiliary) == pytest.approx(0.0, abs=1e-4)
     rotated = examples.double_couple_tensor(40.0, 60.0, 90.0)
     assert _selftest._kagan(a, rotated) == pytest.approx(10.0, abs=1e-6)
-
-
-@pytest.mark.parametrize(("status", "code"), [("ok", 0), ("skipped", 0), ("FAILED", 1)])
-def test_python_m_seis_test_exits_with_the_status(monkeypatch, status, code):
-    def fake():
-        return pd.DataFrame({"check": ["a", "b"], "status": ["ok", status]})
-
-    monkeypatch.setattr(_selftest, "test", fake)
-    with pytest.raises(SystemExit) as exit_:
-        runpy.run_module("seis.test", run_name="__main__")
-    assert exit_.value.code == code

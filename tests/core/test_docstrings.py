@@ -247,12 +247,16 @@ def test_griffe_parses_without_warnings(caplog):
     assert not [r.getMessage() for r in caplog.records]
 
 
-#: A call of a waveform processing method as a statement or a code span of
-#: its own, its result unused (``st.differentiate()``).
+#: A call of a Trace or Stream method that changes its object in ObsPy, as a
+#: statement or a code span of its own, its result unused
+#: (``st.differentiate()``).
 DISCARDED = re.compile(
-    r"(?:^\s*(?:>>> )?|``?)[a-z_]\w*(?:\[\d+\])?\."
+    r"(?:^\s*(?:>>> )?|``?)(?:[a-z_]\w*(?:\[\d+\])?\."
     r"(?:(?:remove_response|remove_sensitivity|differentiate|integrate|detrend"
-    r"|taper|normalize|trim|slice|merge)\(|filter\([\"'])"
+    r"|taper|normalize|trim|slice|merge|resample|decimate|interpolate|simulate"
+    r"|rotate|attach_response|cutout)\(|filter\([\"'])"
+    # List methods only on names of streams: other lists keep them.
+    r"|(?:st|stream)\d*\.(?:sort|append|extend|insert|reverse)\()"
 )
 
 
@@ -261,7 +265,7 @@ def discarded_calls(text: str) -> list[str]:
     bad, previous = [], ""
     for line in text.splitlines():
         continued = previous.rstrip().endswith(("(", "=", ",", "\\"))
-        if not continued and "inplace=True" not in line and DISCARDED.search(line):
+        if not continued and DISCARDED.search(line):
             bad.append(line.strip())
         previous = line if line.strip() else previous
     return bad
@@ -269,8 +273,8 @@ def discarded_calls(text: str) -> list[str]:
 
 def test_examples_keep_the_new_stream():
     """seis's Trace and Stream methods return a new object: the API
-    reference, the guides and the README assign it (or pass
-    ``inplace=True``), never call them for an effect in place."""
+    reference, the guides and the README assign it, never call them for an
+    effect in place."""
     root = GREAT_DOCS.parents[1]
     texts = [(name, doc_of(obj)) for name, obj in OBJECTS]
     pages = [root / "README.md", *sorted((root / "docs").rglob("*.qmd"))]

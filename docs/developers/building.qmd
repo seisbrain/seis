@@ -1,0 +1,69 @@
+---
+title: "Building and the project layout"
+---
+
+seis is a Python package with a compiled extension: Rust crates hold the numerical work, one pyo3 module (`seis._seis`) exposes them to Python, and the Python packages give them an ObsPy-level API. [maturin](https://www.maturin.rs) builds the whole as one wheel.
+
+## Build
+
+An editable install ([Running the tests](tests.qmd#set-up)) builds the extension in place. To build a release wheel, as CI does:
+
+```bash
+uvx maturin@1.16.0 build --release
+```
+
+The wheel goes to `target/wheels/` (one `cp314-abi3` wheel per platform, for CPython 3.14 and newer; free-threaded builds are not supported). Install it in a fresh environment and run the self-test against it:
+
+```bash
+uv venv --python 3.14 /tmp/seis-wheel
+uv pip install --python /tmp/seis-wheel target/wheels/seis-*.whl
+/tmp/seis-wheel/bin/python -I -m seis.test
+```
+
+The wheel needs no compiler and no system libraries: the Rust dependencies are pure Rust, and the original programs in `vendor/` are never built into it.
+
+## Build the documentation
+
+The documentation is built with [great-docs](https://posit-dev.github.io/great-docs/) and [Quarto](https://quarto.org) 1.9.18 or newer; executed pages import seis, so build from the editable install:
+
+```bash
+uv pip install matplotlib great-docs==0.18.0
+great-docs build      # the site goes to docs/_site
+```
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `crates/seis-<program>` | the Rust rewrite of one program (`seis-hash`, `seis-hypoinverse`, ...) or one shared task (`seis-waveform`, `seis-xcorr`, `seis-response`); no Python types |
+| `crates/seis-core` | Rust shared by the crates: geometry, the deterministic random numbers, the switches |
+| `crates/seis-py` | the pyo3 bindings, one file per crate, registered as `seis._seis.<program>`; `common/` holds the shared binding helpers |
+| `src/seis/<task>/<program>` | the Python API of one program, calling `seis._seis.<program>` |
+| `src/seis/core` | tables, stations, velocity models, grids and projections shared by every task |
+| `src/seis/examples` | the example datasets |
+| `src/seis/test` | the self-test, test helpers, and `seis.test.reference`, which runs the original programs |
+| `tests/<program>`, `tests/core` | Python tests; `tests/oracle_tests` the tests against the originals |
+| `fuzz/<program>` | a cargo-fuzz crate per program |
+| `vendor/` | the original programs' sources, built only by `scripts/build_reference.sh` for the oracle tests |
+| `docs/` | this site: `user_guide/`, `about/`, `developers/` and `great-docs.yml` |
+
+: Repository layout {tbl-colwidths="[30,70]"}
+
+## Task namespaces
+
+The Python packages are grouped by task; a task namespace holds its programs and the code they share, never a dispatch function such as `locate(method=...)`.
+
+| Namespace | Programs |
+|---|---|
+| `seis.waveform`, `seis.inventory` | processing, cross-correlation, dv/v; StationXML and responses |
+| `seis.io` | one reader and writer per kind of data |
+| `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` |
+| `seis.associate` | `seis.associate.octo` |
+| `seis.locate` | `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd` |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash` |
+
+: Task namespaces {tbl-colwidths="[30,70]"}
+
+## From Python to Rust
+
+A call such as `hypo.locate(catalog, stations, model)` reads the catalog into tables in Python, passes numpy arrays to the binding without copying them, releases the GIL and runs the Rust crate on seis's own thread pool, then moves the result arrays back into numpy without copying and builds the catalog of the input's kind. Every program follows the same shape: `<verb>` for catalogs, `<verb>_tables` for DataFrames where the natural input is a table, `<verb>_arrays` for numpy arrays. [Contributing](contributing.qmd) lists the conventions.

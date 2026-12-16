@@ -1,8 +1,19 @@
 """
-Test helpers: zero-copy and thread-pool checks for the bindings.
+The self-test, and test helpers for the bindings.
 
-The original programs, run as oracles for the differential tests, are in
-`seis.test.reference`. Example datasets are in `seis.examples`.
+`test()` runs a small case through every program in a few seconds, to
+check an installation without the test suite:
+
+```python
+from seis import test
+
+test.test()
+```
+
+The other functions are helpers of seis's own tests: zero-copy and
+thread-pool checks for the bindings. The original programs, run as
+oracles for the differential tests, are in `seis.test.reference`.
+Example datasets are in `seis.examples`.
 """
 
 from __future__ import annotations
@@ -18,6 +29,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from obspy.geodetics import gps2dist_azimuth
+
+from seis.test._selftest import test
 
 
 def epicentral_distance(lat1, lon1, lat2, lon2) -> float:
@@ -160,5 +173,6 @@ __all__ = [
     "assert_runs_on_seis_pool",
     "assert_strings_moved",
     "epicentral_distance",
+    "test",
     "thread_census",
 ]

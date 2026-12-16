@@ -1,0 +1,115 @@
+---
+title: "Running the tests"
+---
+
+The test suite is not installed with seis. To check an installation, run the self-test: a small case through every program in a few seconds.
+
+```bash
+python -m seis.test    # exits with status 1 if a check failed
+```
+
+In Python, `seis.test.test()` prints the same table and returns it as a DataFrame:
+
+```python
+from seis import test
+
+result = test.test()
+assert (result.status != "FAILED").all()
+```
+
+The rest of this page runs the full suite from a clone of the repository.
+
+## Set up
+
+You need git, Python 3.14 or newer, [uv](https://docs.astral.sh/uv/) and Rust ([rustup](https://rustup.rs)).
+
+```bash
+git clone https://github.com/seisbrain/seis
+cd seis
+uv venv --python 3.14 .venv
+source .venv/bin/activate
+uv pip install -e ".[test,io]"
+```
+
+The install compiles the Rust extension (a few minutes the first time). Run it again after changing Rust code; Python changes need no reinstall.
+
+## Run the tests
+
+```bash
+pytest tests                          # every Python test
+pytest tests/hash                     # one program
+cargo test --workspace --release      # the Rust tests
+```
+
+| Switch | Effect |
+|---|---|
+| `SEIS_SLOW_TESTS=1` | also runs the slow tests (minutes or gigabytes) |
+| `SEIS_GOLDEN_EXACT=1` | asserts the exact golden digests (Linux x86-64 only) |
+
+: Optional switches, for pytest and cargo {tbl-colwidths="[30,70]"}
+
+A switch is on for `1`, `true`, `yes` or `on`, off when unset, empty, `0`, `false`, `no` or `off`; any other value fails the run.
+
+## Coverage and lint
+
+Pull requests must keep 100% Python line coverage (the wrappers of the original programs in `seis.test.reference` excluded) and 98% Rust line coverage, and pass the linters, as CI checks them:
+
+```bash
+pytest tests --cov=src/seis --cov-report=
+coverage report --omit='src/seis/test/reference/*' --fail-under=100 --show-missing --skip-covered
+cargo llvm-cov --workspace --exclude seis-py --release --summary-only --fail-under-lines 98
+
+uvx ruff@0.15.5 check src tests
+uvx ruff@0.15.5 format --check src tests
+uvx ty@1.4.0 check --python .venv
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+`cargo llvm-cov` needs `cargo install cargo-llvm-cov`. There are no coverage exclusions (`# pragma: no cover`): an unreachable internal check is an `assert`.
+
+## The oracle tests
+
+The oracle tests (`tests/oracle_tests`) compare each program with its original. They are skipped unless pytest runs with `--oracle`; with it, a missing original fails the run with a message that names it and how to get it.
+
+| Original | How to get it |
+|---|---|
+| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
+| HypoDD's example data | comes with the HypoDD build; or set `SEIS_HYPODD_EXAMPLES` to its `examples` directory |
+| PyOcto, FilterPicker, SourceSpec | `uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` |
+| SeisBench | `uv pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `uv pip install seisbench==0.13.0`; its PhaseNet and EQTransformer weights download on first use |
+| SeisDvv.jl | Julia 1.10: `julia src/seis/test/reference/dvv/setup.jl ~/seisdvv`, then `export SEIS_SEISDVV_PROJECT=~/seisdvv` (and `SEIS_JULIA` if `julia` is not on `PATH`) |
+
+: The originals {tbl-colwidths="[30,70]"}
+
+```bash
+pytest tests --oracle
+```
+
+The Rust differential tests skip a missing reference program; `SEIS_ORACLE=1` makes them fail instead:
+
+```bash
+SEIS_ORACLE=1 SEIS_GOLDEN_EXACT=1 cargo test --workspace --release
+```
+
+With `SEIS_ORACLE=1`, HypoDD's golden results on its example data must exist. They are not in the repository, as the examples carry no licence: write them once, before the run above, into `build/reference/golden/hypodd` (or `SEIS_HYPODD_GOLDEN_DIR`):
+
+```bash
+SEIS_GOLDEN_PRINT=1 cargo test --release -p seis-hypodd --test golden -- --nocapture --test-threads 1
+```
+
+This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/data/golden/`, which are in the repository: keep them unchanged (`git checkout crates/seis-hypodd/tests/data/golden`) unless the results were meant to change.
+
+## Fuzzing
+
+Each program has a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate in `fuzz/<program>` with a target per parser and numeric entry point. Run each target you touched for 5 minutes:
+
+```bash
+cargo install cargo-fuzz
+cargo +nightly fuzz list --fuzz-dir fuzz/hash
+cargo +nightly fuzz run --fuzz-dir fuzz/hash <target> -- -max_total_time=300
+```
+
+## What CI runs
+
+CI (`.github/workflows/test.yaml`) runs the linters, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.

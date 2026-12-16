@@ -16,7 +16,7 @@ The public namespaces, by task:
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
-| `seis.test` | test helpers; `seis.test.reference` runs the original programs as oracles |
+| `seis.test` | `seis.test.test()`, the self-test of an installation; test helpers; `seis.test.reference` runs the original programs as oracles |
 
 A task namespace holds its program subpackages and the code they share (such as `seis.locate.catalog_differential_times`), never a dispatch function (`locate(method=...)`).
 
@@ -43,7 +43,7 @@ The programs:
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
 - `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`, `warnings`) and private plumbing (`_params`, `_checks`, `_schema`, `_events`, `_relative`, ...).
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.
-- `src/seis/test/`: test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
+- `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
@@ -84,7 +84,7 @@ Every program package has the same shape and the same names. A new program copie
 
 ## Documentation structure
 
-The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's (`sections:`, a navbar item after the API reference), both grouped by task (Waveforms, Inventory, Files, Picking, Association, Location, Source), and the API reference's sections in the same order.
+The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's (`sections:`, a navbar item after the API reference), both grouped by task (Waveforms, Inventory, Files, Picking, Association, Location, Source), and the API reference's sections in the same order. The Developers section (`docs/developers/`, a navbar item after About) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
 
 | Kind | Where | What goes there |
 |---|---|---|

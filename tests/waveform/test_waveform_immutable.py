@@ -1,0 +1,199 @@
+"""Every public method of seis's Trace and Stream, found by introspection,
+leaves its input unchanged (data bytes, masks, stats, the list of traces)
+and returns read-only data: seis objects are immutable."""
+
+from __future__ import annotations
+
+import inspect
+import pickle
+import types
+import warnings
+
+import matplotlib
+import numpy as np
+import obspy
+import pytest
+
+import seis
+from seis.waveform import Stream, Trace
+
+matplotlib.use("Agg")
+
+PAZ = {
+    "poles": [-0.037 + 0.037j, -0.037 - 0.037j],
+    "zeros": [0j, 0j],
+    "gain": 1.0,
+    "sensitivity": 1.0,
+}
+
+# Methods whose purpose is to change the list of traces and that return no
+# stream: they change it, as Python's lists do (see the Stream docstring).
+LIST_EDITS = {"pop", "__setitem__", "__delitem__"}
+# Methods that only check the object and return it as it is.
+CHECKS = {"verify"}
+
+
+def example() -> Stream:
+    """ObsPy's example stream as seis objects, without attached responses."""
+    st = seis.read()
+    for tr in st:
+        del tr.stats.response
+    return st
+
+
+def calls(kind: str, obj, tmp_path) -> dict:
+    """``name: (args, kwargs)`` for every public method of ``kind``."""
+    tr = obj if kind == "trace" else obj[0]
+    t0, t1 = tr.stats.starttime + 5, tr.stats.starttime + 10
+    inv = obspy.read_inventory()
+    common = {
+        "attach_response": ((inv,), {}),
+        "copy": ((), {}),
+        "count": ((), {}),
+        "decimate": ((2,), {}),
+        "detrend": (("linear",), {}),
+        "differentiate": ((), {}),
+        "filter": (("bandpass",), {"freqmin": 1.0, "freqmax": 5.0}),
+        "integrate": ((), {}),
+        "interpolate": ((50.0,), {}),
+        "max": ((), {}),
+        "newbyteorder": (("big",), {}),
+        "normalize": ((), {}),
+        "plot": ((), {"outfile": str(tmp_path / f"{kind}.png")}),
+        "remove_response": ((inv,), {}),
+        "remove_sensitivity": ((inv,), {}),
+        "resample": ((50.0,), {}),
+        "simulate": ((), {"paz_remove": PAZ}),
+        "slice": ((t0, t1), {}),
+        "slide": ((5.0, 5.0), {}),
+        "spectrogram": ((), {"outfile": str(tmp_path / f"{kind}-spec.png")}),
+        "split": ((), {}),
+        "std": ((), {}),
+        "taper": ((0.1,), {}),
+        "trigger": (("classicstalta",), {"nsta": 10, "nlta": 100}),
+        "trim": ((t0, t1), {"pad": True, "fill_value": 0.0}),
+        "verify": ((), {}),
+        "write": ((str(tmp_path / f"{kind}.mseed"),), {"format": "MSEED"}),
+        "__add__": ((obj.copy(),), {}),
+        "__mul__": ((2,), {}),
+    }
+    if kind == "trace":
+        return {
+            **common,
+            "get_id": ((), {}),
+            "times": ((), {}),
+            "__truediv__": ((3,), {}),
+            "__mod__": ((1000,), {}),
+            "__getitem__": ((slice(2, 5),), {}),
+        }
+    return {
+        **common,
+        "append": ((tr.copy(),), {}),
+        "clear": ((), {}),
+        "cutout": ((t0, t1), {}),
+        "extend": (([tr.copy()],), {}),
+        "get_gaps": ((), {}),
+        "insert": ((1, tr.copy()), {}),
+        "merge": ((), {"method": 1, "fill_value": "interpolate"}),
+        "print_gaps": ((), {}),
+        "remove": ((tr,), {}),
+        "reverse": ((), {}),
+        "rotate": (("NE->RT",), {"back_azimuth": 30.0}),
+        "select": ((), {"component": "Z"}),
+        "sort": ((), {"reverse": True}),
+        "stack": ((), {}),
+        "__iadd__": ((tr.copy(),), {}),
+        "__getitem__": ((slice(0, 2),), {}),
+    }
+
+
+def public_methods(cls) -> set[str]:
+    names = {n for n in dir(cls) if not n.startswith("_")}
+    names = {n for n in names if callable(getattr(cls, n))}
+    dunders = {"__add__", "__mul__", "__truediv__", "__mod__", "__iadd__"}
+    dunders |= {"__getitem__", "__setitem__", "__delitem__"}
+    return names | {n for n in dunders if hasattr(cls, n)}
+
+
+def snapshot(obj):
+    """Everything about a Trace/Stream that must stay unchanged."""
+    traces = list(obj) if isinstance(obj, obspy.Stream) else [obj]
+    return [
+        (
+            id(tr),
+            type(tr),
+            np.ma.getdata(tr.data).tobytes(),
+            tr.data.dtype,
+            np.ma.getmaskarray(tr.data).tobytes(),
+            pickle.dumps(tr.stats),
+            sorted(k for k in vars(tr) if k not in ("data", "stats")),
+        )
+        for tr in traces
+    ]
+
+
+def traces_in(result) -> list:
+    """The traces a method returned (in a trace, stream, list or generator)."""
+    if isinstance(result, types.GeneratorType):
+        result = list(result)
+    if isinstance(result, obspy.Trace):
+        return [result]
+    if isinstance(result, obspy.Stream | list):
+        return [t for item in result for t in traces_in(item)]
+    return []
+
+
+@pytest.mark.parametrize("kind", ["trace", "stream"])
+def test_every_public_method_leaves_its_input_unchanged(kind, tmp_path):
+    cls = Trace if kind == "trace" else Stream
+    obj = example() if kind == "stream" else example()[0]
+    table = calls(kind, obj, tmp_path)
+    # A method ObsPy adds must be added here (and checked) too.
+    assert public_methods(cls) - LIST_EDITS == set(table)
+    for name, (args, kwargs) in sorted(table.items()):
+        obj = example() if kind == "stream" else example()[0]
+        before = snapshot(obj)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = getattr(obj, name)(*args, **kwargs)
+            got = traces_in(result)
+        assert snapshot(obj) == before, name
+        assert (result is obj) == (name in CHECKS), name
+        for tr in got:
+            assert isinstance(tr, Trace), (name, type(tr))
+            assert not np.ma.getdata(tr.data).flags.writeable, name
+        if isinstance(result, obspy.Stream):
+            assert isinstance(result, Stream), (name, type(result))
+
+
+def test_list_edits_change_the_list_only():
+    st = example()
+    data = [tr.data for tr in st]
+    first = st.pop(0)
+    assert len(st) == 2 and first.data is data[0]
+    st[0] = obspy.Trace(np.arange(5.0))
+    assert type(st[0]) is Trace and not st[0].data.flags.writeable
+    del st[0]
+    assert len(st) == 1 and st[0].data is data[2]
+
+
+def test_split_masked_and_views_keep_attributes():
+    data = np.ma.masked_array(np.arange(10.0), mask=np.arange(10) % 4 == 3)
+    tr = Trace(data, header={"sampling_rate": 1.0})
+    for out in (tr.split(), Stream([tr]).split()):
+        assert type(out) is Stream and [t.stats.npts for t in out] == [3, 3, 2]
+        assert all(type(t) is Trace and not t.data.flags.writeable for t in out)
+        assert all(np.shares_memory(t.data, tr.data) for t in out)
+    plain = obspy.Trace(np.arange(3.0))
+    plain.extra = {"a": [1]}
+    for new in (seis.waveform.from_obspy(plain), seis.waveform.to_obspy(plain)):
+        assert new.extra == plain.extra and new.extra is not plain.extra
+
+
+def test_overrides_are_documented():
+    # The overriding methods say what they return (a new object), in numpydoc.
+    for cls in (Trace, Stream):
+        for name, func in vars(cls).items():
+            if name.startswith("_") or not inspect.isfunction(func):
+                continue
+            assert func.__doc__ and "Returns\n" in func.__doc__, (cls, name)

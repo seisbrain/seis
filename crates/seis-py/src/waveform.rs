@@ -7,11 +7,10 @@
 //!
 //! * Element-wise methods (detrend, taper, filter, differentiate,
 //!   integrate, normalize) accept float64, float32, int64, int32 and int16
-//!   arrays (native byte order). With ``inplace=True`` a writeable,
-//!   C-contiguous float64 array is processed in place (no copy) and its
-//!   output is ``None``; any other array is converted to float64 once, the
-//!   copy is processed, and it is returned (as float32 again for a float32
-//!   input when ``keep_float32``), moved into numpy without a further copy.
+//!   arrays (native byte order) and never write to them (seis's trace data
+//!   is read-only): each output is a new float64 array (float32 again for a
+//!   float32 input when ``keep_float32``), moved into numpy without a
+//!   further copy.
 //! * Trim and merge keep the data type: trim copies samples as unsigned
 //!   integers of the item size (pass ``data.view(np.uintN)``), merge works
 //!   on float64, float32, int64, int32 and int16.
@@ -19,8 +18,8 @@
 
 use numpy::ndarray::{Array2, ArrayView1};
 use numpy::{
-    Element, IntoPyArray, PyArray1, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray1,
-    PyReadwriteArray1, PyUntypedArray, PyUntypedArrayMethods,
+    Element, IntoPyArray, PyArray1, PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray,
+    PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -153,73 +152,42 @@ impl<'py> Src<'py> {
     }
 }
 
-/// An input array: borrowed for writing (processed in place) or read.
-enum Input<'py> {
-    Write(PyReadwriteArray1<'py, f64>),
-    Read(Src<'py>),
-}
-
-fn inputs<'py>(arrays: &[Bound<'py, PyAny>], inplace: bool) -> PyResult<Vec<Input<'py>>> {
+fn inputs<'py>(arrays: &[Bound<'py, PyAny>]) -> PyResult<Vec<Src<'py>>> {
     arrays
         .iter()
         .enumerate()
-        .map(|(i, obj)| {
-            let name = format!("arrays[{i}]");
-            let a = untyped(obj, &name)?;
-            if inplace
-                && is::<f64>(a)
-                && a.is_c_contiguous()
-                && a.is_aligned()
-                && obj
-                    .getattr("flags")?
-                    .getattr("writeable")?
-                    .extract::<bool>()?
-            {
-                let arr = obj.cast::<PyArray1<f64>>()?;
-                return arr.try_readwrite().map(Input::Write).map_err(|_| {
-                    PyValueError::new_err(format!(
-                        "{name} shares memory with another trace's data; process it with \
-                         inplace=False"
-                    ))
-                });
-            }
-            Src::extract(obj, &name).map(Input::Read)
-        })
+        .map(|(i, obj)| Src::extract(obj, &format!("arrays[{i}]")))
         .collect()
 }
 
-/// The data a kernel works on.
-pub(crate) enum Work<'a> {
-    InPlace(&'a mut [f64]),
-    Copy(SrcView<'a>, Vec<f64>),
+/// The data a kernel works on: a read-only input and the output to fill.
+pub(crate) struct Work<'a> {
+    src: SrcView<'a>,
+    buf: Vec<f64>,
 }
 
 impl Work<'_> {
-    /// Whether the input is a float32 array (copied to float64).
+    /// Whether the input is a float32 array.
     pub(crate) fn is_f32(&self) -> bool {
-        matches!(self, Self::Copy(src, _) if src.is_f32())
+        self.src.is_f32()
     }
 
-    /// The float64 input of a copy not yet made, and the empty output, for
-    /// kernels that write the processed copy in one pass.
+    /// The float64 input and the empty output, for kernels that write
+    /// their output in one pass (only before [`Work::data`], and only for a
+    /// contiguous float64 input).
     fn fresh(&mut self) -> Option<(&[f64], &mut Vec<f64>)> {
-        match self {
-            Self::Copy(SrcView::F64(v), buf) if buf.is_empty() => v.to_slice().map(|s| (s, buf)),
+        match &self.src {
+            SrcView::F64(v) if self.buf.is_empty() => v.to_slice().map(|s| (s, &mut self.buf)),
             _ => None,
         }
     }
 
-    /// The data to process in place (copied first for a copy).
+    /// The output, a float64 copy of the input, to process in place.
     pub(crate) fn data(&mut self) -> &mut [f64] {
-        match self {
-            Self::InPlace(s) => s,
-            Self::Copy(src, buf) => {
-                if buf.is_empty() {
-                    *buf = src.to_f64();
-                }
-                buf
-            }
+        if self.buf.is_empty() {
+            self.buf = self.src.to_f64();
         }
+        &mut self.buf
     }
 }
 
@@ -274,7 +242,6 @@ where
 
 /// A processed array to hand back.
 enum Out {
-    Same,
     F64(Vec<f64>),
     F32(Vec<f32>),
 }
@@ -282,8 +249,6 @@ enum Out {
 /// How [`run`] processes the arrays.
 #[derive(Clone, Copy)]
 pub(crate) struct Opts {
-    /// Process writeable, contiguous float64 arrays in place.
-    pub(crate) inplace: bool,
     /// Return float32 outputs for float32 inputs.
     pub(crate) keep_float32: bool,
     /// Report the data addresses read or written.
@@ -295,9 +260,9 @@ pub(crate) struct Opts {
 /// Runs `op` on every array in parallel (see the module docs; `op`
 /// processes [`Work::data`] in place or fills [`Work::fresh`]) and returns
 /// the outputs, the per-trace results of `op` and, when `opts.addresses`, the
-/// data address Rust read or wrote for each array. `check(i, len)` runs
-/// for every array first and fails exactly when `op` would, so a failing
-/// call changes no array, even in place.
+/// data address Rust read for each array. `check(i, len)` runs for every
+/// array first and fails exactly when `op` would, so a call fails before
+/// any work.
 #[allow(clippy::type_complexity)]
 pub(crate) fn run<'py, R, F, K>(
     py: Python<'py>,
@@ -311,7 +276,7 @@ where
     F: Fn(usize, &mut Work<'_>) -> WResult<R> + Sync,
     K: Fn(usize, usize) -> WResult<()>,
 {
-    let mut inputs = inputs(arrays, opts.inplace)?;
+    let inputs = inputs(arrays)?;
     let mut samples = 0usize;
     for (i, a) in arrays.iter().enumerate() {
         let n = a.len()?;
@@ -323,33 +288,23 @@ where
     let in_pool = (arrays.len() > 1 || opts.splits) && parallel(py, samples)?;
     let many = in_pool && arrays.len() > 1;
     let mut work = Vec::with_capacity(inputs.len());
-    for (i, input) in inputs.iter_mut().enumerate() {
-        work.push(match input {
-            Input::Write(a) => Work::InPlace(a.as_slice_mut().map_err(value_error)?),
-            Input::Read(s) => Work::Copy(s.view(&format!("arrays[{i}]"))?, Vec::new()),
+    for (i, input) in inputs.iter().enumerate() {
+        work.push(Work {
+            src: input.view(&format!("arrays[{i}]"))?,
+            buf: Vec::new(),
         });
     }
-    let seen = opts.addresses.then(|| {
-        work.iter()
-            .map(|w| match w {
-                Work::InPlace(s) => s.as_ptr() as usize,
-                Work::Copy(src, _) => src.ptr(),
-            })
-            .collect::<Vec<_>>()
-    });
+    let seen = opts
+        .addresses
+        .then(|| work.iter().map(|w| w.src.ptr()).collect::<Vec<_>>());
     let results = detach_if(py, in_pool, || {
         for_each(&mut work, many, |i, w| {
             let r = op(i, w)?;
-            let out = match w {
-                Work::InPlace(_) => Out::Same,
-                Work::Copy(src, buf) => {
-                    let buf = std::mem::take(buf);
-                    if opts.keep_float32 && src.is_f32() {
-                        Out::F32(buf.iter().map(|&x| x as f32).collect())
-                    } else {
-                        Out::F64(buf)
-                    }
-                }
+            let buf = std::mem::take(&mut w.buf);
+            let out = if opts.keep_float32 && w.is_f32() {
+                Out::F32(buf.iter().map(|&x| x as f32).collect())
+            } else {
+                Out::F64(buf)
             };
             Ok((out, r))
         })
@@ -361,7 +316,6 @@ where
     let mut rs = Vec::with_capacity(results.len());
     for (out, r) in results {
         match out {
-            Out::Same => list.append(py.None())?,
             Out::F64(v) => list.append(v.into_pyarray(py))?,
             Out::F32(v) => list.append(v.into_pyarray(py))?,
         }
@@ -445,11 +399,10 @@ pub(crate) fn result<'py>(
 /// Detrends each array: ``method`` is ``"simple"``, ``"linear"`` (with
 /// ``breakpoints``, sample indices), ``"constant"``/``"demean"`` or
 /// ``"polynomial"`` (with ``order``). ``legacy_obspy`` gives ObsPy's NaN
-/// for ``simple`` on one sample. Returns ``{"arrays": [...]}`` (``None``
-/// for arrays processed in place).
+/// for ``simple`` on one sample. Returns ``{"arrays": [...]}``.
 #[pyfunction]
 #[pyo3(signature = (arrays, method, *, order=None, breakpoints=None, legacy_obspy=false,
-    inplace=false, keep_float32=true, _debug_input_addresses=false))]
+    keep_float32=true, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn detrend_arrays<'py>(
     py: Python<'py>,
@@ -458,7 +411,6 @@ fn detrend_arrays<'py>(
     order: Option<i64>,
     breakpoints: Option<Vec<i64>>,
     legacy_obspy: bool,
-    inplace: bool,
     keep_float32: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -482,7 +434,6 @@ fn detrend_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32,
             addresses: _debug_input_addresses,
             splits: false,
@@ -501,8 +452,7 @@ fn detrend_arrays<'py>(
 #[pyfunction]
 #[pyo3(signature = (arrays, sampling_rates, *, max_percentage, window="hann", max_length=None,
     side="both", sym=true, std=None, p=None, sig=None, beta=None, halfcosine=true,
-    sactaper=false, masks=None, inplace=false, keep_float32=true,
-    _debug_input_addresses=false))]
+    sactaper=false, masks=None, keep_float32=true, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn taper_arrays<'py>(
     py: Python<'py>,
@@ -520,7 +470,6 @@ fn taper_arrays<'py>(
     halfcosine: bool,
     sactaper: bool,
     masks: Option<Vec<Option<PyReadonlyArray1<'py, bool>>>>,
-    inplace: bool,
     keep_float32: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -557,7 +506,6 @@ fn taper_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32,
             addresses: _debug_input_addresses,
             splits: false,
@@ -612,7 +560,7 @@ fn corners(c: i64) -> PyResult<usize> {
 /// above Nyquist is a highpass, as in ObsPy, which warns).
 #[pyfunction]
 #[pyo3(signature = (arrays, sampling_rates, kind, *, freq=None, freqmin=None, freqmax=None,
-    corners=4, zerophase=false, inplace=false, _debug_input_addresses=false))]
+    corners=4, zerophase=false, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn filter_arrays<'py>(
     py: Python<'py>,
@@ -624,7 +572,6 @@ fn filter_arrays<'py>(
     freqmax: Option<f64>,
     corners: i64,
     zerophase: bool,
-    inplace: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let spec = Butterworth {
@@ -643,7 +590,6 @@ fn filter_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32: false,
             addresses: _debug_input_addresses,
             splits: false,
@@ -720,7 +666,7 @@ fn window_values<'py>(
 /// ``np.gradient`` (``differentiate``) or ``cumulative_trapezoid`` with
 /// ``initial=0`` (``integrate``) of each array with its sample spacing.
 #[pyfunction]
-#[pyo3(signature = (arrays, deltas, method, *, inplace=false, keep_float32=true,
+#[pyo3(signature = (arrays, deltas, method, *, keep_float32=true,
     _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn calculus_arrays<'py>(
@@ -728,7 +674,6 @@ fn calculus_arrays<'py>(
     arrays: Vec<Bound<'py, PyAny>>,
     deltas: PyReadonlyArray1<'py, f64>,
     method: &str,
-    inplace: bool,
     keep_float32: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -742,7 +687,6 @@ fn calculus_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32,
             addresses: _debug_input_addresses,
             splits: false,
@@ -773,14 +717,13 @@ fn calculus_arrays<'py>(
 /// it is. Returns ``{"arrays": [...], "norm": the norm used (NaN where
 /// none), "skipped": bool array}``.
 #[pyfunction]
-#[pyo3(signature = (arrays, *, norms=None, masks=None, inplace=false, keep_float32=true,
+#[pyo3(signature = (arrays, *, norms=None, masks=None, keep_float32=true,
     _debug_input_addresses=false))]
 fn normalize_arrays<'py>(
     py: Python<'py>,
     arrays: Vec<Bound<'py, PyAny>>,
     norms: Option<PyReadonlyArray1<'py, f64>>,
     masks: Option<Vec<Option<PyReadonlyArray1<'py, bool>>>>,
-    inplace: bool,
     keep_float32: bool,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -792,7 +735,6 @@ fn normalize_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace,
             keep_float32,
             addresses: _debug_input_addresses,
             splits: true,
@@ -850,7 +792,6 @@ fn max_arrays<'py>(
         py,
         &arrays,
         Opts {
-            inplace: false,
             keep_float32: false,
             addresses: false,
             splits: true,

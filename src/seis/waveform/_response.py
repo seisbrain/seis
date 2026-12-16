@@ -155,23 +155,11 @@ def _polynomial(r: Response, tr: obspy.Trace, no_gain: list[str]):
     return apply
 
 
-def _attach(tr, data, inplace: bool, info: str):
-    target = tr if inplace else _core._derive(tr, data)
-    if inplace:
-        tr.data = data
-    target._internal_add_processing_info(info)
-    return target
-
-
-def _store(tr, out, given, inplace: bool, info: str):
-    """The trace with the bindings' output ``out`` for the array ``given``
-    to them (``None``: ``given`` was processed in place, which may be a
-    converted copy of the trace's data)."""
-    data = given if out is None else out
-    if data is tr.data:
-        tr._internal_add_processing_info(info)
-        return tr
-    return _attach(tr, data, inplace, info)
+def _attach(tr, data, info: str):
+    """A new trace of ``tr``'s with ``data``."""
+    out = _core._derive(tr, data)
+    out._internal_add_processing_info(info)
+    return out
 
 
 def check_inventory(inventory) -> None:
@@ -208,35 +196,32 @@ def guarded(obj, inventory, run):
                 s.value, s.frequency = numbers
 
 
-def run(
-    obj, name: str, done, inplace: bool, rust: bool, inventory, args=(), kwargs=None
-):
+def run(obj, name: str, done, rust: bool, inventory, args=(), kwargs=None):
     """
     ``Trace.<name>`` or ``Stream.<name>`` (``name``: ``"remove_response"``
     with its other arguments ``args`` and ``kwargs``, or
     ``"remove_sensitivity"``) of the trace or stream ``obj``: with
-    ``rust`` the traces of the Rust path as ``done(traces, inplace)``,
-    else (or when it takes ObsPy's code) ObsPy's method, `guarded()`.
+    ``rust`` the new traces of the Rust path as ``done(traces)``, else (or
+    when it takes ObsPy's code) ObsPy's method on a copy, `guarded()`.
     """
     kwargs = kwargs or {}
     traces = obj.traces if isinstance(obj, obspy.Stream) else [obj]
     if rust:
         if name == "remove_response":
-            out = remove_response(traces, inplace, inventory, *args, kwargs)
+            out = remove_response(traces, inventory, *args, kwargs)
         else:
-            out = remove_sensitivity(traces, inplace, inventory)
+            out = remove_sensitivity(traces, inventory)
         if out is not None:
-            return done(out, inplace)
+            return done(out)
     return guarded(
         obj,
         inventory,
-        lambda: _core._fallback(obj, name, inplace, inventory, *args, **kwargs),
+        lambda: _core._fallback(obj, name, (inventory, *args), kwargs),
     )
 
 
 def remove_response(
     traces: Sequence[obspy.Trace],
-    inplace: bool,
     inventory,
     output,
     water_level,
@@ -282,8 +267,6 @@ def remove_response(
             special[i] = f
     rest = [i for i in range(len(traces)) if i not in special]
     outs: list = list(traces)
-    # (Before the in-place removal, which may write into arrays these
-    # traces share.)
     polynomial_out = {i: f(traces[i].data) for i, f in special.items()}
     if rest:
         used = sorted({which[i] for i in rest})
@@ -315,25 +298,22 @@ def remove_response(
             start_stage=start,
             end_stage=end,
             names=names,
-            inplace=inplace,
             _debug_input_addresses=_core._debug_addresses is not None,
         )
         if _core._debug_addresses is not None:
             _core._debug_addresses.extend(res["_input_addresses"])
         for k, i in enumerate(rest):
-            outs[i] = _store(traces[i], res["arrays"][k], arrays[k], inplace, info)
+            outs[i] = _attach(traces[i], res["arrays"][k], info)
         # (Attributed to the caller of the Trace or Stream method.)
         warn_diagnostics(res, names, hide, stacklevel=4)
     for i, data in polynomial_out.items():
-        outs[i] = _attach(traces[i], data, inplace, info)
+        outs[i] = _attach(traces[i], data, info)
     warn("several", several, 4)
     warn("gain", no_gain, 4)
     return outs
 
 
-def remove_sensitivity(
-    traces: Sequence[obspy.Trace], inplace: bool, inventory
-) -> list | None:
+def remove_sensitivity(traces: Sequence[obspy.Trace], inventory) -> list | None:
     """``Trace.remove_sensitivity`` of every trace, or ``None`` for
     ObsPy's code."""
     traces = list(traces)
@@ -361,14 +341,12 @@ def remove_sensitivity(
     res = _rs.divide_arrays(
         arrays,
         divisors,
-        inplace=inplace,
         _debug_input_addresses=_core._debug_addresses is not None,
     )
     if _core._debug_addresses is not None:
         _core._debug_addresses.extend(res["_input_addresses"])
     outs = [
-        _store(tr, arr, given, inplace, info)
-        for tr, arr, given in zip(traces, res["arrays"], arrays, strict=True)
+        _attach(tr, arr, info) for tr, arr in zip(traces, res["arrays"], strict=True)
     ]
     warn("several", several, 4)
     return outs

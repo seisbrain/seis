@@ -4,8 +4,8 @@ Velocity models as `xarray.Dataset`: one-dimensional layered models
 (`velocity_grid()`). The two are the same type and differ only in
 their dims; `check_velocity_model()` checks either.
 
-A 1D model has ``vp`` and ``vs`` (km/s, float64) on the single dim
-``("depth",)``, whose coordinate is the top of each layer (km below sea
+A 1D model has ``vp`` and ``vs`` (m/s, float64) on the single dim
+``("depth",)``, whose coordinate is the top of each layer (m below sea
 level, strictly increasing; the last layer is the half-space), and
 ``attrs["name"]``, a short name used in program input files (default
 ``"aseis"``):
@@ -13,21 +13,23 @@ level, strictly increasing; the last layer is the half-space), and
 ```python
 from aseis.core import velocity
 
-model = velocity.layered_model([0.0, 4.0], [5.0, 6.0], [2.9, 3.5])
-model.sizes["depth"], float(model.vp[1])  # (2, 6.0)
+model = velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])
+model.sizes["depth"], float(model.vp[1])  # (2, 6000.0)
 ```
 
 It is plain xarray: ``model.to_dataframe()`` is its table,
 ``model.vp / model.vs`` its Vp/Vs ratios, ``model.sizes["depth"]`` its
-number of layers.
+number of layers. A table of layers is one too:
+``layered_model(df["depth"], df["vp"], df["vs"])``, and a Vp/Vs ratio
+gives the S velocities: ``layered_model(depth, vp, vp / 1.73)``.
 
-A 3D model has ``vp`` and optionally ``vs`` (km/s) on dims
-``("x", "y", "depth")`` (see `aseis.core.grid`) and a ``projection``
-attr, the frame of x and y. Its values are cell values, as NonLinLoc's
-Vel2Grid writes them: the value at node ``(i, j, k)`` is the velocity of
-the cell that extends from that node in +x, +y and +depth. For example,
-``vp[0, 0, 0]`` of a grid with origin depth 0 and spacing 1 km is the
-velocity between 0 and 1 km depth.
+A 3D model has ``vp`` and optionally ``vs`` (m/s, ``VELOCITY_METERS``
+grids) on dims ``("x", "y", "depth")`` (metres; see `aseis.core.grid`)
+and a ``projection`` attr, the frame of x and y. Its values are cell
+values, as NonLinLoc's Vel2Grid writes them: the value at node
+``(i, j, k)`` is the velocity of the cell that extends from that node in
++x, +y and +depth. For example, ``vp[0, 0, 0]`` of a grid with origin
+depth 0 and spacing 1000 m is the velocity between 0 and 1000 m depth.
 
 Both read the same way along depth: a value applies from its depth
 downward, a layer from its top and a 3D cell from its node.
@@ -39,7 +41,6 @@ import math
 from typing import TypeGuard
 
 import numpy as np
-import pandas as pd
 import xarray as xr
 
 from aseis.core.grid import evenly_spaced, geometry, make_grid
@@ -53,8 +54,6 @@ __all__ = [
     "layer_nodes",
     "layered_model",
     "layered_model_from_profile",
-    "layered_model_from_table",
-    "layered_model_from_vp_vs",
     "layered_to_grid",
     "require_1d",
     "velocity_at",
@@ -74,12 +73,12 @@ def layered_model(depth, vp, vs, *, name: str = "aseis") -> xr.Dataset:
     Parameters
     ----------
     depth : array_like
-        Depth of the top of each layer in km, positive down and strictly
+        Depth of the top of each layer in m, positive down and strictly
         increasing. The last layer is the half-space.
     vp : array_like
-        P velocity of each layer in km/s.
+        P velocity of each layer in m/s.
     vs : array_like
-        S velocity of each layer in km/s.
+        S velocity of each layer in m/s.
     name : str, default "aseis"
         A short model name used in program input files.
 
@@ -101,9 +100,12 @@ def layered_model(depth, vp, vs, *, name: str = "aseis") -> xr.Dataset:
     from aseis.core import velocity
 
     model = velocity.layered_model(
-        [0.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8], name="crust"
+        [0.0, 4000.0, 15000.0],
+        [5000.0, 6000.0, 6600.0],
+        [2900.0, 3500.0, 3800.0],
+        name="crust",
     )
-    float(model.vp.sel(depth=4.0)), model.attrs["name"]  # (6.0, 'crust')
+    float(model.vp.sel(depth=4000.0)), model.attrs["name"]  # (6000.0, 'crust')
     ```
     """
     arrays = [
@@ -123,80 +125,6 @@ def layered_model(depth, vp, vs, *, name: str = "aseis") -> xr.Dataset:
     return check_layered_model(model)
 
 
-def layered_model_from_vp_vs(
-    depth, vp, vp_vs=1.73, *, name: str = "aseis"
-) -> xr.Dataset:
-    """
-    A `layered_model()` of P velocities and a Vp/Vs ratio.
-
-    The S velocities are ``vs = vp / vp_vs``.
-
-    Parameters
-    ----------
-    depth : array_like
-        Depth of the top of each layer in km, positive down and strictly
-        increasing. The last layer is the half-space.
-    vp : array_like
-        P velocity of each layer in km/s.
-    vp_vs : float or array_like, default 1.73
-        The Vp/Vs ratio: one value or one per layer.
-    name : str, default "aseis"
-        A short model name used in program input files.
-
-    Returns
-    -------
-    xarray.Dataset
-        The model, as `layered_model()` returns it.
-
-    Raises
-    ------
-    ValueError
-        If the values are not real numbers or the model is not valid (see
-        `layered_model()`).
-    """
-    vp = _floats(np.atleast_1d(np.asarray(vp)), "vp")
-    ratio = _floats(np.asarray(vp_vs), "vp_vs")
-    return layered_model(depth, vp, vp / ratio, name=name)
-
-
-def layered_model_from_table(df: pd.DataFrame, *, name: str = "aseis") -> xr.Dataset:
-    """
-    A `layered_model()` of a DataFrame with one row per layer.
-
-    This is the inverse of ``model.to_dataframe().reset_index()``.
-
-    Parameters
-    ----------
-    df : pandas.DataFrame
-        ``depth`` (top of the layer, km), ``vp`` and ``vs`` (km/s) columns, one
-        row per layer.
-    name : str, default "aseis"
-        A short model name used in program input files.
-
-    Returns
-    -------
-    xarray.Dataset
-        The model, as `layered_model()` returns it.
-
-    Raises
-    ------
-    TypeError
-        If ``df`` is not a DataFrame.
-    ValueError
-        If a column is missing or the model is not valid (see `layered_model()`).
-    """
-    if not isinstance(df, pd.DataFrame):
-        raise TypeError(
-            f"a velocity table is a pandas DataFrame, not {type(df).__name__}"
-        )
-    missing = {"depth", "vp", "vs"} - set(df.columns)
-    if missing:
-        raise ValueError(f"velocity DataFrame is missing columns {sorted(missing)}")
-    return layered_model(
-        df["depth"].to_numpy(), df["vp"].to_numpy(), df["vs"].to_numpy(), name=name
-    )
-
-
 def layered_model_from_profile(
     depth, vp, vs, *, gradient_step: float, name: str = "aseis"
 ) -> xr.Dataset:
@@ -206,7 +134,7 @@ def layered_model_from_profile(
     The profile's velocities are linear between points at different depths,
     two points that share a depth make an interface, and the last point's
     velocities continue below it as the half-space. A velocity gradient
-    becomes layers of at most ``gradient_step`` km, each at the velocity at
+    becomes layers of at most ``gradient_step`` m, each at the velocity at
     its middle (the mean over the layer); two points at different depths
     with the same velocities make one layer, and neighbouring layers with
     the same velocities are merged. This is how a GrowClust velocity model
@@ -217,13 +145,13 @@ def layered_model_from_profile(
     Parameters
     ----------
     depth : array_like of float
-        Depths of the profile's points (km), not decreasing.
+        Depths of the profile's points (m), not decreasing.
     vp : array_like of float
-        P velocities at the points (km/s).
+        P velocities at the points (m/s).
     vs : array_like of float
-        S velocities at the points (km/s).
+        S velocities at the points (m/s).
     gradient_step : float
-        Largest thickness (km) of the layers a gradient is cut into;
+        Largest thickness (m) of the layers a gradient is cut into;
         positive.
     name : str, default "aseis"
         The model's name (``attrs["name"]``).
@@ -342,9 +270,7 @@ def check_layered_model(model) -> xr.Dataset:
             f"{dict(zip(('model', *_LAYER_VARIABLES), dims, strict=True))}"
         )
     if "depth" not in model.coords:
-        raise ValueError(
-            "a 1D velocity model needs a depth coordinate (layer tops, km)"
-        )
+        raise ValueError("a 1D velocity model needs a depth coordinate (layer tops, m)")
     if model.sizes["depth"] == 0:
         raise ValueError("a 1D velocity model needs at least one layer")
     names = ("depth", *_LAYER_VARIABLES)
@@ -456,16 +382,16 @@ def layer_nodes(
     model : xarray.Dataset
         A 1D velocity model (checked by `check_layered_model()`).
     bottom : float
-        Depth in km the half-space extends to; must be below its top.
+        Depth in m the half-space extends to; must be below its top.
     wave : str, default "P"
         ``"P"`` or ``"S"`` (case-insensitive): the velocities to use.
 
     Returns
     -------
     depth : numpy.ndarray
-        Depths of the points in km, a new array.
+        Depths of the points in m, a new array.
     velocity : numpy.ndarray
-        Velocities of the points in km/s, a new array.
+        Velocities of the points in m/s, a new array.
 
     Raises
     ------
@@ -498,14 +424,14 @@ def velocity_at(model: xr.Dataset, depth, wave: str = "P") -> np.ndarray:
     model : xarray.Dataset
         A 1D velocity model (checked by `check_layered_model()`).
     depth : float or array_like
-        Depth(s) in km.
+        Depth(s) in m.
     wave : str, default "P"
         ``"P"`` or ``"S"`` (case-insensitive): the velocity to return.
 
     Returns
     -------
     numpy.ndarray or numpy.float64
-        The velocities in km/s, of the shape of ``depth``; a scalar for a
+        The velocities in m/s, of the shape of ``depth``; a scalar for a
         scalar ``depth``.
 
     Raises
@@ -531,15 +457,15 @@ def layered_to_grid(
     model : xarray.Dataset
         A 1D velocity model (checked by `check_layered_model()`).
     x : array_like
-        Evenly spaced x node coordinates in km.
+        Evenly spaced x node coordinates in m.
     y : array_like
-        Evenly spaced y node coordinates in km.
+        Evenly spaced y node coordinates in m.
     depth : array_like
-        Evenly spaced depth node coordinates in km.
+        Evenly spaced depth node coordinates in m.
     projection : aseis.core.proj.Projection or str
         The frame of x and y: a `~~aseis.core.proj.Projection` or its text.
     spacing : float or sequence of float, optional
-        Node spacing in km, one value or three (x, y, depth); needed only for
+        Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
     Returns
@@ -572,7 +498,7 @@ def layered_to_grid(
 def _axis(name: str, values, spacing: float | None) -> tuple[float, float, int]:
     c = np.asarray(values, dtype=np.float64)
     if c.ndim != 1 or len(c) == 0 or not np.all(np.isfinite(c)):
-        raise ValueError(f"{name} must be 1-D finite node coordinates (km)")
+        raise ValueError(f"{name} must be 1-D finite node coordinates (m)")
     if spacing is None:
         if len(c) < 2:
             raise ValueError(f"{name} has one node; give its spacing")
@@ -609,7 +535,7 @@ def _dataset(vp, vs, origin, spacing, projection) -> xr.Dataset:
             v,
             origin=origin,
             spacing=spacing,
-            grid_type="VELOCITY",
+            grid_type="VELOCITY_METERS",
             projection=projection,
         ).rename(name)
         for name, v in variables.items()
@@ -626,30 +552,30 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> xr.D
 
     Values are cell values: the value at node ``(i, j, k)`` is the velocity
     of the cell that extends from it in +x, +y and +depth (NonLinLoc's
-    convention), so ``vp[:, :, 0]`` with ``depth = [0, 1, ...]`` is the
-    velocity between 0 and 1 km depth.
+    convention), so ``vp[:, :, 0]`` with ``depth = [0, 1000, ...]`` is the
+    velocity between 0 and 1000 m depth.
 
     Parameters
     ----------
     vp : array_like
-        P velocities in km/s, an array of shape ``(len(x), len(y), len(depth))``,
+        P velocities in m/s, an array of shape ``(len(x), len(y), len(depth))``,
         used without a copy.
     vs : array_like or float, optional
-        S velocities in km/s, an array of the shape of ``vp``, used without a
+        S velocities in m/s, an array of the shape of ``vp``, used without a
         copy; or a single Vp/Vs ratio (finite and above 1); or None for a
         P-only model.
     x : array_like
-        Evenly spaced x node coordinates in km, east in the frame of
+        Evenly spaced x node coordinates in m, east in the frame of
         ``projection``.
     y : array_like
-        Evenly spaced y node coordinates in km, north in the frame of
+        Evenly spaced y node coordinates in m, north in the frame of
         ``projection``.
     depth : array_like
-        Evenly spaced depth node coordinates in km below sea level.
+        Evenly spaced depth node coordinates in m below sea level.
     projection : aseis.core.proj.Projection or str
         The frame of x and y: a `~~aseis.core.proj.Projection` or its text.
     spacing : float or sequence of float, optional
-        Node spacing in km, one value or three (x, y, depth); needed only for
+        Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
     Returns
@@ -686,7 +612,8 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
     Check a 3D velocity model and return it.
 
     A 3D model is a Dataset with a ``vp`` and an optional ``vs`` grid
-    (`aseis.core.grid.check_grid()`, grid type ``VELOCITY``) and no other
+    (`aseis.core.grid.check_grid()`, grid type ``VELOCITY_METERS``, m/s) and
+    no other
     variables, of one geometry, with finite positive velocities, ``vs`` below
     ``vp``, and a ``projection`` attr.
 
@@ -727,10 +654,10 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
     geos = []
     for name in model.data_vars:
         da = model[name]
-        if da.attrs.get("grid_type") not in ("VELOCITY", None):
-            raise ValueError(f"{name} must be a VELOCITY grid (km/s)")
+        if da.attrs.get("grid_type") not in ("VELOCITY_METERS", None):
+            raise ValueError(f"{name} must be a VELOCITY_METERS grid (m/s)")
         if "grid_type" not in da.attrs:
-            da = da.assign_attrs(grid_type="VELOCITY")
+            da = da.assign_attrs(grid_type="VELOCITY_METERS")
         geos.append(geometry(da))
         if geos[-1] != geos[0]:
             raise ValueError("vp and vs must have the same geometry")

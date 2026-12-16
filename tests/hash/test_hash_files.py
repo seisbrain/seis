@@ -14,10 +14,10 @@ import pytest
 from aseis._aseis import hash as _hash
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from obspy.geodetics import kilometers2degrees
 
 import aseis.hash as ahash
 import aseis.io as aio
+from aseis.core.geo import metres_to_degrees
 from aseis.io import hash as hio
 
 HASH = Path(__file__).parents[2] / "vendor" / "hash"
@@ -61,7 +61,7 @@ def check_events(events: pd.DataFrame, out: pd.DataFrame):
     np.testing.assert_allclose(
         events["horizontal_uncertainty"], out["seh"] * 1000, atol=0.5
     )
-    # the drivers print 1 km for a vertical uncertainty of 0
+    # the drivers print 1 km (1000 m) for a vertical uncertainty of 0
     sez = events["vertical_uncertainty"].where(
         events["vertical_uncertainty"] > 0, 1000.0
     )
@@ -70,7 +70,7 @@ def check_events(events: pd.DataFrame, out: pd.DataFrame):
 
 def test_fpfit_phase_is_read_as_hash_driver1_reads_it():
     """north1.phase: the events of example1.out, and the polarities
-    hash_driver1 keeps (weight 0 or 1, a polarity, at most 120 km away)."""
+    hash_driver1 keeps (weight 0 or 1, a polarity, at most 120000 m away)."""
     events, picks = hio.read_fpfit_phase(HASH / "north1.phase")
     check_events(events, example_out("example1.out"))
     first = picks.iloc[0]
@@ -87,7 +87,7 @@ def test_fpfit_phase_is_read_as_hash_driver1_reads_it():
     kept = picks[
         (picks["weight"] <= 1)
         & (picks["polarity"] != "")
-        & (picks["distance_km"] <= 120)
+        & (picks["epicentral_distance"] <= 120000.0)
     ]
     counts = kept.groupby("event_id", sort=False).size()
     expected = example_out("example1.out").set_index("event_id")["n_polarities"]
@@ -270,12 +270,14 @@ def test_registered_kinds():
     arr = tables.arrivals.iloc[0]
     _, picks = hio.read_fpfit_phase(HASH / "north1.phase")
     assert arr["takeoff_angle"] == picks["takeoff"].iloc[0]
-    assert arr["distance"] == pytest.approx(kilometers2degrees(picks["distance_km"][0]))
+    assert arr["distance"] == pytest.approx(
+        metres_to_degrees(picks["epicentral_distance"][0])
+    )
     assert (tables.picks["polarity"] == "undecidable").sum() == (
         picks["weight"] > 1
     ).sum()
     assert tables.origins["depth"].iloc[0] == pytest.approx(18130.0)
-    assert len(aio.read_picks(HASH / "north2.phase")) == 1088
+    assert len(aio.read_events(HASH / "north2.phase").picks) == 1088
     scedc = aio.read_events((HASH / "north2.phase").read_bytes())
     assert len(scedc.arrivals) == 0 and len(scedc.picks) == 1088
     stations = aio.read_stations(HASH / "scsn.stations_5char")
@@ -283,7 +285,7 @@ def test_registered_kinds():
     assert len(aio.read_stations(HASH / "scsn.stations")) == 9944
     model = aio.read_velocity_model(HASH / "vz.socal", vp_vs=1.75)
     assert model.attrs["name"] == "hash" and model.sizes["depth"] == 61
-    assert float(model["vp"][0]) == pytest.approx((4.7 + 4.9909) / 2)
+    assert float(model["vp"][0]) == pytest.approx((4700.0 + 4990.9) / 2)
     assert float(model["vs"][-1]) == pytest.approx(float(model["vp"][-1]) / 1.75)
     with pytest.raises(ValueError, match="give vp_vs="):
         aio.read_velocity_model(HASH / "vz.socal")
@@ -298,8 +300,8 @@ def test_velocity_profiles_become_layers():
     model = aio.read_velocity_model(
         text="0 4\n2 6\n2 6.5\n5 6.5\n", format="hash.velocity", vp_vs=2.0
     )
-    assert model["depth"].values.tolist() == [0.0, 2.0, 5.0]
-    assert model["vp"].values.tolist() == [5.0, 6.5, 6.5]
+    assert model["depth"].values.tolist() == [0.0, 2000.0, 5000.0]
+    assert model["vp"].values.tolist() == [5000.0, 6500.0, 6500.0]
     for text, match in (
         ("3 4\n1 5\n", "must not decrease"),
         ("0 -2\n10 6\n", "must be positive"),

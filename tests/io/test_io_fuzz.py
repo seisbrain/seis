@@ -32,7 +32,6 @@ from aseis.io import xarray as axr
 READERS = {
     "stations": aio.read_stations,
     "events": aio.read_events,
-    "picks": aio.read_picks,
     "differential_times": aio.read_differential_times,
     "velocity_model": aio.read_velocity_model,
     "grid": aio.read_grid,
@@ -124,13 +123,12 @@ def test_readers_take_any_bytes(kind, data, choice):
     _call(READERS[kind], data, fmt)
 
 
-@pytest.mark.parametrize("kind", ["events", "picks"])
 @settings(max_examples=25, deadline=None)
 @given(data=contents())
-def test_event_readers_take_any_bytes(kind, data):
+def test_event_readers_take_any_bytes(data):
     # (content no aseis format recognizes goes through ObsPy's detection)
-    _call(READERS[kind], data)
-    _call(READERS[kind], data, "quakeml")
+    _call(aio.read_events, data)
+    _call(aio.read_events, data, "quakeml")
 
 
 @settings(max_examples=100, deadline=None)

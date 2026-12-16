@@ -6,12 +6,12 @@ Two layers:
 - **Kind-level functions** return one type per kind of data, whatever the
   file format, so every program takes what any of them reads:
   `read_stations()` (a channel table), `read_events()`
-  (`aseis.core.EventTables`), `read_picks()` (the picks
-  table), `read_differential_times()` (the differential time table),
+  (`aseis.core.EventTables`, whose ``picks`` is the picks table),
+  `read_differential_times()` (the differential time table),
   `read_velocity_model()` (an `xarray.Dataset`, a 1D or a 3D
   model) and `read_grid()` (an
-  `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each
-  but picks. `read_inventory()` is ``aseis.read_inventory``.
+  `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each.
+  Inventories are read by ``aseis.read_inventory``.
 - **Format modules** read and write each format losslessly:
   `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF,
   zarr), `aseis.io.stationxml` and `aseis.io.grid` (NonLinLoc
@@ -32,8 +32,8 @@ line endings all read as line ends (the locale's encoding is never used).
 Formats. ``format=`` takes a format's name or alias, case-insensitive. Without
 it, the format is the one the file's extension names (after a compression
 suffix), else the one whose own parser recognizes the start of the content;
-`FormatError` (a ``ValueError``) if none or several do. For events,
-picks and stations, ObsPy's formats are read and written by their names
+`FormatError` (a ``ValueError``) if none or several do. For events
+and stations, ObsPy's formats are read and written by their names
 (``format="NORDIC"``) and content no aseis format recognizes is tried with
 ObsPy.
 
@@ -64,14 +64,12 @@ NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
 'aseis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
 """
 
-from aseis.inventory import read_inventory
 from aseis.io._api import (
     as_velocity_model,
     detect_format,
     read_differential_times,
     read_events,
     read_grid,
-    read_picks,
     read_stations,
     read_velocity_model,
     write_differential_times,
@@ -94,8 +92,6 @@ __all__ = [
     "read_differential_times",
     "read_events",
     "read_grid",
-    "read_inventory",
-    "read_picks",
     "read_stations",
     "read_velocity_model",
     "write_differential_times",

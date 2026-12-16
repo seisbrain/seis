@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 #: The kinds of data, each read as one type by ``aseis.io.read_<kind>``.
-KINDS = ("stations", "events", "picks", "differential_times", "velocity_model", "grid")
+KINDS = ("stations", "events", "differential_times", "velocity_model", "grid")
 
 
 class FormatError(ValueError):

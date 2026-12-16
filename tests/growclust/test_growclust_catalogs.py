@@ -30,13 +30,13 @@ from aseis.growclust import (
 )
 from aseis.testing import make_synthetic_dataset
 
-SHIFTS = {"hshiftmax": 10.0, "vshiftmax": 10.0}
+SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 
 
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic_dataset(
-        n_events=12, event_radius=2.0, depth_range=(8.0, 10.0), seed=5
+        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
 
 
@@ -151,7 +151,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
         o = out[k].preferred_origin()
         assert (o.latitude, o.depth) == (
             res["events"]["latitude"][row],
-            res["events"]["depth"][row] * 1000.0,
+            res["events"]["depth"][row],
         )
     assert len(out[dropped].origins) == 1
 
@@ -653,9 +653,7 @@ def test_shared_result_columns(dataset, dts):
         **SHIFTS,
     )
     assert table["cluster_size"].eq(12).all()
-    np.testing.assert_array_equal(
-        table["depth_uncertainty"], res["events"]["mad_z"] * 1000.0
-    )
+    np.testing.assert_array_equal(table["depth_uncertainty"], res["events"]["mad_z"])
     # One cluster, every correlation above min_cc and every station within
     # max_station_distance: every differential time of an event counts.
     for phase, column in (("P", "n_dt_p"), ("S", "n_dt_s")):

@@ -23,16 +23,17 @@ from aseis.core.relative import (
 )
 from aseis.core.velocity import check_layered_model, layer_nodes, layered_model
 from aseis.core.workdir import working_directory
+from aseis.reference import km_model
 
 PROGRAM = "growclust"
 
 #: Values written to the control file for keywords given as None (those of
-#: the rewrite, :data:`aseis.growclust.DEFAULTS`). The namelist parameters
-#: (``distmax`` ... ``samp_type``) given as None are not written, so the
-#: values compiled into grow_params.f90 apply.
+#: the rewrite, :data:`aseis.growclust.DEFAULTS`, in aseis's units: m and
+#: s/m). The namelist parameters (``distmax`` ... ``samp_type``) given as
+#: None are not written, so the values compiled into grow_params.f90 apply.
 DEFAULTS = {
     "min_cc": 0.6,
-    "max_station_distance": 80.0,
+    "max_station_distance": 80000.0,
     "max_rms": 0.2,
     "min_pair_cc": 0.0,
     "min_cc_keep": 0.0,
@@ -57,6 +58,9 @@ NAMELIST = {
     "seed": "iseed",
     "samp_type": "samp_type",
 }
+
+#: The namelist keywords that are lengths: given in m, written in km.
+_LENGTHS = {"distmax", "distmax2", "hshiftmax", "vshiftmax", "boxwid"}
 
 #: Limits compiled into growclust (vendor/growclust/SRC).
 MAX_DEPTH_NODES = 201
@@ -192,7 +196,7 @@ def datum_model(velocity_model: xr.Dataset, datum_km: float) -> xr.Dataset:
     starts at the datum, so a model starting below the datum has its top
     layer extended up to it, and layers above it are dropped.
     """
-    model = check_layered_model(velocity_model)
+    model = km_model(velocity_model)
     top = -datum_km
     tops = [float(d) for d in model["depth"].values]
     # The last layer starting at or above the datum (the first if none).
@@ -304,7 +308,7 @@ def write_inputs(
     datum_km = sum(finite) / len(finite) / 1000.0 if finite else 0.0
     bottom = max(
         max(depths, default=10.0) * 2 + 20.0,
-        float(velocity_model["depth"].values[-1]) + 10.0,
+        float(velocity_model["depth"].values[-1]) / 1000.0 + 10.0,
     )
     model = datum_model(velocity_model, datum_km)
     depth, vp = layer_nodes(model, bottom, "P")
@@ -334,7 +338,10 @@ def control_file(
     vp_vs: float,
     min_ray_parameter: float,
 ) -> str:
-    """Return the GrowClust control (.inp) file."""
+    """Return the GrowClust control (.inp) file: ``max_depth`` and
+    ``max_distance`` in km (as `write_inputs()` returns them),
+    ``max_station_distance`` in m and ``min_ray_parameter`` in s/m (aseis's
+    units), written in GrowClust's km and s/km."""
     dep1 = math.ceil(max_depth * 1.5 + 10.0)
     ddep = max(0.5, math.ceil(dep1 / (MAX_DEPTH_NODES - 1) * 10) / 10)
     del1 = math.ceil(max_distance + 20.0)
@@ -351,10 +358,10 @@ def control_file(
         "vzfine.txt",
         "tt.pg",
         "tt.sg",
-        f"{vp_vs} {min_ray_parameter}",
+        f"{vp_vs} {min_ray_parameter * 1000.0}",
         f"0.0 {dep1} {ddep}",
         f"0.0 {del1} {ddel}",
-        f"{min_cc} {max_station_distance} {max_rms}",
+        f"{min_cc} {max_station_distance / 1000.0} {max_rms}",
         f"{min_pair_cc} {min_cc_keep} {min_good} {1 if p_only else 0}",
         f"{n_bootstrap} 1",
         "out.growclust_cat",
@@ -420,26 +427,27 @@ def relocate(
         ``cc`` value is refused: the original reads what it is given. See
         `aseis.core.relative.catalog_differential_times()`.
     velocity_model
-        Layered model used to compute travel-time tables, depths in km
-        below sea level as everywhere in aseis. It is written to GrowClust
-        in depths below the datum, its top layer extended up to the datum
-        or the part above it cut off, as `aseis.growclust.relocate()`
-        does (`datum_model()`).
+        Layered model used to compute travel-time tables, depths in m
+        below sea level and velocities in m/s as everywhere in aseis. It
+        is written to GrowClust in km below the datum, its top layer
+        extended up to the datum or the part above it cut off, as
+        `aseis.growclust.relocate()` does (`datum_model()`).
     min_cc, max_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
-        distance used for event-pair similarity, and the maximum RMS
+        distance (m) used for event-pair similarity, and the maximum RMS
         residual allowed for a cluster merge.
     min_pair_cc, min_cc_keep, min_good, p_only
         Data cutoffs (rpsavgmin, rmincut, ngoodmin, iponly).
     n_bootstrap
         Number of bootstrap resamples (at most 100) for location errors.
     min_ray_parameter
-        Minimum P ray parameter (s/km) for the travel-time tables, to avoid
-        predicting head waves (rayparam_min; negative selects 1/7.5).
+        Minimum P ray parameter (s/m) for the travel-time tables, to avoid
+        predicting head waves (rayparam_min; negative selects 1/7.5 s/km).
     distmax, distmax2, nclustshiftmin, hshiftmax, vshiftmax, rmedmax, boxwid, ...
         ``nit``, ``norm``, ``tdifmax``, ``seed`` and ``samp_type`` too:
         The algorithm parameters compiled into grow_params.f90 (``norm`` is
-        irelonorm, ``seed`` iseed), written to a namelist when given.
+        irelonorm, ``seed`` iseed), written to a namelist when given;
+        lengths in m, written in km.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
@@ -461,7 +469,9 @@ def relocate(
         k: DEFAULTS[k] if v is None else v for k, v in given.items()
     }
     namelist = {
-        NAMELIST[k]: v for k, v in locals().items() if k in NAMELIST and v is not None
+        NAMELIST[k]: v / 1000.0 if k in _LENGTHS else v
+        for k, v in locals().items()
+        if k in NAMELIST and v is not None
     }
     if not 0 <= control["n_bootstrap"] <= MAX_BOOTSTRAP:
         raise ValueError(f"n_bootstrap must be between 0 and {MAX_BOOTSTRAP}")
@@ -506,7 +516,7 @@ def _add_origins(catalog: Catalog, result: pd.DataFrame, n_bootstrap: int) -> No
             time=time,
             latitude=float(row.latitude),
             longitude=float(row.longitude),
-            depth_km=float(row.depth),
+            depth=float(row.depth) * 1000.0,
             comments=[
                 f"GrowClust cluster {row.cluster} with {row.n_branch} events; "
                 f"{row.n_pairs} pairs, {row.n_diff_p} P and {row.n_diff_s} S "

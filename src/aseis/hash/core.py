@@ -43,13 +43,13 @@ Takeoff angle table of a 1D P velocity model (HASH MK_TABLE).
 takes the profile as arrays:
 ``TakeoffTable(depth, velocity, *, min_depth=None, max_depth=None,
 depth_step=None, min_distance=None, max_distance=None, distance_step=None,
-n_rays=None)``. ``depth`` (km below sea level, non-decreasing; the first is
+n_rays=None)``. ``depth`` (m below sea level, non-decreasing; the first is
 the surface where the rays arrive; equal depths mark interfaces) and
-``velocity`` (km/s) are points of a profile whose velocity varies
+``velocity`` (m/s) are points of a profile whose velocity varies
 exponentially between them. The table covers source depths ``min_depth``
-(not above the first ``depth``) to ``max_depth`` (km below sea level) in
+(not above the first ``depth``) to ``max_depth`` (m below sea level) in
 ``depth_step`` steps and epicentral distances ``min_distance`` to
-``max_distance`` (km) in ``distance_step`` steps, tracing ``n_rays`` rays;
+``max_distance`` (m) in ``distance_step`` steps, tracing ``n_rays`` rays;
 ``None`` takes the ``table_*`` values of `DEFAULTS`.
 
 The table's ``depths`` and ``distances`` (read-only, not copied) label the
@@ -145,7 +145,7 @@ def takeoff_table(
     """
     Trace P rays through a layered model and tabulate takeoff angles.
 
-    Depths are in km below sea level, as in the model; the model's first
+    Depths are in m below sea level, as in the model; the model's first
     depth is the surface where the rays arrive, and the table's source
     depths run from there to ``max_depth``. Distances run from 0 to
     ``max_distance``.
@@ -156,14 +156,14 @@ def takeoff_table(
         1D model (`aseis.core.velocity.layered_model()`) whose P
         velocities the rays are traced in, or a file of one
         (`aseis.io.read_velocity_model()`).
-    max_depth : float, default 100
-        Deepest source depth of the table (km below sea level).
-    max_distance : float, default 300
-        Largest epicentral distance of the table (km).
-    depth_step : float, default 2
-        Spacing of the table's source depths (km).
-    distance_step : float, default 2
-        Spacing of the table's distances (km).
+    max_depth : float, default 100000
+        Deepest source depth of the table (m below sea level).
+    max_distance : float, default 300000
+        Largest epicentral distance of the table (m).
+    depth_step : float, default 2000
+        Spacing of the table's source depths (m).
+    distance_step : float, default 2000
+        Spacing of the table's distances (m).
     n_rays : int, default 9000
         Number of rays traced.
 
@@ -181,7 +181,7 @@ def takeoff_table(
     model = velocity_model(model)
     top = model["depth"].values
     deepest = DEFAULTS["table_max_depth"] if max_depth is None else max_depth
-    bottom = max(200.0, float(top[-1]) + 100.0, float(deepest) + 100.0)
+    bottom = max(200e3, float(top[-1]) + 100e3, float(deepest) + 100e3)
     # (new arrays: the layers as a piecewise-linear profile)
     depth, vel = layer_nodes(model, bottom, "P")
     grid = dict(
@@ -248,7 +248,7 @@ def focal_mechanisms_arrays(
         Source-to-station azimuth of each observation (degrees clockwise
         from north).
     distance : array_like of float
-        Epicentral distance of each observation (km).
+        Epicentral distance of each observation (m).
     polarity : array_like of int
         +1 (up), -1 (down) or 0 for an S/P ratio.
     impulsive : array_like of bool
@@ -266,10 +266,10 @@ def focal_mechanisms_arrays(
     tables : sequence of TakeoffTable, optional
         Takeoff tables (`takeoff_table()`) to trace the rays in instead.
     depth : array_like of float, optional
-        Source depth of each event, with ``tables`` (km below sea level).
+        Source depth of each event, with ``tables`` (m below sea level).
     depth_sigma : array_like of float, optional
-        Source depth standard deviation of each event, with ``tables`` (km;
-        0 or less means 1 km, as in HASH).
+        Source depth standard deviation of each event, with ``tables`` (m;
+        0 or less means 1000 m, as in HASH).
     log_sp_ratio : array_like of float, optional
         log10 of the S/P amplitude ratio, corrected for site effects, one
         per observation; read only where polarity is 0. (The `sp_ratio`
@@ -300,8 +300,8 @@ def focal_mechanisms_arrays(
         Most acceptable mechanisms returned per event.
     bad_fraction : float, default 0.1
         Assumed fraction of wrong polarities; sets the allowed misfits.
-    max_distance : float, default 120
-        Largest source-station distance used (km).
+    max_distance : float, default 120000
+        Largest source-station distance used (m).
     cutoff_angle : float, default 45
         Angle (degrees) within which mechanisms count toward a solution's
         probability.
@@ -416,19 +416,19 @@ def focal_mechanism_inputs(
     sp_ratios : DataFrame, optional
         S/P ratio table (column `sp_ratio`, linear), as for
         `focal_mechanisms()`.
-    max_distance : float, default 120
-        Largest source-station distance used (km); with velocity models,
+    max_distance : float, default 120000
+        Largest source-station distance used (m); with velocity models,
         the takeoff tables reach at least this far.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
     takeoff_uncertainty : float, default 10
         Takeoff angle standard deviation without velocity models, unless the
         arrival has one (degrees).
-    depth_uncertainty : float, default 1
+    depth_uncertainty : float, default 1000
         Source depth standard deviation with velocity models, unless the
-        origin has one (km).
-    max_depth : float, default 100
-        Deepest source of the takeoff tables (km below sea level); deeper
+        origin has one (m).
+    max_depth : float, default 100000
+        Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
 
     Returns
@@ -606,13 +606,12 @@ def focal_mechanisms(
       the source depth is perturbed by its uncertainty, and azimuths and
       distances come from ``stations`` (by channel, else the station's
       first channel). This is HASH's own approach (hash_driver2). Origin
-      depths are in metres below sea level, as in QuakeML, and the models'
-      depths in km below sea level.
+      depths and the models' depths are in m below sea level.
     * otherwise: the azimuth, takeoff angle (and its uncertainty, else
       ``takeoff_uncertainty``) and distance of the origin's arrival for each
       pick are used (as written by Hypoinverse or NonLinLoc), perturbed by
       ``azimuth_uncertainty`` and the takeoff angle uncertainty
-      (hash_driver1). An arrival without a distance counts as 0 km, so
+      (hash_driver1). An arrival without a distance counts as 0 m, so
       ``max_distance`` never leaves it out. A pick without a usable arrival
       takes the ray of another P arrival at the same station.
 
@@ -651,8 +650,8 @@ def focal_mechanisms(
         beyond).
     bad_fraction : float, default 0.1
         Assumed fraction of wrong polarities; sets the allowed misfits.
-    max_distance : float, default 120
-        Largest source-station distance used (km).
+    max_distance : float, default 120000
+        Largest source-station distance used (m).
     cutoff_angle : float, default 45
         Angle (degrees) within which mechanisms count toward a solution's
         probability.
@@ -665,11 +664,11 @@ def focal_mechanisms(
     takeoff_uncertainty : float, default 10
         Takeoff angle standard deviation without velocity models, unless the
         arrival has one (degrees).
-    depth_uncertainty : float, default 1
+    depth_uncertainty : float, default 1000
         Source depth standard deviation with velocity models, unless the
-        origin has one (km).
-    max_depth : float, default 100
-        Deepest source of the takeoff tables (km below sea level); deeper
+        origin has one (m).
+    max_depth : float, default 100000
+        Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
     seed : int, default 0
         Seed of the random perturbations.
@@ -729,7 +728,7 @@ def focal_mechanisms(
     mechanisms are found from polarities and ratios together (hash_driver3).
 
     ``depth_uncertainty`` applies to origins without a depth uncertainty or
-    with 0; their own, in metres, takes precedence. 0 or less means 1 km,
+    with 0; their own takes precedence. 0 or less means 1000 m,
     as in HASH. Depths above the model's surface are clamped to it without
     a warning.
 

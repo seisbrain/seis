@@ -156,9 +156,12 @@ def test_tables_are_lent_read_only(tables):
     p = t.p
     del t
     assert np.all(p[1:, :] > 0)
-    # The P table is consistent with a 5 km/s top layer near the source
+    # The P table is consistent with a 5000 m/s top layer near the source
     # (within the earth-flattening correction).
-    assert tables.p[1, 0] == pytest.approx(tables.distance[1] / 5.0, rel=1e-4)
+    assert tables.p[1, 0] == pytest.approx(tables.distance[1] / 5000.0, rel=1e-4)
+    # Axes in m: the grid of small_tables (2000 m and 1000 m steps).
+    assert tables.distance[1] == 2000.0 and tables.depth[1] == 1000.0
+    assert tables.grid["tt_ddel"] == 2000.0
 
 
 def test_strided_inputs_match_contiguous(data, tables):
@@ -172,9 +175,9 @@ def test_strided_inputs_match_contiguous(data, tables):
 
 
 def test_model_and_tables_give_the_same_result(data, tables):
-    depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, "P")
-    _, vs = layer_nodes(DEFAULT_MODEL, 60.0, "S")
-    grid = dict(tt_dep1=30.0, tt_ddep=1.0, tt_del1=60.0, tt_ddel=2.0)
+    depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
+    _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
+    grid = dict(tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, tt_ddel=2000.0)
     a = run(data, tables, **grid)
     b = _gc.relocate(
         *positional(data), model_depth=depth, model_vp=vp, model_vs=vs, **grid
@@ -189,19 +192,19 @@ def test_config_parameters(data, tables):
         tables,
         rmsmax=0.5,
         rmin=0.5,
-        delmax=100.0,
+        delmax=100000.0,
         rpsavgmin=0.1,
         rmincut=0.1,
         ngoodmin=2,
         p_only=True,
         nbranch_min=2,
-        distmax=5.0,
-        distmax2=3.0,
+        distmax=5000.0,
+        distmax2=3000.0,
         nclustshiftmin=10,
-        hshiftmax=2.0,
-        vshiftmax=2.0,
+        hshiftmax=2000.0,
+        vshiftmax=2000.0,
         rmedmax=0.1,
-        boxwid=2.0,
+        boxwid=2000.0,
         nit=8,
         norm=2,
         tdifmax=1.0,
@@ -209,19 +212,23 @@ def test_config_parameters(data, tables):
         samp_type=2,
         vzmodel_type=1,
         tdif_fmt=12,
-        datum=0.1,
+        datum=100.0,
         vpvs_factor=1.75,
         rayparam_min=0.0,
         tt_dep0=0.0,
-        tt_dep1=30.0,
-        tt_ddep=1.0,
+        tt_dep1=30000.0,
+        tt_ddep=1000.0,
         tt_del0=0.0,
-        tt_del1=60.0,
-        tt_ddel=2.0,
+        tt_del1=60000.0,
+        tt_ddel=2000.0,
         nboot=0,
     )
     assert out["summary"]["n_dt_s"] == 0
-    assert out["datum"] == 0.1
+    assert out["datum"] == 100.0
+    # The settings as resolved, in the units given (m).
+    assert out["settings"]["datum"] == 100.0
+    assert out["settings"]["delmax"] == 100000.0
+    assert out["settings"]["boxwid"] == 2000.0
     assert out["bootstrap"] is None
     assert np.isnan(out["events"]["mad_h"]).all()
     stations = run(data, tables, datum="stations")
@@ -298,12 +305,12 @@ def test_invalid_inputs(data, tables):
 
 
 def test_invalid_tables():
-    depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, "P")
-    _, vs = layer_nodes(DEFAULT_MODEL, 60.0, "S")
+    depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
+    _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
     for kw in (
         dict(tt_ddep=0.0),
-        dict(tt_ddel=-1.0),
-        dict(tt_dep1=1e12, tt_ddep=1e-6),
+        dict(tt_ddel=-1000.0),
+        dict(tt_dep1=1e15, tt_ddep=1e-3),
         dict(vpvs_factor=float("nan")),
     ):
         with pytest.raises(ValueError):
@@ -357,7 +364,7 @@ PERTURBATIONS = [
 
 
 def build_relocation(d: Draws):
-    """Valid inputs (events near 35 N 117 W, stations within 30 km, small
+    """Valid inputs (events near 35 N 117 W, stations within 30000 m, small
     differential times) and parameters, then at most one aspect broken
     (an input, or one parameter set to any float or an invalid code).
     Returns ``(kw, params)``."""
@@ -368,7 +375,7 @@ def build_relocation(d: Draws):
         time=d.reals(nq, 0.0, 1e9),
         latitude=35.0 + d.reals(nq, -0.02, 0.02),
         longitude=-117.0 + d.reals(nq, -0.02, 0.02),
-        depth=d.reals(nq, 0.0, 20.0),
+        depth=d.reals(nq, 0.0, 20000.0),
         station_latitude=35.0 + d.reals(ns, -0.2, 0.2),
         station_longitude=-117.0 + d.reals(ns, -0.2, 0.2),
         station_elevation=d.reals(ns, 0.0, 2000.0),
@@ -401,8 +408,8 @@ def build_relocation(d: Draws):
         {
             "nboot": lambda d: d.integer(0, 4),
             "rmin": lambda d: d.real(-1, 2),
-            "boxwid": lambda d: d.real(0.1, 5.0),
-            "datum": lambda d: d.choice([None, "stations", d.real(-1, 1)]),
+            "boxwid": lambda d: d.real(100.0, 5000.0),
+            "datum": lambda d: d.choice([None, "stations", d.real(-1000.0, 1000.0)]),
             "norm": lambda d: d.integer(1, 3),
             "tdifmax": lambda d: d.real(1.0, 30.0),
         }
@@ -456,8 +463,8 @@ def build_tables(d: Draws):
     (arbitrary model arrays, one model value, or one parameter set to any
     float). Returns ``(model, params)``."""
     n = d.integer(1, 6)
-    depth = np.cumsum(np.r_[0.0, d.reals(n - 1, 0.5, 10.0)])
-    vp = d.reals(n, 3.0, 8.0)
+    depth = np.cumsum(np.r_[0.0, d.reals(n - 1, 500.0, 10000.0)])
+    vp = d.reals(n, 3000.0, 8000.0)
     vs = (
         vp
         / d.choice([1.6, 1.732, 2.0])
@@ -466,11 +473,11 @@ def build_tables(d: Draws):
     model = (depth, vp, vs)
     params = d.options(
         {
-            "tt_ddep": lambda d: d.real(0.5, 5.0),
-            "tt_ddel": lambda d: d.real(1.0, 10.0),
-            "tt_dep1": lambda d: d.real(10, 100),
-            "tt_del1": lambda d: d.real(20, 200),
-            "rayparam_min": lambda d: d.real(0.0, 0.2),
+            "tt_ddep": lambda d: d.real(500.0, 5000.0),
+            "tt_ddel": lambda d: d.real(1000.0, 10000.0),
+            "tt_dep1": lambda d: d.real(10000.0, 100000.0),
+            "tt_del1": lambda d: d.real(20000.0, 200000.0),
+            "rayparam_min": lambda d: d.real(0.0, 0.2e-3),
             "vpvs_factor": lambda d: d.real(1.5, 2.0),
             "vzmodel_type": lambda d: d.choice([1, 3]),
         }
@@ -500,7 +507,7 @@ def table_cases(draw):
 
 def tables_outcome(model, params) -> str:
     depth, vp, vs = model
-    params = {"tt_ddep": 2.0, "tt_ddel": 5.0, **params}
+    params = {"tt_ddep": 2000.0, "tt_ddel": 5000.0, **params}
     try:
         t = TravelTimeTables(depth, vp, vs, **params)
     except ValueError:
@@ -521,8 +528,8 @@ def test_fuzzing_reaches_the_success_path():
     as the hypothesis properties, so the counts do not depend on
     hypothesis's example sequence (which changes with the install and the
     modules imported before): enough succeed that the fuzzing exercises
-    more than input checks. Measured: 100 of 200 relocations (50 %) and
-    125 of 200 tables (62 %), the others being the perturbed cases;
+    more than input checks. Measured: 102 of 200 relocations (51 %) and
+    128 of 200 tables (64 %), the others being the perturbed cases;
     checked against 40 % (80) and 45 % (90)."""
     outcomes = Counter()
     for case in seeded_cases(build_relocation, 200):
@@ -577,7 +584,7 @@ BROADCAST_CASES = {
         "g.relocate(e, e, e, e, s, s, s, i, i, i, i, f, f, "
         "model_depth=B, model_vp=B6, model_vs=B3)"
     ),
-    "tables model": "g.TravelTimeTables(B, B6, B3, tt_dep1=5.0)",
+    "tables model": "g.TravelTimeTables(B, B6, B3, tt_dep1=5000.0)",
     "relocate_3d p_grid": (
         "g.relocate_3d(e, e, e, e, s, s, s, i, i, i, i, f, f, projection=P, "
         "grids=[], p_grid=BM)"
@@ -616,7 +623,9 @@ B6 = np.broadcast_to(np.float64(6), (N,))
 B3 = np.broadcast_to(np.float64(3), (N,))
 e = np.zeros(2); s = np.zeros(1); i = np.zeros(0, np.int64); f = np.zeros(0)
 P = Projection.from_proj("tmerc", "WGS84", 0.0, 0.0)
-T = g.TravelTimeTables(np.array([0., 10.]), np.array([6., 6.]), np.array([3.5, 3.5]))
+T = g.TravelTimeTables(
+    np.array([0., 1e4]), np.array([6e3, 6e3]), np.array([3.5e3, 3.5e3])
+)
 try:
     {call}
 except ValueError as exc:
@@ -660,10 +669,10 @@ POOL_CALLS = {
         "from aseis.core.velocity import layer_nodes\n"
         "from aseis.testing import DEFAULT_MODEL\n"
         "a, _ = cluster_arrays(n_events=10, seed=3)\n"
-        "depth, vp = layer_nodes(DEFAULT_MODEL, 60.0, 'P')\n"
-        "_, vs = layer_nodes(DEFAULT_MODEL, 60.0, 'S')\n"
+        "depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, 'P')\n"
+        "_, vs = layer_nodes(DEFAULT_MODEL, 60000.0, 'S')\n"
         "relocate_arrays(**a, model_depth=depth, model_vp=vp, model_vs=vs, "
-        "tt_dep1=30.0, tt_ddep=1.0, tt_del1=60.0, tt_ddel=2.0, nboot=4)"
+        "tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, tt_ddel=2000.0, nboot=4)"
     ),
     "relocate_3d": (
         "d = heterogeneous_dataset(n_events=6, n_stations=5)\n"

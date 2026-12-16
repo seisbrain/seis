@@ -54,7 +54,9 @@ def differential_times() -> pd.DataFrame:
 
 
 def model_1d() -> xr.Dataset:
-    return layered_model([0.0, 5.5, 32.0], [5.8, 6.3, 8.1], [3.36, 3.6, 4.7])
+    return layered_model(
+        [0.0, 5500.0, 32000.0], [5800.0, 6300.0, 8100.0], [3360.0, 3600.0, 4700.0]
+    )
 
 
 def projection() -> Projection:
@@ -62,13 +64,13 @@ def projection() -> Projection:
 
 
 def model_3d() -> xr.Dataset:
-    vp = np.linspace(5.0, 7.0, 2 * 3 * 4).reshape(2, 3, 4)
+    vp = np.linspace(5000.0, 7000.0, 2 * 3 * 4).reshape(2, 3, 4)
     return velocity_grid(
         vp,
         vp / 1.75,
-        x=[0.0, 2.0],
-        y=[-1.0, 1.0, 3.0],
-        depth=[0.0, 1.0, 2.0, 3.0],
+        x=[0.0, 2000.0],
+        y=[-1000.0, 1000.0, 3000.0],
+        depth=[0.0, 1000.0, 2000.0, 3000.0],
         projection=projection(),
     )
 
@@ -79,12 +81,12 @@ def time_grid() -> xr.DataArray:
     data.view(np.uint32).flat[:2] = [0x7FC00001, 0xFFC12345]
     return make_grid(
         data,
-        origin=(0.0, 0.0, -1.0),
-        spacing=(1.0, 1.0, 0.5),
+        origin=(0.0, 0.0, -1000.0),
+        spacing=(1000.0, 1000.0, 500.0),
         grid_type="TIME",
         projection=projection(),
         station="XX_B_",
-        source=(1.0, 2.0, 3.0),
+        source=(1000.0, 2000.0, 3000.0),
         phase="P",
     )
 

@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import xarray as xr
-from nll_helpers import epicentral_km, is_mapped
+from nll_helpers import epicentral_m, is_mapped
 from shared import requires_reference
 
 from aseis import nonlinloc as nll
@@ -179,7 +179,8 @@ def check_locations(ref, new, solver: str) -> None:
     for a, b in zip(ref, new, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.comments[0].text.startswith("NonLinLoc (aseis)")
-        dist = epicentral_km(oa.latitude, oa.longitude, ob.latitude, ob.longitude)
+        # (km, as MEASURED)
+        dist = epicentral_m(oa.latitude, oa.longitude, ob.latitude, ob.longitude) / 1e3
         assert dist <= cap(solver, "epicentre")
         assert abs(oa.depth - ob.depth) <= cap(solver, "depth")
         assert abs(oa.time - ob.time) <= cap(solver, "time")
@@ -195,10 +196,9 @@ def check_locations(ref, new, solver: str) -> None:
         assert abs(qb.standard_error - qa.standard_error) <= cap(solver, "rms")
         ea = oa.origin_uncertainty.confidence_ellipsoid
         eb = ob.origin_uncertainty.confidence_ellipsoid
-        # obspy's hyp reader (used by the reference wrapper) leaves the
-        # ellipsoid in km; QuakeML and the rewrite use m.
+        # (the reference wrapper converts ObsPy's km axes to m)
         for axis in ("semi_major_axis_length", "semi_minor_axis_length"):
-            ratio = getattr(eb, axis) / (1000 * getattr(ea, axis))
+            ratio = getattr(eb, axis) / getattr(ea, axis)
             assert abs(ratio - 1) <= cap(solver, "axes"), axis
         depth_error = ob.depth_errors.uncertainty / oa.depth_errors.uncertainty
         assert abs(depth_error - 1) <= cap(solver, "depth_error")
@@ -301,7 +301,7 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
     obs = nll.parse_obs(
         wd / "aseis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
-    grids = [G.read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
+    grids = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
     times = [g["time"].values for g in grids]
     assert len(grids) == 32 and all(map(is_mapped, times))
     assert all(t.dtype == np.float32 and not t.flags.writeable for t in times)
@@ -326,7 +326,7 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
         assert h["status"] == "LOCATED"
         hypo = res["hypocenter"][row]
         np.testing.assert_allclose(
-            hypo, [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]], atol=1e-3
+            hypo, [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]], atol=1.0
         )
         assert res["origin_time"][row] == pytest.approx(h["origin_time"], abs=1e-3)
         assert res["latitude"][row] == pytest.approx(v["GEOGRAPHIC.Lat"], abs=1e-5)
@@ -349,7 +349,7 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
             res["arrival_residual"][sel][order], ph["residual"], atol=2e-3
         )
         np.testing.assert_allclose(
-            res["arrival_distance"][sel][order], ph["distance"], atol=1e-3
+            res["arrival_distance"][sel][order], ph["distance"], atol=1.0
         )
         dip = res["arrival_takeoff_angle"][sel][order]
         assert np.all(np.isfinite(dip)) and np.all(np.isfinite(ph["takeoff_angle"]))
@@ -373,29 +373,29 @@ def test_travel_times_match_grid2time(run, solver, measured):
     ds, _, wd = run
     ref = {
         (g.attrs["station"], g.attrs["phase"]): g
-        for g in map(G.read_grid, sorted((wd / "time").glob("*.time.hdr")))
+        for g in map(G._read_grid, sorted((wd / "time").glob("*.time.hdr")))
     }
     proj = G.projection_of(next(iter(ref.values())))
     new = nll.travel_time_angle_grids(
         ds.inventory,
         ds.model,
         projection=proj,
-        max_distance=130.0,
-        top=-1.0,
-        max_depth=40.0,
+        max_distance=130000.0,
+        top=-1000.0,
+        max_depth=40000.0,
         solver=solver,
     )
     assert set(new) == set(ref)
     rng = np.random.default_rng(0)
     x, y, z = (
-        rng.uniform(-40, 40, 400),
-        rng.uniform(-40, 40, 400),
-        rng.uniform(0, 30, 400),
+        rng.uniform(-40000, 40000, 400),
+        rng.uniform(-40000, 40000, 400),
+        rng.uniform(0, 30000, 400),
     )
     rel, dangle = [], []
     for key, g in new.items():
         r = ref[key]
-        assert g.attrs["source"][0] == pytest.approx(r.attrs["source"][0], abs=1e-3)
+        assert g.attrs["source"][0] == pytest.approx(r.attrs["source"][0], abs=1.0)
         a = G.travel_time_and_angles(g, x, y, z)
         b = G.travel_time_and_angles(r, x, y, z)
         assert np.all(np.isfinite(a["time"])) and np.all(np.isfinite(b["time"]))
@@ -423,15 +423,15 @@ def test_grid_files_round_trip(run, tmp_path):
     for path in paths:
         # each grid alone: the time grid without its angles
         g = (
-            G.read_grid(path, phase="S")
+            G._read_grid(path, phase="S")
             if path.suffix == ".time"
-            else G.read_grid(path)
+            else G._read_grid(path)
         )
         g = g["time"] if isinstance(g, xr.Dataset) else g
         assert is_mapped(g.values)
         h = nll.parse_grid_header(path.with_name(path.name + ".hdr"))
         assert G.nll_arrays(g)[0].shape == tuple(h["shape"])
-        out = G.write_grid(tmp_path / path.name, g)
+        out = G._write_grid(g, tmp_path / path.name)
         written = out.with_name(out.name + ".buf").read_bytes()
         assert len(written) == 4 * g.size
         assert (
@@ -441,13 +441,13 @@ def test_grid_files_round_trip(run, tmp_path):
             out.with_name(out.name + ".hdr").read_text()
             == path.with_name(path.name + ".hdr").read_text()
         )
-        loaded = G.read_grid(str(path) + ".buf", mmap=False)
+        loaded = G._read_grid(str(path) + ".buf", mmap=False)
         loaded = loaded["time"] if isinstance(loaded, xr.Dataset) else loaded
         assert not is_mapped(loaded.values)
         np.testing.assert_array_equal(loaded.values, g.values)
-    model = G.read_grid(paths[0])
+    model = G._read_grid(paths[0])
     assert model.attrs["grid_type"] == "SLOW_LEN" and "source" not in model.attrs
-    angles = G.read_grid(paths[2])
+    angles = G._read_grid(paths[2])
     u = G.unpack_angles(angles)
     az, dip, q = (u[k].values for k in ("azimuth_flag", "dip", "quality"))
     assert np.all((q >= 0) & (q <= 10)) and (q > 0).mean() > 0.9
@@ -493,7 +493,7 @@ def test_hyp_and_scatter_files(run, tmp_path):
         (h,) = nll.parse_hyp(text=path.read_text())
         o = event.preferred_origin()
         assert h["values"]["GEOGRAPHIC.Lat"] == pytest.approx(o.latitude, abs=1e-6)
-        assert h["values"]["HYPOCENTER.z"] * 1000 == pytest.approx(o.depth, abs=1.0)
+        assert h["values"]["HYPOCENTER.z"] == pytest.approx(o.depth, abs=1.0)
         assert h["origin_time"] == pytest.approx(o.time.timestamp, abs=1e-3)
         assert h["text"]["SIGNATURE"].startswith("aseis")
         ph = h["phases"]
@@ -635,7 +635,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     write_observations(
         wd / "aseis.obs", ex.catalog, picks, StationLookup(ex.inventory), 0.05
     )
-    search = ([41, 41, 21], [-20.0, -20.0, 0.0], [1.0] * 3)
+    search = ([41, 41, 21], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
     lines = [
         "CONTROL 1 54321",
         f"TRANS {frame.trans}",
@@ -665,7 +665,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     obs = nll.parse_obs(
         wd / "aseis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
-    files = [G.read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
+    files = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
     res = nll.locate_arrays(
         obs["station"],
         obs["phase"],
@@ -688,7 +688,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     for row in range(12):
         v = hyps[row + 1]["values"]
         ml = [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]]
-        np.testing.assert_allclose(res["hypocenter"][row], ml, atol=1e-3)
+        np.testing.assert_allclose(res["hypocenter"][row], ml, atol=1.0)
         assert res["origin_time"][row] == pytest.approx(
             hyps[row + 1]["origin_time"], abs=1e-3
         )
@@ -696,7 +696,7 @@ def test_nlloc_on_3d_grids(tmp_path):
         o = out[row].preferred_origin()
         assert o.latitude == pytest.approx(v["GEOGRAPHIC.Lat"], abs=1e-5)
         assert o.longitude == pytest.approx(v["GEOGRAPHIC.Long"], abs=1e-5)
-        assert o.depth / 1000.0 == pytest.approx(v["GEOGRAPHIC.Depth"], abs=1e-3)
+        assert o.depth == pytest.approx(v["GEOGRAPHIC.Depth"], abs=1.0)
         assert o.time.timestamp == pytest.approx(hyps[row + 1]["origin_time"], abs=2e-3)
 
 
@@ -760,7 +760,7 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
         qual2err=inputs["qual2err"],
         phase_ids=inputs["phase_ids"],
     )
-    grids = [G.read_grid(p) for p in sorted((tmp_path / "time").glob("*.time.hdr"))]
+    grids = [G._read_grid(p) for p in sorted((tmp_path / "time").glob("*.time.hdr"))]
     res = nll.locate_arrays(**picks, grids=grids, **inputs["locate"])
     assert list(res["status"]) == [0] * len(hyps)
     p_grid = {
@@ -777,7 +777,7 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
         np.testing.assert_allclose(
             res["hypocenter"][row],
             [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]],
-            atol=1e-3,
+            atol=1.0,
         )
         assert res["origin_time"][row] == pytest.approx(h["origin_time"], abs=1e-3)
         assert res["rms"][row] == pytest.approx(v["QUALITY.RMS"], rel=1e-3, abs=1e-4)

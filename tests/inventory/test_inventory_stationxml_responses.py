@@ -149,7 +149,7 @@ def test_remove_response_equals_obspy_inventory_path(corpus):
 
 def test_streams_of_several_inventories(corpus):
     # Traces of several files in one stream, inventories as a list (lazy
-    # and ObsPy's mixed), stage selections, a file name.
+    # and ObsPy's mixed), stage selections, a file read by aseis.
     pick = [(f, a, b) for f, a, b in corpus if any(c.response for _, _, c in flat(a))][
         :6
     ]
@@ -168,10 +168,11 @@ def test_streams_of_several_inventories(corpus):
         assert_same(want, removed(st, mixed, **kw), kw)
     f, a, _ = pick[0]
     one = aseis.Stream([tr for tr in traces if tr.stats.network == flat(a)[0][0].code])
-    # (By file name: the processing entries name the file.)
-    by_object, by_name = removed(one, a), removed(one, f)
-    assert by_object[0].tobytes() == by_name[0].tobytes()
-    assert by_object[2] == by_name[2]
+    # a file name is read first (``aseis.read_inventory``)
+    with pytest.raises(TypeError, match="read_inventory"):
+        one.remove_response(f)
+    by_object, by_read = removed(one, a), removed(one, aseis.read_inventory(f))
+    assert by_object[0].tobytes() == by_read[0].tobytes()
 
 
 def test_traces_off_microsecond_precision_and_odd_ids():

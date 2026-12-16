@@ -2,8 +2,9 @@
 Map projections shared by the programs.
 
 `Projection` maps latitude and longitude (degrees) to a rectangular
-frame in km (x east, y north, after a clockwise rotation of the axes) and
-back. One class serves every program:
+frame in metres (x east, y north, after a clockwise rotation of the axes)
+and back; NonLinLoc's ``TRANS NONE`` (the identity) takes the degrees as
+its km, so x is 1000 times the longitude. One class serves every program:
 
 - NonLinLoc's ``TRANS`` transforms, with NonLinLoc's ellipsoid table:
   ``Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 35 -118 0")``, also

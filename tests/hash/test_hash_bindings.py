@@ -25,12 +25,17 @@ from aseis.testing import (
     radiation,
 )
 
+# Depths (m) and velocities (m/s) of a profile, and a small table grid (m).
 LAYERS = (
-    np.array([0.0, 4.0, 4.0, 15.0, 15.0, 200.0]),
-    np.array([5.0, 5.0, 6.0, 6.0, 6.6, 6.6]),
+    np.array([0.0, 4000.0, 4000.0, 15000.0, 15000.0, 200000.0]),
+    np.array([5000.0, 5000.0, 6000.0, 6000.0, 6600.0, 6600.0]),
 )
 SMALL_GRID = dict(
-    max_depth=20.0, max_distance=60.0, depth_step=4.0, distance_step=4.0, n_rays=300
+    max_depth=20000.0,
+    max_distance=60000.0,
+    depth_step=4000.0,
+    distance_step=4000.0,
+    n_rays=300,
 )
 
 
@@ -49,7 +54,7 @@ def events(n_events=3, n_obs=16, seed=0):
     takeoff = rng.uniform(5, 175, n)
     return dict(
         azimuth=az,
-        distance=rng.uniform(1, 100, n),
+        distance=rng.uniform(1, 100, n) * 1000.0,
         polarity=polarities(az, takeoff, (30.0, 60.0, 90.0)),
         impulsive=rng.uniform(size=n) < 0.7,
         offsets=np.arange(0, n + 1, n_obs, dtype=np.int64),
@@ -92,8 +97,8 @@ def test_inputs_reach_rust_without_copies(table):
         for k, v in ev.items()
         if k not in ("takeoff", "azimuth_sigma", "takeoff_sigma")
     }
-    by_tables["depth"] = np.array([5.0, 9.0])
-    by_tables["depth_sigma"] = np.array([1.0, 1.0])
+    by_tables["depth"] = np.array([5000.0, 9000.0])
+    by_tables["depth_sigma"] = np.array([1000.0, 1000.0])
     out = focal_mechanisms_arrays(
         **by_tables, tables=[table], n_trials=2, _debug_input_addresses=True
     )
@@ -147,7 +152,7 @@ def test_table_arrays(table):
     assert np.nanmax(angles) <= 180.0 and np.nanmin(angles) >= 0.0
     depths = table.depths
     del table
-    assert depths[-1] == 20.0
+    assert depths[-1] == 20000.0
 
 
 def test_tables_source(table):
@@ -158,12 +163,12 @@ def test_tables_source(table):
     out = run(
         **ev,
         tables=[table, table],
-        depth=np.array([5.0, 19.5, 0.2]),
-        depth_sigma=np.array([1.0, 2.0, 3.0]),
+        depth=np.array([5000.0, 19500.0, 200.0]),
+        depth_sigma=np.array([1000.0, 2000.0, 3000.0]),
         n_trials=6,
     )
     assert len(out["status"]) == 3
-    # The deep event's perturbed depths leave the 20 km table, the shallow
+    # The deep event's perturbed depths leave the 20000 m table, the shallow
     # one's go above the surface.
     assert out["n_depth_below_table"][1] > 0
     assert out["n_depth_above_table"][2] > 0
@@ -203,7 +208,7 @@ def test_validation(table):
     with pytest.raises(ValueError):
         TakeoffTable(LAYERS[0], LAYERS[1][:-1])
     with pytest.raises(ValueError, match="above the model"):
-        TakeoffTable(*LAYERS, min_depth=-2.0)
+        TakeoffTable(*LAYERS, min_depth=-2000.0)
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         table.takeoff(np.zeros(2), np.zeros(3))
     # Lookups are allocated per row: inputs that are all broadcast cannot ask
@@ -211,14 +216,24 @@ def test_validation(table):
     many = np.broadcast_to(np.zeros(1), common.MAX_ROWS + 1)
     with pytest.raises(ValueError, match="more than the limit"):
         table.takeoff(many, many)
+    # The km copies of metre inputs are checked first: broadcast inputs
+    # (no memory of their own) cannot ask for an allocation beyond the limits
+    with pytest.raises(ValueError, match="more than the limit"):
+        TakeoffTable(many, many)
+    with pytest.raises(ValueError, match="more than the limit"):
+        run(**dict(ev, azimuth=many, distance=many))
+    per_event = np.broadcast_to(np.zeros(1), LIMITS["max_events"] + 1)
+    for name in ("depth", "depth_sigma"):
+        with pytest.raises(ValueError, match=f"length of {name}.*more than the limit"):
+            run(**dict(ev, **{name: per_event}))
     # With an array in memory, broadcasting the other input is fine.
-    distance = np.linspace(0.0, 100.0, 5)
-    for depth in (np.broadcast_to(10.0, 5), np.full(5, 10.0)):
+    distance = np.linspace(0.0, 100000.0, 5)
+    for depth in (np.broadcast_to(10000.0, 5), np.full(5, 10000.0)):
         angle, kind = table.takeoff(distance, depth)
         assert angle.shape == kind.shape == (5,)
     np.testing.assert_array_equal(
-        table.takeoff(distance, np.broadcast_to(10.0, 5))[0],
-        table.takeoff(distance, np.full(5, 10.0))[0],
+        table.takeoff(distance, np.broadcast_to(10000.0, 5))[0],
+        table.takeoff(distance, np.full(5, 10000.0))[0],
     )
 
 
@@ -228,7 +243,7 @@ def test_takeoff_takes_any_number_of_lookups_in_memory(table):
     Arrays in memory are not limited: a 6000 x 6000 mesh, flattened, also
     with the depth broadcast.
     """
-    mesh = np.meshgrid(np.linspace(0, 120, 6000), np.linspace(0, 25, 6000))
+    mesh = np.meshgrid(np.linspace(0, 120e3, 6000), np.linspace(0, 25e3, 6000))
     distance, depth = (a.ravel() for a in mesh)
     del mesh
     assert distance.size > common.MAX_ROWS
@@ -277,18 +292,18 @@ def build_inputs(d: Draws):
     use_tables = d.boolean()
     kw = dict(
         azimuth=rng.uniform(0, 360, n),
-        distance=rng.uniform(0.5, 55.0, n),
+        distance=rng.uniform(0.5, 55.0, n) * 1000.0,
         impulsive=rng.uniform(size=n) < 0.8,
         offsets=np.cumsum([0, *counts]).astype(np.int64),
     )
     if use_tables:
-        depth = rng.uniform(1.0, 19.0, n_events)
+        depth = rng.uniform(1.0, 19.0, n_events) * 1000.0
         per_obs = np.repeat(depth, counts)
         takeoff, _ = FUZZ_TABLE.takeoff(kw["distance"], per_obs)
         kw.update(
             tables=[FUZZ_TABLE] * d.integer(1, 2),
             depth=depth,
-            depth_sigma=rng.uniform(0.0, 2.0, n_events),
+            depth_sigma=rng.uniform(0.0, 2.0, n_events) * 1000.0,
         )
     else:
         takeoff = rng.uniform(0, 180, n)
@@ -404,16 +419,17 @@ def models(draw):
 def build_model(d: Draws):
     """A valid model and grid, then at most one perturbation."""
     rng = np.random.default_rng(d.integer(0, 2**32 - 1))
-    top = d.choice([0.0, -2.0, 1.5])
+    # m and m/s, drawn in km and km/s
+    top = d.choice([0.0, -2.0, 1.5]) * 1000.0
     n = d.integer(2, 6)
-    depth = top + np.concatenate([[0.0], np.sort(rng.uniform(0.5, 40, n - 1))])
-    velocity = np.sort(rng.uniform(3.0, 8.0, n))
+    depth = top + np.concatenate([[0.0], np.sort(rng.uniform(0.5, 40, n - 1))]) * 1e3
+    velocity = np.sort(rng.uniform(3.0, 8.0, n)) * 1000.0
     grid = dict(
         min_depth=top,
-        max_depth=top + d.real(8.0, 30.0),
-        depth_step=d.real(1.0, 4.0),
-        max_distance=d.real(16.0, 80.0),
-        distance_step=d.real(1.0, 8.0),
+        max_depth=top + d.real(8.0, 30.0) * 1000.0,
+        depth_step=d.real(1.0, 4.0) * 1000.0,
+        max_distance=d.real(16.0, 80.0) * 1000.0,
+        distance_step=d.real(1.0, 8.0) * 1000.0,
         n_rays=d.integer(20, 300),
     )
     perturb = d.choice([None, None, "depth", "velocity", "grid"])
@@ -439,8 +455,8 @@ def check_takeoff_table(case, seed, outcomes: Counter) -> None:
         return
     outcomes["tables"] += 1
     rng = np.random.default_rng(seed)
-    x = rng.uniform(-5, grid["max_distance"] * 1.5, 20)
-    z = rng.uniform(grid["min_depth"] - 2, grid["max_depth"] + 2, 20)
+    x = rng.uniform(-5000.0, grid["max_distance"] * 1.5, 20)
+    z = rng.uniform(grid["min_depth"] - 2000.0, grid["max_depth"] + 2000.0, 20)
     x[:3] = [np.nan, np.inf, 1e300]
     angle, kind = table.takeoff(x, z)
     assert np.all(np.isnan(angle) == (kind == 0))
@@ -510,8 +526,8 @@ out = h.focal_mechanisms(**ev, n_trials=12, seed=9, max_mechanisms=40)
 t = h.TakeoffTable(*LAYERS, **SMALL_GRID)
 ev.pop("takeoff"); ev.pop("azimuth_sigma"); ev.pop("takeoff_sigma")
 ev["distance"] = ev["distance"] * 0.5
-tab = h.focal_mechanisms(**ev, tables=[t], depth=np.full(12, 9.0),
-                         depth_sigma=np.full(12, 3.0), n_trials=8, seed=2)
+tab = h.focal_mechanisms(**ev, tables=[t], depth=np.full(12, 9000.0),
+                         depth_sigma=np.full(12, 3000.0), n_trials=8, seed=2)
 sys.stdout.buffer.write(pickle.dumps((out, tab, {"angles": t.angles})))
 """
 
@@ -529,9 +545,9 @@ POOL_CODE = {
     "TakeoffTable": (
         "import numpy as np\n"
         "from aseis._aseis import hash as h\n"
-        "t = h.TakeoffTable(np.array([0.0, 30.0]), np.array([5.0, 7.0]),"
-        " n_rays=500, max_depth=20.0)\n"
-        "t.takeoff(np.linspace(0, 100, 1000), np.full(1000, 5.0))\n"
+        "t = h.TakeoffTable(np.array([0.0, 30e3]), np.array([5e3, 7e3]),"
+        " n_rays=500, max_depth=20e3)\n"
+        "t.takeoff(np.linspace(0, 100e3, 1000), np.full(1000, 5e3))\n"
     ),
 }
 

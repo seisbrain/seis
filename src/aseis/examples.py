@@ -44,7 +44,7 @@ class Example:
     ----------
     catalog : obspy.Catalog
         ObsPy catalog with P and S picks (P with polarities) and starting
-        origins a few km from the true locations.
+        origins a few kilometres from the true locations.
     inventory : obspy.Inventory
         ObsPy inventory with the station coordinates.
     model : xarray.Dataset
@@ -58,7 +58,7 @@ class Example:
         located catalog: they depend on the origin times.
     truth : pandas.DataFrame
         The true origins, one row per event: ``event_id``, ``time``,
-        ``latitude``, ``longitude`` and ``depth_km`` (km).
+        ``latitude``, ``longitude`` and ``depth`` (m below sea level).
     """
 
     catalog: Catalog
@@ -79,11 +79,12 @@ def _synthetic() -> Example:
     )
 
 
-#: Frame and nodes of the ``synthetic3d`` model (km): x and y east and north
+#: Frame and nodes of the ``synthetic3d`` model (m): x and y east and north
 #: of 40°N 120°W, depth below sea level.
 _FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-_X = np.arange(-45.0, 45.5, 1.0)
-_DEPTH = np.arange(-1.0, 25.5, 1.0)
+_SPACING = 1000.0
+_X = np.arange(-45000.0, 45500.0, _SPACING)
+_DEPTH = np.arange(-1000.0, 25500.0, _SPACING)
 
 
 def _synthetic3d() -> Example:
@@ -91,11 +92,11 @@ def _synthetic3d() -> Example:
 
     data = make_synthetic_dataset(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
-    model = layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=1.0)
+    model = layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=_SPACING)
     # 10% faster toward the east, varying over about 30 km
     x = model["x"].values[:, None, None]
     for v in ("vp", "vs"):
-        model[v].values *= 1.0 + 0.05 * np.tanh(x / 15.0)
+        model[v].values *= 1.0 + 0.05 * np.tanh(x / 15000.0)
 
     stations = [s for net in data.inventory for s in net]
     labels = [station_label("XX", s.code) for s in stations]
@@ -104,8 +105,9 @@ def _synthetic3d() -> Example:
         np.array([s.longitude for s in stations]),
     )
     sxyz = np.column_stack([sx, sy, np.zeros(len(stations))])
-    origin, spacing = [_X[0], _X[0], _DEPTH[0]], [1.0, 1.0, 1.0]
+    origin, spacing = [_X[0], _X[0], _DEPTH[0]], [_SPACING] * 3
     grids = _nll.grid2time(
+        # SLOW_LEN: spacing / velocity (s)
         [spacing[0] / model[v].values for v in ("vp", "vs")],
         origin,
         spacing,
@@ -119,7 +121,7 @@ def _synthetic3d() -> Example:
     )
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)
-    ez = truth["depth_km"].values
+    ez = truth["depth"].values
     tensor = double_couple_tensor(30.0, 60.0, 90.0)
     times = {}
     for k, g in enumerate(grids):
@@ -190,9 +192,9 @@ def load(name: str = "synthetic") -> Example:
         ``"synthetic3d"``: the same events and stations with picks from a
         laterally varying 3D model (the four-layer model, 5% slower in the
         west and 5% faster in the east), which is the example's ``model``: a
-        Dataset with ``vp`` and ``vs`` on 1 km cells, x and y from -45 to
-        45 km in an azimuthal equidistant frame centred on 40°N 120°W, depth
-        -1 to 25 km. Picks are first-arrival times from NonLinLoc's
+        Dataset with ``vp`` and ``vs`` (m/s) on 1000 m cells, x and y from
+        -45000 to 45000 m in an azimuthal equidistant frame centred on 40°N
+        120°W, depth -1000 to 25000 m. Picks are first-arrival times from NonLinLoc's
         travel-time grids of that model interpolated at the true hypocentres,
         and P polarities use the grids' take-off angles.
 

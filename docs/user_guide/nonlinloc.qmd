@@ -14,7 +14,7 @@ from aseis import examples
 ex = examples.load()
 located = nll.locate(ex.catalog, ex.inventory, ex.model)
 o, t = located[0].preferred_origin(), ex.truth.iloc[0]
-print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 axis = o.origin_uncertainty.max_horizontal_uncertainty
 print(f"68% horizontal uncertainty ellipse: semi-major axis {axis:.0f} m")
 ```
@@ -50,12 +50,12 @@ arrays = nll.locate_arrays(
     picks["uncertainty"].fillna(0.05).to_numpy(),  # s
     np.concatenate([[0], np.cumsum(n)]),  # event i: picks offsets[i]:offsets[i + 1]
     grids,
-    ((41, 41, 21), (-20.0, -20.0, 0.0), (1.0, 1.0, 1.0)),  # shape, origin, spacing (km)
+    ((41, 41, 21), (-20000.0, -20000.0, 0.0), (1000.0, 1000.0, 1000.0)),  # shape, origin, spacing (m)
     projection=grid.projection_of(next(iter(grids.values()))),
     stream=tables.stream_ids(event_tables.events),
     keep_scatter=True,
 )
-# east, north, depth (km) in the grids' projection
+# east, north, depth (m) in the grids' projection
 samples = arrays["scatter"]
 ```
 
@@ -80,11 +80,11 @@ top.scatter(
 )
 side.scatter(best[:, 0], best[:, 2], s=14, c="#b4441f")
 top.set(
-    xlabel="East (km)", ylabel="North (km)", aspect="equal", title="Map"
+    xlabel="East (m)", ylabel="North (m)", aspect="equal", title="Map"
 )
 side.set(
-    xlabel="East (km)",
-    ylabel="Depth (km)",
+    xlabel="East (m)",
+    ylabel="Depth (m)",
     aspect="equal",
     title="Cross-section",
 )
@@ -101,11 +101,11 @@ A 3D model is an xarray Dataset of `vp` and `vs` on cubic cells, in a map projec
 ex3 = examples.load("synthetic3d")
 located = nll.locate(ex3.catalog, ex3.inventory, velocity_model=ex3.model)
 o, t = located[0].preferred_origin(), ex3.truth.iloc[0]
-print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS {o.quality.standard_error * 1000:.1f} ms")
 ```
 
-The layered model alone misplaces the same events by about 1 km:
+The layered model alone misplaces the same events by about 1000 m:
 
 ```{python}
 located_1d = nll.locate(ex3.catalog, ex3.inventory, ex.model)
@@ -116,7 +116,7 @@ print(f"RMS {o1.quality.standard_error * 1000:.0f} ms")
 ```{python}
 #| code-fold: true
 #| code-summary: "Plot code"
-#| fig-alt: "Two maps of the P velocity at 10 km depth: the whole model with the stations and events, and a close-up of the true epicenters with those located in the 3D model (on them) and in the layered model (about 1 km east)."
+#| fig-alt: "Two maps of the P velocity at 10000 m depth: the whole model with the stations and events, and a close-up of the true epicenters with those located in the 3D model (on them) and in the layered model (about 1000 m east)."
 import numpy as np
 
 from aseis.core import proj
@@ -129,11 +129,11 @@ def east_north(lat, lon):
 
 
 fig, (full, zoom) = plt.subplots(1, 2, figsize=(8.5, 3.8), layout="constrained")
-vp = ex3.model["vp"].sel(depth=10.0)
+vp = ex3.model["vp"].sel(depth=10000.0)
 for ax in (full, zoom):
     mesh = ax.pcolormesh(vp["x"], vp["y"], vp.T, cmap="RdBu", shading="nearest")
-    ax.set(xlabel="East (km)", aspect="equal")
-fig.colorbar(mesh, ax=zoom, label="Vp at 10 km depth (km/s)")
+    ax.set(xlabel="East (m)", aspect="equal")
+fig.colorbar(mesh, ax=zoom, label="Vp at 10000 m depth (m/s)")
 sta = [s for net in ex3.inventory for s in net]
 full.scatter(
     *east_north([s.latitude for s in sta], [s.longitude for s in sta]),
@@ -143,8 +143,8 @@ full.scatter(
     *east_north(ex3.truth["latitude"], ex3.truth["longitude"]), s=8, c="k",
     label="events",
 )
-full.add_patch(plt.Rectangle((-10, -8), 20, 12, fill=False, ls="--"))
-full.set(ylabel="North (km)", title="Model and stations")
+full.add_patch(plt.Rectangle((-10000, -8000), 20000, 12000, fill=False, ls="--"))
+full.set(ylabel="North (m)", title="Model and stations")
 full.legend(fontsize=8, loc="lower left", facecolor="white", framealpha=0.9)
 zoom.scatter(
     *east_north(ex3.truth["latitude"], ex3.truth["longitude"]),
@@ -159,14 +159,14 @@ for cat, colour, label in (
         *east_north([o.latitude for o in origins], [o.longitude for o in origins]),
         s=14, c=colour, label=label,
     )
-zoom.set(xlim=(-10, 10), ylim=(-8, 4), title="Located epicenters")
+zoom.set(xlim=(-10000, 10000), ylim=(-8000, 4000), title="Located epicenters")
 zoom.legend(fontsize=8, loc="lower right", facecolor="white", framealpha=0.9)
 plt.show()
 ```
 
 ## From NonLinLoc files
 
-`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.core.grid.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup below writes a project from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`; the control file reads its `GTSRCE` stations with `INCLUDE`:
+`control_inputs` (control file), `obs_inputs` (NLLOC_OBS picks) and `aseis.io.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup below writes a project from the example data with `travel_time_angle_grids(directory=...)` and `write_obs`; the control file reads its `GTSRCE` stations with `INCLUDE`:
 
 ```{python}
 #| code-fold: true
@@ -178,6 +178,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from aseis.core import grid
+
 home = os.getcwd()
 os.chdir(tempfile.mkdtemp())
 grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory="time")
@@ -187,7 +189,7 @@ for event in ex.catalog:
     for p in event.picks:
         w = p.waveform_id
         station.append(
-            nll.station_label(w.network_code, w.station_code, w.location_code)
+            grid.station_label(w.network_code, w.station_code, w.location_code)
         )
         component.append(w.channel_code)
         phase.append(p.phase_hint)
@@ -196,8 +198,8 @@ for event in ex.catalog:
     offsets.append(len(station))
 Path("stations.in").write_text(
     "".join(
-        f"GTSRCE {nll.station_label(n.code, s.code)} LATLON "
-        f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"
+        f"GTSRCE {grid.station_label(n.code, s.code)} LATLON "
+        f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"  # the file's km
         for n in ex.inventory
         for s in n
     )
@@ -213,18 +215,17 @@ nll.write_obs(
     public_id=[str(i) for i in range(len(ex.catalog))],
 )
 
-# The search grid of aseis.nonlinloc.locate with these grids: 1 km nodes
-# from the stations' box minus 30 km to within the box plus 30 km, and from
-# the grids' top to within their bottom.
-from aseis.core import grid
-
+# The search grid of aseis.nonlinloc.locate with these grids, in the
+# control file's km: 1 km nodes from the stations' box minus 30 km to
+# within the box plus 30 km, and from the grids' top to within their bottom.
 first = next(iter(grids.values()))
-xs = [g.attrs["source"][0] for g in grids.values()]
-ys = [g.attrs["source"][1] for g in grids.values()]
+xs = [g.attrs["source"][0] / 1000 for g in grids.values()]  # m to km
+ys = [g.attrs["source"][1] / 1000 for g in grids.values()]
 x0, y0 = min(xs) - 30, min(ys) - 30
 nx = int(max(xs) + 30 - x0) + 1
 ny = int(max(ys) + 30 - y0) + 1
 (_, z0), (_, dz), (_, n) = grid.geometry(first)
+z0, dz = z0 / 1000, dz / 1000
 nz = int((n - 1) * dz) + 1
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321
@@ -246,7 +247,7 @@ LOCANGLES ANGLES_YES 5
 ```{python}
 from glob import glob
 
-from aseis.core import grid
+import aseis.io as aio
 
 control = nll.control_inputs("nlloc.in")
 picks = nll.obs_inputs(
@@ -254,11 +255,11 @@ picks = nll.obs_inputs(
     qual2err=control["qual2err"],
     phase_ids=control["phase_ids"],
 )
-grids = [grid.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
+grids = [aio.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
 out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(
     f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
-    f"{out['hypocenter'][0, 2]:.2f} km",
+    f"{out['hypocenter'][0, 2]:.0f} m",
 )
 ```
 
@@ -270,7 +271,7 @@ The control file is read as NLLoc reads it:
 
 `locate_arrays` warns once per call about the picks it dropped, counted by reason and phase (`PickSkippedWarning`, for example `68 pick(s) dropped by the location: no_grid (S 68)`); `dropped_pick` and `dropped_reason` list them.
 
-Stations of `GTSRCE ... LATLON` statements make a station table for `travel_time_grids` and `locate`: labels split into network, station and location (`--` is no location), depth and elevation from km to m:
+Stations of `GTSRCE ... LATLON` statements make a station table for `travel_time_grids` and `locate`: labels split into network, station and location (`--` is no location), depth and elevation from the control file's km to m (`parse_control` keeps the file's values):
 
 ```{python}
 import pandas as pd
@@ -310,8 +311,8 @@ for sub in ("run", "obs"):
     Path("project", sub).mkdir(parents=True)
 shutil.copy("stations.in", "project/run/stations.in")
 shutil.copy("picks.obs", "project/obs/picks.obs")
-layer_lines = "".join(
-    f"LAYER {z} {vp} 0.0 {vs} 0.0 2.7 0.0\n"
+layer_lines = "".join(  # the control file's km and km/s
+    f"LAYER {z / 1000} {vp / 1000} 0.0 {vs / 1000} 0.0 2.7 0.0\n"
     for z, vp, vs in zip(ex.model.depth.values, ex.model.vp.values, ex.model.vs.values)
 )
 text = Path("nlloc.in").read_text()
@@ -339,7 +340,7 @@ files = {
     for keyword, fields in nll.parse_control(path, root=project)
     if keyword in ("GTFILES", "LOCFILES")
 }
-# LAYER columns: depth, vp, vp gradient, vs, vs gradient, density, ...
+# LAYER columns (m, m/s): depth, vp, vp gradient, vs, vs gradient, density, ...
 layers = control["layers"]
 assert not layers[:, [2, 4]].any()  # constant layers
 model = velocity.layered_model(*layers[:, [0, 1, 3]].T)
@@ -358,7 +359,7 @@ out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(
     control["locate"]["vp_vs_ratio"],
     f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}",
-    f"{out['hypocenter'][0, 2]:.2f} km",
+    f"{out['hypocenter'][0, 2]:.0f} m",
 )
 ```
 
@@ -374,14 +375,14 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 
 ## Configuration
 
-`None` takes the value in `aseis.nonlinloc.DEFAULTS`. Distances in km, depths in km below sea level.
+`None` takes the value in `aseis.nonlinloc.DEFAULTS`. Distances in m, depths in m below sea level; the NonLinLoc statements in the Original column take km.
 
 ### locate options
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
-| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in km. |
+| `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in m. |
 | `method` | `"EDT_OT_WT"` | `LOCMETH` method | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"`, `"GAU_ANALYTIC"`. |
 | `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model error added to pick errors (s). |
 | `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
@@ -393,26 +394,26 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset, if no `grids`. |
 | `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
 | `projection` | from `grids` or a 3D model, else azimuthal equidistant | `TRANS` | `Projection` or `TRANS` string. |
-| `search_grid` | covers all stations, or a 3D model | `LOCGRID` | `(shape, origin, spacing)` in km. |
-| `grid_spacing` | 0.5 | `VGGRID` `dx` | Computed grid spacing (km); 1D models. |
-| `search_spacing` | 1.0 | `LOCGRID` `dx` | Automatic search grid spacing (km). |
-| `margin` | 30.0 | `LOCGRID` extent | Search grid margin around stations (km); nodes stay within it; 1D models. |
-| `max_depth` | 40.0, or shallowest grid or 3D model bottom | `LOCGRID` `z_num` | Search grid bottom (km). |
+| `search_grid` | covers all stations, or a 3D model | `LOCGRID` | `(shape, origin, spacing)` in m. |
+| `grid_spacing` | 500.0 | `VGGRID` `dx` | Computed grid spacing (m); 1D models. |
+| `search_spacing` | 1000.0 | `LOCGRID` `dx` | Automatic search grid spacing (m). |
+| `margin` | 30000.0 | `LOCGRID` extent | Search grid margin around stations (m); nodes stay within it; 1D models. |
+| `max_depth` | 40000.0, or shallowest grid or 3D model bottom | `LOCGRID` `z_num` | Search grid bottom (m). |
 | `pick_uncertainty` | 0.05 | `NLLOC_OBS` `ErrMag` | Error of picks without one (s). |
 | `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
 | `search` | `"octree"` | `LOCSEARCH OCT`/`GRID` | `"octree"` or `"grid"` (exhaustive). |
-| `octree` | `(10, 10, 5, 0.01, 20000, True)` | `LOCSEARCH OCT` | Initial cells x, y, z; minimum side (km); maximum cells; stop at minimum size. |
+| `octree` | `(10, 10, 5, 10.0, 20000, True)` | `LOCSEARCH OCT` | Initial cells x, y, z; minimum side (m); maximum cells; stop at minimum size. |
 | `num_scatter` | 1000 | `LOCSEARCH` `num_scatter` | pdf samples for expectation, covariance, ellipsoid. |
 | `method` | `"EDT_OT_WT"` | `LOCMETH` method | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"`, `"GAU_ANALYTIC"`. |
 | `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model error added to pick errors (s). |
-| `correlation_length` | 0.0 | `LOCGAU` `CorrLen` | Model error correlation length (km); 0 is none. |
+| `correlation_length` | 0.0 | `LOCGAU` `CorrLen` | Model error correlation length (m); 0 is none. |
 | `gau2` | `(0.02, 0.05, 2.0)` | `LOCGAU2` | Fraction of travel time, clipped to [min, max] (s); `False` is off. |
 | `min_phases` | 4 | `LOCMETH` `minNumberPhases` | Fewest phases to locate. |
 | `max_phases` | 2000 | `LOCMETH` `maxNumberPhases` | Most phases used. |
 | `min_s_phases` | 0 | `LOCMETH` `minNumberSphases` | Fewest S phases to locate. |
 | `vp_vs_ratio` | None | `LOCMETH` `VpVsRatio` | S times from the P grids times this ratio (computed grids: P only); None uses S grids. |
-| `max_station_distance` | 9999.0 | `LOCMETH` `maxDistStaGrid` | Drop stations farther from the grid center (km). |
-| `min_station_distance` | -1.0 | `LOCMETH` `minDistStaGrid` | Drop stations nearer (km; ≤ 0 is off). |
+| `max_station_distance` | 9999000.0 | `LOCMETH` `maxDistStaGrid` | Drop stations farther from the grid center (m). |
+| `min_station_distance` | -1000.0 | `LOCMETH` `minDistStaGrid` | Drop stations nearer (m; ≤ 0 is off). |
 | `duplicates` | `"reject"` | `LOCMETH` `iRejectDuplicateArrivals` | `"reject"`, `"same_time"` or `"keep"`. |
 | `angles` | `True` | `LOCANGLES` | Report take-off angles. |
 | `phase_ids` | P: `P p Pn Pg`; S: `S s Sn Sg` | `LOCPHASEID` | `(grid phase, [pick phases])` pairs. |
@@ -431,11 +432,11 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 |---|---|---|---|
 | `projection` | azimuthal equidistant, or a 3D model's | `TRANS` | Map projection. |
 | `phases` | `("P", "S")` | `VGTYPE` | Phases to compute. |
-| `grid_spacing` | 0.5 | `VGGRID` `dx` | Node spacing (km); 1D models. |
-| `margin` | 30.0 | `VGGRID` extent | Margin around stations (km); 1D models. |
-| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (km): nodes up to the first at or beyond it (400 km at 1 km spacing: 401 nodes, as `VGGRID 2 401`); 1D models. |
-| `max_depth` | 40.0 | `VGGRID` `z_num` | Grid bottom (km); 1D models. |
-| `top` | above the highest station | `VGGRID` `z_orig` | Grid top (km; negative above sea level); 1D models. |
+| `grid_spacing` | 500.0 | `VGGRID` `dx` | Node spacing (m); 1D models. |
+| `margin` | 30000.0 | `VGGRID` extent | Margin around stations (m); 1D models. |
+| `max_distance` | from `margin` | `VGGRID` `y_num` | 2D grid reach (m): nodes up to the first at or beyond it (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`); 1D models. |
+| `max_depth` | 40000.0 | `VGGRID` `z_num` | Grid bottom (m); 1D models. |
+| `top` | above the highest station | `VGGRID` `z_orig` | Grid top (m; negative above sea level); 1D models. |
 | `mode` | `"2D"` (`"3D"` with a 3D model) | `GTMODE` `GRID2D`/`GRID3D` | `"2D"` (distance-depth) or `"3D"`. |
 | `labels` | all stations | `GTSRCE` | Only these labels; sized from all stations. |
 | `directory` | None | `GTFILES` | Write grids there; return them memory-mapped. |
@@ -448,18 +449,18 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 - **Origin** (new, preferred): maximum-likelihood time and hypocenter; errors from the covariance and 68% ellipsoid in `origin_uncertainty` (m).
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth, take-off angle.
-- **Comments:** search summary (`prob_max`, Vp/Vs), hypocenter in km.
+- **Comments:** search summary (`prob_max`, Vp/Vs), hypocenter in m.
 - **Codes** of `locate_arrays`: `status` (`aseis.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
 - **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning`.
 
 ## Differences from the original
 
-- **Travel times** match Grid2Time to 1.0% with `"plfd"`, the default (Grid2Time's Podvin-Lecomte method [@podvin1991], 6-8 times as fast as `"fmm"` in 3D), or 1.4% with `"fmm"` (fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]; closer to exact solutions on most test models). For exact NLLoc numbers, load Grid2Time grids with `read_grid`.
+- **Travel times** match Grid2Time to 1.0% with `"plfd"`, the default (Grid2Time's Podvin-Lecomte method [@podvin1991], 6-8 times as fast as `"fmm"` in 3D), or 1.4% with `"fmm"` (fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016]; closer to exact solutions on most test models). For exact NLLoc numbers, load Grid2Time grids with `aseis.io.read_grid`.
 - **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits**; sizes are capped in `aseis.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.
-- **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 km, 0.4 m at 1000 km) and has a domain; degenerate `LAMBERT` cones are refused.
+- **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused.
 - **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).
 
 ## References

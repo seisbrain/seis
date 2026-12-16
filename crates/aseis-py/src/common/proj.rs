@@ -8,11 +8,12 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use rayon::prelude::*;
 
+use super::units::{km, m};
 use super::{Addresses, MAX_ROWS, detach, limit, rows_checked, value_error};
 
 /// A map projection between latitude and longitude (degrees) and a
-/// rectangular frame in km: x east, y north, after a clockwise rotation of
-/// the axes. Build it with :meth:`from_trans` (NonLinLoc ``TRANS`` arguments
+/// rectangular frame in metres: x east, y north, after a clockwise rotation
+/// of the axes. Build it with :meth:`from_trans` (NonLinLoc ``TRANS`` arguments
 /// or a ``TRANSFORM`` line, NonLinLoc ellipsoid names), :meth:`from_proj`
 /// (GrowClust3D's PROJ names) or :meth:`from_string` (the lossless text form
 /// of :meth:`to_string`). Projections are immutable, hashable and compare
@@ -167,7 +168,7 @@ impl PyProjection {
     /// standard parallels), ``ellipsoid`` a PROJ name (``"WGS84"``,
     /// ``"GRS80"``, ``"clrk66"``, ``"intl"``, ``"sphere"``, ...), origin
     /// ``latitude`` and ``longitude`` and clockwise ``rotation`` (degrees).
-    /// ``scale`` and ``false_easting`` (km, added before the rotation) are
+    /// ``scale`` and ``false_easting`` (m, added before the rotation) are
     /// for ``tmerc``.
     #[staticmethod]
     #[pyo3(signature = (
@@ -190,7 +191,7 @@ impl PyProjection {
                 .map_err(value_error)?;
         if p.kind() == ProjectionKind::TransverseMercator {
             p = p
-                .with_scale_and_false_easting(scale, false_easting)
+                .with_scale_and_false_easting(scale, km(false_easting))
                 .map_err(value_error)?;
         } else if (scale, false_easting) != (1.0, 0.0) {
             return Err(PyValueError::new_err(
@@ -225,7 +226,7 @@ impl PyProjection {
         Ok((f, (self.inner.to_string(),)))
     }
 
-    /// Rectangular ``(x, y)`` (km) of ``latitude`` and ``longitude``
+    /// Rectangular ``(x, y)`` (m) of ``latitude`` and ``longitude``
     /// (degrees): arrays or scalars of one shape or broadcastable, giving
     /// float64 arrays of that shape. Points outside the projection's domain
     /// give non-finite values. 1-D float64 arrays are read without a copy.
@@ -244,12 +245,15 @@ impl PyProjection {
             longitude,
             names,
             _debug_input_addresses,
-            |p, a, b| p.to_xy(a, b),
+            |p, a, b| {
+                let (x, y) = p.to_xy(a, b);
+                (m(x), m(y))
+            },
         )
     }
 
     /// ``(latitude, longitude)`` (degrees) of rectangular ``x`` and ``y``
-    /// (km); the inverse of :meth:`to_xy`.
+    /// (m); the inverse of :meth:`to_xy`.
     #[pyo3(signature = (x, y, *, _debug_input_addresses=false))]
     fn to_latlon<'py>(
         &self,
@@ -259,7 +263,7 @@ impl PyProjection {
         _debug_input_addresses: bool,
     ) -> PyResult<Bound<'py, PyTuple>> {
         self.map(py, x, y, ["x", "y"], _debug_input_addresses, |p, a, b| {
-            p.to_latlon(a, b)
+            p.to_latlon(km(a), km(b))
         })
     }
 
@@ -340,10 +344,10 @@ impl PyProjection {
         self.inner.scale_and_false_easting().0
     }
 
-    /// False easting (km).
+    /// False easting (m).
     #[getter]
     fn false_easting(&self) -> f64 {
-        self.inner.scale_and_false_easting().1
+        m(self.inner.scale_and_false_easting().1)
     }
 
     /// The NonLinLoc ``TRANS`` arguments, or None if NonLinLoc cannot

@@ -13,6 +13,15 @@ association runs on aseis's thread pool, ``RAYON_NUM_THREADS``). Picks of
 phases other than P and S, which PyOcto 0.2.2 passes on to be counted as
 neither, are left out with a warning. Messages are warnings rather than
 log records.
+
+Units are PyOcto's: km and km/s for coordinates, search volumes, node
+sizes, velocities and tables, where the rest of aseis uses SI units. The
+associator runs on them unconverted (``run_df(..., km=True)``), so results
+match PyOcto exactly; the PyOcto model classes convert to metres when
+they build their models (`aseis.pyocto.models`), and
+`OctoAssociator._models()` converts the table extents and depth checks. Models
+given in aseis's own forms (a 1D Dataset, a velocity DataFrame, a
+``(vp, vs)`` pair) are in m and m/s, as everywhere in aseis.
 """
 
 from __future__ import annotations
@@ -39,6 +48,7 @@ from aseis.pyocto.core import (
     run_df,
     table_extent,
 )
+from aseis.pyocto.models import _M_PER_KM
 
 #: Constructor arguments of :class:`OctoAssociator` that set association
 #: settings, with PyOcto 0.2.2's defaults.
@@ -81,7 +91,8 @@ _EPSG_UTM = re.compile(r"^EPSG:(32[67])(\d\d)$", re.IGNORECASE)
 
 class LocalCRS:
     """
-    A projection to local x and y (km) with false easting and northing.
+    A projection to local x and y (km, as PyOcto) with false easting and
+    northing. The aseis projection is in m; this converts.
 
     Parameters
     ----------
@@ -117,7 +128,7 @@ class LocalCRS:
         x, y = self.projection.to_xy(
             np.asarray(latitude, dtype=float), np.asarray(longitude, dtype=float)
         )
-        return np.asarray(x) + self.x0, np.asarray(y) + self.y0
+        return np.asarray(x) / _M_PER_KM + self.x0, np.asarray(y) / _M_PER_KM + self.y0
 
     def to_latlon(self, x, y) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -137,7 +148,8 @@ class LocalCRS:
             [-180, 180)).
         """
         lat, lon = self.projection.to_latlon(
-            np.asarray(x, dtype=float) - self.x0, np.asarray(y, dtype=float) - self.y0
+            (np.asarray(x, dtype=float) - self.x0) * _M_PER_KM,
+            (np.asarray(y, dtype=float) - self.y0) * _M_PER_KM,
         )
         return np.asarray(lat), np.asarray(wrap_longitude(lon))
 
@@ -298,10 +310,10 @@ class OctoAssociator:
     velocity_model : object
         The association model: a PyOcto-style model
         (`~~aseis.pyocto.VelocityModel0D`, ...) or anything
-        `aseis.pyocto.resolve_model()` takes. The travel-time table of a 1D
-        velocity model (a Dataset, a DataFrame or a model file) is built to
-        cover the search volumes of all passes, with the margin of
-        `aseis.pyocto.associate_tables()`.
+        `aseis.pyocto.resolve_model()` takes (aseis's forms in m and m/s).
+        The travel-time table of a 1D velocity model (a Dataset, a
+        DataFrame or a model file) is built to cover the search volumes of
+        all passes, with the margin of `aseis.pyocto.associate_tables()`.
     time_before : float
         Overlap of consecutive time slices (s); at least the longest travel
         time through the network.
@@ -546,14 +558,16 @@ class OctoAssociator:
         if iterations > 0:  # (PyOcto reads the overwrites only then)
             passes.append(self._settings(second_pass=True))
         assoc, loc = self._models(stations, passes)
-        events, assignments = run_df(picks, stations, assoc, loc, passes[0])
+        events, assignments = run_df(picks, stations, assoc, loc, passes[0], km=True)
         picks_org = picks.copy(deep=False)
         picks_org["idx"] = np.arange(len(picks_org))
         if iterations > 0:
             settings = passes[1]
             for i in range(iterations):
                 rest = picks_org[~picks_org["idx"].isin(assignments["pick_idx"])]
-                events2, assignments2 = run_df(rest, stations, assoc, loc, settings)
+                events2, assignments2 = run_df(
+                    rest, stations, assoc, loc, settings, km=True
+                )
                 if len(events2) == 0:
                     aw.warn(
                         PyOctoCompatWarning,
@@ -592,14 +606,16 @@ class OctoAssociator:
         """The association and location models. A table built from a 1D
         velocity model covers the search volumes of all ``passes`` (their
         settings), which it must be able to serve (`_check_search_depths()`
-        of `aseis.pyocto.core`)."""
+        of `aseis.pyocto.core`). The extents and depths, in PyOcto's km,
+        are given to those in m."""
         ids = stations["id"].astype(str).tolist()
+        station_z = stations["z"].to_numpy(dtype=float) * _M_PER_KM
 
         def resolve(value, name: str):
             model = model_file(value)
             if not isinstance(model, xr.Dataset | pd.DataFrame):
                 return resolve_model(model, ids)
-            margin = 2 * float(DEFAULTS.value("padding", None))
+            margin = 2 * float(DEFAULTS.value("padding", None)) / _M_PER_KM
             extents = [
                 table_extent(
                     stations["x"],
@@ -614,11 +630,12 @@ class OctoAssociator:
             out = resolve_model(
                 model,
                 ids,
-                xdist=max(e[0] for e in extents),
-                zdist=max(e[1] for e in extents),
+                xdist=max(e[0] for e in extents) * _M_PER_KM,
+                zdist=max(e[1] for e in extents) * _M_PER_KM,
             )
             for s in passes:
-                _check_search_depths(out, s["zlim"], stations["z"], name)
+                zlim = [float(z) * _M_PER_KM for z in s["zlim"]]
+                _check_search_depths(out, zlim, station_z, name)
             return out
 
         assoc = resolve(self.velocity_model_association, "velocity model")

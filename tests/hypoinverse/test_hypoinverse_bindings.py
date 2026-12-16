@@ -60,9 +60,10 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     assert common._data_address(model["depth"].values) not in (top_p, top_s)
 
 
-def table_model(v0=4.0, k=0.05, redv=0.125):
+def table_model(v0=4000.0, k=0.05, redv=0.000125):
     """A CRT table of a linear-gradient model, from the CRL model's rays."""
-    dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2 = 2.0, 20, 4.0, 21, 1.0, 10, 2.0, 17
+    dd1, nd1, dd2, nd2 = 2000.0, 20, 4000.0, 21
+    dz1, nz1, dz2, nz2 = 1000.0, 10, 2000.0, 17
     dist = np.concatenate(
         [np.arange(nd1 + 1) * dd1, nd1 * dd1 + np.arange(1, nd2 + 1) * dd2]
     )
@@ -77,8 +78,9 @@ def table_model(v0=4.0, k=0.05, redv=0.125):
         np.int64
     )
     vz = v0 + k * depth
-    kdhr = np.round(np.sqrt(vz * vz - v0 * v0) / k * 10.0).astype(np.int64)
-    zmax = 60.0
+    # in units of 100 m, as in the file
+    kdhr = np.round(np.sqrt(vz * vz - v0 * v0) / k / 100.0).astype(np.int64)
+    zmax = 60000.0
     return CrustModel.table(
         "GRADIENT TABLE",
         redv,
@@ -158,6 +160,22 @@ def test_misaligned_and_odd_strides_are_rejected():
         _hyp.locate(**dict(data, event_offsets=offsets), p_model=model)
     with pytest.raises(ValueError, match="limit"):
         _hyp.write_delays(["A"], ["B"], huge)
+    # The km copies of metre inputs are bounded before they are made.
+    points = np.broadcast_to(np.float64(1000.0), (100_001,))
+    with pytest.raises(ValueError, match="number of layers is 100001, more than"):
+        CrustModel.layered(points, points)
+    with pytest.raises(ValueError, match="CRT model points is 100001, more than"):
+        CrustModel.table(
+            "T",
+            0.0,
+            points,
+            points,
+            (1000.0, 1, 1000.0, 1, 1000.0, 1, 1000.0, 1),
+            np.zeros(1, np.int64),
+            np.zeros((1, 1), np.int64),
+        )
+    with pytest.raises(ValueError, match=r"length of trial_model_depth.*more than"):
+        _hyp.locate(**dict(data, trial_model_depth=huge), p_model=model)
 
 
 def test_real_arrays_are_not_limited():
@@ -281,11 +299,11 @@ def test_strided_inputs_match_contiguous():
 def test_models():
     m = layered()
     assert m.kind == "layered" and m.min_depth == 0.0 and "layered" in repr(m)
-    crl = CrustModel.linear_gradient(5.0, 0.1, reference_elevation=1.0)
-    assert crl.kind == "linear_gradient" and crl.min_depth == -1.0
-    assert crl.parameters()["reference_elevation"] == 1.0
+    crl = CrustModel.linear_gradient(5000.0, 0.1, reference_elevation=1000.0)
+    assert crl.kind == "linear_gradient" and crl.min_depth == -1000.0
+    assert crl.parameters()["reference_elevation"] == 1000.0
     crv = CrustModel.gradient_over_halfspace(
-        5.0, 0.05, 20.0, 7.0, use_station_elevation=True
+        5000.0, 0.05, 20000.0, 7000.0, use_station_elevation=True
     )
     assert crv.kind == "gradient_over_halfspace"
     assert crv.parameters()["use_station_elevation"] is True
@@ -304,19 +322,25 @@ def test_models():
     )
     assert again.parameters()["grid"] == p["grid"]
     # The table reproduces the gradient model's times.
-    x, z = np.array([5.0, 33.0, 101.0]), np.array([2.5, 7.0, 31.0])
+    x, z = np.array([5000.0, 33000.0, 101000.0]), np.array([2500.0, 7000.0, 31000.0])
     t, g = table.ray(x, z, np.zeros(3)), gradient.ray(x, z, np.zeros(3))
     np.testing.assert_allclose(t["time"], g["time"], atol=0.01)
     for bad in (
-        lambda: CrustModel.layered(np.array([5.0, 6.0]), np.array([0.0])),
-        lambda: CrustModel.linear_gradient(-1.0, 0.1),
-        lambda: CrustModel.gradient_over_halfspace(5.0, 0.05, 20.0, 5.5),
+        lambda: CrustModel.layered(np.array([5000.0, 6000.0]), np.array([0.0])),
+        lambda: CrustModel.linear_gradient(-1000.0, 0.1),
+        lambda: CrustModel.gradient_over_halfspace(5000.0, 0.05, 20000.0, 5500.0),
         lambda: CrustModel.table(
-            "X", 0.1, p["depths"], p["velocities"], p["grid"], p["kdhr"], p["kt"][:, :3]
+            "X",
+            1e-4,
+            p["depths"],
+            p["velocities"],
+            p["grid"],
+            p["kdhr"],
+            p["kt"][:, :3],
         ),
         lambda: CrustModel.table(
             "X",
-            0.1,
+            1e-4,
             p["depths"],
             p["velocities"],
             p["grid"],
@@ -330,21 +354,24 @@ def test_models():
 
 def test_rays():
     m = layered()
-    r = m.ray(np.array([10.0, -1.0, np.nan]), np.array([5.0, 5.0, 5.0]), np.zeros(3))
+    r = m.ray(np.array([10000.0, -1000.0, np.nan]), np.full(3, 5000.0), np.zeros(3))
     np.testing.assert_array_equal(r["valid"], [True, False, False])
     assert np.isnan(r["time"][1:]).all() and np.isnan(r["takeoff"][1:]).all()
-    assert r["time"][0] > 10.0 / 6.0
-    crl = CrustModel.linear_gradient(5.0, 0.1, reference_elevation=1.0)
+    assert r["time"][0] > 10000.0 / 6000.0
+    # the derivatives are s/m: dt/dr at most the slowness of the fastest layer
+    # passed, here the source layer's
+    assert 0.0 < r["dtdr"][0] < 1.0 / 6000.0 + 1e-12
+    crl = CrustModel.linear_gradient(5000.0, 0.1, reference_elevation=1000.0)
     one = np.ones(1)
-    legacy = crl.ray(one * 10, one * 3, one * 0, legacy_hypoinverse141=True)
-    shifted = crl.ray(one * 10, one * 2, one * 0)
+    legacy = crl.ray(one * 10000, one * 3000, one * 0, legacy_hypoinverse141=True)
+    shifted = crl.ray(one * 10000, one * 2000, one * 0)
     assert legacy["time"][0] == shifted["time"][0]
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         m.ray(np.ones(2), np.ones(3), np.ones(2))
     d, az = _hyp.distance_azimuth(
         np.array([38.0]), np.array([-122.0]), np.array([38.1]), np.array([-122.0])
     )
-    assert d[0] == pytest.approx(11.1, abs=0.05) and az[0] == pytest.approx(
+    assert d[0] == pytest.approx(11100.0, abs=50.0) and az[0] == pytest.approx(
         0.0, abs=1e-6
     )
     with pytest.raises(ValueError, match="longitude has 2 elements"):
@@ -358,7 +385,9 @@ def test_settings():
     c = _hyp.defaults()
     h = _hyp.defaults(hypoinverse=True)
     assert c["reading_error"] == 0.1 and h["reading_error"] == 0.15
-    assert c["distance_weighting"] == (4, 50.0, 1.0, 3.0)
+    assert c["distance_weighting"] == (4, 50000.0, 1.0, 3.0)
+    assert c["trial_depths"] == [5000.0] and c["dxfix"] == 7000.0
+    assert c["min_adjustment"] == 40.0 and c["d2far"] == 250000.0
     assert {"dxfix", "d2far", "residual_weighting"} <= set(c)
     model = layered()
     data = exact_picks(model, EVENTS[:1])
@@ -368,7 +397,7 @@ def test_settings():
     out = _hyp.locate(**data, p_model=model, min_stations=None)
     assert out["status"][0] == 0
     out = _hyp.locate(**data, p_model=model, hypoinverse_defaults=True)
-    assert out["trial_depth"][0] == 7.0
+    assert out["trial_depth"][0] == 7000.0
     for settings_, match in (
         ({"damping": 3}, "unexpected keyword argument 'damping'"),
         ({"config": {}}, "unexpected keyword argument 'config'"),
@@ -379,9 +408,9 @@ def test_settings():
         ({"min_stations": "four"}, "min_stations"),
         ({"min_stations": 3}, "min_stations"),
         ({"residual_weighting": (1, 2.0)}, "residual_weighting"),
-        ({"trial_depths": [1.0, 2.0], "fix_depth": True}, "fix"),
+        ({"trial_depths": [1000.0, 2000.0], "fix_depth": True}, "fix"),
         ({"max_iterations": 2**62}, "iteration"),
-        ({"trial_depths": 5.0}, "trial_depths"),
+        ({"trial_depths": 5000.0}, "trial_depths"),
         ({"trial_depths": range(10**12)}, "more than 100 depths"),
     ):
         with pytest.raises(ValueError, match=match):
@@ -604,17 +633,21 @@ def test_read_archive_known_values():
         header_seconds=7.75,
         header_latitude=38 + 48.82 / 60,
         header_longitude=-(122 + 48.97 / 60),
-        header_depth=2.45,
-        header_geoid_depth=1.74,
+        header_depth=2450.0,  # lengths in m (km in the file)
+        header_geoid_depth=1740.0,
         header_datum=710.0,
         header_rms=0.06,
         header_gap=19.0,
-        header_min_distance=1.0,
-        header_erh=0.09,
-        header_erz=0.13,
+        header_min_distance=1000.0,
+        header_erh=90.0,
+        header_erz=130.0,
     )
+    # the lengths converted from the file's km (1e-9 km is 1e-6 m)
+    lengths = {"header_depth", "header_geoid_depth", "header_min_distance"}
+    lengths |= {"header_erh", "header_erz"}
     for key, value in expected.items():
-        assert arc[key][0] == pytest.approx(value, abs=1e-9), key
+        atol = 1e-6 if key in lengths else 1e-9
+        assert arc[key][0] == pytest.approx(value, abs=atol), key
     assert arc["header_n_weighted"][0] == 78
     assert arc["header_event_id"][0] == arc["terminator_event_id"][0] == 71329580
     assert arc["header_crust_model"][0] == "GEY"
@@ -630,15 +663,8 @@ def test_read_archive_known_values():
     assert arc["s_time"][0] == pytest.approx(minute + 8.96, abs=1e-6)
     assert (arc["s_remark"][0], arc["s_weight_code"][0]) == ("ES", 3)
     assert (arc["s_residual"][0], arc["s_weight"][0]) == (0.27, 0.02)
-    assert (
-        arc["phase_distance"][1],
-        arc["phase_takeoff"][1],
-        arc["phase_azimuth"][1],
-    ) == (
-        1.2,
-        151.0,
-        26.0,
-    )
+    assert arc["phase_distance"][1] == pytest.approx(1200.0, abs=1e-6)
+    assert (arc["phase_takeoff"][1], arc["phase_azimuth"][1]) == (151.0, 26.0)
 
 
 def test_card_field_endpoints():
@@ -885,7 +911,7 @@ def pick_sets(d: Draws):
         kw.update(
             trial_latitude=d.reals(m, 38, 39, wild=True),
             trial_longitude=d.reals(m, -123, -122),
-            trial_model_depth=d.reals(m, -5, 50, wild=True),
+            trial_model_depth=d.reals(m, -5000, 50000, wild=True),
             trial_origin_time=1.6e9 + d.wilds(m),
             trial_fix=d.integers(m, -1, 4),
         )
@@ -899,7 +925,7 @@ def pick_sets(d: Draws):
                     {"max_iterations": 0},
                     {"keep_weak_events": True},
                     {"min_stations": 20},
-                    {"trial_depths": [0.0, 10.0, 30.0]},
+                    {"trial_depths": [0.0, 10000.0, 30000.0]},
                     {"reading_error": -1.0},
                 ]
             )
@@ -930,16 +956,16 @@ def test_fuzz_locate(sampled):
 
 
 def model_parameters(d: Draws):
-    """Valid model parameters, sometimes with one value made invalid."""
+    """Valid model parameters (m, m/s), sometimes with one value made invalid."""
     n = d.integer(1, 6)
-    velocity = np.sort(d.reals(n, 1.0, 9.0))
-    top = np.concatenate([[0.0], np.cumsum(d.reals(n - 1, 0.1, 20.0))])
+    velocity = np.sort(d.reals(n, 1000.0, 9000.0))
+    top = np.concatenate([[0.0], np.cumsum(d.reals(n - 1, 100.0, 20000.0))])
     params = [
-        d.real(3.0, 6.0),
+        d.real(3000.0, 6000.0),
         d.real(0.01, 0.1),
-        d.real(1.0, 30.0),
-        9.0,
-        d.real(0.0, 1.0),
+        d.real(1000.0, 30000.0),
+        9000.0,
+        d.real(0.0, 1000.0),
     ]
     if d.boolean():
         which = d.integer(0, 6)
@@ -950,8 +976,8 @@ def model_parameters(d: Draws):
             velocity[d.integer(0, n - 1)] = value
         else:
             top[d.integer(0, n - 1)] = value
-    x = d.reals(4, 0, 300, wild=True)
-    z = d.reals(4, -2, 60, wild=True)
+    x = d.reals(4, 0, 300000, wild=True)
+    z = d.reals(4, -2000, 60000, wild=True)
     e = d.reals(4, -500, 3000)
     return velocity, top, params, (x, z, e), d.boolean()
 
@@ -999,8 +1025,8 @@ def tables(d: Draws):
         kt[d.integer(0, 27), d.integer(0, 41)] = d.integer(-(2**40), 2**40)
     elif how == "shape":
         kt = kt[:, : d.integer(0, 41)]
-    x = d.reals(3, 0, 400, wild=True)
-    z = d.reals(3, -1, 80, wild=True)
+    x = d.reals(3, 0, 400000, wild=True)
+    z = d.reals(3, -1000, 80000, wild=True)
     return tuple(grid), kdhr, kt, x, z
 
 
@@ -1009,7 +1035,13 @@ def test_fuzz_table(sampled):
     def check(example):
         grid, kdhr, kt, x, z = example
         m = CrustModel.table(
-            "F", 0.125, np.array([0.0, 60.0]), np.array([4.0, 7.0]), grid, kdhr, kt
+            "F",
+            0.000125,
+            np.array([0.0, 60000.0]),
+            np.array([4000.0, 7000.0]),
+            grid,
+            kdhr,
+            kt,
         )
         r = m.ray(x, z, np.zeros(3))
         return r["valid"].any()
@@ -1137,7 +1169,7 @@ def test_fuzz_writers(sampled):
         text = _hyp.write_delays([codes[0]], [codes[1]], one(values[3]))
         assert _hyp.read_delays(text)["delay"][0] == pytest.approx(values[3], abs=0.006)
         changed = dict(
-            arc, header_depth=one(abs(values[2]) / 100), header_latitude=one(values[0])
+            arc, header_depth=one(abs(values[2]) * 10), header_latitude=one(values[0])
         )
         changed["header_remark"] = [codes[0][:1]]
         assert len(_hyp.read_archive(_hyp.write_archive(changed))["header_minute"]) == 1

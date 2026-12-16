@@ -18,13 +18,13 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy.geodetics import kilometers2degrees
 
 import aseis.io as aio
 from aseis._aseis import hypoinverse as _hyp
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core._keys import keys
+from aseis.core.geo import metres_to_degrees
 from aseis.core.select import (
     NSLC,
     event_picks,
@@ -219,8 +219,8 @@ class Inputs:
 
     ``events`` has one row per event of ``tables.events``, in its order:
     ``event_id`` and the trial, NaN where not given: ``latitude`` and
-    ``longitude`` (degrees), ``depth`` (km below sea level),
-    ``origin_time`` (epoch s) and ``model_depth`` (km, see
+    ``longitude`` (degrees), ``depth`` (m below sea level),
+    ``origin_time`` (epoch s) and ``model_depth`` (m, see
     `trial_model_depths()`). The ``picks`` of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``, in the order of a Hypoinverse phase file
     (see `collect()` and `card_starts()`):
@@ -337,7 +337,7 @@ def _trials(tables: T.EventTables, picks: pd.DataFrame) -> pd.DataFrame:
         {
             "latitude": lat,
             "longitude": lon,
-            "depth": column("depth") / 1000.0,
+            "depth": column("depth"),
             "origin_time": np.where(np.isnan(time), first, time),
         }
     )
@@ -449,8 +449,8 @@ def collect(
 
 def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
     """
-    Set each event's trial model depth from its catalog depth (km below sea
-    level) plus the depth datum the event would have at its trial epicenter
+    Set each event's trial model depth (m) from its catalog depth (m below
+    sea level) plus the depth datum (m) the event would have at its trial epicenter
     (``aseis._aseis.hypoinverse.trial_datums``), so that a depth that came
     from a location converts back to the model depth it was found at. A
     depth at or above the model top counts as not given.
@@ -466,7 +466,7 @@ def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
         station_site=inputs.station_site,
         **settings,
     )
-    z = inputs.events["depth"].to_numpy(dtype=np.float64) + datum / 1000.0
+    z = inputs.events["depth"].to_numpy(dtype=np.float64) + datum
     with np.errstate(invalid="ignore"):
         inputs.events["model_depth"] = np.where(z > p_model.min_depth, z, np.nan)
 
@@ -478,17 +478,17 @@ SOLUTION_COLUMNS = (
     "time",  # epoch s (float) or datetime64
     "latitude",
     "longitude",
-    "depth",  # km below sea level
-    "model_depth",  # km
+    "depth",  # m below sea level
+    "model_depth",  # m
     "datum",  # m above sea level
     "rms",  # s
-    "erh",  # km; NaN when not known
-    "erz",  # km; NaN when not known
+    "erh",  # m; NaN when not known
+    "erz",  # m; NaN when not known
     "gap",  # degrees
-    "min_distance",  # km
+    "min_distance",  # m
     "error_azimuth",  # (n, 3) degrees clockwise from north
     "error_dip",  # (n, 3) degrees down
-    "error_length",  # (n, 3) km
+    "error_length",  # (n, 3) m
     "remark",
     "quality",
 )
@@ -502,7 +502,7 @@ READING_COLUMNS = (
     "phase",
     "residual",  # s; NaN when not known
     "weight",
-    "distance",  # km
+    "distance",  # m
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical
 )
@@ -510,8 +510,8 @@ READING_COLUMNS = (
 
 def _comments(s: dict, k: int) -> tuple[str, ...]:
     """
-    The comments of solution ``k``: model depth (km, to the millimetre)
-    and depth datum (m), principal errors, and the remark (with its
+    The comments of solution ``k``: model depth and depth datum (m, to
+    the millimetre), principal errors (m), and the remark (with its
     meaning) and quality letter where not blank. `quality_columns()`
     reads them back.
     """
@@ -519,10 +519,10 @@ def _comments(s: dict, k: int) -> tuple[str, ...]:
         s["error_azimuth"][k], s["error_dip"][k], s["error_length"][k], strict=True
     )
     out = [
-        f"Hypoinverse model depth {s['model_depth'][k]:.6f} km, depth datum "
+        f"Hypoinverse model depth {s['model_depth'][k]:.3f} m, depth datum "
         f"{s['datum'][k]:.3f} m",
-        "Hypoinverse principal errors (azimuth, dip, size km): "
-        + "; ".join(f"{a:.0f} {d:.0f} {z:.2f}" for a, d, z in axes),
+        "Hypoinverse principal errors (azimuth, dip, size m): "
+        + "; ".join(f"{a:.0f} {d:.0f} {z:.0f}" for a, d, z in axes),
     ]
     remark, quality = str(s["remark"][k]), str(s["quality"][k])
     if remark.strip():
@@ -535,7 +535,7 @@ def _comments(s: dict, k: int) -> tuple[str, ...]:
 
 _NUMBER = r"([-+]?\d+(?:\.\d*)?)"
 _DEPTH_COMMENT = re.compile(
-    rf"Hypoinverse model depth {_NUMBER} km, depth datum {_NUMBER} m"
+    rf"Hypoinverse model depth {_NUMBER} (k?m), depth datum {_NUMBER} m"
 )
 _REMARK_COMMENT = re.compile(r"Hypoinverse remark: ([#\-XO])(?: \(.*\))?")
 _QUALITY_COMMENT = re.compile(r"Hypoinverse quality: ([A-D])")
@@ -546,7 +546,8 @@ def quality_columns(
 ) -> dict[str, np.ndarray | pd.api.extensions.ExtensionArray]:
     """
     The Hypoinverse columns of origins from their comments (one tuple of
-    texts per origin, as `_comments()` writes them): ``model_depth`` and
+    texts per origin, as `_comments()` writes them, or in km as earlier
+    versions wrote the model depth): ``model_depth`` and
     ``depth_datum`` (m; NaN without the comment), ``remark`` (``" "``
     without one) and ``quality`` (``""`` without one). Other texts,
     malformed ones too, are not read.
@@ -559,8 +560,9 @@ def quality_columns(
     for i, texts in enumerate(comments):
         for text in texts:
             if m := _DEPTH_COMMENT.fullmatch(text):
-                model_depth[i] = 1000.0 * float(m[1])
-                datum[i] = float(m[2])
+                # earlier aseis versions wrote the model depth in km
+                model_depth[i] = float(m[1]) * (1000.0 if m[2] == "km" else 1.0)
+                datum[i] = float(m[3])
             elif m := _REMARK_COMMENT.fullmatch(text):
                 remark[i] = m[1]
             elif m := _QUALITY_COMMENT.fullmatch(text):
@@ -640,14 +642,14 @@ def results(
         else np.asarray(time),
         latitude=np.asarray(s["latitude"], dtype=np.float64),
         longitude=np.asarray(s["longitude"], dtype=np.float64),
-        depth=np.asarray(s["depth"], dtype=np.float64) * 1000.0,
+        depth=np.asarray(s["depth"], dtype=np.float64),
         depth_type=np.where(
             np.zeros(n, dtype=bool) if held_depth is None else held_depth,
             "operator assigned",
             "from location",
         ).astype(object),
-        depth_uncertainty=np.where(np.isfinite(erz), erz * 1000.0, np.nan),
-        horizontal_uncertainty=np.where(np.isfinite(erh), erh * 1000.0, np.nan),
+        depth_uncertainty=np.where(np.isfinite(erz), erz, np.nan),
+        horizontal_uncertainty=np.where(np.isfinite(erh), erh, np.nan),
         preferred_description=np.where(
             np.isfinite(erh), "horizontal uncertainty", ""
         ).astype(object),
@@ -657,9 +659,7 @@ def results(
         used_station_count=_per_origin(origin, n, used, net, sta),
         standard_error=np.asarray(s["rms"], dtype=np.float64),
         azimuthal_gap=np.asarray(s["gap"], dtype=np.float64),
-        minimum_distance=kilometers2degrees(
-            np.asarray(s["min_distance"], dtype=np.float64)
-        ),
+        minimum_distance=metres_to_degrees(s["min_distance"]),
         comments=[_comments(s, k) for k in range(n)],
     )
     arrivals = T.new_rows(
@@ -671,7 +671,7 @@ def results(
         phase=np.asarray(r["phase"], dtype=object),
         time_residual=np.asarray(r["residual"], dtype=np.float64),
         time_weight=weight,
-        distance=kilometers2degrees(np.asarray(r["distance"], dtype=np.float64)),
+        distance=metres_to_degrees(r["distance"]),
         azimuth=np.asarray(r["azimuth"], dtype=np.float64),
         takeoff_angle=np.asarray(r["takeoff"], dtype=np.float64),
     )

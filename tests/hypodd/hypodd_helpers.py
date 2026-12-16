@@ -14,7 +14,7 @@ from aseis.hypodd._catalog import catalog_picks, collect
 from aseis.testing import make_synthetic_dataset
 
 #: ph2dt and hypoDD parameters for the small synthetic catalogs.
-SMALL = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200.0)
+SMALL = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200000.0)
 
 
 def relative(catalog, truth):
@@ -29,7 +29,7 @@ def relative(catalog, truth):
             (
                 (o.longitude - t.longitude) * 111195.0 * np.cos(lat0),
                 (o.latitude - t.latitude) * 111195.0,
-                o.depth - t.depth_km * 1000.0,
+                o.depth - t.depth,
             )
         )
     d = np.array(rows)
@@ -123,7 +123,7 @@ def write_hypodd_files(
     event.dat, dt.ct (ph2dt's, of :data:`SMALL`), dt.cc (the same pairs and
     stations with ``dt`` = TT1 - TT2 + OTC, OTC from :data:`OTC` by pair,
     and weight 0.8) and hypoDD.inp with ``data`` and ``params``, its layer
-    tops moved by ``top_shift`` km (the events and stations stay).
+    tops moved by ``top_shift`` m (the events and stations stay).
     """
     import pandas as pd
 

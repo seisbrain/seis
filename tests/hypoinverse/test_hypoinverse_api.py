@@ -13,11 +13,12 @@ import pytest
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
-from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
+from obspy.geodetics import gps2dist_azimuth
 
 import aseis.hypoinverse as hp
 from aseis.core import tables as T
 from aseis.core import velocity
+from aseis.core.geo import metres_to_degrees
 from aseis.core.traveltime import first_arrival
 from aseis.hypoinverse import (
     DEFAULTS,
@@ -44,13 +45,11 @@ def dataset():
     return make_synthetic_dataset(n_events=6, seed=5)
 
 
-def horizontal_km(origin, row):
-    return (
-        gps2dist_azimuth(
-            origin.latitude, origin.longitude, row.latitude, row.longitude
-        )[0]
-        / 1e3
-    )
+def horizontal(origin, row):
+    """The epicentral distance (m) between two origins."""
+    return gps2dist_azimuth(
+        origin.latitude, origin.longitude, row.latitude, row.longitude
+    )[0]
 
 
 def test_recovers_synthetic_truth(dataset):
@@ -68,8 +67,8 @@ def test_recovers_synthetic_truth(dataset):
             origin.time.timestamp,
         ]
         assert all(np.isfinite(values))
-        assert horizontal_km(origin, truth) < 0.01
-        assert origin.depth / 1e3 == pytest.approx(truth.depth_km, abs=0.01)
+        assert horizontal(origin, truth) < 10.0
+        assert origin.depth == pytest.approx(truth.depth, abs=10.0)
         assert abs(origin.time - truth.time) < 0.005
         assert origin.depth_errors.uncertainty > 0
         assert origin.origin_uncertainty.horizontal_uncertainty > 0
@@ -97,7 +96,7 @@ def test_recovers_synthetic_truth(dataset):
             dist, az, _ = gps2dist_azimuth(
                 truth.latitude, truth.longitude, sta.latitude, sta.longitude
             )
-            assert a.distance == pytest.approx(kilometers2degrees(dist / 1e3), abs=2e-4)
+            assert a.distance == pytest.approx(metres_to_degrees(dist), abs=2e-4)
             assert (a.azimuth - az + 180) % 360 - 180 == pytest.approx(0, abs=0.5)
             assert 0 < a.takeoff_angle < 180
     # The input catalog is not modified.
@@ -111,7 +110,7 @@ def test_options(dataset):
         dataset.inventory,
         dataset.model,
         fix_depth=True,
-        trial_depth=9.0,
+        trial_depth=9000.0,
         use_catalog_trial=False,
     )
     for event in fixed:
@@ -126,7 +125,7 @@ def test_options(dataset):
     for a, b in zip(legacy, default, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert oa.latitude != ob.latitude
-        assert horizontal_km(oa, ob) < 0.05
+        assert horizontal(oa, ob) < 50.0
         # Integer azimuths in legacy mode.
         assert all(float(x.azimuth).is_integer() for x in oa.arrivals)
     # Settings reach the locator: without weights nothing is located.
@@ -215,12 +214,12 @@ def test_trial_from_catalog_or_earliest_pick(dataset):
     origin.depth = -2000.0
     out = locate(cat, dataset.inventory, dataset.model)
     truth = dataset.truth.iloc[0]
-    assert horizontal_km(out[0].preferred_origin(), truth) < 0.01
+    assert horizontal(out[0].preferred_origin(), truth) < 10.0
     # Without catalog origins the trial origin time is the earliest pick.
     cat[0].origins = []
     cat[0].preferred_origin_id = None
     out = locate(cat, dataset.inventory, dataset.model)
-    assert horizontal_km(out[0].preferred_origin(), truth) < 0.01
+    assert horizontal(out[0].preferred_origin(), truth) < 10.0
 
 
 def test_locate_arrays_with_trials_and_fixes():
@@ -233,7 +232,7 @@ def test_locate_arrays_with_trials_and_fixes():
         **TIGHT,
         trial_latitude=[EVENTS[0][0], np.nan, EVENTS[2][0] + 0.01],
         trial_longitude=[EVENTS[0][1], np.nan, EVENTS[2][1]],
-        trial_model_depth=[8.0, np.nan, 3.0],
+        trial_model_depth=[8000.0, np.nan, 3000.0],
         trial_origin_time=[np.nan] * n,
         trial_fix=[1, 0, 2],
     )
@@ -241,7 +240,7 @@ def test_locate_arrays_with_trials_and_fixes():
     assert isinstance(out["remark"].dtype, pd.StringDtype)
     assert out["remark"].tolist() == ["-", " ", "X"]
     assert out["quality"].tolist() == ["B", "A", "C"]
-    assert out["model_depth"][0] == pytest.approx(8.0)
+    assert out["model_depth"][0] == pytest.approx(8000.0)
     assert out["latitude"][2] == pytest.approx(EVENTS[2][0] + 0.01)
     assert out["latitude"][1] == pytest.approx(EVENTS[1][0], abs=1e-5)
     assert out["covariance"].shape == (n, 4, 4)
@@ -260,7 +259,7 @@ def test_max_iterations_is_not_a_cap():
         ({}, 5),  # weighting starts at iteration 4
         (
             {
-                "distance_weighting": (1, 50.0, 1.0, 3.0),
+                "distance_weighting": (1, 50000.0, 1.0, 3.0),
                 "residual_weighting": (1, 0.16, 1.5, 3.0),
             },
             2,
@@ -302,8 +301,8 @@ def test_helpers(dataset):
     assert weight_code(float("nan"), (0.1, 0.2)) == 0
     assert weight_code(0.15, (0.1, 0.2)) == 1
     assert weight_code(1.0, (0.1, 0.2)) == 4
-    assert DEFAULTS["trial_depth"] == 5.0
-    assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7.0
+    assert DEFAULTS["trial_depth"] == 5000.0
+    assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7000.0
     assert "use_catalog_trial" not in HYPOINVERSE_DEFAULTS
     m = layered_model(dataset.model, "s")
     np.testing.assert_allclose(m.parameters()["velocity"], dataset.model.vs)
@@ -350,7 +349,9 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         first = locate(dataset.catalog[:3], stations, dataset.model)
-        fixed = locate(first, stations, dataset.model, fix_depth=True, trial_depth=2.0)
+        fixed = locate(
+            first, stations, dataset.model, fix_depth=True, trial_depth=2000.0
+        )
     ta = hp.origin_table(first)
     tb = hp.origin_table(fixed).query("preferred").reset_index(drop=True)
     assert (ta["depth_datum"] == 1500.0).all()
@@ -359,7 +360,7 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
     for a, b in zip(first, fixed, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.depth == pytest.approx(oa.depth, abs=1.0)
-        assert horizontal_km(oa, ob) < 0.01
+        assert horizontal(oa, ob) < 10.0
 
 
 def test_depth_datum_counts_each_site_once(dataset):
@@ -409,7 +410,7 @@ def test_skipped_picks_are_named(dataset):
     assert str(timeless.resource_id) in messages[1]
     origin = out[0].preferred_origin()
     assert len(origin.arrivals) == 32
-    assert horizontal_km(origin, dataset.truth.iloc[0]) < 0.01
+    assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
 
 
 def test_zero_epicenter_and_stopped_far(dataset):
@@ -421,9 +422,11 @@ def test_zero_epicenter_and_stopped_far(dataset):
         warnings.simplefilter("error")
         out = locate(cat, dataset.inventory, dataset.model)
     for event, truth in zip(out, dataset.truth[:2].itertuples(), strict=True):
-        assert horizontal_km(event.preferred_origin(), truth) < 0.01
+        assert horizontal(event.preferred_origin(), truth) < 10.0
     with pytest.warns(LocationFailedWarning, match=r"2 event\(s\).*d2far"):
-        far = locate(dataset.catalog[:2], dataset.inventory, dataset.model, d2far=1.0)
+        far = locate(
+            dataset.catalog[:2], dataset.inventory, dataset.model, d2far=1000.0
+        )
     assert all(len(ev.origins) == 1 for ev in far)
     with pytest.warns(LocationFailedWarning, match="fewer weighted readings"):
         few = locate(
@@ -458,8 +461,8 @@ def test_values_against_the_truth(dataset):
         dist = gps2dist_azimuth(
             truth.latitude, truth.longitude, sta.latitude, sta.longitude
         )[0]
-        closest = min(closest, dist / 1e3)
-        _, takeoff = first_arrival(dataset.model, truth.depth_km, dist / 1e3, a.phase)
+        closest = min(closest, dist)
+        _, takeoff = first_arrival(dataset.model, truth.depth, dist, a.phase)
         assert np.isfinite([a.takeoff_angle, takeoff]).all()
         assert a.takeoff_angle == pytest.approx(takeoff, abs=3.0)
         if pick is late:
@@ -467,7 +470,7 @@ def test_values_against_the_truth(dataset):
         else:
             assert abs(a.time_residual) < 0.1
     assert origin.quality.minimum_distance == pytest.approx(
-        kilometers2degrees(closest), abs=0.01
+        metres_to_degrees(closest), abs=0.01
     )
     # Hypoinverse's standard errors are a few hundred metres here.
     assert 30.0 < origin.origin_uncertainty.horizontal_uncertainty < 3000.0
@@ -477,7 +480,7 @@ def test_values_against_the_truth(dataset):
 def test_keywords(dataset):
     cat = dataset.catalog[:1]
     for key, value, hint in [
-        ("commands", ["DIS 4 50 1 3"], r"distance_weighting=\(4, 50, 1, 3\)"),
+        ("commands", ["DIS 4 50 1 3"], r"distance_weighting=\(4, 50000, 1, 3\)"),
         ("workdir", "x", "in memory"),
         ("timeout", 1.0, "no program"),
         ("nope", 1, "unexpected keyword argument 'nope'"),
@@ -485,7 +488,7 @@ def test_keywords(dataset):
         with pytest.raises(TypeError, match=hint):
             locate(cat, dataset.inventory, dataset.model, **{key: value})
     with pytest.raises(ValueError, match="trial"):
-        locate(cat, dataset.inventory, dataset.model, trial_depth=-1.0)
+        locate(cat, dataset.inventory, dataset.model, trial_depth=-1000.0)
     with pytest.raises(ValueError, match="distance_weighting"):
         locate(cat, dataset.inventory, dataset.model, distance_weighting=(1, 2))
     # Every setting of DEFAULTS is a keyword; passing the defaults changes
@@ -521,7 +524,7 @@ def test_crust_models(dataset):
         ),
     ]:
         origin = locate(cat, dataset.inventory, **kwargs)[0].preferred_origin()
-        assert horizontal_km(origin, base) < 0.05
+        assert horizontal(origin, base) < 50.0
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
     with pytest.raises(ValueError, match="own S velocities"):
         locate(cat, dataset.inventory, dataset.model, vp_vs=1.7)
@@ -529,11 +532,11 @@ def test_crust_models(dataset):
         locate(cat, dataset.inventory, 1)
     # S velocities are only needed for S picks.
     m = dataset.model
-    slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.0005))
+    slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
     p_only = cat.copy()
     p_only[0].picks = [p for p in p_only[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow)[0].preferred_origin()
-    assert horizontal_km(origin, dataset.truth.iloc[0]) < 0.01
+    assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
     with pytest.raises(ValueError, match="velocit"):
         locate(cat, dataset.inventory, slow)
 
@@ -693,7 +696,7 @@ def test_remarks_are_the_engines_codes():
 def test_depth_type_is_operator_assigned_only_where_held(dataset):
     # With max_iterations=0 the first step solves for depth too (as the
     # original does with CON 0), so a fixed depth can move: not held.
-    kw = dict(fix_depth=True, use_catalog_trial=False, trial_depth=9.0)
+    kw = dict(fix_depth=True, use_catalog_trial=False, trial_depth=9000.0)
     held = hp.origin_table(
         locate(dataset.catalog[:2], dataset.inventory, dataset.model, **kw)
     )

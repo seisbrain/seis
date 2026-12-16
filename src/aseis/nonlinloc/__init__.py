@@ -40,8 +40,6 @@ from aseis.nonlinloc.core import (
     locate,
     locate_arrays,
     pdf_grid,
-    station_label,
-    stream_id,
     travel_time_angle_grids,
     travel_time_grids,
 )
@@ -73,8 +71,6 @@ __all__ = [
     "parse_obs",
     "pdf_grid",
     "read_scatter",
-    "station_label",
-    "stream_id",
     "travel_time_angle_grids",
     "travel_time_grids",
     "write_obs",

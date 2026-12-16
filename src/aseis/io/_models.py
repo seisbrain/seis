@@ -8,14 +8,15 @@ The velocity model files of the programs, read as velocity models
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read as
   `aseis.growclust.io.read_velocity_model()` reads them (gradients cut
-  into layers of ``gradient_step`` km, depths from ``datum``).
+  into layers of ``gradient_step`` m, depths from ``datum``).
 - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
   file (or of a file of them); velocity gradients need ``gradient_step=``
-  (they are cut into layers of at most that many km) and are refused
+  (they are cut into layers of at most that many m) and are refused
   without it. Densities are not part of a velocity model and are dropped.
 - ``nonlinloc.model``: NonLinLoc model grids ``<root>.P.mod`` and (when
   present) ``<root>.S.mod`` (``.hdr`` and ``.buf``), as a 3D model in
-  km/s; the source names either grid's file or root, or ``<root>``.
+  m/s on nodes in m; the source names either grid's file or root, or
+  ``<root>``.
 - ``hypodd.inp``: the model section of hypoDD.inp, its first layer top
   moved to 0 as `aseis.hypodd.io.read_inputs()` moves it; only with
   ``format="hypodd.inp"``.
@@ -84,7 +85,7 @@ def _parses(src: Source, parse) -> bool:
 
 
 def _crh_layers(src: Source) -> tuple[np.ndarray, np.ndarray]:
-    """The velocities and tops (km) of a CRH file."""
+    """The velocities (m/s) and tops (m) of a CRH file."""
     try:
         _, model = _hyp.read_crh(src.text())
     except ValueError as e:
@@ -144,7 +145,7 @@ def _read_vzmodel(
     kind: str,
     datum: float = 0.0,
     vpvs_factor: float = 1.732,
-    gradient_step: float = 0.25,
+    gradient_step: float = 250.0,
 ) -> xr.Dataset:
     from aseis.growclust.io import velocity_model_of
 
@@ -254,7 +255,7 @@ def _read_layer(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
         if gradient_step is None:
             raise ValueError(
                 "its LAYER statements have velocity gradients, which constant "
-                "layers cannot hold: give gradient_step= (km) to cut them into "
+                "layers cannot hold: give gradient_step= (m) to cut them into "
                 "layers that thin"
             )
         if graded[-1]:
@@ -275,16 +276,17 @@ def _read_layer(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
         raise ValueError(f"{src.name}: {e}") from e
 
 
-#: NonLinLoc model grid types and their conversion to km/s (``d``: the
-#: cell size, km).
+#: NonLinLoc model grid types (``VELOCITY`` km/s, ``SLOWNESS`` s/km, ...)
+#: and their conversion to m/s in place, on a float64 array the reader
+#: owns (``d``: the cell size, m): the one place grid values become m/s.
 _MODEL_TYPES = {
-    "VELOCITY": lambda v, d: v,
-    "VELOCITY_METERS": lambda v, d: v / 1000.0,
-    "SLOWNESS": lambda v, d: 1.0 / v,
-    "SLOW_LEN": lambda v, d: d / v,
-    "VEL2": lambda v, d: np.sqrt(v),
-    "SLOW2": lambda v, d: 1.0 / np.sqrt(v),
-    "SLOW2_METERS": lambda v, d: 1.0 / np.sqrt(v) / 1000.0,
+    "VELOCITY": lambda v, d: np.multiply(v, 1000.0, out=v),
+    "VELOCITY_METERS": lambda v, d: v,
+    "SLOWNESS": lambda v, d: np.divide(1000.0, v, out=v),
+    "SLOW_LEN": lambda v, d: np.divide(d, v, out=v),
+    "VEL2": lambda v, d: np.multiply(np.sqrt(v, out=v), 1000.0, out=v),
+    "SLOW2": lambda v, d: np.divide(1000.0, np.sqrt(v, out=v), out=v),
+    "SLOW2_METERS": lambda v, d: np.divide(1.0, np.sqrt(v, out=v), out=v),
 }
 _MODEL_NAME = re.compile(r"(.*)\.([PS])\.mod")
 
@@ -304,9 +306,9 @@ def model_roots(path: Path) -> dict[str, Path]:
 
 
 def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
-    """The velocities (km/s) of the model grid at ``root``, and the grid."""
+    """The velocities (m/s) of the model grid at ``root``, and the grid."""
     # (read, not mapped: the model outlives no open file)
-    grid = _grid.read_grid(root, mmap=False)
+    grid = _grid._read_grid(root, mmap=False)
     grid_type = grid.attrs["grid_type"]
     convert = _MODEL_TYPES.get(grid_type)
     if convert is None:
@@ -320,7 +322,9 @@ def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
     if grid_type == "SLOW_LEN" and len(set(spacing)) != 1:
         raise ValueError(f"{root}: a SLOW_LEN grid needs equal spacings, not {spacing}")
     values = grid.values
-    if grid_type != "VELOCITY":
+    if grid_type != "VELOCITY_METERS":
+        # one float64 copy (the file's values are float32 or kept with the
+        # grid), converted in place
         values = convert(values.astype(np.float64), spacing[0])
     return values, grid
 

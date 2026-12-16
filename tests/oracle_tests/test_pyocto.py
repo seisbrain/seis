@@ -20,7 +20,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from pyocto_helpers import SMALL, VP, VS, grid_stations, limits, match, synthetic_picks
+from pyocto_helpers import (
+    SMALL,
+    VP,
+    VS,
+    grid_stations,
+    in_metres,
+    limits,
+    limits_m,
+    match,
+    synthetic_picks,
+)
 from shared import requires_reference
 
 import aseis.pyocto as po
@@ -173,7 +183,7 @@ def test_search_above_station_tables(tmp_path):
     """PyOcto 0.2.2 searches above the top of its station tables (1 km of
     padding over stations 2 km up, so from 3 km above sea level) without a
     word, with NaN travel times there; OctoAssociator in legacy mode does
-    the same, bit for bit, and associate_tables refuses (PORTING.md)."""
+    the same, bit for bit, and associate_tables (in m) refuses (PORTING.md)."""
     stations = grid_stations(6, 5.0, elevation=2000.0)
     picks, _ = synthetic_picks(stations, 6, depth=(-1.8, -0.8), noise=0.01, seed=4)
     picks = picks[["station", "phase", "time"]]
@@ -190,8 +200,10 @@ def test_search_above_station_tables(tmp_path):
     port = _port(picks, stations, model, True, **config)
     assert len(orig[0]) > 0
     _compare(orig, port, exact=True)
+    native = limits_m(in_metres(stations), zlim=(-3500.0, 10000.0)) | SMALL
+    native["min_node_size_location"] = 500.0
     with pytest.raises(ValueError, match="above the top of the velocity model's"):
-        po.associate_tables(picks, stations, model, **config)
+        po.associate_tables(picks, in_metres(stations), model, **native)
 
 
 @pytest.mark.skipif(not (DATA / "picks").exists(), reason="ASEIS_PYOCTO_SDIST not set")

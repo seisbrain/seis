@@ -77,12 +77,13 @@ def test_nonlinloc_kinds_round_trip(trans):
     ],
 )  # fmt: skip
 def test_trans_merc_and_lambert_match_nonlinloc_c(trans, lat, lon, x, y, tol):
+    # x and y are NonLinLoc's km; aseis's are metres
     p = Projection.from_trans(trans)
     px, py = p.to_xy(lat, lon)
-    assert abs(px - x) < tol and abs(py - y) < tol
+    assert abs(px / 1000 - x) < tol and abs(py / 1000 - y) < tol
     assert Projection.from_trans(p.trans) == p
     assert Projection.from_trans(p.transform).to_xy(lat, lon) == pytest.approx(
-        (x, y), abs=1e-5
+        (x * 1000, y * 1000), abs=1e-2
     )
 
 
@@ -103,20 +104,20 @@ def test_proj_kinds(args):
 
 def test_transverse_mercator_scale_and_false_easting():
     p = Projection.from_proj(
-        "tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500.0
+        "tmerc", "WGS84", 36, -117, scale=0.9996, false_easting=500000.0
     )
     # PROJ 9.5.1: +proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996 +x_0=500000
     x, y = p.to_xy([36.5, 35.4], [-117.5, -116.2])
     np.testing.assert_allclose(
-        x, [455.2222001952508, 572.6450758234498], atol=1e-9, rtol=0
+        x, [455222.2001952508, 572645.0758234498], atol=1e-6, rtol=0
     )
     np.testing.assert_allclose(
-        y, [55.57584742478494, -66.2516442119232], atol=1e-9, rtol=0
+        y, [55575.84742478494, -66251.6442119232], atol=1e-6, rtol=0
     )
-    assert (p.scale, p.false_easting) == (0.9996, 500.0)
+    assert (p.scale, p.false_easting) == (0.9996, 500000.0)
     # NonLinLoc's TRANS_MERC with its own ellipsoid table
     nll = Projection.from_trans("TRANS_MERC WGS-84 36 -117 0 1 500000 0.9996")
-    assert (nll.scale, nll.false_easting) == (0.9996, 500.0)
+    assert (nll.scale, nll.false_easting) == (0.9996, 500000.0)
     assert nll.trans == "TRANS_MERC WGS-84 36 -117 0 1 500000 0.9996"
     assert nll != p and nll.a == p.a and nll.f != p.f
     with pytest.raises(ValueError, match="tmerc"):
@@ -201,7 +202,7 @@ def test_errors(call):
 def test_arrays_broadcast_and_scalars():
     p = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 0")
     x, y = p.to_xy(40.1, -120.0)
-    assert x.shape == () and y == pytest.approx(11.12, rel=0.01)
+    assert x.shape == () and y == pytest.approx(11120.0, rel=0.01)
     x, y = p.to_xy([[40.0], [40.1]], [-120.1, -120.0, -119.9])
     assert x.shape == (2, 3)
     ref = p.to_xy(np.repeat([40.0, 40.1], 3), np.tile([-120.1, -120.0, -119.9], 2))

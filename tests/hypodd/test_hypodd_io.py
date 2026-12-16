@@ -93,7 +93,8 @@ def test_read_files_of_the_published_formats(formats):
     ]
     np.testing.assert_allclose(events["time"], times, atol=1e-6, rtol=0)
     np.testing.assert_array_equal(events["magnitude"], [1.5, 0.0, 2.0])
-    np.testing.assert_array_equal(events["depth_error"], [0.05, 0.0, 0.2])
+    # (the file's km in m: within a rounding of the product)
+    np.testing.assert_allclose(events["depth_error"], [50.0, 0.0, 200.0], rtol=1e-15)
     phase_events, picks = io.read_phase(formats / "phase.dat", stations)
     _frames_equal(phase_events, events.iloc[:2])
     expected = pd.DataFrame(
@@ -140,8 +141,8 @@ def test_read_files_of_the_published_formats(formats):
         "station_file": "station.dat",
         "phase_file": "phase.dat",
         "min_weight": 0.0,
-        "max_distance": 500.0,
-        "max_separation": 10.0,
+        "max_distance": 500000.0,
+        "max_separation": 10000.0,
         "max_neighbors": 10,
         "min_links": 8,
         "min_observations": 8,
@@ -181,7 +182,7 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
         picks,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
     r = hypodd.relocate_arrays(
@@ -213,9 +214,9 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
 def _model():
 
     return layered_model(
-        [0.0, 4.0, 15.0, 30.0],
-        [5.0, 6.0, 6.6, 8.0],
-        np.array([5.0, 6.0, 6.6, 8.0]) / 1.75,
+        [0.0, 4000.0, 15000.0, 30000.0],
+        [5000.0, 6000.0, 6600.0, 8000.0],
+        np.array([5000.0, 6000.0, 6600.0, 8000.0]) / 1.75,
     )
 
 
@@ -257,7 +258,7 @@ def test_writer_and_reader_errors(tmp_path):
         io.write_ph2dt_inp(tmp_path / "p", "s", "phase.dat")
     with pytest.raises(ValueError, match="unknown file key"):
         io.write_hypodd_inp(
-            tmp_path / "h", {"nope": "x.dat"}, [0.0], [5.0], [3.0], data="ct"
+            tmp_path / "h", {"nope": "x.dat"}, [0.0], [5000.0], [3000.0], data="ct"
         )
     with pytest.raises(ValueError, match="data must be"):
         io.write_hypodd_inp(tmp_path / "h", {}, [0.0], [5.0], [3.0], data="xx")
@@ -310,7 +311,7 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     assert list(out["event_id"].astype(int)) == list(range(1, len(out) + 1))
     for column in ("latitude", "longitude"):
         np.testing.assert_allclose(out[column], expected[column], rtol=0, atol=1e-9)
-    np.testing.assert_allclose(out["depth"], expected["depth"] * 1000, atol=1e-6)
+    np.testing.assert_allclose(out["depth"], expected["depth"], atol=1e-6)
     for column in ("n_cc_p", "n_cc_s", "n_ct_p", "n_ct_s"):
         np.testing.assert_array_equal(out[column], expected[column])
     assert out["n_cc_p"].sum() > 0 and out["n_ct_p"].sum() > 0
@@ -368,24 +369,24 @@ def test_read_inputs_errors(tmp_path):
         tmp_path / "hypoDD.inp",
         {"events": "event.dat", "stations": "station.dat"},
         [0.0],
-        [5.0],
-        [3.0],
+        [5000.0],
+        [3000.0],
         data="cc",
     )
     with pytest.raises(ValueError, match="names no dt_cc file"):
         io.read_inputs(tmp_path / "hypoDD.inp")
 
 
-@pytest.mark.parametrize("top_shift", [-1.5, 1.5])
+@pytest.mark.parametrize("top_shift", [-1500.0, 1500.0])
 def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     """
     hypoDD reads depths, layer tops and elevations in one frame whose surface
     is depth 0, and does not use its first layer top. relocate_tables on
     read_inputs therefore equals the crate run on the raw file values (the
     frame of the Rust oracle tests) with the layer tops moved by
-    ``top_shift`` km, and a different first top changes nothing. With the
+    ``top_shift`` m, and a different first top changes nothing. With the
     first top taken as the surface (as before), stations at elevation 0
-    under a top of -1.5 km went onto the top.
+    under a top of -1500 m went onto the top.
     """
     write_hypodd_files(tmp_path, data="ct", top_shift=top_shift, **INP)
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
@@ -398,11 +399,11 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     assert out["relocated"].all()
     for column in ("latitude", "longitude"):
         np.testing.assert_allclose(out[column], raw[column], rtol=0, atol=1e-9)
-    np.testing.assert_allclose(out["depth"], raw["depth"] * 1000, atol=1e-6)
+    np.testing.assert_allclose(out["depth"], raw["depth"], atol=1e-6)
     # Another first top: the same inputs.
     files = inp.pop("files")
     top, vp, vs = inp.pop("model_top"), inp.pop("model_vp"), inp.pop("model_vs")
-    top[0] = -7.0
+    top[0] = -7000.0
     io.write_hypodd_inp(tmp_path / "hypoDD.inp", files, top, vp, vs, **inp)
     again = io.read_inputs(tmp_path / "hypoDD.inp")
     np.testing.assert_array_equal(
@@ -413,6 +414,26 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
 def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
     """A second layer top at or above depth 0 has no place in relocate_tables,
     whose model top is hypoDD's surface."""
-    write_hypodd_files(tmp_path, data="ct", top_shift=-4.0, **INP)
+    write_hypodd_files(tmp_path, data="ct", top_shift=-4000.0, **INP)
     with pytest.raises(ValueError, match=r"layer top other than the first"):
         io.read_inputs(tmp_path / "hypoDD.inp")
+
+
+def test_write_hypodd_inp_distance_cutoffs(tmp_path):
+    """WDCC and WDCT are m in aseis and km in hypoDD.inp; a cutoff that is
+    not positive is off, written as hypoDD's -9 (which reads -0.009 as a
+    cutoff), and reads back as -9000 m."""
+    iterations = [[4, -9, -9, -9, -9, 1, 0.5, -9, 10000.0, 70]]
+    path = tmp_path / "hypoDD.inp"
+    io.write_hypodd_inp(
+        path, {}, [0.0], [5000.0], [3000.0], data="ct", iterations=iterations
+    )
+    row = next(line for line in path.read_text().splitlines() if line.startswith("4 "))
+    assert row.split()[4] == "-9" and float(row.split()[8]) == 10.0
+    back = io.read_hypodd_inp(path)["iterations"]
+    assert back[0, 4] == -9000.0 and back[0, 8] == 10000.0
+    iterations[0][4] = -0.5  # any value that is not positive is off
+    io.write_hypodd_inp(
+        path, {}, [0.0], [5000.0], [3000.0], data="ct", iterations=iterations
+    )
+    assert io.read_hypodd_inp(path)["iterations"][0, 4] == -9000.0

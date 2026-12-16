@@ -12,11 +12,10 @@ import math
 
 import numpy as np
 import pandas as pd
-from obspy.geodetics import kilometers2degrees
 
 from aseis.core import tables as T
 from aseis.core import warnings as aw
-from aseis.core.geo import EARTH_RADIUS_KM
+from aseis.core.geo import EARTH_RADIUS, metres_to_degrees
 from aseis.core.grid import station_label
 from aseis.core.proj import Projection
 from aseis.core.select import NSLC, join_stations, phase_picks, seed_ids
@@ -26,9 +25,9 @@ from aseis.nonlinloc._warnings import MissingStationWarning, PickSkippedWarning
 
 PROGRAM = "nonlinloc"
 
-#: Kilometres per degree of the arrival and quality distances (ObsPy's
+#: Metres per degree of the uncertainties in degrees (ObsPy's
 #: ``kilometers2degrees``, a 6371 km sphere).
-KM_PER_DEG = math.pi * EARTH_RADIUS_KM / 180.0
+M_PER_DEG = math.pi * EARTH_RADIUS / 180.0
 
 
 def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
@@ -141,7 +140,7 @@ def result_rows(
         (
             f"NonLinLoc (aseis): {info[j]}; prob_max {res['prob_max'][k]:.6g}; "
             f"Vp/Vs {res['vp_vs'][k]:.4g} ({int(res['vp_vs_pairs'][k])} pairs)",
-            f"rectangular x {hypo[j, 0]:.4f} y {hypo[j, 1]:.4f} km "
+            f"rectangular x {hypo[j, 0]:.1f} y {hypo[j, 1]:.1f} m "
             f"({projection.trans or projection.to_string()})",
         )
         for j, k in enumerate(rows)
@@ -168,18 +167,18 @@ def result_rows(
         time=to_datetime64(res["origin_time"][rows]),
         latitude=lat,
         longitude=res["longitude"][rows],
-        depth=hypo[:, 2] * 1000.0,
-        latitude_uncertainty=np.sqrt(np.maximum(h[:, 1, 1], 0.0)) / KM_PER_DEG,
+        depth=hypo[:, 2],
+        latitude_uncertainty=np.sqrt(np.maximum(h[:, 1, 1], 0.0)) / M_PER_DEG,
         longitude_uncertainty=np.sqrt(np.maximum(h[:, 0, 0], 0.0))
-        / (KM_PER_DEG * np.cos(np.radians(lat))),
-        depth_uncertainty=1000.0 * np.sqrt(np.maximum(cov[:, 2, 2], 0.0)),
+        / (M_PER_DEG * np.cos(np.radians(lat))),
+        depth_uncertainty=np.sqrt(np.maximum(cov[:, 2, 2], 0.0)),
         depth_confidence_level=68.3,
-        min_horizontal_uncertainty=ce_col(1000.0 * ellipse[:, 1]),
-        max_horizontal_uncertainty=ce_col(1000.0 * ellipse[:, 2]),
+        min_horizontal_uncertainty=ce_col(ellipse[:, 1]),
+        max_horizontal_uncertainty=ce_col(ellipse[:, 2]),
         azimuth_max_horizontal_uncertainty=ce_col((ellipse[:, 0] + 90.0 - rot) % 180.0),
-        semi_major_axis_length=ce_col(1000.0 * ce[:, 0]),
-        semi_minor_axis_length=ce_col(1000.0 * ce[:, 1]),
-        semi_intermediate_axis_length=ce_col(1000.0 * ce[:, 2]),
+        semi_major_axis_length=ce_col(ce[:, 0]),
+        semi_minor_axis_length=ce_col(ce[:, 1]),
+        semi_intermediate_axis_length=ce_col(ce[:, 2]),
         major_axis_plunge=ce_col(ce[:, 3]),
         major_axis_azimuth=ce_col((ce[:, 4] - rot) % 360.0),
         major_axis_rotation=ce_col(ce[:, 5]),
@@ -196,9 +195,9 @@ def result_rows(
         standard_error=res["rms"][rows],
         azimuthal_gap=res["azimuthal_gap"][rows],
         secondary_azimuthal_gap=res["secondary_azimuthal_gap"][rows],
-        minimum_distance=kilometers2degrees(res["minimum_distance"][rows]),
-        maximum_distance=kilometers2degrees(res["maximum_distance"][rows]),
-        median_distance=kilometers2degrees(res["median_distance"][rows]),
+        minimum_distance=metres_to_degrees(res["minimum_distance"][rows]),
+        maximum_distance=metres_to_degrees(res["maximum_distance"][rows]),
+        median_distance=metres_to_degrees(res["median_distance"][rows]),
         comments=comments,
     )
     arrivals = T.new_rows(
@@ -210,7 +209,7 @@ def result_rows(
         phase=a_phase,
         time_residual=res["arrival_residual"][keep],
         time_weight=np.where(used, res["arrival_weight"][keep], 0.0),
-        distance=kilometers2degrees(res["arrival_distance"][keep]),
+        distance=metres_to_degrees(res["arrival_distance"][keep]),
         azimuth=res["arrival_azimuth"][keep],
         takeoff_angle=res["arrival_takeoff_angle"][keep],
         time_correction=np.where(delay != 0.0, delay, np.nan),
@@ -218,4 +217,4 @@ def result_rows(
     return {"origins": origins, "arrivals": arrivals}
 
 
-__all__ = ["KM_PER_DEG", "PROGRAM", "collect", "result_rows"]
+__all__ = ["M_PER_DEG", "PROGRAM", "collect", "result_rows"]

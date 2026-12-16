@@ -24,6 +24,7 @@ from aseis.core import velocity
 from aseis.growclust import io as gio
 from aseis.hypodd import io as hio
 from aseis.hypoinverse import formats as hpf
+from aseis.io import grid as agrid
 from aseis.nonlinloc import format_control
 
 VENDOR_CRH = (
@@ -37,13 +38,13 @@ S_CRH = "socal S\n 2.90 0.00\n 3.50 5.00\n"
 
 def _crt() -> str:
     """A small valid CRT travel-time table."""
-    dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2 = 1.0, 4, 2.0, 2, 1.0, 3, 2.0, 2
+    dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2 = 1000.0, 4, 2000.0, 2, 1000.0, 3, 2000.0, 2
     nd, nz = 1 + nd1 + nd2, 1 + nz1 + nz2
     table = _hyp.CrustModel.table(
         "TABLE",
-        0.125,
-        np.array([0.0, 30.0]),
-        np.array([5.0, 6.0]),
+        0.000125,  # s/m
+        np.array([0.0, 30000.0]),
+        np.array([5000.0, 6000.0]),
         (dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2),
         np.arange(nz, dtype=np.int64),
         np.zeros((nz, nd), dtype=np.int64),
@@ -83,7 +84,9 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
     got = aio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
     want = velocity.layered_model(
-        [0.0, 4.0, 15.0], [5.0, 6.0, 6.6], np.array([5.0, 6.0, 6.6]) / 1.75
+        [0.0, 4000.0, 15000.0],
+        [5000.0, 6000.0, 6600.0],
+        np.array([5000.0, 6000.0, 6600.0]) / 1.75,
     )
     xr.testing.assert_identical(got, want)
     # the same by content alone (no extension), from bytes and text
@@ -114,7 +117,9 @@ def test_crh_with_an_s_file(tmp_path):
     (tmp_path / "s.crh").write_text(S_CRH)
     got = aio.read_velocity_model(tmp_path / "p.crh", s_source=tmp_path / "s.crh")
     want = velocity.layered_model(
-        [0.0, 4.0, 5.0, 15.0], [5.0, 6.0, 6.0, 6.6], [2.9, 2.9, 3.5, 3.5]
+        [0.0, 4000.0, 5000.0, 15000.0],
+        [5000.0, 6000.0, 6000.0, 6600.0],
+        [2900.0, 2900.0, 3500.0, 3500.0],
     )
     xr.testing.assert_identical(got, want)
     # the S file as bytes or a file object
@@ -213,7 +218,9 @@ def test_layer_statements(tmp_path):
     path.write_text(_layer_text())
     assert aio.detect_format(path, "velocity_model") == "nonlinloc.layer"
     got = aio.read_velocity_model(path)
-    want = velocity.layered_model([0.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
+    want = velocity.layered_model(
+        [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
+    )
     xr.testing.assert_identical(got, want)
     # a file of LAYER lines alone, with a comment
     lines = "# model\n" + "\n".join(
@@ -226,18 +233,18 @@ def test_layer_gradients_need_a_step(tmp_path):
     text = _layer_text(gradient=0.1)
     with pytest.raises(ValueError, match="gradient_step="):
         aio.read_velocity_model(text=text)
-    got = aio.read_velocity_model(text=text, gradient_step=4.0)
-    # 4-15 km at 6.0 + 0.1 km/s per km: three layers of 11/3 km at their
-    # middles
-    thick = 11.0 / 3.0
+    got = aio.read_velocity_model(text=text, gradient_step=4000.0)
+    # 4-15 km at 6.0 + 0.1 km/s per km (0.1 m/s per m): three layers of
+    # 11/3 km at their middles
+    thick = 11000.0 / 3.0
     want = velocity.layered_model(
-        [0.0, 4.0, 4.0 + thick, 4.0 + 2 * thick, 15.0],
-        [5.0, *(6.0 + 0.1 * thick * (k + 0.5) for k in range(3)), 6.6],
-        [2.9, 3.5, 3.5, 3.5, 3.8],
+        [0.0, 4000.0, 4000.0 + thick, 4000.0 + 2 * thick, 15000.0],
+        [5000.0, *(6000.0 + 0.1 * thick * (k + 0.5) for k in range(3)), 6600.0],
+        [2900.0, 3500.0, 3500.0, 3500.0, 3800.0],
     )
     xr.testing.assert_allclose(got, want, rtol=1e-15, atol=0)
     with pytest.raises(ValueError, match="half-space"):
-        aio.read_velocity_model(text=_layer_text(last=0.1), gradient_step=1.0)
+        aio.read_velocity_model(text=_layer_text(last=0.1), gradient_step=1000.0)
 
 
 def test_layer_errors():
@@ -263,7 +270,7 @@ def test_layer_detection_past_the_prefix():
     that is not a control file is not read whole."""
     text = "# model comment\n" * 4600 + "LAYER 0 5 0 3 0 2.7 0\n"
     got = aio.read_velocity_model(text=text)
-    xr.testing.assert_identical(got, velocity.layered_model([0.0], [5.0], [3.0]))
+    xr.testing.assert_identical(got, velocity.layered_model([0.0], [5000.0], [3000.0]))
     with pytest.raises(aio.FormatError):
         aio.read_velocity_model(text="x y\n" * 20000 + "LAYER 0 5 0 3 0 2.7 0\n")
     with pytest.raises(aio.FormatError):
@@ -278,19 +285,23 @@ def test_grid_header_is_not_a_growclust_model():
 def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"):
     vp = model["vp"].astype("float32")
     spacing = vp.attrs["spacing"][0]
+    # (the model is m/s and m; NonLinLoc's types are km/s, s/km, ...)
+    km_s = vp / 1000
     values = {
         "SLOW_LEN": spacing / vp,
-        "VELOCITY": vp,
-        "VELOCITY_METERS": vp * 1000,
-        "SLOWNESS": 1 / vp,
-        "VEL2": vp * vp,
-        "SLOW2": 1 / (vp * vp),
-        "SLOW2_METERS": 1 / (vp * vp) / 1e6,
+        "VELOCITY": km_s,
+        "VELOCITY_METERS": vp,
+        "SLOWNESS": 1 / km_s,
+        "VEL2": km_s * km_s,
+        "SLOW2": 1 / (km_s * km_s),
+        "SLOW2_METERS": 1 / (vp * vp),
     }[p_type]
-    G.write_grid(folder / "m.P.mod", values.assign_attrs(vp.attrs, grid_type=p_type))
-    G.write_grid(
+    agrid.write_grid(
+        values.assign_attrs(vp.attrs, grid_type=p_type), folder / "m.P.mod"
+    )
+    agrid.write_grid(
+        model["vs"].astype("float32").assign_attrs(grid_type="VELOCITY_METERS"),
         folder / "m.S.mod",
-        model["vs"].astype("float32").assign_attrs(grid_type="VELOCITY"),
     )
 
 
@@ -309,9 +320,9 @@ def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"
 def test_model_grids(tmp_path, p_type):
     model = velocity.layered_to_grid(
         model_1d(),
-        [0.0, 1.0, 2.0],
-        [0.0, 1.0],
-        [0.0, 1.0, 2.0, 3.0],
+        [0.0, 1000.0, 2000.0],
+        [0.0, 1000.0],
+        [0.0, 1000.0, 2000.0, 3000.0],
         "SIMPLE 35.0 -117.0 0.0",
     )
     _write_model_grids(tmp_path, model, p_type)
@@ -332,15 +343,15 @@ def test_model_grids_errors(tmp_path):
     model = model_3d()
     with pytest.raises(ValueError, match="needs a path"):
         aio.read_velocity_model(b"x", format="nonlinloc.model")
-    (tmp_path / "x.csv").write_text("depth,vp,vs\n0,5,3\n")
+    (tmp_path / "x.csv").write_text("depth,vp,vs\n0,5000,3000\n")
     with pytest.raises(ValueError, match="no NonLinLoc P model grid"):
         aio.read_velocity_model(tmp_path / "x.csv", format="nonlinloc.model")
     # a P grid alone is a P-only model
-    G.write_grid(tmp_path / "p.P.mod", model["vp"].astype("float32"))
+    agrid.write_grid(model["vp"].astype("float32"), tmp_path / "p.P.mod")
     got = aio.read_velocity_model(tmp_path / "p")
     assert set(got.data_vars) == {"vp"}
     # not a model grid type
-    G.write_grid(tmp_path / "t.P.mod", model["vp"].assign_attrs(grid_type="LENGTH"))
+    agrid.write_grid(model["vp"].assign_attrs(grid_type="LENGTH"), tmp_path / "t.P.mod")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
         aio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")
@@ -348,21 +359,21 @@ def test_model_grids_errors(tmp_path):
     (tmp_path / "h.P.mod.hdr").write_text("nonsense\n")
     assert not _sniff(tmp_path / "h")
     # SLOW_LEN with unequal spacings
-    G.write_grid(
-        tmp_path / "u.P.mod", (1 / model["vp"]).assign_attrs(grid_type="SLOW_LEN")
+    agrid.write_grid(
+        (1 / model["vp"]).assign_attrs(grid_type="SLOW_LEN"), tmp_path / "u.P.mod"
     )
     with pytest.raises(ValueError, match="equal spacings"):
         aio.read_velocity_model(tmp_path / "u")
     # S on other nodes
-    G.write_grid(tmp_path / "d.P.mod", model["vp"])
-    G.write_grid(tmp_path / "d.S.mod", model["vs"].isel(x=slice(0, 1)))
+    agrid.write_grid(model["vp"], tmp_path / "d.P.mod")
+    agrid.write_grid(model["vs"].isel(x=slice(0, 1)), tmp_path / "d.S.mod")
     with pytest.raises(ValueError, match="differ in nodes"):
         aio.read_velocity_model(tmp_path / "d")
     # no projection
     frameless = model["vp"].copy()
     for key in ("projection", "nll_transform"):
         frameless.attrs.pop(key, None)
-    G.write_grid(tmp_path / "n.P.mod", frameless)
+    agrid.write_grid(frameless, tmp_path / "n.P.mod")
     with pytest.raises(ValueError, match="needs a projection"):
         aio.read_velocity_model(tmp_path / "n")
 
@@ -378,12 +389,12 @@ def test_a_time_grid_is_not_a_model(tmp_path):
     time = G.make_grid(
         np.ones((3, 4), dtype=np.float32),
         origin=(0.0, 0.0),
-        spacing=(1.0, 1.0),
+        spacing=(1000.0, 1000.0),
         grid_type="TIME2D",
         station="XX_A_",
         source=(0.0, 0.0, 0.0),
     )
-    G.write_grid(tmp_path / "t.P.mod", time)
+    agrid.write_grid(time, tmp_path / "t.P.mod")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="TIME2D grid, not a velocity model"):
         aio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")
@@ -428,7 +439,7 @@ def test_detection_lists_the_candidates():
     with pytest.raises(aio.FormatError, match=r"hypoinverse\.crh.*growclust\.vzmodel"):
         aio.read_velocity_model(text=text)
     got = aio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs=2.0)
-    assert list(got["depth"].values) == [0.0, 4.0]
+    assert list(got["depth"].values) == [0.0, 4000.0]
     with pytest.raises(aio.FormatError, match="no format of velocity_model"):
         aio.read_velocity_model(b"\x00\x01")
 
@@ -494,7 +505,7 @@ def test_3d_models(tmp_path):
     with pytest.raises(ValueError, match=message):
         aio.as_velocity_model(tmp_path / "m.nc", program="HASH", only_1d="do this")
     (tmp_path / "m.nc").unlink()
-    G.write_grid(tmp_path / "g.P.mod", model["vp"])
+    agrid.write_grid(model["vp"], tmp_path / "g.P.mod")
     (tmp_path / "g.P.mod.buf").write_bytes(b"")  # (never read)
     with pytest.raises(ValueError, match=message):
         aio.as_velocity_model(tmp_path / "g", program="HASH", only_1d="do this")

@@ -28,7 +28,7 @@ from aseis.core import warnings as aw
 from aseis.core.stations import channel_table
 from aseis.core.tables import EventTables, stream_id, to_tables
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import layered_model_from_vp_vs, layered_to_grid
+from aseis.core.velocity import layered_model, layered_to_grid
 from aseis.hash import (
     DEFAULTS,
     STATUS,
@@ -50,7 +50,7 @@ from aseis.testing import double_couple_tensor, make_synthetic_dataset, radiatio
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
 #: grid spacing is 5 degrees and the perturbed rays (2 degrees in azimuth
-#: and 3 in takeoff angle, or 1 km in depth) widen the acceptable set. The
+#: and 3 in takeoff angle, or 1000 m in depth) widen the acceptable set. The
 #: original HASH was off by up to 9 degrees on these events.
 MAX_ROTATION = 15.0
 
@@ -156,9 +156,8 @@ def test_two_models_are_cycled_through_the_trials(dataset):
     still finds the mechanism. (Scaling every velocity would not do:
     takeoff angles depend only on velocity ratios.)
     """
-    slow = layered_model_from_vp_vs(
-        depth=[0.0, 3.0, 15.0, 30.0], vp=[4.8, 6.0, 6.8, 8.0], vp_vs=1.75
-    )
+    vp = np.array([4800.0, 6000.0, 6800.0, 8000.0])
+    slow = layered_model([0.0, 3000.0, 15000.0, 30000.0], vp, vp / 1.75)
     kw = dict(n_trials=10, seed=1)
     one = focal_mechanisms(dataset.catalog, dataset.inventory, dataset.model, **kw)
     two = focal_mechanisms(
@@ -181,10 +180,10 @@ def test_two_models_are_cycled_through_the_trials(dataset):
 def test_model_depths_are_below_sea_level(dataset):
     """
     Model depths and origin depths are both measured below sea level: a
-    model whose surface is 2 km above sea level with every source 2 km
+    model whose surface is 2000 m above sea level with every source 2000 m
     shallower is the same problem, and gives the same mechanisms.
     """
-    high = shifted(dataset.model, -2.0)
+    high = shifted(dataset.model, -2000.0)
     raised = dataset.catalog.copy()
     for event in raised:
         event.preferred_origin().depth -= 2000.0
@@ -193,17 +192,17 @@ def test_model_depths_are_below_sea_level(dataset):
     b = focal_mechanisms(raised, dataset.inventory, high, **kw)
     assert [m[0][0] for m in mechanisms(a)] == [m[0][0] for m in mechanisms(b)]
     # The tables follow the model: they start at its surface.
-    table = takeoff_table(high, max_depth=98.0)
-    assert table.depths[0] == -2.0
+    table = takeoff_table(high, max_depth=98000.0)
+    assert table.depths[0] == -2000.0
     np.testing.assert_array_equal(table.angles, takeoff_table(dataset.model).angles)
 
 
 def test_far_stations_and_depth_errors_in_metres():
     """
-    Arrival distances are in degrees and converted to km before
+    Arrival distances are in degrees and converted to m before
     ``max_distance``; origin depth uncertainties are in metres.
     """
-    ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius=240.0))
+    ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius=240000.0))
     origin = ds.catalog[0].preferred_origin()
     within = sum(
         gps2dist_azimuth(origin.latitude, origin.longitude, s.latitude, s.longitude)[0]
@@ -224,7 +223,7 @@ def test_far_stations_and_depth_errors_in_metres():
         assert cat[0].preferred_focal_mechanism().station_polarity_count == within
     # All stations within a larger max_distance; the tables then reach it.
     wide = focal_mechanisms(
-        ds.catalog, ds.inventory, ds.model, n_trials=2, max_distance=400.0, **gaps
+        ds.catalog, ds.inventory, ds.model, n_trials=2, max_distance=400000.0, **gaps
     )
     assert wide[0].preferred_focal_mechanism().station_polarity_count == 40
 
@@ -370,7 +369,7 @@ def test_emergent_polarities_weigh_half():
     pol[0] = -pol[0]
     kw = dict(
         azimuth=az,
-        distance=np.full(n, 10.0),
+        distance=np.full(n, 10e3),
         polarity=pol,
         offsets=[0, n],
         takeoff=takeoff,
@@ -396,7 +395,7 @@ def test_emergent_polarities_weigh_half():
 def test_missing_onset_and_distance(with_arrivals):
     """
     A P pick without an onset counts as emergent (left out with S/P
-    ratios); an arrival without a distance counts as 0 km, so
+    ratios); an arrival without a distance counts as 0 m, so
     max_distance never leaves it out.
     """
     base = with_arrivals.catalog.copy()[:2]
@@ -418,29 +417,29 @@ def test_missing_onset_and_distance(with_arrivals):
         else:
             assert not any(counts), (onset, counts)
     assert out[None] == out["emergent"]
-    # Distances: none within 1 km, unless missing.
+    # Distances: none within 1000 m, unless missing.
     with pytest.warns(MechanismFailedWarning):
-        far = focal_mechanisms(base, max_distance=1.0, **kw)
+        far = focal_mechanisms(base, max_distance=1000.0, **kw)
     assert not any(ev.focal_mechanisms for ev in far)
     cat = base.copy()
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.distance = None
-    near = focal_mechanisms(cat, max_distance=1.0, **kw)
+    near = focal_mechanisms(cat, max_distance=1000.0, **kw)
     assert mechanisms(near) == mechanisms(focal_mechanisms(base, **kw))
 
 
-def test_depth_uncertainty_defaults_to_one_km(dataset):
-    """``None``, 1 km and 0 (HASH's 1 km) perturb depths alike."""
+def test_depth_uncertainty_defaults_to_1000_m(dataset):
+    """``None``, 1000 m and 0 (HASH's 1 km) perturb depths alike."""
     cat = dataset.catalog.copy()[:2]
     for event in cat:
         event.preferred_origin().depth_errors.uncertainty = None
     args = (cat, dataset.inventory, dataset.model)
     kw = dict(n_trials=8, seed=2)
     want = mechanisms(focal_mechanisms(*args, **kw))
-    assert mechanisms(focal_mechanisms(*args, depth_uncertainty=1.0, **kw)) == want
+    assert mechanisms(focal_mechanisms(*args, depth_uncertainty=1000.0, **kw)) == want
     assert mechanisms(focal_mechanisms(*args, depth_uncertainty=0.0, **kw)) == want
-    assert mechanisms(focal_mechanisms(*args, depth_uncertainty=3.0, **kw)) != want
+    assert mechanisms(focal_mechanisms(*args, depth_uncertainty=3000.0, **kw)) != want
 
 
 def test_arrival_takeoff_uncertainty_is_used(with_arrivals):
@@ -478,7 +477,7 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         for event in cat:
             event.preferred_origin().depth_errors.uncertainty = value
     args = (dataset.inventory, dataset.model)
-    kw = dict(depth_uncertainty=1.5, n_trials=8)
+    kw = dict(depth_uncertainty=1500.0, n_trials=8)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         want = mechanisms(focal_mechanisms(unset, *args, **kw))
@@ -635,7 +634,7 @@ def test_warnings(dataset):
     ids = [str(ev.resource_id) for ev in cat]
     # Too few polarities.
     cat[0].picks = cat[0].picks[:6]
-    # Near the bottom of a 20 km table with a large depth uncertainty: trial
+    # Near the bottom of a 20000 m table with a large depth uncertainty: trial
     # depths below the table.
     cat[1].preferred_origin().depth = 19_000.0
     cat[1].preferred_origin().depth_errors.uncertainty = 5000.0
@@ -647,7 +646,7 @@ def test_warnings(dataset):
     cat.append(Event())
     with pytest.warns(HashWarning) as record:
         out = focal_mechanisms(
-            cat, dataset.inventory, dataset.model, n_trials=10, max_depth=20.0
+            cat, dataset.inventory, dataset.model, n_trials=10, max_depth=20000.0
         )
     assert len(record) == 3
     skipped = one_warning(record, EventSkippedWarning)
@@ -714,7 +713,7 @@ def test_defaults_come_from_rust():
                 assert sig.parameters[name].default is None, name
     assert DEFAULTS["min_observations"] == 8
     assert DEFAULTS["n_trials"] == 30
-    assert DEFAULTS["table_max_depth"] == 100.0
+    assert DEFAULTS["table_max_depth"] == 100000.0
     # Same names in both layers (the catalog has no max_output: it keeps
     # only the solutions).
     catalog_names = set(inspect.signature(focal_mechanisms).parameters)
@@ -722,7 +721,7 @@ def test_defaults_come_from_rust():
     hash_names = {k for k in DEFAULTS if not k.startswith(("table_", "max_"))}
     # The catalog's ray uncertainties fill the arrays' per-observation ones.
     catalog_only = {"azimuth_uncertainty", "takeoff_uncertainty", "depth_uncertainty"}
-    assert DEFAULTS["depth_uncertainty"] == 1.0
+    assert DEFAULTS["depth_uncertainty"] == 1000.0
     assert catalog_only <= catalog_names - array_names
     assert hash_names - {"use_sp_ratios"} - catalog_only <= catalog_names & array_names
     assert {"max_mechanisms", "max_distance"} <= catalog_names & array_names
@@ -771,7 +770,7 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset, inplace):
     for kw, match in [
         (dict(grid_spacing=0.5), "grid_spacing"),
         (dict(seed=-1), "seed"),
-        (dict(max_depth=-5.0), "depth"),
+        (dict(max_depth=-5000.0), "depth"),
     ]:
         with pytest.raises(ValueError, match=match):
             focal_mechanisms(
@@ -822,9 +821,9 @@ def test_inplace_changes_the_catalog(dataset):
 def test_takeoff_table(dataset):
     table = takeoff_table(dataset.model)
     assert table.angles.shape == (151, 51)
-    np.testing.assert_allclose(table.depths, np.arange(0.0, 101.0, 2.0))
-    np.testing.assert_allclose(table.distances, np.arange(0.0, 301.0, 2.0))
-    angle, kind = table.takeoff(np.array([0.0, 299.0, 2000.0]), np.array([10.0] * 3))
+    np.testing.assert_allclose(table.depths, np.arange(0.0, 101e3, 2e3))
+    np.testing.assert_allclose(table.distances, np.arange(0.0, 301e3, 2e3))
+    angle, kind = table.takeoff(np.array([0.0, 299e3, 2000e3]), np.array([10e3] * 3))
     # QuakeML angles: straight up from below the station is 180; far away
     # the first arrival is a refraction, which leaves downwards.
     assert angle[0] == pytest.approx(180.0, abs=1.0)
@@ -834,11 +833,11 @@ def test_takeoff_table(dataset):
     # The same convention as aseis.core.traveltime, which traces the same
     # rays independently.
     for dist, depth in [
-        (5.0, 2.0),
-        (30.0, 12.0),
-        (60.0, 25.0),
-        (80.0, 10.0),
-        (100.0, 7.0),
+        (5e3, 2e3),
+        (30e3, 12e3),
+        (60e3, 25e3),
+        (80e3, 10e3),
+        (100e3, 7e3),
     ]:
         (a,), _ = table.takeoff(np.array([dist]), np.array([depth]))
         _, b = first_arrival(dataset.model, depth, dist, "P")
@@ -848,10 +847,10 @@ def test_takeoff_table(dataset):
     np.testing.assert_allclose(a, table.angles[[5, 20], 3])
     small = takeoff_table(
         dataset.model,
-        max_depth=20.0,
-        max_distance=40.0,
-        depth_step=4.0,
-        distance_step=5.0,
+        max_depth=20e3,
+        max_distance=40e3,
+        depth_step=4e3,
+        distance_step=5e3,
     )
     assert small.angles.shape == (9, 6)
 
@@ -863,7 +862,7 @@ def legacy_gap_event():
     pol = np.where(np.arange(n) % 2 == 0, 1, -1)
     return dict(
         azimuth=az,
-        distance=np.full(n, 10.0),
+        distance=np.full(n, 10e3),
         polarity=pol,
         impulsive=np.ones(n, bool),
         offsets=[0, n],

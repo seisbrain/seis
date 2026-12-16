@@ -218,14 +218,16 @@ def read_archive(text: str) -> dict:
         Columns per event: ``header_*`` (time as ``header_minute``, epoch
         seconds of the minute, plus ``header_seconds``; latitude and
         longitude in degrees; ``header_depth`` the model depth and
-        ``header_geoid_depth`` the depth below sea level, in km; errors in
-        km, ``header_error_*`` of shape ``(n, 3)``), ``has_terminator`` and
-        ``terminator_*``. Per station line: ``phase_event`` (event row),
-        ``phase_*`` (distance in km, takeoff in degrees from down, azimuth
+        ``header_geoid_depth`` the depth below sea level, in m;
+        ``header_min_distance`` and the errors in m, ``header_error_*`` of
+        shape ``(n, 3)``; ``header_datum`` in m above sea level),
+        ``has_terminator`` and ``terminator_*`` (``terminator_depth`` in
+        m). Per station line: ``phase_event`` (event row),
+        ``phase_*`` (distance in m, takeoff in degrees from down, azimuth
         in degrees from north), ``has_p``/``has_s`` and ``p_*``/``s_*``
         (times as epoch seconds). Missing readings and terminators have NaN
         floats, -1 integers and empty text; blank latitudes, longitudes and
-        depths read as 0.
+        depths read as 0. The file holds km; the columns are metres.
     """
     return _text_arrays(_hyp.read_archive(text))
 
@@ -241,7 +243,7 @@ def write_archive(columns: dict) -> str:
         ``header_*``, ``has_terminator`` and ``terminator_*``, and per
         station line ``phase_event`` (event row, non-decreasing),
         ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Every column
-        must be present.
+        must be present. Lengths are metres (the file holds km).
 
     Returns
     -------
@@ -286,7 +288,7 @@ def read_dataset(
     -------
     dict
         The station, pick and trial arrays of ``locate_arrays`` (trial
-        depths in km are model depths), with ``pick_line`` (station line of
+        depths in m are model depths), with ``pick_line`` (station line of
         each pick within its event) and the lines left out (unknown
         stations or outside the time window) as ``skipped_event`` and
         ``skipped_line``.

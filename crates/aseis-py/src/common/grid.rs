@@ -1,7 +1,8 @@
 //! Grid functions of ``aseis._aseis.common`` (``aseis_core::grid``):
 //! interpolation and travel times on borrowed float32 or float64 grids,
 //! NonLinLoc grid headers and files, memory maps and packed take-off
-//! angles. Coordinates are km: x east, y north, z depth positive down.
+//! angles. Coordinates are metres (converted to the crates' km here, with
+//! [`super::units`]): x east, y north, z depth positive down.
 
 use std::path::PathBuf;
 
@@ -19,6 +20,7 @@ use pyo3::types::{IntoPyDict, PyDict};
 use rayon::prelude::*;
 
 use super::proj::PyProjection;
+use super::units::{km, m};
 use super::{Addresses, Columns, MAX_ROWS, array_arg, count, detach, rows_checked, value_error};
 
 fn err<T>(msg: impl std::fmt::Display) -> PyResult<T> {
@@ -40,15 +42,15 @@ pub(crate) fn shape3(shape: Vec<i64>) -> PyResult<[usize; 3]> {
     ])
 }
 
-/// The checked geometry of a grid of `shape` with node ``(0, 0, 0)`` at
-/// `origin` and node `spacing` (km).
+/// The checked geometry (km) of a grid of `shape` with node ``(0, 0, 0)``
+/// at `origin` and node `spacing` (m).
 pub(crate) fn geometry(
     shape: [usize; 3],
     origin: Vec<f64>,
     spacing: Vec<f64>,
 ) -> PyResult<GridGeometry> {
-    GridGeometry::new(shape, arr3("origin", origin)?, arr3("spacing", spacing)?)
-        .map_err(value_error)
+    let (origin, spacing) = (arr3("origin", origin)?, arr3("spacing", spacing)?);
+    GridGeometry::new(shape, origin.map(km), spacing.map(km)).map_err(value_error)
 }
 
 fn float_type(name: Option<&str>, default: FloatType) -> PyResult<FloatType> {
@@ -122,7 +124,7 @@ fn views<'a>(
 
 /// Trilinear interpolation of a float32 or float64 grid ``data`` (shape
 /// ``(nx, ny, nz)``, any strides, borrowed) with node ``(0, 0, 0)`` at
-/// ``origin`` and node ``spacing`` (km) at the points ``(x, y, z)`` (1-D
+/// ``origin`` and node ``spacing`` (m) at the points ``(x, y, z)`` (m, 1-D
 /// float64 arrays of one length; broadcast ones are read in place). NaN
 /// outside the grid or next to NaN nodes (NonLinLoc's rules: a point on
 /// the last node plane, within roundoff, is inside). With
@@ -149,7 +151,7 @@ fn grid_interpolate<'py>(
     let out: Vec<f64> = detach(py, || {
         (0..x.len())
             .into_par_iter()
-            .map(|i| interp_value(&g, |n| v.get(n), [x[i], y[i], z[i]]))
+            .map(|i| interp_value(&g, |n| v.get(n), [km(x[i]), km(y[i]), km(z[i])]))
             .collect()
     })?;
     let out = out.into_pyarray(py).into_any();
@@ -166,7 +168,7 @@ fn grid_interpolate<'py>(
 /// Travel times (s) from a float32 or float64 time grid ``times`` (shape
 /// ``(nx, ny, nz)``; ``nx == 1`` for ``mode="2D"``, whose y axis is the
 /// epicentral distance from the source and whose x origin is ignored) with
-/// source ``source`` (x, y, z km) to the points ``(x, y, z)``, as NLLoc reads
+/// source ``source`` (x, y, z m) to the points ``(x, y, z)`` (m), as NLLoc reads
 /// them: NaN outside the grid or where a neighbouring node has no time
 /// (negative or NaN). With a packed ``angles`` grid (float32 NonLinLoc
 /// words, same shape) also returns the take-off ``ray_azimuth``,
@@ -208,9 +210,9 @@ fn grid_travel_times<'py>(
     }
     let src = Source {
         label: String::new(),
-        x: src[0],
-        y: src[1],
-        z: src[2],
+        x: km(src[0]),
+        y: km(src[1]),
+        z: km(src[2]),
     };
     let packed = angles
         .map(|a| array_arg::<f32, numpy::Ix3>(a, "angles"))
@@ -229,10 +231,11 @@ fn grid_travel_times<'py>(
     let p = points(x, y, z)?;
     let [x, y, z] = views(&p, &mut addresses)?;
     let point = |i: usize| -> [f64; 3] {
+        let (xi, yi, zi) = (km(x[i]), km(y[i]), km(z[i]));
         if two_d {
-            [g.origin[0], src.distance(x[i], y[i]), z[i]]
+            [g.origin[0], src.distance(xi, yi), zi]
         } else {
-            [x[i], y[i], z[i]]
+            [xi, yi, zi]
         }
     };
     let n = x.len();
@@ -254,7 +257,7 @@ fn grid_travel_times<'py>(
                         .or_nan();
                     if two_d && a.azimuth.is_finite() {
                         // the 2D grid stores a toward/away flag (as NLLoc)
-                        let toward = src.azimuth_from(x[i], y[i]);
+                        let toward = src.azimuth_from(km(x[i]), km(y[i]));
                         a.azimuth = angles::resolve_2d_azimuth(a.azimuth, toward);
                     }
                     (time(q), (a.azimuth, (a.dip, a.quality)))
@@ -294,7 +297,7 @@ fn grid_contains<'py>(
     let out: Vec<bool> = detach(py, || {
         (0..x.len())
             .into_par_iter()
-            .map(|i| locate_cell(&g, [x[i], y[i], z[i]]).is_some())
+            .map(|i| locate_cell(&g, [km(x[i]), km(y[i]), km(z[i])]).is_some())
             .collect()
     })?;
     Ok(out.into_pyarray(py).into_any())
@@ -304,13 +307,16 @@ fn header_dict<'py>(py: Python<'py>, h: &GridHeader) -> PyResult<Bound<'py, PyDi
     let d = PyDict::new(py);
     let g = &h.geometry;
     d.set_item("shape", (g.shape[0], g.shape[1], g.shape[2]))?;
-    d.set_item("origin", (g.origin[0], g.origin[1], g.origin[2]))?;
-    d.set_item("spacing", (g.spacing[0], g.spacing[1], g.spacing[2]))?;
+    let [o, s] = [g.origin.map(m), g.spacing.map(m)];
+    d.set_item("origin", (o[0], o[1], o[2]))?;
+    d.set_item("spacing", (s[0], s[1], s[2]))?;
     d.set_item("grid_type", &h.grid_type)?;
     d.set_item("float_type", h.float_type.as_str())?;
     d.set_item(
         "source",
-        h.source.as_ref().map(|s| (s.label.clone(), s.x, s.y, s.z)),
+        h.source
+            .as_ref()
+            .map(|s| (s.label.clone(), m(s.x), m(s.y), m(s.z))),
     )?;
     let projection = h.projection().map_err(value_error)?;
     d.set_item("projection", projection.map(|inner| PyProjection { inner }))?;
@@ -319,8 +325,9 @@ fn header_dict<'py>(py: Python<'py>, h: &GridHeader) -> PyResult<Bound<'py, PyDi
 }
 
 /// Parse a NonLinLoc grid header (``.hdr`` text) into a dict: ``shape``,
-/// ``origin``, ``spacing`` (km), ``grid_type``, ``float_type`` (``FLOAT``
-/// or ``DOUBLE``), ``source`` (label, x, y, z) or None, ``projection`` (a
+/// ``origin``, ``spacing`` (m; the file's km converted), ``grid_type``,
+/// ``float_type`` (``FLOAT`` or ``DOUBLE``), ``source`` (label, x, y, z in
+/// m) or None, ``projection`` (a
 /// :class:`Projection`, or None for no transform or ``NONE``) and
 /// ``transform`` (the transform line as written, or None).
 #[pyfunction]
@@ -375,13 +382,19 @@ fn header(
         geometry,
         grid_type: grid_type.to_string(),
         float_type,
-        source: source.map(|(label, x, y, z)| Source { label, x, y, z }),
+        source: source.map(|(label, x, y, z)| Source {
+            label,
+            x: km(x),
+            y: km(y),
+            z: km(z),
+        }),
         transform,
     })
 }
 
-/// Grid header text (the inverse of :func:`parse_grid_header`); a
-/// projection must have a NonLinLoc ``TRANSFORM`` form.
+/// Grid header text (the inverse of :func:`parse_grid_header`; origin,
+/// spacing and source in m, written in the file's km); a projection must
+/// have a NonLinLoc ``TRANSFORM`` form.
 #[pyfunction]
 #[pyo3(signature = (shape, origin, spacing, grid_type, *, float_type=None, source=None, projection=None))]
 fn format_grid_header(
@@ -414,7 +427,7 @@ fn io_error(e: GridError) -> PyErr {
 }
 
 /// Write ``<root>.hdr`` and ``<root>.buf`` of a float32 or float64 grid
-/// ``data`` of any strides (streamed, without a copy of the grid; float32
+/// ``data`` (origin, spacing and source in m) of any strides (streamed, without a copy of the grid; float32
 /// values written as ``FLOAT`` keep their bits). ``float_type`` defaults to
 /// the data's. Each file is written to a temporary file and renamed over
 /// the old one, so maps of the old file stay valid (on Windows with POSIX

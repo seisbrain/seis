@@ -6,25 +6,35 @@
 //! (``HashParams::default()``, ``TableGrid::default()``; see ``DEFAULTS``).
 //! Takeoff angles are degrees from the downward vertical (QuakeML) on the
 //! Python side; HASH's angle from the upward vertical stays inside Rust.
+//! Lengths are metres (and velocities m/s) on the Python side and HASH's
+//! km inside Rust: [`crate::common::units`] converts each one here.
 //! Invalid input raises ``ValueError``.
 
 use std::sync::Arc;
 
 use aseis_hash::files::{self, PhaseFile, Stations};
 use aseis_hash::{
-    Events, FocalMechanisms, HashParams, Lookup, Observations, RaySource, TableGrid, TakeoffTable,
+    Events, FocalMechanisms, HashParams, Lookup, MAX_EVENTS, Observations, RaySource, TableGrid,
+    TakeoffTable,
 };
-use numpy::ndarray::Array2;
+use numpy::ndarray::{Array1, Array2, ArrayView1};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
 
 use crate::common::settings::{Settings, apply, dump};
+use crate::common::units::{Metres, km, km_array, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, columns, count, detach, functions, rows_checked, settings,
     value_error, view,
 };
+
+/// A per-event column (m) in km, its length checked first.
+fn per_event(v: Option<ArrayView1<'_, f64>>, name: &str) -> PyResult<Option<Array1<f64>>> {
+    v.map(|v| km_bounded(&format!("the length of {name}"), v, MAX_EVENTS))
+        .transpose()
+}
 
 /// HASH's takeoff angle (from the upward vertical) as QuakeML's (from the
 /// downward vertical), and back: the conversion is its own inverse.
@@ -34,16 +44,21 @@ fn flip(angle: f64) -> f64 {
 
 /// Takeoff angle table of a 1D P velocity model (HASH MK_TABLE).
 ///
-/// ``depth`` (km below sea level, non-decreasing; the first is the surface
+/// ``depth`` (m below sea level, non-decreasing; the first is the surface
 /// where the rays arrive; equal depths mark interfaces) and ``velocity``
-/// (km/s) are points of a profile whose velocity varies exponentially
+/// (m/s) are points of a profile whose velocity varies exponentially
 /// between them. The table covers source depths ``min_depth`` to
-/// ``max_depth`` (km below sea level; ``min_depth`` must not be above the
+/// ``max_depth`` (m below sea level; ``min_depth`` must not be above the
 /// model's first depth) in ``depth_step`` steps and epicentral distances
-/// ``min_distance`` to ``max_distance`` (km) in ``distance_step`` steps;
+/// ``min_distance`` to ``max_distance`` (m) in ``distance_step`` steps;
 /// ``n_rays`` rays are traced. ``None`` uses the defaults of ``DEFAULTS``.
 #[pyclass(frozen, name = "TakeoffTable", module = "aseis._aseis.hash")]
-struct PyTakeoffTable(Arc<TakeoffTable>);
+struct PyTakeoffTable {
+    table: Arc<TakeoffTable>,
+    /// The table's source depths and distances in m, lent to numpy.
+    depths: Vec<f64>,
+    distances: Vec<f64>,
+}
 
 /// Lend ``array`` (owned by ``owner``'s table) to numpy, read-only.
 fn lend<'py>(array: &[f64], owner: &Bound<'py, PyTakeoffTable>) -> Bound<'py, PyArray1<f64>> {
@@ -77,32 +92,43 @@ impl PyTakeoffTable {
     ) -> PyResult<Self> {
         let d = TableGrid::default();
         let grid = TableGrid {
-            depth_min: min_depth.unwrap_or(d.depth_min),
-            depth_max: max_depth.unwrap_or(d.depth_max),
-            depth_step: depth_step.unwrap_or(d.depth_step),
-            distance_min: min_distance.unwrap_or(d.distance_min),
-            distance_max: max_distance.unwrap_or(d.distance_max),
-            distance_step: distance_step.unwrap_or(d.distance_step),
+            depth_min: min_depth.map_or(d.depth_min, km),
+            depth_max: max_depth.map_or(d.depth_max, km),
+            depth_step: depth_step.map_or(d.depth_step, km),
+            distance_min: min_distance.map_or(d.distance_min, km),
+            distance_max: max_distance.map_or(d.distance_max, km),
+            distance_step: distance_step.map_or(d.distance_step, km),
             n_rays: n_rays.map_or(Ok(d.n_rays), |n| count("n_rays", n))?,
         };
+        // checked before the km copies: broadcast inputs claim any length
+        // without memory of their own
         let (depth, velocity) = (view(&depth, "depth")?, view(&velocity, "velocity")?);
-        let table =
-            detach(py, || TakeoffTable::new(depth, velocity, &grid))?.map_err(value_error)?;
-        Ok(Self(Arc::new(table)))
+        rows_checked(&[("depth", &depth), ("velocity", &velocity)], MAX_ROWS)?;
+        let (depth, velocity) = (km_array(depth), km_array(velocity));
+        let table = detach(py, || {
+            TakeoffTable::new(depth.view(), velocity.view(), &grid)
+        })?
+        .map_err(value_error)?;
+        let in_m = |v: &[f64]| v.iter().copied().map(m).collect();
+        Ok(Self {
+            depths: in_m(table.depths()),
+            distances: in_m(table.distances()),
+            table: Arc::new(table),
+        })
     }
 
-    /// Source depths (km below sea level) of the table columns. Read-only
+    /// Source depths (m below sea level) of the table columns. Read-only
     /// and not copied.
     #[getter]
     fn depths<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(slf.get().0.depths(), slf)
+        lend(&slf.get().depths, slf)
     }
 
-    /// Epicentral distances (km) of the table rows. Read-only and not
+    /// Epicentral distances (m) of the table rows. Read-only and not
     /// copied.
     #[getter]
     fn distances<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(slf.get().0.distances(), slf)
+        lend(&slf.get().distances, slf)
     }
 
     /// Takeoff angles (degrees from the downward vertical), shape
@@ -111,12 +137,12 @@ impl PyTakeoffTable {
     /// vertical).
     #[getter]
     fn angles<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
-        let angles: Array2<f64> = self.0.angles().mapv(flip);
+        let angles: Array2<f64> = self.table.angles().mapv(flip);
         angles.into_pyarray(py)
     }
 
     /// Takeoff angles (degrees from the downward vertical) at epicentral
-    /// ``distance`` (km) for sources at ``depth`` (km below sea level), as
+    /// ``distance`` (m) for sources at ``depth`` (m below sea level), as
     /// HASH's GET_TTS: returns the angles (NaN where there is none) and how
     /// each was obtained (0 none, 1 interpolated, 2 extrapolated). When
     /// both inputs are broadcast (``np.broadcast_to``), at most
@@ -130,11 +156,11 @@ impl PyTakeoffTable {
     ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>)> {
         let (x, z) = (view(&distance, "distance")?, view(&depth, "depth")?);
         let n = rows_checked(&[("distance", &x), ("depth", &z)], MAX_ROWS)?;
-        let table = &self.0;
+        let table = &self.table;
         let (angle, kind): (Vec<f64>, Vec<i64>) = detach(py, || {
             (0..n)
                 .into_par_iter()
-                .map(|i| match table.takeoff(x[i], z[i]) {
+                .map(|i| match table.takeoff(km(x[i]), km(z[i])) {
                     None => (f64::NAN, 0),
                     Some((a, Lookup::Interpolated)) => (flip(a), 1),
                     Some((a, Lookup::Extrapolated)) => (flip(a), 2),
@@ -161,7 +187,7 @@ fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
 // The keyword parameters (``**params``), by their Python names.
 settings! { HashParams {
     min_observations, max_azimuthal_gap, max_takeoff_gap, grid_spacing, n_trials,
-    max_mechanisms, max_output, bad_fraction, max_distance, cutoff_angle,
+    max_mechanisms, max_output, bad_fraction, max_distance as Metres, cutoff_angle,
     min_multiple_probability, use_sp_ratios, sp_noise, seed, legacy_hash_v12,
 } }
 
@@ -191,10 +217,11 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// Observations of event ``i`` are ``offsets[i]:offsets[i + 1]``. Rays come
 /// either from ``takeoff`` (degrees from the downward vertical) with
 /// ``azimuth_sigma`` and ``takeoff_sigma``, or from ``tables`` (a sequence
-/// of ``TakeoffTable``) with each event's ``depth`` (km below sea level)
-/// and ``depth_sigma`` (km). The keyword parameters (``**params``, see
-/// ``DEFAULTS``) left ``None`` take their defaults. Returns a dict of column arrays (see ``FocalMechanisms``
-/// in the Rust crate): per event, per solution (``solution_event``), per
+/// of ``TakeoffTable``) with each event's ``depth`` (m below sea level)
+/// and ``depth_sigma`` (m); ``distance`` is epicentral (m). The keyword
+/// parameters (``**params``, see ``DEFAULTS``) left ``None`` take their
+/// defaults. Returns a dict of column arrays (see ``FocalMechanisms`` in
+/// the Rust crate): per event, per solution (``solution_event``), per
 /// acceptable mechanism (``acceptable_event``) and per used observation
 /// (``used_event``). With ``_debug_input_addresses`` it also holds
 /// ``_input_addresses``, the data address of each input array as Rust
@@ -226,9 +253,15 @@ fn focal_mechanisms<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let params = self::params(params, "focal_mechanisms")?;
     let mut a = Addresses::new(_debug_input_addresses);
+    // checked before the km copy: broadcast inputs claim any length
+    // without memory of their own
+    let azimuth = a.view(&azimuth, "azimuth")?;
+    let distance = a.view(&distance, "distance")?;
+    rows_checked(&[("azimuth", &azimuth), ("distance", &distance)], MAX_ROWS)?;
+    let distance = km_array(distance);
     let obs = Observations {
-        azimuth: a.view(&azimuth, "azimuth")?,
-        distance: a.view(&distance, "distance")?,
+        azimuth,
+        distance: distance.view(),
         polarity: a.view(&polarity, "polarity")?,
         impulsive: a.view(&impulsive, "impulsive")?,
         log_sp_ratio: a.view_opt(&log_sp_ratio, "log_sp_ratio")?,
@@ -243,8 +276,8 @@ fn focal_mechanisms<'py>(
         a.view_opt(&takeoff_sigma, "takeoff_sigma")?,
     );
     let at_depth = (
-        a.view_opt(&depth, "depth")?,
-        a.view_opt(&depth_sigma, "depth_sigma")?,
+        per_event(a.view_opt(&depth, "depth")?, "depth")?,
+        per_event(a.view_opt(&depth_sigma, "depth_sigma")?, "depth_sigma")?,
     );
     let result = match (given, &tables, at_depth) {
         ((Some(takeoff), Some(azimuth_sigma), Some(takeoff_sigma)), None, (None, None)) => {
@@ -259,13 +292,13 @@ fn focal_mechanisms<'py>(
         }
         ((None, None, None), Some(tables), (Some(depth), Some(depth_sigma))) => {
             let owned: Vec<Arc<TakeoffTable>> =
-                tables.iter().map(|t| Arc::clone(&t.get().0)).collect();
+                tables.iter().map(|t| Arc::clone(&t.get().table)).collect();
             detach(py, || {
                 let refs: Vec<&TakeoffTable> = owned.iter().map(|t| t.as_ref()).collect();
                 let rays = RaySource::Tables {
                     tables: &refs,
-                    depth,
-                    depth_sigma,
+                    depth: depth.view(),
+                    depth_sigma: depth_sigma.view(),
                 };
                 aseis_hash::focal_mechanisms(&obs, &events, &rays, &params)
             })?
@@ -290,14 +323,17 @@ fn focal_mechanisms<'py>(
 
 /// A phase file as a dict of ``events`` and ``cards`` columns; the cards
 /// have the ray columns of FPFIT files, or the network and channel of
-/// SCEDC ones.
+/// SCEDC ones. Depths, uncertainties and distances in m.
 fn phase_dict<'py>(py: Python<'py>, p: PhaseFile, fpfit: bool) -> PyResult<Bound<'py, PyDict>> {
-    let e = p.events;
+    let (mut e, mut c) = (p.events, p.cards);
+    to_m(&mut e.depth);
+    to_m(&mut e.horizontal_uncertainty);
+    to_m(&mut e.vertical_uncertainty);
+    to_m(&mut c.distance);
     let events = columns!(py, e;
         text event_id, time, latitude, longitude, depth, magnitude, horizontal_uncertainty,
         vertical_uncertainty,
     );
-    let c = p.cards;
     let cards = columns!(py, c; event, text station, onset, polarity);
     if fpfit {
         columns!(into cards, c;
@@ -386,12 +422,14 @@ fn parse_stations_5char<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py,
     stations_dict(py, s)
 }
 
-/// MK_TABLE's velocity file (``vz.socal``): ``depth`` (km), ``vp`` (km/s).
+/// MK_TABLE's velocity file (``vz.socal``): ``depth`` (m), ``vp`` (m/s).
 #[pyfunction]
 fn parse_velocity<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let v = py
+    let mut v = py
         .detach(|| files::parse_velocity(text))
         .map_err(value_error)?;
+    to_m(&mut v.depth);
+    to_m(&mut v.vp);
     Ok(columns!(py, v; depth, vp).into_dict())
 }
 
@@ -411,17 +449,17 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     debug_assert_eq!(d.len(), HashParams::NAMES.len());
     // Ray uncertainties (degrees) of the catalog API without velocity
     // models, which fills the per-observation arrays from them, and its
-    // source depth uncertainty (km) with velocity models, which fills
+    // source depth uncertainty (m) with velocity models, which fills
     // depth_sigma.
     d.set_item("azimuth_uncertainty", 5.0)?;
     d.set_item("takeoff_uncertainty", 10.0)?;
-    d.set_item("depth_uncertainty", aseis_hash::DEFAULT_DEPTH_SIGMA)?;
-    d.set_item("table_min_depth", g.depth_min)?;
-    d.set_item("table_max_depth", g.depth_max)?;
-    d.set_item("table_depth_step", g.depth_step)?;
-    d.set_item("table_min_distance", g.distance_min)?;
-    d.set_item("table_max_distance", g.distance_max)?;
-    d.set_item("table_distance_step", g.distance_step)?;
+    d.set_item("depth_uncertainty", m(aseis_hash::DEFAULT_DEPTH_SIGMA))?;
+    d.set_item("table_min_depth", m(g.depth_min))?;
+    d.set_item("table_max_depth", m(g.depth_max))?;
+    d.set_item("table_depth_step", m(g.depth_step))?;
+    d.set_item("table_min_distance", m(g.distance_min))?;
+    d.set_item("table_max_distance", m(g.distance_max))?;
+    d.set_item("table_distance_step", m(g.distance_step))?;
     d.set_item("table_n_rays", g.n_rays)?;
     Ok(d)
 }

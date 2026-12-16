@@ -8,7 +8,7 @@ frame whose surface is depth 0: stations below it are put on it, and the
 first layer extends upward (its top is not used); the port treats
 sources above it as air quakes. aseis puts that surface at the top of
 the model
-(``velocity_model.depth[0]``, km below sea level), the datum: event
+(``velocity_model.depth[0]``, m below sea level), the datum: event
 depths and layer tops are given relative to it, and station elevations
 as heights above it.
 """
@@ -111,8 +111,8 @@ def model_path(model):
 
 
 def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Layer tops (km below the datum, a new array), vp and vs (the model's
-    own arrays) of a 1D model; 3D models are refused."""
+    """Layer tops (m below the datum, a new array), vp and vs (m/s, the
+    model's own arrays) of a 1D model; 3D models are refused."""
     require_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
     model = check_layered_model(model)
     depth = model["depth"].values
@@ -144,7 +144,7 @@ class Inputs:
 
     #: The catalog's event tables.
     tables: T.EventTables
-    #: Datum: depth (km below sea level) of the top of the model.
+    #: Datum: depth (m below sea level) of the top of the model.
     datum: float
     #: Event ids of the events table (one per event of the tables).
     all_ids: np.ndarray
@@ -153,7 +153,7 @@ class Inputs:
     #: Event id of each event given to HypoDD.
     event_ids: np.ndarray
     #: Event columns (``id``: events-table row + 1; time in s since 1970;
-    #: depth in km below the datum; errors in km; NaN when unknown).
+    #: depth in m below the datum; errors in m; NaN when unknown).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
     #: (:func:`aseis.core.select.preferred_origins`).
@@ -196,7 +196,7 @@ def _station_rows(stations: StationsLike, datum: float):
     columns = {
         "latitude": column("latitude"),
         "longitude": column("longitude"),
-        "elevation": column("elevation") + datum * 1000.0,
+        "elevation": column("elevation") + datum,
     }
     return keys, [codes[k] for k in keys], columns
 
@@ -220,10 +220,10 @@ def collect(
     pos = pd.Index(origins.index).get_indexer(ids)
     o = origins.iloc[np.maximum(pos, 0)] if len(origins) else None
 
-    def value(name, scale=1.0):
+    def value(name):
         if o is None:
             return np.full(len(ids), np.nan)
-        v = o[name].to_numpy(dtype=np.float64) * scale
+        v = o[name].to_numpy(dtype=np.float64)
         return np.where(pos >= 0, v, np.nan)
 
     if o is None:
@@ -231,8 +231,7 @@ def collect(
     else:
         ns = o["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
         ns = np.where(pos >= 0, ns, np.iinfo(np.int64).min)
-    lat, lon, depth_m = value("latitude"), value("longitude"), value("depth")
-    depth = depth_m * 1e-3
+    lat, lon, depth = value("latitude"), value("longitude"), value("depth")
     missing = {
         "time": ns == np.iinfo(np.int64).min,
         "latitude": ~np.isfinite(lat),
@@ -260,8 +259,8 @@ def collect(
         "longitude": lon[rows],
         "depth": depth[rows] - datum,
         "magnitude": _preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
-        "horizontal_error": value("horizontal_uncertainty", 1e-3)[rows],
-        "depth_error": value("depth_uncertainty", 1e-3)[rows],
+        "horizontal_error": value("horizontal_uncertainty")[rows],
+        "depth_error": value("depth_uncertainty")[rows],
         "rms": value("standard_error")[rows],
     }
     return Inputs(
@@ -276,7 +275,7 @@ def collect(
         codes=codes,
         stations=station_columns,
         reasons=reasons,
-        start={"time": ns, "latitude": lat, "longitude": lon, "depth": depth_m},
+        start={"time": ns, "latitude": lat, "longitude": lon, "depth": depth},
     )
 
 

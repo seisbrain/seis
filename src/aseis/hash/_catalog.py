@@ -14,14 +14,13 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy.geodetics import degrees2kilometers
 
 import aseis.io as aio
 from aseis._aseis import common
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.checks import require_columns
-from aseis.core.geo import gps2dist_azimuth
+from aseis.core.geo import degrees_to_metres, gps2dist_azimuth
 from aseis.core.select import (
     join_stations,
     offsets,
@@ -83,7 +82,7 @@ OBSERVATION_COLUMNS = (
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical; NaN with tables
     "takeoff_sigma",  # degrees
-    "distance",  # epicentral, km
+    "distance",  # epicentral, m
     "polarity",  # +1 up, -1 down, 0 for an S/P ratio
     "impulsive",
     "log_sp",  # log10 S/P ratio, 0 for a polarity
@@ -97,8 +96,8 @@ class Inputs:
 
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
-    ``longitude``, ``depth`` (km below sea level), ``horizontal_error`` (km,
-    0 when unknown), ``depth_error`` (km, NaN when unknown) and ``stream``
+    ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
+    0 when unknown), ``depth_error`` (m, NaN when unknown) and ``stream``
     (the event's random stream, `aseis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -133,7 +132,7 @@ def _events(tables: T.EventTables, bottom: float | None):
     if rows is not None:
         coords = np.column_stack(
             [rows[c].to_numpy(dtype=np.float64) for c in ("latitude", "longitude")]
-            + [rows["depth"].to_numpy(dtype=np.float64) / 1000.0]
+            + [rows["depth"].to_numpy(dtype=np.float64)]
         )
         coords[pos < 0] = np.nan
     complete = (pos >= 0) & np.isfinite(coords).all(axis=1)
@@ -160,8 +159,8 @@ def _events(tables: T.EventTables, bottom: float | None):
             "latitude": coords[keep, 0],
             "longitude": coords[keep, 1],
             "depth": coords[keep, 2],
-            "horizontal_error": np.where(_known(h_err), h_err / 1000.0, 0.0),
-            "depth_error": np.where(_known(d_err), d_err / 1000.0, np.nan),
+            "horizontal_error": np.where(_known(h_err), h_err, 0.0),
+            "depth_error": np.where(_known(d_err), d_err, np.nan),
             "stream": T.stream_ids(ev.iloc[keep]),
         }
     )
@@ -172,7 +171,7 @@ def _station_rays(
     events: pd.DataFrame, rows: pd.DataFrame, stations
 ) -> tuple[pd.DataFrame, list[str]]:
     """
-    Azimuth and distance (km) from each row's event (``event`` position) to
+    Azimuth and distance (m) from each row's event (``event`` position) to
     its station (``network``, ``station``, ``location``, ``channel``),
     taking the coordinates as `aseis.core.select.join_stations()` does,
     and the ``NET.STA`` code of each row left out because its station has
@@ -194,14 +193,14 @@ def _station_rays(
         azimuth=azimuth,
         takeoff=np.nan,
         takeoff_sigma=0.0,
-        distance=distance / 1000.0,
+        distance=distance,
     )
     return rays, lost
 
 
 def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
     """
-    The ray (azimuth, takeoff, takeoff_sigma, distance in km) of each P
+    The ray (azimuth, takeoff, takeoff_sigma, distance in m) of each P
     pick from the reference origin's arrival that uses it (the last one if
     several do), NaN where it has none or the arrival lacks an azimuth or
     takeoff angle, and the first such ray of each station of each event.
@@ -229,7 +228,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
         azimuth=merged["azimuth"].to_numpy(dtype=np.float64),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
         takeoff_sigma=np.where(_known(sigma), sigma, float(takeoff_uncertainty)),
-        distance=np.where(np.isnan(dist), 0.0, degrees2kilometers(dist)),
+        distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
     )
     usable = rays["azimuth"].notna() & rays["takeoff"].notna()
     by_station = rays[usable].drop_duplicates(["event", "network", "station"])
@@ -335,7 +334,7 @@ def collect(
 
     ``catalog`` is anything `aseis.core.tables.to_tables()` reads. Each
     event's reference origin (preferred, else last) must have a latitude,
-    longitude and depth, and with ``bottom`` (km below sea level) be no
+    longitude and depth, and with ``bottom`` (m below sea level) be no
     deeper; other events are listed in `Inputs.skipped` (``"<event
     id> (<reason>)"``). P picks with a positive or negative polarity become
     observations; the others are not used. With ``use_tables`` the azimuth

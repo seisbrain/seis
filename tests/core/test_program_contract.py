@@ -124,12 +124,12 @@ def _pyocto_data():
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
-_HYPODD = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200.0)
+_HYPODD = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
 #: Coarse travel-time and search grids, for speed.
-_NONLINLOC = dict(grid_spacing=1.0, search_spacing=2.0)
+_NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
 
 #: The pick table of ``associate`` is not a catalog.
 _PICK_TABLE = "associate takes a pick table, not a catalog"
@@ -149,7 +149,7 @@ PROGRAMS = {
         verb="locate",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
-        bad=(dict(trial_depth=-1.0), "trial"),
+        bad=(dict(trial_depth=-1000.0), "trial"),
         summary=origins,
     ),
     "hypodd": Program(
@@ -182,7 +182,7 @@ PROGRAMS = {
         package="aseis.pyocto",
         verb="associate",
         data=_pyocto_data,
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, zlim=(0, 30), **kw),
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, zlim=(0, 30000.0), **kw),
         bad=(dict(tolerance=-1.0), "tolerance"),
         summary=origins,
         skip={

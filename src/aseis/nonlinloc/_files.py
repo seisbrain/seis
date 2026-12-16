@@ -2,7 +2,10 @@
 Readers and writers of NonLinLoc text and binary files: control files,
 NLLOC_OBS observations, hypocenter-phase (``.hyp``) files, scatter
 (``.scat``) files and grid headers. Times are float seconds since
-1970-01-01 (UTC, no leap seconds); coordinates are km.
+1970-01-01 (UTC, no leap seconds). Coordinates, lengths and velocities
+read from or written to the files are converted between the files' km and
+km/s and aseis's m and m/s, except by `parse_control()` and
+`format_control()`, whose statements are the file's fields as written.
 """
 
 from __future__ import annotations
@@ -74,7 +77,10 @@ def parse_control(
     Returns
     -------
     list of (str, dict)
-        `(keyword, fields)` of each statement, in file order.
+        `(keyword, fields)` of each statement, in file order, with the
+        values as written (NonLinLoc's km and km/s: a syntax tree of the
+        file, which `format_control()` writes back; `control_inputs()`
+        gives the inputs in m and m/s).
 
     Raises
     ------
@@ -127,15 +133,17 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     Returns
     -------
     dict
-        ``layers`` (``(n, 7)``: depth, vp, vp gradient, vs, vs gradient,
-        density, density gradient), ``model_grid`` (shape, origin, spacing,
-        grid type; or None), ``mode`` and ``angles`` (``GTMODE``),
-        ``station`` and ``station_xyz`` (``GTSRCE``, km), ``projection``
+        ``layers`` (``(n, 7)``: depth (m), vp (m/s), vp gradient (1/s), vs
+        (m/s), vs gradient (1/s), density (kg/m³; g/cm³ in the file),
+        density gradient (kg/m³ per m)),
+        ``model_grid`` (shape, origin and spacing (m), grid type; or None),
+        ``mode`` and ``angles`` (``GTMODE``), ``station`` and
+        ``station_xyz`` (``GTSRCE``, m), ``projection``
         (``TRANS``, a `aseis.core.proj.Projection`; the identity for
         ``NONE`` or no ``TRANS``), ``qual2err`` (``LOCQUAL2ERR``), ``phase_ids``
         (``LOCPHASEID``) and ``locate``: keyword arguments of
         `locate_arrays()` from the ``LOC*`` statements and ``TRANS``,
-        ``search_grid`` (``LOCGRID``), ``vp_vs_ratio`` (a positive
+        ``search_grid`` (``LOCGRID``, m), ``vp_vs_ratio`` (a positive
         ``LOCMETH`` Vp/Vs ratio, else None) and ``phase_ids`` (empty without
         ``LOCPHASEID``, as in NLLoc) included, or None if ``LOCGRID`` or
         ``LOCSEARCH`` is missing.
@@ -154,8 +162,8 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
     ```python
     from glob import glob
 
+    import aseis.io as aio
     import aseis.nonlinloc as nll
-    from aseis.core import grid
 
     control = nll.control_inputs("nlloc.in")
     picks = nll.obs_inputs(
@@ -163,7 +171,7 @@ def control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
         qual2err=control["qual2err"],
         phase_ids=control["phase_ids"],
     )
-    grids = [grid.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
+    grids = [aio.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
     out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
     ```
     """
@@ -375,11 +383,15 @@ def parse_hyp(path=None, *, text: str | None = None) -> list[dict]:
         One dict per ``NLLOC`` block: ``status``, ``status_comment``,
         ``file_root``, ``values`` (``"TAG.key"`` -> number, with the keys
         as written in the file, e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``,
-        ``"STATISTICS.ExpectX"``), ``text`` (tag -> rest of the line:
-        ``SIGNATURE``, ``TRANSFORM``...), ``origin_time`` (s since 1970)
-        and ``phases``: the columns of `parse_obs()` plus
+        ``"STATISTICS.ExpectX"``; lengths in m, covariances in m², volumes
+        in m³, a grid search's ``QUALITY.Pmax`` per m³ (an oct-tree's is a
+        likelihood, as written), NonLinLoc's -1 for an unknown length
+        kept), ``text`` (tag
+        -> rest of the line: ``SIGNATURE``, ``TRANSFORM``...),
+        ``origin_time`` (s since 1970) and ``phases``: the columns of
+        `parse_obs()` plus
         ``travel_time``, ``residual``, ``weight`` (posterior),
-        ``station_x``/``_y``/``_z``, ``distance``, ``azimuth``,
+        ``station_x``/``_y``/``_z`` and ``distance`` (m), ``azimuth``,
         ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
         ``travel_time_error``; ``prior_weight`` is the pick weight.
     """
@@ -398,7 +410,7 @@ def read_scatter(path) -> tuple[float, np.ndarray]:
     Returns
     -------
     tuple of (float, numpy.ndarray)
-        ``prob_max`` and the samples ``(n, 4)``: x, y, z (km) and pdf value.
+        ``prob_max`` and the samples ``(n, 4)``: x, y, z (m) and pdf value.
     """
     return _nll.parse_scatter(Path(path).read_bytes())
 
@@ -414,7 +426,7 @@ def write_scatter(path, samples, prob_max: float | None = None) -> None:
     path : str or Path
         File to write.
     samples : array_like
-        Samples ``(n, 4)``: x, y, z (km) and pdf value.
+        Samples ``(n, 4)``: x, y, z (m) and pdf value.
     prob_max : float, optional
         Largest pdf value of the header; by default the largest sample
         value (0 without samples).
@@ -439,15 +451,15 @@ def parse_grid_header(path=None, *, text: str | None = None) -> dict:
     Returns
     -------
     dict
-        ``shape``, ``origin``, ``spacing`` (km), ``grid_type``,
-        ``float_type`` (``FLOAT`` or ``DOUBLE``), ``source`` (label, x, y, z;
-        or None), ``projection`` (a `aseis.core.proj.Projection`, or
+        ``shape``, ``origin``, ``spacing`` (m), ``grid_type``,
+        ``float_type`` (``FLOAT`` or ``DOUBLE``), ``source`` (label, x, y, z
+        in m; or None), ``projection`` (a `aseis.core.proj.Projection`, or
         None for ``TRANSFORM NONE``) and ``transform`` (the ``TRANSFORM``
         line as written, or None).
 
     See Also
     --------
-    aseis.core.grid.read_grid : Read a grid file as an xarray grid.
+    aseis.io.read_grid : Read a grid file as an xarray grid.
     """
     return _common.parse_grid_header(_text(path, text))
 
@@ -471,16 +483,16 @@ def format_grid_header(
     shape : sequence of int
         Nodes along x, y and z.
     origin : sequence of float
-        Coordinates (km) of the first node.
+        Coordinates (m) of the first node.
     spacing : sequence of float
-        Node spacing (km) along x, y and z.
+        Node spacing (m) along x, y and z.
     grid_type : str
         One of `aseis.core.grid.GRID_TYPES`, e.g. ``"TIME2D"`` or
         ``"PROB_DENSITY"``.
     float_type : str, default "FLOAT"
         ``"FLOAT"`` or ``"DOUBLE"``.
     source : tuple of (str, float, float, float), optional
-        Source label and x, y, z (km); required by travel-time and angle
+        Source label and x, y, z (m); required by travel-time and angle
         grid types, refused by the others.
     projection : Projection or str, optional
         A `aseis.core.proj.Projection` NonLinLoc can express, or

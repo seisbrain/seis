@@ -5,8 +5,9 @@ probabilistic, non-linear location of NLLoc (oct-tree or grid search).
 
 Catalog functions follow ObsPy/QuakeML conventions: depths in metres
 below sea level, times as ``UTCDateTime``, distances in degrees in
-arrivals. Array functions use NonLinLoc's rectangular km (x east, y north,
-z depth below sea level) and float seconds since 1970-01-01.
+arrivals. Array functions use NonLinLoc's rectangular frame in metres (x
+east, y north, z depth below sea level), m/s and float seconds since
+1970-01-01; NonLinLoc's files keep the program's km.
 """
 
 from __future__ import annotations
@@ -31,14 +32,12 @@ from aseis.core.grid import (
     make_grid,
     nll_arrays,
     projection_of,
-    read_grid,
     station_label,
     time_dataset,
 )
 from aseis.core.params import Defaults, reject_unknown
 from aseis.core.proj import Projection, as_projection
 from aseis.core.stations import StationsLike, channel_table
-from aseis.core.tables import stream_id as stream_id  # re-exported
 from aseis.core.times import epoch_seconds
 from aseis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
 from aseis.nonlinloc._catalog import collect, result_rows
@@ -53,14 +52,14 @@ from aseis.nonlinloc._warnings import (
 DEFAULTS = Defaults(
     {
         **_nll.DEFAULTS,
-        # node spacing (km) of the velocity and travel-time grids
-        "grid_spacing": 0.5,
-        # node spacing (km) of the search grid
-        "search_spacing": 1.0,
-        # horizontal margin (km) around the stations
-        "margin": 30.0,
-        # bottom of the grids and search grid (km below sea level)
-        "max_depth": 40.0,
+        # node spacing (m) of the velocity and travel-time grids
+        "grid_spacing": 500.0,
+        # node spacing (m) of the search grid
+        "search_spacing": 1000.0,
+        # horizontal margin (m) around the stations
+        "margin": 30000.0,
+        # bottom of the grids and search grid (m below sea level)
+        "max_depth": 40000.0,
         # error (s) of picks without a time uncertainty
         "pick_uncertainty": 0.05,
     }
@@ -139,10 +138,11 @@ _CATALOG_KEYWORDS = tuple(
     if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
-#: Keywords of :func:`aseis.reference.nonlinloc.locate` and their names here.
+#: Keywords of :func:`aseis.reference.nonlinloc.locate`, some former, and their
+#: names here.
 _REPLACED = {
-    "margin_km": "margin",
-    "max_depth_km": "max_depth",
+    "margin_km": "margin (m)",
+    "max_depth_km": "max_depth (m)",
     "octtree": "octree (with num_scatter for the scatter count)",
     "default_uncertainty": "pick_uncertainty",
 }
@@ -189,14 +189,14 @@ def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
             np.zeros(n),
             model["vs"].values,
             np.zeros(n),
-            np.full(n, 2.7),
+            np.full(n, 2700.0),  # density (kg/m³)
             np.zeros(n),
         ]
     )
 
 
 def _station_rows(stations: StationsLike):
-    """(label, latitude, longitude, z km) per station (first channel)."""
+    """(label, latitude, longitude, z m) per station (first channel)."""
     table = channel_table(stations)
     rows = {}
     # itertuples gives namedtuples (the stubs say plain tuples)
@@ -204,7 +204,7 @@ def _station_rows(stations: StationsLike):
         label = station_label(r.network, r.station, r.location)
         if label in rows:
             continue
-        z = -(float(r.elevation) - float(r.depth or 0.0)) / 1000.0
+        z = -(float(r.elevation) - float(r.depth or 0.0))
         rows[label] = (float(r.latitude), float(r.longitude), z)
     return rows
 
@@ -252,7 +252,7 @@ def _velocity_model(model, projection):
     # variables without a grid_type are velocity grids (check_velocity_grid)
     model = model.assign(
         {
-            name: v.assign_attrs(grid_type="VELOCITY")
+            name: v.assign_attrs(grid_type="VELOCITY_METERS")
             for name, v in model.data_vars.items()
             if "grid_type" not in v.attrs
         }
@@ -322,7 +322,7 @@ def travel_time_grids(
     or a 3D model grid. Two solvers compute the times (``solver``), neither
     reproducing Grid2Time's numbers exactly (see Notes). To reproduce NLLoc
     numbers, compute the grids with NonLinLoc's Grid2Time and read them
-    with `aseis.core.grid.read_grid()`.
+    with `aseis.io.read_grid()`.
 
     Parameters
     ----------
@@ -332,8 +332,8 @@ def travel_time_grids(
         (`aseis.core.grid.station_label()`), at the first channel's
         coordinates (elevation and burial depth honoured).
     velocity_model : xarray.Dataset, str or PathLike
-        1D model (`aseis.core.velocity.layered_model()`), depths in km
-        below sea level; the top layer is extended up to the highest
+        1D model (`aseis.core.velocity.layered_model()`), depths in m
+        below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
         (`aseis.core.velocity.velocity_grid()`, equal spacings on all
         axes): the grids are on its nodes and in its frame (see Notes). Or
@@ -347,22 +347,22 @@ def travel_time_grids(
         ``ValueError``).
     phases : sequence of str, default ("P", "S")
         Phases to compute: ``"P"`` and/or ``"S"``.
-    grid_spacing : float, default 0.5
-        Node spacing (km); 1D models only.
-    margin : float, default 30.0
-        Horizontal margin (km) around the stations; the grids cover the
+    grid_spacing : float, default 500.0
+        Node spacing (m); 1D models only.
+    margin : float, default 30000.0
+        Horizontal margin (m) around the stations; the grids cover the
         stations plus ``margin``, which holds the default search grid of
         `locate()` (2D grids reach from each station to the far
         corners of that box, plus one node); 1D models only.
     max_distance : float, optional
-        Reach (km) of 2D grids from each station, instead of ``margin``:
+        Reach (m) of 2D grids from each station, instead of ``margin``:
         distance nodes 0, `grid_spacing`, ... up to the first at or beyond
-        `max_distance`, so `max_distance=400` with `grid_spacing=1` gives
-        401 nodes, as NLLoc's `VGGRID 2 401 ... 1.0 1.0 1.0`.
-    max_depth : float, default 40.0
-        Bottom of the grids (km below sea level); 1D models only.
+        `max_distance`, so `max_distance=400000` with `grid_spacing=1000`
+        gives 401 nodes, as NLLoc's `VGGRID 2 401 ... 1.0 1.0 1.0`.
+    max_depth : float, default 40000.0
+        Bottom of the grids (m below sea level); 1D models only.
     top : float, optional
-        Top of the grids (km below sea level, negative above); the grids
+        Top of the grids (m below sea level, negative above); the grids
         always reach one node above the highest station, so a deeper
         ``top`` has no effect; 1D models only.
     mode : str, default "2D" ("3D" with a 3D model)
@@ -400,17 +400,17 @@ def travel_time_grids(
       It differs from Grid2Time by at most 1.0% of the travel time (mean
       0.1%) and is never less accurate than Grid2Time on the test models,
       but late by up to 0.049 s on gradient models and 0.042 s with the
-      source 0.25 km above a 1:5 contrast, where fast marching errs by up
+      source 250 m above a 1:5 contrast, where fast marching errs by up
       to 0.027 and 0.025 s.
     * ``"fmm"``: an independent fast-marching eikonal solver. 2D grids are
       solved on the station's plane alone (Grid2Time solves a slab of two
       planes), and second-order differences are not taken across velocity
       interfaces, where the time has a kink. Against exact solutions on
-      0.5 km grids it is the more accurate solver on most gradient and
+      500 m grids it is the more accurate solver on most gradient and
       layered models; it is early where a head wave overtakes the direct
       wave (up to 0.048 s at a 1:5 contrast, Grid2Time 0.047 s late) and
-      in steep gradients (velocity rising by 0.3 and 1 km/s per km from 1
-      and 1.5 km/s, over 5% per cell). On layered test models it differs
+      in steep gradients (velocity rising by 0.3 and 1 m/s per m from 1000
+      and 1500 m/s, over 5% per cell). On layered test models it differs
       from Grid2Time by at most 0.7% (2D) and 1.2% (3D) of the travel
       time, 1.4% with a low-velocity zone.
 
@@ -487,8 +487,8 @@ def travel_time_angle_grids(
         (`aseis.core.grid.station_label()`), at the first channel's
         coordinates (elevation and burial depth honoured).
     velocity_model : xarray.Dataset, str or PathLike
-        1D model (`aseis.core.velocity.layered_model()`), depths in km
-        below sea level; the top layer is extended up to the highest
+        1D model (`aseis.core.velocity.layered_model()`), depths in m
+        below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
         (`aseis.core.velocity.velocity_grid()`, equal spacings on all
         axes): the grids are on its nodes and in its frame. Or the path of
@@ -502,19 +502,19 @@ def travel_time_angle_grids(
         ``ValueError``).
     phases : sequence of str, default ("P", "S")
         Phases to compute: ``"P"`` and/or ``"S"``.
-    grid_spacing : float, default 0.5
-        Node spacing (km); 1D models only.
-    margin : float, default 30.0
-        Horizontal margin (km) around the stations; the grids cover the
+    grid_spacing : float, default 500.0
+        Node spacing (m); 1D models only.
+    margin : float, default 30000.0
+        Horizontal margin (m) around the stations; the grids cover the
         stations plus ``margin``, which holds the default search grid of
         `locate()` (2D grids reach from each station to the far
         corners of that box); 1D models only.
     max_distance : float, optional
-        Reach (km) of 2D grids from each station, instead of ``margin``.
-    max_depth : float, default 40.0
-        Bottom of the grids (km below sea level); 1D models only.
+        Reach (m) of 2D grids from each station, instead of ``margin``.
+    max_depth : float, default 40000.0
+        Bottom of the grids (m below sea level); 1D models only.
     top : float, optional
-        Top of the grids (km below sea level, negative above); the grids
+        Top of the grids (m below sea level, negative above); the grids
         always reach one node above the highest station, so a deeper
         ``top`` has no effect; 1D models only.
     mode : str, default "2D" ("3D" with a 3D model)
@@ -687,7 +687,9 @@ def _travel_time_grids(
             failed.append(f"{label} {phase}: {r['error']}")
             continue
         if "root" in r:
-            out[label, phase] = read_grid(r["root"] + ".time", phase=phase)
+            out[label, phase] = aio.read_grid(
+                r["root"] + ".time", "nonlinloc.grid", phase=phase
+            )
             continue
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
         out[label, phase] = _time_grid(r, mode, origin, spacings, projection, attrs)
@@ -911,12 +913,12 @@ def locate_arrays(
     grids : mapping or iterable of grids
         Travel-time grids (`aseis.core.grid`), e.g. the result of
         `travel_time_grids()` or grids read with
-        `aseis.core.grid.read_grid()`: ``TIME``/``TIME2D`` DataArrays
+        `aseis.io.read_grid()`: ``TIME``/``TIME2D`` DataArrays
         with ``station``, ``source`` and ``phase`` attrs, or Datasets of
         ``time`` and packed ``angles``; float32 or float64 values of any
         strides (e.g. memory-mapped) are used without copying.
     search_grid : tuple
-        ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; km, z
+        ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; m, z
         depth below sea level). Every grid of a pick must cover it, or the
         pick is dropped as ``grid_too_small``.
     weight : array_like of float, optional
@@ -926,12 +928,13 @@ def locate_arrays(
         absolute timing.
     stream : array_like of int, optional
         Random stream of each event (by default its position); see
-        `stream_id()`.
+        `aseis.core.tables.stream_id()`.
     search : str, default "octree"
         ``"octree"`` or ``"grid"`` (``LOCSEARCH``).
-    octree : tuple, default (10, 10, 5, 0.01, 20000, True)
-        ``(nx, ny, nz, min_node_size, max_nodes, stop_on_min_node_size)``;
-        the last is a bool (the scatter count is ``num_scatter``).
+    octree : tuple, default (10, 10, 5, 10.0, 20000, True)
+        ``(nx, ny, nz, min_node_size, max_nodes, stop_on_min_node_size)``,
+        ``min_node_size`` in m; the last is a bool (the scatter count is
+        ``num_scatter``).
     num_scatter : int, default 1000
         Number of scatter samples requested (``LOCSEARCH``; see Notes).
     method : str, default "EDT_OT_WT"
@@ -940,7 +943,7 @@ def locate_arrays(
     sigma_time : float, default 0.2
         Travel-time error (s; ``LOCGAU``).
     correlation_length : float, default 0.0
-        Correlation length (km) of travel-time errors (``LOCGAU``).
+        Correlation length (m) of travel-time errors (``LOCGAU``).
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
         ``LOCGAU2`` ``(fraction, min, max)``, or False for none.
     min_phases : int, default 4
@@ -953,11 +956,11 @@ def locate_arrays(
         S travel times from the P grids: the P time times this ratio, as
         NLLoc's positive `LOCMETH` `VpVsRatio` (see Notes). None (the
         default) gives S picks their S grids.
-    max_station_distance : float, default 9999.0
-        Ignore stations farther from the search grid centre (km;
+    max_station_distance : float, default 9999000.0
+        Ignore stations farther from the search grid centre (m;
         ``LOCMETH``).
-    min_station_distance : float, default -1.0
-        Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
+    min_station_distance : float, default -1000.0
+        Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
         off; ``LOCMETH``).
     duplicates : str, default "reject"
         Repeated station-phase picks: ``"reject"``, ``"same_time"`` (reject
@@ -997,32 +1000,32 @@ def locate_arrays(
     dict
         Numpy columns. Per event: ``status`` (`STATUS`), ``reason``
         (`REASONS`), ``failure_index`` (offending pick or -1),
-        ``hypocenter`` (n, 3: x, y, z km), ``origin_time``, ``latitude``,
+        ``hypocenter`` (n, 3: x, y, z m), ``origin_time``, ``latitude``,
         ``longitude`` (NaN without ``projection``), ``prob_max`` (see
         Notes), ``misfit``, ``misfit_max``, ``rms``, ``used_phase_count``,
         ``associated_phase_count``, ``used_station_count``,
         ``azimuthal_gap``, ``secondary_azimuthal_gap``,
         ``minimum_distance``, ``maximum_distance``, ``median_distance``
-        (km), ``vp_vs``, ``vp_vs_pairs``, ``expectation`` (n, 3),
-        ``expectation_latlon`` (n, 2), ``covariance`` (n, 3, 3; km^2),
-        ``ellipsoid`` (n, 9: azimuth, dip, semi-axis of the three axes,
-        shortest first; 68%), ``ellipse`` (n, 3: azimuth of the short axis,
-        short and long semi-axes), ``confidence_ellipsoid`` (n, 6: QuakeML
-        semi-major, semi-minor, semi-intermediate (km), plunge, azimuth,
+        (m), ``vp_vs``, ``vp_vs_pairs``, ``expectation`` (n, 3; m),
+        ``expectation_latlon`` (n, 2), ``covariance`` (n, 3, 3; m²),
+        ``ellipsoid`` (n, 9: azimuth, dip, semi-axis (m) of the three
+        axes, shortest first; 68%), ``ellipse`` (n, 3: azimuth of the short
+        axis, short and long semi-axes (m)), ``confidence_ellipsoid`` (n, 6: QuakeML
+        semi-major, semi-minor, semi-intermediate (m), plunge, azimuth,
         rotation (deg)) and ``search_info``. Per arrival:
         ``arrival_event``, ``arrival_pick`` (input row),
         ``arrival_ignored`` (`IGNORE_REASONS`),
         ``arrival_travel_time``, ``arrival_residual``, ``arrival_weight``,
-        ``arrival_station_xyz``, ``arrival_distance`` (km),
+        ``arrival_station_xyz`` (m), ``arrival_distance`` (m),
         ``arrival_azimuth``, ``arrival_ray_azimuth``,
         ``arrival_takeoff_angle`` (deg from the downward vertical),
         ``arrival_ray_quality``, ``arrival_travel_time_error`` and
         ``arrival_delay``. Per dropped pick: ``dropped_event``,
         ``dropped_pick`` and ``dropped_reason`` (`DROP_REASONS`).
-        Samples: ``scatter_event``, ``scatter`` (k, 3: x, y, z),
+        Samples: ``scatter_event``, ``scatter`` (k, 3: x, y, z; m),
         ``scatter_ln_pdf`` (ln pdf, not normalized: only differences within
         an event mean something); ``pdf_event`` and ``pdf`` (k, 7: x, y, z,
-        dx, dy, dz, ln pdf normalized to unit integral). Missing values are
+        dx, dy, dz in m, ln pdf normalized to unit integral over m³). Missing values are
         NaN (events not located, arrivals without travel time or take-off
         angles, ``vp_vs`` without S-P pairs).
 
@@ -1062,9 +1065,10 @@ def locate_arrays(
     are geographic.
 
     ``prob_max`` is the maximum of the pdf normalized to unit integral
-    (km^-3), that of ``keep_pdf``; with ``legacy_nonlinloc`` it is NLLoc's
-    ``Pmax``, the pdf re-evaluated at the hypocenter, unnormalized by the
-    oct-tree.
+    (m^-3), that of ``keep_pdf``; with ``legacy_nonlinloc`` it is NLLoc's
+    ``Pmax``, the pdf re-evaluated at the hypocenter: unnormalized by the
+    oct-tree (a likelihood without a volume unit, so as NLLoc writes it),
+    normalized by the grid search (m^-3).
 
     Text columns are pyarrow string arrays, as in every aseis result:
     ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a
@@ -1205,7 +1209,7 @@ def _model_search_grid(bounds, search_grid, max_depth, spacing):
         if not origin[2] < float(max_depth) <= hi[2]:
             raise ValueError(
                 f"max_depth {max_depth} is outside the 3D velocity model "
-                f"(depth {origin[2]} to {hi[2]} km)"
+                f"(depth {origin[2]} to {hi[2]} m)"
             )
         hi[2] = float(max_depth)
     if search_grid is None:
@@ -1226,8 +1230,8 @@ def _model_search_grid(bounds, search_grid, max_depth, spacing):
         top = lo + (int(g_shape[a]) - 1) * float(g_sp[a])
         if lo < origin[a] or top > hi[a]:
             raise ValueError(
-                f"search_grid {name} {lo} to {top} km is outside the 3D velocity "
-                f"model ({origin[a]} to {hi[a]} km)"
+                f"search_grid {name} {lo} to {top} m is outside the 3D velocity "
+                f"model ({origin[a]} to {hi[a]} m)"
             )
     return search_grid
 
@@ -1324,13 +1328,13 @@ def locate(
     Travel times come from ``grids`` (e.g. `travel_time_angle_grids()`,
     whose take-off angles are those of grids computed here, or
     `travel_time_grids()` without angles, or
-    `aseis.core.grid.read_grid()` of Grid2Time files, labelled
+    `aseis.io.read_grid()` of Grid2Time files, labelled
     ``NET_STA_LOC``) or are computed from ``velocity_model`` for the picked
     stations (2D grids of a 1D model, 3D grids of a 3D model; see
     `travel_time_grids()` for how their times compare with
     NonLinLoc's). Each event's P and S picks are located by oct-tree search
-    on a grid covering all ``stations`` plus ``margin`` km (its nodes within
-    ``margin`` of the stations' box), down to ``max_depth`` km, or with a 3D
+    on a grid covering all ``stations`` plus ``margin`` m (its nodes within
+    ``margin`` of the stations' box), down to ``max_depth`` m, or with a 3D
     model on the model's own volume (see Notes). The search grid,
     projection and depths depend only on the stations and parameters, so
     an event gets the same location alone or with others (events outside
@@ -1346,7 +1350,7 @@ def locate(
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
     velocity_model : xarray.Dataset, str or PathLike, optional
-        1D model (`aseis.core.velocity.layered_model()`, depths km below
+        1D model (`aseis.core.velocity.layered_model()`, depths m below
         sea level), or a 3D model grid
         (`aseis.core.velocity.velocity_grid()`), if ``grids`` is None;
         or the path of a model file, read with
@@ -1360,17 +1364,17 @@ def locate(
         default that of the grids or of a 3D model, or azimuthal
         equidistant around ``stations``.
     search_grid : tuple, optional
-        ``(shape, origin, spacing)`` of the search grid (km, depth below
+        ``(shape, origin, spacing)`` of the search grid (m, depth below
         sea level), instead of the automatic one.
-    grid_spacing : float, default 0.5
-        Node spacing (km) of travel-time grids computed from a 1D model.
-    search_spacing : float, default 1.0
-        Node spacing (km) of the automatic search grid.
-    margin : float, default 30.0
-        Horizontal margin (km) of the automatic search grid around the
+    grid_spacing : float, default 500.0
+        Node spacing (m) of travel-time grids computed from a 1D model.
+    search_spacing : float, default 1000.0
+        Node spacing (m) of the automatic search grid.
+    margin : float, default 30000.0
+        Horizontal margin (m) of the automatic search grid around the
         stations; not with a 3D model.
-    max_depth : float, default 40.0
-        Bottom (km below sea level) of the automatic search grid; with
+    max_depth : float, default 40000.0
+        Bottom (m below sea level) of the automatic search grid; with
         ``grids``, by default the bottom of the shallowest grid, with a 3D
         model that of the model (see Notes).
     pick_uncertainty : float, default 0.05
@@ -1380,7 +1384,7 @@ def locate(
         `travel_time_grids()`).
     search : str, default "octree"
         ``"octree"`` or ``"grid"``, as in `locate_arrays()`.
-    octree : tuple, default (10, 10, 5, 0.01, 20000, True)
+    octree : tuple, default (10, 10, 5, 10.0, 20000, True)
         Oct-tree parameters, as in `locate_arrays()`.
     num_scatter : int, default 1000
         Number of pdf samples, as in `locate_arrays()`.
@@ -1389,7 +1393,7 @@ def locate(
     sigma_time : float, default 0.2
         Travel-time error (s), as in `locate_arrays()`.
     correlation_length : float, default 0.0
-        Correlation length (km), as in `locate_arrays()`.
+        Correlation length (m), as in `locate_arrays()`.
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
         ``LOCGAU2`` parameters, as in `locate_arrays()`.
     min_phases : int, default 4
@@ -1402,10 +1406,10 @@ def locate(
         S travel times from the P grids times this ratio (NLLoc's `LOCMETH`
         `VpVsRatio`), as in `locate_arrays()`; computed grids are then P
         grids only.
-    max_station_distance : float, default 9999.0
-        Ignore stations farther from the search grid centre (km).
-    min_station_distance : float, default -1.0
-        Ignore stations nearer to the search grid centre (km; ≤ 0 turns it
+    max_station_distance : float, default 9999000.0
+        Ignore stations farther from the search grid centre (m).
+    min_station_distance : float, default -1000.0
+        Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
         off).
     duplicates : str, default "reject"
         Repeated station-phase picks, as in `locate_arrays()`.
@@ -1492,8 +1496,8 @@ def locate(
 
     ex = examples.load()
     located = nll.locate(ex.catalog, ex.inventory, ex.model)
-    depth = located[0].preferred_origin().depth / 1000
-    print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")  # 8.41 (8.39)
+    depth = located[0].preferred_origin().depth
+    print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8409 (8387)
     ```
 
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd).
@@ -1710,8 +1714,8 @@ def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.Da
     Returns
     -------
     xarray.DataArray
-        A ``PROB_DENSITY`` grid (`aseis.core.grid`): ln pdf at each
-        search node (NaN where a pick has no travel time).
+        A ``PROB_DENSITY`` grid (`aseis.core.grid`): ln pdf (normalized
+        over m³) at each search node (NaN where a pick has no travel time).
 
     Raises
     ------

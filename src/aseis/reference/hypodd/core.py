@@ -27,9 +27,9 @@ from aseis.core import tables as T
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.relative import check_differential_times, event_numbers, station_codes
 from aseis.core.stations import StationsLike, station_table
-from aseis.core.velocity import check_layered_model
 from aseis.core.workdir import working_directory
 from aseis.hypodd import DEFAULTS
+from aseis.reference import km_model
 
 #: MAXEVE0 of the aseis HypoDD build: the most events its SVD solver takes.
 MAX_SVD_EVENTS = 215
@@ -247,8 +247,13 @@ def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
     iterations = opt["iterations"]
     if iterations is None:
         iterations = DEFAULTS[f"iterations_{data}"]
-    iterations = np.asarray(iterations, dtype=np.float64)
-    model = check_layered_model(model)
+    # (a copy) The distance cutoffs WDCC and WDCT, m in aseis, are km here;
+    # aseis's "off" (not positive) is hypoDD's -9, as hypoDD reads other
+    # negative values as cutoffs (-0.009 changed its residuals).
+    iterations = np.array(iterations, dtype=np.float64)
+    wd = iterations[:, [4, 8]]
+    iterations[:, [4, 8]] = np.where(wd > 0, wd / 1000.0, -9.0)
+    model = km_model(model)
     depth, vp, vs = (model[n].values for n in ("depth", "vp", "vs"))
     top = depth - depth[0]
     lines = ["hypoDD_2"]
@@ -256,7 +261,7 @@ def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
     lines += ["hypoDD.loc", "hypoDD.reloc", "hypoDD.sta", "hypoDD.res", "hypoDD.src"]
     idat = {"cc": 1, "ct": 2, "both": 3}[data]
     lines += [
-        f"{idat} 3 {opt['max_distance']}",
+        f"{idat} 3 {opt['max_distance'] / 1000.0}",
         f"{opt['min_obs_cc']} {opt['min_obs_ct']} -9 -9 -9",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['remove_airquakes'] else 0} {len(iterations)}",
@@ -418,8 +423,9 @@ def relocate(
     use_catalog, min_weight, max_distance, max_separation, max_neighbors,
     min_links, min_observations, max_observations, min_obs_cc, min_obs_ct,
     iterations, remove_airquakes
-        As in `aseis.hypodd.relocate()`; ``max_distance`` sets ph2dt's
-        MAXDIST and hypoDD's DIST, by default 500 and 150 km.
+        As in `aseis.hypodd.relocate()` (lengths in m); ``max_distance``
+        sets ph2dt's MAXDIST and hypoDD's DIST, by default 500000 and
+        150000 m.
     solver
         "svd" or "lsqr"; by default as `aseis.hypodd.relocate()`
         chooses. SVD takes at most `MAX_SVD_EVENTS` events.
@@ -450,6 +456,11 @@ def relocate(
             "max_observations": max_observations,
         }.items()
     }
+    # ph2dt.inp's order; MAXDIST and MAXSEP (m in aseis) in km
+    ph2dt_values = [
+        v / 1000.0 if k in ("max_distance", "max_separation") else v
+        for k, v in ph2dt_opt.items()
+    ]
     opt = {
         "max_distance": DEFAULTS.value("max_distance", max_distance),
         "min_obs_cc": DEFAULTS.value("min_obs_cc", min_obs_cc),
@@ -457,7 +468,7 @@ def relocate(
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
         "iterations": iterations,
     }
-    datum = float(check_layered_model(velocity_model)["depth"].values[0])
+    datum = float(km_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the
     # output (of the catalog's object kind) keeps the catalog's.
     tables = T.to_tables(catalog, read_picks=False)
@@ -500,7 +511,7 @@ def relocate(
                 "ph2dt.inp",
                 "* ph2dt.inp\n* station file:\nstation.dat\n* phase file:\n"
                 "phase.dat\n* MINWGHT MAXDIST MAXSEP MAXNGH MINLNK MINOBS MAXOBS\n"
-                + " ".join(str(v) for v in ph2dt_opt.values())
+                + " ".join(str(v) for v in ph2dt_values)
                 + "\n",
             )
             run_program("ph2dt", ["ph2dt.inp"], cwd=wd, timeout=timeout)

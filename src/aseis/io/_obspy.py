@@ -116,10 +116,6 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
         raise ValueError(f"cannot write the {what} as {format}: {e}") from e
 
 
-def _picks_or_tables(tables: EventTables, kind: str):
-    return tables.picks if kind == "picks" else tables
-
-
 def _plugins(group: str) -> set[str]:
     from obspy.core.util.base import ENTRY_POINTS
 
@@ -129,7 +125,6 @@ def _plugins(group: str) -> set[str]:
 #: ObsPy's plugin groups by kind and mode.
 _GROUPS = {
     ("events", "read"): "event",
-    ("picks", "read"): "event",
     ("events", "write"): "event_write",
     ("stations", "read"): "inventory",
     ("stations", "write"): "inventory_write",
@@ -156,10 +151,10 @@ def fallback(name: str, kind: str | None, mode: str) -> Format | None:
             stationxml.write_inventory(data, dest, upper, **options)
 
     else:
-        reads, writes = ("events", "picks"), ("events",)
+        reads, writes = ("events",), ("events",)
 
         def read(src, kind, **options):
-            return _picks_or_tables(read_events(src, upper, **options), kind)
+            return read_events(src, upper, **options)
 
         def write(data, dest, kind, **options):
             write_events(data, dest, upper, **options)
@@ -179,15 +174,15 @@ def fallback(name: str, kind: str | None, mode: str) -> Format | None:
 
 def detected(src: Source, kind: str):
     """Content no aseis format recognized, read by ObsPy's own detection
-    (events and picks: ``obspy.read_events``; stations:
+    (events: ``obspy.read_events``; stations:
     ``aseis.read_inventory``)."""
     if kind == "stations":
         return stationxml.read_stations(src)
-    return _picks_or_tables(read_events(src), kind)
+    return read_events(src)
 
 
 def _read_quakeml(src: Source, kind: str):
-    return _picks_or_tables(read_events(src, "QUAKEML"), kind)
+    return read_events(src, "QUAKEML")
 
 
 def _write_quakeml(data, dest, kind: str) -> None:
@@ -199,7 +194,7 @@ FORMATS = (
         name="quakeml",
         module="obspy",
         description="QuakeML 1.2 event files (read and written by ObsPy)",
-        reads=("events", "picks"),
+        reads=("events",),
         writes=("events",),
         read=_read_quakeml,
         write=_write_quakeml,

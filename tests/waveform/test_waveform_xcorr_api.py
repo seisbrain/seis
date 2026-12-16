@@ -130,8 +130,10 @@ def test_synthetic_catalog_with_noise_and_filters():
 
 def test_pair_selection_and_channels():
     noisy, st, *_ = dataset_with_waveforms(n_events=4, noise=0.0)
-    links = pick_pairs(noisy, max_separation=6.0, min_links=3)
-    out = wf.correlation_differential_times(noisy, st, max_separation=6.0, min_links=3)
+    links = pick_pairs(noisy, max_separation=6000.0, min_links=3)
+    out = wf.correlation_differential_times(
+        noisy, st, max_separation=6000.0, min_links=3
+    )
     assert len(out) == len(links.pick_1)
     # S on the vertical only (no S wavelet there: noise-free zeros, flat).
     with warnings.catch_warnings():

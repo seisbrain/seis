@@ -226,12 +226,21 @@ def test_stats_response_and_lookup():
     assert_like_obspy(ours, ref)
 
 
-def test_inventory_file(tmp_path):
+def test_inventory_file_is_read_first(tmp_path):
+    """A file name is not an inventory: ``TypeError`` points to
+    ``aseis.read_inventory``, with which the result matches ObsPy's."""
     rs = [seismometer(1500.0)]
     st = stream_of(rs)
     path = tmp_path / "inv.xml"
     inventory_of(st, rs).write(str(path), format="STATIONXML")
-    ours, ref = both(st, str(path))
+    s = aw.from_obspy(st)
+    for inventory in (str(path), path, bytes(path)):
+        for method in (s.remove_response, s.remove_sensitivity):
+            with pytest.raises(TypeError, match=r"aseis\.read_inventory\(path\)"):
+                method(inventory)
+            with pytest.raises(TypeError, match="read it first"):
+                getattr(s[0], method.__name__)(inventory, legacy_obspy=True)
+    ours, ref = both(st, read_inventory(str(path)))
     assert_like_obspy(ours, ref)
 
 

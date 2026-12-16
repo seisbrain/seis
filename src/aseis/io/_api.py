@@ -19,7 +19,7 @@ from aseis.io._source import Source, is_path, open_source, suffix
 from aseis.io.grid import header_path
 
 #: Kinds that content no aseis format recognizes is tried with ObsPy for.
-_OBSPY_KINDS = ("events", "picks", "stations")
+_OBSPY_KINDS = ("events", "stations")
 
 
 def _source(source, text) -> Source:
@@ -176,39 +176,6 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     return _read("events", "read_events", source, format, text, options)
 
 
-def read_picks(source=None, format=None, *, text=None, **options) -> pd.DataFrame:
-    """
-    Read the picks of an event file, for programs that take picks alone.
-
-    Parameters
-    ----------
-    source : str, os.PathLike, bytes or file object, optional
-        A path, ``bytes`` or a file object (compressed or not).
-    format : str, optional
-        The format's name (`aseis.io.formats()`), one of the formats of
-        `read_events()`; detected from the extension and then the content
-        when omitted.
-    text : str, optional
-        Literal text to read instead of ``source``.
-    **options
-        The format's own keywords (see `aseis.io`).
-
-    Returns
-    -------
-    DataFrame
-        The ``picks`` table of `read_events()`'s tables.
-
-    Raises
-    ------
-    FormatError
-        If the format is unknown or cannot be detected, and ObsPy did not
-        read the content either.
-    TypeError
-        For a keyword the format does not take.
-    """
-    return _read("picks", "read_picks", source, format, text, options)
-
-
 def read_differential_times(
     source=None, format=None, *, text=None, **options
 ) -> pd.DataFrame:
@@ -265,7 +232,7 @@ def read_velocity_model(
     content):
 
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
-      of its top in km, ``vp`` and ``vs`` in km/s), 1D.
+      of its top in m, ``vp`` and ``vs`` in m/s), 1D.
     - ``netcdf``, ``zarr``: whatever model the file holds: a 1D model, read
       and checked, or a 3D one opened lazily (values load when first used;
       the variables, dimensions and projection are checked on reading, the
@@ -280,13 +247,13 @@ def read_velocity_model(
     - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, 1D, as
       `aseis.growclust.io.read_velocity_model()` reads them (options
       ``datum``, ``vpvs_factor`` and ``gradient_step``, its defaults:
-      gradients are cut into layers of 0.25 km).
+      gradients are cut into layers of 250 m).
     - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
       file (or a file of them), 1D. Velocity gradients are refused unless
-      ``gradient_step=`` (km) is given, which cuts them into layers that
+      ``gradient_step=`` (m) is given, which cuts them into layers that
       thin (each at its mean velocity); densities are dropped.
     - ``nonlinloc.model``: NonLinLoc model grids ``<root>.P.mod`` and, when
-      present, ``<root>.S.mod`` (any model grid type, converted to km/s),
+      present, ``<root>.S.mod`` (any model grid type, converted to m/s),
       3D; ``source`` names either grid's ``.hdr``, ``.buf`` or root, or
       ``<root>``.
     - ``hypodd.inp``: the model of a hypoDD.inp file, 1D, with its first

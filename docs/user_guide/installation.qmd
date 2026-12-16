@@ -19,8 +19,8 @@ from aseis import examples
 
 ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-depth = located[0].preferred_origin().depth / 1000
-print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
+depth = located[0].preferred_origin().depth  # m below sea level
+print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ```
 
 Next: the [Workflow](workflow.qmd).

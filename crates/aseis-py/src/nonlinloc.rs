@@ -4,8 +4,12 @@
 //! with strides that are whole items); travel-time and other grids may be
 //! float32 or float64 (e.g. memory-mapped ``.buf`` files). Outputs are Rust
 //! vectors and arrays moved into numpy. Coordinates are NonLinLoc's
-//! rectangular km: x east, y north, z depth positive down (negative above
-//! sea level). Take-off angles are degrees: ``takeoff_angle`` from the
+//! rectangular frame in metres: x east, y north, z depth positive down
+//! (negative above sea level); velocities are m/s. The crate works in km:
+//! every function here converts at its boundary (`crate::common::units`),
+//! scalars as they are read, arrays element by element as they are read or
+//! as the outputs are filled (`to_metres`). NonLinLoc file text stays in
+//! the program's km and km/s. Take-off angles are degrees: ``takeoff_angle`` from the
 //! downward vertical (QuakeML), ``ray_azimuth`` clockwise from north.
 //! Parameters default to ``None``, which means the Rust default (see
 //! ``DEFAULTS``); ``locate`` takes its location parameters as ``**params``
@@ -38,14 +42,22 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
 use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
-use crate::common::{Addresses, columns, detach, functions, same_len, settings, value_error, view};
+use crate::common::units::{Metres, km, m, to_m};
+use crate::common::{
+    Addresses, columns, detach, functions, limit, same_len, settings, value_error, view,
+};
 
 // ---------------------------------------------------------------- grids
 
+/// kg/m³ per g/cm³, NonLinLoc's density unit (a density gradient, per km
+/// in NonLinLoc, is the same number in kg/m³ per m).
+const KG_M3_PER_G_CM3: f64 = 1000.0;
+
 /// Model grid of a 1D layered model (Vel2Grid). ``layers`` is ``(n, 7)``:
-/// top depth (km), vp, vp gradient, vs, vs gradient (km/s, 1/s), density,
-/// density gradient; ``wave`` is ``"P"`` or ``"S"``; ``grid_type`` a
-/// NonLinLoc model grid type (``SLOW_LEN`` for Grid2Time).
+/// top depth (m), vp, vp gradient, vs, vs gradient (m/s, 1/s), density
+/// (kg/m³), density gradient (kg/m³ per m); ``origin`` and ``spacing`` are m; ``wave`` is ``"P"``
+/// or ``"S"``; ``grid_type`` a NonLinLoc model grid type (``SLOW_LEN``, s,
+/// for Grid2Time), whose values are in NonLinLoc's units for the type.
 #[pyfunction]
 #[pyo3(signature = (layers, shape, origin, spacing, *, wave, grid_type=None))]
 fn vel2grid<'py>(
@@ -65,12 +77,12 @@ fn vel2grid<'py>(
         .rows()
         .into_iter()
         .map(|r| Layer {
-            depth: r[0],
-            vp: r[1],
+            depth: km(r[0]),
+            vp: km(r[1]),
             vp_grad: r[2],
-            vs: r[3],
+            vs: km(r[3]),
             vs_grad: r[4],
-            density: r[5],
+            density: r[5] / KG_M3_PER_G_CM3,
             density_grad: r[6],
         })
         .collect();
@@ -83,13 +95,14 @@ fn vel2grid<'py>(
     Ok(m.into_pyarray(py))
 }
 
-/// Model grid of a 3D velocity model: ``velocity`` (km/s, float32 or
+/// Model grid of a 3D velocity model: ``velocity`` (m/s, float32 or
 /// float64, shape ``(nx, ny, nz)``, any strides, borrowed) holds NonLinLoc's
 /// cell values (the velocity of the cell extending from each node in +x, +y
-/// and +z, as Vel2Grid writes them) on a grid of node ``spacing`` (km);
+/// and +z, as Vel2Grid writes them) on a grid of node ``spacing`` (m);
 /// each value is converted to ``grid_type`` as ``vel2grid`` converts its
-/// velocities (``SLOW_LEN``, the default, is ``spacing / velocity``, the
-/// model Grid2Time reads). Returns a new float64 array.
+/// velocities (``SLOW_LEN``, the default, is ``spacing / velocity`` in s,
+/// the model Grid2Time reads; other types are in NonLinLoc's units).
+/// Returns a new float64 array.
 #[pyfunction]
 #[pyo3(signature = (velocity, spacing, *, grid_type=None, _debug_input_addresses=false))]
 fn model_grid<'py>(
@@ -103,8 +116,16 @@ fn model_grid<'py>(
     let v = Grid3::extract("velocity", velocity)?;
     let values = v.values("velocity", &mut addresses)?;
     let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
+    // checked and copied as they are (m/s), then each value converted in
+    // place from km/s and km
     let m = py
-        .detach(|| aseis_nonlinloc::velocity::model_from_velocity(values, spacing, t))
+        .detach(|| {
+            aseis_nonlinloc::velocity::model_from_velocity(values, spacing, ModelGridType::Velocity)
+                .map(|mut a| {
+                    a.mapv_inplace(|v| t.from_velocity(km(v), km(spacing)));
+                    a
+                })
+        })
         .map_err(value_error)?
         .into_pyarray(py)
         .into_any();
@@ -137,8 +158,8 @@ impl<T> OneOrMany<T> {
 }
 
 /// Travel-time grids (Grid2Time) of ``SLOW_LEN`` model grid ``model``
-/// (float64, borrowed) for stations ``station`` at ``station_xyz``
-/// ``(n, 3)`` (km), computed in parallel with at most about ``max_memory``
+/// (float64, borrowed) on the grid of ``origin`` and ``spacing`` (m) for
+/// stations ``station`` at ``station_xyz`` ``(n, 3)`` (m), computed in parallel with at most about ``max_memory``
 /// bytes of working memory. ``model`` and ``phase`` may also be equal-length
 /// lists (one model per phase, same geometry): the grids of all phases
 /// then run in one parallel loop. Returns one dict per phase and station
@@ -207,9 +228,9 @@ fn grid2time<'py>(
         .zip(xyz.rows())
         .map(|(l, r)| Station {
             label: l.clone(),
-            x: r[0],
-            y: r[1],
-            z: r[2],
+            x: km(r[0]),
+            y: km(r[1]),
+            z: km(r[2]),
         })
         .collect();
     let mut opts = TimeGridOptions::default();
@@ -367,7 +388,8 @@ impl Setting for SearchKind {
 }
 
 /// ``octree``: ``(nx, ny, nz, min_node_size, max_nodes,
-/// stop_on_min_node_size)`` of ``LOCSEARCH OCT`` (the scatter count is
+/// stop_on_min_node_size)`` of ``LOCSEARCH OCT``, ``min_node_size`` in m
+/// (the scatter count is
 /// ``num_scatter``). `given` records whether the caller set it, as only an
 /// oct-tree search takes it.
 #[derive(Clone, Copy)]
@@ -388,7 +410,7 @@ impl Setting for Octree {
                 usize::get(&t.get_item(1)?, name)?,
                 usize::get(&t.get_item(2)?, name)?,
             ],
-            min_node_size: f64::get(&t.get_item(3)?, name)?,
+            min_node_size: km(f64::get(&t.get_item(3)?, name)?),
             max_num_nodes: usize::get(&t.get_item(4)?, name)?,
             stop_on_min_node_size: bool::get(&t.get_item(5)?, name)?,
             ..OctTreeParams::default()
@@ -405,7 +427,7 @@ impl Setting for Octree {
             nx,
             ny,
             nz,
-            p.min_node_size,
+            m(p.min_node_size),
             p.max_num_nodes,
             p.stop_on_min_node_size,
         );
@@ -562,14 +584,14 @@ settings! { Params {
     search, octree, num_scatter,
     "method" => config.method,
     "sigma_time" => config.gaussian.sigma_t,
-    "correlation_length" => config.gaussian.corr_len,
+    "correlation_length" => config.gaussian.corr_len as Metres,
     "gau2" => config.gaussian2 as Gau2,
     "min_phases" => config.min_num_arrivals,
     "max_phases" => config.max_num_arrivals,
     "min_s_phases" => config.min_num_s_arrivals,
     "vp_vs_ratio" => config.vp_vs_ratio,
-    "max_station_distance" => config.max_dist_sta_grid,
-    "min_station_distance" => config.min_dist_sta_grid,
+    "max_station_distance" => config.max_dist_sta_grid as Metres,
+    "min_station_distance" => config.min_dist_sta_grid as Metres,
     "duplicates" => config.duplicates,
     "use_prior_weights" => config.use_prior_weights,
     "angles" => config.angles,
@@ -640,7 +662,7 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 /// Check the keyword parameters of ``locate`` without any picks or grids:
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value. The
 /// search grid (``search_shape``, ``search_origin``, ``search_spacing``,
-/// all or none) is checked with them when given.
+/// all or none; origin and spacing in m) is checked with them when given.
 #[pyfunction]
 #[pyo3(signature = (*, search_shape=None, search_origin=None, search_spacing=None, **params))]
 fn check_params(
@@ -670,9 +692,9 @@ fn check_params(
 /// Travel-time grids are parallel lists: ``grid_times`` (float32 or
 /// float64 3D arrays, borrowed), ``grid_station``, ``grid_phase``,
 /// ``grid_mode`` ("2D"/"3D"), ``grid_origin`` / ``grid_spacing`` /
-/// ``grid_source`` (``(k, 3)`` km) and optional packed ``grid_angles``
+/// ``grid_source`` (``(k, 3)`` m) and optional packed ``grid_angles``
 /// (float32 3D or None). The search grid is ``search_shape``,
-/// ``search_origin``, ``search_spacing``. The keyword parameters
+/// ``search_origin``, ``search_spacing`` (m). The keyword parameters
 /// (``**params``, see ``DEFAULTS``) left ``None`` take their defaults.
 /// Returns a dict of columns (see ``aseis.nonlinloc.locate_arrays``).
 #[pyfunction]
@@ -762,8 +784,8 @@ fn locate<'py>(
         let s = times.shape();
         let geo = GridGeometry::new(
             s,
-            [go[[i, 0]], go[[i, 1]], go[[i, 2]]],
-            [gs[[i, 0]], gs[[i, 1]], gs[[i, 2]]],
+            [km(go[[i, 0]]), km(go[[i, 1]]), km(go[[i, 2]])],
+            [km(gs[[i, 0]]), km(gs[[i, 1]]), km(gs[[i, 2]])],
         )
         .map_err(|e| value_error(format!("{name}: {e}")))?;
         let ang = match angles_in.get(i) {
@@ -773,9 +795,9 @@ fn locate<'py>(
         let g = TravelTimeGrid::new(
             Station {
                 label: grid_station[i].clone(),
-                x: gx[[i, 0]],
-                y: gx[[i, 1]],
-                z: gx[[i, 2]],
+                x: km(gx[[i, 0]]),
+                y: km(gx[[i, 1]]),
+                z: km(gx[[i, 2]]),
             },
             &grid_phase[i],
             parse_mode(&grid_mode[i])?,
@@ -797,15 +819,70 @@ fn locate<'py>(
         }
     }
     let legacy = c.legacy_nonlinloc;
+    // NLLoc's oct-tree Pmax is a likelihood; its grid search's a density
+    let likelihood = legacy && matches!(c.search, Search::OctTree(_));
     let result = detach(py, || {
         aseis_nonlinloc::locate_events(&picks, &events, &grids, &c)
     })?
     .map_err(value_error)?;
     // serial: the GIL is released without aseis's pool
-    let out = py.detach(|| Locations::from_events(&result, legacy));
+    let out = py.detach(|| to_metres(Locations::from_events(&result, legacy), likelihood));
     let d = columns(py, out)?;
     addresses.attach(&d)?;
     Ok(d)
+}
+
+/// Natural log of the cubic metres in a cubic kilometre.
+const LN_M3_PER_KM3: f64 = 9.0 * std::f64::consts::LN_10;
+
+/// Columns `c` of every row of `a` in metres.
+fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
+    for mut row in a.rows_mut() {
+        for j in c.clone() {
+            row[j] = m(row[j]);
+        }
+    }
+}
+
+/// The crate's results (km) in metres: coordinates, distances and axis
+/// lengths in m, covariances in m², and the pdf normalized to unit integral
+/// over m³ (``prob_max``, the ``ln pdf`` of ``pdf`` and of the scatter
+/// samples, which a grid search normalizes as ``pdf``). With
+/// ``likelihood`` (a legacy oct-tree search), ``prob_max`` is NLLoc's
+/// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it
+/// is; a legacy grid search's is a density, converted as the others.
+fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
+    o.hypocenter.mapv_inplace(m);
+    o.expectation.mapv_inplace(m);
+    o.covariance.mapv_inplace(|v| m(m(v)));
+    for c in [2, 5, 8] {
+        columns_to_m(&mut o.ellipsoid, c..c + 1);
+    }
+    columns_to_m(&mut o.ellipse, 1..3);
+    columns_to_m(&mut o.confidence_ellipsoid, 0..3);
+    o.arrival_station.mapv_inplace(m);
+    columns_to_m(&mut o.scatter, 0..3);
+    for mut row in o.scatter.rows_mut() {
+        row[3] -= LN_M3_PER_KM3;
+    }
+    columns_to_m(&mut o.pdf, 0..6);
+    for mut row in o.pdf.rows_mut() {
+        row[6] -= LN_M3_PER_KM3;
+    }
+    if !likelihood {
+        for p in &mut o.prob_max {
+            *p /= m(m(m(1.0)));
+        }
+    }
+    for v in [
+        &mut o.min_distance,
+        &mut o.max_distance,
+        &mut o.median_distance,
+        &mut o.arrival_distance,
+    ] {
+        to_m(v);
+    }
+    o
 }
 
 /// The result columns, moved into numpy without a copy.
@@ -831,29 +908,46 @@ fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
 // ---------------------------------------------------------------- files
 
 /// Parse a NonLinLoc scatter file's bytes: ``(prob_max, samples)`` with
-/// samples ``(n, 4)``: x, y, z (km), pdf value.
+/// samples ``(n, 4)``: x, y, z (m), pdf value (as written; the file's x, y,
+/// z are km).
 #[pyfunction]
 fn parse_scatter<'py>(
     py: Python<'py>,
     data: &[u8],
 ) -> PyResult<(f64, Bound<'py, numpy::PyArray2<f64>>)> {
-    let (p, s) = py
+    let (p, mut s) = py
         .detach(|| aseis_nonlinloc::io::parse_scatter(data))
         .map_err(value_error)?;
+    columns_to_m(&mut s, 0..3);
     Ok((p, s.into_pyarray(py)))
 }
 
-/// Scatter file bytes of ``samples`` ``(n, 4)`` (the inverse of
-/// ``parse_scatter``; float32 on disk).
+/// Scatter file bytes of ``samples`` ``(n, 4)``: x, y, z (m), pdf value
+/// (the inverse of ``parse_scatter``; float32 km on disk).
 #[pyfunction]
 fn format_scatter<'py>(
     py: Python<'py>,
     prob_max: f64,
     samples: PyReadonlyArray2<'py, f64>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let s = view(&samples, "samples")?;
+    // checked before the km copy (a broadcast array may hold billions)
+    let v = view(&samples, "samples")?;
+    if v.ncols() != 4 {
+        return Err(value_error("scatter samples need 4 columns"));
+    }
+    limit(
+        "the number of scatter samples",
+        v.nrows(),
+        i32::MAX as usize,
+    )?;
+    let mut s = v.to_owned();
+    for mut row in s.rows_mut() {
+        for j in 0..3 {
+            row[j] = km(row[j]);
+        }
+    }
     let b = py
-        .detach(|| aseis_nonlinloc::io::format_scatter(prob_max, s))
+        .detach(|| aseis_nonlinloc::io::format_scatter(prob_max, s.view()))
         .map_err(value_error)?;
     Ok(PyBytes::new(py, &b))
 }
@@ -1080,12 +1174,63 @@ fn format_obs(
 /// one dict per event: ``file_root``, ``status``, ``status_comment``,
 /// ``text`` (tag -> text of ``PUBLIC_ID``, ``SIGNATURE``, ``COMMENT``,
 /// ``GRID``, ``SEARCH``, ``TRANSFORM``...), ``values`` ("TAG.key" -> number,
-/// e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``), ``origin_time`` (s since
-/// 1970, NaN if absent) and ``phases`` (pick columns as ``parse_obs`` plus
-/// ``travel_time``, ``residual``, ``weight`` (posterior), ``station_x``,
-/// ``station_y``, ``station_z``, ``distance``, ``azimuth``,
-/// ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay``,
-/// ``travel_time_error``).
+/// e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``; lengths in m, covariances
+/// in m², volumes in m³ (`HYP_UNITS`), a grid search's ``QUALITY.Pmax``
+/// per m³ (an oct-tree's is a likelihood, as written), NonLinLoc's -1 for
+/// an unknown length kept), ``origin_time`` (s since 1970, NaN if absent) and
+/// ``phases`` (pick columns as ``parse_obs`` plus ``travel_time``,
+/// ``residual``, ``weight`` (posterior), ``station_x``, ``station_y``,
+/// ``station_z``, ``distance`` (m), ``azimuth``, ``ray_azimuth``,
+/// ``takeoff_angle``, ``ray_quality``, ``delay``, ``travel_time_error``).
+/// The ``text`` lines are as written (km).
+/// The hyp values in km, by key: the power of 1000 that gives SI units
+/// (1 m, 2 m², 3 m³) and whether a negative value is NonLinLoc's
+/// "unknown" (-1), kept as it is.
+const HYP_UNITS: &[(&str, i32, bool)] = &[
+    ("HYPOCENTER.x", 1, false),
+    ("HYPOCENTER.y", 1, false),
+    ("HYPOCENTER.z", 1, false),
+    ("GEOGRAPHIC.Depth", 1, false),
+    ("QUALITY.Dist", 1, true),
+    ("STATISTICS.ExpectX", 1, false),
+    ("STATISTICS.Y", 1, false),
+    ("STATISTICS.Z", 1, false),
+    ("STATISTICS.CovXX", 2, false),
+    ("STATISTICS.XY", 2, false),
+    ("STATISTICS.XZ", 2, false),
+    ("STATISTICS.YY", 2, false),
+    ("STATISTICS.YZ", 2, false),
+    ("STATISTICS.ZZ", 2, false),
+    ("STATISTICS.Len1", 1, true),
+    ("STATISTICS.Len2", 1, true),
+    ("STATISTICS.Len3", 1, true),
+    ("STAT_GEOG.Depth", 1, false),
+    ("QML_OriginQuality.minDist", 1, true),
+    ("QML_OriginQuality.maxDist", 1, true),
+    ("QML_OriginQuality.medDist", 1, true),
+    ("QML_OriginUncertainty.horUnc", 1, true),
+    ("QML_OriginUncertainty.minHorUnc", 1, true),
+    ("QML_OriginUncertainty.maxHorUnc", 1, true),
+    ("QML_ConfidenceEllipsoid.semiMajorAxisLength", 1, true),
+    ("QML_ConfidenceEllipsoid.semiMinorAxisLength", 1, true),
+    (
+        "QML_ConfidenceEllipsoid.semiIntermediateAxisLength",
+        1,
+        true,
+    ),
+    ("SEARCH.oct_tree_integral", 3, false),
+    ("SEARCH.scatter_volume", 3, false),
+];
+
+/// Hyp value `x` of `key` in SI units (see [`HYP_UNITS`]).
+fn hyp_value(key: &str, x: f64) -> f64 {
+    match HYP_UNITS.iter().find(|(k, _, _)| *k == key) {
+        Some(&(_, _, true)) if x < 0.0 => x,
+        Some(&(_, power, _)) => x * m(1.0).powi(power),
+        None => x,
+    }
+}
+
 #[pyfunction]
 fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
     let events = py.detach(|| rs_parse_hyp(text)).map_err(value_error)?;
@@ -1100,9 +1245,20 @@ fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
             t.set_item(k, v)?;
         }
         d.set_item("text", t)?;
+        // a grid search's Pmax is a density (per km^3 in the file), an
+        // oct-tree's a likelihood without a volume
+        let grid_search = e
+            .text
+            .iter()
+            .any(|(k, t)| k == "SEARCH" && t.split_whitespace().next() == Some("GRID"));
         let v = PyDict::new(py);
         for (k, x) in &e.values {
             if !v.contains(k)? {
+                let x = if grid_search && k == "QUALITY.Pmax" {
+                    *x / m(m(m(1.0)))
+                } else {
+                    hyp_value(k, *x)
+                };
                 v.set_item(k, x)?;
             }
         }
@@ -1113,7 +1269,10 @@ fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
         arrival_columns(py, &p, &arr)?;
         p.set_item("prior_weight", p.get_item("weight")?)?;
         for (j, name) in PHASE_VALUES.iter().enumerate() {
-            let col: Vec<f64> = e.phases.iter().map(|x| x.1[j]).collect();
+            let mut col: Vec<f64> = e.phases.iter().map(|x| x.1[j]).collect();
+            if matches!(*name, "station_x" | "station_y" | "station_z" | "distance") {
+                to_m(&mut col);
+            }
             let key = match *name {
                 "ray_dip" => "takeoff_angle",
                 "tt_error" => "travel_time_error",
@@ -1235,9 +1394,10 @@ fn format_control(statements: Vec<(String, Bound<'_, PyDict>)>) -> PyResult<Stri
     Ok(text)
 }
 
-/// Inputs derived from a control file: ``layers`` ``(n, 7)``,
-/// ``model_grid`` (shape, origin, spacing, grid type) or None, ``mode``
-/// and ``angles`` (GTMODE) or None, ``stations`` (labels, ``(n, 3)`` km),
+/// Inputs derived from a control file, in metres and m/s: ``layers``
+/// ``(n, 7)`` (as ``vel2grid`` takes them), ``model_grid`` (shape, origin,
+/// spacing, grid type) or None, ``mode`` and ``angles`` (GTMODE) or None,
+/// ``stations`` (labels, ``(n, 3)`` m),
 /// ``projection`` (TRANS arguments), ``qual2err``, ``phase_ids`` and
 /// ``locate`` (keyword arguments of ``locate``, or None without the LOC
 /// statements it needs). ``INCLUDE`` files are read as ``parse_control``
@@ -1256,12 +1416,12 @@ fn control_inputs<'py>(
         .iter()
         .map(|l| {
             [
-                l.depth,
-                l.vp,
+                m(l.depth),
+                m(l.vp),
                 l.vp_grad,
-                l.vs,
+                m(l.vs),
                 l.vs_grad,
-                l.density,
+                l.density * KG_M3_PER_G_CM3,
                 l.density_grad,
             ]
         })
@@ -1276,7 +1436,12 @@ fn control_inputs<'py>(
     match c.model_grid() {
         Ok((g, t)) => d.set_item(
             "model_grid",
-            (g.shape.to_vec(), g.origin.to_vec(), g.spacing.to_vec(), t),
+            (
+                g.shape.to_vec(),
+                g.origin.map(m).to_vec(),
+                g.spacing.map(m).to_vec(),
+                t,
+            ),
         )?,
         Err(_) => d.set_item("model_grid", py.None())?,
     }
@@ -1302,7 +1467,7 @@ fn control_inputs<'py>(
         "station",
         st.iter().map(|s| s.label.clone()).collect::<Vec<_>>(),
     )?;
-    let xyz: Vec<f64> = st.iter().flat_map(|s| [s.x, s.y, s.z]).collect();
+    let xyz: Vec<f64> = st.iter().flat_map(|s| [m(s.x), m(s.y), m(s.z)]).collect();
     d.set_item(
         "station_xyz",
         Array2::from_shape_vec((st.len(), 3), xyz)
@@ -1336,8 +1501,8 @@ fn config_kwargs<'py>(py: Python<'py>, c: &LocateConfig) -> PyResult<Bound<'py, 
     let d = PyDict::new(py);
     let g = &c.grid;
     d.set_item("search_shape", g.shape.to_vec())?;
-    d.set_item("search_origin", g.origin.to_vec())?;
-    d.set_item("search_spacing", g.spacing.to_vec())?;
+    d.set_item("search_origin", g.origin.map(m).to_vec())?;
+    d.set_item("search_spacing", g.spacing.map(m).to_vec())?;
     let p = Params::of(c);
     p.dump(&d)?;
     // a control file's negative seed reads back as before (``CONTROL``)

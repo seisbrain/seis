@@ -22,6 +22,7 @@ from io_helpers import (
 )
 from obspy import Inventory, read_inventory
 
+import aseis
 import aseis.io as aio
 from aseis.core.grid import check_grid
 from aseis.core.relative import check_differential_times
@@ -185,7 +186,7 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
         got.load()
         xr.testing.assert_identical(got, time_grid())
         assert same_bits(got.values, time_grid().values)
-        assert got.attrs["spacing"] == (1.0, 1.0, 0.5)
+        assert got.attrs["spacing"] == (1000.0, 1000.0, 500.0)
         check_grid(got)
     # an unnamed grid stays unnamed; a Dataset of two grids stays a Dataset
     unnamed = time_grid().rename(None)
@@ -334,8 +335,7 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
     aio.write_stations(inv, tmp_path / "inv.xml")
     got = aio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
-    assert isinstance(aio.read_inventory(tmp_path / "inv.xml"), Inventory)
-    assert isinstance(stationxml.read_inventory(tmp_path / "inv.xml"), Inventory)
+    assert isinstance(aseis.read_inventory(tmp_path / "inv.xml"), Inventory)
 
 
 def test_stationxml_errors(tmp_path):
@@ -365,10 +365,9 @@ def test_quakeml_round_trip(tmp_path, synthetic, compression):
     aio.write_events(synthetic.catalog, path)
     got = aio.read_events(path)
     _tables_equal(got, to_tables(synthetic.catalog))
-    # the same from tables, and the picks alone
+    # the same from tables
     aio.write_events(got, tmp_path / "again.qml")
     _tables_equal(aio.read_events(tmp_path / "again.qml"), got)
-    pd.testing.assert_frame_equal(aio.read_picks(path), got.picks)
 
 
 def test_events_without_origins_are_kept(synthetic):

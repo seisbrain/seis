@@ -107,7 +107,8 @@ def write_inputs(
         first = min(times[offsets[e] : offsets[e + 1]])
         time = first if math.isnan(ev.origin_time) else UTCDateTime(ev.origin_time)
         lat, lon = _given(ev.latitude), _given(ev.longitude)
-        depth = _given(ev.model_depth)
+        # the file's km of the model depth (m)
+        depth = _given(ev.model_depth / 1000.0)
         if trials_on_terminator:
             header = summary_header(time, 0.0, 0.0, 0.0, event_number)
             given = not math.isnan(ev.origin_time)
@@ -144,7 +145,10 @@ def command_file(
     reading_error: float,
     commands: Sequence[str] = (),
 ) -> str:
-    """Return the Hypoinverse command (.hyp) file for a location run."""
+    """
+    Return the Hypoinverse command (.hyp) file for a location run
+    (``trial_depth`` in m, written in km).
+    """
     terminator = 1 if trials_on_terminator else 3
     lines = [
         "200 T 1900 0",
@@ -154,7 +158,7 @@ def command_file(
         "CRH 1 'aseis_p.crh'",
         "CRH 2 'aseis_s.crh'",
         "SAL 1 2",
-        f"ZTR {trial_depth:.2f} {'T' if fix_depth else 'F'}",
+        f"ZTR {trial_depth / 1000.0:.2f} {'T' if fix_depth else 'F'}",
         f"MIN {min_stations}",
         f"ERR {reading_error:.3f}",
         "ERF T",
@@ -211,8 +215,8 @@ def locate(
         models place stations on the model surface, and S travel times use
         the model's S velocities.
     trial_depth
-        Trial depth in km below the model top (ZTR command), used for
-        events without a catalog depth.
+        Trial depth in m below the model top (ZTR command, in km), used
+        for events without a catalog depth.
     fix_depth
         Hold each event's depth fixed at its trial depth: the catalog depth
         when used, else ``trial_depth``. The trials are then written to the
@@ -314,18 +318,20 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
     """
     The origin and arrival rows (`aseis.hypoinverse._catalog.results()`)
     of the archive events ``located`` (event row: archive event), their
-    readings matched to the picks.
+    readings matched to the picks. The archive's km become metres here.
     """
     events = sorted(located)
     sols = [located[e] for e in events]
     axes = np.array([s.principal_errors for s in sols], dtype=np.float64).reshape(
         len(sols), 3, 3
     )
+    km = ("depth", "model_depth", "erh", "erz", "min_distance")
     solutions = {
         "event": np.array(events, dtype=np.int64),
         "time": to_datetime64([s.time for s in sols]),
         **{
             key: np.array([getattr(s, attr) for s in sols], dtype=np.float64)
+            * (1000.0 if key in km else 1.0)
             for key, attr in (
                 ("latitude", "latitude"),
                 ("longitude", "longitude"),
@@ -341,7 +347,7 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
         },
         "error_azimuth": axes[:, :, 0],
         "error_dip": axes[:, :, 1],
-        "error_length": axes[:, :, 2],
+        "error_length": axes[:, :, 2] * 1000.0,
         "remark": [s.fix_flag for s in sols],
         "quality": [""] * len(sols),
     }
@@ -371,7 +377,7 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
                     # 9.99 s is the largest residual the archive can hold.
                     ("residual", math.nan if abs(resid) >= 9.99 else resid),
                     ("weight", weight),
-                    ("distance", ph.distance_km),
+                    ("distance", ph.distance_km * 1000.0),
                     ("azimuth", ph.azimuth),
                     ("takeoff", ph.takeoff),
                 ):

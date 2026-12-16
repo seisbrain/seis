@@ -28,15 +28,15 @@ from aseis.testing import make_synthetic_dataset
 pytestmark = requires_reference("hyp2000")
 
 TOLERANCE = dict(
-    horizontal=0.05,  # km
-    depth=0.1,  # km
+    horizontal=50.0,  # m
+    depth=100.0,  # m
     time=0.015,  # s
     rms=0.011,  # s: archive precision 0.01 s plus truncated times
     gap=2.0,  # degrees: integer azimuths in the original
-    error=0.03,  # km, plus 5 % of the size: errors scale with the RMS
+    error=30.0,  # m, plus 5 % of the size: errors scale with the RMS
     residual=0.025,  # s
     weight=0.01,
-    distance=0.1,  # km
+    distance=100.0,  # m
     azimuth=1.5,  # degrees: integer in the archive
     takeoff=2.0,  # degrees: integer in the archive
 )
@@ -47,7 +47,7 @@ def dataset(request):
     return make_synthetic_dataset(
         n_events=12,
         n_stations=20,
-        station_radius=60.0,
+        station_radius=60000.0,
         pick_noise=request.param,
         seed=7,
     )
@@ -67,8 +67,8 @@ def compare(ours, theirs, tol):
         assert o is not None and r is not None
         assert o.method_id.id.endswith("hypoinverse")
         dist = gps2dist_azimuth(o.latitude, o.longitude, r.latitude, r.longitude)[0]
-        check("horizontal", dist / 1e3)
-        check("depth", abs(o.depth - r.depth) / 1e3)
+        check("horizontal", dist)
+        check("depth", abs(o.depth - r.depth))
         check("time", abs(o.time - r.time))
         check("rms", abs(o.quality.standard_error - r.quality.standard_error))
         check("gap", abs(o.quality.azimuthal_gap - r.quality.azimuthal_gap))
@@ -78,7 +78,7 @@ def compare(ours, theirs, tol):
         )
         erz = (o.depth_errors.uncertainty, r.depth_errors.uncertainty)
         for x, y in (erh, erz):
-            check("error", max(abs(x - y) / 1e3 - 0.05 * y / 1e3, 0.0))
+            check("error", max(abs(x - y) - 0.05 * y, 0.0))
         mine = {str(x.pick_id): x for x in o.arrivals}
         assert len(mine) == len(r.arrivals)
         for y in r.arrivals:
@@ -88,7 +88,7 @@ def compare(ours, theirs, tol):
             assert y.time_residual is not None
             check("residual", abs(x.time_residual - y.time_residual))
             check("weight", abs(x.time_weight - y.time_weight))
-            check("distance", abs(x.distance - y.distance) * 111.19)
+            check("distance", abs(x.distance - y.distance) * 111190.0)
             check("azimuth", abs((x.azimuth - y.azimuth + 180) % 360 - 180))
             dt = abs(x.takeoff_angle - y.takeoff_angle)
             straddle = (x.takeoff_angle - 90) * (y.takeoff_angle - 90) < 0
@@ -174,7 +174,7 @@ def test_matches_reference(dataset, oracle, case, legacy):
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
     tol = dict(TOLERANCE, gap=1.0) if legacy else dict(TOLERANCE)
     if options.get("fix_depth"):
-        # Catalog depths are 2 km off the truth: residuals are large and
+        # Catalog depths are 2000 m off the truth: residuals are large and
         # weights lie on the residual taper, where 0.01 s of residual moves
         # a weight by up to 0.05 (as tests/differential.rs fixed cases).
         tol["weight"] = 0.12
@@ -220,7 +220,9 @@ LETTER_CASES = {
         {" ", "#"},
     ),
     "sparse": (
-        dict(n_stations=5, station_radius=200.0, event_radius=5.0, pick_noise=0.6),
+        dict(
+            n_stations=5, station_radius=200000.0, event_radius=5000.0, pick_noise=0.6
+        ),
         {},
         {},
         [],
@@ -304,19 +306,19 @@ def one_event():
 
 
 def solution(cat):
-    """(latitude, longitude, depth in km, depth datum in m) or None."""
+    """(latitude, longitude, depth and depth datum in m) or None."""
     o = origin_table(cat).query("preferred")
     if o.empty:
         return None
     (row,) = o.itertuples()
-    return row.latitude, row.longitude, row.depth / 1e3, row.depth_datum
+    return row.latitude, row.longitude, row.depth, row.depth_datum
 
 
 def assert_close(ours, theirs):
     assert (ours is None) == (theirs is None), (ours, theirs)
     if ours is None:
         return
-    dist = gps2dist_azimuth(ours[0], ours[1], theirs[0], theirs[1])[0] / 1e3
+    dist = gps2dist_azimuth(ours[0], ours[1], theirs[0], theirs[1])[0]
     assert dist <= TOLERANCE["horizontal"], (ours, theirs)
 
 
@@ -372,8 +374,8 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
         assert_close(ours, theirs)
         assert abs(ours[2] - theirs[2]) <= TOLERANCE["depth"]
         results.append(ours)
-    moved = gps2dist_azimuth(*results[0][:2], *results[1][:2])[0] / 1e3
-    assert moved > 0.3, moved
+    moved = gps2dist_azimuth(*results[0][:2], *results[1][:2])[0]
+    assert moved > 300.0, moved
 
 
 @pytest.mark.parametrize(

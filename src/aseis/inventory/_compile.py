@@ -308,10 +308,6 @@ class Unrecognised(Exception):
 def _inventories(inventory: Any) -> list:
     if isinstance(inventory, Inventory | Network):
         return [inventory]
-    if isinstance(inventory, str):
-        from aseis.inventory._inventory import read_inventory
-
-        return [read_inventory(inventory)]
     try:
         items = list(inventory)
     except TypeError:

@@ -35,8 +35,8 @@ def first_arrival(
 
     Rays are traced through the constant-velocity layers of ``model`` (a 1D
     model, `aseis.core.velocity.layered_model()`) from a
-    source at ``source_depth`` km to a receiver at ``receiver_depth`` km and
-    epicentral ``distance`` km (flat earth). Direct waves and head waves
+    source at ``source_depth`` m to a receiver at ``receiver_depth`` m and
+    epicentral ``distance`` m (flat earth). Direct waves and head waves
     along every faster interface below the source are considered. The
     takeoff angle follows QuakeML: degrees from the downward vertical, so
     upgoing rays have angles above 90.

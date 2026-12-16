@@ -12,24 +12,25 @@ from obspy.geodetics import gps2dist_azimuth
 
 from aseis.core import grid as G
 from aseis.core.proj import Projection
-from aseis.core.velocity import layered_model_from_vp_vs
+from aseis.core.velocity import layered_model
 from aseis.nonlinloc import travel_time_angle_grids, travel_time_grids
 
-MODEL = layered_model_from_vp_vs(depth=[0.0, 5.0, 20.0], vp=[5.0, 6.0, 6.8], vp_vs=1.75)
+VP = np.array([5000.0, 6000.0, 6800.0])
+MODEL = layered_model([0.0, 5000.0, 20000.0], VP, VP / 1.75)
 PROJECTION = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 0.0")
-#: Search grid ``(shape, origin, spacing)`` around the stations (km).
-SEARCH = ([21, 21, 13], [-10.0, -10.0, -1.0], [1.0, 1.0, 1.0])
+#: Search grid ``(shape, origin, spacing)`` around the stations (m).
+SEARCH = ([21, 21, 13], [-10000.0, -10000.0, -1000.0], [1000.0, 1000.0, 1000.0])
 
 
 def is_mapped(a: np.ndarray) -> bool:
-    """True for a read-only array memory-mapped by :func:`aseis.core.grid.read_grid`."""
+    """True for a read-only array memory-mapped by :func:`aseis.io.read_grid`."""
     base = a
     while isinstance(base, np.ndarray) and base.base is not None:
         base = base.base
     return type(base).__name__ == "MappedBuffer" and not a.flags.writeable
 
 
-def stations(n: int = 8, radius: float = 15.0) -> pd.DataFrame:
+def stations(n: int = 8, radius: float = 15000.0) -> pd.DataFrame:
     """Stations on a ring around (40, -120), one at 300 m elevation."""
     az = np.linspace(0.0, 360.0, n, endpoint=False) + 7.0
     lat, lon = PROJECTION.to_latlon(
@@ -50,15 +51,15 @@ def small_grids(mode: str = "2D", *, angles: bool = True, **kw) -> dict:
     """Travel-time grids of the test model for :func:`stations`, by
     ``(label, phase)``, with take-off angles (Datasets) unless ``angles``
     is False (DataArrays)."""
-    kw.setdefault("grid_spacing", 0.5)
-    kw.setdefault("max_depth", 14.0)
-    kw.setdefault("margin", 8.0)
+    kw.setdefault("grid_spacing", 500.0)
+    kw.setdefault("max_depth", 14000.0)
+    kw.setdefault("margin", 8000.0)
     compute = travel_time_angle_grids if angles else travel_time_grids
     return compute(stations(), MODEL, projection=PROJECTION, mode=mode, **kw)
 
 
 def pick_arrays(grids, hypocenters, origin_times, error=0.05):
-    """Exact pick columns of events at ``hypocenters`` (km) from ``grids``."""
+    """Exact pick columns of events at ``hypocenters`` (m) from ``grids``."""
     station, phase, time, err, offsets = [], [], [], [], [0]
     for h, t0 in zip(hypocenters, origin_times, strict=True):
         for (label, p), g in grids.items():
@@ -78,10 +79,10 @@ def pick_arrays(grids, hypocenters, origin_times, error=0.05):
     )
 
 
-def epicentral_km(lat1, lon1, lat2, lon2) -> float:
-    """Distance (km) between two points."""
+def epicentral_m(lat1, lon1, lat2, lon2) -> float:
+    """Distance (m) between two points."""
     assert all(math.isfinite(v) for v in (lat1, lon1, lat2, lon2))
-    return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0] / 1000.0
+    return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0]
 
 
 #: Characters of the random text of :meth:`Draws.text` with a generator.

@@ -251,7 +251,6 @@ reference:
       contents:
         - io.read_stations
         - io.read_events
-        - io.read_picks
         - io.read_differential_times
         - io.read_velocity_model
         - io.read_grid
@@ -291,8 +290,6 @@ reference:
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
         - core.velocity.layered_model
-        - core.velocity.layered_model_from_vp_vs
-        - core.velocity.layered_model_from_table
         - core.velocity.layered_model_from_profile
         - core.velocity.check_layered_model
         - core.velocity.check_velocity_model
@@ -315,8 +312,6 @@ reference:
         - core.velocity.check_velocity_grid
         - core.proj.as_projection
         - core.grid.make_grid
-        - core.grid.read_grid
-        - core.grid.write_grid
         - core.grid.check_grid
         - core.grid.time_dataset
         - core.grid.interpolate

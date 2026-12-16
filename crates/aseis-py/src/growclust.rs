@@ -10,9 +10,13 @@
 //! unknown parameters included (``"<name>: unknown parameter"``), raises
 //! ``ValueError``.
 //!
-//! Units: depths and distances in km, positive down, below sea level (a
-//! ``datum`` moves only the top of the velocity model); station elevations
-//! in m; times in s; angles in degrees.
+//! Units: SI base units, as everywhere in aseis: depths and distances in
+//! m, positive down, below sea level (a ``datum``, m above sea level,
+//! moves only the top of the velocity model); velocities in m/s; ray
+//! parameters in s/m; times in s; angles in degrees. The crate works in
+//! km: this module converts every length, velocity and ray parameter at
+//! the boundary (`crate::common::units`), scalars as they are parsed and
+//! arrays as they are read or filled.
 //!
 //! The relocations and the table builds run on aseis's rayon pool
 //! (``common::detach``). ``DEFAULTS`` holds every parameter's default,
@@ -25,7 +29,7 @@ use aseis_growclust::{
     ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
     TravelTimeTables, VelocityModel, VzModelType,
 };
-use numpy::ndarray::{Array2, ArrayView, Dimension, aview1};
+use numpy::ndarray::{Array1, Array2, ArrayView, ArrayView1, Dimension, aview1};
 use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
@@ -33,6 +37,7 @@ use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use crate::common::grid::Grid3;
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
+use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{Addresses, Columns, columns, detach, functions, settings, value_error, view};
 
 /// ``ValueError("<name>: <why>")``.
@@ -40,16 +45,43 @@ fn bad(name: &str, why: impl std::fmt::Display) -> PyErr {
     value_error(format!("{name}: {why}"))
 }
 
-// The parameters, named as the fields of `Config`. `norm`, `samp_type`,
-// `vzmodel_type` and `tdif_fmt` take the original's integer codes;
-// `datum` is the elevation of the model top: ``"zero"`` (the default),
-// ``"stations"`` (the mean elevation of the stations that the differential
-// times use) or a value in km; event depths stay below elevation 0.
+/// A ray parameter setting in s/m (the crate's s/km).
+struct PerMetre(f64);
+
+impl From<f64> for PerMetre {
+    fn from(per_km: f64) -> Self {
+        Self(km(per_km))
+    }
+}
+
+impl From<PerMetre> for f64 {
+    fn from(v: PerMetre) -> Self {
+        m(v.0)
+    }
+}
+
+impl Setting for PerMetre {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        f64::get(value, name).map(Self)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.put(py)
+    }
+}
+
+// The parameters, named as the fields of `Config`, lengths in m and
+// `rayparam_min` in s/m. `norm`, `samp_type`, `vzmodel_type` and
+// `tdif_fmt` take the original's integer codes; `datum` is the elevation
+// of the model top: ``"zero"`` (the default), ``"stations"`` (the mean
+// elevation of the stations that the differential times use) or a value
+// in m; event depths stay below elevation 0.
 settings! { Config {
-    vpvs_factor, rayparam_min, tt_dep0, tt_dep1, tt_ddep, tt_del0, tt_del1, tt_ddel, rmin,
-    delmax, rmsmax, rpsavgmin, rmincut, distmax, distmax2, hshiftmax, vshiftmax, rmedmax,
-    boxwid, tdifmax, ngoodmin, nboot, nbranch_min, nclustshiftmin, nit, norm, samp_type,
-    vzmodel_type, tdif_fmt, p_only, seed, datum,
+    vpvs_factor, rayparam_min as PerMetre, tt_dep0 as Metres, tt_dep1 as Metres,
+    tt_ddep as Metres, tt_del0 as Metres, tt_del1 as Metres, tt_ddel as Metres, rmin,
+    delmax as Metres, rmsmax, rpsavgmin, rmincut, distmax as Metres, distmax2 as Metres,
+    hshiftmax as Metres, vshiftmax as Metres, rmedmax, boxwid as Metres, tdifmax, ngoodmin,
+    nboot, nbranch_min, nclustshiftmin, nit, norm, samp_type, vzmodel_type, tdif_fmt, p_only,
+    seed, datum,
 } }
 
 // The GrowClust3D options of `relocate_3d`.
@@ -82,13 +114,13 @@ impl Setting for Datum {
                 other => Err(bad(name, format!("unknown datum {other:?}"))),
             };
         }
-        f64::get(value, name).map(Datum::Km)
+        f64::get(value, name).map(|v| Datum::Km(km(v)))
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match self {
             Datum::Zero => "zero".to_string().put(py),
             Datum::MeanStationElevation => "stations".to_string().put(py),
-            Datum::Km(km) => km.put(py),
+            Datum::Km(d) => m(*d).put(py),
         }
     }
 }
@@ -148,18 +180,42 @@ fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<(
 
 /// Travel-time tables of a layered model (GrowClust VZFILLIN and DEPTABLE).
 ///
-/// ``depth`` (km below the model top, or radius with ``vzmodel_type=2``),
-/// ``vp`` and ``vs`` (km/s, 0 to use ``vp / vpvs_factor``) are points of
+/// ``depth`` (m below the model top, or radius with ``vzmodel_type=2``),
+/// ``vp`` and ``vs`` (m/s, 0 to use ``vp / vpvs_factor``) are points of
 /// the model. The grid and ray-parameter cut come from the keyword
 /// parameters (``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``,
-/// ``tt_del1``, ``tt_ddel`` in km, ``rayparam_min``, ``vpvs_factor``,
-/// ``vzmodel_type``); other parameters are accepted and ignored. ``grid``
-/// gives the six grid parameters the tables were built with.
+/// ``tt_del1``, ``tt_ddel`` in m, ``rayparam_min`` in s/m,
+/// ``vpvs_factor``, ``vzmodel_type``); other parameters are accepted and
+/// ignored. ``grid`` gives the six grid parameters the tables were built
+/// with.
 #[pyclass(frozen, name = "TravelTimeTables", module = "aseis._aseis.growclust")]
-struct PyTables(Arc<TravelTimeTables>, TableGrid);
+struct PyTables(Arc<TravelTimeTables>, TableGrid, TableAxes);
 
-/// The grid parameters of a table build (``tt_dep0`` ... ``tt_ddel``, km),
-/// in the order of [`TableGrid::NAMES`].
+/// The table axes and the interpolated model in m and m/s, lent to numpy
+/// (the crate's tables are in km).
+struct TableAxes {
+    distance: Vec<f64>,
+    depth: Vec<f64>,
+    fine_depth: Vec<f64>,
+    fine_vp: Vec<f64>,
+    fine_vs: Vec<f64>,
+}
+
+impl TableAxes {
+    fn of(t: &TravelTimeTables) -> Self {
+        let metres = |v: &[f64]| v.iter().map(|&x| m(x)).collect();
+        Self {
+            distance: metres(&t.p.distance),
+            depth: metres(&t.p.depth),
+            fine_depth: metres(&t.fine_model.depth),
+            fine_vp: metres(&t.fine_model.vp),
+            fine_vs: metres(&t.fine_model.vs),
+        }
+    }
+}
+
+/// The grid parameters of a table build (``tt_dep0`` ... ``tt_ddel``, km
+/// as the crate holds them), in the order of [`TableGrid::NAMES`].
 #[derive(Clone, Copy)]
 struct TableGrid([f64; 6]);
 
@@ -197,7 +253,8 @@ impl TableGrid {
                     format!(
                         "{:?} differs from the tables' {:?} (the tables fix the grid: build them \
                          with the grid parameters instead)",
-                        given.0[k], self.0[k]
+                        m(given.0[k]),
+                        m(self.0[k])
                     ),
                 ));
             }
@@ -234,37 +291,44 @@ impl PyTables {
         params: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let (cfg, _) = config(params, false, None)?;
+        let n = aseis_growclust::MAX_FINE_POINTS;
+        let (depth, vp, vs) = (
+            km_bounded("the number of model points", view(&depth, "depth")?, n)?,
+            km_bounded("the number of model points", view(&vp, "vp")?, n)?,
+            km_bounded("the number of model points", view(&vs, "vs")?, n)?,
+        );
         let model = VelocityModel {
-            depth: view(&depth, "depth")?,
-            vp: view(&vp, "vp")?,
-            vs: view(&vs, "vs")?,
+            depth: depth.view(),
+            vp: vp.view(),
+            vs: vs.view(),
         };
         let t = detach(py, || TravelTimeTables::build(&model, &cfg))?.map_err(value_error)?;
-        Ok(Self(Arc::new(t), TableGrid::of(&cfg)))
+        let axes = TableAxes::of(&t);
+        Ok(Self(Arc::new(t), TableGrid::of(&cfg), axes))
     }
 
     /// The grid parameters the tables were built with: a dict of
     /// ``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1`` and
-    /// ``tt_ddel`` (km), as given (``depth`` and ``distance`` are the nodes).
+    /// ``tt_ddel`` (m), as given (``depth`` and ``distance`` are the nodes).
     #[getter]
     fn grid<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = PyDict::new(py);
         for (name, value) in TableGrid::NAMES.iter().zip(self.1.0) {
-            d.set_item(name, value)?;
+            d.set_item(name, m(value))?;
         }
         Ok(d)
     }
 
-    /// Distances (km) of the table rows.
+    /// Distances (m) of the table rows.
     #[getter]
     fn distance<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(aview1(&slf.get().0.p.distance), slf)
+        lend(aview1(&slf.get().2.distance), slf)
     }
 
-    /// Source depths (km) of the table columns.
+    /// Source depths (m) of the table columns.
     #[getter]
     fn depth<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(aview1(&slf.get().0.p.depth), slf)
+        lend(aview1(&slf.get().2.depth), slf)
     }
 
     /// P travel times (s), shape ``(n_distances, n_depths)``; 0 where no
@@ -280,7 +344,7 @@ impl PyTables {
         lend(table_view(&slf.get().0.s), slf)
     }
 
-    /// The interpolated model: ``(depth, vp, vs)`` (km, km/s).
+    /// The interpolated model: ``(depth, vp, vs)`` (m, m/s).
     #[getter]
     #[allow(clippy::type_complexity)]
     fn fine_model<'py>(
@@ -290,11 +354,11 @@ impl PyTables {
         Bound<'py, PyArray1<f64>>,
         Bound<'py, PyArray1<f64>>,
     ) {
-        let m = &slf.get().0.fine_model;
+        let a = &slf.get().2;
         (
-            lend(aview1(&m.depth), slf),
-            lend(aview1(&m.vp), slf),
-            lend(aview1(&m.vs), slf),
+            lend(aview1(&a.fine_depth), slf),
+            lend(aview1(&a.fine_vp), slf),
+            lend(aview1(&a.fine_vs), slf),
         )
     }
 }
@@ -303,7 +367,7 @@ impl PyTables {
 /// ``fmt`` (``evlist_fmt``: 0 = evlist, 1 = phase-file event lines, 2 =
 /// GrowClust catalog, 3 = HypoInverse-like). ``path`` names the file in
 /// errors. Returns columns ``id`` (int64), ``time`` (s since 1970),
-/// ``latitude``, ``longitude``, ``depth`` (km, as written) and
+/// ``latitude``, ``longitude``, ``depth`` (m; km in the file) and
 /// ``magnitude``.
 #[pyfunction]
 #[pyo3(signature = (text, fmt, path = "<event list>"))]
@@ -313,9 +377,10 @@ fn parse_event_list<'py>(
     fmt: i64,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let e = py
+    let mut e = py
         .detach(|| aseis_growclust::io::parse_event_list(text, fmt, path))
         .map_err(value_error)?;
+    to_m(&mut e.depth);
     let out = Columns::new(py);
     out.put("id", e.id)?
         .put("time", e.time)?
@@ -372,8 +437,8 @@ fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'p
 }
 
 /// Parse a GrowClust velocity model (``fin_vzmdl``): one ``depth vp vs``
-/// line per point (km, km/s; Vs 0 means Vp / vpvs_factor). Returns
-/// columns ``depth``, ``vp`` and ``vs`` as written.
+/// line per point (km, km/s in the file; Vs 0 means Vp / vpvs_factor).
+/// Returns columns ``depth`` (m), ``vp`` and ``vs`` (m/s).
 #[pyfunction]
 #[pyo3(signature = (text, path = "<velocity model>"))]
 fn parse_velocity_model<'py>(
@@ -381,30 +446,37 @@ fn parse_velocity_model<'py>(
     text: &str,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let m = py
+    let mut v = py
         .detach(|| aseis_growclust::io::parse_velocity_model(text, path))
         .map_err(value_error)?;
+    for c in [&mut v.depth, &mut v.vp, &mut v.vs] {
+        to_m(c);
+    }
     let out = Columns::new(py);
-    out.put("depth", m.depth)?
-        .put("vp", m.vp)?
-        .put("vs", m.vs)?;
+    out.put("depth", v.depth)?
+        .put("vp", v.vp)?
+        .put("vs", v.vs)?;
     Ok(out.into_dict())
 }
 
 /// Parse a GrowClust relocated catalog (the text of ``fout_cat``, e.g.
 /// ``out.growclust_cat``; fixed columns). Returns columns ``time`` (s since
-/// 1970), ``id``, ``latitude``, ``longitude``, ``depth`` (km, as written),
+/// 1970), ``id``, ``latitude``, ``longitude``, ``depth`` (m),
 /// ``magnitude``, ``qid`` (the event's 1-based serial number),
 /// ``cluster``, ``cluster_size`` (the file's ``nbranch``), ``n_pairs``,
 /// ``n_dt_p``, ``n_dt_s``, ``rms_p``, ``rms_s`` (s), ``mad_h``, ``mad_z``
-/// (km), ``mad_t`` (s), ``latitude_cat``, ``longitude_cat`` and
-/// ``depth_cat`` (the input catalog's location), all as written.
+/// (m), ``mad_t`` (s), ``latitude_cat``, ``longitude_cat`` and
+/// ``depth_cat`` (m; the input catalog's location), as written but with
+/// the file's km in m.
 #[pyfunction]
 #[pyo3(signature = (text, path = "<catalog>"))]
 fn parse_catalog<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let c = py
+    let mut c = py
         .detach(|| aseis_growclust::io::parse_catalog(text, path))
         .map_err(value_error)?;
+    for v in [&mut c.depth, &mut c.mad_h, &mut c.mad_z, &mut c.depth_cat] {
+        to_m(v);
+    }
     let out = Columns::new(py);
     out.put("time", c.time)?
         .put("id", c.id)?
@@ -432,10 +504,11 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound
 /// Parse a GrowClust cluster file (the text of ``fout_clust``, e.g.
 /// ``out.growclust_clust``). Returns a dict of two column dicts:
 /// ``clusters``, one row per header (``cluster``, ``size``, centroid
-/// ``latitude``, ``longitude``, ``depth`` (km) and ``time_offset`` (s)),
+/// ``latitude``, ``longitude``, ``depth`` (m) and ``time_offset`` (s)),
 /// and ``members``, one row per event line (``cluster``, ``qid``, ``id``,
-/// ``latitude``, ``longitude``, ``depth`` (km), ``x``, ``y``, ``z`` (km
-/// from the centroid) and ``depth_cat``), all as written.
+/// ``latitude``, ``longitude``, ``depth`` (m), ``x``, ``y``, ``z`` (m
+/// from the centroid) and ``depth_cat`` (m)), as written but with the
+/// file's km in m.
 #[pyfunction]
 #[pyo3(signature = (text, path = "<clusters>"))]
 fn parse_clusters<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -449,26 +522,26 @@ fn parse_clusters<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Boun
         .put("size", h.iter().map(|x| x.size).collect::<Vec<_>>())?
         .put("latitude", h.iter().map(|x| x.lat).collect::<Vec<_>>())?
         .put("longitude", h.iter().map(|x| x.lon).collect::<Vec<_>>())?
-        .put("depth", h.iter().map(|x| x.depth).collect::<Vec<_>>())?
+        .put("depth", h.iter().map(|x| m(x.depth)).collect::<Vec<_>>())?
         .put(
             "time_offset",
             h.iter().map(|x| x.time_offset).collect::<Vec<_>>(),
         )?;
     let members = Columns::new(py);
-    let m = &c.members;
+    let e = &c.members;
     members
-        .put("cluster", m.iter().map(|x| x.cluster).collect::<Vec<_>>())?
-        .put("qid", m.iter().map(|x| x.qid).collect::<Vec<_>>())?
-        .put("id", m.iter().map(|x| x.id).collect::<Vec<_>>())?
-        .put("latitude", m.iter().map(|x| x.lat).collect::<Vec<_>>())?
-        .put("longitude", m.iter().map(|x| x.lon).collect::<Vec<_>>())?
-        .put("depth", m.iter().map(|x| x.depth).collect::<Vec<_>>())?
-        .put("x", m.iter().map(|x| x.xyz[0]).collect::<Vec<_>>())?
-        .put("y", m.iter().map(|x| x.xyz[1]).collect::<Vec<_>>())?
-        .put("z", m.iter().map(|x| x.xyz[2]).collect::<Vec<_>>())?
+        .put("cluster", e.iter().map(|x| x.cluster).collect::<Vec<_>>())?
+        .put("qid", e.iter().map(|x| x.qid).collect::<Vec<_>>())?
+        .put("id", e.iter().map(|x| x.id).collect::<Vec<_>>())?
+        .put("latitude", e.iter().map(|x| x.lat).collect::<Vec<_>>())?
+        .put("longitude", e.iter().map(|x| x.lon).collect::<Vec<_>>())?
+        .put("depth", e.iter().map(|x| m(x.depth)).collect::<Vec<_>>())?
+        .put("x", e.iter().map(|x| m(x.xyz[0])).collect::<Vec<_>>())?
+        .put("y", e.iter().map(|x| m(x.xyz[1])).collect::<Vec<_>>())?
+        .put("z", e.iter().map(|x| m(x.xyz[2])).collect::<Vec<_>>())?
         .put(
             "depth_cat",
-            m.iter().map(|x| x.depth_cat).collect::<Vec<_>>(),
+            e.iter().map(|x| m(x.depth_cat)).collect::<Vec<_>>(),
         )?;
     let out = Columns::new(py);
     out.put_value("clusters", heads.into_dict())?
@@ -476,7 +549,34 @@ fn parse_clusters<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Boun
     Ok(out.into_dict())
 }
 
+/// `out` with every length but `datum_km` in m (the crate's are km).
+fn to_metres(mut out: Output) -> Output {
+    let e = &mut out.events;
+    for v in [
+        &mut e.depth,
+        &mut e.x_km,
+        &mut e.y_km,
+        &mut e.z_km,
+        &mut e.mad_h,
+        &mut e.mad_z,
+        &mut e.se_h,
+        &mut e.se_z,
+        &mut out.clusters.depth,
+        &mut out.merges.ddep,
+        &mut out.merges.distance,
+    ] {
+        to_m(v);
+    }
+    if let Some(b) = &mut out.bootstrap {
+        to_m(&mut b.depth);
+        to_m(&mut b.depth_mean);
+    }
+    out
+}
+
+/// The result dict of `out`, lengths in m.
 fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py, PyDict>> {
+    let out = to_metres(out);
     let events = columns!(py, out.events;
         event_index, "latitude" => lat, "longitude" => lon, depth, time, time_offset,
         cluster, cluster_size, "x" => x_km, "y" => y_km, "z" => z_km, n_pairs, n_dt_p, n_dt_s, rms, rms_p, rms_s,
@@ -509,7 +609,7 @@ fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py
         .put_value("clusters", clusters.into_dict())?
         .put_value("merges", merges.into_dict())?
         .put_value("summary", summary.into_dict())?
-        .put_value("datum", out.datum_km)?
+        .put_value("datum", m(out.datum_km))?
         .put_value("warnings", out.warnings)?;
     match out.bootstrap {
         None => {
@@ -561,14 +661,22 @@ struct Inputs<'a> {
 }
 
 impl<'py> Arrays<'py> {
-    /// The views of the arrays, their data addresses recorded in `a`.
-    fn inputs(&self, a: &mut Addresses) -> PyResult<Inputs<'_>> {
+    /// The event depths in km (the input is m), the input's data address
+    /// recorded in `a`.
+    fn depth_km(&self, a: &mut Addresses) -> PyResult<Array1<f64>> {
+        let depth = a.view(&self.depth, "depth")?;
+        km_bounded("the number of events", depth, aseis_growclust::MAX_EVENTS)
+    }
+
+    /// The views of the arrays, their data addresses recorded in `a`, with
+    /// the event depths `depth` (km, [`Arrays::depth_km`]).
+    fn inputs<'a>(&'a self, a: &mut Addresses, depth: ArrayView1<'a, f64>) -> PyResult<Inputs<'a>> {
         Ok(Inputs {
             events: Events {
                 time: a.view(&self.time, "time")?,
                 lat: a.view(&self.latitude, "latitude")?,
                 lon: a.view(&self.longitude, "longitude")?,
-                depth: a.view(&self.depth, "depth")?,
+                depth,
             },
             stations: Stations {
                 lat: a.view(&self.station_latitude, "station_latitude")?,
@@ -591,7 +699,7 @@ impl<'py> Arrays<'py> {
 /// algorithm).
 ///
 /// Events: origin ``time`` (s, any epoch), ``latitude``, ``longitude``
-/// (degrees) and ``depth`` (km below sea level; a ``datum`` moves only the
+/// (degrees) and ``depth`` (m below sea level; a ``datum`` moves only the
 /// top of the velocity model, never the depths given or returned).
 /// Stations: ``station_latitude``, ``station_longitude`` (degrees) and
 /// ``station_elevation`` (m; only used with ``datum="stations"``).
@@ -602,11 +710,11 @@ impl<'py> Arrays<'py> {
 /// ``rmincut`` select on). The travel-time tables come from ``tables``
 /// (a ``TravelTimeTables``, whose grid is fixed: a grid parameter given
 /// with it must equal the tables' ``grid``) or are built from
-/// ``model_depth`` (km), ``model_vp`` and ``model_vs`` (km/s) on the grid
+/// ``model_depth`` (m), ``model_vp`` and ``model_vs`` (m/s) on the grid
 /// of the parameters.
 ///
 /// Returns a dict with column dicts ``events`` (one row per input event;
-/// depths in km as the input), ``clusters``, ``merges``, a ``summary``
+/// lengths in m), ``clusters``, ``merges``, a ``summary``
 /// dict, ``bootstrap`` (None, or resampled locations of shape
 /// ``(nboot, n_events)`` and per-event statistics), ``datum``,
 /// ``warnings`` and ``settings`` (every parameter as resolved, named as the
@@ -660,11 +768,12 @@ fn relocate<'py>(
         rxcor,
     };
     let mut addresses = Addresses::new(_debug_input_addresses);
+    let depth = arrays.depth_km(&mut addresses)?;
     let Inputs {
         events,
         stations,
         dts,
-    } = arrays.inputs(&mut addresses)?;
+    } = arrays.inputs(&mut addresses, depth.view())?;
     let nq = events.len();
     let out = match (&tables, &model_depth, &model_vp, &model_vs) {
         (Some(t), None, None, None) => {
@@ -676,10 +785,28 @@ fn relocate<'py>(
             })?
         }
         (None, Some(d), Some(p), Some(s)) => {
+            let n = aseis_growclust::MAX_FINE_POINTS;
+            let (d, p, s) = (
+                km_bounded(
+                    "the number of model points",
+                    addresses.view(d, "model_depth")?,
+                    n,
+                )?,
+                km_bounded(
+                    "the number of model points",
+                    addresses.view(p, "model_vp")?,
+                    n,
+                )?,
+                km_bounded(
+                    "the number of model points",
+                    addresses.view(s, "model_vs")?,
+                    n,
+                )?,
+            );
             let model = VelocityModel {
-                depth: addresses.view(d, "model_depth")?,
-                vp: addresses.view(p, "model_vp")?,
-                vs: addresses.view(s, "model_vs")?,
+                depth: d.view(),
+                vp: p.view(),
+                vs: s.view(),
             };
             detach(py, || {
                 aseis_growclust::relocate(&events, &stations, &dts, &model, &cfg)
@@ -732,12 +859,13 @@ fn grid_arrays<'py>(grids: &Bound<'py, PyList>) -> PyResult<Vec<GridSpec<'py>>> 
             Ok("distance") => GridKind::Distance,
             _ => return Err(bad(&name, "kind must be 'volume' or 'distance'")),
         };
+        // m in, km for the crate
         let triple = |i: usize, what: &str| -> PyResult<[f64; 3]> {
             let v: (f64, f64, f64) = t
                 .get_item(i)?
                 .extract()
                 .map_err(|_| bad(&name, format!("{what} must be three numbers")))?;
-            Ok([v.0, v.1, v.2])
+            Ok([km(v.0), km(v.1), km(v.2)])
         };
         let scale: f64 = t
             .get_item(4)?
@@ -788,13 +916,13 @@ fn grid_index(
 /// ``tables`` (1-D, by epicentral distance) or from ``grids``.
 ///
 /// The event, station and differential-time arrays are those of
-/// `relocate()` (depths in km below sea level; the grids define their
+/// `relocate()` (depths in m below sea level; the grids define their
 /// own vertical reference, so there is no datum). ``grids`` is a list of
 /// ``(values, kind, origin, spacing, scale)``: ``values`` a 3-D float64 or
 /// float32 array of travel times (s), read in place; ``kind``
 /// ``"volume"`` (axes x, y, depth in the projected frame) or
 /// ``"distance"`` (shape ``(1, n_distance, n_depth)``, by distance from the
-/// station); ``origin`` and ``spacing`` (km) of the three axes; ``scale`` a
+/// station); ``origin`` and ``spacing`` (m) of the three axes; ``scale`` a
 /// factor applied to the values. ``p_grid`` and ``s_grid`` give the grid
 /// index of each station (-1 for none; a missing phase uses the other
 /// phase's grid scaled by ``vpvs_factor``). ``maxlink``, ``nbeststa``,
@@ -856,11 +984,12 @@ fn relocate_3d<'py>(
         None => Vec::new(),
     };
     let mut addresses = Addresses::new(_debug_input_addresses);
+    let depth = arrays.depth_km(&mut addresses)?;
     let Inputs {
         events,
         stations,
         dts,
-    } = arrays.inputs(&mut addresses)?;
+    } = arrays.inputs(&mut addresses, depth.view())?;
     let mut station_grids = StationGrids::default();
     for (k, (a, kind, origin, spacing, scale)) in specs.iter().enumerate() {
         let name = format!("grids[{k}]");

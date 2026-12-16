@@ -4,8 +4,9 @@ Waldhauser, 06/2012, extending USGS Open-File Report 01-113):
 station.dat, phase.dat, event.dat, dt.ct, dt.cc, ph2dt.inp, hypoDD.inp
 and the outputs hypoDD.reloc (and .loc), hypoDD.res and hypoDD.sta.
 
-Tables are pandas DataFrames with times in s since 1970 (UTC), depths in
-km as written in the files, elevations in m and phases as "P" or "S".
+Tables are pandas DataFrames with times in s since 1970 (UTC), depths,
+distances and location errors in m (the files' km converted on reading and
+writing), velocities in m/s, elevations in m and phases as "P" or "S".
 Differential time tables refer to events by id and to stations by code.
 """
 
@@ -154,8 +155,8 @@ def read_events(path: PathLike) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        Columns id, time (s since 1970), latitude, longitude, depth (km), magnitude,
-        horizontal_error, depth_error (km) and rms (s).
+        Columns id, time (s since 1970), latitude, longitude, depth (m), magnitude,
+        horizontal_error, depth_error (m) and rms (s).
     """
     d = _hypodd.parse_events(_read(path))
     return pd.DataFrame({k: d[k] for k in ("id", *EVENT_FLOATS)})
@@ -424,7 +425,7 @@ def read_hypodd_inp(path: PathLike) -> dict:
     dict
         ``files`` (file names by key: dt_cc, dt_ct, events, stations, loc, reloc, sta,
         res, src; None when not given), ``data`` ("cc", "ct" or "both"), ``model_top``
-        (km), ``model_vp``, ``model_vs`` (km/s) and the parameters of
+        (m), ``model_vp``, ``model_vs`` (m/s) and the parameters of
         `aseis.hypodd.relocate_arrays()`. `read_inputs()` reads the files too.
     """
     return dict(_hypodd.parse_hypodd_inp(_read(path)))
@@ -443,11 +444,11 @@ def write_hypodd_inp(
     files : dict
         File names by key, as `read_hypodd_inp()` gives them.
     model_top : array_like
-        Layer tops (km).
+        Layer tops (m).
     model_vp : array_like
-        P velocities (km/s).
+        P velocities (m/s).
     model_vs : array_like
-        S velocities (km/s).
+        S velocities (m/s).
     data : str
         "cc", "ct" or "both" (IDAT).
     **params
@@ -481,7 +482,7 @@ def velocity_model_of(inp: dict, name: str) -> xr.Dataset:
     if len(top) > 1 and top[1] <= 0.0:
         raise ValueError(
             f"{name} has a layer top other than the first at or above depth 0 "
-            f"({top[1]} km), where relocate_tables puts hypoDD's surface"
+            f"({top[1]} m), where relocate_tables puts hypoDD's surface"
         )
     top[0] = 0.0  # (hypoDD.inp has at least one layer)
     return layered_model(top, inp["model_vp"], inp["model_vs"])
@@ -548,8 +549,8 @@ def read_inputs(path: PathLike) -> dict:
     the first layer extends upward, so the first top is not used
     (black-box findings; see the crate's PORTING.md). ``relocate_tables`` puts
     that surface at the top of ``velocity_model``, so the model returned
-    has its first top at 0 and the other tops as in the file; depths (m
-    below sea level) and elevations (m) are those of the files. A
+    has its first top at 0 and the other tops as in the file; depths and
+    elevations are those of the files (in m). A
     cross-correlation time becomes DT - OTC, as hypoDD uses it. Rows of
     events or stations not in event.dat or station.dat are dropped, as
     `read_dt_ct()` does.
@@ -580,7 +581,7 @@ def read_inputs(path: PathLike) -> dict:
                     "time": events["time"],
                     "latitude": events["latitude"],
                     "longitude": events["longitude"],
-                    "depth": events["depth"] * 1000.0,
+                    "depth": events["depth"],
                 }
             )
         },
@@ -671,7 +672,7 @@ def read_reloc(path: PathLike) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        Columns id, latitude, longitude, depth (km), x, y, z (m from the cluster
+        Columns id, latitude, longitude, depth (m), x, y, z (m from the cluster
         centroid), x_error, y_error, z_error (m), time (s since 1970), magnitude, the
         numbers of differential times used, rms_cc and rms_ct (s; -9 for none, NaN in
         .loc) and cluster.
@@ -693,7 +694,7 @@ def read_res(path: PathLike) -> pd.DataFrame:
     -------
     pandas.DataFrame
         Columns station, dt, id_1, id_2, kind (1 cc P, 2 cc S, 3 ct P, 4 ct S),
-        weight_apriori, residual (s), weight and separation (km).
+        weight_apriori, residual (s), weight and separation (m).
     """
     d = _hypodd.parse_res(_read(path))
     d["station"] = _text(d["station"])

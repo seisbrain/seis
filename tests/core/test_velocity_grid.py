@@ -11,7 +11,7 @@ from aseis.core import grid as G
 from aseis.core.proj import Projection
 from aseis.core.velocity import (
     check_velocity_grid,
-    layered_model_from_vp_vs,
+    layered_model,
     layered_to_grid,
     velocity_at,
     velocity_grid,
@@ -20,29 +20,35 @@ from aseis.nonlinloc.core import _layers
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 # interfaces off the nodes and on them
-MODEL = layered_model_from_vp_vs([0.0, 3.3, 12.7, 25.0], [4.5, 5.8, 6.3, 7.9])
+VP = np.array([4500.0, 5800.0, 6300.0, 7900.0])
+MODEL = layered_model([0.0, 3300.0, 12700.0, 25000.0], VP, VP / 1.73)
 
 
-@pytest.mark.parametrize("spacing", [0.7, 1.0, 0.25])
+@pytest.mark.parametrize("spacing", [700.0, 1000.0, 250.0])
 def test_to_grid_is_vel2grid(spacing):
     """R1: cell-centre sampling gives NonLinLoc's Vel2Grid model, bit for
-    bit, for both waves and as SLOW_LEN."""
-    x = -3.0 + spacing * np.arange(5)
-    y = 1.0 + spacing * np.arange(3)
-    z = -1.0 + spacing * np.arange(int(30 / spacing))
+    bit, for both waves (Vel2Grid's km/s, of the m/s divided by 1000 as the
+    binding converts them) and as SLOW_LEN (to rounding: the binding divides
+    the km spacing by km/s)."""
+    x = -3000.0 + spacing * np.arange(5)
+    y = 1000.0 + spacing * np.arange(3)
+    z = -1000.0 + spacing * np.arange(int(30000 / spacing))
     ds = layered_to_grid(MODEL, x, y, z, FRAME, spacing=spacing)
     origin, sp, shape = G.geometry(ds)
     assert sp == (spacing,) * 3 and shape == (5, 3, len(z))
     layers = _layers(MODEL, z[0])
     for var, wave in (("vp", "P"), ("vs", "S")):
         for kind, values in (
-            ("VELOCITY", ds[var].values),
+            ("VELOCITY", ds[var].values / 1000),
             ("SLOW_LEN", spacing / ds[var].values),
         ):
             ref = _nll.vel2grid(
                 layers, list(shape), list(origin), list(sp), wave=wave, grid_type=kind
             )
-            np.testing.assert_array_equal(values, ref)
+            if kind == "VELOCITY":
+                np.testing.assert_array_equal(values, ref)
+            else:
+                np.testing.assert_allclose(values, ref, rtol=1e-15, atol=0)
     # an independent conversion: the layer of each cell centre
     for k in range(len(z)):
         centre = z[k] + spacing / 2
@@ -81,7 +87,7 @@ def test_velocity_grid():
     ds = velocity_grid(vp, 1.75, x=x, y=y, depth=z, projection=FRAME)
     assert ds["vp"].data is vp
     np.testing.assert_array_equal(ds["vs"].values, vp / 1.75)
-    assert ds["vp"].attrs["grid_type"] == "VELOCITY"
+    assert ds["vp"].attrs["grid_type"] == "VELOCITY_METERS"
     assert set(velocity_grid(vp, x=x, y=y, depth=z, projection=FRAME).data_vars) == {
         "vp"
     }

@@ -14,7 +14,7 @@ Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 
 ## Quickstart
 
-`examples.load()` gives a bundled synthetic dataset: 12 events at 16 stations with exact picks, starting locations a few km off and the true locations, so nothing needs downloading.
+`examples.load()` gives a bundled synthetic dataset: 12 events at 16 stations with exact picks, starting locations a few kilometres off and the true locations, so nothing needs downloading.
 
 ```{python}
 import aseis.hypoinverse as hypo
@@ -22,8 +22,8 @@ from aseis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-depth = located[0].preferred_origin().depth / 1000
-print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")
+depth = located[0].preferred_origin().depth  # m below sea level
+print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ```
 
 [Run the quick tour →](#quick-tour) · [Explore the workflow →](user-guide/workflow.qmd)
@@ -101,7 +101,7 @@ def median_error(catalog):
     east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude))
     east *= m_per_degree
     north = (o.latitude - t.latitude) * m_per_degree
-    down = o.depth - t.depth_km * 1000
+    down = o.depth - t.depth
     return np.hypot(np.hypot(east, north), down).median()
 
 

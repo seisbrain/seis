@@ -73,7 +73,7 @@ def read_events(path: PathLike, fmt: int) -> pd.DataFrame:
             "time": _times(d["time"]),
             "latitude": d["latitude"],
             "longitude": d["longitude"],
-            "depth": d["depth"] * 1000.0,
+            "depth": d["depth"],
             "magnitude": d["magnitude"],
         }
     )
@@ -176,12 +176,8 @@ def _source(path: PathLike | None, text: str | None, name: str) -> tuple[str, st
     raise TypeError("give either path or text=")
 
 
-def _km_to_m(values: np.ndarray) -> np.ndarray:
-    return values * 1000.0
-
-
 def _mad(values: np.ndarray) -> np.ndarray:
-    """A MAD column as written, NaN for GrowClust's -1 (no bootstrap)."""
+    """A MAD column (m), NaN for GrowClust's -1 km (no bootstrap)."""
     return np.where(values < 0.0, np.nan, values)
 
 
@@ -237,7 +233,7 @@ def read_catalog(
             "time": _times(d["time"]),
             "latitude": d["latitude"],
             "longitude": d["longitude"],
-            "depth": _km_to_m(d["depth"]),
+            "depth": d["depth"],
             "magnitude": d["magnitude"],
             "event_number": d["qid"],
             "cluster": d["cluster"],
@@ -248,12 +244,12 @@ def read_catalog(
             "n_dt_s": d["n_dt_s"],
             "rms_p": d["rms_p"],
             "rms_s": d["rms_s"],
-            "horizontal_uncertainty": _km_to_m(_mad(d["mad_h"])),
-            "depth_uncertainty": _km_to_m(_mad(d["mad_z"])),
+            "horizontal_uncertainty": _mad(d["mad_h"]),
+            "depth_uncertainty": _mad(d["mad_z"]),
             "time_uncertainty": _mad(d["mad_t"]),
             "catalog_latitude": d["latitude_cat"],
             "catalog_longitude": d["longitude_cat"],
-            "catalog_depth": _km_to_m(d["depth_cat"]),
+            "catalog_depth": d["depth_cat"],
         }
     )
 
@@ -278,7 +274,7 @@ def read_clusters(
         ``nbranch_min`` events): ``cluster``, ``cluster_size`` (its
         header's), ``event_id`` (text), ``event_number`` (1-based serial
         number), ``latitude``, ``longitude``, ``depth`` (m below sea
-        level), ``x``, ``y`` and ``z`` (km east, north and down of the
+        level), ``x``, ``y`` and ``z`` (m east, north and down of the
         cluster's centroid), ``catalog_depth`` (m; GrowClust adds its
         datum here with station list format 2, the rewrite does not), and
         the centroid of its cluster, from the header:
@@ -307,14 +303,14 @@ def read_clusters(
             "event_number": members["qid"],
             "latitude": members["latitude"],
             "longitude": members["longitude"],
-            "depth": _km_to_m(members["depth"]),
+            "depth": members["depth"],
             "x": members["x"],
             "y": members["y"],
             "z": members["z"],
-            "catalog_depth": _km_to_m(members["depth_cat"]),
+            "catalog_depth": members["depth_cat"],
             "cluster_latitude": heads["latitude"][head],
             "cluster_longitude": heads["longitude"][head],
-            "cluster_depth": _km_to_m(heads["depth"][head]),
+            "cluster_depth": heads["depth"][head],
             "cluster_time_offset": heads["time_offset"][head],
         }
     )
@@ -324,7 +320,7 @@ def read_velocity_model(
     path: PathLike,
     datum: float = 0.0,
     vpvs_factor: float = 1.732,
-    gradient_step: float = 0.25,
+    gradient_step: float = 250.0,
 ) -> xr.Dataset:
     """
     Read a GrowClust velocity model as a 1D aseis model
@@ -334,19 +330,19 @@ def read_velocity_model(
     ----------
     path : str or PathLike
         The velocity model file (``fin_vzmdl``): one ``depth vp vs`` line
-        per point (km, km/s), with interfaces as repeated depths.
+        per point (km, km/s in the file), with interfaces as repeated depths.
     datum : float, default 0.0
-        GrowClust's datum (km above sea level), from which the file measures depths.
+        GrowClust's datum (m above sea level), from which the file measures depths.
     vpvs_factor : float, default 1.732
         The control file's ``vpvs_factor``: a Vs of 0 is Vp / vpvs_factor.
-    gradient_step : float, default 0.25
-        Largest thickness (km) of the layers that replace a velocity gradient.
+    gradient_step : float, default 250.0
+        Largest thickness (m) of the layers that replace a velocity gradient.
 
     Returns
     -------
     xarray.Dataset
-        Constant-velocity layers with depths in km below sea level (the
-        file's depths minus ``datum``); the last point's velocities
+        Constant-velocity layers, depths in m below sea level (the file's
+        depths minus ``datum``) and velocities in m/s; the last point's velocities
         continue below it as the half-space.
 
     Raises

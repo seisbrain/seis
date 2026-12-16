@@ -220,7 +220,6 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     # detected by ObsPy when no aseis format recognizes the content
     detected = aio.read_events((tmp_path / "c.zmap").read_bytes())
     assert len(detected.events) == len(cat)
-    assert len(aio.read_picks(tmp_path / "c.zmap", format="zmap")) == 0
     # ObsPy's CSV event format, by name, though aseis has a csv format
     with pytest.warns(UserWarning, match="No magnitude"):
         aio.write_events(cat, tmp_path / "c.csv", format="csv")

@@ -72,9 +72,9 @@ def nll_grids():
                 DEFAULT_MODEL,
                 projection=FRAME,
                 mode=mode,
-                grid_spacing=0.5,
-                max_depth=8.0,
-                margin=4.0,
+                grid_spacing=500.0,
+                max_depth=8000.0,
+                margin=4000.0,
             ).values()
         )
     return out
@@ -99,8 +99,8 @@ class TestMakeAndCheck:
         da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type="VELOCITY")
         assert da.dims == ("x", "y", "depth") and da.data is data
         assert da.attrs["spacing"] == SPACING and da.attrs["units"] == "km/s"
-        assert da["depth"].attrs == {"units": "km", "positive": "down"}
-        assert da["x"].attrs == {"units": "km"}
+        assert da["depth"].attrs == {"units": "m", "positive": "down"}
+        assert da["x"].attrs == {"units": "m"}
         np.testing.assert_array_equal(da["y"].values, 2.0 + np.arange(5))
         assert G.geometry(da) == (ORIGIN, SPACING, (4, 5, 6))
         assert G.projection_of(da) is None and "projection" not in da.attrs
@@ -477,9 +477,9 @@ class TestFiles:
     def test_model_files_round_trip(self, tmp_path, dtype, mmap):
         """R8: model grids are 3D, also with nx = 2 (NonLinLoc's 2D mode)."""
         for da in (linear(dtype), linear(dtype).isel(x=slice(0, 2))):
-            root = G.write_grid(tmp_path / "model.P.mod.hdr", da)
+            root = G._write_grid(da, tmp_path / "model.P.mod.hdr")
             assert root == tmp_path / "model.P.mod"
-            back = G.read_grid(tmp_path / "model.P.mod.buf", mmap=mmap)
+            back = G._read_grid(tmp_path / "model.P.mod.buf", mmap=mmap)
             assert is_mapped(back.data) == mmap and back.dtype == dtype
             assert back.dims == ("x", "y", "depth") and back.shape == da.shape
             np.testing.assert_array_equal(back.values, da.values)
@@ -500,8 +500,8 @@ class TestFiles:
             g = nll_grids[mode][0]
             label, phase = g.attrs["station"], g.attrs["phase"]
             root = tmp_path / f"m.{phase}.{label}.time"
-            G.write_grid(root, g)
-            ds = G.read_grid(root)
+            G._write_grid(g, root)
+            ds = G._read_grid(root)
             assert isinstance(ds, xr.Dataset) and set(ds.data_vars) == {
                 "time",
                 "angles",
@@ -523,33 +523,33 @@ class TestFiles:
             # written back through the xarray API, byte for byte
             out = tmp_path / "copy" / root.name
             out.parent.mkdir(exist_ok=True)
-            assert G.write_grid(out, ds) == out
+            assert G._write_grid(ds, out) == out
             for suffix in (".time.buf", ".time.hdr", ".angle.buf", ".angle.hdr"):
                 a = root.with_name(root.name.removesuffix(".time") + suffix)
                 b = out.with_name(out.name.removesuffix(".time") + suffix)
                 assert a.read_bytes() == b.read_bytes(), suffix
             # without the angle file: the time grid alone, phase given
             root.with_suffix(".angle.hdr").unlink()
-            da = G.read_grid(root, phase="S")
+            da = G._read_grid(root, phase="S")
             assert isinstance(da, xr.DataArray) and da.attrs["phase"] == "S"
 
     def test_write_refuses_and_reads_check(self, tmp_path, nll_grids):
         proj = Projection.from_proj("tmerc", "WGS84", 40, -120)
         da = linear().assign_attrs(projection=proj.to_string())
         with pytest.raises(ValueError, match="NonLinLoc header"):
-            G.write_grid(tmp_path / "a", da)
+            G._write_grid(da, tmp_path / "a")
         with pytest.raises(ValueError, match="NonLinLoc header"):
             G.grid_header(da)
         ds = nll_grids["3D"][0]
         with pytest.raises(ValueError, match=r"\.time"):
-            G.write_grid(tmp_path / "b", ds)
+            G._write_grid(ds, tmp_path / "b")
         # a Dataset without angles is written as its grid
-        G.write_grid(tmp_path / "c", ds[["time"]])
-        assert G.read_grid(tmp_path / "c").name == "time"
-        G.write_grid(tmp_path / "short", linear())
+        G._write_grid(ds[["time"]], tmp_path / "c")
+        assert G._read_grid(tmp_path / "c").name == "time"
+        G._write_grid(linear(), tmp_path / "short")
         (tmp_path / "short.buf").write_bytes(b"\0" * 8)
         with pytest.raises(ValueError, match="bytes"):
-            G.read_grid(tmp_path / "short")
+            G._read_grid(tmp_path / "short")
 
     def test_strided_data_is_streamed(self, tmp_path):
         """R7: a strided grid is written without a whole-grid copy."""
@@ -557,8 +557,8 @@ class TestFiles:
         view = base[:, ::2, :]
         da = G.make_grid(view, origin=ORIGIN, spacing=SPACING, grid_type="SLOW_LEN")
         assert not view.flags.c_contiguous and da.data is view
-        G.write_grid(tmp_path / "s", da)
-        np.testing.assert_array_equal(G.read_grid(tmp_path / "s").values, view)
+        G._write_grid(da, tmp_path / "s")
+        np.testing.assert_array_equal(G._read_grid(tmp_path / "s").values, view)
 
     def test_netcdf_round_trip(self, tmp_path):
         """attrs survive netCDF (scipy engine): tuples come back as arrays,
@@ -602,16 +602,16 @@ class TestFiles:
             np.full((1, 2, 2), 30.0), np.full((1, 2, 2), 90.0), np.full((1, 2, 2), 9)
         )
         write(tmp_path / "a.P.X.angle", (1, 2, 2), "ANGLE", "DOUBLE", words)
-        da = G.read_grid(tmp_path / "a.P.X.angle")
+        da = G._read_grid(tmp_path / "a.P.X.angle")
         assert da.dtype == np.float32 and da.attrs["phase"] == "P"
         assert G.unpack_angles(da)["quality"].values.min() == 9
         write(tmp_path / "b.time", (2, 2, 2), "TIME2D")
         with pytest.raises(ValueError, match="one x node"):
-            G.read_grid(tmp_path / "b.time")
+            G._read_grid(tmp_path / "b.time")
         write(tmp_path / "c.time", (2, 2, 2), "TIME")
         write(tmp_path / "c.angle", (2, 2, 3), "ANGLE")
         with pytest.raises(ValueError, match="not on the nodes"):
-            G.read_grid(tmp_path / "c.time")
+            G._read_grid(tmp_path / "c.time")
 
     @pytest.mark.parametrize(
         "change",
@@ -644,24 +644,24 @@ class TestFiles:
         write(tmp_path / "m.P.XX_A_--.time", "TIME")
         write(tmp_path / "m.P.XX_A_--.angle", change.pop("kind", "ANGLE"), **change)
         with pytest.raises(ValueError, match="not on the nodes"):
-            G.read_grid(tmp_path / "m.P.XX_A_--.time")
+            G._read_grid(tmp_path / "m.P.XX_A_--.time")
 
     def test_writing_times_alone_removes_old_angles(self, tmp_path, nll_grids):
         """Codex F1: times written without angles over a root that has angle
         files from an earlier calculation are not read with those angles."""
         ds = nll_grids["3D"][0]
         root = tmp_path / "m.P.XX_S0_--.time"
-        G.write_grid(root, ds)
-        assert isinstance(G.read_grid(root), xr.Dataset)
-        G.write_grid(root, ds["time"])
-        back = G.read_grid(root)
+        G._write_grid(ds, root)
+        assert isinstance(G._read_grid(root), xr.Dataset)
+        G._write_grid(ds["time"], root)
+        back = G._read_grid(root)
         assert isinstance(back, xr.DataArray) and back.name == "time"
         assert not root.with_suffix(".angle.hdr").exists()
         assert not root.with_suffix(".angle.buf").exists()
         # other roots and grid types leave angle files alone
-        G.write_grid(root, ds)
-        G.write_grid(tmp_path / "m.P.XX_S0_--.mod", linear())
-        assert isinstance(G.read_grid(root), xr.Dataset)
+        G._write_grid(ds, root)
+        G._write_grid(linear(), tmp_path / "m.P.XX_S0_--.mod")
+        assert isinstance(G._read_grid(root), xr.Dataset)
 
     def test_two_d_header_x_spacing_round_trips(self, tmp_path):
         """Codex F4: the x spacing of a 2D header, which 2D grids do not
@@ -675,11 +675,11 @@ class TestFiles:
         )
         (tmp_path / "t.time.hdr").write_text(hdr)
         np.zeros(4, np.float32).tofile(tmp_path / "t.time.buf")  # fmt: skip
-        da = G.read_grid(tmp_path / "t.time")
+        da = G._read_grid(tmp_path / "t.time")
         assert da.attrs["x0"] == 3.0 and da.attrs["dx"] == 0.5
         assert G.geometry(da)[1] == (1.0, 2.0)
         assert G.grid_header(da) == hdr
-        G.write_grid(tmp_path / "u.time", da)
+        G._write_grid(da, tmp_path / "u.time")
         assert (tmp_path / "u.time.hdr").read_text() == hdr
         with pytest.raises(ValueError, match="dx"):
             G.check_grid(da.assign_attrs(dx=0.0))
@@ -708,7 +708,7 @@ class TestFiles:
             r.with_name(r.name + ".hdr").write_text(hdr)
             with open(r.with_name(r.name + ".buf"), "wb") as f:
                 f.truncate(4 * 500 * 500 * 400)
-        ds = G.read_grid(root)
+        ds = G._read_grid(root)
         assert ds["time"].size == 10**8
         assert is_mapped(ds["time"].data) and is_mapped(ds["angles"].data)
         out = G.travel_time_and_angles(ds, 10.0, 10.0, 10.0)
@@ -720,12 +720,12 @@ class TestFiles:
         open files."""
         ds = nll_grids["3D"][0]
         for i in range(300):
-            G.write_grid(tmp_path / f"g{i}.time", ds)
+            G._write_grid(ds, tmp_path / f"g{i}.time")
         code = f"""
 import resource
 from aseis.core import grid as G
 resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-grids = [G.read_grid({str(tmp_path)!r} + f"/g{{i}}.time") for i in range(300)]
+grids = [G._read_grid({str(tmp_path)!r} + f"/g{{i}}.time") for i in range(300)]
 def total(g):
     return float(g["time"].values.sum()) + float(g["angles"].values.view("u4").sum())
 assert sum(map(total, grids)) == 300 * total(grids[0])
@@ -765,7 +765,7 @@ print(hashlib.sha256(G.interpolate(da, x, y, z).tobytes()).hexdigest())
 def test_station_label():
     assert G.station_label("XX", "S01") == "XX_S01_--"
     assert G.station_label("XX", "S01", "00") == "XX_S01_00"
-    assert G.station_label("XX", "S01") == nll.station_label("XX", "S01", "")
+    assert G.station_label("XX", "S01") == G.station_label("XX", "S01", "")
 
 
 arrays = st.builds(

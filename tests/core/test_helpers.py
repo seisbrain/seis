@@ -596,16 +596,23 @@ class TestGeo:
     def test_distances(self):
         from obspy.geodetics import gps2dist_azimuth
 
-        d = geo.distance_km(0.0, 0.0, [0.0, 1.0, 0.0], [1.0, 0.0, 180.0])
-        np.testing.assert_allclose(d, [6371 * np.pi / 180] * 2 + [6371 * np.pi])
+        d = geo.distance(0.0, 0.0, [0.0, 1.0, 0.0], [1.0, 0.0, 180.0])
+        np.testing.assert_allclose(d, [6371000 * np.pi / 180] * 2 + [6371000 * np.pi])
         # Within the sphere-versus-ellipsoid difference of ObsPy's distance.
-        ref = gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0] / 1000
-        assert geo.distance_km(35.0, -120.0, 35.5, -119.0) == pytest.approx(
-            ref, rel=5e-3
-        )
-        xyz = geo.ecef_km([0.0, 0.0], [0.0, 0.0], [0.0, 10.0])
-        assert np.linalg.norm(xyz[0] - xyz[1]) == pytest.approx(10.0)
+        ref = gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0]
+        assert geo.distance(35.0, -120.0, 35.5, -119.0) == pytest.approx(ref, rel=5e-3)
+        xyz = geo.ecef([0.0, 0.0], [0.0, 0.0], [0.0, 10000.0])
+        assert np.linalg.norm(xyz[0] - xyz[1]) == pytest.approx(10000.0)
         assert xyz.shape == (2, 3)
+        # degrees and arc lengths, as ObsPy's (km) conversions
+        from obspy.geodetics import degrees2kilometers, kilometers2degrees
+
+        assert geo.degrees_to_metres(1.5) == pytest.approx(
+            degrees2kilometers(1.5) * 1000, rel=1e-15
+        )
+        assert geo.metres_to_degrees(150000.0) == pytest.approx(
+            kilometers2degrees(150.0), rel=1e-15
+        )
 
     def test_synthetic_datasets_have_their_own_models(self):
         from aseis import testing
@@ -618,15 +625,15 @@ class TestGeo:
             assert not np.shares_memory(
                 first.model[name].values, testing.DEFAULT_MODEL[name].values
             )
-        first.model.vp[0] = 5.5
-        first.model.vs[0] = 3.0
-        assert second.model.vp[0] == default_vp[0] != 5.5
+        first.model.vp[0] = 5500.0
+        first.model.vs[0] = 3000.0
+        assert second.model.vp[0] == default_vp[0] != 5500.0
         np.testing.assert_array_equal(testing.DEFAULT_MODEL.vp, default_vp)
         third = testing.make_synthetic_dataset(n_events=1, n_stations=2)
         assert third.model.vp[0] == default_vp[0]
         # A given model is copied too.
         given = testing.make_synthetic_dataset(1, 2, model=second.model)
-        given.model.vp[0] = 7.0
+        given.model.vp[0] = 7000.0
         assert second.model.vp[0] == default_vp[0]
 
     def test_epicentral_distance(self):
@@ -634,10 +641,8 @@ class TestGeo:
 
         from aseis import testing
 
-        km = testing.epicentral_distance_km(35.0, -120.0, 35.5, -119.0)
-        assert km == pytest.approx(
-            gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0] / 1e3
-        )
+        metres = testing.epicentral_distance(35.0, -120.0, 35.5, -119.0)
+        assert metres == pytest.approx(gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0])
 
     def test_thread_census_reads_task_names(self, tmp_path, monkeypatch):
         # A stand-in for /proc/self/task, so this runs on every platform:

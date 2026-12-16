@@ -10,8 +10,8 @@ GrowClust3D takes travel-time grids of `aseis.core.grid` (e.g. from
 `aseis.nonlinloc.travel_time_grids()`, in the frame of their
 `aseis.core.proj.Projection`) or a 3D velocity model.
 `aseis.growclust.io` reads GrowClust's own input files into those
-tables. Table and catalog depths are in m; array depths and distances in
-km.
+tables. Lengths are in m and velocities in m/s throughout (tables,
+catalogs, arrays and keywords).
 """
 
 from aseis.core.relative import catalog_differential_times

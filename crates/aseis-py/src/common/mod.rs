@@ -59,6 +59,7 @@ pub(crate) mod settings;
 mod table;
 mod text;
 pub(crate) mod traces;
+pub(crate) mod units;
 
 pub(crate) use settings::settings;
 pub(crate) use table::Table;

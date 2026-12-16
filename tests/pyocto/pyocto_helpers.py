@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+#: PyOcto's velocities (km/s), as `OctoAssociator` and its models take them.
 VP, VS = 6.0, 3.5
+
+#: Metres per km: the native API (`associate*`, the tables and models of
+#: the binding) is in m and m/s; the helpers below make PyOcto's km.
+KM = 1000.0
+VP_M, VS_M = VP * KM, VS * KM
 
 #: Settings small networks need (PyOcto's defaults ask for 3 P and 3 S
 #: picks of 10).
@@ -92,6 +98,16 @@ def limits(stations: pd.DataFrame, pad: float = 20.0, zlim=(0.0, 40.0)) -> dict:
         "zlim": zlim,
         "time_before": 60.0,
     }
+
+
+def in_metres(frame: pd.DataFrame) -> pd.DataFrame:
+    """Stations or events of these helpers (x, y, z in km) in m."""
+    return frame.assign(**{c: frame[c] * KM for c in "xyz" if c in frame})
+
+
+def limits_m(stations: pd.DataFrame, pad: float = 20000.0, zlim=(0.0, 40000.0)):
+    """`limits()` of stations in m (pad and zlim in m)."""
+    return limits(stations, pad, zlim)
 
 
 def match(found: pd.DataFrame, truth: pd.DataFrame, tol: float = 2.0) -> np.ndarray:

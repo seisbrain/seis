@@ -46,7 +46,7 @@ def add_arrivals(dataset, sigma: float | None = None):
     stations = {s.code: s for s in dataset.inventory[0]}
     for event in dataset.catalog:
         origin = reference_origin(event)
-        depth = origin.depth / 1000.0
+        depth = origin.depth
         for pick in event.picks:
             if pick.phase_hint != "P":
                 continue
@@ -54,7 +54,7 @@ def add_arrivals(dataset, sigma: float | None = None):
             dist_m, az, _ = gps2dist_azimuth(
                 origin.latitude, origin.longitude, sta.latitude, sta.longitude
             )
-            _, takeoff = first_arrival(dataset.model, depth, dist_m / 1000.0, "P")
+            _, takeoff = first_arrival(dataset.model, depth, dist_m, "P")
             arr = Arrival(
                 pick_id=pick.resource_id,
                 phase="P",
@@ -81,7 +81,7 @@ def sp_ratios(dataset, tensor, min_amplitude=0.05):
             dist_m, az, _ = gps2dist_azimuth(
                 truth.latitude, truth.longitude, sta.latitude, sta.longitude
             )
-            _, takeoff = first_arrival(dataset.model, truth.depth_km, dist_m / 1000.0)
+            _, takeoff = first_arrival(dataset.model, truth.depth, dist_m)
             p, s = radiation(tensor, az, takeoff)
             if abs(p) > min_amplitude and s > min_amplitude:
                 rows.append((str(event.resource_id), "XX", code, s / abs(p)))
@@ -96,10 +96,12 @@ def true_origins(dataset):
         origin = reference_origin(event)
         origin.latitude = truth.latitude
         origin.longitude = truth.longitude
-        origin.depth = truth.depth_km * 1000.0
+        origin.depth = truth.depth
     return dataset
 
 
-def shifted(model, km):
-    """``model`` with every layer ``km`` deeper (negative: shallower)."""
-    return layered_model(model.depth + km, model.vp, model.vs, name=model.attrs["name"])
+def shifted(model, metres):
+    """``model`` with every layer ``metres`` deeper (negative: shallower)."""
+    return layered_model(
+        model.depth + metres, model.vp, model.vs, name=model.attrs["name"]
+    )

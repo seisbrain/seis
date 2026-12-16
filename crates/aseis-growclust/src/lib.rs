@@ -67,6 +67,6 @@ pub use run::{
     Bootstrap, Clusters, Merges, Output, RelocatedEvents, Summary, relocate, relocate_with_tables,
 };
 pub use velocity::{
-    EARTH_RADIUS_KM, FineModel, N_RAYS, Phase, TravelTimeTable, TravelTimeTables, VelocityModel,
-    interpolate_model,
+    EARTH_RADIUS_KM, FineModel, MAX_FINE_POINTS, N_RAYS, Phase, TravelTimeTable, TravelTimeTables,
+    VelocityModel, interpolate_model,
 };

@@ -1,7 +1,6 @@
 """
 Inputs of `aseis.source` from event tables and streams, and its result
-rows. Everything here is in SI base units; `velocity_si()` is the one
-place where the velocity models' km and km/s become m and m/s.
+rows, all in SI base units.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from aseis.core import warnings as aw
 from aseis.core.geo import gps2dist_azimuth
 from aseis.core.select import join_stations, phase_picks, reference_origins
 from aseis.core.stations import channel_table
-from aseis.core.velocity import check_layered_model, velocity_at
+from aseis.core.velocity import check_layered_model
 from aseis.source._warnings import (
     EventSkippedWarning,
     MissingStationWarning,
@@ -30,17 +29,6 @@ PROGRAM = "source"
 
 #: Nanoseconds per second.
 NS = 1_000_000_000
-
-
-def velocity_si(model: xr.Dataset, depth, wave: str) -> np.ndarray:
-    """
-    The P or S velocity (m/s) of a 1D model at depths in metres below sea
-    level (depths above the model take its first layer). The velocity
-    models are in km and km/s (`aseis.core.velocity`): this is the one
-    conversion, to delete when they move to SI units.
-    """
-    km = np.asarray(depth, dtype=np.float64) / 1000.0
-    return 1000.0 * np.asarray(velocity_at(model, km, wave), dtype=np.float64)
 
 
 def checked_model(velocity_model) -> xr.Dataset:

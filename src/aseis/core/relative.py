@@ -299,7 +299,7 @@ class PickPairs(NamedTuple):
 
 def pick_pairs(
     catalog,
-    max_separation: float = 10.0,
+    max_separation: float = 10000.0,
     min_links: int = 1,
 ) -> PickPairs:
     """
@@ -312,8 +312,8 @@ def pick_pairs(
     catalog : Catalog or EventTables
         The events and their picks: anything
         `aseis.core.tables.to_tables()` accepts.
-    max_separation : float, default 10.0
-        Largest distance between the hypocentres of a pair (km, straight
+    max_separation : float, default 10000.0
+        Largest distance between the hypocentres of a pair (m, straight
         line on the 6371 km sphere; a missing depth counts as 0).
     min_links : int, default 1
         Pairs with fewer picks in common are dropped.
@@ -347,8 +347,8 @@ def pick_pairs(
     )
     obs = obs[np.isfinite(obs["travel"])]
     obs = obs.drop_duplicates(["event", "network", "station", "phase"])
-    depth = np.nan_to_num(origins["depth"].to_numpy(dtype=np.float64)) / 1000.0
-    xyz = geo.ecef_km(origins["latitude"], origins["longitude"], depth)
+    depth = np.nan_to_num(origins["depth"].to_numpy(dtype=np.float64))
+    xyz = geo.ecef(origins["latitude"], origins["longitude"], depth)
     pairs = KDTree(xyz).query_pairs(max_separation, output_type="ndarray")
     if not len(pairs):
         return empty
@@ -372,7 +372,7 @@ def pick_pairs(
 
 def catalog_differential_times(
     catalog,
-    max_separation: float = 10.0,
+    max_separation: float = 10000.0,
     min_links: int = 1,
 ) -> pd.DataFrame:
     """
@@ -392,8 +392,8 @@ def catalog_differential_times(
     catalog : Catalog or EventTables
         The events and their picks: anything
         `aseis.core.tables.to_tables()` accepts.
-    max_separation : float, default 10.0
-        Largest distance between the hypocentres of a pair (km, straight
+    max_separation : float, default 10000.0
+        Largest distance between the hypocentres of a pair (m, straight
         line on the 6371 km sphere; a missing depth counts as 0).
     min_links : int, default 1
         Pairs with fewer observations are dropped.
@@ -446,7 +446,7 @@ def event_numbers(catalog) -> dict[str, int]:
 
 def max_station_distance(catalog, coords: dict) -> float:
     """
-    Largest epicentral distance (km, on the 6371 km sphere) between a
+    Largest epicentral distance (m, on the 6371 km sphere) between a
     reference origin of ``catalog`` and a station; ``coords`` maps station
     keys to (latitude, longitude).
     """
@@ -458,9 +458,7 @@ def max_station_distance(catalog, coords: dict) -> float:
     elon = origins["longitude"].to_numpy(dtype=np.float64)
     best = 0.0
     for i in range(0, len(elat), 4096):  # bounded memory: 4096 x stations
-        d = geo.distance_km(
-            elat[i : i + 4096, None], elon[i : i + 4096, None], lat, lon
-        )
+        d = geo.distance(elat[i : i + 4096, None], elon[i : i + 4096, None], lat, lon)
         best = max(best, float(np.nanmax(d, initial=0.0)))
     return best
 

@@ -30,15 +30,15 @@ from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 from aseis.core._keys import id_string
 from aseis.core.geo import wrap_longitude
 from aseis.core.traveltime import first_arrival
-from aseis.core.velocity import (
-    check_layered_model,
-    layered_model,
-    layered_model_from_vp_vs,
-)
+from aseis.core.velocity import check_layered_model, layered_model, velocity_at
 
-#: A simple crustal model used by default (each dataset gets its own copy).
-DEFAULT_MODEL = layered_model_from_vp_vs(
-    depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=1.75, name="synth"
+#: A simple crustal model used by default (each dataset gets its own copy):
+#: layer tops in m, velocities in m/s, Vp/Vs 1.75.
+DEFAULT_MODEL = layered_model(
+    [0.0, 4000.0, 15000.0, 30000.0],
+    np.array([5000.0, 6000.0, 6600.0, 8000.0]),
+    np.array([5000.0, 6000.0, 6600.0, 8000.0]) / 1.75,
+    name="synth",
 )
 
 
@@ -99,9 +99,9 @@ def make_synthetic_dataset(
     n_stations: int = 16,
     model: xr.Dataset | None = None,
     center: tuple[float, float] = (40.0, -120.0),
-    station_radius: float = 40.0,
-    event_radius: float = 8.0,
-    depth_range: tuple[float, float] = (6.0, 14.0),
+    station_radius: float = 40000.0,
+    event_radius: float = 8000.0,
+    depth_range: tuple[float, float] = (6000.0, 14000.0),
     mechanism: tuple[float, float, float] = (30.0, 60.0, 90.0),
     pick_noise: float = 0.0,
     seed: int = 42,
@@ -113,7 +113,7 @@ def make_synthetic_dataset(
     Stations sit at sea level (elevation 0) on a jittered ring and an inner
     cluster. Every event has a P pick on HHZ (with the polarity of the given
     double-couple mechanism) and an S pick on HHE at each station. The
-    catalog origins are the true locations shifted by a few km, as a
+    catalog origins are the true locations shifted by a few kilometres, as a
     starting catalog would be; ``truth`` has the exact parameters.
 
     Parameters
@@ -129,12 +129,12 @@ def make_synthetic_dataset(
     center : tuple of float, default (40.0, -120.0)
         Latitude and longitude (degrees) of the center of the station ring and
         of the event cluster.
-    station_radius : float, default 40.0
-        Radius (km) of the station ring around ``center``.
-    event_radius : float, default 8.0
-        Radius (km) of the event cluster around ``center``.
-    depth_range : tuple of float, default (6.0, 14.0)
-        Bounds of the event depths (km below sea level).
+    station_radius : float, default 40000.0
+        Radius (m) of the station ring around ``center``.
+    event_radius : float, default 8000.0
+        Radius (m) of the event cluster around ``center``.
+    depth_range : tuple of float, default (6000.0, 14000.0)
+        Bounds of the event depths (m below sea level).
     mechanism : tuple of float, default (30.0, 60.0, 90.0)
         Strike, dip and rake (degrees) of the double-couple mechanism that
         gives the P polarities.
@@ -151,7 +151,7 @@ def make_synthetic_dataset(
     SyntheticDataset
         The ``catalog``, ``inventory``, ``model`` and ``truth`` (one row per
         event: ``event_id``, ``time``, ``latitude``, ``longitude`` and
-        ``depth_km``).
+        ``depth`` (m below sea level)).
     """
     given = check_layered_model(DEFAULT_MODEL if model is None else model)
     model = layered_model(
@@ -161,8 +161,8 @@ def make_synthetic_dataset(
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
     lat0, lon0 = center
-    km_lat = 111.19
-    km_lon = 111.19 * math.cos(math.radians(lat0))
+    m_lat = 111190.0  # metres per degree of latitude
+    m_lon = m_lat * math.cos(math.radians(lat0))
 
     # Stations: an outer ring and a few closer ones.
     n_inner = max(n_stations // 4, 1)
@@ -174,8 +174,8 @@ def make_synthetic_dataset(
     ys += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius)
     stations = []
     for k, (x, y) in enumerate(zip(xs, ys, strict=True)):
-        lat = lat0 + y / km_lat
-        lon = wrap_longitude(lon0 + x / km_lon)
+        lat = lat0 + y / m_lat
+        lon = wrap_longitude(lon0 + x / m_lon)
         channels = [
             Channel(
                 code, "", lat, lon, 0.0, 0.0, azimuth=az, dip=dip, sample_rate=100.0
@@ -190,15 +190,15 @@ def make_synthetic_dataset(
     for e in range(n_events):
         r = event_radius * math.sqrt(rng.uniform())
         th = rng.uniform(0, 2 * math.pi)
-        lat = lat0 + r * math.cos(th) / km_lat
-        lon = wrap_longitude(lon0 + r * math.sin(th) / km_lon)
+        lat = lat0 + r * math.cos(th) / m_lat
+        lon = wrap_longitude(lon0 + r * math.sin(th) / m_lon)
         depth = float(rng.uniform(*depth_range))
         time = start + 3600 * e + float(rng.uniform(0, 60))
         event = Event(resource_id=ResourceIdentifier(f"smi:local/synthetic/event/{e}"))
         for sta in stations:
             dist_m, az, _ = gps2dist_azimuth(lat, lon, sta.latitude, sta.longitude)
             for phase, cha in (("P", "HHZ"), ("S", "HHE")):
-                tt, takeoff = first_arrival(model, depth, dist_m / 1000.0, phase)
+                tt, takeoff = first_arrival(model, depth, dist_m, phase)
                 noise = float(rng.normal(0, pick_noise)) if pick_noise else 0.0
                 p_amp, _ = radiation(tensor, az, takeoff)
                 event.picks.append(
@@ -217,12 +217,12 @@ def make_synthetic_dataset(
                     )
                 )
         # A perturbed starting origin, as from a coarse catalog.
-        shift = rng.normal(0, 2.0, 2)
+        shift = rng.normal(0, 2000.0, 2)
         start_origin = Origin(
             time=time + float(rng.normal(0, 0.3)),
-            latitude=lat + shift[0] / km_lat,
-            longitude=wrap_longitude(lon + shift[1] / km_lon),
-            depth=(depth + float(rng.normal(0, 2.0))) * 1000.0,
+            latitude=lat + shift[0] / m_lat,
+            longitude=wrap_longitude(lon + shift[1] / m_lon),
+            depth=depth + float(rng.normal(0, 2000.0)),
         )
         event.origins.append(start_origin)
         event.preferred_origin_id = start_origin.resource_id
@@ -233,7 +233,7 @@ def make_synthetic_dataset(
                 time=time,
                 latitude=lat,
                 longitude=lon,
-                depth_km=depth,
+                depth=depth,
             )
         )
     return SyntheticDataset(catalog, inventory, model, pd.DataFrame(truth))
@@ -354,8 +354,8 @@ def make_source_dataset(
         comps = {c: np.zeros(n) for c in "ZNE"}
         for phase, radiation, chans in (("P", 0.52, "Z"), ("S", 0.62, "NE")):
             when = pk["p_time"] if phase == "P" else pk["s_time"]
-            v_src = C.velocity_si(ds.model, depth, phase)[0]
-            v_sta = C.velocity_si(ds.model, elev, phase)[0]
+            v_src = velocity_at(ds.model, depth, phase)[0]
+            v_sta = velocity_at(ds.model, elev, phase)[0]
             coeff = 4 * np.pi * density * v_src**2.5 * v_sta**0.5 / (2.0 * radiation)
             omega0 = truth.m0[e] / (coeff * geo.distance[k])
             t0 = (pd.Timestamp(when).value - start.ns) / C.NS
@@ -375,9 +375,9 @@ def make_source_dataset(
     return SourceDataset(ds.catalog, ds.inventory, ds.model, Stream(traces), truth)
 
 
-def epicentral_distance_km(lat1, lon1, lat2, lon2) -> float:
-    """Great-circle distance in km between two points."""
-    return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0] / 1000.0
+def epicentral_distance(lat1, lon1, lat2, lon2) -> float:
+    """WGS84 distance in m between two points."""
+    return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0]
 
 
 def assert_strings_moved(func, *args, **kwargs):
@@ -516,7 +516,7 @@ __all__ = [
     "assert_runs_on_aseis_pool",
     "assert_strings_moved",
     "double_couple_tensor",
-    "epicentral_distance_km",
+    "epicentral_distance",
     "kilometers2degrees",
     "make_source_dataset",
     "make_synthetic_dataset",

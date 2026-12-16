@@ -103,14 +103,14 @@ plt.show()
 | `n_trials` | 30 | `nmc` | Monte-Carlo ray trials; the first unperturbed. |
 | `max_mechanisms` | 500 | `nmax0` | Most acceptable mechanisms kept (random subset beyond). |
 | `bad_fraction` | 0.1 | `badfrac` | Assumed fraction of wrong polarities. |
-| `max_distance` | 120 | `delmax` | Largest source-station distance (km). |
+| `max_distance` | 120000 | `delmax` | Largest source-station distance (m). |
 | `cutoff_angle` | 45 | `cangle` | Angle (°) within which mechanisms add to a solution's probability. |
 | `min_multiple_probability` | 0.1 | `prob_max` | Smallest probability of a further solution. |
 | `sp_noise` | 0.3 | `qbadfac` | Noise of log10 S/P ratios. |
 | `azimuth_uncertainty` | 5 | `sazi` | Azimuth standard deviation without models (°). |
 | `takeoff_uncertainty` | 10 | `sthe` | Takeoff standard deviation without models, unless the arrival has one (°). |
-| `depth_uncertainty` | 1 | `sez` | Depth standard deviation with models, unless the origin has one (km). |
-| `max_depth` | 100 | `dep2` | Deepest takeoff-table source (km below sea level); deeper events skipped. |
+| `depth_uncertainty` | 1000 | `sez` | Depth standard deviation with models, unless the origin has one (m). |
+| `max_depth` | 100000 | `dep2` | Deepest takeoff-table source (m below sea level); deeper events skipped. |
 | `seed` | 0 | none | Random seed. |
 | `legacy_hash_v12` | False | none | Reproduce v1.2's gap, misfit and probability bugs. |
 :::
@@ -167,7 +167,7 @@ print(Path("north1.phase").read_text().splitlines()[1])
 picks.iloc[0]
 ```
 
-The card above is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight `0` (impulsive; 1 is emergent and HASH skips 2 to 4), distance 25.8 km (`f4.1` in columns 59-62, no decimal point so one implied decimal), takeoff angle 121° (from the downward vertical, as aseis takes it; HASH works with 180 − 121), azimuth 51°, and the uncertainties of the takeoff angle (10°) and azimuth (1°). The last 139 cards of the file leave the uncertainties blank: they are NaN here, and HASH reads 0, no perturbation.
+The card above is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight `0` (impulsive; 1 is emergent and HASH skips 2 to 4), distance 25.8 km (`f4.1` in columns 59-62, no decimal point so one implied decimal; read as 25800 m), takeoff angle 121° (from the downward vertical, as aseis takes it; HASH works with 180 − 121), azimuth 51°, and the uncertainties of the takeoff angle (10°) and azimuth (1°). The last 139 cards of the file leave the uncertainties blank: they are NaN here, and HASH reads 0, no perturbation.
 
 The polarity reversal file lists stations whose polarity was reversed on a range of days. `apply_reversals` swaps the polarities as HASH's CHECK_POL does, by station and the event's date:
 
@@ -188,7 +188,7 @@ use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
 counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
 out = ahash.focal_mechanisms_arrays(
     use["azimuth"].to_numpy() % 360,
-    use["distance_km"].to_numpy(),
+    use["epicentral_distance"].to_numpy(),
     use["polarity"].to_numpy(np.int64),
     (use["onset"] == "impulsive").to_numpy(),
     np.concatenate([[0], np.cumsum(counts)]),
@@ -229,7 +229,7 @@ The other files: `read_scedc_phase` (`north2.phase`, drivers 2 and 3), `read_amp
 | `nmax0` (`param.inc`) | 500 | 500 | 500 | `max_mechanisms` |
 | `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
 | `qbadfac` | | | 0.3 | `sp_noise` |
-| `delmax` | 120 | 120 | 120 (unused) | `max_distance` (ex. 3: larger than every distance) |
+| `delmax` | 120 | 120 | 120 (unused) | `max_distance` in m, e.g. 120000 (ex. 3: larger than every distance) |
 | `cangle` | 45 | 45 | 45 | `cutoff_angle` |
 | `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](#sp-ratios) |
@@ -243,7 +243,7 @@ The other files: `read_scedc_phase` (`north2.phase`, drivers 2 and 3), `read_amp
 - **Random streams:** per event, from `seed` and its resource id, so independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
 - **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
-- **Conventions:** takeoff from the downward vertical (QuakeML); depths in km below sea level.
+- **Conventions:** takeoff from the downward vertical (QuakeML); depths in m below sea level.
 - More in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-hash/PORTING.md).
 
 ## References

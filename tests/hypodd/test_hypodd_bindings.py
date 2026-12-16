@@ -22,8 +22,10 @@ from aseis.core.velocity import layered_model
 from aseis.hypodd._catalog import model_columns
 from aseis.testing import assert_runs_on_aseis_pool
 
-PH2DT = dict(min_links=2, min_observations=4, max_distance=200.0)
-MODEL = layered_model([0.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
+PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
+MODEL = layered_model(
+    [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
+)
 
 
 @pytest.fixture
@@ -145,11 +147,13 @@ def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
     are a new array."""
     inputs, _, _ = arrays
     model = layered_model(
-        np.array([0.0, 4.0, 15.0]), np.array([5.0, 6.0, 6.6]), np.array([2.9, 3.5, 3.8])
+        np.array([0.0, 4000.0, 15000.0]),
+        np.array([5000.0, 6000.0, 6600.0]),
+        np.array([2900.0, 3500.0, 3800.0]),
     )
     own = {k: _data_address(model[k].values) for k in ("depth", "vp", "vs")}
     seen = _recording(monkeypatch, "travel_times")
-    hypodd.travel_times(model, "P", 0.0, 0.0, 5.0, 10.0, 0.0, 0.0)
+    hypodd.travel_times(model, "P", 0.0, 0.0, 5000.0, 10000.0, 0.0, 0.0)
     assert seen == {"top": own["depth"], "vp": own["vp"], "vs": own["vs"]}
     seen = _recording(monkeypatch, "relocate")
     out = hypodd.relocate_arrays(
@@ -276,7 +280,7 @@ def build_ph2dt_case(d: Draws):
         "time": rng.uniform(0, 1e9, n_ev),
         "latitude": 40 + rng.normal(0, 0.03, n_ev),
         "longitude": -120 + rng.normal(0, 0.03, n_ev),
-        "depth": rng.uniform(0, 15, n_ev),
+        "depth": rng.uniform(0, 15000, n_ev),
     }
     stations = {
         "latitude": 40 + rng.normal(0, 0.3, n_st),
@@ -284,7 +288,7 @@ def build_ph2dt_case(d: Draws):
         "elevation": rng.uniform(0, 2000, n_st),
     }
     # Most event, station and phase combinations, with travel times of
-    # about 6 and 3.5 km/s plus noise, in random order.
+    # about 6000 and 3500 m/s plus noise, in random order.
     ev, sta, ph = (
         a.ravel() for a in np.meshgrid(np.arange(n_ev), np.arange(n_st), [0, 1])
     )
@@ -292,13 +296,13 @@ def build_ph2dt_case(d: Draws):
     order = rng.permutation(int(keep.sum()))
     ev, sta, ph = ev[keep][order], sta[keep][order], ph[keep][order]
     dist = np.hypot(
-        (events["latitude"][ev] - stations["latitude"][sta]) * 111.0,
-        (events["longitude"][ev] - stations["longitude"][sta]) * 85.0,
+        (events["latitude"][ev] - stations["latitude"][sta]) * 111000.0,
+        (events["longitude"][ev] - stations["longitude"][sta]) * 85000.0,
     )
     picks = {
         "event": ev.astype(np.int64),
         "station": sta.astype(np.int64),
-        "time": np.hypot(dist, events["depth"][ev]) / np.where(ph == 0, 6.0, 3.5)
+        "time": np.hypot(dist, events["depth"][ev]) / np.where(ph == 0, 6000.0, 3500.0)
         + rng.normal(0, 0.05, len(ev)),
         "weight": rng.uniform(-0.2, 1, len(ev)),
         "phase": ph.astype(np.int64),
@@ -318,7 +322,7 @@ def build_ph2dt_case(d: Draws):
         max_observations=d.integer(0, 10),
     )
     if perturb == "param":
-        params["max_separation"] = d.real_or_nonfinite(-10, 1e6)
+        params["max_separation"] = d.real_or_nonfinite(-10000, 1e9)
     return events, stations, picks, params
 
 
@@ -406,7 +410,7 @@ def build_relocate_case(d: Draws):
         "time": rng.uniform(0, 1e9, n_ev),
         "latitude": 40 + rng.normal(0, 0.02, n_ev),
         "longitude": -120 + rng.normal(0, 0.02, n_ev),
-        "depth": rng.uniform(2, 12, n_ev),
+        "depth": rng.uniform(2000, 12000, n_ev),
     }
     stations = {
         "latitude": 40 + rng.normal(0, 0.3, n_st),
@@ -537,7 +541,9 @@ def test_broadcast_tables_are_bounded():
         )
     }
     big_picks = {k: (i if v.dtype == np.int64 else f) for k, v in no_picks.items()}
-    limit = "size limit exceeded"
+    # (the crate's check, or the binding's before the event lengths are
+    # copied to km)
+    limit = "size limit exceeded|more than the limit"
     for args in (
         (big_events, stations, no_picks),
         (events, big_stations, no_picks),
@@ -614,7 +620,7 @@ def test_broadcast_rays_are_bounded_before_any_copy(name, inputs):
         with pytest.raises(
             ValueError, match=r"more than LIMITS\['max_broadcast_rays'\]"
         ):
-            hypodd.travel_times(MODEL, "P", source_x, 0.0, 5.0, receiver_x, 0.0, 0.0)
+            hypodd.travel_times(MODEL, "P", source_x, 0.0, 5000.0, receiver_x, 0.0, 0.0)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -649,8 +655,8 @@ def test_the_ray_limit_counts_stored_memory(monkeypatch, name, source_x, exempt)
 
     monkeypatch.setattr(core, "LIMITS", {**core.LIMITS, "max_broadcast_rays": 1000})
     x = source_x()
-    receiver_x = 10.0 if np.ndim(x) else np.broadcast_to(10.0, 2000)
-    args = (MODEL, "P", x, 0.0, 5.0, receiver_x, 0.0, 0.0)
+    receiver_x = 10000.0 if np.ndim(x) else np.broadcast_to(10000.0, 2000)
+    args = (MODEL, "P", x, 0.0, 5000.0, receiver_x, 0.0, 0.0)
     if exempt:
         r = hypodd.travel_times(*args)
         assert len(r["time"]) == np.size(x) > 1000
@@ -662,16 +668,16 @@ def test_the_ray_limit_counts_stored_memory(monkeypatch, name, source_x, exempt)
 def test_broadcast_grids_are_traced_flat():
     """A source grid against a receiver grid within the limit: one ray per
     pair, in C order of the broadcast shape, as the rays of flat inputs."""
-    src = np.array([[1.0], [2.0], [3.0]])
-    rec = np.array([[10.0, 20.0]])
-    r = hypodd.travel_times(MODEL, ["P", "S"], src, 0.0, 5.0, rec, 0.0, 0.0)
+    src = np.array([[1000.0], [2000.0], [3000.0]])
+    rec = np.array([[10000.0, 20000.0]])
+    r = hypodd.travel_times(MODEL, ["P", "S"], src, 0.0, 5000.0, rec, 0.0, 0.0)
     flat = hypodd.travel_times(
         MODEL,
         np.tile(["P", "S"], 3),
-        np.repeat([1.0, 2.0, 3.0], 2),
+        np.repeat([1000.0, 2000.0, 3000.0], 2),
         0.0,
-        5.0,
-        np.tile([10.0, 20.0], 3),
+        5000.0,
+        np.tile([10000.0, 20000.0], 3),
         0.0,
         0.0,
     )
@@ -684,14 +690,14 @@ def test_stored_inputs_are_not_limited():
     """An input holding one value per ray lifts the limit: 2**25 + 1 rays
     of one stored array and broadcast scalars (about 4 GiB of results)."""
     n = hypodd.LIMITS["max_broadcast_rays"] + 1
-    receiver_x = np.linspace(1.0, 50.0, n)
-    r = hypodd.travel_times(MODEL, "P", 0.0, 0.0, 5.0, receiver_x, 0.0, 0.0)
+    receiver_x = np.linspace(1000.0, 50000.0, n)
+    r = hypodd.travel_times(MODEL, "P", 0.0, 0.0, 5000.0, receiver_x, 0.0, 0.0)
     assert len(r["time"]) == n and np.isfinite(r["time"][[0, -1]]).all()
     del r
     top, vp, vs = model_columns(MODEL)
     b = np.broadcast_to(np.zeros(1), n)
     i = np.broadcast_to(np.zeros(1, dtype=np.int64), n)
-    r = _hypodd.travel_times(top, vp, vs, i, b, b, b + 5.0, receiver_x, b, b)
+    r = _hypodd.travel_times(top, vp, vs, i, b, b, b + 5000.0, receiver_x, b, b)
     assert len(r["time"]) == n
 
 
@@ -762,7 +768,7 @@ inputs = collect(d.catalog, d.inventory, d.model)
 picks, _ = catalog_picks(inputs)
 p = hypodd.catalog_differential_times_arrays(
     inputs.events, inputs.stations, picks, min_links=2, min_observations=4,
-    max_distance=200.0)
+    max_distance=200000.0)
 ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
 out = []
 for solver in ("svd", "lsqr"):
@@ -810,14 +816,14 @@ POOL_CODE = {
     "travel_times": "import numpy as np\n"
     "from aseis.core.velocity import layered_model\n"
     "import aseis.hypodd as h\n"
-    "m = layered_model([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])\n"
-    "h.travel_times(m, 'P', 0.0, 0.0, 2.0, np.linspace(0, 50, 1000), 0.0, 0.0)\n",
+    "m = layered_model([0.0, 5000.0], [5000.0, 8000.0], [3000.0, 4600.0])\n"
+    "h.travel_times(m, 'P', 0.0, 0.0, 2000.0, np.linspace(0, 50000, 1000), 0.0, 0.0)\n",
     "format_dt_ct": _POOL_SETUP
     + _POOL_DT
     + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
     # The catalog API: ph2dt and hypoDD.
     "relocate": _POOL_SETUP + "h.relocate(d.catalog, d.inventory, d.model, min_links=2,"
-    " min_observations=4, min_obs_ct=4, max_distance=200.0, solver='lsqr')\n",
+    " min_observations=4, min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",
 }
 
 

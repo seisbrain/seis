@@ -18,7 +18,7 @@ print(type(out).__name__, out[0].data.dtype, f"peak {abs(out[0].data).max():.3g}
 print("input unchanged:", st[0].stats.get("processing") is None)
 ```
 
-As with the other processing methods, the result is a new stream and the input is unchanged; pass `inplace=True` to work in place. The inventory is never modified. `inventory` can be an `Inventory`, a `Network`, a list of them, a StationXML file name, or `None` to use each trace's `stats.response`, as in ObsPy. Every trace is checked before any is changed: a trace without a matching response raises `ValueError` naming it.
+As with the other processing methods, the result is a new stream and the input is unchanged; pass `inplace=True` to work in place. The inventory is never modified. `inventory` can be an `Inventory`, a `Network`, a list of them, or `None` to use each trace's `stats.response`, as in ObsPy. A file name raises `TypeError`: read the file first with `aseis.read_inventory(path)`. Every trace is checked before any is changed: a trace without a matching response raises `ValueError` naming it.
 
 **Original:** ObsPy 1.5.2 (LGPL-3.0) and the evalresp library it calls, used only as a black-box reference · **In Rust:** the StationXML reader; every stage type ObsPy supports (poles and zeros, coefficients, FIR, response lists, polynomials, gains), the deconvolution, water level and pre-filter · [Differences](#differences-from-obspy)
 

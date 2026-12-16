@@ -25,8 +25,8 @@ from aseis.core.events import (
 )
 from aseis.core.programs import ProgramError, run_program
 from aseis.core.stations import StationLookup, StationsLike
-from aseis.core.velocity import check_layered_model
 from aseis.core.workdir import working_directory
+from aseis.reference import km_model
 
 PROGRAM = "nonlinloc"
 KM_PER_DEG = 111.19492664455873
@@ -61,7 +61,7 @@ def station_label(network: str, station: str, location: str) -> str:
 
 
 def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
-    model = check_layered_model(model)
+    model = km_model(model)
     lines = []
     columns = (model[n].values for n in ("depth", "vp", "vs"))
     for i, (d, vp, vs) in enumerate(zip(*columns, strict=True)):
@@ -268,15 +268,15 @@ def locate(
     stations: StationsLike,
     velocity_model: xr.Dataset,
     *,
-    grid_spacing: float = 0.5,
-    search_spacing: float = 1.0,
-    margin_km: float = 30.0,
-    max_depth_km: float | None = None,
+    grid_spacing: float = 500.0,
+    search_spacing: float = 1000.0,
+    margin: float = 30000.0,
+    max_depth: float | None = None,
     method: str = "EDT_OT_WT",
     min_phases: int = 4,
     sigma_time: float = 0.2,
     gau2: tuple[float, float, float] = (0.02, 0.05, 2.0),
-    octtree: tuple[int, int, int, float, int, int] = (10, 10, 5, 0.01, 20000, 1000),
+    octtree: tuple[int, int, int, float, int, int] = (10, 10, 5, 10.0, 20000, 1000),
     default_uncertainty: float = 0.05,
     statements: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
@@ -289,7 +289,8 @@ def locate(
     for every picked station with the eikonal finite-difference solver
     (Grid2Time, 2D mode), and each event is located with the oct-tree
     search of NLLoc. Grids are centred on the picked stations and extend
-    ``margin_km`` beyond the stations and catalog epicenters.
+    ``margin`` beyond the stations and catalog epicenters. Lengths are m,
+    written to the control file in NonLinLoc's km.
 
     Parameters
     ----------
@@ -299,18 +300,19 @@ def locate(
         Inventory or DataFrame with the coordinates of the picked channels.
         Station elevations and burial depths are honoured.
     velocity_model
-        1D model (`aseis.core.velocity.layered_model()`) with depths
+        1D model (`aseis.core.velocity.layered_model()`, m and m/s) with depths
         below sea level; its top layer is extended up to the highest
         station.
     grid_spacing
-        Node spacing (km) of the velocity and travel-time grids.
+        Node spacing (m) of the velocity and travel-time grids.
     search_spacing
-        Node spacing (km) of the search grid (LOCGRID).
-    margin_km
-        Horizontal margin of the search grid around stations and epicenters.
-    max_depth_km
-        Bottom of the grids; by default 40 km or 1.5 times the deepest
-        catalog depth plus 10 km.
+        Node spacing (m) of the search grid (LOCGRID).
+    margin
+        Horizontal margin (m) of the search grid around stations and
+        epicenters.
+    max_depth
+        Bottom of the grids (m); by default 40000 m or 1.5 times the
+        deepest catalog depth plus 10000 m.
     method
         LOCMETH method (EDT_OT_WT, EDT, GAU_ANALYTIC, ...).
     min_phases
@@ -322,7 +324,7 @@ def locate(
         travel-time error (s).
     octtree
         LOCSEARCH OCT parameters: initial cells in x, y, z, minimum node
-        size (km), maximum nodes, scatter samples.
+        size (m), maximum nodes, scatter samples.
     default_uncertainty
         Pick uncertainty (s) used for picks without one.
     statements
@@ -345,7 +347,16 @@ def locate(
     picks = pick_table(catalog, need_origin=False)
     if picks.empty:
         return catalog
-    grid = _size_grid(lookup, picks, catalog, margin_km, max_depth_km)
+    # the control file's km, from the keywords' m
+    grid_spacing, search_spacing = grid_spacing / 1000.0, search_spacing / 1000.0
+    octtree = (*octtree[:3], octtree[3] / 1000.0, *octtree[4:])
+    grid = _size_grid(
+        lookup,
+        picks,
+        catalog,
+        margin / 1000.0,
+        None if max_depth is None else max_depth / 1000.0,
+    )
     with working_directory(workdir) as wd:
         for sub in ("model", "time", "loc"):
             os.makedirs(os.path.join(wd, sub), exist_ok=True)
@@ -393,6 +404,16 @@ def _add_origins(catalog: Catalog, results, pick_ids) -> None:
             warnings.simplefilter("ignore")
             nll_event = read_nlloc_hyp(block)[0]
         origin = nll_event.origins[0]
+        # ObsPy's hyp reader leaves the ellipsoid axes in the file's km
+        ellipsoid = origin.origin_uncertainty.confidence_ellipsoid
+        if ellipsoid is not None:
+            for axis in (
+                "semi_major_axis_length",
+                "semi_minor_axis_length",
+                "semi_intermediate_axis_length",
+            ):
+                if getattr(ellipsoid, axis) is not None:
+                    setattr(ellipsoid, axis, getattr(ellipsoid, axis) * 1000.0)
         nll_picks = {str(p.resource_id): p for p in nll_event.picks}
         arrivals = []
         for arrival in origin.arrivals:

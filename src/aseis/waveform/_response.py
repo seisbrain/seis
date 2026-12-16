@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -171,6 +172,16 @@ def _store(tr, out, given, inplace: bool, info: str):
         tr._internal_add_processing_info(info)
         return tr
     return _attach(tr, data, inplace, info)
+
+
+def check_inventory(inventory) -> None:
+    """``TypeError`` for a file name given as ``inventory``: inventories
+    are read first, with ``aseis.read_inventory``."""
+    if isinstance(inventory, str | bytes | os.PathLike):
+        raise TypeError(
+            f"inventory must be an Inventory, Network or a list of them, not the "
+            f"path {inventory!r}: read it first with aseis.read_inventory(path)"
+        )
 
 
 def guarded(obj, inventory, run):

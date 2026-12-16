@@ -11,14 +11,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy.geodetics import kilometers2degrees
 
 import aseis.io as aio
 from aseis._aseis import pyocto as _po
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.checks import as_1d, require_columns
-from aseis.core.geo import gps2dist_azimuth, wrap_longitude
+from aseis.core.geo import gps2dist_azimuth, metres_to_degrees, wrap_longitude
 from aseis.core.params import Defaults, reject_unknown
 from aseis.core.proj import Projection, as_projection
 from aseis.core.select import join_stations, phase_kind
@@ -31,19 +30,21 @@ from aseis.pyocto._warnings import (
 )
 from aseis.pyocto.models import (
     _THREE_D_ALTERNATIVE,
-    StationSpecificVelocityModel1D,
     TravelTimeModel,
     TravelTimeTable,
+    _station_tables_model,
     table_of,
 )
 
 #: Settings of the association, from the Rust binding, and of the
 #: catalog interface :func:`associate` (read-only; ``dict(DEFAULTS)`` is a
-#: mutable copy). ``tolerance`` (s), ``association_cutoff_distance`` and
-#: ``location_cutoff_distance`` (km, None for none) configure models given
-#: as velocities, tables or files; ``table_spacing`` (km) and ``solver``
-#: the tables built from 1D velocity models; ``zlim`` (km below sea level)
-#: and ``padding`` (km around the stations) the search volume of
+#: mutable copy), in SI units (``min_node_size`` and
+#: ``min_node_size_location`` m, a second counting as 5000 m).
+#: ``tolerance`` (s), ``association_cutoff_distance`` and
+#: ``location_cutoff_distance`` (m, None for none) configure models given
+#: as velocities, tables or files; ``table_spacing`` (m) and ``solver``
+#: the tables built from 1D velocity models; ``zlim`` (m below sea level)
+#: and ``padding`` (m around the stations) the search volume of
 #: :func:`associate`; ``time_before`` None is computed from the model.
 DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
@@ -51,10 +52,10 @@ DEFAULTS = Defaults(
         "tolerance": 2.0,
         "association_cutoff_distance": None,
         "location_cutoff_distance": None,
-        "table_spacing": 1.0,
+        "table_spacing": 1000.0,
         "solver": "plfd",
-        "zlim": (0.0, 50.0),
-        "padding": 20.0,
+        "zlim": (0.0, 50000.0),
+        "padding": 20000.0,
         "time_before": None,
     }
 )
@@ -87,6 +88,7 @@ def associate_arrays(
     station_p_residual=None,
     station_s_residual=None,
     _debug_input_addresses: bool | None = None,
+    _km: bool = False,
     **params,
 ) -> dict[str, np.ndarray]:
     """
@@ -99,9 +101,9 @@ def associate_arrays(
     Parameters
     ----------
     station_x, station_y : array_like of float
-        Station coordinates (km, in a local projection).
+        Station coordinates (m, in a local projection).
     station_z : array_like of float
-        Station depth (km below the datum, i.e. minus the elevation in km).
+        Station depth (m below the datum, i.e. minus the elevation).
     pick_time : array_like of float
         Pick times (s, any epoch).
     pick_station : array_like of int
@@ -111,7 +113,7 @@ def associate_arrays(
     model : TravelTimeModel
         The association model.
     xlim, ylim, zlim : tuple of float
-        The search volume (km).
+        The search volume (m).
     time_before : float
         The overlap of the time slices (s, at least the longest travel time
         through the network).
@@ -122,8 +124,8 @@ def associate_arrays(
         default 0).
     **params
         The association settings (``None`` takes the value of `DEFAULTS`;
-        PyOcto's names and meanings): ``time_slicing``, ``min_node_size``,
-        ``min_node_size_location``, ``pick_match_tolerance``,
+        PyOcto's names and meanings, lengths in m): ``time_slicing``,
+        ``min_node_size``, ``min_node_size_location``, ``pick_match_tolerance``,
         ``min_interevent_time``, ``exponential_edt``, ``edt_pick_std``,
         ``max_pick_overlap``, ``n_picks``, ``n_p_picks``, ``n_s_picks``,
         ``n_p_and_s_picks``, ``refinement_iterations``,
@@ -136,7 +138,7 @@ def associate_arrays(
     -------
     dict of numpy.ndarray
         Columns per event (in time order): ``time`` (s), ``x``, ``y``, ``z``
-        (km) and ``n_picks``; per assignment (grouped by event):
+        (m) and ``n_picks``; per assignment (grouped by event):
         ``assignment_event``, ``assignment_pick`` (pick row) and
         ``assignment_residual`` (s, observed minus predicted). A pick belongs
         to at most a few events (``max_pick_overlap``), usually one.
@@ -148,6 +150,8 @@ def associate_arrays(
     """
     f, i = np.float64, np.int64
     extra = {} if _debug_input_addresses is None else {"_debug_input_addresses": True}
+    if _km:  # PyOcto's km, from aseis.pyocto.compat only (see the binding)
+        extra["_km"] = True
     return _po.associate(
         as_1d(station_x, f, "station_x"),
         as_1d(station_y, f, "station_y"),
@@ -233,37 +237,37 @@ def resolve_model(
     model : object
         A `TravelTimeModel` (returned as is); a PyOcto-style model object
         (``VelocityModel0D``, ``VelocityModel1D``,
-        ``StationSpecificVelocityModel1D``); a pair of P and S velocities
-        (km/s, homogeneous); a `TravelTimeTable`; a table file or a
-        directory of station tables (path); or a 1D aseis velocity model (a
-        Dataset, `aseis.core.velocity.layered_model()`, or the path of a
-        model file that `aseis.io.as_velocity_model()` reads) or a DataFrame
-        with depth, vp and vs, whose table is built. A built table starts
-        at the model's top, or at sea level if the model starts below it;
-        the stations are moved to that depth (the table's ``datum``) at the
-        model's velocities there (a Dataset) or PyOcto's 5.3 and 3.1 km/s
-        (a DataFrame).
+        ``StationSpecificVelocityModel1D``, in PyOcto's km); a pair of P
+        and S velocities (m/s, homogeneous); a `TravelTimeTable`; a table
+        file or a directory of station tables (path); or a 1D aseis
+        velocity model (a Dataset, `aseis.core.velocity.layered_model()`,
+        or the path of a model file that `aseis.io.as_velocity_model()`
+        reads) or a DataFrame with depth (m), vp and vs (m/s), whose table
+        is built. A built table starts at the model's top, or at sea level
+        if the model starts below it; the stations are moved to that depth
+        (the table's ``datum``) at the model's velocities there (a Dataset)
+        or PyOcto's 5300 and 3100 m/s (a DataFrame).
     station_ids : sequence of str, optional
         The stations, in station order, of a station-specific model.
     tolerance : float, optional
         Tolerance of the arrival windows (s), see `DEFAULTS`.
     association_cutoff_distance : float, optional
-        Cutoff distance (km) of the association, for models given as
+        Cutoff distance (m) of the association, for models given as
         velocities, tables or files; see `DEFAULTS`.
     location_cutoff_distance : float, optional
-        Cutoff distance (km) of the location, for models given as
+        Cutoff distance (m) of the location, for models given as
         velocities, tables or files; see `DEFAULTS`.
     table_spacing : float, optional
-        Node spacing (km) of a table built from a velocity model, see
+        Node spacing (m) of a table built from a velocity model, see
         `DEFAULTS`.
     solver : str, optional
         The eikonal solver of a table built from a velocity model, see
         `DEFAULTS`.
     xdist : float, optional
-        Epicentral distance (km) a table built from a velocity model
+        Epicentral distance (m) a table built from a velocity model
         covers; required for one.
     zdist : float, optional
-        Depth (km below sea level) down to which a table built from a
+        Depth (m below sea level) down to which a table built from a
         velocity model reaches; required for one.
 
     Returns
@@ -296,7 +300,7 @@ def resolve_model(
     if isinstance(model, str | Path):
         if Path(model).is_dir():
             cut = cutoffs.get("association_cutoff_distance")
-            return StationSpecificVelocityModel1D(model, tol, cut).to_model(station_ids)
+            return _station_tables_model(model, station_ids, tol, cut)
         model = TravelTimeTable.read(str(model))
     surface = {}
     if isinstance(model, xr.Dataset | pd.DataFrame):
@@ -330,7 +334,7 @@ def resolve_model(
 
 
 def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
-    """The depth (km) of the top of a 1D Dataset or a PyOcto DataFrame
+    """The depth (m) of the top of a 1D Dataset or a velocity DataFrame
     (its first row; ``table_of`` checks the columns)."""
     depth = np.asarray(model["depth"], dtype=float) if "depth" in model else []
     return float(depth[0]) if len(depth) else 0.0
@@ -358,9 +362,9 @@ def _check_search_depths(
     model : TravelTimeModel
         A resolved model; homogeneous models are not checked.
     zlim : tuple of float
-        The search volume's depths (km below sea level).
+        The search volume's depths (m below sea level).
     station_z : array_like of float
-        The stations' depths (km below sea level).
+        The stations' depths (m below sea level).
     name : str, default "model"
         The model's name in the message.
     used : array_like of bool, optional
@@ -384,8 +388,8 @@ def _check_search_depths(
     top, z0 = model.datum, float(zlim[0])
     if z0 < top:
         raise ValueError(
-            f"zlim[0] = {z0} km is above the top of the {name}'s travel-time table "
-            f"({top} km below sea level), which has no travel times from sources "
+            f"zlim[0] = {z0} m is above the top of the {name}'s travel-time table "
+            f"({top} m below sea level), which has no travel times from sources "
             "above it: raise zlim[0], or give a velocity model that starts at or "
             "above it (a table built from a 1D model starts at the model's top, or "
             "at sea level)"
@@ -394,11 +398,11 @@ def _check_search_depths(
     if len(below):
         deepest = float(below.max())
         raise ValueError(
-            f"zlim[0] = {z0} km reaches above {len(below)} station(s) below the top "
-            f"of the {name}'s travel-time table ({top} km below sea level), the "
-            f"deepest at {deepest} km: one table moves the stations to its top, "
+            f"zlim[0] = {z0} m reaches above {len(below)} station(s) below the top "
+            f"of the {name}'s travel-time table ({top} m below sea level), the "
+            f"deepest at {deepest} m: one table moves the stations to its top, "
             "which gives wrong travel times from sources above a station below it; "
-            f"set zlim[0] to at least {min(deepest, 0.0)} km, or give one table per "
+            f"set zlim[0] to at least {min(deepest, 0.0)} m, or give one table per "
             "station (StationSpecificVelocityModel1D)"
         )
 
@@ -418,28 +422,30 @@ def _check_station_tables(
         return
     worst = int(np.argmax(top))
     raise ValueError(
-        f"zlim[0] = {z0} km is above the top of the {name}'s travel-time tables of "
+        f"zlim[0] = {z0} m is above the top of the {name}'s travel-time tables of "
         f"{int(short.sum())} station(s), which have no travel times from sources "
-        f"above them; the deepest top is {float(top[worst])} km below sea level (a "
-        f"station at {float(sz[worst])} km with {float(pad[worst])} km of padding): "
-        f"raise zlim[0] to at least {float(top[worst])} km, or rebuild the tables "
-        f"with z_padding_thickness of at least {float((sz - z0)[used].max())} km "
-        "(StationSpecificVelocityModel1D.create_model)"
+        f"above them; the deepest top is {float(top[worst])} m below sea level (a "
+        f"station at {float(sz[worst])} m with {float(pad[worst])} m of padding): "
+        f"raise zlim[0] to at least {float(top[worst])} m, or rebuild the tables "
+        "with a z_padding_thickness of at least "
+        f"{float((sz - z0)[used].max()) / 1000.0} km "
+        "(StationSpecificVelocityModel1D.create_model, in PyOcto's km)"
     )
 
 
 def table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]:
     """
-    The epicentral distance and depth (km) a travel-time table needs.
+    The epicentral distance and depth a travel-time table needs (in the
+    units of the arguments).
 
     Parameters
     ----------
     sx, sy : array_like of float
-        Station coordinates (km).
+        Station coordinates.
     xlim, ylim, zlim : tuple of float
-        The search volume (km).
+        The search volume.
     margin : float
-        Added to both (km).
+        Added to both.
 
     Returns
     -------
@@ -546,6 +552,8 @@ def run_df(
     model: TravelTimeModel,
     location_model: TravelTimeModel | None,
     settings: Mapping,
+    *,
+    km: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Associate PyOcto tables with resolved models.
@@ -555,7 +563,7 @@ def run_df(
     picks : pandas.DataFrame
         PyOcto picks: columns station, phase and time (s).
     stations : pandas.DataFrame
-        PyOcto stations: columns id, x, y, z (km) and optionally p_residual
+        PyOcto stations: columns id, x, y, z (m) and optionally p_residual
         and s_residual (s; NaN is 0).
     model : TravelTimeModel
         The association model.
@@ -564,11 +572,14 @@ def run_df(
     settings : Mapping
         The settings of `associate_arrays()` with the limits (``xlim``,
         ``ylim``, ``zlim``, ``time_before``).
+    km : bool, default False
+        Stations, limits, settings and events in PyOcto's km instead (the
+        compatibility layer, `aseis.pyocto.compat`).
 
     Returns
     -------
     events : pandas.DataFrame
-        PyOcto's events: idx, time, x, y, z and picks.
+        PyOcto's events: idx, time, x, y, z (m, or km) and picks.
     assignments : pandas.DataFrame
         Bare assignments: event_idx, pick_idx (the row of ``picks``) and
         residual.
@@ -592,6 +603,7 @@ def run_df(
         phase,
         model=model,
         location_model=location_model,
+        _km=km,
         **residuals,
         **settings,
     )
@@ -621,7 +633,7 @@ def associate_tables(
     **params,
 ):
     """
-    Associate a PyOcto pick table with a PyOcto station table.
+    Associate a PyOcto pick table with a PyOcto station table, in metres.
 
     Picks at unknown stations or of other phases are left out with a
     warning.
@@ -633,12 +645,13 @@ def associate_tables(
         by its first character) and time (s, any epoch); its columns are
         carried into the assignments.
     stations : pandas.DataFrame
-        Columns id, x, y, z (km; z is minus the elevation in km) and
-        optionally p_residual and s_residual (s; NaN is 0).
+        Columns id, x, y, z (m; z is minus the elevation) and optionally
+        p_residual and s_residual (s; NaN is 0). (PyOcto's own tables, in
+        km, are associated by `OctoAssociator`.)
     velocity_model : object
         The association model: anything `resolve_model()` takes.
     xlim, ylim, zlim : tuple of float
-        The search volume (km), as for `associate_arrays()`; zlim must not
+        The search volume (m), as for `associate_arrays()`; zlim must not
         reach above the top of a table model or of the table of a station
         with picks of a station-specific model.
     time_before : float
@@ -652,7 +665,7 @@ def associate_tables(
     Returns
     -------
     events : pandas.DataFrame
-        PyOcto's events: idx, time, x, y, z and picks (the number of
+        PyOcto's events: idx, time, x, y, z (m) and picks (the number of
         picks).
     assignments : pandas.DataFrame
         event_idx, pick_idx (the row of ``picks``), residual, and the columns
@@ -730,7 +743,7 @@ def station_projection(latitude, longitude) -> Projection:
     """
     A transverse Mercator projection centred on the given coordinates.
 
-    The projection (WGS84, km) is centred on the middle of the coordinates,
+    The projection (WGS84, m) is centred on the middle of the coordinates,
     across the antimeridian when they span more than 180 degrees of
     longitude (PyOcto's ``get_crs``).
 
@@ -804,27 +817,27 @@ def associate(
     velocity_model
         The association model: a 1D aseis model (a Dataset,
         `aseis.core.velocity.layered_model()`; a travel-time table is
-        built with aseis's eikonal ``solver``, ``table_spacing`` km, from
+        built with aseis's eikonal ``solver``, ``table_spacing`` m, from
         the model's top (or sea level, if the model starts below it) down
         past the search volume; stations are moved to the table's top at
         the model's velocities there), a ``(vp, vs)`` pair of velocities
-        (km/s), a PyOcto table file or directory of station tables, the
+        (m/s), a PyOcto table file or directory of station tables, the
         path of a 1D model file (`aseis.io.as_velocity_model()`: a CSV
         table, ...), or anything `resolve_model()` takes.
     location_model
         The model that locates the events (default ``velocity_model``), of
         the same kinds.
     projection
-        The map projection (km) of the search; default a transverse
+        The map projection (m) of the search; default a transverse
         Mercator projection centred on the picked stations
         (`station_projection()`).
     xlim, ylim, zlim
-        The search volume (km; zlim below sea level, negative above it).
+        The search volume (m; zlim below sea level, negative above it).
         xlim and ylim default to the projected stations' extent plus
-        ``padding`` km on each side. zlim bounds the association's search
+        ``padding`` m on each side. zlim bounds the association's search
         only: a locator run on the result can move events outside it.
     padding
-        Margin (km) of the default xlim and ylim and of the travel-time
+        Margin (m) of the default xlim and ylim and of the travel-time
         tables beyond the search volume.
     time_before
         Overlap of the time slices (s); default the longest travel time of
@@ -837,17 +850,17 @@ def associate(
         network. A PyOcto model object carries its own search tolerance;
         this one is still added to the default ``time_before``.
     association_cutoff_distance : float, optional
-        Only picks at stations within this distance (km) of a search node
+        Only picks at stations within this distance (m) of a search node
         take part in the octree search; default None, no cutoff. Not used
         for a PyOcto model object.
     location_cutoff_distance : float, optional
-        Stations farther than this (km) from a trial source have no travel
+        Stations farther than this (m) from a trial source have no travel
         time, so they do not take part in locating an event; default None,
         no cutoff. Used for velocities, velocity models and table files,
         not for a directory of station tables or a PyOcto model object.
     table_spacing : float, optional
-        Node spacing (km) of a travel-time table built from a 1D velocity
-        model; default 1.0.
+        Node spacing (m) of a travel-time table built from a 1D velocity
+        model; default 1000.0.
     solver : str, optional
         The eikonal solver that builds such a table: ``"plfd"`` (default)
         or ``"fmm"``.
@@ -940,7 +953,6 @@ def associate(
     sz = -(
         first["elevation"].to_numpy(dtype=float) - first["depth"].to_numpy(dtype=float)
     )
-    sz = sz / 1000.0
     pad = float(DEFAULTS.value("padding", padding))
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)
@@ -1046,7 +1058,7 @@ def _tables(
         time=from_seconds(out["time"], reference),
         latitude=lat,
         longitude=lon,
-        depth=out["z"] * 1000.0,
+        depth=out["z"],
         evaluation_mode=["automatic"] * n,
         associated_phase_count=out["n_picks"].astype(float),
         used_phase_count=out["n_picks"].astype(float),
@@ -1066,6 +1078,6 @@ def _tables(
         arrival_pick=rows,
         phase=kind[rows],
         time_residual=out["assignment_residual"],
-        distance=kilometers2degrees(np.asarray(dist_m) / 1000.0),
+        distance=metres_to_degrees(dist_m),
         azimuth=np.asarray(az, dtype=float),
     )

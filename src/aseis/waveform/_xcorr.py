@@ -225,7 +225,7 @@ def correlation_differential_times(
     catalog,
     stream,
     *,
-    max_separation: float = 10.0,
+    max_separation: float = 10000.0,
     min_links: int = 1,
     channels: Mapping[str, str] | None = None,
     pre: float | None = None,
@@ -255,8 +255,8 @@ def correlation_differential_times(
         Waveforms holding the picks (event waveforms or continuous data;
         traces with gaps are split at them), measured as given: filter
         them first (see Notes).
-    max_separation : float, default 10.0
-        Largest distance between the hypocentres of a pair (km), as in
+    max_separation : float, default 10000.0
+        Largest distance between the hypocentres of a pair (m), as in
         `aseis.core.relative.catalog_differential_times()`.
     min_links : int, default 1
         Pairs of events with fewer picks in common are left out (counted

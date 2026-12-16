@@ -14,7 +14,7 @@ from aseis import examples
 ex = examples.load()
 relocated = hdd.relocate(ex.catalog, ex.inventory, ex.model)
 o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
-print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(o.comments[0].text)
 ```
 
@@ -28,27 +28,27 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def km(latitude, longitude):
-    """East and north (km) from 40°N 120°W."""
-    return (longitude + 120) * 111.19 * np.cos(np.radians(40)), (
+def metres(latitude, longitude):
+    """East and north (m) from 40°N 120°W."""
+    return (longitude + 120) * 111190.0 * np.cos(np.radians(40)), (
         latitude - 40
-    ) * 111.19
+    ) * 111190.0
 
 
 def xyz(catalog):
     o = [e.preferred_origin() for e in catalog]
-    east, north = km(
+    east, north = metres(
         np.array([p.latitude for p in o]),
         np.array([p.longitude for p in o]),
     )
-    return east, north, np.array([p.depth / 1000 for p in o])
+    return east, north, np.array([p.depth for p in o])
 
 
 fig, (top, side) = plt.subplots(
     1, 2, figsize=(8, 3.6), layout="constrained"
 )
 t = ex.truth
-te, tn = km(t.latitude, t.longitude)
+te, tn = metres(t.latitude, t.longitude)
 for (e, n, z), style in [
     (xyz(ex.catalog), dict(c="0.65", label="input")),
     (xyz(relocated), dict(c="#b4441f", label="HypoDD")),
@@ -56,13 +56,13 @@ for (e, n, z), style in [
     top.scatter(e, n, s=24, **style)
     side.scatter(e, z, s=24, **style)
 top.scatter(te, tn, marker="+", c="k", s=70, label="true")
-side.scatter(te, t.depth_km, marker="+", c="k", s=70)
+side.scatter(te, t.depth, marker="+", c="k", s=70)
 top.set(
-    xlabel="East (km)", ylabel="North (km)", aspect="equal", title="Map"
+    xlabel="East (m)", ylabel="North (m)", aspect="equal", title="Map"
 )
 side.set(
-    xlabel="East (km)",
-    ylabel="Depth (km)",
+    xlabel="East (m)",
+    ylabel="Depth (m)",
     aspect="equal",
     title="Cross-section",
 )
@@ -77,7 +77,7 @@ To choose or reuse the pairs, pass your own `catalog_dt`:
 
 ```{python}
 dt = hdd.catalog_differential_times(
-    ex.catalog, ex.inventory, max_separation=8.0, max_observations=30
+    ex.catalog, ex.inventory, max_separation=8000.0, max_observations=30
 )
 relocated = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, catalog_dt=dt
@@ -104,7 +104,7 @@ os.chdir("data/hypodd")
 out = hdd.relocate_tables(**hdd.io.read_inputs("hypoDD.inp"))
 print(
     f"{out['latitude'][0]:.4f} {out['longitude'][0]:.4f}",
-    f"{out['depth'][0] / 1000:.2f} km"
+    f"{out['depth'][0]:.0f} m"
 )
 ```
 
@@ -113,7 +113,7 @@ print(
 os.chdir("../..")
 ```
 
-- The compiled hypoDD gives 40.0041 -120.0019, 8.705 km on the same files.
+- The compiled hypoDD gives 40.0041 -120.0019, 8705 m on the same files.
 - Unknown origin-time corrections (OTC -999) in `dt.cc` are dropped, as hypoDD does; a CID or ID selection in `hypoDD.inp` raises `ValueError` (use `relocate_arrays`).
 - All readers and writers: [reference](../reference/index.qmd#hypodd-files).
 
@@ -125,7 +125,7 @@ os.chdir("../..")
 |---|---|---|---|
 | `catalog_dt` | made by ph2dt | dt.ct | Catalog differential times (`aseis.core.relative` table, dt in s). |
 | `cross_dt` | none | dt.cc | Cross-correlation differential times, same format. |
-| `max_separation` | 10 km | MAXSEP | Largest pair separation (km). |
+| `max_separation` | 10000 m | MAXSEP | Largest pair separation (m). |
 | `solver` | SVD up to 50 events, else LSQR | ISOLV | `"svd"` (errors; ≤ 200 events) or `"lsqr"`. |
 | `iterations` | for the data given | NSET, iteration lines | (n, 10) array ([below](#iteration-sets)). |
 
@@ -137,8 +137,8 @@ Used only when differential times come from picks (no `catalog_dt`); otherwise i
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `min_weight` | 0 | MINWGHT | Drop picks with a smaller (non-negative) weight. |
-| `max_distance` | 500 km | MAXDIST | Largest station distance (km) from a pair; not negative. |
-| `max_separation` | 10 km | MAXSEP | Largest pair separation (km). |
+| `max_distance` | 500000 m | MAXDIST | Largest station distance (m) from a pair; not negative. |
+| `max_separation` | 10000 m | MAXSEP | Largest pair separation (m). |
 | `max_neighbors` | 10 | MAXNGH | Strong neighbors per event, nearest first. |
 | `min_links` | 8 | MINLNK | Strong: at least `max(min_links, min_observations)` observations. |
 | `min_observations` | 8 | MINOBS | Drop pairs with fewer observations. |
@@ -154,11 +154,11 @@ Used only when differential times come from picks (no `catalog_dt`); otherwise i
 | `cross_dt` | none | dt.cc | Cross-correlation differential times, same format ([measured on waveforms](waveform.qmd#cross-correlation-differential-times)). |
 | `use_catalog` | `True` | IDAT | `False` uses `cross_dt` alone. |
 | `phases` | `"PS"` | IPHA | `"P"`, `"S"` or `"PS"`. |
-| `max_distance` | 150 km | DIST | Largest station distance (km) from the centroid; negative is none. Also sets MAXDIST when ph2dt runs. |
+| `max_distance` | 150000 m | DIST | Largest station distance (m) from the centroid; negative is none. Also sets MAXDIST when ph2dt runs. |
 | `min_obs_cc` | 0 | OBSCC | Cross-correlation observations linking a pair into a cluster. |
 | `min_obs_ct` | 8 | OBSCT | Catalog observations linking a pair (with both kinds, the sum; 0 is no clustering). |
-| `min_pair_station_distance` | off (-9) | MINDS | Drop stations nearer (km) to the pair; ≤ 0 is off. |
-| `max_pair_station_distance` | off (-9) | MAXDS | Drop stations farther (km) from the pair; ≤ 0 is off. |
+| `min_pair_station_distance` | off (-9000) | MINDS | Drop stations nearer (m) to the pair; ≤ 0 is off. |
+| `max_pair_station_distance` | off (-9000) | MAXDS | Drop stations farther (m) from the pair; ≤ 0 is off. |
 | `max_gap` | off (-9) | MAXGAP | Drop pairs with a larger azimuthal gap (degrees); not positive is off. |
 | `start` | `"catalog"` | ISTART | Or the cluster `"centroid"`. |
 | `solver` | SVD up to 50 events, else LSQR | ISOLV | `"svd"` (errors; ≤ 200 events) or `"lsqr"`. |
@@ -169,17 +169,17 @@ Used only when differential times come from picks (no `catalog_dt`); otherwise i
 
 ### Iteration sets
 
-One row per set, as hypoDD.inp's iteration lines; warnings and errors number sets from 1. A cutoff of -9 is off. A weight of 0 drops that data; -9 does not (the original weighs it 999, and `relocate` warns).
+One row per set, as hypoDD.inp's iteration lines but with the separation limits WDCC and WDCT in m; warnings and errors number sets from 1. A cutoff that is not positive (hypoDD's -9) is off. A weight of 0 drops that data; -9 does not (the original weighs it 999, and `relocate` warns).
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|
 | NITER | Iterations. | 4, 4, 4 |
 | WTCCP, WTCCS | Cross-correlation P, S weights. | -9 |
 | WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | -9 |
-| WDCC | Cross-correlation pair separation limit (km). | -9 |
+| WDCC | Cross-correlation pair separation limit (m). | -9000 |
 | WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 |
 | WRCT | Catalog residual cutoff. | -9, 6, 4 |
-| WDCT | Catalog pair separation limit (km). | -9 |
+| WDCT | Catalog pair separation limit (m). | -9000 |
 | DAMP | LSQR damping. | 70 |
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}

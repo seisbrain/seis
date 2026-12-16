@@ -6,28 +6,32 @@ location PDFs) is a DataArray that follows one convention, checked by
 `check_grid()`:
 
 - **3D grids** have dims ``("x", "y", "depth")``: x east and y north in the
-  frame of the grid's projection, depth in km below sea level (positive
+  frame of the grid's projection, depth in m below sea level (positive
   down, NonLinLoc's z). C order with depth fastest is NonLinLoc's ``.buf``
   layout, so a grid read from a file is memory-mapped as it is. Model grids
   are always 3D (NonLinLoc's 2D-mode model is a 3D grid with two x nodes).
 - **2D grids** (``TIME2D`` and ``ANGLE2D``, also ``INCLINATION2D``) have
   dims ``("distance", "depth")``: horizontal distance from the source and
   depth.
-- **Coordinates** are float64 km: node ``i`` of an axis is at
+- **Coordinates** are float64 metres: node ``i`` of an axis is at
   ``origin + i * spacing``. The spacing is stored in ``attrs["spacing"]``
   (a tuple, one value per dim) and is the authority: coordinates are built
   from it by `make_grid()` and checked against it, never the other way
   round. A unit-step ``isel``/``sel`` keeps a valid grid; a strided or
   resampled selection does not (rebuild it with `make_grid()`).
 - **Values** are float32 or float64 numpy arrays (no dask), used without a
-  copy; any strides are accepted. Angle grids hold NonLinLoc's packed
-  float32 angle words.
+  copy; any strides are accepted, in the units of the grid type
+  (NonLinLoc's: ``TIME`` s, ``VELOCITY_METERS`` m/s, the 3D velocity models
+  of `aseis.core.velocity`; a ``VELOCITY`` file is km/s), named by
+  ``attrs["units"]``: the one exception to aseis's SI units, so that file
+  values are mapped without a copy (`aseis.io.read_velocity_model()`
+  returns m/s). Angle grids hold NonLinLoc's packed float32 angle words.
 - **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``spacing``,
   ``projection`` (the lossless text of `~~aseis.core.proj.Projection`,
   see `projection_of()`), ``nll_transform`` (NonLinLoc's ``TRANSFORM``
   line, when NonLinLoc can express the projection), and for time and angle
   grids ``station`` (label ``NET_STA_LOC``, see `station_label()`),
-  ``source`` (x, y, depth km) and ``phase``; ``units``; for 2D grids
+  ``source`` (x, y, depth m) and ``phase``; ``units``; for 2D grids
   ``x0`` and ``dx``, the x origin and spacing of the NonLinLoc header
   (which 2D grids do not use; kept so that headers round-trip exactly).
 
@@ -65,13 +69,11 @@ __all__ = [
     "nll_arrays",
     "pack_angles",
     "projection_of",
-    "read_grid",
     "station_label",
     "time_dataset",
     "travel_time",
     "travel_time_and_angles",
     "unpack_angles",
-    "write_grid",
 ]
 
 #: Grid types of NonLinLoc grid files.
@@ -139,7 +141,7 @@ def _floats(name: str, values, n: int) -> tuple[float, ...]:
 
 
 def _coordinate(dim: str, origin: float, spacing: float, n: int):
-    attrs = {"units": "km"}
+    attrs = {"units": "m"}
     if dim == "depth":
         attrs["positive"] = "down"
     return (dim, origin + np.arange(n) * spacing, attrs)
@@ -166,9 +168,9 @@ def make_grid(
         The values, a float32 or float64 array (float32 for angle grids), used
         without a copy.
     origin : sequence of float
-        Coordinate of the first node of each axis in km, one value per dim.
+        Coordinate of the first node of each axis in m, one value per dim.
     spacing : sequence of float
-        Node spacing of each axis in km, one value per dim
+        Node spacing of each axis in m, one value per dim
         (``attrs["spacing"]``).
     grid_type : str
         One of `GRID_TYPES`.
@@ -179,7 +181,7 @@ def make_grid(
         ``("distance", "depth")`` for the 2D types (``TIME2D``, ``ANGLE2D``,
         ``INCLINATION2D``).
     **attrs
-        Other attrs: ``station``, ``source`` (x, y, depth km) and ``phase`` for
+        Other attrs: ``station``, ``source`` (x, y, depth m) and ``phase`` for
         time and angle grids, ``units``, ``x0`` and ``dx`` for 2D grids.
 
     Returns
@@ -319,7 +321,7 @@ def check_grid(grid):
         spacing = _floats("attrs['spacing']", spacing, grid.ndim)
     except ValueError:
         raise ValueError(
-            f"attrs['spacing'] must be {grid.ndim} positive numbers (km), not "
+            f"attrs['spacing'] must be {grid.ndim} positive numbers (m), not "
             f"{spacing!r}; {_REBUILD}"
         ) from None
     if not all(s > 0 for s in spacing):
@@ -368,9 +370,9 @@ def geometry(grid) -> tuple[tuple[float, ...], tuple[float, ...], tuple[int, ...
     Returns
     -------
     origin : tuple of float
-        Coordinate of the first node of each dim in km.
+        Coordinate of the first node of each dim in m.
     spacing : tuple of float
-        Node spacing of each dim in km.
+        Node spacing of each dim in m.
     shape : tuple of int
         Number of nodes of each dim.
 
@@ -420,10 +422,10 @@ def nll_arrays(da: xr.DataArray):
         The values themselves (a 2D grid with a leading axis of one node
         added, as a view).
     origin : list of float
-        Origin in km of x, y and depth (of a 2D grid: its header x axis,
+        Origin in m of x, y and depth (of a 2D grid: its header x axis,
         ``attrs['x0']`` (default 0), then its distance and depth).
     spacing : list of float
-        Spacing in km of x, y and depth (of a 2D grid: ``attrs['dx']``
+        Spacing in m of x, y and depth (of a 2D grid: ``attrs['dx']``
         (default the distance spacing), then its distance and depth).
     """
     values = np.asarray(da.data)  # the numpy array itself (check_grid)
@@ -478,7 +480,7 @@ def interpolate(grid: xr.DataArray, *coords) -> np.ndarray:
         A grid other than an angle grid (angle grids hold packed words; use
         `travel_time_and_angles()` or `unpack_angles()`).
     *coords : float or array_like
-        One coordinate per dim of the grid, in km: ``x, y, depth`` or
+        One coordinate per dim of the grid, in m: ``x, y, depth`` or
         ``distance, depth``; arrays or scalars, broadcast.
 
     Returns
@@ -539,7 +541,7 @@ def interpolate_latlon(grid: xr.DataArray, latitude, longitude, depth) -> np.nda
     longitude : float or array_like
         Longitude in degrees.
     depth : float or array_like
-        Depth in km below sea level.
+        Depth in m below sea level.
 
     Returns
     -------
@@ -575,11 +577,11 @@ def travel_time(grid, x, y, depth) -> np.ndarray:
         packed ``angles``, which are not read; see
         `travel_time_and_angles()`).
     x : float or array_like
-        x of the points in km; arrays or scalars, broadcast.
+        x of the points in m; arrays or scalars, broadcast.
     y : float or array_like
-        y of the points in km.
+        y of the points in m.
     depth : float or array_like
-        Depth of the points in km.
+        Depth of the points in m.
 
     Returns
     -------
@@ -608,11 +610,11 @@ def travel_time_and_angles(grid, x, y, depth) -> dict[str, np.ndarray]:
     grid : xarray.Dataset
         A Dataset grid with ``time`` and packed ``angles``.
     x : float or array_like
-        x of the points in km; arrays or scalars, broadcast.
+        x of the points in m; arrays or scalars, broadcast.
     y : float or array_like
-        y of the points in km.
+        y of the points in m.
     depth : float or array_like
-        Depth of the points in km.
+        Depth of the points in m.
 
     Returns
     -------
@@ -731,9 +733,11 @@ def _write(root: Path, da: xr.DataArray) -> None:
     )
 
 
-def write_grid(path, grid) -> Path:
+def _write_grid(grid, path) -> Path:
     """
-    Write a grid to NonLinLoc's ``<root>.hdr`` and ``<root>.buf`` files.
+    Write a grid to NonLinLoc's ``<root>.hdr`` and ``<root>.buf`` files
+    (`aseis.io.write_grid()`, format ``nonlinloc.grid``); the header is in
+    the files' km.
 
     Values are written as they are stored (float32 as ``FLOAT``, float64 as
     ``DOUBLE``), streamed from any strides without a copy of the grid. Each
@@ -751,11 +755,11 @@ def write_grid(path, grid) -> Path:
 
     Parameters
     ----------
-    path : str or os.PathLike
-        The ``.hdr`` file, the ``.buf`` file or the root.
     grid : xarray.DataArray or xarray.Dataset
         The grid, or a Dataset with ``time`` and ``angles`` (a Dataset without
         ``angles`` is written as its ``time`` grid, or else its first).
+    path : str or os.PathLike
+        The ``.hdr`` file, the ``.buf`` file or the root.
 
     Returns
     -------
@@ -791,7 +795,7 @@ def write_grid(path, grid) -> Path:
 def _remove_angles(aroot: Path) -> None:
     """
     Remove the angle files of an earlier calculation at a time root, so
-    that `read_grid()` does not pair them with new times. The header
+    that `_read_grid()` does not pair them with new times. The header
     goes first: without it the angles are not read. On Windows a ``.buf``
     still mapped by a live grid cannot be removed and stays, unread.
     """
@@ -865,9 +869,11 @@ def _check_companion(time, angles, what: str) -> None:
         )
 
 
-def read_grid(path, *, mmap: bool = True, phase: str | None = None):
+def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
     """
-    Read a NonLinLoc grid (``<root>.hdr`` and ``<root>.buf``) as a DataArray.
+    Read a NonLinLoc grid (``<root>.hdr`` and ``<root>.buf``) as a DataArray
+    (`aseis.io.read_grid()`, format ``nonlinloc.grid``); the header's km
+    become metres.
 
     A travel-time grid ``<root>.time`` with an angle grid ``<root>.angle``
     next to it is returned as a Dataset with ``time`` and (packed)
@@ -882,7 +888,7 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
         file (nothing is read until used; on Linux and macOS no file stays
         open, on Windows each map holds a file handle, so any number of grids
         can be mapped). Otherwise they are read into memory. A mapped file can
-        still be replaced by `write_grid()`, but not truncated or overwritten
+        still be replaced by `_write_grid()`, but not truncated or overwritten
         in place.
     phase : str, optional
         Labels time and angle grids; by default it is taken from file names

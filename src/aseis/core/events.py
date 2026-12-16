@@ -136,7 +136,7 @@ def make_origin(
     time: UTCDateTime,
     latitude: float,
     longitude: float,
-    depth_km: float,
+    depth: float,
     comments: list[str] | None = None,
     **kwargs,
 ) -> Origin:
@@ -155,7 +155,7 @@ def make_origin(
         time=time,
         latitude=latitude,
         longitude=longitude,
-        depth=depth_km * 1000.0,
+        depth=depth,
         **kwargs,
     )
     for text in comments or []:

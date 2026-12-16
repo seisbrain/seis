@@ -28,10 +28,11 @@ from aseis.hash._catalog import (
     models,
 )
 from aseis.hash._warnings import EventSkippedWarning, MechanismFailedWarning
+from aseis.reference import km_model
 
 #: Limits compiled into hash_aseis (see vendor/hash/*.inc).
 MAX_VELOCITY_MODELS = 10
-MAX_TABLE_DEPTH_KM = 100.0
+MAX_TABLE_DEPTH = 100000.0  # m (100 km)
 MAX_TRIALS = 500
 MAX_OBSERVATIONS = 1000
 MIN_GRID_SPACING = 2.0
@@ -64,6 +65,8 @@ class Mechanism:
 
 
 def _velocity_file(path, model: xr.Dataset) -> None:
+    """MK_TABLE's velocity file (km, km/s) of an aseis 1D model (m, m/s)."""
+    model = km_model(model)
     tops = model["depth"].values
     bottom = max(200.0, float(tops[-1]) + 100.0)
     depth, vel = layer_nodes(model, bottom, "P")
@@ -83,9 +86,11 @@ def write_input(
 ) -> None:
     """
     Write the aseis HASH driver input file of ``inputs`` (events numbered
-    from 1 in their order). Depths are written below ``top`` (km below sea
-    level), the surface of the velocity models, and takeoff angles from the
-    upward vertical (HASH's convention; 0 when the tables provide them).
+    from 1 in their order). ``inputs``, ``depth_uncertainty`` and ``top``
+    are in aseis's metres; the file is in HASH's km. Depths are written
+    below ``top`` (m below sea level), the surface of the velocity models,
+    and takeoff angles from the upward vertical (HASH's convention; 0 when
+    the tables provide them).
     """
     obs = inputs.observations
     # itertuples gives namedtuples (the stubs say plain tuples)
@@ -95,15 +100,15 @@ def write_input(
             lo, hi = inputs.offsets[k], inputs.offsets[k + 1]
             sez = depth_uncertainty if math.isnan(ev.depth_error) else ev.depth_error
             fh.write(
-                f"{k + 1} {hi - lo} {ev.latitude:.6f} "
-                f"{ev.longitude:.6f} {ev.depth - top:.4f} {ev.horizontal_error:.4f} "
-                f"{sez:.4f}\n"
+                f"{k + 1} {hi - lo} {ev.latitude:.6f} {ev.longitude:.6f} "
+                f"{(ev.depth - top) / 1000.0:.4f} {ev.horizontal_error / 1000.0:.4f} "
+                f"{sez / 1000.0:.4f}\n"
             )
             for ob in obs.iloc[lo:hi].itertuples(index=False):
                 the = 0.0 if math.isnan(ob.takeoff) else 180.0 - ob.takeoff
                 fh.write(
                     f"{ob.azimuth:.3f} {the:.3f} {azimuth_uncertainty:.3f} "
-                    f"{ob.takeoff_sigma:.3f} {ob.distance:.4f} {ob.polarity} "
+                    f"{ob.takeoff_sigma:.3f} {ob.distance / 1000.0:.4f} {ob.polarity} "
                     f"{0 if ob.impulsive else 1} {ob.log_sp:.5f}\n"
                 )
 
@@ -190,8 +195,8 @@ def focal_mechanisms(
     defaults (`aseis.hash.DEFAULTS`); it has no ``max_mechanisms``,
     ``max_depth``, ``seed``, ``legacy_hash_v12`` or ``inplace``, and works
     within the limits compiled into HASH: up to 10 velocity models, which
-    must share their surface depth; tables to 100 km below the models'
-    surface (deeper events are skipped) and to 300 km distance; at most 500
+    must share their surface depth; tables to 100000 m below the models'
+    surface (deeper events are skipped) and to 300000 m distance; at most 500
     trials and 1000 observations per event; a grid spacing of at least 2
     degrees; whole-degree gap limits. Each event's preferred solution and
     its multiples are added as focal mechanisms; ``catalog`` is not
@@ -234,7 +239,7 @@ def focal_mechanisms(
         bool(model_list),
         sp_ratios=sp_ratios,
         takeoff_uncertainty=takeoff_uncertainty,
-        bottom=top + MAX_TABLE_DEPTH_KM if model_list else None,
+        bottom=top + MAX_TABLE_DEPTH if model_list else None,
     )
     aw.warn_events(
         EventSkippedWarning,
@@ -253,7 +258,8 @@ def focal_mechanisms(
             top,
             sp_ratios is not None,
             control=f"{min_observations} {max_azimuthal_gap} {max_takeoff_gap} "
-            f"{grid_spacing} {n_trials} {MAX_OUTPUT} {bad_fraction} {max_distance} "
+            f"{grid_spacing} {n_trials} {MAX_OUTPUT} {bad_fraction} "
+            f"{max_distance / 1000.0} "
             f"{cutoff_angle} {min_multiple_probability}",
             sp_noise=sp_noise,
             azimuth_uncertainty=azimuth_uncertainty,

@@ -31,8 +31,8 @@ def dataset():
         n_events=24,
         n_stations=24,
         mechanism=MECHANISM,
-        station_radius=50.0,
-        depth_range=(4.0, 18.0),
+        station_radius=50000.0,
+        depth_range=(4000.0, 18000.0),
         seed=11,
     )
     ds = add_arrivals(true_origins(ds))
@@ -92,13 +92,13 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         grid_spacing=4.0,
         n_trials=9,
         bad_fraction=0.2,
-        max_distance=110.0,
+        max_distance=110000.0,
         cutoff_angle=40.0,
         min_multiple_probability=0.2,
         sp_noise=0.4,
         azimuth_uncertainty=3.0,
         takeoff_uncertainty=6.0,
-        depth_uncertainty=2.5,
+        depth_uncertainty=2500.0,
     )
     monkeypatch.setattr(mod, "DEFAULTS", Defaults({**DEFAULTS, **changed}))
     seen = {}
@@ -112,9 +112,10 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
     for arrival in cat[0].preferred_origin().arrivals:
         arrival.takeoff_angle_errors.uncertainty = None
     reference(cat)
+    # max_distance in HASH's km
     assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
     assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
-    assert seen["depth_uncertainty"] == 2.5
+    assert seen["depth_uncertainty"] == 2500.0
     assert seen["takeoff_sigma"] == {6.0}
     with pytest.raises(ValueError, match="whole degrees"):
         reference(cat, max_azimuthal_gap=80.5)
@@ -187,7 +188,7 @@ def test_monte_carlo_accuracy_matches(dataset, legacy):
 def test_depths_below_sea_level(dataset):
     """
     The reference reads model and origin depths below sea level like the
-    rewrite: raising the model's surface and every source by 2 km changes
+    rewrite: raising the model's surface and every source by 2000 m changes
     nothing. Models with different surfaces cannot be given to HASH.
     """
     raised = dataset.catalog.copy()
@@ -198,14 +199,14 @@ def test_depths_below_sea_level(dataset):
         warnings.simplefilter("ignore")
         a = summary(reference(dataset.catalog, velocity_models=dataset.model, **kw))
         b = summary(
-            reference(raised, velocity_models=shifted(dataset.model, -2.0), **kw)
+            reference(raised, velocity_models=shifted(dataset.model, -2000.0), **kw)
         )
     assert sum(r is not None for r in a) >= 20
     assert a == b
     with pytest.raises(ValueError, match="same surface depth"):
         reference(
             dataset.catalog,
-            velocity_models=[dataset.model, shifted(dataset.model, -2.0)],
+            velocity_models=[dataset.model, shifted(dataset.model, -2000.0)],
             **kw,
         )
 
@@ -227,7 +228,7 @@ def test_example1_from_the_files():
     counts = counts.reindex(events["event_id"], fill_value=0)
     out = focal_mechanisms_arrays(
         picks["azimuth"].to_numpy() % 360.0,
-        picks["distance_km"].to_numpy(),
+        picks["epicentral_distance"].to_numpy(),
         picks["polarity"].to_numpy(np.int64),
         (picks["onset"] == "impulsive").to_numpy(),
         np.concatenate([[0], np.cumsum(counts.to_numpy())]),
@@ -244,7 +245,7 @@ def test_example1_from_the_files():
         n_trials=30,
         max_output=300,
         bad_fraction=0.1,
-        max_distance=120,
+        max_distance=120000.0,
         cutoff_angle=45,
         min_multiple_probability=0.25,
         legacy_hash_v12=True,

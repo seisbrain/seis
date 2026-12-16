@@ -222,7 +222,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(ValueError, match="inplace=True"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
-        call(trial_depth=-1.0)
+        call(trial_depth=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
         call(weight_thresholds=[[0.1]])
     with pytest.raises(ValueError, match="own S velocities"):
@@ -236,13 +236,13 @@ def test_checks_come_before_the_catalog_is_read(dataset):
 def test_defaults_are_read_only():
     assert isinstance(DEFAULTS, dict)
     with pytest.raises(TypeError):
-        DEFAULTS["trial_depth"] = 3.0  # type: ignore[index]
+        DEFAULTS["trial_depth"] = 3000.0  # type: ignore[index]
     copied = DEFAULTS.copy()
-    copied["trial_depth"] = 3.0
+    copied["trial_depth"] = 3000.0
     assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
         k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
     }
-    assert DEFAULTS["trial_depth"] == 5.0
+    assert DEFAULTS["trial_depth"] == 5000.0
     assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
     assert DEFAULTS["vp_vs"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 

@@ -47,9 +47,9 @@ To use your own files instead:
 ```python
 import aseis.io as aio
 
-picks = aio.read_picks("picks.xml")           # QuakeML; or pd.read_csv with a datetime64 time
+picks = aio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a datetime64 time
 stations = aio.read_stations("stations.xml")  # StationXML, CSV or Parquet
-model = aio.read_velocity_model("model.csv")  # depth, vp, vs columns
+model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 ```
 
 | Column | Meaning |
@@ -113,7 +113,7 @@ def check(result):
 check(located)
 ```
 
-`depth` is in m below sea level (8385 m is 8.39 km) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+`depth` is in m below sea level (every length in aseis is in metres) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
 
 ## 3. Relocate
 

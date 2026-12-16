@@ -27,7 +27,7 @@ def test_computed_grids_follow_the_grid_convention():
     assert t.dims == ("distance", "depth") and t.attrs["grid_type"] == "TIME2D"
     assert a.attrs["grid_type"] == "ANGLE2D" and a.dtype == np.float32
     assert t.attrs["station"] == "XX_S01_--" and t.attrs["phase"] == "P"
-    assert (t.attrs["x0"], t.attrs["dx"]) == (0.0, 0.5)
+    assert (t.attrs["x0"], t.attrs["dx"]) == (0.0, 500.0)
     assert G.projection_of(ds) == PROJECTION
     assert ds.attrs["nll_transform"] == PROJECTION.transform
     sx, sy = PROJECTION.to_xy(*_station_latlon(1))
@@ -35,7 +35,7 @@ def test_computed_grids_follow_the_grid_convention():
     # Rust's arrays are moved into numpy, not copied
     for v in (t.values, a.values):
         assert not v.flags.owndata and v.base is not None
-    three = small_grids("3D", grid_spacing=1.0, angles=False)
+    three = small_grids("3D", grid_spacing=1000.0, angles=False)
     t3 = three["XX_S01_--", "S"]
     assert isinstance(t3, xr.DataArray) and t3.dims == ("x", "y", "depth")
     assert "x0" not in t3.attrs and t3.attrs["grid_type"] == "TIME"
@@ -50,19 +50,22 @@ def _station_latlon(i: int):
 
 def test_travel_times_and_angles_of_computed_grids():
     """2D grids are read by distance from the station; angles come with
-    them. A homogeneous top layer (5 km/s): t = r / 5 near the station."""
+    them. A homogeneous top layer (5000 m/s): t = r / 5000 near the
+    station."""
     g = small_grids()["XX_S01_--", "P"]
     sx, sy, _ = g.attrs["source"]
     t = G.travel_time(
         g,
-        sx + np.array([1.0, 0.0, -2.0]),
-        sy + np.array([0.0, 2.0, 0.0]),
-        [1.0, 2.0, 3.0],
+        sx + np.array([1000.0, 0.0, -2000.0]),
+        sy + np.array([0.0, 2000.0, 0.0]),
+        [1000.0, 2000.0, 3000.0],
     )
     np.testing.assert_allclose(
-        t, np.hypot([1.0, 2.0, 2.0], [1.0, 2.0, 3.0]) / 5.0, rtol=0.02
+        t,
+        np.hypot([1000.0, 2000.0, 2000.0], [1000.0, 2000.0, 3000.0]) / 5000.0,
+        rtol=0.02,
     )
-    out = G.travel_time_and_angles(g, [sx + 3.0], [sy], [3.0])
+    out = G.travel_time_and_angles(g, [sx + 3000.0], [sy], [3000.0])
     # the angle at the event (3 km down, 3 km away) of the ray to the
     # station: 45 degrees from the upward vertical
     assert out["takeoff_angle"][0] == pytest.approx(135.0, abs=3.0)
@@ -71,59 +74,63 @@ def test_travel_times_and_angles_of_computed_grids():
     # frame, clockwise from y)
     around = G.travel_time_and_angles(
         g,
-        sx + np.array([3.0, 0.0, -3.0, 0.0]),
-        sy + np.array([0.0, 3.0, 0.0, -3.0]),
-        np.full(4, 3.0),
+        sx + np.array([3000.0, 0.0, -3000.0, 0.0]),
+        sy + np.array([0.0, 3000.0, 0.0, -3000.0]),
+        np.full(4, 3000.0),
     )
     np.testing.assert_allclose(around["ray_azimuth"], [270.0, 180.0, 90.0, 0.0])
-    assert np.isnan(G.travel_time(g, sx + 500.0, sy, 3.0))
+    assert np.isnan(G.travel_time(g, sx + 500000.0, sy, 3000.0))
 
 
 def test_time_grids_with_angles_round_trip(tmp_path):
     """Grid2Time file names: phase from the name, angle grid attached."""
     g = small_grids()["XX_S02_--", "S"]
     root = tmp_path / "m.S.XX_S02_--.time"
-    G.write_grid(root, g)
-    back = G.read_grid(root)
+    G._write_grid(g, root)
+    back = G._read_grid(root)
     assert back.attrs["phase"] == "S" and back["time"].attrs["grid_type"] == "TIME2D"
     assert back.attrs["station"] == "XX_S02_--"
     # %f in the header
-    np.testing.assert_allclose(back.attrs["source"], g.attrs["source"], atol=1e-6)
+    np.testing.assert_allclose(back.attrs["source"], g.attrs["source"], atol=1e-3)
     assert is_mapped(back["time"].values) and is_mapped(back["angles"].values)
     np.testing.assert_array_equal(
         back["angles"].values.view(np.uint32), g["angles"].values.view(np.uint32)
     )
-    pts = (np.array([0.0, 3.0]), np.array([1.0, -2.0]), np.array([4.0, 6.0]))
+    pts = (
+        np.array([0.0, 3000.0]),
+        np.array([1000.0, -2000.0]),
+        np.array([4000.0, 6000.0]),
+    )
     a = G.travel_time_and_angles(back, *pts)
     b = G.travel_time_and_angles(g, *pts)
     for k in a:
         np.testing.assert_allclose(a[k], b[k], atol=1e-5)
     # without the angle file
     (tmp_path / "m.S.XX_S02_--.angle.hdr").unlink()
-    alone = G.read_grid(root, phase="P")
+    alone = G._read_grid(root, phase="P")
     assert isinstance(alone, xr.DataArray) and alone.attrs["phase"] == "P"
 
 
 def test_header_functions():
     text = nll.format_grid_header(
         [1, 3, 4],
-        [0, 0, -1],
-        [0.5, 0.5, 0.5],
+        [0, 0, -1000],
+        [500.0, 500.0, 500.0],
         "TIME2D",
-        source=("STA", 1.0, 2.0, -0.5),
+        source=("STA", 1000.0, 2000.0, -500.0),
         projection="SIMPLE 40 -120 0",
     )
     assert text == nll.format_grid_header(
         [1, 3, 4],
-        [0, 0, -1],
-        [0.5, 0.5, 0.5],
+        [0, 0, -1000],
+        [500.0, 500.0, 500.0],
         "TIME2D",
-        source=("STA", 1.0, 2.0, -0.5),
+        source=("STA", 1000.0, 2000.0, -500.0),
         projection=Projection.from_trans("SIMPLE 40 -120 0"),
     )
     h = nll.parse_grid_header(text=text)
     assert list(h["shape"]) == [1, 3, 4] and h["float_type"] == "FLOAT"
-    assert h["source"] == ("STA", 1.0, 2.0, -0.5)
+    assert h["source"] == ("STA", 1000.0, 2000.0, -500.0)
     assert h["projection"].kind == "simple"
     assert h["transform"].startswith("TRANSFORM  SIMPLE")
     assert (
@@ -169,9 +176,9 @@ def test_null_angles_are_nan():
     reach = float(t["distance"].values[-1])
     out = G.travel_time_and_angles(
         t,
-        [sx + reach, sx + 2 * reach, sx + 3.0],
+        [sx + reach, sx + 2 * reach, sx + 3000.0],
         [sy, sy, sy],
-        [5.0, 5.0, 5.0],
+        [5000.0, 5000.0, 5000.0],
     )
     assert np.isfinite(out["time"][0]) and np.isnan(out["time"][1])
     assert (
@@ -198,13 +205,13 @@ def test_writing_a_mapped_grid(tmp_path, same_root):
     """A memory-mapped grid written to its own root does not truncate the
     file it is mapped from (files are replaced, not overwritten)."""
     g = _velocity()
-    root = G.write_grid(tmp_path / "v", g)
-    mapped = G.read_grid(root)
+    root = G._write_grid(g, tmp_path / "v")
+    mapped = G._read_grid(root)
     assert is_mapped(mapped.values)
     target = root if same_root else tmp_path / "w"
-    out = G.write_grid(target, mapped)
+    out = G._write_grid(mapped, target)
     np.testing.assert_array_equal(mapped.values, g.values)  # the map is intact
-    back = G.read_grid(out, mmap=False)
+    back = G._read_grid(out, mmap=False)
     np.testing.assert_array_equal(back.values, g.values)
     assert G.grid_header(back) == G.grid_header(g)
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
@@ -217,14 +224,14 @@ def test_replacing_a_mapped_file_keeps_the_old_map(tmp_path):
     every OS (Windows included: the rename has POSIX semantics); the maps
     keep the old values and a new read gets the new ones."""
     g = _velocity()
-    root = G.write_grid(tmp_path / "v", g)
-    row = G.read_grid(root).values[1]  # a view alone holds this map
-    other = G.read_grid(root)
+    root = G._write_grid(g, tmp_path / "v")
+    row = G._read_grid(root).values[1]  # a view alone holds this map
+    other = G._read_grid(root)
     new = _velocity(2.0)
-    assert G.write_grid(root, new) == root
+    assert G._write_grid(new, root) == root
     np.testing.assert_array_equal(row, g.values[1])
     np.testing.assert_array_equal(other.values, g.values)
-    np.testing.assert_array_equal(G.read_grid(root).values, new.values)
+    np.testing.assert_array_equal(G._read_grid(root).values, new.values)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
 
 
@@ -235,12 +242,12 @@ def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
     succeeds. (Rust tests the rollback of a rename that fails after others
     succeeded: ``aseis_core::grid::buf::tests``.)"""
     old = _velocity()
-    root = G.write_grid(tmp_path / "v", old)
+    root = G._write_grid(old, tmp_path / "v")
     new = _velocity(2.0, shape=(1, 2, 3))
 
     def check_old_pair():
         assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
-        back = G.read_grid(root, mmap=False)
+        back = G._read_grid(root, mmap=False)
         assert G.grid_header(back) == G.grid_header(old)
         np.testing.assert_array_equal(back.values, old.values)
 
@@ -248,10 +255,10 @@ def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
     blocked.rename(tmp_path / "keep")
     blocked.mkdir()
     with pytest.raises(OSError, match="is a directory"):
-        G.write_grid(root, new)
+        G._write_grid(new, root)
     blocked.rmdir()
     (tmp_path / "keep").rename(blocked)
     check_old_pair()
-    G.write_grid(root, new)
-    np.testing.assert_array_equal(G.read_grid(root, mmap=False).values, new.values)
+    G._write_grid(new, root)
+    np.testing.assert_array_equal(G._read_grid(root, mmap=False).values, new.values)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]

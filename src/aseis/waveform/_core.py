@@ -1245,11 +1245,12 @@ class Trace(obspy.Trace):
 
         Parameters
         ----------
-        inventory : obspy.Inventory, Network, list or str, optional
+        inventory : obspy.Inventory, Network or list, optional
             The station metadata to find the response in: an
             `obspy.Inventory` (an `aseis.inventory.Inventory` too), a
-            ``Network``, a list of them, or a StationXML file name; by default
-            the response attached as ``stats.response``. It is not modified.
+            ``Network`` or a list of them; by default the response attached
+            as ``stats.response``. It is not modified. Read a file with
+            ``aseis.read_inventory(path)`` first.
         output : str, default "VEL"
             The output, as in ObsPy: ``"DISP"`` (m), ``"VEL"`` (m/s),
             ``"ACC"`` (m/s²) or ``"DEF"`` (the response's own units). These
@@ -1300,11 +1301,13 @@ class Trace(obspy.Trace):
             ``taper=True``, a ``taper_fraction`` outside 0 to 1. The Rust
             path checks these before any data changes.
         TypeError
-            For any other keyword in ``**kwargs``, or a ``stats.response``
-            that is not an ObsPy ``Response``.
+            For any other keyword in ``**kwargs``, a ``stats.response``
+            that is not an ObsPy ``Response``, or a file name as
+            ``inventory``.
         """
         from aseis.waveform import _response
 
+        _response.check_inventory(inventory)
         inplace = inplace or _obspy_caller()
         if not legacy_obspy and not plot:
             out = _response.remove_response(
@@ -1351,11 +1354,12 @@ class Trace(obspy.Trace):
 
         Parameters
         ----------
-        inventory : obspy.Inventory, Network, list or str, optional
+        inventory : obspy.Inventory, Network or list, optional
             The station metadata to find the response in: an
             `obspy.Inventory` (an `aseis.inventory.Inventory` too), a
-            ``Network``, a list of them, or a StationXML file name; by default
-            the response attached as ``stats.response``. It is not modified.
+            ``Network`` or a list of them; by default the response attached
+            as ``stats.response``. It is not modified. Read a file with
+            ``aseis.read_inventory(path)`` first.
         inplace : bool, default False
             Modify this trace and return it; otherwise this trace is left
             unchanged and a new trace with a new data array is returned.
@@ -1374,9 +1378,12 @@ class Trace(obspy.Trace):
         ValueError
             If no response is found for the trace or it has no instrument
             sensitivity.
+        TypeError
+            For a file name as ``inventory``.
         """
         from aseis.waveform import _response
 
+        _response.check_inventory(inventory)
         inplace = inplace or _obspy_caller()
         if not legacy_obspy:
             out = _response.remove_sensitivity([self], inplace, inventory)
@@ -2001,12 +2008,12 @@ class Stream(obspy.Stream):
 
         Parameters
         ----------
-        inventory : obspy.Inventory, Network, list or str, optional
+        inventory : obspy.Inventory, Network or list, optional
             The station metadata to find the responses in: an
             `obspy.Inventory` (an `aseis.inventory.Inventory` too), a
-            ``Network``, a list of them, or a StationXML file name; by default
-            the response attached to each trace as ``stats.response``. It is
-            not modified.
+            ``Network`` or a list of them; by default the response attached
+            to each trace as ``stats.response``. It is not modified. Read a
+            file with ``aseis.read_inventory(path)`` first.
         output : str, default "VEL"
             The output, as in ObsPy: ``"DISP"`` (m), ``"VEL"`` (m/s),
             ``"ACC"`` (m/s²) or ``"DEF"`` (the response's own units). These
@@ -2059,11 +2066,13 @@ class Stream(obspy.Stream):
             fallback, or ``legacy_obspy=True``) with ``inplace=True`` may
             leave the traces before the failing one changed.
         TypeError
-            For any other keyword in ``**kwargs``, or a ``stats.response``
-            that is not an ObsPy ``Response``.
+            For any other keyword in ``**kwargs``, a ``stats.response``
+            that is not an ObsPy ``Response``, or a file name as
+            ``inventory``.
         """
         from aseis.waveform import _response
 
+        _response.check_inventory(inventory)
         inplace = inplace or _obspy_caller()
         if not legacy_obspy and not plot:
             out = _response.remove_response(
@@ -2111,12 +2120,12 @@ class Stream(obspy.Stream):
 
         Parameters
         ----------
-        inventory : obspy.Inventory, Network, list or str, optional
+        inventory : obspy.Inventory, Network or list, optional
             The station metadata to find the responses in: an
             `obspy.Inventory` (an `aseis.inventory.Inventory` too), a
-            ``Network``, a list of them, or a StationXML file name; by default
-            the response attached to each trace as ``stats.response``. It is
-            not modified.
+            ``Network`` or a list of them; by default the response attached
+            to each trace as ``stats.response``. It is not modified. Read a
+            file with ``aseis.read_inventory(path)`` first.
         inplace : bool, default False
             Modify this stream and its traces and return it; otherwise they
             are left unchanged and a new stream of new traces is returned.
@@ -2135,9 +2144,12 @@ class Stream(obspy.Stream):
         ValueError
             If no response is found for a trace or it has no instrument
             sensitivity.
+        TypeError
+            For a file name as ``inventory``.
         """
         from aseis.waveform import _response
 
+        _response.check_inventory(inventory)
         inplace = inplace or _obspy_caller()
         if not legacy_obspy:
             out = _response.remove_sensitivity(self.traces, inplace, inventory)

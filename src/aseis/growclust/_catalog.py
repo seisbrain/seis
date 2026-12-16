@@ -196,7 +196,7 @@ def relocate(
     differential_times : pandas.DataFrame
         The differential times of `aseis.growclust.relocate_tables()`.
     velocity_model : xarray.Dataset, str or PathLike, optional
-        1D model (`aseis.core.velocity.layered_model()`, depths in km
+        1D model (`aseis.core.velocity.layered_model()`, depths in m
         below sea level), or a 3D model
         (`aseis.core.velocity.velocity_grid()`; selects GrowClust3D),
         or the path of a model file, read with
@@ -211,8 +211,8 @@ def relocate(
         model it defaults to theirs).
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
-    max_station_distance : float, default 80.0
-        Largest station distance (km) of a good observation (``delmax``).
+    max_station_distance : float, default 80000.0
+        Largest station distance (m) of a good observation (``delmax``).
     max_rms : float, default 0.2
         Largest RMS residual (s) of a cluster merge (``rmsmax``).
     min_pair_cc : float, default 0.0
@@ -226,30 +226,30 @@ def relocate(
     n_bootstrap : int, default 0
         Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
     min_ray_parameter : float, default 0.0
-        Smallest P ray parameter (s/km) of a velocity model's tables.
+        Smallest P ray parameter (s/m) of a velocity model's tables.
     tt_dep0, tt_dep1, tt_ddep : float, optional
-        Depths of the travel-time tables of a 1D velocity model (km below
+        Depths of the travel-time tables of a 1D velocity model (m below
         the datum): first, last and spacing, which is also the velocity
         model's interpolation step. None: `aseis.growclust.table_grid()`'s
-        (0, 1.5 x the deepest event + 10 km, at least 0.5 km).
+        (0, 1.5 x the deepest event + 10000 m, at least 500 m).
     tt_del0, tt_del1, tt_ddel : float, optional
-        Distances of the travel-time tables (km): first, last and spacing.
+        Distances of the travel-time tables (m): first, last and spacing.
         None: `aseis.growclust.table_grid()`'s (0, the farthest station
-        + 20 km, at least 1 km).
-    distmax : float, default 8.0
-        Largest distance (km) between two cluster centroids to try a merge.
-    distmax2 : float, default 6.0
-        Largest distance (km) between the relocated centroids of a merge.
+        + 20000 m, at least 1000 m).
+    distmax : float, default 8000.0
+        Largest distance (m) between two cluster centroids to try a merge.
+    distmax2 : float, default 6000.0
+        Largest distance (m) between the relocated centroids of a merge.
     nclustshiftmin : int, default 1
         Smallest cluster size (events) to which the shift limits apply.
-    hshiftmax : float, default 2.0
-        Largest horizontal shift (km) of a cluster centroid in a merge.
-    vshiftmax : float, default 2.0
-        Largest vertical shift (km) of a cluster centroid in a merge.
+    hshiftmax : float, default 2000.0
+        Largest horizontal shift (m) of a cluster centroid in a merge.
+    vshiftmax : float, default 2000.0
+        Largest vertical shift (m) of a cluster centroid in a merge.
     rmedmax : float, default 0.1
         Largest median absolute residual (s) of a merge.
-    boxwid : float, default 3.0
-        Initial width (km) of the shrinking search box.
+    boxwid : float, default 3000.0
+        Initial width (m) of the shrinking search box.
     nit : int, default 15
         Number of shrinking-box iterations.
     norm : int, default 1

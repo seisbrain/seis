@@ -22,8 +22,13 @@ from aseis.core.proj import Projection
 from aseis.testing import assert_runs_on_aseis_pool, make_synthetic_dataset
 
 SPECIAL = [np.nan, np.inf, -np.inf, 1e300, -1e300, 0.0, -1.0]
+#: Vel2Grid layers: top (m), vp, its gradient, vs, its gradient (m/s, 1/s),
+#: density and its gradient.
 LAYERS = np.array(
-    [[-1.0, 5.0, 0.0, 2.9, 0.0, 2.7, 0.0], [5.0, 6.0, 0.0, 3.4, 0.0, 2.7, 0.0]]
+    [
+        [-1000.0, 5000.0, 0.0, 2900.0, 0.0, 2700.0, 0.0],
+        [5000.0, 6000.0, 0.0, 3400.0, 0.0, 2700.0, 0.0],
+    ]
 )
 
 
@@ -36,7 +41,11 @@ def grids():
 def picks(grids):
     return pick_arrays(
         grids,
-        [(1.0, 2.0, 6.0), (-3.0, 1.0, 9.0), (4.0, -5.0, 3.0)],
+        [
+            (1000.0, 2000.0, 6000.0),
+            (-3000.0, 1000.0, 9000.0),
+            (4000.0, -5000.0, 3000.0),
+        ],
         [100.0, 300.0, 1e9],
     )
 
@@ -81,8 +90,8 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
 def test_memory_mapped_float32_grids_are_borrowed(grids, picks, tmp_path):
     files = []
     for (label, phase), g in grids.items():
-        files.append(G.write_grid(tmp_path / f"m.{phase}.{label}.time", g["time"]))
-    mapped = [G.read_grid(f) for f in files]
+        files.append(G._write_grid(g["time"], tmp_path / f"m.{phase}.{label}.time"))
+    mapped = [G._read_grid(f) for f in files]
     assert all(is_mapped(g.values) and g.dtype == np.float32 for g in mapped)
     out = nll.locate_arrays(
         **picks, grids=mapped, search_grid=SEARCH, _debug_input_addresses=True
@@ -97,12 +106,14 @@ def test_memory_mapped_float32_grids_are_borrowed(grids, picks, tmp_path):
 
 
 def test_grid2time_inputs_are_borrowed():
-    model = _nll.vel2grid(LAYERS, [2, 21, 15], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
-    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    model = _nll.vel2grid(
+        LAYERS, [2, 21, 15], [0.0, 0.0, -1000.0], [500.0] * 3, wave="P"
+    )
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1000.0]])
     out = _nll.grid2time(
         model,
-        [0.0, 0.0, -1.0],
-        [0.5] * 3,
+        [0.0, 0.0, -1000.0],
+        [500.0] * 3,
         ["A", "B"],
         xyz,
         phase="P",
@@ -116,11 +127,13 @@ def test_grid2time_inputs_are_borrowed():
     }
     assert len(out) == 3 and out[0]["times"].shape == (1, 21, 15)
     # one model per phase, all borrowed
-    s_model = _nll.vel2grid(LAYERS, [2, 21, 15], [0.0, 0.0, -1.0], [0.5] * 3, wave="S")
+    s_model = _nll.vel2grid(
+        LAYERS, [2, 21, 15], [0.0, 0.0, -1000.0], [500.0] * 3, wave="S"
+    )
     out = _nll.grid2time(
         [model, s_model],
-        [0.0, 0.0, -1.0],
-        [0.5] * 3,
+        [0.0, 0.0, -1000.0],
+        [500.0] * 3,
         ["A", "B"],
         xyz,
         phase=["P", "S"],
@@ -138,9 +151,9 @@ def test_grid2time_phases_and_solvers(tmp_path):
     phase fan-out does not depend on the solver); both solvers are exact in
     a homogeneous model; bad options raise.
     """
-    shape, origin, spacing = [2, 31, 21], [0.0, 0.0, -1.0], [0.5] * 3
+    shape, origin, spacing = [2, 31, 21], [0.0, 0.0, -1000.0], [500.0] * 3
     models = [_nll.vel2grid(LAYERS, shape, origin, spacing, wave=w) for w in ("P", "S")]
-    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0]])
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2000.0]])
     args = (origin, spacing, ["A", "B"], xyz)
     both = _nll.grid2time(models, *args, phase=["P", "S"], solver="plfd")
     one = [
@@ -202,7 +215,7 @@ def test_outputs_are_moved_not_copied(grids, picks):
     assert len(arrays) > 30
     for a in arrays:
         assert a.flags.owndata is False and a.base is not None
-    model = _nll.vel2grid(LAYERS, [2, 5, 5], [0, 0, -1], [1] * 3, wave="S")
+    model = _nll.vel2grid(LAYERS, [2, 5, 5], [0, 0, -1000], [1000.0] * 3, wave="S")
     assert model.flags.owndata is False and model.base is not None
     m = _nll.model_grid(np.full((2, 2, 2), 5.0), 1.0)
     assert m.flags.owndata is False and m.base is not None
@@ -241,9 +254,9 @@ def test_validation(grids, picks):
         dict(s=([10**6, 10**6, 10**3], [0, 0, 0], [1, 1, 1]), search="grid"),
         dict(s=([21, 21, 13], [0, 0, np.nan], [1, 1, 1])),
         dict(search="random"),
-        dict(search="grid", octree=(2, 2, 2, 0.1, 100, True)),
+        dict(search="grid", octree=(2, 2, 2, 100.0, 100, True)),
         dict(method="L1"),
-        dict(octree=(0, 1, 1, 0.1, 10, True)),
+        dict(octree=(0, 1, 1, 100.0, 10, True)),
         dict(num_scatter=-1),
         dict(sigma_time=np.nan),
         dict(gau2=(0.1, -1.0, 2.0)),
@@ -306,14 +319,16 @@ def test_dropped_picks_are_counted(grids, picks):
 def test_grid2time_to_files(tmp_path):
     """grid2time with directory= writes Grid2Time files per station and
     returns their roots; names and transform lines are validated."""
-    model = _nll.vel2grid(LAYERS, [2, 21, 11], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
-    args = (model, [0, 0, -1], [0.5] * 3, ["A", "B"], np.zeros((2, 3)))
+    model = _nll.vel2grid(
+        LAYERS, [2, 21, 11], [0.0, 0.0, -1000.0], [500.0] * 3, wave="P"
+    )
+    args = (model, [0, 0, -1000], [500.0] * 3, ["A", "B"], np.zeros((2, 3)))
     kw = dict(phase="P", mode="2D", directory=str(tmp_path), max_memory=0)
     out = _nll.grid2time(*args, **kw, prefix="m")
     assert [r["root"] for r in out] == [str(tmp_path / f"m.P.{s}") for s in "AB"]
     mem = _nll.grid2time(*args, phase="P", mode="2D")
     for r, m in zip(out, mem, strict=True):
-        g = G.read_grid(r["root"] + ".time")
+        g = G._read_grid(r["root"] + ".time")
         assert G.projection_of(g) is None
         np.testing.assert_array_equal(g["time"].values, m["times"][0])
         np.testing.assert_array_equal(
@@ -322,10 +337,10 @@ def test_grid2time_to_files(tmp_path):
     # the TRANSFORM line of a projection
     proj = Projection.from_trans("SIMPLE 40 -120 10")
     (r, _) = _nll.grid2time(*args, **kw, prefix="p", projection=proj)
-    assert G.projection_of(G.read_grid(r["root"] + ".time")) == proj
+    assert G.projection_of(G._read_grid(r["root"] + ".time")) == proj
     # a station outside the grid fails alone; default prefix "aseis"
-    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99.0]])
-    out = _nll.grid2time(model, [0, 0, -1], [0.5] * 3, ["A", "B"], xyz, **kw)
+    xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99000.0]])
+    out = _nll.grid2time(model, [0, 0, -1000], [500.0] * 3, ["A", "B"], xyz, **kw)
     assert out[0]["root"].endswith("aseis.P.A") and "error" in out[1]
     for bad in (
         dict(projection=Projection.from_proj("tmerc", "WGS84", 40, -120)),
@@ -353,17 +368,24 @@ def test_grid2time_to_files(tmp_path):
 
 
 def test_low_level_grid_functions():
-    model = _nll.vel2grid(LAYERS, [2, 41, 21], [0.0, 0.0, -1.0], [0.5] * 3, wave="P")
+    model = _nll.vel2grid(
+        LAYERS, [2, 41, 21], [0.0, 0.0, -1000.0], [500.0] * 3, wave="P"
+    )
     assert model.shape == (2, 41, 21)
     np.testing.assert_allclose(model[0, 0, :3], 0.5 / 5.0)  # SLOW_LEN: spacing / v
     vel = _nll.vel2grid(
-        LAYERS, [2, 4, 21], [0.0, 0.0, -1.0], [0.5] * 3, wave="S", grid_type="VELOCITY"
+        LAYERS,
+        [2, 4, 21],
+        [0.0, 0.0, -1000.0],
+        [500.0] * 3,
+        wave="S",
+        grid_type="VELOCITY",
     )
     assert vel[0, 0, 0] == 2.9 and vel[0, 0, -1] == 3.4
     res = _nll.grid2time(
         model,
-        [0, 0, -1],
-        [0.5] * 3,
+        [0, 0, -1000],
+        [500.0] * 3,
         ["A"],
         np.zeros((1, 3)),
         phase="P",
@@ -400,19 +422,25 @@ def test_low_level_grid_functions():
     assert 80 < t["takeoff_angle"] < 100 and t["ray_quality"] > 0
     with pytest.raises(ValueError):
         _nll.grid2time(
-            model, [0, 0, -1], [0.5] * 3, ["A", "B"], np.zeros((1, 3)), phase="P"
+            model, [0, 0, -1000], [500.0] * 3, ["A", "B"], np.zeros((1, 3)), phase="P"
         )
     with pytest.raises(ValueError):
         _nll.grid2time(
-            model, [0, 0, -1], [0.5] * 3, ["A"], np.zeros((1, 3)), phase="P", mode="4D"
+            model,
+            [0, 0, -1000],
+            [500.0] * 3,
+            ["A"],
+            np.zeros((1, 3)),
+            phase="P",
+            mode="4D",
         )
     # a station outside the grid fails alone
     res = _nll.grid2time(
         model,
-        [0, 0, -1],
-        [0.5] * 3,
+        [0, 0, -1000],
+        [500.0] * 3,
         ["A", "B"],
-        np.array([[0, 0, 0], [0, 0, 50.0]]),
+        np.array([[0, 0, 0], [0, 0, 50000.0]]),
         phase="P",
     )
     assert (
@@ -449,7 +477,8 @@ def test_defaults_and_control_kwargs():
         "LOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
         "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
     )["locate"]
-    assert kw["octree"] == (4, 4, 2, 0.1, 100, True) and kw["num_scatter"] == 50
+    # LOCSEARCH's km minimum node size in m
+    assert kw["octree"] == (4, 4, 2, 100.0, 100, True) and kw["num_scatter"] == 50
     assert kw["search_shape"] == [5, 5, 5]
     # a grid search takes no octree, so its keywords leave it out
     grid = _nll.control_inputs(
@@ -625,7 +654,15 @@ def build_grid_inputs(d: Draws):
     depth = np.sort(np.concatenate([[-1.0], [d.real(0, 8) for _ in range(n - 1)]]))
     vp = np.array([d.real(2.0, 8.0) for _ in range(n)])
     layers = np.column_stack(
-        [depth, vp, np.zeros(n), vp / 1.75, np.zeros(n), np.full(n, 2.7), np.zeros(n)]
+        [
+            depth,
+            vp,
+            np.zeros(n),
+            vp / 1.75,
+            np.zeros(n),
+            np.full(n, 2700.0),
+            np.zeros(n),
+        ]
     )
     shape = [2, d.integer(3, 25), d.integer(3, 20)]
     spacing = d.choice([0.25, 0.5, 1.0])
@@ -730,12 +767,17 @@ import pickle, sys
 import numpy as np
 from nll_helpers import SEARCH, pick_arrays, small_grids
 from aseis import nonlinloc as nll
-grids = small_grids(mode="3D", grid_spacing=1.0)
-hypos = [(x, y, z) for x in (-4.0, 0.0, 3.0) for y in (-2.0, 2.0) for z in (3.0, 8.0)]
+grids = small_grids(mode="3D", grid_spacing=1000.0)
+hypos = [
+    (x, y, z)
+    for x in (-4000.0, 0.0, 3000.0)
+    for y in (-2000.0, 2000.0)
+    for z in (3000.0, 8000.0)
+]
 p = pick_arrays(grids, hypos, [10.0 * i for i in range(len(hypos))])
 out = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, keep_scatter=True,
                         num_scatter=20,
-                        octree=(4, 4, 2, 0.1, 400, True))
+                        octree=(4, 4, 2, 100.0, 400, True))
 grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
                          keep_pdf=True, method="GAU_ANALYTIC")
 for r in (out, grid):
@@ -803,7 +845,8 @@ def test_fuzz_model_grid(velocity, spacing, grid_type):
         return
     assert ok and out.shape == velocity.shape and out.dtype == np.float64
     if grid_type in (None, "SLOW_LEN"):
-        np.testing.assert_array_equal(out, spacing / wide)
+        # (in km and km/s, as Vel2Grid divides: to rounding of the m values)
+        np.testing.assert_allclose(out, spacing / wide, rtol=1e-15)
 
 
 def test_model_grid_inputs_are_borrowed():
@@ -828,7 +871,7 @@ def test_grid2time_runs_on_the_aseis_pool():
     pool, never on rayon's global one."""
     assert_runs_on_aseis_pool(
         DATASET
-        + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1.0)\n",
+        + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1000.0)\n",
         threads=3,
     )
 
@@ -839,16 +882,16 @@ def test_locate_runs_on_the_aseis_pool(tmp_path):
     checked process) run on aseis's pool."""
     ds = make_synthetic_dataset(n_events=2, n_stations=6, seed=3)
     grids = nll.travel_time_angle_grids(
-        ds.inventory, ds.model, grid_spacing=1.0, directory=tmp_path
+        ds.inventory, ds.model, grid_spacing=1000.0, directory=tmp_path
     )
     assert_runs_on_aseis_pool(
         DATASET
         + "import pathlib\n"
         + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
-        "from aseis.core.grid import read_grid\n"
-        "grids = [read_grid(p) for p in paths]\n"
+        "import aseis.io as aio\n"
+        "grids = [aio.read_grid(p) for p in paths]\n"
         f"assert len(grids) == {len(grids)}\n"
-        "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2.0, "
+        "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2000.0, "
         f"projection={G.projection_of(next(iter(grids.values()))).trans!r})\n",
         threads=3,
     )

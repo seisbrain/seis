@@ -53,8 +53,8 @@ CASES = {
             p_only=True,
             min_cc=0.5,
             max_rms=0.3,
-            hshiftmax=10.0,
-            vshiftmax=10.0,
+            hshiftmax=10000.0,
+            vshiftmax=10000.0,
             norm=2,
         ),
         0.003,
@@ -64,12 +64,12 @@ CASES = {
         dict(
             min_pair_cc=0.2,
             min_good=6,
-            max_station_distance=40.0,
-            hshiftmax=4.0,
-            vshiftmax=3.0,
+            max_station_distance=40000.0,
+            hshiftmax=4000.0,
+            vshiftmax=3000.0,
             norm=3,
-            distmax=5.0,
-            distmax2=4.0,
+            distmax=5000.0,
+            distmax2=4000.0,
             rmedmax=0.02,
         ),
         0.005,
@@ -87,8 +87,8 @@ def dataset():
     ds = make_synthetic_dataset(
         n_events=16,
         n_stations=20,
-        event_radius=2.5,
-        depth_range=(6.0, 10.0),
+        event_radius=2500.0,
+        depth_range=(6000.0, 10000.0),
         seed=21,
     )
     for event in ds.catalog:
@@ -187,7 +187,7 @@ def test_matches_reference(dataset, case):
 
 def test_cuts_leave_events_out(dataset):
     """A tight RMS cut splits the catalog in both programs the same way."""
-    kw = dict(max_rms=0.02, hshiftmax=10.0, vshiftmax=10.0)
+    kw = dict(max_rms=0.02, hshiftmax=10000.0, vshiftmax=10000.0)
     ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=4), kw)
     n = assert_same(ref, new)
     assert 2 <= n < len(dataset.catalog), n
@@ -196,7 +196,7 @@ def test_cuts_leave_events_out(dataset):
 def test_bootstrap_matches_reference_statistically(dataset):
     # The original reseeds on every draw with a nonzero iseed (PORTING.md,
     # deviation 7), which leaves every resample unclustered.
-    kw = dict(n_bootstrap=30, hshiftmax=10.0, vshiftmax=10.0, seed=0)
+    kw = dict(n_bootstrap=30, hshiftmax=10000.0, vshiftmax=10000.0, seed=0)
     ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=2), kw)
     # The resamples differ (different random numbers), so the solutions are
     # the same but the uncertainties agree only statistically: the medians
@@ -232,7 +232,7 @@ def test_correlation_cuts_match_reference(dataset):
     and changes the result, so the comparison checks that both reach the
     original."""
     dts = varied_cc_dts(dataset)
-    kw = dict(min_cc_keep=0.1, min_pair_cc=0.45, hshiftmax=10.0, vshiftmax=10.0)
+    kw = dict(min_cc_keep=0.1, min_pair_cc=0.45, hshiftmax=10000.0, vshiftmax=10000.0)
     failed = (dts["kind"] == "cc") & dts["cc"].isna()
     used = dts[~failed]
     rxcor = used["cc"].fillna(1.0)
@@ -258,16 +258,16 @@ def test_correlation_cuts_match_reference(dataset):
 
 @pytest.mark.parametrize(
     ("elevation", "top"),
-    [(1000.0, 0.0), (1000.0, -1.5), (0.0, -1.5)],
+    [(1000.0, 0.0), (1000.0, -1500.0), (0.0, -1500.0)],
     ids=["extended-to-datum", "cut-at-datum", "cut-at-sea-level"],
 )
 def test_model_depths_are_below_sea_level(dataset, elevation, top):
     """
-    Both programs read the velocity model's depths as km below sea level
+    Both programs read the velocity model's depths as below sea level
     (PORTING.md, deviation 19a): the reference wrapper writes the model
     shifted to the original's datum (the mean station elevation), its top
     layer extended up to the datum or cut off at it, as the port does. With
-    stations at ``elevation`` (m) and the model's top at ``top`` (km), the
+    stations at ``elevation`` (m) and the model's top at ``top`` (m), the
     port matches the original on the same inputs. The former wrappers read
     the model from its first depth, placed at the datum; the original given
     that model must differ from the port, so that the test fails with them
@@ -283,7 +283,7 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     assert base.depth[0] == 0.0
     model = layered_model(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
     # The model the former rule used: its top at the datum.
-    datum = elevation / 1000.0
+    datum = elevation
     former = layered_model(
         depth=model.depth - model.depth[0] - datum, vp=model.vp, vs=model.vs
     )
@@ -303,7 +303,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     """
     The files the reference wrapper writes for the original, read back with
     ``aseis.growclust.io``, relocate as the original does with them. The
-    stations stand at 1000 m and the model's top is 1.5 km below sea level,
+    stations stand at 1000 m and the model's top is 1500 m below sea level,
     so the datum (station list format 2) shifts the model's depths and the
     top layer is extended up to it. Both read the same numbers, so the
     tolerances are those of the ``TIGHT`` cases above, one printed digit
@@ -312,8 +312,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     ds = make_synthetic_dataset(
         n_events=16,
         n_stations=20,
-        event_radius=2.5,
-        depth_range=(6.0, 10.0),
+        event_radius=2500.0,
+        depth_range=(6000.0, 10000.0),
         seed=21,
     )
     inventory = ds.inventory.copy()
@@ -321,7 +321,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         for item in (sta, *sta.channels):
             item.elevation = 1000.0
     model = layered_model(
-        depth=np.r_[1.5, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
+        depth=np.r_[1500.0, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
     )
     dts = catalog_differential_times(ds.catalog)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
@@ -331,8 +331,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     original = read_catalog(tmp_path / "out.growclust_cat")
 
     stations = io.read_stations(tmp_path / "stlist.txt", 2)
-    datum = stations["elevation"].mean() / 1000.0
-    assert datum == 1.0
+    datum = stations["elevation"].mean()
+    assert datum == 1000.0
     table, results = with_arrays(
         relocate_tables,
         io.read_events(tmp_path / "evlist.txt", 1),
@@ -364,6 +364,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     np.testing.assert_allclose(
         rows["longitude"], ref["longitude"], atol=1.5e-5, **close
     )
+    # (the reference wrapper's reader keeps the file's km)
     np.testing.assert_allclose(rows["depth"], ref["depth"] * 1000.0, atol=2.0, **close)
     ref_time = pd.to_datetime(ref[["year", "month", "day", "hour", "minute"]])
     ref_time += pd.to_timedelta(ref["second"], unit="s")
@@ -383,8 +384,8 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     ds = make_synthetic_dataset(
         n_events=16,
         n_stations=20,
-        event_radius=2.5,
-        depth_range=(6.0, 10.0),
+        event_radius=2500.0,
+        depth_range=(6000.0, 10000.0),
         seed=21,
     )
     dts = catalog_differential_times(ds.catalog)
@@ -395,12 +396,14 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
             tmp_path, ds.catalog, ds.inventory, dts, ds.model
         )
     vpvs = float((ds.model.vp / ds.model.vs).mean())
-    grid = dict(tt_dep0=0.0, tt_dep1=24.0, tt_ddep=2.0, tt_del0=0.0)
-    grid |= dict(tt_del1=float(np.ceil(max_distance) + 15.0), tt_ddel=3.0)
+    # (the control file's km; write_inputs gives max_distance in km)
+    km = dict(tt_dep0=0.0, tt_dep1=24.0, tt_ddep=2.0, tt_del0=0.0)
+    km |= dict(tt_del1=float(np.ceil(max_distance) + 15.0), tt_ddel=3.0)
+    grid = {k: v * 1000.0 for k, v in km.items()}
     lines = control_file(max_depth, max_distance, vp_vs=vpvs, **CONTROL).splitlines()
     # (the control file's two grid lines, after the Vp/Vs line)
-    lines[12] = f"{grid['tt_dep0']} {grid['tt_dep1']} {grid['tt_ddep']}"
-    lines[13] = f"{grid['tt_del0']} {grid['tt_del1']} {grid['tt_ddel']}"
+    lines[12] = f"{km['tt_dep0']} {km['tt_dep1']} {km['tt_ddep']}"
+    lines[13] = f"{km['tt_del0']} {km['tt_del1']} {km['tt_ddel']}"
     (tmp_path / "growclust.inp").write_text("\n".join(lines) + "\n")
     run_program("growclust", ["growclust.inp"], cwd=tmp_path)
     original = io.read_catalog(tmp_path / "out.growclust_cat")
@@ -427,7 +430,7 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     lag = (rows["time"] - ref["time"]).dt.total_seconds()
     assert lag.abs().max() <= 0.002
     automatic = relocate_tables(*args)
-    assert automatic.attrs["travel_time_grid"]["tt_ddep"] == 0.5
+    assert automatic.attrs["travel_time_grid"]["tt_ddep"] == 500.0
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 
@@ -438,13 +441,13 @@ SSPRINGS = dict(
     vpvs_factor=1.732,
     min_ray_parameter=0.0,
     tt_dep0=0.0,
-    tt_dep1=26.0,
-    tt_ddep=1.0,
+    tt_dep1=26000.0,
+    tt_ddep=1000.0,
     tt_del0=0.0,
-    tt_del1=200.0,
-    tt_ddel=2.0,
+    tt_del1=200000.0,
+    tt_ddel=2000.0,
     min_cc=0.6,
-    max_station_distance=80.0,
+    max_station_distance=80000.0,
     max_rms=0.2,
     min_pair_cc=0.0,
     min_cc_keep=0.0,

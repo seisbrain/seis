@@ -128,6 +128,10 @@ def _pool_probe(threads, headroom, one_cpu=False, **extra):
         "RAYON_NUM_THREADS": str(threads),
         "MALLOC_ARENA_MAX": "2",
         "OPENBLAS_NUM_THREADS": "1",
+        # numexpr (imported by pandas when installed) starts its own pool,
+        # whose stacks would not fit in the capped address space
+        "NUMEXPR_MAX_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
         **extra,
     }
     proc = subprocess.run(

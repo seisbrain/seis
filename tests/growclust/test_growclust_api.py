@@ -14,7 +14,7 @@ from shared import Unreadable
 
 from aseis.core import warnings as aw
 from aseis.core.stations import channel_table
-from aseis.core.velocity import layered_model, layered_model_from_vp_vs
+from aseis.core.velocity import layered_model
 from aseis.growclust import (
     GrowClustWarning,
     MissingStationWarning,
@@ -29,16 +29,17 @@ from aseis.growclust import (
 )
 from aseis.testing import make_synthetic_dataset
 
-KM = 111.19492664455873
-#: The synthetic catalog is off by about 2 km, more than GrowClust's default
-#: 2 km limits on cluster shifts allow, so they are relaxed.
-SHIFTS = {"hshiftmax": 10.0, "vshiftmax": 10.0}
+#: Metres per degree of latitude (a 6371 km sphere).
+DEG = 111194.92664455873
+#: The synthetic catalog is off by about 2000 m, more than GrowClust's
+#: default 2000 m limits on cluster shifts allow, so they are relaxed.
+SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 
 
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic_dataset(
-        n_events=12, event_radius=2.0, depth_range=(8.0, 10.0), seed=5
+        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
 
 
@@ -48,11 +49,11 @@ def dts(dataset):
 
 
 def offsets(lat, lon, dep):
-    """East, north and down offsets (km) from the mean location."""
+    """East, north and down offsets (m) from the mean location."""
     lat, lon, dep = (np.asarray(v, dtype=float) for v in (lat, lon, dep))
     coslat = np.cos(np.radians(lat.mean()))
     xyz = np.column_stack(
-        [(lon - lon.mean()) * KM * coslat, (lat - lat.mean()) * KM, dep - dep.mean()]
+        [(lon - lon.mean()) * DEG * coslat, (lat - lat.mean()) * DEG, dep - dep.mean()]
     )
     return xyz
 
@@ -62,21 +63,21 @@ def origins(cat):
     return (
         [x.latitude for x in o],
         [x.longitude for x in o],
-        [x.depth / 1000.0 for x in o],
+        [x.depth for x in o],
     )
 
 
 def test_recovers_true_relative_locations(dataset, dts):
     cat = relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS)
     truth = dataset.truth
-    true = offsets(truth.latitude, truth.longitude, truth.depth_km)
+    true = offsets(truth.latitude, truth.longitude, truth.depth)
     before = np.linalg.norm(offsets(*origins(dataset.catalog)) - true, axis=1)
     after = np.linalg.norm(offsets(*origins(cat)) - true, axis=1)
-    # The starting catalog is 2 km off. GrowClust's grid search (L1 norm,
+    # The starting catalog is 2000 m off. GrowClust's grid search (L1 norm,
     # 15 shrinking steps) stops within a few hundred metres with exact data.
-    assert np.median(before) > 1.0
-    assert np.median(after) < 0.15, after
-    assert after.max() < 0.35, after
+    assert np.median(before) > 1000.0
+    assert np.median(after) < 150.0, after
+    assert after.max() < 350.0, after
     # Origin times: offsets from the true times are a common shift.
     true_times = np.array([t.timestamp for t in truth.time])
     times = np.array([e.preferred_origin().time.timestamp for e in cat])
@@ -103,7 +104,7 @@ def test_result_catalog(dataset, dts):
         assert int(m[2]) == ev["cluster_size"][k] == 12
         assert int(m[4]) == ev["n_dt_p"][k] > 0
         assert o.origin_uncertainty is None
-        assert o.depth == pytest.approx(ev["depth"][k] * 1000.0)
+        assert o.depth == ev["depth"][k]
     assert res["summary"]["n_relocated"] == 12
     assert res["datum"] == 0.0
     assert res["bootstrap"] is None
@@ -127,12 +128,12 @@ def test_bootstrap_uncertainties(dataset, dts):
     for k, event in enumerate(cat):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty
-        assert h == pytest.approx(res["events"]["mad_h"][k] * 1000.0)
+        assert h == res["events"]["mad_h"][k]
         assert 0 < h < 1000.0
-        # Depth errors in m from the vertical MAD in km (independent of any
-        # oracle: a unit slip would be a factor of 1000).
+        # Depth errors in m, the vertical MAD of the arrays (also m;
+        # independent of any oracle: a unit slip would be a factor of 1000).
         z = o.depth_errors.uncertainty
-        assert z == pytest.approx(res["events"]["mad_z"][k] * 1000.0, rel=1e-12)
+        assert z == res["events"]["mad_z"][k]
         assert 0 < z < 1000.0
         assert 0 < o.time_errors.uncertainty < 0.1
 
@@ -216,19 +217,19 @@ def test_parameters(dataset, dts):
             dataset.model,
             p_only=True,
             min_cc=0.5,
-            max_station_distance=100.0,
+            max_station_distance=100000.0,
             max_rms=0.3,
             min_pair_cc=0.1,
             min_cc_keep=0.1,
             min_good=4,
             min_ray_parameter=0.0,
-            distmax=10.0,
-            distmax2=5.0,
+            distmax=10000.0,
+            distmax2=5000.0,
             nclustshiftmin=20,
-            hshiftmax=3.0,
-            vshiftmax=3.0,
+            hshiftmax=3000.0,
+            vshiftmax=3000.0,
             rmedmax=0.1,
-            boxwid=3.0,
+            boxwid=3000.0,
             nit=15,
             norm=1,
             tdifmax=5.0,
@@ -294,12 +295,12 @@ def test_station_elevation_sets_the_datum(dataset, dts):
     high, res1 = with_arrays(
         relocate, dataset.catalog, inv, dts, dataset.model, **SHIFTS
     )
-    assert (res0["datum"], res1["datum"]) == (0.0, 1.0)
+    assert (res0["datum"], res1["datum"]) == (0.0, 1000.0)
     # Depths are below sea level in both; the stations (the datum) move up
-    # by 1 km, with the top layer extended up to them.
+    # by 1000 m, with the top layer extended up to them.
     d0 = np.array(origins(flat)[2])
     d1 = np.array(origins(high)[2])
-    assert np.all(np.abs(d1 - d0) < 1.5)
+    assert np.all(np.abs(d1 - d0) < 1500.0)
     assert not np.allclose(d0, d1)
 
 
@@ -313,15 +314,22 @@ def test_lower_level_functions():
     )
     # Exact data: horizontal errors of metres, depth (traded off against
     # origin time by the grid search) within a few hundred metres.
-    assert np.abs(err[:, :2]).max() < 0.02
-    assert np.median(np.abs(err[:, 2])) < 0.1
-    assert np.abs(err[:, 2]).max() < 0.35
-    grid = table_grid(10.0, 50.0)
+    assert np.abs(err[:, :2]).max() < 20.0
+    assert np.median(np.abs(err[:, 2])) < 100.0
+    assert np.abs(err[:, 2]).max() < 350.0
+    grid = table_grid(10000.0, 50000.0)
     assert grid == dict(
-        tt_dep0=0.0, tt_dep1=25.0, tt_ddep=0.5, tt_del0=0.0, tt_del1=70.0, tt_ddel=1.0
+        tt_dep0=0.0,
+        tt_dep1=25000.0,
+        tt_ddep=500.0,
+        tt_del0=0.0,
+        tt_del1=70000.0,
+        tt_ddel=1000.0,
     )
-    big = table_grid(200.0, 1000.0)
-    assert big["tt_ddep"] == 1.6 and big["tt_ddel"] == 2.1
+    big = table_grid(200000.0, 1000000.0)
+    assert big["tt_ddep"] == 1600.0 and big["tt_ddel"] == 2100.0
+    # Up to the next whole km, as the reference wrapper's control file.
+    assert table_grid(10001.0, 50001.0)["tt_dep1"] == 26000.0
     # The former weight= names its replacement, also next to rxcor.
     rxcor = arrays.pop("rxcor")
     for kw in ({"weight": rxcor}, {"weight": rxcor, "rxcor": rxcor}, {}):
@@ -329,7 +337,7 @@ def test_lower_level_functions():
             relocate_arrays(**arrays, tables=small_tables(), **kw)
     from aseis.testing import DEFAULT_MODEL
 
-    t = travel_time_tables(DEFAULT_MODEL, 10.0, 50.0, tt_ddel=5.0)
+    t = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, tt_ddel=5000.0)
     assert t.p.shape == (15, 51)
     assert t.fine_model[0][0] == 0.0
 
@@ -342,17 +350,16 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
     import aseis.growclust.core as core
     from aseis.growclust import DEFAULTS
 
-    model = layered_model_from_vp_vs(
-        depth=[0.0, 4.0, 15.0, 30.0], vp=[5.0, 6.0, 6.6, 8.0], vp_vs=2.0
-    )
+    vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
+    model = layered_model([0.0, 4000.0, 15000.0, 30000.0], vp, vp / 2.0)
 
     def tables(**kw):
-        return travel_time_tables(model, 10.0, 100.0, tt_ddel=5.0, **kw)
+        return travel_time_tables(model, 10000.0, 100000.0, tt_ddel=5000.0, **kw)
 
-    none = tables(min_ray_parameter=0.16)
-    mean = tables(min_ray_parameter=0.16, vpvs_factor=2.0)
-    default = tables(min_ray_parameter=0.16, vpvs_factor=DEFAULTS["vpvs_factor"])
-    s_cut = tables(min_ray_parameter=0.32, vpvs_factor=1.0)  # S cut 0.32 too
+    none = tables(min_ray_parameter=0.16e-3)
+    mean = tables(min_ray_parameter=0.16e-3, vpvs_factor=2.0)
+    default = tables(min_ray_parameter=0.16e-3, vpvs_factor=DEFAULTS["vpvs_factor"])
+    s_cut = tables(min_ray_parameter=0.32e-3, vpvs_factor=1.0)  # S cut 0.32e-3 too
     for a, b in ((none, mean), (none, s_cut)):
         np.testing.assert_array_equal(a.s, b.s)
     np.testing.assert_array_equal(none.p, default.p)  # the P cut is the same
@@ -368,7 +375,7 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
                 dataset.inventory,
                 dts,
                 model,
-                min_ray_parameter=0.16,
+                min_ray_parameter=0.16e-3,
                 **kw,
             )
     np.testing.assert_array_equal(built[0].s, built[1].s)
@@ -376,36 +383,44 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
 
 
 def test_model_nodes_are_below_the_datum():
-    """Model depths are km below sea level; the tables' nodes are km below
-    the datum (km above sea level), the top layer extended up to it or
+    """Model depths are m below sea level; the tables' nodes are m below
+    the datum (m above sea level), the top layer extended up to it or
     the model cut off at it (before: the first depth was discarded, so
     the model's top always sat at the datum)."""
     from aseis.growclust.core import model_nodes
 
-    model = layered_model(depth=[0.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
-    depth, vp, vs = model_nodes(model, 5.0, datum=1.0)
-    # Top layer from the datum (1 km up) to 4 km below sea level.
-    assert depth.tolist()[:3] == [0.0, 5.0, 5.0]
-    assert vp.tolist()[:3] == [5.0, 5.0, 6.0] and vs.tolist()[:3] == [3.0, 3.0, 3.5]
+    model = layered_model(depth=[0.0, 4000.0], vp=[5000.0, 6000.0], vs=[3000.0, 3500.0])
+    depth, vp, vs = model_nodes(model, 5000.0, datum=1000.0)
+    # Top layer from the datum (1000 m up) to 4000 m below sea level.
+    assert depth.tolist()[:3] == [0.0, 5000.0, 5000.0]
+    assert vp.tolist()[:3] == [5000.0, 5000.0, 6000.0]
+    assert vs.tolist()[:3] == [3000.0, 3000.0, 3500.0]
     # A model starting above the datum is cut off there.
-    high = layered_model(depth=[-2.0, -0.5, 4.0], vp=[3.0, 5.0, 6.0], vs=[2, 3, 3.5])
-    depth, vp, _ = model_nodes(high, 5.0, datum=1.0)
-    assert depth.tolist()[:3] == [0.0, 0.5, 0.5] and vp.tolist()[:3] == [3.0, 3.0, 5.0]
-    depth, vp, _ = model_nodes(high, 5.0, datum=0.0)
-    assert depth.tolist()[:2] == [0.0, 4.0] and vp.tolist()[:2] == [5.0, 5.0]
-    # A model whose top is at the datum is unchanged (only shifted).
-    low = layered_model(depth=[-1.0, 4.0], vp=[5.0, 6.0], vs=[3.0, 3.5])
-    np.testing.assert_array_equal(
-        model_nodes(low, 5.0, datum=1.0)[0], model_nodes(model, 5.0, 1.0)[0]
+    high = layered_model(
+        depth=[-2000.0, -500.0, 4000.0],
+        vp=[3000.0, 5000.0, 6000.0],
+        vs=[2000.0, 3000.0, 3500.0],
     )
-    # The tables follow: 4.5 km below the datum is 0.5 km into the
-    # 6 km/s layer with the datum at sea level, still in the top layer
-    # with the datum 1 km up.
-    sea = travel_time_tables(model, 5.0, 20.0, tt_ddel=5.0)
-    up = travel_time_tables(model, 5.0, 20.0, tt_ddel=5.0, datum=1.0)
-    k = sea.depth.tolist().index(4.5)
-    assert sea.p[0, k] == pytest.approx(4.0 / 5.0 + 0.5 / 6.0, rel=1e-6)
-    assert up.p[0, k] == pytest.approx(4.5 / 5.0, rel=1e-6)
+    depth, vp, _ = model_nodes(high, 5000.0, datum=1000.0)
+    assert depth.tolist()[:3] == [0.0, 500.0, 500.0]
+    assert vp.tolist()[:3] == [3000.0, 3000.0, 5000.0]
+    depth, vp, _ = model_nodes(high, 5000.0, datum=0.0)
+    assert depth.tolist()[:2] == [0.0, 4000.0] and vp.tolist()[:2] == [5000.0, 5000.0]
+    # A model whose top is at the datum is unchanged (only shifted).
+    low = layered_model(
+        depth=[-1000.0, 4000.0], vp=[5000.0, 6000.0], vs=[3000.0, 3500.0]
+    )
+    np.testing.assert_array_equal(
+        model_nodes(low, 5000.0, datum=1000.0)[0], model_nodes(model, 5000.0, 1000.0)[0]
+    )
+    # The tables follow: 4500 m below the datum is 500 m into the
+    # 6000 m/s layer with the datum at sea level, still in the top layer
+    # with the datum 1000 m up.
+    sea = travel_time_tables(model, 5000.0, 20000.0, tt_ddel=5000.0)
+    up = travel_time_tables(model, 5000.0, 20000.0, tt_ddel=5000.0, datum=1000.0)
+    k = sea.depth.tolist().index(4500.0)
+    assert sea.p[0, k] == pytest.approx(4000.0 / 5000.0 + 500.0 / 6000.0, rel=1e-6)
+    assert up.p[0, k] == pytest.approx(4500.0 / 5000.0, rel=1e-6)
 
 
 def test_events_above_the_model_warn(dataset, dts):
@@ -666,20 +681,20 @@ def test_defaults_are_the_defaults(dataset, dts):
 #: setting it becomes (GrowClust3D options with a projection).
 NON_DEFAULT = {
     "min_cc": ("rmin", 0.55),
-    "max_station_distance": ("delmax", 90.0),
+    "max_station_distance": ("delmax", 90000.0),
     "max_rms": ("rmsmax", 0.25),
     "min_pair_cc": ("rpsavgmin", 0.05),
     "min_cc_keep": ("rmincut", 0.05),
     "min_good": ("ngoodmin", 2),
     "p_only": ("p_only", True),
     "n_bootstrap": ("nboot", 3),
-    "distmax": ("distmax", 9.0),
-    "distmax2": ("distmax2", 5.5),
+    "distmax": ("distmax", 9000.0),
+    "distmax2": ("distmax2", 5500.0),
     "nclustshiftmin": ("nclustshiftmin", 3),
-    "hshiftmax": ("hshiftmax", 9.0),
-    "vshiftmax": ("vshiftmax", 8.0),
+    "hshiftmax": ("hshiftmax", 9000.0),
+    "vshiftmax": ("vshiftmax", 8000.0),
     "rmedmax": ("rmedmax", 0.15),
-    "boxwid": ("boxwid", 2.5),
+    "boxwid": ("boxwid", 2500.0),
     "nit": ("nit", 12),
     "norm": ("norm", 3),
     "tdifmax": ("tdifmax", 20.0),
@@ -708,7 +723,7 @@ def test_every_keyword_reaches_rust(dataset, dts):
     proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)
     three_d = {"maxlink", "nbeststa", "torgdifmax", "shallow"}
     _, base = with_arrays(relocate, *args)
-    # The datum is the stations' mean elevation, given to Rust in km.
+    # The datum is the stations' mean elevation (m).
     assert base["settings"]["datum"] == base["datum"] == 0.0
     for key, (rust, value) in NON_DEFAULT.items():
         kw = {key: value, "projection": proj} if key in three_d else {key: value}
@@ -728,7 +743,7 @@ def test_every_keyword_reaches_rust(dataset, dts):
     built = []
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
-        relocate(*args, min_ray_parameter=0.16)
+        relocate(*args, min_ray_parameter=0.16e-3)
         relocate(*args)
     cut, full = built
     assert cut.p.shape == full.p.shape == (len(full.distance), len(full.depth))
@@ -752,28 +767,28 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
         auto = relocate_tables(*args, **SHIFTS)
-        grid = dict(tt_dep0=0.0, tt_dep1=20.0, tt_ddep=1.0)
-        grid |= dict(tt_del0=0.0, tt_del1=60.0, tt_ddel=2.0)
+        grid = dict(tt_dep0=0.0, tt_dep1=20000.0, tt_ddep=1000.0)
+        grid |= dict(tt_del0=0.0, tt_del1=60000.0, tt_ddel=2000.0)
         given = relocate_tables(*args, **SHIFTS, **grid)
-        partial = relocate_tables(*args, **SHIFTS, tt_ddep=1.0, tt_ddel=None)
+        partial = relocate_tables(*args, **SHIFTS, tt_ddep=1000.0, tt_ddel=None)
         again = relocate_tables(*args, **SHIFTS, **given.attrs["travel_time_grid"])
     # The automatic grid is table_grid's: its depths for the deepest event,
     # its distances for (an upper bound of) the farthest station.
     expected = auto.attrs["travel_time_grid"]
-    deepest = float(args[0]["depth"].max()) / 1000.0
+    deepest = float(args[0]["depth"].max())
     dep = ("tt_dep0", "tt_dep1", "tt_ddep")
     assert {k: expected[k] for k in dep} == {
         k: table_grid(deepest, 0.0)[k] for k in dep
     }
-    assert (expected["tt_del0"], expected["tt_ddel"]) == (0.0, 1.0)
-    assert expected["tt_del1"] > 20.0
+    assert (expected["tt_del0"], expected["tt_ddel"]) == (0.0, 1000.0)
+    assert expected["tt_del1"] > 20000.0
     np.testing.assert_array_equal(
-        built[0].depth, np.arange(0.0, expected["tt_dep1"] + 0.25, 0.5)
+        built[0].depth, np.arange(0.0, expected["tt_dep1"] + 250.0, 500.0)
     )
     assert given.attrs["travel_time_grid"] == grid
-    np.testing.assert_array_equal(built[1].depth, np.arange(21.0))
-    np.testing.assert_array_equal(built[1].distance, np.arange(0.0, 61.0, 2.0))
-    assert partial.attrs["travel_time_grid"] == {**expected, "tt_ddep": 1.0}
+    np.testing.assert_array_equal(built[1].depth, np.arange(21.0) * 1000.0)
+    np.testing.assert_array_equal(built[1].distance, np.arange(0.0, 61000.0, 2000.0))
+    assert partial.attrs["travel_time_grid"] == {**expected, "tt_ddep": 1000.0}
     pd.testing.assert_frame_equal(given, again)
     np.testing.assert_array_equal(built[1].p, built[3].p)
     # A different grid gives different tables, so different locations.
@@ -784,17 +799,17 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     ("grid", "match"),
     [
         ({"tt_ddep": 0.0}, "tt_ddep: the spacing must be positive"),
-        ({"tt_ddel": -2.0}, "tt_ddel: the spacing must be positive"),
-        ({"tt_dep0": -1.0}, "tt_dep0: must not be negative"),
-        ({"tt_del0": 5.0, "tt_del1": 5.0}, "tt_del1: must be beyond tt_del0"),
+        ({"tt_ddel": -2000.0}, "tt_ddel: the spacing must be positive"),
+        ({"tt_dep0": -1000.0}, "tt_dep0: must not be negative"),
+        ({"tt_del0": 5000.0, "tt_del1": 5000.0}, "tt_del1: must be beyond tt_del0"),
         ({"tt_dep1": float("nan")}, "tt_dep1: must be finite"),
         ({"tt_del1": "200"}, "tt_del1: must be a number"),
         ({"tt_ddep": True}, "tt_ddep: must be a number"),
         # the resolved grid, checked when the tables are built
-        ({"tt_dep1": 0.2}, "tt_dep0, tt_dep1, tt_ddep"),
+        ({"tt_dep1": 200.0}, "tt_dep0, tt_dep1, tt_ddep"),
         # the extent, checked by the relocation, as the original does
-        ({"tt_del1": 5.0, "tt_ddel": 1.0}, "extend tt_del1"),
-        ({"tt_dep1": 3.0, "tt_ddep": 1.0}, "extend tt_dep1"),
+        ({"tt_del1": 5000.0, "tt_ddel": 1000.0}, "extend tt_del1"),
+        ({"tt_dep1": 3000.0, "tt_ddep": 1000.0}, "extend tt_dep1"),
     ],
 )
 def test_bad_grids(dataset, dts, grid, match):
@@ -816,7 +831,7 @@ def test_grid_keywords_need_a_1d_model(dataset, dts):
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
     events = events_table(dataset.catalog)
     with pytest.raises(ValueError, match=r"tt_ddep.*not to grids"):
-        relocate_tables(events, dataset.inventory, dts, grids=grids, tt_ddep=1.0)
+        relocate_tables(events, dataset.inventory, dts, grids=grids, tt_ddep=1000.0)
     table = relocate_tables(events, dataset.inventory, dts, grids=grids)
     assert table.attrs["travel_time_grid"] is None
 
@@ -826,29 +841,29 @@ def test_relocate_arrays_reports_the_tables_grid():
     and a grid parameter that differs from it is refused (the tables fix
     the grid); the original's iponly names p_only."""
     data, _ = cluster_arrays()
-    tables = small_tables(tt_ddep=0.5)
+    tables = small_tables(tt_ddep=500.0)
     assert tables.grid == {
         "tt_dep0": 0.0,
-        "tt_dep1": 30.0,
-        "tt_ddep": 0.5,
+        "tt_dep1": 30000.0,
+        "tt_ddep": 500.0,
         "tt_del0": 0.0,
-        "tt_del1": 60.0,
-        "tt_ddel": 2.0,
+        "tt_del1": 60000.0,
+        "tt_ddel": 2000.0,
     }
     out = relocate_arrays(**data, tables=tables)
     assert {k: out["settings"][k] for k in GRID} == tables.grid
-    same = relocate_arrays(**data, tables=tables, tt_ddep=0.5, tt_dep1=None)
+    same = relocate_arrays(**data, tables=tables, tt_ddep=500.0, tt_dep1=None)
     np.testing.assert_array_equal(same["events"]["depth"], out["events"]["depth"])
     with pytest.raises(
-        ValueError, match=r"tt_ddep: 1\.0 differs from the tables' 0\.5"
+        ValueError, match=r"tt_ddep: 1000\.0 differs from the tables' 500\.0"
     ):
-        relocate_arrays(**data, tables=tables, tt_ddep=1.0)
+        relocate_arrays(**data, tables=tables, tt_ddep=1000.0)
     with pytest.raises(TypeError, match="'iponly': use p_only"):
         relocate_arrays(**data, tables=tables, iponly=1)
     # a grid parameter given alone is checked with the tables' others, not
-    # the defaults (whose 0 to 26 km cannot have a 27 km spacing)
-    coarse = small_tables(tt_dep1=54.0, tt_ddep=27.0)
-    out = relocate_arrays(**data, tables=coarse, tt_ddep=27.0)
+    # the defaults (whose 0 to 26000 m cannot have a 27000 m spacing)
+    coarse = small_tables(tt_dep1=54000.0, tt_ddep=27000.0)
+    out = relocate_arrays(**data, tables=coarse, tt_ddep=27000.0)
     assert {k: out["settings"][k] for k in GRID} == coarse.grid
 
 

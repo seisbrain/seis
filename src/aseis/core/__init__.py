@@ -18,20 +18,14 @@ Shared helpers of the program interfaces.
   `~~aseis.core.velocity.layered_model()` makes 1D models and
   `~~aseis.core.velocity.velocity_grid()` 3D ones.
 - `aseis.core.proj`: map projections (`Projection`).
-- `aseis.core.grid`: evenly sampled grids as xarray DataArrays, and
-  NonLinLoc grid files.
+- `aseis.core.grid`: evenly sampled grids as xarray DataArrays (read and
+  write NonLinLoc grid files with `aseis.io.read_grid()` and
+  `aseis.io.write_grid()`).
 - `aseis.core.events`: ObsPy pick tables and result objects for the
   reference wrappers, made on the tables path.
 """
 
 from aseis.core.events import pick_table
-from aseis.core.programs import (
-    ProgramError,
-    ProgramNotFoundError,
-    available_programs,
-    program_path,
-    run_program,
-)
 from aseis.core.stations import channel_table, station_table
 from aseis.core.tables import (
     EventTables,
@@ -43,14 +37,9 @@ from aseis.core.tables import (
 
 __all__ = [
     "EventTables",
-    "ProgramError",
-    "ProgramNotFoundError",
-    "available_programs",
     "channel_table",
     "output_results",
     "pick_table",
-    "program_path",
-    "run_program",
     "station_table",
     "to_obspy",
     "to_pydantic",

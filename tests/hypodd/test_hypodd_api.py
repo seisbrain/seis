@@ -32,7 +32,7 @@ PLAIN = [[10, -9, -9, -9, -9, 1.0, 0.5, -9, -9, 0]]
 #: The same with light LSQR damping.
 DAMPED = [[10, -9, -9, -9, -9, 1.0, 0.5, -9, -9, 1]]
 #: ph2dt parameters for the small catalogs.
-PH = dict(min_links=2, min_observations=4, max_distance=200.0)
+PH = dict(min_links=2, min_observations=4, max_distance=200000.0)
 
 
 def test_relocation_recovers_relative_locations(dataset):
@@ -98,14 +98,14 @@ def test_differential_times_match_the_core_table(dataset):
         dataset.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     assert list(dt.columns[: len(DT_COLUMNS)]) == DT_COLUMNS
     assert len(dt) > 1000
     assert set(dt["phase"]) == {"P", "S"}
     np.testing.assert_allclose(dt["dt"], dt["travel_time_1"] - dt["travel_time_2"])
     # Every row is a pair the core helper also forms, with the same time.
-    core = core_dt(dataset.catalog, max_separation=100.0)
+    core = core_dt(dataset.catalog, max_separation=100000.0)
     key = ["event_id_1", "event_id_2", "network", "station", "phase"]
     swapped = core.rename(
         columns={"event_id_1": "event_id_2", "event_id_2": "event_id_1"}
@@ -134,7 +134,7 @@ def test_given_catalog_and_cross_correlation_times(dataset):
         dataset.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     # Exact differential times as cross-correlation data.
     cc = dt[DT_COLUMNS].copy()
@@ -185,9 +185,9 @@ def test_unknown_keywords_are_errors(dataset, function):
 
 
 def test_model_datum(dataset):
-    """Moving the model, the events and the stations up by 1 km together
-    moves the results by 1 km."""
-    up = layered_model(dataset.model.depth - 1.0, dataset.model.vp, dataset.model.vs)
+    """Moving the model, the events and the stations up by 1000 m together
+    moves the results by 1000 m."""
+    up = layered_model(dataset.model.depth - 1000.0, dataset.model.vp, dataset.model.vs)
     catalog = dataset.catalog.copy()
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
@@ -276,7 +276,7 @@ def test_phase_and_weight_fallbacks(dataset):
     uncertainty (the shared rule of aseis.core.relative)."""
     from obspy.core.event import Arrival, QuantityError
 
-    kw = dict(min_links=2, min_observations=4, max_distance=200.0)
+    kw = dict(min_links=2, min_observations=4, max_distance=200000.0)
     m = dataset.model
     base = hypodd.catalog_differential_times(
         dataset.catalog, dataset.inventory, m, **kw
@@ -397,7 +397,7 @@ def test_dt_is_the_data(dataset):
         dataset.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     args = (events, dataset.inventory, dataset.model)
     kw = dict(iterations=PLAIN, **SMALL)
@@ -430,7 +430,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
         dataset.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )[DT_COLUMNS]
     bad = pd.concat(
         [
@@ -537,31 +537,35 @@ def test_parameters_reach_the_relocation(dataset):
 
 
 def test_travel_times():
-    model = layered_model([0.0, 5.0], [5.0, 8.0], [3.0, 4.6])
-    r = hypodd.travel_times(model, "P", 0.0, 0.0, 2.0, [0.0, 3.0], [0.0, 4.0], 0.0)
+    model = layered_model([0.0, 5000.0], [5000.0, 8000.0], [3000.0, 4600.0])
+    r = hypodd.travel_times(
+        model, "P", 0.0, 0.0, 2000.0, [0.0, 3000.0], [0.0, 4000.0], 0.0
+    )
     np.testing.assert_allclose(r["time"], [2.0 / 5.0, np.hypot(5.0, 2.0) / 5.0])
+    # Derivatives in s/m: straight up, a deeper source is 1 / vp later per m.
+    np.testing.assert_allclose(r["dtdz"][0], 1.0 / 5000.0)
     # Straight up: takeoff 180 degrees; the second ray leaves upward to the
     # north-east (azimuth atan2(3, 4)).
     assert r["takeoff"][0] == pytest.approx(180.0)
     assert r["azimuth"][1] == pytest.approx(np.degrees(np.arctan2(3.0, 4.0)))
     assert r["takeoff"][1] > 90.0
-    s = hypodd.travel_times(model, ["S", "s"], 0.0, 0.0, 2.0, 0.0, 0.0, 0.0)
+    s = hypodd.travel_times(model, ["S", "s"], 0.0, 0.0, 2000.0, 0.0, 0.0, 0.0)
     np.testing.assert_allclose(s["time"], 2.0 / 3.0)
-    # A distant receiver gets the head wave along the 5 km interface.
-    far = hypodd.travel_times(model, 0, 0.0, 0.0, 2.0, 100.0, 0.0, 0.0)
+    # A distant receiver gets the head wave along the 5000 m interface.
+    far = hypodd.travel_times(model, 0, 0.0, 0.0, 2000.0, 100000.0, 0.0, 0.0)
     assert far["refracted"][0] and far["takeoff"][0] < 90.0
     with pytest.raises(ValueError, match="'P' or 'S'"):
-        hypodd.travel_times(model, "X", 0.0, 0.0, 2.0, 1.0, 0.0, 0.0)
+        hypodd.travel_times(model, "X", 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="phase codes"):
-        hypodd.travel_times(model, 2, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0)
+        hypodd.travel_times(model, 2, 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="finite"):
-        hypodd.travel_times(model, 0, np.nan, 0.0, 2.0, 1.0, 0.0, 0.0)
-    grid = hypodd.travel_times(model, "P", 0.0, 0.0, 2.0, np.ones((2, 3)), 0.0, 0.0)
+        hypodd.travel_times(model, 0, np.nan, 0.0, 2000.0, 1000.0, 0.0, 0.0)
+    grid = hypodd.travel_times(model, "P", 0.0, 0.0, 2000.0, np.ones((2, 3)), 0.0, 0.0)
     assert grid["time"].shape == (6,)
 
 
 def test_defaults_and_status_tables():
-    assert hypodd.DEFAULTS["ph2dt"]["max_separation"] == 10.0
+    assert hypodd.DEFAULTS["ph2dt"]["max_separation"] == 10000.0
     assert hypodd.DEFAULTS["solver"] == "lsqr"
     assert hypodd.DEFAULTS["iterations_ct"].shape == (3, 10)
     assert hypodd.DEFAULTS["iterations_both"].shape == (4, 10)
@@ -606,7 +610,7 @@ def test_tables_in_and_out(dataset):
     assert len(tables.origins) == len(frame)
     # The same differential times from tables (a mapping of DataFrames) as
     # from the catalog.
-    ph = dict(min_links=2, min_observations=4, max_distance=200.0)
+    ph = dict(min_links=2, min_observations=4, max_distance=200000.0)
     mapping = {k: getattr(tables, k) for k in ("events", "origins", "picks")}
     a = hypodd.catalog_differential_times(mapping, stations, dataset.model, **ph)
     b = hypodd.catalog_differential_times(
@@ -1006,7 +1010,7 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
         dataset.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     tables = T.to_tables(dataset.catalog)
     read = []
@@ -1038,7 +1042,7 @@ def test_rows_of_the_other_kind_are_refused(dataset):
     Without one (or where it is missing), the kind is not checked."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     dt = hypodd.catalog_differential_times(
-        *args, min_links=2, min_observations=4, max_distance=200.0
+        *args, min_links=2, min_observations=4, max_distance=200000.0
     )
     assert set(dt["kind"]) == {"ct"}
     mixed = dt.assign(kind=np.where(np.arange(len(dt)) % 2, "cc", None))
@@ -1070,14 +1074,14 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     with pytest.warns(hypodd.HypoddWarning, match=match) as w:
         hypodd.relocate_tables(*args, iterations=minus_nine, **SMALL)
     assert "weigh 999" in str(w[0].message) and "Give 0" in str(w[0].message)
-    cc = hypodd.catalog_differential_times(*args, min_links=2, max_distance=200.0)
+    cc = hypodd.catalog_differential_times(*args, min_links=2, max_distance=200000.0)
     with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(
             *args,
             cross_dt=cc.assign(cc=0.9, kind="cc"),
             use_catalog=False,
             iterations=PLAIN,
-            max_distance=200.0,
+            max_distance=200000.0,
         )
 
 
@@ -1211,7 +1215,7 @@ def test_cluster_status_of_a_relocation(dataset):
     inputs = collect(dataset.catalog, dataset.inventory, dataset.model)
     cols, _ = catalog_picks(inputs)
     out = hypodd.catalog_differential_times_arrays(
-        inputs.events, inputs.stations, cols, min_links=2, max_distance=200.0
+        inputs.events, inputs.stations, cols, min_links=2, max_distance=200000.0
     )
     dt = {k: v for k, v in out["dt"].items() if k not in ("pick_1", "pick_2")}
     args = (inputs.events, inputs.stations, dataset.model)
@@ -1236,7 +1240,7 @@ def test_ph2dt_keywords_without_ph2dt_are_announced(dataset):
     not named."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     dt = hypodd.catalog_differential_times(
-        *args, min_links=2, min_observations=4, max_distance=200.0
+        *args, min_links=2, min_observations=4, max_distance=200000.0
     )
     with pytest.warns(
         hypodd.HypoddWarning, match="^min_weight, max_neighbors not used.*catalog_dt"
@@ -1255,7 +1259,7 @@ def test_ph2dt_keywords_without_ph2dt_are_announced(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("error", hypodd.HypoddWarning)
         hypodd.relocate_tables(
-            *args, catalog_dt=dt, max_distance=200.0, iterations=PLAIN
+            *args, catalog_dt=dt, max_distance=200000.0, iterations=PLAIN
         )
 
 
@@ -1269,7 +1273,7 @@ def test_max_distance_signs(dataset):
     with pytest.raises(ValueError, match="MAXDIST must not be negative"):
         hypodd.relocate_tables(*args, max_distance=-1.0)
     dt = hypodd.catalog_differential_times(
-        *args, min_links=2, min_observations=4, max_distance=200.0
+        *args, min_links=2, min_observations=4, max_distance=200000.0
     )
     kw = dict(catalog_dt=dt, iterations=PLAIN, min_obs_ct=4)
     assert hypodd.relocate_tables(*args, max_distance=-1.0, **kw)["relocated"].all()
@@ -1299,6 +1303,6 @@ def test_catalog_differential_times_default_model(dataset):
     args = (dataset.catalog, dataset.inventory)
     frame = hypodd.catalog_differential_times(*args, **PH)
     assert len(frame)
-    half_space = layered_model([0.0], [6.0], [3.5])
+    half_space = layered_model([0.0], [6000.0], [3500.0])
     same = hypodd.catalog_differential_times(*args, half_space, **PH)
     pd.testing.assert_frame_equal(frame, same)

@@ -10,6 +10,7 @@ and cut to a few lines.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -55,8 +56,20 @@ def test_hyp():
     v = h["values"]
     assert h["status"] == "LOCATED" and h["status_comment"] == "Location completed."
     assert h["file_root"] == "./loc/aseis.20240501.120056_1.grid0"
-    assert v["HYPOCENTER.x"] == 4.83381 and v["QUALITY.Nphs"] == 32
-    assert v["STATISTICS.ZZ"] == 0.121243 and v["VPVSRATIO.VpVsRatio"] == 1.75
+    # lengths in m, covariances in m^2; counts and ratios as written
+    assert v["HYPOCENTER.x"] == pytest.approx(4833.81, rel=1e-15)
+    assert v["QUALITY.Nphs"] == 32 and v["VPVSRATIO.VpVsRatio"] == 1.75
+    assert v["STATISTICS.ZZ"] == pytest.approx(121243.0, rel=1e-15)
+    assert v["QML_OriginUncertainty.horUnc"] == -1  # NonLinLoc's unknown
+    assert v["QML_OriginUncertainty.maxHorUnc"] == pytest.approx(329.268)
+    assert v["SEARCH.scatter_volume"] == pytest.approx(2.027179e8)
+    # an oct-tree's Pmax is a likelihood, as written; a grid search's a
+    # density per km^3 in the file, per m^3 here
+    assert v["QUALITY.Pmax"] == 8.96637e107
+    grid = re.sub(r"(?m)^SEARCH OCTREE.*$", "SEARCH GRID nPts 9261", HYP)
+    (g,) = nll.parse_hyp(text=grid)
+    assert g["values"]["QUALITY.Pmax"] == pytest.approx(8.96637e98, rel=1e-15)
+    assert g["values"]["HYPOCENTER.x"] == v["HYPOCENTER.x"]
     assert h["text"]["PUBLIC_ID"] == "1"
     assert h["origin_time"] == pytest.approx(1714564853.574124, abs=1e-6)
     ph = h["phases"]
@@ -67,6 +80,8 @@ def test_hyp():
     assert ph["first_motion"][0] == "U"
     np.testing.assert_allclose(ph["residual"][:2], [0.0002, -0.0093])
     np.testing.assert_allclose(ph["takeoff_angle"][:2], [155.6, 155.6])
+    np.testing.assert_allclose(ph["distance"][:2], [5950.0, 5950.0])
+    np.testing.assert_allclose(ph["station_x"][:2], [2758.7, 2758.7])
     assert ph["ray_quality"].dtype == np.int64 and ph["ray_quality"][0] == 9
     assert ph["time"][0] == pytest.approx(1714564856.2287, abs=1e-6)
     # multi-event text
@@ -153,6 +168,16 @@ def test_control():
         10,
         5,
     )
+    # the file's km and km/s in m and m/s; the parsed statements as written
+    np.testing.assert_allclose(
+        inputs["layers"][0], [-1000.0, 5000.0, 0.0, 2857.1, 0.0, 2700.0, 0.0]
+    )
+    assert inputs["model_grid"][1:3] == ([0.0, 0.0, -1000.0], [500.0] * 3)
+    assert inputs["locate"]["octree"][3] == 10.0
+    assert inputs["locate"]["max_station_distance"] == 9999000.0
+    assert inputs["locate"]["search_grid"][1][0] == pytest.approx(-61903.2)
+    layer = next(f for k, f in nll.parse_control(text=CONTROL) if k == "LAYER")
+    assert (layer["depth"], layer["vp"]) == (-1.0, 5.0)
     # comments and unknown statements
     parsed = nll.parse_control(text="# c\nFOO bar baz\n\nLOCGAU 0.1 0.0\n")
     assert parsed[0] == ("FOO", {"text": "bar baz"})
@@ -186,8 +211,8 @@ def test_control_trailing_comments():
     inputs = nll.control_inputs(text=text)
     assert inputs["model_grid"] == (
         [2, 401, 106],
-        [0.0, 0.0, -5.0],
-        [1.0] * 3,
+        [0.0, 0.0, -5000.0],
+        [1000.0] * 3,
         "SLOW_LEN",
     )
     d = dict(nll.parse_control(text=text))
@@ -275,13 +300,17 @@ def test_control_inputs_pass_to_locate_arrays():
     )
     inputs = nll.control_inputs(text=text)
     kw = inputs["locate"]
-    assert kw["search_grid"] == ([21, 21, 13], [-10.0, -10.0, -1.0], [1.0] * 3)
+    assert kw["search_grid"] == (
+        [21, 21, 13],
+        [-10000.0, -10000.0, -1000.0],
+        [1000.0] * 3,
+    )
     assert not {"search_shape", "search_origin", "search_spacing"} & set(kw)
     grids = small_grids()
-    truth = (2.0, -1.5, 6.0)
+    truth = (2000.0, -1500.0, 6000.0)
     res = nll.locate_arrays(**pick_arrays(grids, [truth], [500.0]), grids=grids, **kw)
     assert list(res["status"]) == [0] and len(res["dropped_pick"]) == 0
-    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=0.2)
+    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=200.0)
     lat, lon = PROJECTION.to_latlon(*res["hypocenter"][0, :2])
     assert res["latitude"][0] == pytest.approx(float(lat), abs=1e-9)
     assert res["longitude"][0] == pytest.approx(float(lon), abs=1e-9)
@@ -307,7 +336,7 @@ def test_obs_round_trip(tmp_path):
     nll.write_obs(tmp_path / "b.obs", **back)
     assert (tmp_path / "b.obs").read_text() == (tmp_path / "a.obs").read_text()
     # only the needed columns
-    picks = pick_arrays(small_grids(), [(2.0, -1.5, 6.0)], [1.7e9])
+    picks = pick_arrays(small_grids(), [(2000.0, -1500.0, 6000.0)], [1.7e9])
     nll.write_obs(tmp_path / "c.obs", **picks)
     c = nll.parse_obs(tmp_path / "c.obs")
     assert c["station"] == picks["station"] and c["phase"] == picks["phase"]
@@ -320,7 +349,7 @@ def test_obs_round_trip(tmp_path):
 
 
 def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
-    picks = pick_arrays(small_grids(), [(2.0, -1.5, 6.0)], [1.7e9])
+    picks = pick_arrays(small_grids(), [(2000.0, -1500.0, 6000.0)], [1.7e9])
     n = len(picks["station"])
     for change, match in [
         ({"phase": picks["phase"][:-1]}, "phase has"),
@@ -350,7 +379,7 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     ignores them), so the picks and the control file's ``locate`` go
     straight in."""
     grids = small_grids()
-    truth = (2.0, -1.5, 6.0)
+    truth = (2000.0, -1500.0, 6000.0)
     picks = pick_arrays(grids, [truth], [1.7e9])
     error_type = ["GAU"] * len(picks["station"])
     error_type[0] = "BOX"
@@ -381,7 +410,7 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     assert inputs["instrument"] == ["?"] * len(picks["station"])
     res = nll.locate_arrays(**inputs, grids=grids, **kw)
     assert list(res["status"]) == [0]
-    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=0.2)
+    np.testing.assert_allclose(res["hypocenter"][0], truth, atol=200.0)
     first = res["arrival_pick"] == 0
     assert first.sum() == 1 and res["arrival_weight"][first][0] == 0
     assert nll.IGNORE_REASONS[int(res["arrival_ignored"][first][0])] != "used"
@@ -394,10 +423,12 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
 
 def test_scatter(tmp_path):
     rng = np.random.default_rng(0)
+    # x, y, z in m, written as float32 km
     samples = rng.normal(size=(50, 4)).astype(np.float32).astype(np.float64)
+    samples[:, :3] *= 1000
     nll.write_scatter(tmp_path / "a.scat", samples)
     p, back = nll.read_scatter(tmp_path / "a.scat")
-    np.testing.assert_array_equal(back, samples)
+    np.testing.assert_allclose(back, samples, rtol=1e-7)
     assert p == pytest.approx(samples[:, 3].max())
     nll.write_scatter(tmp_path / "b.scat", np.zeros((0, 4)))
     assert nll.read_scatter(tmp_path / "b.scat")[1].shape == (0, 4)
@@ -406,6 +437,14 @@ def test_scatter(tmp_path):
     (tmp_path / "d.scat").write_bytes(b"\x05\0\0\0" + b"\0" * 12)
     with pytest.raises(ValueError):
         nll.read_scatter(tmp_path / "d.scat")
+    # checked before the km copy: broadcast samples of any shape or count
+    # take no memory, the copy would
+    wide = np.broadcast_to(np.zeros(1), (2**31, 3))
+    with pytest.raises(ValueError, match="4 columns"):
+        _nll.format_scatter(1.0, wide)
+    many = np.broadcast_to(np.zeros(1), (2**31, 4))
+    with pytest.raises(ValueError, match=r"number of scatter samples.*more than"):
+        _nll.format_scatter(1.0, many)
 
 
 def test_paths_and_text_are_explicit(tmp_path):
@@ -591,13 +630,14 @@ def check_header(case, outcomes: Counter) -> None:
     if kind is None:
         assert out is not None
     if out is not None:
-        # numbers are written with 6 decimals (as by the original): the
-        # text is a fixed point after one round
+        # numbers are written in km with 6 decimals (as by the original):
+        # the text is a fixed point after one round, and the origin (m)
+        # moves by at most half the last decimal, 5e-7 km = 5e-4 m
         again = fmt_header(out)
         back = nll.parse_grid_header(text=again)
         assert fmt_header(back) == again
         assert back["shape"] == out["shape"] and back["source"] is not None
-        np.testing.assert_allclose(back["origin"], out["origin"], atol=5e-7)
+        np.testing.assert_allclose(back["origin"], out["origin"], atol=5.001e-4)
 
 
 def check_scatter(junk: bytes, n: int, perturb, outcomes: Counter) -> None:

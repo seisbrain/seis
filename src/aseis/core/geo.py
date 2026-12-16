@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import numpy as np
 
-#: Radius (km) of the sphere of :func:`distance_km` and :func:`ecef_km`.
-EARTH_RADIUS_KM = 6371.0
+#: Radius (m) of the sphere of `distance()`, `ecef()` and
+#: `degrees_to_metres()`.
+EARTH_RADIUS = 6371000.0
 
 
 def wrap_longitude(lon):
@@ -27,15 +28,15 @@ def wrap_longitude(lon):
     return float(out) if out.ndim == 0 else out
 
 
-def distance_km(lat1, lon1, lat2, lon2) -> np.ndarray:
+def distance(lat1, lon1, lat2, lon2) -> np.ndarray:
     """
-    Great-circle distances (km) on the 6371 km sphere between points in
-    degrees (arrays broadcast; haversine formula).
+    Great-circle distances (m) on the sphere of `EARTH_RADIUS` between
+    points in degrees (arrays broadcast; haversine formula).
     """
     p1, p2 = np.radians(lat1), np.radians(lat2)
     dp, dl = p2 - p1, np.radians(np.asarray(lon2) - np.asarray(lon1))
     a = np.sin(dp / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dl / 2) ** 2
-    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+    return 2 * EARTH_RADIUS * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
 
 
 def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
@@ -61,22 +62,40 @@ def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
     return tuple(out.reshape(shape) for out in common.wgs84_inverse(*arrays))
 
 
-def ecef_km(lat, lon, depth_km) -> np.ndarray:
+def ecef(lat, lon, depth) -> np.ndarray:
     """
-    Cartesian coordinates (km, shape ``(n, 3)``) of points at a latitude,
-    longitude (degrees) and depth (km below the 6371 km sphere).
+    Cartesian coordinates (m, shape ``(n, 3)``) of points at a latitude,
+    longitude (degrees) and depth (m below the sphere of `EARTH_RADIUS`).
     """
     p, lam = np.radians(lat), np.radians(lon)
-    r = EARTH_RADIUS_KM - np.asarray(depth_km, dtype=np.float64)
+    r = EARTH_RADIUS - np.asarray(depth, dtype=np.float64)
     return np.column_stack(
         [r * np.cos(p) * np.cos(lam), r * np.cos(p) * np.sin(lam), r * np.sin(p)]
     )
 
 
+def degrees_to_metres(degrees):
+    """
+    Arc lengths (m) on the sphere of `EARTH_RADIUS` of angles in degrees
+    (``obspy.geodetics.degrees2kilometers`` in metres).
+    """
+    return np.radians(np.asarray(degrees, dtype=np.float64)) * EARTH_RADIUS
+
+
+def metres_to_degrees(metres):
+    """
+    Angles (degrees) of arc lengths in metres on the sphere of
+    `EARTH_RADIUS` (``obspy.geodetics.kilometers2degrees`` of metres).
+    """
+    return np.degrees(np.asarray(metres, dtype=np.float64) / EARTH_RADIUS)
+
+
 __all__ = [
-    "EARTH_RADIUS_KM",
-    "distance_km",
-    "ecef_km",
+    "EARTH_RADIUS",
+    "degrees_to_metres",
+    "distance",
+    "ecef",
     "gps2dist_azimuth",
+    "metres_to_degrees",
     "wrap_longitude",
 ]

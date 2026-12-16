@@ -10,6 +10,13 @@
 //! ``U`` arrays (``common::Strings``). Parameters
 //! default to ``None``, which means the Rust default (see ``DEFAULTS``).
 //! Invalid input raises ``ValueError``.
+//!
+//! Units: lengths are metres, velocities m/s and slownesses s/m here, as
+//! everywhere in aseis's Python API; the crate keeps Hypoinverse's km,
+//! km/s and s/km. This module converts every one of them where it reads
+//! or fills a value (``crate::common::units``; [`per_m`] and [`per_km`]
+//! for slownesses). Station elevations and depth datums are metres in
+//! both. File texts (archive, CRH, CRT) keep their own units.
 
 use std::sync::Arc;
 
@@ -19,8 +26,9 @@ use aseis_hypoinverse::formats::{
 };
 use aseis_hypoinverse::{
     CARD_CENTISECONDS, Config, CrustModel, DistanceWeighting, GradientOverHalfspace, LayeredModel,
-    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TRIAL_DEPTHS, Picks,
-    ResidualWeighting, SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
+    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS,
+    MAX_TRIAL_DEPTHS, Picks, ResidualWeighting, SModel, Stations, TableGrid, TravelTimeTable,
+    Trials, VelocityModel,
 };
 use numpy::ndarray::{Array2, ArrayView1, ArrayView2};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
@@ -29,10 +37,21 @@ use pyo3::types::PyDict;
 use rayon::prelude::*;
 
 use crate::common::settings::{Setting, apply, dump};
+use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, Strings, Table, columns, detach, functions, limit, rows_checked,
     same_len, settings, value_error, view, view_opt,
 };
+
+/// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
+fn per_m(per_km: f64) -> f64 {
+    km(per_km)
+}
+
+/// s/km of a slowness in s/m.
+fn per_km(per_m: f64) -> f64 {
+    m(per_m)
+}
 
 /// A P or S velocity model of one of the four supported types (shared,
 /// not copied, by every call that uses it).
@@ -46,22 +65,29 @@ fn wrap(model: VelocityModel) -> PyResult<PyCrustModel> {
 
 #[pymethods]
 impl PyCrustModel {
-    /// Homogeneous layers (CRH): layer ``velocity`` (km/s) and ``top``
-    /// depths (km below the model surface, starting at 0, increasing).
-    /// Velocities are at least 0.001 km/s.
+    /// Homogeneous layers (CRH): layer ``velocity`` (m/s) and ``top``
+    /// depths (m below the model surface, starting at 0, increasing).
+    /// Velocities are at least 1 m/s.
     #[staticmethod]
     fn layered(
         velocity: PyReadonlyArray1<'_, f64>,
         top: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<Self> {
-        let m = LayeredModel::new(view(&velocity, "velocity")?, view(&top, "top")?)
-            .map_err(value_error)?;
-        wrap(VelocityModel::Layered(m))
+        let (velocity, top) = (
+            km_bounded(
+                "the number of layers",
+                view(&velocity, "velocity")?,
+                MAX_TABLE_POINTS,
+            )?,
+            km_bounded("the number of layers", view(&top, "top")?, MAX_TABLE_POINTS)?,
+        );
+        let layers = LayeredModel::new(velocity.view(), top.view()).map_err(value_error)?;
+        wrap(VelocityModel::Layered(layers))
     }
 
-    /// Linear velocity increase with depth (CRL): ``velocity`` (km/s) at
-    /// ``reference_elevation`` (km above sea level), at least 0.001 km/s,
-    /// and ``gradient`` (1/s). With ``use_station_elevation`` rays start at
+    /// Linear velocity increase with depth (CRL): ``velocity`` (m/s) at
+    /// ``reference_elevation`` (m above sea level), at least 1 m/s, and
+    /// ``gradient`` (1/s). With ``use_station_elevation`` rays start at
     /// the station elevations, otherwise at the reference elevation.
     #[staticmethod]
     #[pyo3(signature = (velocity, gradient, *, reference_elevation=0.0, use_station_elevation=false))]
@@ -72,18 +98,18 @@ impl PyCrustModel {
         use_station_elevation: bool,
     ) -> PyResult<Self> {
         wrap(VelocityModel::Gradient(LinearGradient {
-            reference_elevation,
-            velocity,
+            reference_elevation: km(reference_elevation),
+            velocity: km(velocity),
             gradient,
             use_station_elevation,
         }))
     }
 
     /// A gradient layer over a half space (CRV): ``sea_level_velocity``
-    /// (km/s), ``gradient`` (1/s), layer ``thickness`` (km below sea level)
-    /// and ``halfspace_velocity`` (km/s), with ``reference_elevation`` (km
-    /// above sea level) the model top. The velocity there is at least 0.001
-    /// km/s. With ``use_station_elevation`` rays start at the station
+    /// (m/s), ``gradient`` (1/s), layer ``thickness`` (m below sea level)
+    /// and ``halfspace_velocity`` (m/s), with ``reference_elevation`` (m
+    /// above sea level) the model top. The velocity there is at least 1
+    /// m/s. With ``use_station_elevation`` rays start at the station
     /// elevations, otherwise at the reference elevation.
     #[staticmethod]
     #[pyo3(signature = (
@@ -100,20 +126,23 @@ impl PyCrustModel {
     ) -> PyResult<Self> {
         wrap(VelocityModel::GradientOverHalfspace(
             GradientOverHalfspace {
-                sea_level_velocity,
+                sea_level_velocity: km(sea_level_velocity),
                 gradient,
-                thickness,
-                halfspace_velocity,
-                reference_elevation,
+                thickness: km(thickness),
+                halfspace_velocity: km(halfspace_velocity),
+                reference_elevation: km(reference_elevation),
                 use_station_elevation,
             },
         ))
     }
 
-    /// Travel-time table (CRT). ``grid`` holds the spacings and interval
-    /// counts ``dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2``; ``kdhr`` has one
-    /// value per table depth and ``kt`` the condensed times, shape
-    /// ``(nz1 + nz2 + 1, nd1 + nd2 + 1)``.
+    /// Travel-time table (CRT): reducing slowness ``redv`` (s/m), the
+    /// gradient model's ``depths`` (m) and ``velocities`` (m/s), and
+    /// ``grid``, the spacings (m) and interval counts ``dd1, nd1, dd2, nd2,
+    /// dz1, nz1, dz2, nz2``. ``kdhr`` (one value per table depth) and
+    /// ``kt`` (the condensed times, shape ``(nz1 + nz2 + 1, nd1 + nd2 +
+    /// 1)``) are the file's integer codes, as they are stored there (kdhr
+    /// in units of 100 m).
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     fn table(
@@ -127,20 +156,25 @@ impl PyCrustModel {
     ) -> PyResult<Self> {
         let (dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2) = grid;
         let grid = TableGrid {
-            dd1,
+            dd1: km(dd1),
             nd1,
-            dd2,
+            dd2: km(dd2),
             nd2,
-            dz1,
+            dz1: km(dz1),
             nz1,
-            dz2,
+            dz2: km(dz2),
             nz2,
         };
+        let points = "the number of CRT model points";
+        let (depths, velocities) = (
+            km_bounded(points, view(&depths, "depths")?, MAX_TABLE_POINTS)?,
+            km_bounded(points, view(&velocities, "velocities")?, MAX_TABLE_POINTS)?,
+        );
         let t = TravelTimeTable::new(
             name,
-            redv,
-            view(&depths, "depths")?,
-            view(&velocities, "velocities")?,
+            per_km(redv),
+            depths.view(),
+            velocities.view(),
             grid,
             view(&kdhr, "kdhr")?,
             view(&kt, "kt")?,
@@ -161,56 +195,66 @@ impl PyCrustModel {
         }
     }
 
-    /// Smallest allowed source depth (km, model depth).
+    /// Smallest allowed source depth (m, model depth).
     #[getter]
     fn min_depth(&self) -> f64 {
         // + 0.0 turns -0.0 into 0.0.
-        self.0.min_depth() + 0.0
+        m(self.0.min_depth()) + 0.0
     }
 
-    /// The model's parameters, as accepted by its constructor.
+    /// The model's parameters, as accepted by its constructor (m, m/s).
     fn parameters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
+        let metres = |v: &[f64]| v.iter().copied().map(m).collect::<Vec<_>>();
         match &*self.0 {
-            VelocityModel::Layered(m) => {
-                out.set_item("velocity", m.velocity().to_vec().into_pyarray(py))?;
-                out.set_item("top", m.top().to_vec().into_pyarray(py))?;
+            VelocityModel::Layered(l) => {
+                out.set_item("velocity", metres(l.velocity()).into_pyarray(py))?;
+                out.set_item("top", metres(l.top()).into_pyarray(py))?;
             }
             VelocityModel::Table(t) => {
                 let g = t.grid();
                 out.set_item("name", t.name())?;
-                out.set_item("redv", t.redv())?;
-                out.set_item("depths", t.depths().to_vec().into_pyarray(py))?;
-                out.set_item("velocities", t.velocities().to_vec().into_pyarray(py))?;
+                out.set_item("redv", per_m(t.redv()))?;
+                out.set_item("depths", metres(t.depths()).into_pyarray(py))?;
+                out.set_item("velocities", metres(t.velocities()).into_pyarray(py))?;
                 out.set_item(
                     "grid",
-                    (g.dd1, g.nd1, g.dd2, g.nd2, g.dz1, g.nz1, g.dz2, g.nz2),
+                    (
+                        m(g.dd1),
+                        g.nd1,
+                        m(g.dd2),
+                        g.nd2,
+                        m(g.dz1),
+                        g.nz1,
+                        m(g.dz2),
+                        g.nz2,
+                    ),
                 )?;
                 let kdhr: Vec<i64> = t.kdhr().iter().map(|&k| i64::from(k)).collect();
                 out.set_item("kdhr", kdhr.into_pyarray(py))?;
                 out.set_item("kt", t.kt().mapv(i64::from).into_pyarray(py))?;
             }
             VelocityModel::Gradient(g) => {
-                out.set_item("velocity", g.velocity)?;
+                out.set_item("velocity", m(g.velocity))?;
                 out.set_item("gradient", g.gradient)?;
-                out.set_item("reference_elevation", g.reference_elevation)?;
+                out.set_item("reference_elevation", m(g.reference_elevation))?;
                 out.set_item("use_station_elevation", g.use_station_elevation)?;
             }
             VelocityModel::GradientOverHalfspace(g) => {
-                out.set_item("sea_level_velocity", g.sea_level_velocity)?;
+                out.set_item("sea_level_velocity", m(g.sea_level_velocity))?;
                 out.set_item("gradient", g.gradient)?;
-                out.set_item("thickness", g.thickness)?;
-                out.set_item("halfspace_velocity", g.halfspace_velocity)?;
-                out.set_item("reference_elevation", g.reference_elevation)?;
+                out.set_item("thickness", m(g.thickness))?;
+                out.set_item("halfspace_velocity", m(g.halfspace_velocity))?;
+                out.set_item("reference_elevation", m(g.reference_elevation))?;
                 out.set_item("use_station_elevation", g.use_station_elevation)?;
             }
         }
         Ok(out)
     }
 
-    /// Rays from sources at ``depth`` (km, model depth) to stations at
-    /// epicentral ``distance`` (km) and ``elevation`` (m above sea level).
-    /// Returns a dict of ``time`` (s), ``dtdr`` (s/km), ``dtdz`` (s/km),
+    /// Rays from sources at ``depth`` (m, model depth) to stations at
+    /// epicentral ``distance`` (m) and ``elevation`` (m above sea level).
+    /// Returns a dict of ``time`` (s), ``dtdr`` (s/m), ``dtdz`` (s/m),
     /// ``takeoff`` (degrees from down) and ``valid``; values are NaN where
     /// no ray is found (``valid`` False).
     #[pyo3(signature = (distance, depth, elevation, *, legacy_hypoinverse141=false))]
@@ -234,10 +278,11 @@ impl PyCrustModel {
             let rays: Vec<_> = (0..n)
                 .into_par_iter()
                 .map(|i| {
+                    let (x, z) = (km(x[i]), km(z[i]));
                     if legacy_hypoinverse141 {
-                        model.legacy_ray(x[i], z[i], e[i])
+                        model.legacy_ray(x, z, e[i])
                     } else {
-                        model.ray(x[i], z[i], e[i])
+                        model.ray(x, z, e[i])
                     }
                 })
                 .collect();
@@ -249,8 +294,8 @@ impl PyCrustModel {
             (
                 [
                     ("time", column(|r| r.time)),
-                    ("dtdr", column(|r| r.dtdr)),
-                    ("dtdz", column(|r| r.dtdz)),
+                    ("dtdr", column(|r| per_m(r.dtdr))),
+                    ("dtdz", column(|r| per_m(r.dtdz))),
                     ("takeoff", column(|r| r.takeoff)),
                 ],
                 rays.iter().map(Option::is_some).collect::<Vec<_>>(),
@@ -271,30 +316,33 @@ impl PyCrustModel {
 
 // The settings (flat keyword arguments of :func:`locate`), by their
 // Python names: top-level fields, the damping fields and the weightings
-// as ``(start_iteration, cutoff, factor1, factor2)``.
+// as ``(start_iteration, cutoff, factor1, factor2)``. Lengths are metres
+// (``as Metres``, ``TrialDepths`` and the distance weightings' cutoff);
+// ``min_datum_elevation`` is metres in the crate too.
 settings! { Config {
     trial_depths as TrialDepths, fix_depth, min_stations, reading_error, rms_error_factor,
-    max_iterations, min_adjustment, min_rms_change, keep_weak_events, s_weight,
+    max_iterations, min_adjustment as Metres, min_rms_change, keep_weak_events, s_weight,
     code_weights, min_datum_elevation, legacy_hypoinverse141,
-    "dxfix" => damping.dxfix, "dzmax" => damping.dzmax, "dzair" => damping.dzair,
-    "damp" => damping.damp, "eigtol" => damping.eigtol, "rback" => damping.rback,
-    "bacfac" => damping.bacfac, "dxmax" => damping.dxmax, "d2far" => damping.d2far,
+    "dxfix" => damping.dxfix as Metres, "dzmax" => damping.dzmax as Metres,
+    "dzair" => damping.dzair, "damp" => damping.damp, "eigtol" => damping.eigtol,
+    "rback" => damping.rback, "bacfac" => damping.bacfac,
+    "dxmax" => damping.dxmax as Metres, "d2far" => damping.d2far as Metres,
     distance_weighting, initial_distance_weighting, residual_weighting,
 } }
 
-/// The trial depths (km), at most [`MAX_TRIAL_DEPTHS`] (checked before a
-/// sequence is read).
+/// The trial depths (m in Python, km in the crate), at most
+/// [`MAX_TRIAL_DEPTHS`] (checked before a sequence is read).
 struct TrialDepths(Vec<f64>);
 
 impl From<Vec<f64>> for TrialDepths {
     fn from(v: Vec<f64>) -> Self {
-        Self(v)
+        Self(v.into_iter().map(m).collect())
     }
 }
 
 impl From<TrialDepths> for Vec<f64> {
     fn from(v: TrialDepths) -> Self {
-        v.0
+        v.0.into_iter().map(km).collect()
     }
 }
 
@@ -312,16 +360,17 @@ impl Setting for TrialDepths {
     }
 }
 
-/// A weighting setting as `(start_iteration, cutoff, factor1, factor2)`.
+/// A weighting setting as `(start_iteration, cutoff, factor1, factor2)`,
+/// the cutoff read with `$read` and written with `$write`.
 macro_rules! weighting {
-    ($t:ty) => {
+    ($t:ty, $read:expr, $write:expr) => {
         impl Setting for $t {
             fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
                 let (start_iteration, cutoff, factor1, factor2) =
                     <(i64, f64, f64, f64)>::get(value, name)?;
                 Ok(Self {
                     start_iteration,
-                    cutoff,
+                    cutoff: $read(cutoff),
                     factor1,
                     factor2,
                 })
@@ -329,7 +378,7 @@ macro_rules! weighting {
             fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 (
                     self.start_iteration,
-                    self.cutoff,
+                    $write(self.cutoff),
                     self.factor1,
                     self.factor2,
                 )
@@ -338,8 +387,9 @@ macro_rules! weighting {
         }
     };
 }
-weighting!(DistanceWeighting);
-weighting!(ResidualWeighting);
+// a distance (m) and an RMS (s)
+weighting!(DistanceWeighting, km, m);
+weighting!(ResidualWeighting, f64::from, f64::from);
 
 /// The configuration: the aseis defaults (or Hypoinverse's own with
 /// `hypoinverse`) with the given settings (flat keyword arguments of
@@ -401,7 +451,34 @@ fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     Ok(out)
 }
 
-fn location_columns<'py>(py: Python<'py>, r: Locations) -> PyResult<Bound<'py, PyDict>> {
+/// The lengths of `r` (km) in metres: depths, errors, distances and the
+/// covariance of (origin time, north, east, depth) in s and m. The depth
+/// datum is metres already; the singular values stay those of the
+/// crate's derivative matrix (s/km columns).
+fn to_metres(r: &mut Locations) {
+    for v in [
+        &mut r.depth,
+        &mut r.model_depth,
+        &mut r.erh,
+        &mut r.erz,
+        &mut r.min_distance,
+        &mut r.trial_depth,
+        &mut r.pick_distance,
+    ] {
+        to_m(v);
+    }
+    r.error_axis_length.mapv_inplace(m);
+    // origin time (s) first, then the three lengths
+    let scale = [1.0, m(1.0), m(1.0), m(1.0)];
+    for mut c in r.covariance.outer_iter_mut() {
+        for ((i, j), v) in c.indexed_iter_mut() {
+            *v *= scale[i] * scale[j];
+        }
+    }
+}
+
+fn location_columns<'py>(py: Python<'py>, mut r: Locations) -> PyResult<Bound<'py, PyDict>> {
+    to_metres(&mut r);
     let out = Columns::new(py);
     // The remark and quality letters (ASCII) as text.
     let letters =
@@ -449,7 +526,7 @@ fn crust_model(
 /// ``pick_station`` a station row, ``pick_phase`` 0 (P) or 1 (S),
 /// ``pick_time`` absolute times (e.g. epoch seconds) and
 /// ``pick_weight_code`` 0-9. Optional ``trial_*`` arrays have one value
-/// per event (NaN for none; ``trial_model_depth`` in km, model depth;
+/// per event (NaN for none; ``trial_model_depth`` in m, model depth;
 /// ``trial_fix`` 0 free, 1 depth, 2 hypocenter, 3 hypocenter and origin
 /// time). S travel times come from ``s_model`` or from ``vp_vs`` and
 /// ``s_offset``. The keyword ``settings`` override :func:`defaults` (see
@@ -520,10 +597,15 @@ fn locate<'py>(
     if let SModel::Model(s) = &model.s {
         a.record("s_model", Arc::as_ptr(s));
     }
+    // the trial depths (one per event) in km
+    let trial_depth = a
+        .view_opt(&trial_model_depth, "trial_model_depth")?
+        .map(|v| km_bounded("the length of trial_model_depth", v, MAX_EVENTS))
+        .transpose()?;
     let trials = match (
         a.view_opt(&trial_latitude, "trial_latitude")?,
         a.view_opt(&trial_longitude, "trial_longitude")?,
-        a.view_opt(&trial_model_depth, "trial_model_depth")?,
+        trial_depth.as_ref(),
         a.view_opt(&trial_origin_time, "trial_origin_time")?,
         a.view_opt(&trial_fix, "trial_fix")?,
     ) {
@@ -531,7 +613,7 @@ fn locate<'py>(
             Some(Trials {
                 latitude,
                 longitude,
-                depth,
+                depth: depth.view(),
                 origin_time,
                 fix,
             })
@@ -556,8 +638,8 @@ fn locate<'py>(
 /// Depth datum (m above sea level) of each event at a trial epicenter
 /// (``trial_latitude``, ``trial_longitude``, with the trial origin time
 /// choosing the event's picks as :func:`locate` does), computed as for a
-/// location there: a depth below sea level plus ``datum / 1000`` is the
-/// model depth. 0 for gradient models (whose depths are below sea level);
+/// location there: a depth below sea level plus ``datum`` is the model
+/// depth (both m). 0 for gradient models (whose depths are below sea level);
 /// NaN for events without a trial epicenter or with invalid picks. The
 /// keyword ``settings`` are those of :func:`locate`.
 #[pyfunction]
@@ -768,6 +850,7 @@ fn write_crt(model: &Bound<'_, PyCrustModel>) -> PyResult<String> {
 
 /// Archive events as columns: per event (``header_*`` and
 /// ``terminator_*``) and per station line (``phase_*``, ``p_*``, ``s_*``).
+/// Depths, distances and errors are metres (km in the file).
 /// Missing readings have ``has_p``/``has_s`` False, NaN values, weight code
 /// -1 and an empty remark; a missing terminator has ``has_terminator``
 /// False.
@@ -787,7 +870,7 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         for (k, (az, dip, size)) in e.header.error_axes.iter().enumerate() {
             axes[0][[i, k]] = *az;
             axes[1][[i, k]] = *dip;
-            axes[2][[i, k]] = *size;
+            axes[2][[i, k]] = m(*size);
         }
     }
     let [az, dip, size] = axes;
@@ -800,23 +883,23 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         .put("header_seconds", hdr(|h| h.seconds))?
         .put("header_latitude", hdr(|h| h.latitude))?
         .put("header_longitude", hdr(|h| h.longitude))?
-        .put("header_depth", hdr(|h| h.depth))?
+        .put("header_depth", hdr(|h| m(h.depth)))?
         .put("header_n_weighted", hdr_i(|h| h.n_weighted))?
         .put("header_gap", hdr(|h| h.gap))?
-        .put("header_min_distance", hdr(|h| h.min_distance))?
+        .put("header_min_distance", hdr(|h| m(h.min_distance)))?
         .put("header_rms", hdr(|h| h.rms))?
         .put_array("header_error_azimuth", az)?
         .put_array("header_error_dip", dip)?
         .put_array("header_error_length", size)?
         .put_str("header_remark", &remark)?
         .put("header_n_s_weighted", hdr_i(|h| h.n_s_weighted))?
-        .put("header_erh", hdr(|h| h.erh))?
-        .put("header_erz", hdr(|h| h.erz))?
+        .put("header_erh", hdr(|h| m(h.erh)))?
+        .put("header_erz", hdr(|h| m(h.erz)))?
         .put("header_n_valid", hdr_i(|h| h.n_valid))?
         .put_str("header_crust_model", &model)?
         .put("header_event_id", hdr_i(|h| h.event_id))?
         .put("header_datum", hdr(|h| h.datum))?
-        .put("header_geoid_depth", hdr(|h| h.geoid_depth))?;
+        .put("header_geoid_depth", hdr(|h| m(h.geoid_depth)))?;
 
     let term = |f: fn(&ArchiveTerminator) -> f64| {
         events
@@ -850,7 +933,7 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
     .put("terminator_seconds", term(|t| t.seconds))?
     .put("terminator_latitude", term(|t| t.latitude))?
     .put("terminator_longitude", term(|t| t.longitude))?
-    .put("terminator_depth", term(|t| t.depth))?
+    .put("terminator_depth", term(|t| m(t.depth)))?
     .put_str("terminator_fix", &fix)?
     .put("terminator_event_id", term_i(|t| t.event_id))?;
 
@@ -875,7 +958,7 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
     .put_str("phase_channel", &ph_s(|p| &p.channel))?
     .put_str("phase_location", &ph_s(|p| &p.location))?
     .put("phase_minute", ph(|p| p.minute))?
-    .put("phase_distance", ph(|p| p.distance))?
+    .put("phase_distance", ph(|p| m(p.distance)))?
     .put("phase_takeoff", ph(|p| p.takeoff))?
     .put("phase_azimuth", ph(|p| p.azimuth))?;
     for (prefix, get) in [
@@ -989,8 +1072,9 @@ fn text_column(obj: &Bound<'_, PyAny>, name: &str, n: usize) -> PyResult<Vec<Str
 /// ``phase_*``, ``has_p``/``has_s`` and ``p_*``/``s_*``. Only the input
 /// fields are written (times, epicenters, depths, event IDs, codes,
 /// remarks, weight codes and fix codes), as a phase file for locating;
-/// the other columns must be present but are not written. Errors name a
-/// column as ``archive['column']``.
+/// the other columns must be present but are not written. Depths,
+/// distances and errors are metres. Errors name a column as
+/// ``archive['column']``.
 #[pyfunction]
 fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String> {
     // The event columns.
@@ -1049,21 +1133,21 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
                     seconds: sec[i],
                     latitude: lat[i],
                     longitude: lon[i],
-                    depth: depth[i],
+                    depth: km(depth[i]),
                     n_weighted: nw[i],
                     gap: gap[i],
-                    min_distance: dmin[i],
+                    min_distance: km(dmin[i]),
                     rms: rms[i],
-                    error_axes: [0, 1, 2].map(|k| (az[[i, k]], dip[[i, k]], size[[i, k]])),
+                    error_axes: [0, 1, 2].map(|k| (az[[i, k]], dip[[i, k]], km(size[[i, k]]))),
                     remark: remark[i],
                     n_s_weighted: nws[i],
-                    erh: erh[i],
-                    erz: erz[i],
+                    erh: km(erh[i]),
+                    erz: km(erz[i]),
                     n_valid: nvr[i],
                     crust_model: model[i].to_string(),
                     event_id: id[i],
                     datum: datum[i],
-                    geoid_depth: geoid[i],
+                    geoid_depth: km(geoid[i]),
                 },
                 phases: Vec::new(),
                 terminator: has_term[i].then(|| ArchiveTerminator {
@@ -1072,7 +1156,7 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
                     seconds: ts[i],
                     latitude: tlat[i],
                     longitude: tlon[i],
-                    depth: tdep[i],
+                    depth: km(tdep[i]),
                     fix: tfix[i],
                     event_id: tid[i],
                 }),
@@ -1167,7 +1251,7 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
                 minute: minute[i],
                 p: readings[0][i].clone(),
                 s: readings[1][i].clone(),
-                distance: dist[i],
+                distance: km(dist[i]),
                 takeoff: takeoff[i],
                 azimuth: azimuth[i],
             });
@@ -1183,6 +1267,7 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
 /// from ``"none"``, ``"terminator"`` or ``"header"`` lines). Returns a
 /// dict of columns, including ``pick_line`` (station line within the
 /// event) and the skipped lines (``skipped_event``, ``skipped_line``).
+/// ``trial_model_depth`` is metres.
 #[pyfunction]
 #[pyo3(signature = (stations, archive, *, delays="", letters=(5, 2, 3, 2), trials="terminator"))]
 fn read_dataset<'py>(
@@ -1210,7 +1295,7 @@ fn read_dataset<'py>(
         location: letters.3,
     };
     // the files are parsed and matched without the GIL
-    let d = py
+    let mut d = py
         .detach(|| {
             let st = formats::read_stations(stations)?;
             let ev = formats::read_archive(archive)?;
@@ -1218,6 +1303,7 @@ fn read_dataset<'py>(
             formats::build_dataset(&st, &de, &ev, letters, source)
         })
         .map_err(value_error)?;
+    to_m(&mut d.trial_depth);
     let out = columns!(py, d;
         "station_latitude" => latitude, "station_longitude" => longitude,
         "station_elevation" => elevation, "station_p_delay" => p_delay,
@@ -1229,7 +1315,7 @@ fn read_dataset<'py>(
     Ok(out.into_dict())
 }
 
-/// Epicentral distances (km) and azimuths (degrees clockwise from north,
+/// Epicentral distances (m) and azimuths (degrees clockwise from north,
 /// 0 to 360) from epicenters to stations, as Hypoinverse computes
 /// them (all arrays of one length, degrees).
 #[pyfunction]
@@ -1258,7 +1344,7 @@ fn distance_azimuth<'py>(
             .into_par_iter()
             .map(|i| {
                 let (dist, az) = aseis_hypoinverse::distance_azimuth(a[i], b[i], c[i], d[i]);
-                (dist, az.rem_euclid(360.0))
+                (m(dist), az.rem_euclid(360.0))
             })
             .unzip()
     })?;

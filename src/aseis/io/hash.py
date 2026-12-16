@@ -31,13 +31,13 @@ a field without a decimal point has the format's implied decimals
 (HASH reads it as 0); blank parts of an origin time, latitude or longitude
 are 0, as in HASH.
 
-Units follow aseis: depths and elevations in m and times as
-``datetime64[ns]`` in tables, distances in km, angles in degrees (takeoff
-angles from the downward vertical, azimuths clockwise from north),
-velocities in km/s (a velocity file's depths in km, as in a velocity
-model).
+Units follow aseis (SI base units; the files' km are converted): depths,
+elevations and distances in m, velocities in m/s, times as
+``datetime64[ns]`` in tables, angles in degrees (takeoff angles from the
+downward vertical, azimuths clockwise from north; an arrival's
+``distance`` in degrees, as QuakeML has it).
 
-Kinds (`aseis.io.formats()`): the phase files read as events and picks
+Kinds (`aseis.io.formats()`): the phase files read as events
 (``hash.fpfit_phase``, ``hash.scedc_phase``), the station files as
 stations (``hash.stations``, ``hash.stations_5char``) and a velocity file
 as a 1D velocity model (``hash.velocity``, with ``vp_vs=``), each
@@ -50,13 +50,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy.geodetics import kilometers2degrees
 
 from aseis._aseis import common as _common
 from aseis._aseis import hash as _hash
 from aseis.core import tables as T
+from aseis.core.geo import metres_to_degrees
 from aseis.core.stations import channel_table
-from aseis.core.velocity import layered_model_from_vp_vs
+from aseis.core.velocity import layered_model
 from aseis.io._format import Format
 from aseis.io._source import PREFIX, Source, open_source
 
@@ -101,10 +101,10 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
             "time": _times(e["time"]),
             "latitude": e["latitude"],
             "longitude": e["longitude"],
-            "depth": e["depth"] * 1000.0,
+            "depth": e["depth"],
             "magnitude": e["magnitude"],
-            "horizontal_uncertainty": e["horizontal_uncertainty"] * 1000.0,
-            "vertical_uncertainty": e["vertical_uncertainty"] * 1000.0,
+            "horizontal_uncertainty": e["horizontal_uncertainty"],
+            "vertical_uncertainty": e["vertical_uncertainty"],
         }
     )
     n = len(c["event"])
@@ -129,7 +129,7 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
     if fpfit:
         for col, key in (
             ("weight", "weight"),
-            ("distance_km", "distance"),
+            ("epicentral_distance", "distance"),
             ("takeoff", "takeoff"),
             ("azimuth", "azimuth"),
             ("takeoff_uncertainty", "takeoff_uncertainty"),
@@ -181,7 +181,7 @@ def read_fpfit_phase(source=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFr
         ``U``, ``u``, ``+``, ``negative`` for ``D``, ``d``, ``-``, else
         empty, which HASH skips) and ``onset`` (``impulsive`` or
         ``emergent`` by the weight, else empty); then ``weight`` (the
-        quality digit), ``distance_km`` (epicentral, km; an arrival's
+        quality digit), ``epicentral_distance`` (m; an arrival's
         ``distance`` is in degrees), ``takeoff`` (degrees from the
         downward vertical, as FPFIT writes it; HASH uses ``180 -
         takeoff``), ``azimuth`` (degrees), and ``takeoff_uncertainty`` and
@@ -433,7 +433,8 @@ def read_stations_5char(source=None, *, text=None) -> pd.DataFrame:
 def read_velocity(source=None, *, text=None) -> pd.DataFrame:
     """
     Read MK_TABLE's velocity file (HASH's ``vz.socal`` and the others): a
-    depth (km) and a P velocity (km/s) per line, free format.
+    depth and a P velocity per line, free format (km and km/s, read as m
+    and m/s).
 
     Parameters
     ----------
@@ -536,7 +537,7 @@ def _fpfit_tables(src: Source) -> T.EventTables:
             "pick_id": picks["resource_id"],
             "phase": "P",
             "azimuth": picks["azimuth"],
-            "distance": kilometers2degrees(picks["distance_km"].to_numpy()),
+            "distance": metres_to_degrees(picks["epicentral_distance"].to_numpy()),
             "takeoff_angle": picks["takeoff"],
             "takeoff_angle_uncertainty": picks["takeoff_uncertainty"],
         }
@@ -551,8 +552,7 @@ def _scedc_tables(src: Source) -> T.EventTables:
 
 def _events_reader(tables):
     def read(src: Source, kind: str):
-        out = tables(src)
-        return out.picks if kind == "picks" else out
+        return tables(src)
 
     return read
 
@@ -592,9 +592,13 @@ def _read_velocity(src: Source, kind: str, vp_vs=None) -> xr.Dataset:
         )
     d = _parse(_hash.parse_velocity, src)
     try:
+        ratio = float(vp_vs)
+    except (TypeError, ValueError):
+        raise ValueError(f"{src.name}: vp_vs must be a number, got {vp_vs!r}") from None
+    try:
         tops, vp = _layers(d["depth"], d["vp"])
-        return layered_model_from_vp_vs(tops, vp, vp_vs, name="hash")
-    except (TypeError, ValueError) as e:
+        return layered_model(tops, vp, vp / ratio, name="hash")
+    except ValueError as e:
         raise ValueError(f"{src.name}: {e}") from e
 
 
@@ -689,7 +693,7 @@ FORMATS = (
         name="hash.fpfit_phase",
         module="aseis.io.hash",
         description="HASH hash_driver1 phase cards with rays (north1.phase)",
-        reads=("events", "picks"),
+        reads=("events",),
         writes=(),
         read=_events_reader(_fpfit_tables),
         sniff=_sniffer(_hash.parse_fpfit_phase, _phase_like),
@@ -698,7 +702,7 @@ FORMATS = (
         name="hash.scedc_phase",
         module="aseis.io.hash",
         description="HASH hash_driver2/3 SCEDC phase cards (north2.phase)",
-        reads=("events", "picks"),
+        reads=("events",),
         writes=(),
         read=_events_reader(_scedc_tables),
         sniff=_sniffer(

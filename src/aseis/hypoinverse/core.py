@@ -98,8 +98,8 @@ _SETTINGS = (
 #: Keywords of the reference wrapper that this API replaces.
 _REPLACED = {
     "commands": (
-        "pass the settings as keywords, e.g. commands=['DIS 4 50 1 3'] is "
-        "distance_weighting=(4, 50, 1, 3); see aseis.hypoinverse.DEFAULTS"
+        "pass the settings as keywords, e.g. commands=['DIS 4 50 1 3'] (km) is "
+        "distance_weighting=(4, 50000, 1, 3) (m); see aseis.hypoinverse.DEFAULTS"
     ),
     "workdir": "the rewrite runs in memory and writes no files",
     "timeout": "the rewrite runs in memory; there is no program to stop",
@@ -133,7 +133,7 @@ def distance_azimuth(
     Returns
     -------
     tuple of numpy.ndarray
-        Distances (km) and azimuths (degrees clockwise from north, 0 to
+        Distances (m) and azimuths (degrees clockwise from north, 0 to
         360) from the epicenters to the stations.
     """
     return _hyp.distance_azimuth(
@@ -238,14 +238,14 @@ def locate_arrays(
     trial_latitude, trial_longitude : array_like of float, optional
         Trial epicenter of each event (degrees, NaN for none).
     trial_model_depth : array_like of float, optional
-        Trial depth of each event (km, model depth, NaN for none).
+        Trial depth of each event (m, model depth, NaN for none).
     trial_origin_time : array_like of float, optional
         Trial origin time of each event (NaN for none).
     trial_fix : array_like of int, optional
         0 free, 1 depth, 2 hypocenter (given an epicenter), 3 hypocenter and
         origin time (given both); 2 and 3 otherwise fix only the depth.
-    trial_depth : float or sequence of float, default 5.0
-        Trial depth (km, model depth); with several, the best result is kept
+    trial_depth : float or sequence of float, default 5000.0
+        Trial depth (m, model depth); with several, the best result is kept
         [ZTR].
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
@@ -257,15 +257,15 @@ def locate_arrays(
         Weight of the RMS in the error estimates [ERC].
     max_iterations : int, default 20
         Iterations after which a location stops near its RMS minimum; not a cap [CON].
-    min_adjustment : float, default 0.04
-        Stop when the hypocentral step is smaller than this (km) [CON].
+    min_adjustment : float, default 40.0
+        Stop when the hypocentral step is smaller than this (m) [CON].
     min_rms_change : float, default 0.001
         Stop when the RMS changes by less than this (s) [CON].
-    dxfix : float, default 7.0
-        Keep the depth fixed until the epicentral step is below this (km)
+    dxfix : float, default 7000.0
+        Keep the depth fixed until the epicentral step is below this (m)
         [DAM].
-    dzmax : float, default 30.0
-        Damp depth steps larger than this (km) [DAM].
+    dzmax : float, default 30000.0
+        Damp depth steps larger than this (m) [DAM].
     dzair : float, default 0.5
         Fraction of the distance to the model top moved up in place of a step
         into the air [DAM].
@@ -277,14 +277,14 @@ def locate_arrays(
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6
         Fraction of the last step moved back when the RMS increases [DAM].
-    dxmax : float, default 50.0
-        Largest hypocentral step per iteration (km) [DAM].
-    d2far : float, default 250.0
-        Stop when the second closest station is farther than this (km) [DAM].
-    distance_weighting : tuple, default (4, 50.0, 1.0, 3.0)
-        (start iteration, minimum scale distance in km, taper start and end
+    dxmax : float, default 50000.0
+        Largest hypocentral step per iteration (m) [DAM].
+    d2far : float, default 250000.0
+        Stop when the second closest station is farther than this (m) [DAM].
+    distance_weighting : tuple, default (4, 50000.0, 1.0, 3.0)
+        (start iteration, minimum scale distance in m, taper start and end
         as multiples of the second closest station's distance) [DIS].
-    initial_distance_weighting : tuple, default (100, 50.0, 3.0, 6.0)
+    initial_distance_weighting : tuple, default (100, 50000.0, 3.0, 6.0)
         The same, for the iterations before ``distance_weighting`` starts;
         the default start of 100 leaves it off [DI1].
     residual_weighting : tuple, default (4, 0.16, 1.5, 3.0)
@@ -314,20 +314,21 @@ def locate_arrays(
         Columns per event: status (see `STATUS`), invalid_pick (row
         of the first invalid pick, -1 for an invalid trial or none),
         origin_time (s, on the time scale of the picks), latitude and
-        longitude (degrees), depth (km below sea level), model_depth (km,
+        longitude (degrees), depth (m below sea level), model_depth (m,
         as the trial depths), depth_datum (m above sea level),
-        datum_stations, rms (s), erh and erz (km), error_axis_length (km),
+        datum_stations, rms (s), erh and erz (m), error_axis_length (m),
         error_axis_azimuth (degrees clockwise from north) and
         error_axis_dip (degrees down), each (n, 3), covariance (n, 4, 4;
-        origin time in s, north, east and depth down in km),
-        singular_values (n, 4), n_weighted, n_s_weighted, n_valid, gap
-        (degrees), min_distance (km), iterations, n_free, remark (``" "``,
+        origin time in s, north, east and depth down in m),
+        singular_values (n, 4; of the derivatives per km, as Hypoinverse
+        computes them), n_weighted, n_s_weighted, n_valid, gap
+        (degrees), min_distance (m), iterations, n_free, remark (``" "``,
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
         (``"A"`` to ``"D"``, blank when not located) as pandas ``str`` arrays,
         stopped_far (iterations stopped because the second closest station
-        was beyond ``d2far``) and trial_depth (km, model depth). Per pick,
+        was beyond ``d2far``) and trial_depth (m, model depth). Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
-        pick_distance (km), pick_azimuth (degrees clockwise from north,
+        pick_distance (m), pick_azimuth (degrees clockwise from north,
         station seen from the epicenter), pick_takeoff (degrees from the
         downward vertical), pick_travel_time (s), pick_delay (s) and
         pick_importance.
@@ -577,8 +578,8 @@ def locate(
         mean of the lower and upper uncertainties (a missing upper counting
         as 0); an upper uncertainty alone is not used. Picks without
         uncertainty get full weight.
-    trial_depth : float or sequence of float, default 5.0
-        Trial depth (km, model depth); with several, the best result is kept
+    trial_depth : float or sequence of float, default 5000.0
+        Trial depth (m, model depth); with several, the best result is kept
         [ZTR].
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
@@ -590,15 +591,15 @@ def locate(
         Weight of the RMS in the error estimates [ERC].
     max_iterations : int, default 20
         Iterations after which a location stops near its RMS minimum; not a cap [CON].
-    min_adjustment : float, default 0.04
-        Stop when the hypocentral step is smaller than this (km) [CON].
+    min_adjustment : float, default 40.0
+        Stop when the hypocentral step is smaller than this (m) [CON].
     min_rms_change : float, default 0.001
         Stop when the RMS changes by less than this (s) [CON].
-    dxfix : float, default 7.0
-        Keep the depth fixed until the epicentral step is below this (km)
+    dxfix : float, default 7000.0
+        Keep the depth fixed until the epicentral step is below this (m)
         [DAM].
-    dzmax : float, default 30.0
-        Damp depth steps larger than this (km) [DAM].
+    dzmax : float, default 30000.0
+        Damp depth steps larger than this (m) [DAM].
     dzair : float, default 0.5
         Fraction of the distance to the model top moved up in place of a step
         into the air [DAM].
@@ -610,14 +611,14 @@ def locate(
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6
         Fraction of the last step moved back when the RMS increases [DAM].
-    dxmax : float, default 50.0
-        Largest hypocentral step per iteration (km) [DAM].
-    d2far : float, default 250.0
-        Stop when the second closest station is farther than this (km) [DAM].
-    distance_weighting : tuple, default (4, 50.0, 1.0, 3.0)
-        (start iteration, minimum scale distance in km, taper start and end
+    dxmax : float, default 50000.0
+        Largest hypocentral step per iteration (m) [DAM].
+    d2far : float, default 250000.0
+        Stop when the second closest station is farther than this (m) [DAM].
+    distance_weighting : tuple, default (4, 50000.0, 1.0, 3.0)
+        (start iteration, minimum scale distance in m, taper start and end
         as multiples of the second closest station's distance) [DIS].
-    initial_distance_weighting : tuple, default (100, 50.0, 3.0, 6.0)
+    initial_distance_weighting : tuple, default (100, 50000.0, 3.0, 6.0)
         The same, for the iterations before ``distance_weighting`` starts;
         the default start of 100 leaves it off [DI1].
     residual_weighting : tuple, default (4, 0.16, 1.5, 3.0)
@@ -706,8 +707,8 @@ def locate(
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    depth = located[0].preferred_origin().depth / 1000
-    print(f"depth {depth:.2f} km (true {ex.truth.depth_km[0]:.2f} km)")  # 8.38 (8.39)
+    depth = located[0].preferred_origin().depth
+    print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8385 (8387)
     ```
 
     More in the [Hypoinverse guide](../user-guide/hypoinverse.qmd).
@@ -856,7 +857,7 @@ def origin_table(catalog) -> pd.DataFrame:
           Hypoinverse iterates on and prints (``depth`` is ``model_depth``
           minus ``depth_datum``);
         - ``depth_datum``: elevation of the model top (m above sea level),
-          the mean elevation of up to 5 sites within 100 km at or above
+          the mean elevation of up to 5 sites within 100000 m at or above
           ``min_datum_elevation``, else the closest station's (0 for
           gradient `CrustModel` models, whose depths are below sea level);
         - ``remark``: Hypoinverse's remark, a key of `REMARKS`: ``" "``

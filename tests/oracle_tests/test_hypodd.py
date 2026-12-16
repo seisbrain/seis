@@ -125,7 +125,7 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
         noisy.model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )
     assert len(ours_dt) == len(oracle_dt) > 1000
     position = {str(e.resource_id): i + 1 for i, e in enumerate(noisy.catalog)}
@@ -187,7 +187,7 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     # Measured 2.01 m horizontally and 1.35 m in depth.
     compare(ours, theirs, h_max=2.7, z_max=2.1)
     dt = hypodd.catalog_differential_times(
-        *args, min_links=2, min_observations=4, max_distance=200.0
+        *args, min_links=2, min_observations=4, max_distance=200000.0
     )
     merged = _ph2dt_rows(tmp_path, dt, data.catalog)
     assert merged["weight"].nunique() > 10
@@ -211,7 +211,9 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
             Arrival(pick_id=pick.resource_id, phase=pick.phase_hint, time_weight=-1e-5)
         )
     args = (data.catalog, data.inventory, data.model)
-    ph = dict(min_links=2, min_observations=2, max_observations=2, max_distance=200)
+    ph = dict(
+        min_links=2, min_observations=2, max_observations=2, max_distance=200000.0
+    )
     reference.relocate(*args, workdir=tmp_path, min_obs_ct=2, solver="lsqr", **ph)
     assert " -0.00001   P" in (tmp_path / "phase.dat").read_text()
     dt = hypodd.catalog_differential_times(*args, **ph)
@@ -248,7 +250,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     copy.time = real.time + 0.5
     picks.insert(j, copy)
     args = (data.catalog, data.inventory, data.model)
-    ph = dict(min_links=2, min_observations=4, max_distance=200)
+    ph = dict(min_links=2, min_observations=4, max_distance=200000.0)
     reference.relocate(*args, workdir=tmp_path, solver="lsqr", **ph)
     stations = io.read_stations(tmp_path / "station.dat")
     _, oracle = io.read_phase(tmp_path / "phase.dat", stations)
@@ -271,7 +273,7 @@ def test_reference_reads_travel_time_columns(noisy, tmp_path):
     dt are an error, as in the port."""
     args = (noisy.catalog, noisy.inventory, noisy.model)
     dt = hypodd.catalog_differential_times(
-        *args, min_links=2, min_observations=4, max_distance=200.0
+        *args, min_links=2, min_observations=4, max_distance=200000.0
     )
     kw = dict(SMALL, solver="lsqr", catalog_dt=dt)
     reference.relocate(*args, workdir=tmp_path, **kw)
@@ -291,16 +293,16 @@ def test_reference_reads_travel_time_columns(noisy, tmp_path):
 
 def test_cross_correlation_and_datum_match(noisy, tmp_path):
     """Cross-correlation data, catalog data given as a table, and a model
-    whose top is 1.5 km above sea level (stations below it are put on
+    whose top is 1500 m above sea level (stations below it are put on
     it)."""
-    model = layered_model(noisy.model.depth - 1.5, noisy.model.vp, noisy.model.vs)
+    model = layered_model(noisy.model.depth - 1500.0, noisy.model.vp, noisy.model.vs)
     dt = hypodd.catalog_differential_times(
         noisy.catalog,
         noisy.inventory,
         model,
         min_links=2,
         min_observations=4,
-        max_distance=200.0,
+        max_distance=200000.0,
     )[DT_COLUMNS]
     cc = dt.assign(weight=0.8)
     kw = dict(SMALL, solver="svd", catalog_dt=dt, cross_dt=cc, min_obs_cc=4)
@@ -314,20 +316,21 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
     # relative to it.
     events = io.read_events(tmp_path / "event.dat")
     first = noisy.catalog[0].preferred_origin()
-    assert events["depth"][0] == pytest.approx(first.depth / 1000 + 1.5, abs=1e-3)
+    # (event.dat holds km to 1e-3: 1 m)
+    assert events["depth"][0] == pytest.approx(first.depth + 1500.0, abs=1.0)
     stations = io.read_stations(tmp_path / "station.dat")
     assert (stations["elevation"] == -1500.0).all()
 
 
 def test_defaults_match_the_reference(tmp_path):
-    """The default call (SVD, ph2dt's MAXDIST 500 km and hypoDD's DIST 150
-    km, which drops two of the stations out to 160 km). The distant
+    """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
+    150000 m, which drops two of the stations out to 160000 m). The distant
     stations widen the differences: measured 5.69 m horizontally, 3.07 m
     in depth, 4.32 ms in origin time beyond the print resolution and
     errors within 0.74%."""
     dataset = rounded(
         make_synthetic_dataset(
-            n_events=12, n_stations=32, seed=3, station_radius=160.0, pick_noise=0.01
+            n_events=12, n_stations=32, seed=3, station_radius=160000.0, pick_noise=0.01
         )
     )
     args = (dataset.catalog, dataset.inventory, dataset.model)
@@ -338,9 +341,9 @@ def test_defaults_match_the_reference(tmp_path):
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events, stations)
     assert len(hypodd.catalog_differential_times(*args)) == len(oracle_dt) > 1000
-    assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["max_distance"] == 500.0
+    assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["max_distance"] == 500000.0
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
-    assert inp["max_distance"] == hypodd.DEFAULTS["max_distance"] == 150.0
+    assert inp["max_distance"] == hypodd.DEFAULTS["max_distance"] == 150000.0
     assert inp["solver"] == "svd"
     log = (tmp_path / "hypoDD.log").read_text(errors="replace")
     assert "# stations < maxdist =     30" in log
@@ -351,19 +354,20 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     borehole under a fast lid never gets the refracted path along the
     lid's base: the port does the same, and the residuals of one
     iteration agree."""
-    model = layered_model([0.0, 5.0], [8.0, 4.0], [4.6, 2.3])
+    model = layered_model([0.0, 5000.0], [8000.0, 4000.0], [4600.0, 2300.0])
     dataset = make_synthetic_dataset(
         n_events=10,
         n_stations=12,
         model=model,
-        depth_range=(6.0, 9.0),
+        depth_range=(6000.0, 9000.0),
         seed=5,
         pick_noise=0.01,
     )
     stations = station_table(dataset.inventory)
     deep = np.arange(len(stations)) % 2 == 0
     stations.loc[deep, "elevation"] = -6000.0
-    it = [[1, -9, -9, -9, -9, 1.0, 0.5, -9, -9, 70]]
+    # (the separation cutoffs WDCC and WDCT in m: -9000 is hypoDD's -9 km, off)
+    it = [[1, -9, -9, -9, -9000, 1.0, 0.5, -9, -9000, 70]]
     kw = dict(SMALL, solver="lsqr", iterations=it)
     reference.relocate(dataset.catalog, stations, model, workdir=tmp_path, **kw)
     assert "neg. elevation (set to 0) =    6" in (tmp_path / "hypoDD.log").read_text(
@@ -380,7 +384,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         columns,
         model,
         catalog_dt=dt,
-        max_distance=200.0,
+        max_distance=200000.0,
         min_obs_ct=4,
         solver="lsqr",
         iterations=it,
@@ -404,10 +408,10 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     diff = (merged["residual"] - merged["port"]).abs()
     assert diff[on_deep].median() < 2e-3 and diff[~on_deep].median() < 2e-3
     assert merged["residual"].abs().median() > 0.2
-    # Kept at 6 km, the deep stations would see different times.
+    # Kept at 6000 m, the deep stations would see different times.
     ev = arrays
     lat0, lon0 = ev["latitude"].mean(), ev["longitude"].mean()
-    kx = 111.19 * np.cos(np.radians(lat0))
+    kx = 111190.0 * np.cos(np.radians(lat0))
     rows = merged[on_deep]
     row_of = {int(i): k for k, i in enumerate(ev["id"])}
     a = rows["id_1"].map(row_of).to_numpy()
@@ -421,17 +425,17 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
                 model,
                 phase,
                 (ev["longitude"][e] - lon0) * kx,
-                (ev["latitude"][e] - lat0) * 111.19,
+                (ev["latitude"][e] - lat0) * 111190.0,
                 ev["depth"][e],
                 (columns["longitude"][s] - lon0) * kx,
-                (columns["latitude"][s] - lat0) * 111.19,
+                (columns["latitude"][s] - lat0) * 111190.0,
                 z,
             )["time"]
             for e in (a, b)
         ]
         return t[0] - t[1]
 
-    assert np.median(np.abs(ddt(6.0) - ddt(0.0))) > 0.1
+    assert np.median(np.abs(ddt(6000.0) - ddt(0.0))) > 0.1
 
 
 def test_reference_argument_errors(noisy, monkeypatch, tmp_path):
@@ -528,7 +532,7 @@ def test_500_events_match_the_reference(tmp_path):
         n_events=n,
         n_stations=30,
         pick_noise=0.01,
-        event_radius=0.17 * n ** (1 / 3),
+        event_radius=170.0 * n ** (1 / 3),
         seed=3,
     )
     args = (ds.catalog, ds.inventory, ds.model)
@@ -562,9 +566,8 @@ def test_500_events_match_the_reference(tmp_path):
         )
         return dh, a["depth"].to_numpy() - b["depth"].to_numpy()
 
-    o = oracle.assign(depth=oracle["depth"] * 1000.0)
     for name, run, caps in [("own", own, (3.9, 19.7)), ("same", same, (1.07, 2.66))]:
-        h, z = apart(run, o)
+        h, z = apart(run, oracle)
         assert np.isfinite(h).all() and np.isfinite(z).all()
         assert h.max() < caps[0] and np.abs(z).max() < caps[1], (name, h.max(), z)
     _, moved_z = apart(own, same)
@@ -595,7 +598,7 @@ class TestNumbering:
     def _check(self, cat, inventory, model, path):
         from aseis.core.relative import catalog_differential_times, event_numbers
 
-        dt = catalog_differential_times(cat, max_separation=100.0)
+        dt = catalog_differential_times(cat, max_separation=100000.0)
         out = reference.relocate(
             cat,
             inventory,
@@ -630,7 +633,7 @@ class TestNumbering:
 
 @pytest.mark.parametrize(
     ("data", "top_shift"),
-    [("both", 0.0), ("ct", 0.0), ("cc", 0.0), ("ct", -1.5), ("ct", 1.5)],
+    [("both", 0.0), ("ct", 0.0), ("cc", 0.0), ("ct", -1500.0), ("ct", 1500.0)],
 )
 def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     """
@@ -639,9 +642,9 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     unknown origin time correction (-999), which both drop, also with
     cross-correlation data only: read as 0 there, they put 16 to 48 more cc P
     times per event into the port than into hypoDD, and moved events by up to
-    7 m. The layer tops moved by ``top_shift`` km (events and stations
+    7 m. The layer tops moved by ``top_shift`` m (events and stations
     stay) check the frame: hypoDD's surface is depth 0 whatever the first
-    top, so stations at elevation 0 under a top of -1.5 km stay inside the
+    top, so stations at elevation 0 under a top of -1500 m stay inside the
     model (with the first top as the surface, depths differed by up to
     391 m). Locations agree within 3 m (hypoDD's single precision) and the
     data counts within 3: reweighting in single precision moves a few
@@ -684,7 +687,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         )
     ]
     assert max(h) < 3.0
-    np.testing.assert_allclose(out["depth"], reloc["depth"] * 1000, atol=3.0)
+    np.testing.assert_allclose(out["depth"], reloc["depth"], atol=3.0)
     for column in ("n_cc_p", "n_cc_s", "n_ct_p", "n_ct_s"):
         diff = np.abs(out[column].to_numpy() - reloc[column].to_numpy())
         assert diff.max() <= 3, column
@@ -748,9 +751,12 @@ def test_read_the_example_files(tmp_path):
         **inp,
     )
     again = io.read_hypodd_inp(tmp_path / "h.inp")
-    np.testing.assert_allclose(
-        again["iterations"], io.read_hypodd_inp(ex / "hypoDD.inp")["iterations"]
-    )
+    # (the example's off distance cutoffs, -999 km, are written as -9)
+    expected = io.read_hypodd_inp(ex / "hypoDD.inp")["iterations"]
+    off = expected[:, [4, 8]] <= 0
+    assert off.any()
+    expected[:, [4, 8]] = np.where(off, -9000.0, expected[:, [4, 8]])
+    np.testing.assert_allclose(again["iterations"], expected)
     io.write_ph2dt_inp(
         tmp_path / "p.inp",
         "station.dat",

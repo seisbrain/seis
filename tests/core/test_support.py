@@ -28,8 +28,6 @@ from aseis.core import warnings as aw
 from aseis.core.velocity import (
     layer_nodes,
     layered_model,
-    layered_model_from_table,
-    layered_model_from_vp_vs,
     velocity_at,
 )
 
@@ -96,7 +94,7 @@ class TestEvents:
             time=UTCDateTime(0),
             latitude=1.0,
             longitude=2.0,
-            depth_km=3.0,
+            depth=3000.0,
             comments=["hello"],
             depth_type="from location",
         )
@@ -106,7 +104,7 @@ class TestEvents:
             time=UTCDateTime(0),
             latitude=0,
             longitude=0,
-            depth_km=0,
+            depth=0,
             comments=["a", "b"],
         )
         assert [c.text for c in two.comments] == ["a", "b"]
@@ -142,7 +140,7 @@ class TestEvents:
         events.attach_origin(event, origin)
         assert event.preferred_origin() is origin
         other = events.make_origin(
-            "prog", time=UTCDateTime(0), latitude=0, longitude=0, depth_km=0
+            "prog", time=UTCDateTime(0), latitude=0, longitude=0, depth=0
         )
         events.attach_origin(event, other, preferred=False)
         assert event.preferred_origin() is origin and len(event.origins) == 2
@@ -197,14 +195,14 @@ class TestRelative:
         before = (
             len(select.phase_picks(T.to_tables(cat))),
             len(events.pick_table(cat)),
-            relative.catalog_differential_times(cat, max_separation=1000.0),
+            relative.catalog_differential_times(cat, max_separation=1e6),
         )
         pick.phase_hint = "pP"
         picks = select.phase_picks(T.to_tables(cat))
         assert len(picks) == before[0] - 1
         assert pick.resource_id.id not in set(picks["resource_id"])
         assert len(events.pick_table(cat)) == before[1] - 1
-        dt = relative.catalog_differential_times(cat, max_separation=1000.0)
+        dt = relative.catalog_differential_times(cat, max_separation=1e6)
         station = pick.waveform_id.station_code
         lost = (
             (before[2]["event_id_1"] == cat.events[0].resource_id.id)
@@ -217,7 +215,7 @@ class TestRelative:
 
     def test_catalog_differential_times(self, small_synthetic):
         cat = small_synthetic.catalog
-        dt = relative.catalog_differential_times(cat, max_separation=1000.0)
+        dt = relative.catalog_differential_times(cat, max_separation=1e6)
         assert list(dt.columns) == relative.DT_ALL_COLUMNS
         n_pairs = len(cat.events) * (len(cat.events) - 1) // 2
         assert len(dt) == n_pairs * 12
@@ -229,14 +227,14 @@ class TestRelative:
             t2.time - e2.preferred_origin().time
         )
         assert row["dt"] == pytest.approx(expected, abs=1e-6)
-        assert len(relative.catalog_differential_times(cat, 0.001)) == 0
-        assert len(relative.catalog_differential_times(cat, 1000.0, min_links=100)) == 0
+        assert len(relative.catalog_differential_times(cat, 1.0)) == 0
+        assert len(relative.catalog_differential_times(cat, 1e6, min_links=100)) == 0
         no_origin = cat.copy()
         no_origin.events[0].origins = []
         no_origin.events[0].preferred_origin_id = None
-        fewer = relative.catalog_differential_times(no_origin, 1000.0)
+        fewer = relative.catalog_differential_times(no_origin, 1e6)
         assert len(fewer) == (n_pairs - (len(cat.events) - 1)) * 12
-        one = relative.catalog_differential_times(cat.events[0], 1000.0)
+        one = relative.catalog_differential_times(cat.events[0], 1e6)
         assert list(one.columns) == relative.DT_ALL_COLUMNS and len(one) == 0
 
     def test_catalog_differential_times_brute_force(self):
@@ -256,10 +254,10 @@ class TestRelative:
         dup.time += 5.0
         e[2].picks.append(dup)
         e[3].origins, e[3].preferred_origin_id = [], None
-        got = relative.catalog_differential_times(cat, max_separation=15.0)
+        got = relative.catalog_differential_times(cat, max_separation=15000.0)
         assert len(got) and got["cc"].isna().all()
         assert set(got["weight"]) == {1.0, 0.75}
-        expected = _brute_force_dt(cat, 15.0)
+        expected = _brute_force_dt(cat, 15000.0)
         assert len(got) == len(expected)
         cols = ["event_id_1", "event_id_2", "network", "station", "phase"]
         assert got[cols].values.tolist() == [list(r[:5]) for r in expected]
@@ -274,7 +272,7 @@ class TestRelative:
             s.code: (s.latitude, s.longitude) for s in small_synthetic.inventory[0]
         }
         far = relative.max_station_distance(cat, coords)
-        assert 0 < far < 200
+        assert 0 < far < 200000
         empty = cat.copy()
         for e in empty:
             e.origins = []
@@ -284,24 +282,24 @@ class TestRelative:
 
 class TestVelocity:
     def test_model(self):
-        m = layered_model_from_vp_vs([0, 5], [5.0, 6.0], 1.75, name="m")
+        vp = np.array([5000.0, 6000.0])
+        m = layered_model([0, 5000], vp, vp / 1.75, name="m")
         assert isinstance(m, xr.Dataset) and m.attrs["name"] == "m"
         assert m.sizes["depth"] == 2 and (m.vp / m.vs).values == pytest.approx(1.75)
         assert all(m[n].dtype == np.float64 for n in ("depth", "vp", "vs"))
         table = m.to_dataframe().reset_index()
         assert list(table.columns) == ["depth", "vp", "vs"]
-        back = layered_model_from_table(table, name="m")
+        # a table's columns make the same model
+        back = layered_model(table["depth"], table["vp"], table["vs"], name="m")
         assert back.identical(m)
-        depth, vel = layer_nodes(m, 10.0, "S")
-        assert depth.tolist() == [0, 5, 5, 10] and vel[0] == pytest.approx(5 / 1.75)
-        assert velocity_at(m, [-1.0, 0.0, 4.9, 5.0, 100.0]).tolist() == [5, 5, 5, 6, 6]
-        assert layered_model([0.0], [5.0], [3.0]).attrs["name"] == "aseis"
+        depth, vel = layer_nodes(m, 10000.0, "S")
+        assert depth.tolist() == [0, 5000, 5000, 10000]
+        assert vel[0] == pytest.approx(5000 / 1.75)
+        got = velocity_at(m, [-1000.0, 0.0, 4900.0, 5000.0, 100000.0])
+        assert got.tolist() == [5000, 5000, 5000, 6000, 6000]
+        assert layered_model([0.0], [5000.0], [3000.0]).attrs["name"] == "aseis"
         with pytest.raises(ValueError, match="bottom"):
-            layer_nodes(m, 5.0)
-        with pytest.raises(ValueError, match="missing columns"):
-            layered_model_from_table(pd.DataFrame({"depth": [0]}))
-        with pytest.raises(TypeError, match="pandas DataFrame"):
-            layered_model_from_table({"depth": [0], "vp": [5], "vs": [3]})
+            layer_nodes(m, 5000.0)
 
     def test_float64_arrays_are_used_without_a_copy(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5.0, 6.0])
@@ -366,8 +364,6 @@ class TestVelocity:
             layered_model(np.array(["2020", "NaT"], "datetime64[ns]"), [5, 6], [3, 3])
         with pytest.raises(ValueError, match="vp must be real numbers"):
             layered_model([0.0], [5.0 + 1j], [3.0])
-        with pytest.raises(ValueError, match="vp_vs must be real numbers"):
-            velocity.layered_model_from_vp_vs([0.0], [5.0], 1.7j)
         objects = check(m.assign(vs=("depth", np.array([3.0, 3.5], dtype=object))))
         assert objects["vs"].dtype == np.float64
         # converted variables keep their attrs, the rest their buffers
@@ -438,7 +434,7 @@ class TestTravelTime:
         assert t == pytest.approx(math.hypot(100.0, 2.0) / 6.0, rel=1e-6)
 
 
-def _brute_force_dt(cat, max_km):
+def _brute_force_dt(cat, max_m):
     """The old pair loop, with the documented hypocentre distance."""
     from aseis.core import geo
 
@@ -449,12 +445,12 @@ def _brute_force_dt(cat, max_km):
             located.append((e, o))
     rows = []
     for (e1, o1), (e2, o2) in itertools.combinations(located, 2):
-        a, b = geo.ecef_km(
+        a, b = geo.ecef(
             [o1.latitude, o2.latitude],
             [o1.longitude, o2.longitude],
-            [(o1.depth or 0) / 1000, (o2.depth or 0) / 1000],
+            [o1.depth or 0, o2.depth or 0],
         )
-        if np.linalg.norm(a - b) > max_km:
+        if np.linalg.norm(a - b) > max_m:
             continue
         t1, t2 = _travel(e1, o1), _travel(e2, o2)
         for key in sorted(t1.keys() & t2.keys()):
@@ -547,7 +543,7 @@ class TestMakeObjects:
             time=UTCDateTime(0),
             latitude=1.0,
             longitude=2.0,
-            depth_km=3.0,
+            depth=3000.0,
             quality=quality,
             depth_type="from location",
         )
@@ -560,7 +556,7 @@ class TestMakeObjects:
                 time=UTCDateTime(0),
                 latitude=0,
                 longitude=0,
-                depth_km=0,
+                depth=0,
                 resource_id=rid,
             ).resource_id
             is rid
@@ -603,7 +599,7 @@ class TestMakeObjects:
         )
         origin = per_call(
             lambda: events.make_origin(
-                "p", time=UTCDateTime(0), latitude=1.0, longitude=2.0, depth_km=3.0
+                "p", time=UTCDateTime(0), latitude=1.0, longitude=2.0, depth=3000.0
             )
         )
         bare_origin = per_call(

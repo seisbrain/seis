@@ -47,8 +47,8 @@ def errors(catalog, truth, projection):
     origins = [e.preferred_origin() for e in catalog]
     got = xy(projection, [o.latitude for o in origins], [o.longitude for o in origins])
     want = xy(projection, truth["latitude"], truth["longitude"])
-    epi = np.hypot(*(got - want).T)
-    depth = np.array([o.depth / 1000.0 for o in origins]) - truth["depth_km"].values
+    epi = np.hypot(*(got - want).T) / 1000.0
+    depth = (np.array([o.depth for o in origins]) - truth["depth"].values) / 1000.0
     time = np.array([o.time - t for o, t in zip(origins, truth["time"], strict=True)])
     rms = np.array([o.quality.standard_error for o in origins])
     return epi, np.abs(depth), np.abs(time), rms
@@ -60,7 +60,7 @@ def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids(solver):
     (``velocity.layered_to_grid``) gives those grids exactly: the 3D path
     converts each cell velocity as Vel2Grid does."""
     sta = stations()
-    kw = dict(grid_spacing=0.5, max_depth=8.0, margin=4.0, solver=solver)
+    kw = dict(grid_spacing=500.0, max_depth=8000.0, margin=4000.0, solver=solver)
     one = nll.travel_time_angle_grids(
         sta, MODEL, projection=PROJECTION, mode="3D", **kw
     )
@@ -115,11 +115,11 @@ def test_default_search_spans_the_model(ex, monkeypatch):
 
     monkeypatch.setattr(core, "_locate", spy)
     cat = fresh().catalog
-    nll.locate(cat, ex.inventory, velocity_model=ex.model, search_spacing=2.0)
-    nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20.5)
+    nll.locate(cat, ex.inventory, velocity_model=ex.model, search_spacing=2000.0)
+    nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20500.0)
     (grids, search, frame), (_, deeper, _) = seen
-    assert search == ([46, 46, 14], [-45.0, -45.0, -1.0], [2.0, 2.0, 2.0])
-    assert deeper == ([91, 91, 22], [-45.0, -45.0, -1.0], [1.0, 1.0, 1.0])
+    assert search == ([46, 46, 14], [-45000.0, -45000.0, -1000.0], [2000.0] * 3)
+    assert deeper == ([91, 91, 22], [-45000.0, -45000.0, -1000.0], [1000.0] * 3)
     assert frame == projection_of(ex.model["vp"])
     assert len(grids) == 32
     for g in grids:
@@ -128,7 +128,7 @@ def test_default_search_spans_the_model(ex, monkeypatch):
 
 
 def test_a_given_search_grid_inside_the_model(ex):
-    search = ([21, 21, 16], [-10.0, -10.0, 0.0], [1.0, 1.0, 1.0])
+    search = ([21, 21, 16], [-10000.0, -10000.0, 0.0], [1000.0] * 3)
     out = nll.locate(
         ex.catalog, ex.inventory, velocity_model=ex.model, search_grid=search
     )
@@ -141,17 +141,17 @@ def test_invalid_3d_arguments(ex):
     cat = ex.catalog
     other = "AZIMUTHAL_EQUIDIST WGS-84 41 -120 0"
     for kw, match in [
-        (dict(grid_spacing=1.0), "grid_spacing and margin"),
-        (dict(margin=5.0), "grid_spacing and margin"),
+        (dict(grid_spacing=1000.0), "grid_spacing and margin"),
+        (dict(margin=5000.0), "grid_spacing and margin"),
         (dict(projection=other), "not the frame"),
-        (dict(max_depth=30.0), "max_depth 30.0 is outside"),
-        (dict(max_depth=-1.0), "max_depth -1.0 is outside"),
+        (dict(max_depth=30000.0), "max_depth 30000.0 is outside"),
+        (dict(max_depth=-1000.0), "max_depth -1000.0 is outside"),
         (
-            dict(search_grid=([10, 10, 10], [40.0, 0.0, 0.0], [1.0] * 3)),
-            "search_grid x 40.0 to 49.0",
+            dict(search_grid=([10, 10, 10], [40000.0, 0.0, 0.0], [1000.0] * 3)),
+            "search_grid x 40000.0 to 49000.0 m",
         ),
         (
-            dict(search_grid=([10, 10, 10], [0.0, 0.0, 20.0], [1.0] * 3)),
+            dict(search_grid=([10, 10, 10], [0.0, 0.0, 20000.0], [1000.0] * 3)),
             "search_grid depth",
         ),
     ]:
@@ -165,8 +165,8 @@ def test_invalid_3d_arguments(ex):
         (dict(mode="2D"), "needs mode='3D'"),
         (dict(projection=other), "not the frame"),
         (dict(phases=["P", "Pn"]), "phase must be 'P' or 'S'"),
-        (dict(grid_spacing=1.0, top=0.0), "grid_spacing, top: a 3D"),
-        (dict(max_distance=10.0), "max_distance: a 3D"),
+        (dict(grid_spacing=1000.0, top=0.0), "grid_spacing, top: a 3D"),
+        (dict(max_distance=10000.0), "max_distance: a 3D"),
     ]:
         with pytest.raises(ValueError, match=match):
             nll.travel_time_angle_grids(sta, model, **kw)
@@ -177,7 +177,7 @@ def test_invalid_3d_arguments(ex):
         model["vs"].values[:, :, :10],
         x=model["x"].values,
         y=model["y"].values,
-        depth=np.arange(10) * 0.5,
+        depth=np.arange(10) * 500.0,
         projection=model.attrs["projection"],
     )
     with pytest.raises(ValueError, match="equal spacings"):
@@ -233,7 +233,7 @@ def test_cropped_mapped_grids_are_borrowed(ex, tmp_path, monkeypatch):
         return out
 
     monkeypatch.setattr(core, "_locate", spy)
-    search = ([41, 41, 20], [-20.0, -20.0, 0.0], [1.0] * 3)
+    search = ([41, 41, 20], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
     out = nll.locate(ex.catalog, ex.inventory, grids=cropped, search_grid=search)
     (a,) = addresses
     for i, t in enumerate(times):
@@ -335,8 +335,10 @@ def test_model_checks(ex):
     with pytest.raises(ValueError, match="more than 134217728 nodes"):
         nll.travel_time_angle_grids(ex.inventory, big)
     # the model's bounds are checked also without events to locate
-    with pytest.raises(ValueError, match=r"max_depth 100\.0 is outside"):
-        nll.locate(ex.catalog[:0], ex.inventory, velocity_model=model, max_depth=100.0)
+    with pytest.raises(ValueError, match=r"max_depth 100000\.0 is outside"):
+        nll.locate(
+            ex.catalog[:0], ex.inventory, velocity_model=model, max_depth=100000.0
+        )
 
 
 def test_control_inputs_without_a_projection():
@@ -355,9 +357,10 @@ def test_control_inputs_without_a_projection():
         )
     )
     grids = nll.travel_time_angle_grids(
-        sta, MODEL, projection=p, grid_spacing=0.5, margin=2.0, max_depth=3.0
+        sta, MODEL, projection=p, grid_spacing=500.0, margin=2000.0, max_depth=3000.0
     )
-    assert grids["XX_A_--", "P"].attrs["source"][:2] == (1.0, 2.0)
+    # the identity takes the degrees as NonLinLoc's km (TRANS NONE)
+    assert grids["XX_A_--", "P"].attrs["source"][:2] == (1000.0, 2000.0)
 
 
 def test_dataset_phases_select_grids():

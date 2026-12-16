@@ -19,8 +19,10 @@ pub const N_RAYS: usize = 10_000;
 const COLUMN_BUFFER: usize = 1 << 22;
 
 /// Sanity limits replacing the original's fixed array sizes. They only
-/// guard against absurd parameters exhausting memory.
-const MAX_FINE_POINTS: usize = 1_000_000;
+/// guard against absurd parameters exhausting memory. `MAX_FINE_POINTS`
+/// also bounds the points of an input model (checked by callers that copy
+/// one before building tables).
+pub const MAX_FINE_POINTS: usize = 1_000_000;
 const MAX_RAY_DEPTH_NODES: usize = 50_000_000;
 const MAX_TABLE_NODES: usize = 100_000_000;
 /// Most layer crossings of one table's rays (rays x interpolated model

@@ -31,13 +31,6 @@ from importlib.metadata import version as _version
 
 __version__ = _version("aseis")
 
-from aseis.core.programs import (
-    ProgramError,
-    ProgramNotFoundError,
-    available_programs,
-    program_path,
-)
-
 _WAVEFORM = ("Stream", "Trace", "read")
 _INVENTORY = ("Inventory", "read_inventory")
 
@@ -58,13 +51,9 @@ def __getattr__(name: str):
 
 __all__ = [
     "Inventory",
-    "ProgramError",
-    "ProgramNotFoundError",
     "Stream",
     "Trace",
     "__version__",
-    "available_programs",
-    "program_path",
     "read",
     "read_inventory",
 ]

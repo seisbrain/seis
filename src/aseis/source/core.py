@@ -22,6 +22,7 @@ from aseis._aseis import source as _src
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.params import Defaults, reject_unknown
+from aseis.core.velocity import velocity_at
 from aseis.source import _catalog as C
 from aseis.source._warnings import (
     FitFailedWarning,
@@ -273,7 +274,8 @@ def local_magnitude(amplitude, distance, *, distance_correction=None):
     """
     Local magnitude of peak Wood-Anderson amplitudes:
     ``ML = log10(A) + a log10(r / 100) + b (r - 100) + c`` with ``A`` in mm
-    and ``r`` the hypocentral distance in km.
+    and ``r`` the hypocentral distance in km, as the formula is published
+    (``distance`` is given in m and converted).
 
     Parameters
     ----------
@@ -797,7 +799,7 @@ def fit_spectra(
     stations : obspy.Inventory or pandas.DataFrame
         Station coordinates.
     velocity_model : xarray.Dataset or path
-        1D velocity model (km, km/s): the phase velocities at the source
+        1D velocity model (m, m/s): the phase velocities at the source
         and below each station.
     spectra : xarray.Dataset
         Spectra of `spectra()`; its combined spectra are fitted.
@@ -896,10 +898,10 @@ def fit_spectra(
         geo.distance,
         (pick_ns - geo.origin_ns) / C.NS,
         np.full(n, rho),
-        C.velocity_si(model, geo.depth, phase),
-        C.velocity_si(model, geo.depth, "S"),
+        velocity_at(model, geo.depth, phase),
+        velocity_at(model, geo.depth, "S"),
         np.full(n, rho),
-        C.velocity_si(model, -geo.elevation, phase),
+        velocity_at(model, -geo.elevation, phase),
         np.full(n, float(radiation)),
         phase=phase,
         **params,

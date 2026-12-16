@@ -23,7 +23,7 @@ from aseis.core import tables as T
 from aseis.core import warnings as aw
 
 #: Fast location parameters; every test compares runs with equal ones.
-KW = dict(search_spacing=2.0, grid_spacing=1.0)
+KW = dict(search_spacing=2000.0, grid_spacing=1000.0)
 
 
 @pytest.fixture(scope="module")

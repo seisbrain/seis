@@ -99,38 +99,47 @@ def test_read_differential_times(tmp_path):
 
 def test_read_velocity_model(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    model = io.read_velocity_model(path, gradient_step=0.5)
-    # 0-1 km constant, 1-2 km a gradient in two layers of their mean
-    # velocities, then the half-space; a Vs of 0 is Vp / vpvs_factor.
-    np.testing.assert_allclose(model.depth, [0.0, 1.0, 1.5, 2.0])
-    np.testing.assert_allclose(model.vp, [3.0, 4.75, 5.25, 6.0])
-    np.testing.assert_allclose(model.vs, [3.0 / 1.732, 2.625, 2.875, 3.5])
-    # Depths below the datum become depths below sea level.
-    shifted = io.read_velocity_model(path, datum=1.25, vpvs_factor=2.0)
-    np.testing.assert_allclose(shifted.depth[:2], [-1.25, -0.25])
-    assert shifted.vs[0] == 1.5
+    model = io.read_velocity_model(path, gradient_step=500.0)
+    # The file's km and km/s in m and m/s: 0-1000 m constant, 1000-2000 m
+    # a gradient in two layers of their mean velocities, then the
+    # half-space; a Vs of 0 is Vp / vpvs_factor.
+    np.testing.assert_allclose(model.depth, [0.0, 1000.0, 1500.0, 2000.0])
+    np.testing.assert_allclose(model.vp, [3000.0, 4750.0, 5250.0, 6000.0])
+    np.testing.assert_allclose(model.vs, [3000.0 / 1.732, 2625.0, 2875.0, 3500.0])
+    # Depths below the datum (m) become depths below sea level.
+    shifted = io.read_velocity_model(path, datum=1250.0, vpvs_factor=2.0)
+    np.testing.assert_allclose(shifted.depth[:2], [-1250.0, -250.0])
+    assert shifted.vs[0] == 1500.0
     # A factor below 0.01 is GrowClust's sqrt(3); one above is used as is.
     for factor in (0.0, 0.005):
         model = io.read_velocity_model(path, vpvs_factor=factor)
-        assert model.vs[0] == pytest.approx(3.0 / np.sqrt(3.0))
+        assert model.vs[0] == pytest.approx(3000.0 / np.sqrt(3.0))
     with pytest.raises(ValueError, match="point 1"):
         io.read_velocity_model(path, vpvs_factor=0.5)  # Vs 6 > Vp 3
-    # The default step splits the 1 km gradient in four.
+    # The default step (250 m, GrowClust's 0.25 km) splits the 1000 m
+    # gradient in four.
     assert len(io.read_velocity_model(path).depth) == 6
 
 
 def test_layered_velocity_model_reads_back_exactly(tmp_path):
     """A model written as GrowClust points (the reference wrapper's way:
     interfaces as repeated depths, the half-space to a bottom) reads back
-    as the same layers."""
+    as the same layers, to the last bit but for the file's km: a value
+    divided by 1000 and multiplied back may differ by one unit in the last
+    place (rtol 1e-15)."""
     model = make_synthetic_dataset(n_events=2, n_stations=3).model
-    depth, vp = layer_nodes(model, 60.0, "P")
-    _, vs = layer_nodes(model, 60.0, "S")
-    lines = [f"{d} {p} {s}" for d, p, s in zip(depth, vp, vs, strict=True)]
+    depth, vp = layer_nodes(model, 60000.0, "P")
+    _, vs = layer_nodes(model, 60000.0, "S")
+    lines = [
+        f"{d / 1000} {p / 1000} {s / 1000}"
+        for d, p, s in zip(depth, vp, vs, strict=True)
+    ]
     path = write(tmp_path, "vzmodel.txt", "\n".join(lines) + "\n")
     back = io.read_velocity_model(path)
     for name in ("depth", "vp", "vs"):
-        np.testing.assert_array_equal(getattr(back, name), getattr(model, name))
+        np.testing.assert_allclose(
+            getattr(back, name), getattr(model, name), rtol=1e-15, atol=0
+        )
 
 
 @pytest.mark.parametrize(
@@ -265,7 +274,7 @@ def test_read_clusters(tmp_path):
     np.testing.assert_array_equal(cl["cluster_size"], [2, 2, 1])
     np.testing.assert_array_equal(cl["event_number"], [1608, 1609, 891])
     np.testing.assert_allclose(cl["depth"], [8012.0, 8088.0, 9730.0])
-    np.testing.assert_allclose(cl["z"], [-0.0382, 0.0382, 0.0])
+    np.testing.assert_allclose(cl["z"], [-38.2, 38.2, 0.0])
     np.testing.assert_allclose(cl["catalog_depth"], [6720.0, 9380.0, 9730.0])
     np.testing.assert_allclose(cl["cluster_latitude"], [39.65275, 39.65275, 39.6748])
     np.testing.assert_allclose(cl["cluster_depth"], [8050.0, 8050.0, 9730.0])

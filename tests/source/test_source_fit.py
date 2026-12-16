@@ -10,6 +10,7 @@ from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 
 import aseis.source as asrc
 from aseis.core import tables as T
+from aseis.core.velocity import velocity_at
 from aseis.source import _catalog as C
 
 
@@ -51,10 +52,10 @@ def test_radiated_energy_matches_the_brune_closed_form():
     d = dataset()
     refs = C.origins(T.to_tables(d.catalog))
     rho, free, rad = 2500.0, 2.0, 0.62
-    beta_r = C.velocity_si(d.model, 0.0, "S")
+    beta_r = velocity_at(d.model, 0.0, "S")
     for e, row in d.truth.iterrows():
         f = fits[fits.event_id == row.event_id]
-        beta_s = C.velocity_si(d.model, refs.loc[row.event_id, "depth"], "S")
+        beta_s = velocity_at(d.model, refs.loc[row.event_id, "depth"], "S")
         coeff = 4 * np.pi * rho * beta_s**2.5 * beta_r**0.5 / (free * rad)
         r_omega0 = row.m0 / coeff
         er = (

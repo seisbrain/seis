@@ -51,7 +51,7 @@ def resolve(name, kind: str, mode: str) -> Format:
     """
     The format named ``name`` (a name or alias, case-insensitive) that
     reads (``mode="read"``) or writes ``kind``; ObsPy's format of that name
-    for events, picks and stations when aseis has none for the kind.
+    for events and stations when aseis has none for the kind.
     `FormatError` otherwise.
     """
     if not isinstance(name, str):
@@ -65,9 +65,7 @@ def resolve(name, kind: str, mode: str) -> Format:
     choices = f"the formats that {mode} {kind}: {_names(kind, mode)}"
     if fmt is not None:
         raise FormatError(f"format {fmt.name!r} does not {mode} {kind}; {choices}")
-    obspy_hint = (
-        " or a format name of ObsPy" if kind in ("events", "picks", "stations") else ""
-    )
+    obspy_hint = " or a format name of ObsPy" if kind in ("events", "stations") else ""
     raise FormatError(f"unknown format {name!r}; {choices}{obspy_hint}")
 
 
@@ -120,7 +118,7 @@ def formats(kind: str | None = None) -> pd.DataFrame:
 
     ObsPy's event and inventory formats are read and written too, by name
     (``format="NORDIC"``), and content no format recognizes is tried with
-    ObsPy for events, picks and stations.
+    ObsPy for events and stations.
 
     Parameters
     ----------

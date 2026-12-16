@@ -14,7 +14,7 @@ from aseis import examples
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 o, t = located[0].preferred_origin(), ex.truth.iloc[0]
-print(f"depth {o.depth / 1000:.2f} km (true {t.depth_km:.2f} km)")
+print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
@@ -55,22 +55,22 @@ out = hypo.locate_arrays(
     p_model=crh,
     vp_vs=1.78,  # the commands POS, RMS, DIS, DI1 and WET
     residual_weighting=(4, 0.1, 2, 3),
-    distance_weighting=(4, 15, 3.5, 7),
-    initial_distance_weighting=(1, 50, 3, 6),
+    distance_weighting=(4, 15000, 3.5, 7),  # distances in m
+    initial_distance_weighting=(1, 50000, 3, 6),
     code_weights=(1, 0.5, 0.2, 0.1),
 )
 print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}")
 print(
-    f"depth {out['depth'][0]:.2f} km below sea level"
-    f" = model depth {out['model_depth'][0]:.2f} km"
+    f"depth {out['depth'][0]:.0f} m below sea level"
+    f" = model depth {out['model_depth'][0]:.0f} m"
     f" - depth datum {out['depth_datum'][0]:.0f} m"
 )
 print(f"quality {out['quality'][0]}, remark {out['remark'][0]!r}")
 ```
 
-The original, Hypoinverse 1.41 (the "6/2015 VERSION 1.41" that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run), gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and the same 2.45 km model depth with a 710 m datum and 1.74 km below sea level in `testone.arc`. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level). All readers and writers: [reference](../reference/index.qmd#hypoinverse-files).
+The original, Hypoinverse 1.41 (the "6/2015 VERSION 1.41" that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run), gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and in `testone.arc` the same model depth to the file's 10 m precision (2.45 in the file's km, 2450 m), with a 710 m datum and 1740 m below sea level (1.74 km in the file). The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level). All readers and writers: [reference](../reference/index.qmd#hypoinverse-files).
 
-- **Trial:** `read_dataset` takes trials from the terminator lines (`trials="terminator"`, as Hypoinverse's `H71` terminator format 1). `testone.phs`'s terminator has none, so the location starts below the station with the earliest weighted P at `trial_depth` (5 km); the previous solution in the header is not used. `trials="header"` starts from it.
+- **Trial:** `read_dataset` takes trials from the terminator lines (`trials="terminator"`, as Hypoinverse's `H71` terminator format 1). `testone.phs`'s terminator has none, so the location starts below the station with the earliest weighted P at `trial_depth` (5000 m); the previous solution in the header is not used. `trials="header"` starts from it.
 - **Weights:** `pick_weight` is each reading's final weight, scaled to a mean of 1 over the readings the residual weighting kept (those with a weight above 0). `n_weighted` counts readings whose final weight is above 0.1 (`n_s_weighted`: the S among them), and `rms` is the weighted RMS of the residuals:
 
 ```{python}
@@ -113,11 +113,11 @@ os.chdir("../..")
 
 ## Configuration
 
-`None` takes the value in `aseis.hypoinverse.DEFAULTS`, which matches Hypoinverse (`HYPOINVERSE_DEFAULTS`) except `trial_depth` (7 km there) and `reading_error` (0.15 s). See also [Results and inplace](basics.qmd#results-and-inplace).
+`None` takes the value in `aseis.hypoinverse.DEFAULTS`, which matches Hypoinverse (`HYPOINVERSE_DEFAULTS`) except `trial_depth` (7000 m there) and `reading_error` (0.15 s). See also [Results and inplace](basics.qmd#results-and-inplace).
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `trial_depth` | 5.0 | `ZTR` | Trial depth (km, model depth); a list tries each and keeps the best. |
+| `trial_depth` | 5000.0 | `ZTR` | Trial depth (m, model depth); a list tries each and keeps the best. |
 | `fix_depth` | False | `ZTR` (fix flag) | Fix depth at the trial depth. |
 | `min_stations` | 4 | `MIN` | Fewest weighted readings to locate. |
 | `vp_vs`{.gd-no-link} | 1.73 | `POS` | S time = `vp_vs`{.gd-no-link} × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
@@ -133,8 +133,8 @@ Trial depths are below the model top (layered and table models) or sea level (gr
 | `use_catalog_trial` | True | trial in the phase file | Start at each event's origin, else below the station with the earliest weighted P. |
 | `reading_error` | 0.10 | `ERR` | Reading and timing error (s). |
 | `rms_error_factor` | 1.0 | `ERC` | RMS weight in the error estimates. |
-| `distance_weighting` | (4, 50.0, 1.0, 3.0) | `DIS` | (start iteration, minimum scale distance km, taper start, taper end); the taper is in multiples of the second-closest station's distance. |
-| `initial_distance_weighting` | (100, 50.0, 3.0, 6.0) | `DI1` | The same before `distance_weighting` starts; start 100 is off. |
+| `distance_weighting` | (4, 50000.0, 1.0, 3.0) | `DIS` | (start iteration, minimum scale distance m, taper start, taper end); the taper is in multiples of the second-closest station's distance. |
+| `initial_distance_weighting` | (100, 50000.0, 3.0, 6.0) | `DI1` | The same before `distance_weighting` starts; start 100 is off. |
 | `residual_weighting` | (4, 0.16, 1.5, 3.0) | `RMS` | (start iteration, minimum RMS s, taper start, taper end); the taper is in multiples of the RMS. |
 | `keep_weak_events` | False | `JUN` | Drop distance and residual weighting if under 4 weighted readings remain. |
 | `s_weight` | 1.0 | `SWT` | Factor on all S weights. |
@@ -147,7 +147,7 @@ Trial depths are below the model top (layered and table models) or sea level (gr
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `max_iterations` | 20 | `CON` | Stop near the RMS minimum after this many iterations; not a cap. |
-| `min_adjustment` | 0.04 | `CON` | Stop below this step (km). |
+| `min_adjustment` | 40.0 | `CON` | Stop below this step (m). |
 | `min_rms_change` | 0.001 | `CON` | Stop below this RMS change (s). |
 
 No stopping test applies before both weighting start iterations (4 by default), so a location can run past `max_iterations`; a guard stops it 100 iterations later, with remark `#`.
@@ -156,18 +156,18 @@ No stopping test applies before both weighting start iterations (4 by default), 
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `dxfix` | 7.0 | `DAM` | Fix depth until the epicentral step is below this (km). |
-| `dzmax` | 30.0 | `DAM` | Damp depth steps above this (km). |
+| `dxfix` | 7000.0 | `DAM` | Fix depth until the epicentral step is below this (m). |
+| `dzmax` | 30000.0 | `DAM` | Damp depth steps above this (m). |
 | `dzair` | 0.5 | `DAM` | Fraction of the way to the model top instead of an air step. |
 | `damp` | 0.9 | `DAM` | Inversion damping. |
 | `eigtol` | 0.012 | `DAM` | Smallest singular value used. |
 | `rback` | 0.02 | `DAM` | Back off when the RMS rises more than this (s)... |
 | `bacfac` | 0.6 | `DAM` | ...by this fraction of the step. |
-| `dxmax` | 50.0 | `DAM` | Largest step per iteration (km). |
-| `d2far` | 250.0 | `DAM` | Stop if the second-closest station is farther (km). |
+| `dxmax` | 50000.0 | `DAM` | Largest step per iteration (m). |
+| `d2far` | 250000.0 | `DAM` | Stop if the second-closest station is farther (m). |
 :::
 
-The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` here: `commands=["DIS 4 50 1 3"]` becomes `distance_weighting=(4, 50, 1, 3)`.
+The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` here: `commands=["DIS 4 50 1 3"]` (km) becomes `distance_weighting=(4, 50000, 1, 3)` (m).
 
 ## Results
 
@@ -179,7 +179,7 @@ The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` he
 | Column | Meaning |
 |---|---|
 | `model_depth` | Depth below the model top (m): the depth Hypoinverse iterates on and prints. |
-| `depth_datum` | Elevation of the model top (m above sea level): the mean elevation of the 5 closest sites within 100 km whose elevation is at least `min_datum_elevation` (else the closest station's). 0 for gradient models (CRL, CRV). |
+| `depth_datum` | Elevation of the model top (m above sea level): the mean elevation of the 5 closest sites within 100 000 m whose elevation is at least `min_datum_elevation` (else the closest station's). 0 for gradient models (CRL, CRV). |
 | `remark` | `" "` none; `"#"` convergence problem (iterations past `max_iterations`, last step damped, moved back or kept below the model top, or weighting cancelled by `keep_weak_events`); `"-"` depth fixed or a parameter unresolved (fewer than 4 parameters resolved in the last iteration: `fix_depth`, the depth held until the epicentral step fell below `dxfix`, or a singular value at or below `eigtol`, whose direction may be horizontal); `"X"` hypocenter fixed, `"O"` origin time and depth fixed (and the epicenter, when given), from `locate_arrays`'s `trial_fix` only. `hypo.REMARKS` has these meanings. |
 | `quality` | HYPO71 quality, `A` (best) to `D`: the rounded mean of the grades below, halves rounded up. |
 
@@ -187,9 +187,9 @@ The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` he
 
 | Grade | Solution: RMS, ERH, ERZ | Geometry: weighted readings, gap, closest distance |
 |---|---|---|
-| 1 (A) | < 0.15 s, ≤ 1 km, ≤ 2 km | ≥ 6, ≤ 90°, ≤ model depth or ≤ 5 km |
-| 2 (B) | < 0.30 s, ≤ 2.5 km, ≤ 5 km | ≥ 6, ≤ 135°, ≤ 2 × model depth or ≤ 10 km |
-| 3 (C) | < 0.50 s, ≤ 5 km | ≥ 6, ≤ 180°, ≤ 50 km |
+| 1 (A) | < 0.15 s, ≤ 1000 m, ≤ 2000 m | ≥ 6, ≤ 90°, ≤ model depth or ≤ 5000 m |
+| 2 (B) | < 0.30 s, ≤ 2500 m, ≤ 5000 m | ≥ 6, ≤ 135°, ≤ 2 × model depth or ≤ 10 000 m |
+| 3 (C) | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | 4 (D) | otherwise | otherwise |
 
 - **Pick order:** one phase card per channel, by the channel's first pick, P before S; this sets the six-minute window and the trial station.
@@ -244,7 +244,7 @@ depths = pd.concat(
                 use_catalog_trial=False, trial_depth=z,
             )
         ).set_index("event_id")["depth"]
-        for z in (2.0, 5.0, 10.0)
+        for z in (2000.0, 5000.0, 10000.0)
     },
     axis=1,
 )
@@ -266,7 +266,7 @@ from aseis.core import velocity
 
 stations = core.station_table(ex.inventory).assign(elevation=2000.0)
 m = ex.model
-moved = velocity.layered_model(m["depth"] - 3.1, m["vp"], m["vs"])
+moved = velocity.layered_model(m["depth"] - 3100.0, m["vp"], m["vs"])
 a = hypo.origin_table(hypo.locate(ex.catalog, stations, m))
 b = hypo.origin_table(hypo.locate(ex.catalog, stations, moved))
 print(a["depth"].equals(b["depth"]), a["latitude"].equals(b["latitude"]))
@@ -274,7 +274,7 @@ target_elevation = 2500.0  # m above sea level, e.g. a mine level
 print((a["depth_datum"] >= target_elevation).any())
 ```
 
-`moved` starts 3.1 km above sea level, yet the locations are the same; and no event's datum reaches 2500 m, so no location can. For sources above the stations, use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations in the model.
+`moved` starts 3100 m above sea level, yet the locations are the same; and no event's datum reaches 2500 m, so no location can. For sources above the stations, use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations in the model.
 
 ## Differences from the original
 

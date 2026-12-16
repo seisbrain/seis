@@ -9,7 +9,7 @@ import xarray as xr
 from obspy import UTCDateTime
 
 from aseis.core.fortran import implied, read_field, read_text
-from aseis.core.velocity import check_layered_model
+from aseis.reference import km_model
 
 
 def _check_code(value: str, width: int, what: str) -> str:
@@ -76,7 +76,7 @@ def station_line(
 def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
     """Write a Hypoinverse homogeneous-layer (CRH) crust model file of a 1D
     model."""
-    model = check_layered_model(model)
+    model = km_model(model)
     vel = model["vp" if wave.upper() == "P" else "vs"].values
     tops = model["depth"].values
     depth = tops - tops[0]  # the CRH model top must be 0

@@ -162,6 +162,52 @@ def test_pick_table_in_and_out():
             apick.polarity(st_, picks.drop(columns=[column]))
 
 
+def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
+    """Picks with a network catalog's weight-class uncertainties (0.15 s)
+    are undecidable with their own; ``pick_uncertainty=`` replaces them
+    for every pick, and the default run says so once."""
+    signs = [1.0, -1.0] * 5
+    st_ = stream_of(*signs)
+    picks = pd.concat(
+        [picks_table([T0 + 20.0]).assign(station=chr(65 + k)) for k in range(10)],
+        ignore_index=True,
+    )
+    wide = picks.assign(uncertainty=0.15)
+    expected = ["positive", "negative"] * 5
+    with pytest.warns(apick.PickUncertaintyWarning) as record:
+        own = apick.polarity(st_, wide)
+    assert len(record) == 1 and record[0].filename == __file__
+    assert str(record[0].message).startswith(
+        "10 of 10 measured picks are undecidable with their own time "
+        "uncertainties (median 0.15 s), and 10 of them would be decided with 0.01 s"
+    )
+    assert (own["polarity"] == "undecidable").all()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        given = apick.polarity(st_, wide, pick_uncertainty=0.01)
+        # The picks' own small uncertainties decide: no warning.
+        assert (
+            apick.polarity(st_, picks.assign(uncertainty=0.01))["polarity"].tolist()
+            == expected
+        )
+        # The sign method reads no uncertainty.
+        apick.polarity(st_, wide, method="sign")
+    assert given["polarity"].tolist() == expected
+    # The same as picks without uncertainties of their own.
+    pd.testing.assert_frame_equal(
+        given.drop(columns="uncertainty"),
+        apick.polarity(st_, picks).drop(columns="uncertainty"),
+    )
+    # Undecidable for want of signal: no warning, whatever the uncertainty.
+    flat = obspy.Stream([tr.copy() for tr in st_])
+    for tr in flat:
+        tr.data = np.random.default_rng(1).normal(size=N)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        apick.polarity(flat, wide)
+        apick.polarity(flat, picks)
+
+
 def test_filterpicker_picks():
     st_ = stream_of(1.0, -1.0, at=2500)
     with warnings.catch_warnings():

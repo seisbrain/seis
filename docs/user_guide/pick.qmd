@@ -172,7 +172,7 @@ Only P picks are measured, on the vertical trace of their station; other picks a
 |---|---|---|
 | `method` | `"pugh"` | `"sign"`: FilterPicker's sign rule over `window` after the pick, no probabilities |
 | `min_probability` | 0.7 | raise it for fewer, surer polarities; below it a pick is `"undecidable"` |
-| `pick_uncertainty` | 0.01 s | for picks without a time uncertainty of their own |
+| `pick_uncertainty` | each pick's own, else 0.01 s | set it (e.g. 0.02) for a network catalog's picks, whose uncertainties are weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable (`PickUncertaintyWarning`) |
 | `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; 0 for picks on the first peak |
 
 The rest is in the [API reference](../reference/index.qmd#picking).

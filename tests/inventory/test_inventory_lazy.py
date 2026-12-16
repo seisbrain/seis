@@ -430,3 +430,12 @@ def test_file_objects_are_left_where_obspy_leaves_them():
     # (A BytesIO at its start can be read again, as with ObsPy.)
     f = io.BytesIO(data)
     assert seis.read_inventory(f) == seis.read_inventory(f) == inv
+
+
+def test_shallow_copies_share_the_built_networks():
+    # As for ObsPy's inventories: a shallow copy shares the networks, built
+    # once by whichever of the two uses them first.
+    a, inv = pair()
+    other = copy.copy(inv)
+    assert other.networks == a.networks
+    assert len(inv) == len(a) and inv.networks is other.networks

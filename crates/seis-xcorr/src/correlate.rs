@@ -221,15 +221,49 @@ pub fn normalized(
         let (num, p, q) = (&ws.numerator, &ws.sums, &ws.squares);
         out.extend((0..lags).map(|m| coefficient(num[m], p[m + n] - p[m], q[m + n] - q[m])));
     } else {
-        out.extend((0..lags).map(|m| {
-            let w = &s[m..m + n];
-            let num: f64 = t.iter().zip(w).map(|(a, b)| a * b).sum();
-            let sum: f64 = w.iter().sum();
-            let sq: f64 = w.iter().map(|v| v * v).sum();
-            coefficient(num, sum, sq)
-        }));
+        // Groups of lags while they fit: 16, then 4, then single lags.
+        let mut m = 0;
+        lag_groups::<16>(t, s, lags, &mut m, out, &coefficient);
+        lag_groups::<4>(t, s, lags, &mut m, out, &coefficient);
+        lag_groups::<1>(t, s, lags, &mut m, out, &coefficient);
     }
     Ok(())
+}
+
+/// Appends the coefficients of the lags from `*m` on, `L` at a time
+/// ([`window_sums`]) while `L` of the `lags` remain, advancing `*m`.
+fn lag_groups<const L: usize>(
+    t: &[f64],
+    s: &[f64],
+    lags: usize,
+    m: &mut usize,
+    out: &mut Vec<f64>,
+    coefficient: &impl Fn(f64, f64, f64) -> f64,
+) {
+    while *m + L <= lags {
+        let (num, sum, sq) = window_sums::<L>(t, &s[*m..*m + t.len() + L - 1]);
+        out.extend((0..L).map(|j| coefficient(num[j], sum[j], sq[j])));
+        *m += L;
+    }
+}
+
+/// For each lag `j < L`: the sums over `k` of `t[k] w[j + k]`, `w[j + k]`
+/// and `w[j + k]²` (`w` has `t.len() + L - 1` samples), each added up in
+/// the order of `k` from Rust's empty float sum, exactly as
+/// `Iterator::sum` adds it up: the lags in lanes, which the compiler
+/// vectorizes, and not one long chain of dependent additions per lag.
+fn window_sums<const L: usize>(t: &[f64], w: &[f64]) -> ([f64; L], [f64; L], [f64; L]) {
+    let zero: f64 = std::iter::empty::<f64>().sum();
+    let (mut num, mut sum, mut sq) = ([zero; L], [zero; L], [zero; L]);
+    for (k, &tk) in t.iter().enumerate() {
+        let x: &[f64; L] = w[k..k + L].try_into().expect("L samples");
+        for j in 0..L {
+            num[j] += tk * x[j];
+            sum[j] += x[j];
+            sq[j] += x[j] * x[j];
+        }
+    }
+    (num, sum, sq)
 }
 
 /// Prefix sums of `f(x)`: `out[k]` is the sum of the first `k` values.
@@ -389,6 +423,48 @@ mod tests {
         let va: f64 = a.iter().map(|x| (x - ma).powi(2)).sum();
         let vb: f64 = b.iter().map(|y| (y - mb).powi(2)).sum();
         cov / (va * vb).sqrt()
+    }
+
+    /// The sums of each lag of [`normalized`]'s direct method, one lag at
+    /// a time with `Iterator::sum` (as before the lags were grouped).
+    fn sums_one_by_one(t: &[f64], s: &[f64]) -> Vec<[f64; 3]> {
+        (0..=s.len() - t.len())
+            .map(|m| {
+                let w = &s[m..m + t.len()];
+                let num: f64 = t.iter().zip(w).map(|(a, b)| a * b).sum();
+                let sum: f64 = w.iter().sum();
+                let sq: f64 = w.iter().map(|v| v * v).sum();
+                [num, sum, sq]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn grouped_lags_add_up_exactly_as_one_by_one() {
+        // Every mix of group sizes (16, 4, 1), and signed zeros.
+        for (n, lags) in [(1, 1), (3, 5), (7, 16), (5, 21), (30, 37), (300, 101)] {
+            let t = wiggle(n, 1);
+            let mut s = wiggle(n + lags - 1, 2);
+            s[0] = -0.0;
+            let want = sums_one_by_one(&t, &s);
+            let got = std::cell::RefCell::new(Vec::new());
+            let record = |num: f64, sum: f64, sq: f64| {
+                got.borrow_mut().push([num, sum, sq]);
+                0.0
+            };
+            let (mut m, mut out) = (0, Vec::new());
+            lag_groups::<16>(&t, &s, lags, &mut m, &mut out, &record);
+            lag_groups::<4>(&t, &s, lags, &mut m, &mut out, &record);
+            lag_groups::<1>(&t, &s, lags, &mut m, &mut out, &record);
+            assert_eq!((m, out.len()), (lags, lags));
+            let bits = |v: &[[f64; 3]]| -> Vec<[u64; 3]> {
+                v.iter().map(|x| x.map(f64::to_bits)).collect()
+            };
+            assert_eq!(bits(&got.borrow()), bits(&want), "{n} {lags}");
+        }
+        let zeros = window_sums::<4>(&[-0.0, -0.0], &[-0.0; 5]);
+        let one_by_one: f64 = [-0.0, -0.0].iter().sum();
+        assert_eq!(zeros.1.map(f64::to_bits), [one_by_one.to_bits(); 4]);
     }
 
     fn wiggle(n: usize, seed: u64) -> Vec<f64> {

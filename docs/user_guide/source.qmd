@@ -2,7 +2,7 @@
 title: "Source parameters and magnitudes"
 ---
 
-`seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t*, moment, radius, stress drop, radiated energy, Me, apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
+`seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t* (whole-path attenuation, s), moment, radius, stress drop, radiated energy (Er), energy magnitude (Me), apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
 
 Background, method, validation and licence: [About source parameters](../about/source.qmd).
 
@@ -15,9 +15,9 @@ Background, method, validation and licence: [About source parameters](../about/s
 | per-station fits | event averages with uncertainties, outliers rejected | `asrc.source_parameters` |
 | fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `asrc.spectral_magnitudes` |
 | records in m, m/s or m/s² | PGD, PGV or PGA per trace | `asrc.peak_ground_motion` |
-| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 | `asrc.horizontal_peaks` |
+| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `asrc.horizontal_peaks` |
 | velocity records | Wood-Anderson records | `asrc.wood_anderson` |
-| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes in the catalog | `asrc.local_magnitudes` |
+| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `asrc.local_magnitudes` |
 | numbers | conversions | `asrc.moment_magnitude`, `asrc.seismic_moment`, `asrc.energy_magnitude`, `asrc.local_magnitude`, `asrc.source_spectrum`, `asrc.radiation_pattern` |
 
 None of them removes the instrument response, filters or reads files: do that first (see [Real data](#real-data)).

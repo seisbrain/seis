@@ -215,7 +215,7 @@ A window starts at the sample nearest `pick - pre`, so its times are within half
 
 ### Cluster similar waveforms
 
-`wf.cluster` correlates every pair of traces, builds the dendrogram of their similarity and finds the shift that lines each trace up with the others of its cluster. Filter first (zero phase keeps the arrivals in place). Windows cut by `trim_to` are compared from their picks, so traces of different events can be clustered:
+`wf.cluster` correlates every pair of traces, builds the dendrogram of their similarity (the tree in which the most similar traces and groups join first) and finds the shift that lines each trace up with the others of its cluster. Filter first (zero phase keeps the arrivals in place). Windows cut by `trim_to` are compared from their picks, so traces of different events can be clustered:
 
 ```{python}
 filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
@@ -272,6 +272,6 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 
 : `wf.trim_to` and `wf.cluster` keywords {tbl-colwidths="[16,16,68]"}
 
-All options: [`seis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`seis.waveform.cluster`](../reference/waveform.cluster.qmd). How the clustering walks the dendrogram, after Detex: [About waveform processing](../about/waveform.qmd#clustering-by-similarity).
+All options: [`seis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`seis.waveform.cluster`](../reference/waveform.cluster.qmd). How the clustering walks the dendrogram, after Detex (a Python package for subspace detection): [About waveform processing](../about/waveform.qmd#clustering-by-similarity).
 
 ## References

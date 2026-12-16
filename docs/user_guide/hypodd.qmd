@@ -2,7 +2,7 @@
 title: "HypoDD"
 ---
 
-`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD), solving the linear system by singular value decomposition (SVD) or damped least squares (LSQR [@paige1982]).
+`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (as HypoDD's pair-selection program ph2dt does), then `seis.locate.hypodd.relocate` relocates them (hypoDD), solving the linear system by singular value decomposition (SVD) or damped least squares (LSQR [@paige1982]).
 
 Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
 

@@ -2,8 +2,7 @@
 title: "Measure velocity changes (dv/v)"
 ---
 
-
-`wf.stretching`, `wf.mwcs`, `wf.wcc` and `wf.dtw` measure the relative velocity change, dv/v, of current waveforms against a reference: repeating-event codas, or noise correlation functions. dv/v is a fraction, positive when waves travel faster (arrivals come earlier). Filter the waveforms first, and for noise correlate and stack them: the functions only measure.
+`wf.stretching` (stretching the time axis), `wf.mwcs` (moving-window cross-spectral analysis), `wf.wcc` (windowed cross-correlation) and `wf.dtw` (dynamic time warping) measure the relative velocity change, dv/v, of current waveforms against a reference: repeating-event codas, or noise correlation functions. dv/v is a fraction, positive when waves travel faster (arrivals come earlier). Filter the waveforms first, and for noise correlate and stack them: the functions only measure.
 
 ```{python}
 #| code-fold: true

@@ -42,4 +42,4 @@ The reader checks well-formedness as lxml does for everything it reads or skips:
 
 ## Deviations
 
-None in values: a document is read either as ObsPy reads it or not at all. The differences of the lazy inventory (when warnings and errors about parts the reader does not keep are raised) are documented in `docs/user_guide/inventory.qmd`.
+None in values: a document is read either as ObsPy reads it or not at all. The differences of the lazy inventory (when warnings and errors about parts the reader does not keep are raised) are documented in `docs/user_guide/about/inventory.qmd`.

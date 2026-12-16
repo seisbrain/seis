@@ -1,8 +1,8 @@
 ---
-title: "Inputs and outputs"
+title: "Conventions"
 ---
 
-The location, relocation and focal-mechanism programs take events, then stations; the table gives each call.
+What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations:
 
 | Step | Call |
 |---|---|
@@ -39,11 +39,9 @@ model = velocity.layered_model([0.0, 4000.0, 15000.0, 30000.0], vp, vp / 1.75)
 model.to_dataframe()
 ```
 
-It is plain xarray: `model.vp / model.vs` gives the Vp/Vs ratios, `model.sizes["depth"]` the number of layers, and `velocity.layered_model(df["depth"], df["vp"], df["vs"])` makes one from the columns of a table. A 3D model has the same variables on dims `(x, y, depth)`; along depth both read the same way, a value applying from its depth downward.
+It is plain xarray: `model.vp / model.vs` gives the Vp/Vs ratios, and `velocity.layered_model(df["depth"], df["vp"], df["vs"])` makes one from the columns of a table. A 3D model has the same variables on dims `(x, y, depth)`, a value applying from its depth downward. Hypoinverse also takes its own `CrustModel`.
 
-Hypoinverse also takes its own `CrustModel`.
-
-Every program also takes a velocity model as a file path: a CSV or Parquet table of `depth`, `vp` and `vs`, a NetCDF or Zarr store (1D or 3D), or a program's own model file. The program reads it with `aseis.io.read_velocity_model`, which detects the format (see [File formats](io.qmd)), so a path gives the same result as the Dataset read from it:
+Every program also takes a velocity model as a file path, read with `aseis.io.read_velocity_model` ([Files and formats](io.qmd)):
 
 ```python
 import aseis.hypoinverse as hypo
@@ -55,7 +53,7 @@ aio.write_velocity_model(model, "model.csv")
 located = hypo.locate(ex.catalog, ex.inventory, "model.csv")
 ```
 
-Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), with x east and y north in m and depth in m below sea level. A 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase (`aseis.core.grid`), as `aseis.nonlinloc.travel_time_grids` computes them and `aseis.io.read_grid` reads NonLinLoc's files, labelled `NET_STA_LOC` (`aseis.core.grid.station_label`).
+Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Projection`), x east and y north in m, depth in m below sea level: a 3D model is a Dataset of `vp` and `vs` on cubic cells (`aseis.core.velocity.velocity_grid`, or `aseis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase, labelled `NET_STA_LOC` (`aseis.core.grid`).
 
 | Program | 1D model | 3D model | Travel-time grids |
 |---|---|---|---|
@@ -68,24 +66,11 @@ Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Pr
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
-The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. The `synthetic3d` example holds a 3D model and picks computed in it; GrowClust relocates them on the model's travel-time grids:
-
-```{python}
-import aseis.growclust as grow
-import aseis.nonlinloc as nll
-from aseis import examples
-
-ex3 = examples.load("synthetic3d")
-print(dict(ex3.model.sizes), ex3.model.attrs["projection"])
-grids = nll.travel_time_grids(ex3.inventory, ex3.model)  # GrowClust3D's input
-relocated = grow.relocate(
-    ex3.catalog, ex3.inventory, differential_times=ex3.differential_times, grids=grids
-)
-```
+The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. `examples.load("synthetic3d")` holds a 3D model and picks computed in it ([NonLinLoc](nonlinloc.qmd), [GrowClust](growclust.qmd)).
 
 ## Configuration
 
-Keyword arguments, no control files. Each program page maps every option to the original's parameter.
+Keyword arguments, no control files. The API reference documents every option; each program's about page maps them to the original's parameters (for example [About Hypoinverse](about/hypoinverse.qmd#controls-of-the-original)).
 
 ```python
 import aseis.hypoinverse as hypo
@@ -97,7 +82,7 @@ located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8000.0, min_s
 
 ## Names and units
 
-Every program uses the same names, so what you learn for one carries over:
+Every program uses the same names:
 
 | | Rule | Example |
 |---|---|---|
@@ -108,7 +93,7 @@ Every program uses the same names, so what you learn for one carries over:
 | Limits | `LIMITS` holds the largest inputs a call takes | `aseis.hypodd.LIMITS["max_events"]` |
 | Warnings | `<Program>Warning` and one class per kind | `aseis.hash.EventSkippedWarning` |
 
-Every quantity is in SI base units: m, s, m/s, kg/m³, N·m, J, Pa and Hz. Names carry no unit suffixes (`max_station_distance=120000.0`, not `max_station_distance_km=120`); the units are fixed:
+Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and names carry no unit suffixes (`max_station_distance=120000.0`):
 
 | Quantity | Catalogs and event tables | Keywords and arrays | Velocity models and grids |
 |---|---|---|---|
@@ -117,7 +102,7 @@ Every quantity is in SI base units: m, s, m/s, kg/m³, N·m, J, Pa and Hz. Names
 | Time | `UTCDateTime`, `datetime64` | s: travel times and differences; absolute times as each function states (usually s since 1970) | s |
 | Velocity | | m/s | m/s |
 
-File readers return these units and writers take them, whatever units the file itself uses (NonLinLoc, Hypoinverse, HypoDD and GrowClust files keep km in their text). The one exception is the values of a NonLinLoc grid read with `aio.read_grid`: they stay in the units of the grid type (`attrs["units"]`, e.g. km/s for a `VELOCITY` grid) so that they are memory-mapped without a copy; its coordinates are metres, and `aio.read_velocity_model` returns m/s. Elevations are in m, in station tables too. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. Each docstring states its units. Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)).
+Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `aio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
 
 ## Results and inplace
 
@@ -125,7 +110,7 @@ Every program returns the kind it was given, whatever its options. The input cat
 
 ## Event tables
 
-Catalogs are converted once into pandas tables (events, origins, picks, arrivals, focal mechanisms, ...), the quickest way to see every result:
+Event tables are pandas tables of events, origins, picks, arrivals, focal mechanisms and more, the quickest way to see every result:
 
 ```{python}
 import aseis.hypoinverse as hypo

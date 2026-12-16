@@ -702,10 +702,17 @@ def baer(
     phases : Mapping[str, str], optional
         Phase hint by component (see `trigger()`).
     **params
-        ``max_down``, ``min_up``, ``noise_window`` and ``amplitude_window``
-        (s; ObsPy's ``tdownmax``, ``tupevent``, ``preset_len`` and
-        ``p_dur`` in samples), ``trigger_threshold`` and
-        ``update_threshold`` (``thr1``, ``thr2``); see ``DEFAULTS["baer"]``.
+        See ``DEFAULTS["baer"]``. Times in s (ObsPy's in samples):
+
+        - ``max_down`` (``tdownmax``): time the function may drop below
+          the trigger threshold;
+        - ``min_up`` (``tupevent``): time a trigger must last to become a
+          pick;
+        - ``trigger_threshold`` (``thr1``): trigger threshold;
+        - ``update_threshold`` (``thr2``): threshold below which the noise
+          statistics are updated;
+        - ``noise_window`` (``preset_len``): initial noise estimate;
+        - ``amplitude_window`` (``p_dur``): window of the amplitude ratio.
 
     Returns
     -------

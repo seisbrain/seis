@@ -2,62 +2,28 @@
 title: "Files and formats"
 ---
 
-`aseis.io` reads and writes the data every program uses. It has two layers:
-
-- **Kind-level functions** return one type per kind of data, whatever the file format, so any program takes what any of them reads.
-- **Format modules** read and write each format losslessly: `aseis.io.table` (CSV, Parquet), `aseis.io.xarray` (NetCDF, zarr), `aseis.io.stationxml`, `aseis.io.grid` (NonLinLoc grid files) and `aseis.io.hash` (HASH's input files, read only).
-
-For HypoDD, Hypoinverse, GrowClust, NonLinLoc and PyOcto files, use each program's own file functions until they move to `aseis.io`. Their [velocity models](#velocity-models-and-grids) are already read here.
-
-## Kinds
+`aseis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format, so any program takes what any reader returns. How formats are detected, decoded and written: [About file handling](about/io.qmd).
 
 | Kind | Reader | Returns | Writer |
 |---|---|---|---|
-| stations | `read_stations` | channel table (`aseis.core.stations.channel_table`: network, station, location, channel, latitude, longitude, elevation and depth in m) | `write_stations` |
-| events | `read_events` | `aseis.core.EventTables` | `write_events` |
+| stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m) | `write_stations` |
+| events | `read_events` | `aseis.core.EventTables` (picks are its `picks` table) | `write_events` |
 | differential times | `read_differential_times` | the table of `aseis.core.relative.check_differential_times` | `write_differential_times` |
-| velocity models | `read_velocity_model` | an `xarray.Dataset`: a 1D model (`aseis.core.velocity.layered_model`) or a 3D one of `vp` (and `vs`) grids | `write_velocity_model` |
+| velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 
-Picks are the `picks` table of `read_events(path)`, and inventories are read by `aseis.read_inventory`. A function's return type never depends on a keyword. Velocity models are always Datasets: a table is a 1D model, and a NetCDF or zarr file holds a 1D or a 3D one. Where a kind has two types, the file decides: a grid file of one variable is a DataArray and one of several a Dataset. Writers return None.
+Inventories are read by `aseis.read_inventory` ([Instrument responses](inventory.qmd)). Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` functions.
 
-## Formats
+## Read a file
 
-```{python}
-import aseis.io as aio
-
-aio.formats()[["name", "reads", "writes", "extensions"]]
-```
-
-| Format | Kinds | Notes |
-|---|---|---|
-| `csv` | stations, differential times, 1D velocity models | UTF-8, a header line, comma separated; every column is read as text first, so codes such as location `00` and network `NA` stay text |
-| `parquet` | the same | column types kept |
-| `netcdf` | 1D and 3D velocity models, grids | NetCDF 3 always; NetCDF 4 (HDF5) with the `aseis[io]` extra; opened lazily |
-| `zarr` | 1D and 3D velocity models, grids | a directory; needs the `aseis[io]` extra; opened lazily |
-| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, every NonLinLoc grid type, memory-mapped |
-| `stationxml` | stations | FDSN StationXML, read in Rust |
-| `hypoinverse.crh` | 1D velocity models | a Hypoinverse CRH file of one wave's layers; the other wave from `vp_vs=` or a second CRH file (`s_source=`), else `ValueError` |
-| `hypoinverse.crt` | none | a travel-time table, not a model: reading it raises `ValueError` |
-| `growclust.vzmodel` | 1D velocity models | GrowClust's depth, vp, vs points (three numbers or more a line), layered as GrowClust layers them (`datum=`, `vpvs_factor=`, `gradient_step=`, default 250 m) |
-| `nonlinloc.layer` | 1D velocity models | the `LAYER` statements of a NonLinLoc control file; layers with gradients only with `gradient_step=` (m), which splits them into constant layers; densities are dropped; a file with other model statements (`SPHERE`, `VERTEX`, `INCLUDE`, ...) is refused: read its Vel2Grid model grids instead |
-| `nonlinloc.model` | 3D velocity models | NonLinLoc model grids `<root>.P.mod` and `<root>.S.mod` (each with its `.hdr`), any velocity or slowness grid type, named by `<root>` or either grid |
-| `hypodd.inp` | 1D velocity models | the layered model of a `hypoDD.inp` control file, only with `format="hypodd.inp"` (its first layer top is the surface) |
-| `quakeml` | events | through ObsPy |
-| `hash.fpfit_phase`, `hash.scedc_phase` | events | HASH phase files (`north1.phase` with rays as arrivals, `north2.phase`), read only; see [HASH](hash.qmd#hashs-example-files) |
-| `hash.stations`, `hash.stations_5char` | stations | HASH station lists (`scsn.stations`, `scsn.stations_5char`), read only |
-| `hash.velocity` | 1D velocity models | HASH velocity profiles (`vz.socal`; two numbers a line, depth and vp), read only, with `vp_vs=`: the points become layers at the mean of each interval; `aseis.io.hash.read_velocity` gives the points |
-
-ObsPy's event and inventory formats are read and written by their names (`format="NORDIC"`, `format="STATIONTXT"`, ...), and event or station content that no aseis format recognizes is tried with ObsPy's own detection. Names are case-insensitive and some have aliases (`nc` for `netcdf`, `nlloc_grid` for `nonlinloc.grid`).
-
-## Reading
-
-A reader's `source` is a path (a `str` is always a path, never content), `bytes`, or a binary or text file object; literal text goes through `text=`:
+A reader takes a path, `bytes` or a file object, compressed or not; literal text goes through `text=` (a `str` is always a path):
 
 ```{python}
 import io
 import tempfile
 from pathlib import Path
+
+import aseis.io as aio
 
 folder = Path(tempfile.mkdtemp())
 csv = """network,station,location,channel,latitude,longitude,elevation
@@ -65,33 +31,17 @@ NA,STA1,00,HHZ,35.1,-117.2,650.0
 NA,STA2,,,35.3,-117.4,700.5
 """
 stations = aio.read_stations(text=csv)
+(folder / "stations.csv").write_text(csv)
+for source in (folder / "stations.csv", csv.encode(), io.BytesIO(csv.encode())):
+    assert aio.read_stations(source).equals(stations)
 stations
 ```
 
-The same content reads the same from a path, bytes, a file object, compressed or not, with any line endings:
+CSV columns are read as text first, so codes such as location `00` and network `NA` stay text. Every reader returns SI units (m, m/s), whatever units the file holds, except the values of [NonLinLoc grids](#read-nonlinloc-grids).
 
-```{python}
-import gzip
+## Choose the format
 
-(folder / "stations.csv").write_bytes(csv.encode())
-crlf_gzip = gzip.compress(csv.replace("\n", "\r\n").encode())
-for source in (folder / "stations.csv", csv.encode(), io.BytesIO(crlf_gzip)):
-    assert aio.read_stations(source).equals(stations)
-```
-
-**Text** is decoded in Rust, by one rule on every platform: UTF-8, invalid bytes replaced by U+FFFD, a leading byte order mark dropped, and `\n`, `\r\n` and a lone `\r` all ending a line. The locale's encoding is never used, so a file reads the same on Windows (where Python's own default is often cp1252) as on Linux and macOS.
-
-**Compression** (gzip, bz2, xz, zstd) is recognized by the content's first bytes, whatever the file is called, and decompressed in memory.
-
-## Detection
-
-Without `format=`, the format is found in this order:
-
-1. the file's extension (after a compression suffix: `stations.csv.gz` is CSV), when exactly one format of the kind has it;
-2. otherwise the content: each remaining format's own parser looks at the start of the content (64 KiB), and exactly one must recognize it;
-3. otherwise, for events and stations, ObsPy's detection.
-
-An explicit `format=` always wins. `detect_format` names the format the readers would use; `aseis.io.FormatError` (a `ValueError`) lists the candidates when no format, or several, are recognized.
+The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `aseis.io.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
 
 ```{python}
 print(aio.detect_format(csv.encode()))
@@ -102,9 +52,31 @@ except aio.FormatError as e:
     print(e)
 ```
 
-## Writing
+```{python}
+aio.formats()[["name", "reads", "writes", "extensions"]]
+```
 
-Writers take the data first and a path (or, for text and Parquet formats, a binary file object). The format comes from `format=` or the extension:
+| Format | Kinds | Note |
+|---|---|---|
+| `csv`, `parquet` | stations, differential times, 1D velocity models | |
+| `netcdf`, `zarr` | 1D and 3D velocity models, grids | opened lazily; NetCDF 4 and zarr need [`aseis[io]`](#install-the-optional-formats) |
+| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
+| `stationxml` | stations | FDSN StationXML |
+| `quakeml` | events | through ObsPy |
+| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs=` or a second CRH file (`s_source=`) |
+| `growclust.vzmodel` | 1D velocity models | `datum=`, `vpvs_factor=`, `gradient_step=` (default 250 m) |
+| `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
+| `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
+| `hypodd.inp` | 1D velocity models | only with `format="hypodd.inp"` |
+| `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
+| `hash.stations`, `hash.stations_5char` | stations | read only |
+| `hash.velocity` | 1D velocity models | read only, with `vp_vs=` |
+
+ObsPy's other event and inventory formats work by name (`format="NORDIC"`, `format="STATIONTXT"`). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
+
+## Write a file
+
+Writers take the data, then a path (or a binary file object for text and Parquet formats); the format comes from `format=` or the extension, and `.gz`, `.bz2`, `.xz` or `.zst` compresses:
 
 ```{python}
 aio.write_stations(stations, folder / "stations.parquet")
@@ -113,11 +85,11 @@ aio.write_stations(stations, folder / "stations.csv.xz")    # compressed CSV
 print(aio.read_stations(folder / "stations.xml").equals(stations))
 ```
 
-Every file is written atomically: a temporary file next to it is written and then renamed over it, so readers see the old file or the new one, never a part, and a failed write leaves the old file. A file is never written over a directory. A zarr store is a directory, which cannot be replaced in one step on every platform: it is written whole under a temporary name and renamed into place, and writing over an existing store raises `FileExistsError` (remove it first). The two files of a NonLinLoc grid are each replaced atomically, one after the other. Text is written as UTF-8 with `\n` line endings on every platform (never through a text-mode file, which on Windows writes `\r\n`). A `.gz`, `.bz2`, `.xz` or `.zst` suffix compresses text and Parquet files.
+Writing over an existing zarr store raises `FileExistsError`: remove it first.
 
-## Velocity models and grids
+## Read and write velocity models
 
-A table of layers (`depth` of each layer's top in m, `vp` and `vs` in m/s) is a 1D model; a NetCDF or zarr file holds a 1D or a 3D model:
+A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s) is a 1D model; NetCDF and zarr hold 1D or 3D models:
 
 ```{python}
 from aseis.core import velocity
@@ -141,9 +113,20 @@ with aio.read_velocity_model(folder / "model.nc") as lazy:
     velocity.check_velocity_grid(lazy.load())
 ```
 
-NetCDF and zarr files are opened lazily with `xarray.open_dataset` (no dask): values are read when first used. Load them (`.load()`) before passing a grid to a function that checks it, and close them (or use a `with` block) to release the file, which Windows does not let anyone replace or delete while it is open. Grid attrs such as `spacing` come back as the tuples the grid convention needs, and values are written without a fill value, so every bit reads back unchanged.
+NetCDF and zarr files open lazily: `.load()` a grid before passing it to a function that checks it, and close it (or use `with`) to release the file, which Windows will not let you replace or delete while it is open.
 
-NonLinLoc grid files are `aseis.io.grid` (memory-mapped, travel-time grids paired with their take-off angles). Their coordinates are metres, but their values are the one exception to SI units: they stay as the file holds them, in the units of the grid type (`attrs["units"]`: `TIME` s, `VELOCITY_METERS` m/s, `VELOCITY` km/s), so that they are mapped without a copy. Read a velocity model with `read_velocity_model`, which returns m/s whatever the grid type:
+Program model files read the same way; a conversion that would lose information needs its option:
+
+```{python}
+(folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
+print(aio.read_velocity_model(folder / "model.crh", vp_vs=1.73).to_dataframe())
+```
+
+Every program's `velocity_model` also takes a path. Reading options go to the program call where it has them (Hypoinverse's `vp_vs=` and `s_velocity_model=`); otherwise read the file with `read_velocity_model` first.
+
+## Read NonLinLoc grids
+
+`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m, but the values stay in the units of the grid type (`attrs["units"]`: `TIME` s, `VELOCITY_METERS` m/s, `VELOCITY` km/s); `read_velocity_model` returns m/s whatever the type:
 
 ```{python}
 vp = model_3d["vp"].astype("float32")
@@ -152,18 +135,9 @@ back = aio.read_grid(folder / "layer.P.mod")
 print(back.attrs["grid_type"], back.shape, aio.detect_format(folder / "layer.P.mod"))
 ```
 
-Hypoinverse, GrowClust, NonLinLoc and HypoDD model files are read the same way. Content detection tells them apart where their extension does not; a file that more than one format recognizes raises `FormatError` naming them, and `format=` picks one. A conversion that would lose information needs its option: a CRH file holds one wave, so the other needs `vp_vs=` or `s_source=`, and NonLinLoc gradient layers need `gradient_step=`. The files keep their own units (a CRH file's km/s and km below), and the readers return m and m/s.
+## Read and write events
 
-```{python}
-(folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
-print(aio.read_velocity_model(folder / "model.crh", vp_vs=1.73).to_dataframe())
-```
-
-Every program's `velocity_model` takes a path as well as a Dataset, read once at the start of the call with `aseis.io.as_velocity_model`: a Dataset passes through as the same object, a path is read and checked, and the 1D-only programs (HASH, Hypoinverse, HypoDD, PyOcto) refuse a 3D file before reading its values. Reading options go to the program call where the program has them (Hypoinverse's `vp_vs=` and `s_velocity_model=` for a CRH file); otherwise read the file with `read_velocity_model` first.
-
-## Events
-
-`read_events` returns event tables, which every program takes. QuakeML and ObsPy's other event formats are read through ObsPy; events without an origin are kept.
+`read_events` returns event tables, which every program takes; events without an origin are kept. `aseis.core.to_obspy` and `aseis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
 from aseis import testing
@@ -172,14 +146,11 @@ catalog = testing.make_synthetic_dataset(n_events=3).catalog
 aio.write_events(catalog, folder / "catalog.xml")
 tables = aio.read_events(folder / "catalog.xml")
 print(tables)
-print(tables.picks.columns[:6].tolist())
 ```
 
-To get an ObsPy or obsplus catalog of the tables, use `aseis.core.to_obspy` or `aseis.core.to_pydantic`.
+## Number events for integer-id formats
 
-## Event ids
-
-Some program formats (HypoDD's event, phase and differential-time files) hold integer event ids. Their writers write an id that is an integer or its decimal text (`"12"`) and raise `ValueError` for any other (`"smi:local/..."`, `"007"`); they never number events themselves. `number_events` numbers them first and returns the mapping back to the original ids:
+HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events and returns the mapping back:
 
 ```{python}
 numbered, mapping = aio.number_events(catalog)
@@ -187,14 +158,14 @@ print(mapping)
 print(numbered.events["event_id"].tolist())
 ```
 
-Ids that already are decimal integers keep their numbers; the others get the next free numbers in order. Every table is renumbered and the input is left unchanged.
+Ids that already are decimal integers keep their numbers; the others get the next free numbers in order.
 
-## Optional dependencies
+## Install the optional formats
 
-NetCDF 3 files need nothing beyond aseis's own dependencies (xarray reads them with scipy). NetCDF 4 (HDF5) files and zarr stores need h5netcdf, h5py and zarr, installed with the extra:
+NetCDF 4 (HDF5) files and zarr stores need h5netcdf, h5py and zarr:
 
 ```bash
 pip install 'aseis[io]'
 ```
 
-Without it, reading such a file raises an `ImportError` that names the extra.
+Without them, reading such a file raises an `ImportError` that names the extra.

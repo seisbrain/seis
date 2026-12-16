@@ -2,9 +2,9 @@
 title: "PyOcto"
 ---
 
-PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. `aseis.pyocto` is a Rust port of PyOcto 0.2.2 by Jannes Münchmeyer (MIT).
+PyOcto groups the P and S picks of a continuous pick stream into events [@munchmeyer2024pyocto]. Background, validation and licence: [About PyOcto](about/pyocto.qmd).
 
-## Example
+## Associate a pick table
 
 ```{python}
 import aseis.hypoinverse as hypo
@@ -20,15 +20,25 @@ located = hypo.locate(events, ds.inventory, ds.model)
 cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
-How it works: PyOcto searches overlapping time slices of the picks with a space-time octree. It keeps the nodes that enough picks could come from and visits those with more picks first. In a small enough node it locates the source by minimizing the equal differential time (EDT) loss, matches the picks within a tolerance of the predicted arrivals, and repeats. See the [API reference](../reference/index.qmd) for `associate_tables`, `associate_arrays` and the PyOcto-compatible `OctoAssociator`.
+- **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
+- **Result:** always event tables (`aseis.core.EventTables`), one event per association, with a preferred origin (method `pyocto`), its picks and arrivals, ready for any locator or relocator. `core.to_obspy` and `core.to_pydantic` convert them. Each pick keeps its `resource_id`, to join back to the input rows.
+- **Search volume:** the stations' extent plus `padding` m, `zlim` m below sea level, in a transverse Mercator projection centred on the stations (`projection` to change it).
+- **Other layers:** `associate_tables` and `associate_arrays` work on DataFrames and arrays.
 
-`picks` is a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`); P and S first arrivals are associated (`Pg`, `Sn` ... count), other picks are left out with a warning. A pick table is not a catalog, so the result is always event tables (`aseis.core.EventTables`) with one event per association: a preferred origin (PyOcto's location, method `pyocto`), the event's picks and their arrivals, ready for `aseis.hypoinverse.locate`, `aseis.nonlinloc.locate`, `aseis.growclust.relocate` or `aseis.hypodd.relocate`. `core.to_obspy` and `core.to_pydantic` convert them to a catalog.
+## Choose a velocity model
 
-`model` is a 1D velocity model, an `xarray.Dataset` (`aseis.core.velocity.layered_model`; a travel-time table is computed with aseis's 2D eikonal solver) or the path of its file, a `(vp, vs)` pair of velocities (m/s), or a PyOcto travel-time table. A path is always a velocity model file: read a PyOcto table file with `octo.TravelTimeTable.read(path)`, and give a directory of station tables as `octo.StationSpecificVelocityModel1D(path, tolerance, association_cutoff_distance)` ([below](#one-table-per-station)). PyOcto's model classes carry their own tolerance and cutoff, in PyOcto's units (s and km); `associate`'s `association_cutoff_distance` and `location_cutoff_distance` (m) are for the other models and raise a `ValueError` with them, while `associate`'s `tolerance` still sets the default `time_before`. The search uses a transverse Mercator projection centred on the stations (`projection` to change it), the stations' extent plus `padding` m, and `zlim` m below sea level. Like the rest of aseis, `associate`, `associate_tables` and `associate_arrays` take and return m, m/s and s.
+| `model` | Travel times |
+|---|---|
+| 1D model `xarray.Dataset` (`aseis.core.velocity.layered_model`) or its file path | a table computed by aseis's 2D eikonal solver |
+| `(vp, vs)` pair (m/s) | homogeneous |
+| `octo.TravelTimeTable.read(path)` | a PyOcto table file |
+| `octo.StationSpecificVelocityModel1D(path, tolerance, association_cutoff_distance)` | one table per station ([below](#one-table-per-station)) |
 
-### P picks only
+PyOcto's model classes carry their own tolerance and cutoff (s and km); `associate`'s cutoff distances (m) are for the other models.
 
-The mixed-phase example above asks for P and S picks. PyOcto's defaults require 3 stations with an S pick and 3 with both phases, which a stream of P picks never meets, so a P-only configuration sets all four pick minima:
+## Associate P picks only {#p-picks-only}
+
+PyOcto's defaults need 3 stations with an S pick and 3 with both phases, which P picks never meet. Set all four minima:
 
 ```{python}
 p_picks = picks[picks["phase_hint"] == "P"]
@@ -39,17 +49,15 @@ assert len(stations) > 0 and (stations >= 6).all()  # events, each at 6 or more 
 print(len(events.events), "events")
 ```
 
-`n_p_picks`, `n_s_picks` and `n_p_and_s_picks` count stations, while `n_picks` counts picks, so `n_p_picks` is the minimum that guarantees distinct stations. Each origin's `associated_station_count` gives the number of distinct stations (network, station and location codes) of its picks, so the check needs no join. To find the input rows of an event's picks, join on the pick `resource_id`, which `associate` keeps.
+`n_picks` counts picks, the other three count stations, so `n_p_picks` guarantees distinct stations.
 
-### Sources above sea level
+## Search above sea level
 
-`zlim` is in m below sea level, so a negative value searches above it. A travel-time table built from a 1D model starts at the model's top, or at sea level if the model starts below it. The stations are moved to that depth at the model's velocities there. To search above sea level, give a model whose first layer starts at or above `zlim[0]`. For example, for stations about 2000 m up, start the first layer at −2000 m. `associate` raises a `ValueError` when `zlim[0]` is above the table's top, because the table has no travel times there.
+A negative `zlim[0]` searches above sea level. A table built from a 1D model starts at the model's top, or at sea level if the model starts below it, and the stations are moved to that depth. To search above sea level, start the first layer at or above `zlim[0]` (for stations about 2000 m up, at −2000 m). `associate` raises a `ValueError` when `zlim[0]` is above the table's top, or when the search reaches above a station lying below the top: start the model at or below the lowest station and keep `zlim[0]` at or below it, or [use one table per station](#one-table-per-station).
 
-One table serves every station by moving it vertically to the table's top, which is wrong for a source above a station that lies below the top. `associate` therefore also raises when a search above sea level reaches above such a station. Start the model at or below the lowest station, keep `zlim[0]` at or below it, or give one table per station (`StationSpecificVelocityModel1D`, as in PyOcto).
+## Use one table per station {#one-table-per-station}
 
-### One table per station
-
-`StationSpecificVelocityModel1D.create_model` writes one table per station into a directory, with the station `z_padding_thickness` below its table's top. As in PyOcto, its arguments are in km (the velocity model is an aseis model in m and m/s), while `associate` takes m. A station's table has no travel times from sources above that top, so every station needs padding up to `zlim[0]`, and the lowest station needs the most. The tables are named by the associator's station ids, `NET.STA.LOC` (network, station and location codes joined by dots, with an empty location kept as `NET.STA.`):
+`StationSpecificVelocityModel1D.create_model` writes one table per station into a directory, with the station `z_padding_thickness` below its table's top. Its arguments are in km, as in PyOcto (the velocity model is an aseis model in m and m/s). Every station needs padding up to `zlim[0]`. Tables are named `NET.STA.LOC` (an empty location gives `NET.STA.`):
 
 ```{python}
 import tempfile
@@ -79,45 +87,40 @@ events = octo.associate(picks, ds.inventory, model, zlim=zlim,
 print(len(events.events), len(events.picks))  # 6 192
 ```
 
-The padding above the model's first layer takes the first layer's velocity: the tables assume that velocity from the model's top up to the top of the padding, so start the model at or above the highest station when the shallow velocity matters. `xdist` (150 km here, in PyOcto's km) must reach past the distance from every station to the farthest corner of the search area, and the table's depth below each station past `zlim[1]`: a table's last node is not used, so a source at exactly `xdist` has no travel time. `associate` raises a `ValueError` naming the padding needed when `zlim[0]` is above the table of any station with picks. PyOcto searches there without a warning, with no travel times to those stations; `OctoAssociator` keeps that behaviour.
+- The padding takes the first layer's velocity: start the model at or above the highest station when the shallow velocity matters.
+- `xdist` (150 km here) must reach past the farthest corner of the search area from every station, and the depth below each station past `zlim[1]`: a table's last node is not used.
+- `associate` raises a `ValueError` naming the padding needed when `zlim[0]` is above any station's table.
 
-### What the settings mean
+## Set the main options
 
-- `zlim` bounds the association's search only. Picks are grouped by sources inside it, and the origin is PyOcto's location in it. A locator run on the result is not bound by `zlim`, so its depths can fall outside it: `hypo.locate` starts from PyOcto's origin and moves freely, and `nll.locate` searches its own grid from the picks.
-- `tolerance` and `pick_match_tolerance` describe the velocity model, not the picks of an analyst. `tolerance` widens the arrival windows of the octree search, and `pick_match_tolerance` is the largest difference between a pick and the arrival the model predicts from the event's location. Set them from how well the model and the location predict arrival times (larger for a crude model or a sparse network). They are not windows for comparing automatic picks with reviewed ones: choose that window separately when you score the results.
-
-Scripts written for PyOcto run unchanged with `import aseis.pyocto as pyocto` in place of `import pyocto`: `OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` (with `create_model`, by aseis's eikonal solvers instead of pyrocko) and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. Coordinate systems are aseis projections; pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted.
-
-## Configuration
-
-Options left `None` take the value in `aseis.pyocto.DEFAULTS`. Lengths are in m, as everywhere in aseis; `OctoAssociator` takes PyOcto's km.
+Options left `None` take `aseis.pyocto.DEFAULTS`; lengths in m, times in s.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `zlim` | (0, 50000) | Depth range of the search (m below sea level; negative above it). |
-| `padding` | 20000 | Search margin around the stations (m), when `xlim`/`ylim` are not given. |
-| `time_before` | computed | Overlap of the time slices (s); default the longest travel time from the search volume to a station plus `tolerance`. |
-| `tolerance` | 2.0 | Half-width of the arrival windows of the model (s). |
-| `association_cutoff_distance` | None | Only stations this close (m) take part in the octree search. |
-| `location_cutoff_distance` | None | Only stations this close (m) take part in the location (velocity models only). |
-| `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver (`"plfd"` or `"fmm"`) of tables from velocity models. |
-| `n_picks`, `n_p_picks`, `n_s_picks`, `n_p_and_s_picks` | 10, 3, 3, 3 | Fewest picks, P picks, S picks and stations with both for an event. |
-| `time_slicing` | 1200 | Length of the time slices (s). |
-| `min_node_size`, `min_node_size_location` | 10000, 1500 | Node size (m) that starts the event creation, and the precision of the location. |
-| `pick_match_tolerance` | 1.5 | Largest residual of a matched pick against the model's predicted arrival (s). |
-| `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time, or sharing more picks, are merged. |
-| `exponential_edt`, `edt_pick_std` | False, 1.0 | Gaussian EDT loss and its width (s). |
-| `refinement_iterations` | 3 | Location and matching rounds per event. |
-| `min_pick_fraction` | 0.25 | Fraction of nearby stations with picks an event needs. |
-| `location_split_depth`, `location_split_return` | 6, 4 | Depth and pruning of the location search tree. |
-| `queue_memory_protection_dfs_size` | 500000 | Queue size beyond which the search goes depth first. |
-| `legacy_pyocto` | False | Reproduce PyOcto 0.2.2's results exactly. |
+| `zlim` | (0, 50000) | Depth range of the search (m below sea level). |
+| `padding` | 20000 | Search margin around the stations (m). |
+| `tolerance` | 2.0 | Half-width of the model's arrival windows in the octree search (s). |
+| `pick_match_tolerance` | 1.5 | Largest residual of a matched pick against the predicted arrival (s). |
+| `n_picks`, `n_p_picks`, `n_s_picks`, `n_p_and_s_picks` | 10, 3, 3, 3 | Fewest picks, and stations with P, S and both, for an event. |
+| `association_cutoff_distance`, `location_cutoff_distance` | None | Only stations this close (m) take part. |
+| `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
+| `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models. |
 
-## Differences from the original
+Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `zlim` bounds the association only: a locator run afterwards can move depths outside it. The other settings are documented with [`associate_arrays`](../reference/pyocto.associate_arrays.qmd).
 
-- A bug in PyOcto's cache of tried pick groups (it skipped groups whose hash bucket held another group and retried known ones) is fixed, and the EDT loss is computed in linear rather than quadratic time. Results agree with PyOcto except for the rare groups the cache got wrong; `legacy_pyocto=True` reproduces it bit for bit.
-- Inputs are checked (non-finite values, unknown stations and phases, settings that made the original loop, crash or divide by zero), and results are identical for any thread count.
-- Travel-time tables come from aseis's eikonal solvers, which are exact in a half-space where pyrocko's first-order solver is up to 2.4% slow.
-- Tables built from aseis 1D models start at the model's top, so they cover sources above sea level. PyOcto's `VelocityModel1D` tables start at sea level and have no travel times above it, which aseis keeps for them. Above sea level, PyOcto needs `StationSpecificVelocityModel1D`.
-- `associate` and `associate_tables` refuse a search that reaches above the table of a station with picks of a `StationSpecificVelocityModel1D`. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
-- On the benchmark synthetics the port is 11 to 35 times faster than PyOcto 0.2.2 on one thread and 12 to 43 times on 16 (the table is in `crates/aseis-pyocto/PORTING.md`).
+## Run PyOcto scripts
+
+Scripts written for PyOcto run with `import aseis.pyocto as pyocto` in place of `import pyocto`: `OctoAssociator`, `VelocityModel0D`, `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's arguments in its units (km, km/s) and return its DataFrames. pyproj CRS objects and PROJ strings of transverse Mercator and UTM projections are converted to aseis projections.
+
+## Coming from PyOcto
+
+| PyOcto 0.2.2 | aseis |
+|---|---|
+| km and km/s | `associate`, `associate_tables`, `associate_arrays`: m, m/s and s; the PyOcto classes keep km |
+| tables by pyrocko | tables by aseis's eikonal solvers: travel times differ slightly ([details](about/pyocto.qmd#differences-from-the-original)) |
+| a search above a station's table runs with no travel times there | `associate` raises; `OctoAssociator` keeps PyOcto's behaviour |
+| a rare cache bug regroups a few events | fixed; `legacy_pyocto=True` reproduces PyOcto exactly |
+
+Details: [About PyOcto](about/pyocto.qmd).
+
+## References

@@ -775,7 +775,7 @@ def associate(
     **params,
 ) -> T.EventTables:
     """
-    Associate unassociated picks into events with the PyOcto port.
+    Associate unassociated picks into events with PyOcto (Münchmeyer, 2024).
 
     Parameters
     ----------

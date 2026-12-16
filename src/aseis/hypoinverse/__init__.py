@@ -1,5 +1,5 @@
 """
-Hypoinverse 1.41 (Klein, USGS) earthquake locations by the Rust rewrite.
+Earthquake locations with Hypoinverse 1.41 (Klein, USGS).
 
 See `locate()` for ObsPy catalogs and `locate_arrays()` for plain
 arrays, with the settings and their defaults in `DEFAULTS`;

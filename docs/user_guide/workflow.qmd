@@ -1,8 +1,8 @@
 ---
-title: "Workflow"
+title: "Tutorial: picks to mechanisms"
 ---
 
-Picks → associate → locate, then relocate or focal mechanisms, all in pandas tables:
+This tutorial takes a set of picks through association, location, relocation and focal mechanisms, in pandas tables from start to end. Each step links to the program's guide for more.
 
 | Step | Program | Call |
 |---|---|---|
@@ -13,7 +13,7 @@ Picks → associate → locate, then relocate or focal mechanisms, all in pandas
 
 : {.table-stack}
 
-Relocation and focal mechanisms are optional and independent: HASH takes located or relocated events. This page runs both.
+Relocation and focal mechanisms are optional and independent: HASH takes located or relocated events. This tutorial runs both.
 
 ## Which program?
 
@@ -27,11 +27,11 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 
 : {.table-stack}
 
-Both relocators use differential times. Relative relocation sharpens a cluster's internal geometry but keeps the starting locations' absolute bias ([HypoDD](hypodd.qmd#example)).
+Relative relocation sharpens a cluster's internal geometry but keeps the starting locations' absolute bias.
 
 ## Your data
 
-The example dataset stands in for your data here: picks, a station table and a 1D velocity model.
+You need picks, a station table and a 1D velocity model. The bundled example dataset stands in for them here:
 
 ```{python}
 from aseis import core, examples
@@ -65,16 +65,16 @@ model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 - Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an ObsPy inventory.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
-Picks can come from an analyst or from waveforms with [`aseis.pick`](pick.qmd). Before picking, filter causally (`zerophase=False`, the default) and keep tapers shorter than the picker's warm-up: a zero-phase filter makes picks early ([filtering](pick.qmd#filtering-before-picking)), and a long taper can trigger ([tapers](pick.qmd#trace-edges-and-tapers)).
+Picks can come from an analyst or from waveforms: process them with [Waveforms](waveform.qmd) and pick with [`aseis.pick`](pick.qmd), filtering causally (`zerophase=False`, the default) so the picks are not early.
 
 ### Check the picks
 
-The programs take the picks as given. Before locating a catalog from elsewhere, check four things the programs decide for you:
+The programs take the picks as given. Check four things first:
 
 - **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
 - **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
-- **Stations:** a pick takes its channel's coordinates, else those of its station's first channel, so a `BHZ` pick at a station whose inventory lists only `HH?` channels takes the coordinates of its first `HH?` channel. Picks at unknown stations are left out with a `MissingStationWarning`.
-- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id`; for picks without events, check `tables.picks` after association the same way.
+- **Stations:** a pick takes its channel's coordinates, else those of its station's first channel. Picks at unknown stations are left out with a `MissingStationWarning`.
+- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id` (as in the example); for picks without events, check `tables.picks` after association the same way.
 
 ```{python}
 #| code-fold: true
@@ -117,7 +117,7 @@ picks = usable[~usable.assign(kind=kind).duplicated(["event_id", "network", "sta
 print(len(raw), "picks,", len(picks), "kept")
 ```
 
-## 1. Associate
+## 1. Associate {#associate}
 
 Picks without events: [PyOcto](pyocto.qmd) groups them into events, each with a first origin.
 
@@ -167,7 +167,7 @@ check(located)
 
 ## 3. Relocate
 
-GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#example)).
+GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#prepare-differential-times)).
 
 ```{python}
 import aseis.growclust as grow

@@ -23,23 +23,10 @@ depth = located[0].preferred_origin().depth  # m below sea level
 print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ```
 
-Next: the [Workflow](workflow.qmd).
-
-## Validation and limits
-
-aseis is an experimental, agent-driven rewrite of established programs. Validate its results before research use.
-
-- **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the compiled programs and the PyPI packages of PyOcto and FilterPicker run on the developers' machines, since they need those originals.
-- **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program page under "Differences from the original", with a `legacy_*` switch where the original's behaviour can be restored.
-- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. Each program page lists what is not included.
-- **What to check:** run your own data through aseis and through a trusted solution (the original program, `aseis.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
+Next: the [Tutorial](workflow.qmd). aseis is experimental: read [Validation and limits](about/aseis.qmd#validation-and-limits) before research use.
 
 ## Troubleshooting
 
 - **pip installs aseis 0.0.0** and `import aseis` fails: 0.0.0 is an old placeholder; ask for `"aseis>=0.1"`.
 - **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
 - **Latest code**: `pip install git+https://github.com/seisbrain/aseis` (needs [rustup](https://rustup.rs)).
-
-## Original programs
-
-`aseis.reference` runs the compiled original programs for comparison. aseis does not ship them; most users do not need it.

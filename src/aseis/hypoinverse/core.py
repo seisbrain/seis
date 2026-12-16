@@ -493,12 +493,10 @@ def locate(
     **extra,
 ):
     """
-    Locate the events of a catalog with the Hypoinverse rewrite.
+    Locate the events of a catalog with Hypoinverse.
 
-    The catalog settings are those of `aseis.reference.hypoinverse.locate()`,
-    which runs the original program on the same inputs. Every setting left
-    ``None`` takes its value from `DEFAULTS`; the Hypoinverse command
-    each location setting mirrors is in brackets.
+    Every setting left ``None`` takes its value from `DEFAULTS`; the
+    Hypoinverse command each location setting mirrors is in brackets.
 
     Parameters
     ----------
@@ -644,7 +642,9 @@ def locate(
 
     Notes
     -----
-    Parameters and models are checked before the catalog is read.
+    Parameters and models are checked before the catalog is read. The
+    settings are those of `aseis.reference.hypoinverse.locate()`, which runs
+    the original program on the same inputs.
 
     Each event's picks are read as the phase cards of a Hypoinverse phase
     file: one card per channel with its P and S (an S not within -99.99 to

@@ -49,7 +49,7 @@ repo_style: icon
 
 announcement:
   content: "**Experimental release.** Validate results before research use."
-  url: https://seisbrain.github.io/aseis/user-guide/installation.html#validation-and-limits
+  url: https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits
   type: warning
   dismissable: true
 
@@ -65,9 +65,7 @@ user_guide:
     contents:
       - installation.qmd
       - workflow.qmd
-      - basics.qmd
-      - io.qmd
-  - section: Programs
+  - section: How-to guides
     contents:
       - waveform.qmd
       - inventory.qmd
@@ -79,6 +77,24 @@ user_guide:
       - hypodd.qmd
       - hash.qmd
       - source.qmd
+      - io.qmd
+  - section: Reference
+    contents:
+      - basics.qmd
+  - section: About the programs
+    contents:
+      - about/aseis.qmd
+      - about/waveform.qmd
+      - about/inventory.qmd
+      - about/pick.qmd
+      - about/pyocto.qmd
+      - about/hypoinverse.qmd
+      - about/nonlinloc.qmd
+      - about/growclust.qmd
+      - about/hypodd.qmd
+      - about/hash.qmd
+      - about/source.qmd
+      - about/io.qmd
 
 members_on_same_page: true
 

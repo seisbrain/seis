@@ -1,0 +1,165 @@
+---
+title: "About waveform processing"
+---
+
+Background on `aseis.Trace`, `aseis.Stream` and `aseis.waveform`; to use them, see [Waveforms](../waveform.qmd).
+
+## Based on
+
+ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995.
+
+## How it was made
+
+The methods were rewritten in Rust from ObsPy's and SciPy's code and called from Python. `aseis.Trace` and `aseis.Stream` subclass ObsPy's classes; the methods below are overridden and every other method is ObsPy's, unchanged. Each overridden method takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`, and writes ObsPy's `stats.processing` entry.
+
+| Method | In Rust | Runs ObsPy's code |
+|---|---|---|
+| `detrend` | `simple`, `linear`/`constant`/`demean` with `bp`, `polynomial` | `spline`; masked arrays |
+| `taper` | `hann`, `hamming`, `blackman`, `blackmanharris`, `nuttall`, `flattop`, `barthann`, `bartlett`, `bohman`, `boxcar`, `parzen`, `triang`, `kaiser`, `gaussian`, `general_gaussian`, `cosine`; `sym`, `side`, `max_length` | `chebwin`, `dpss`, others |
+| `filter` | Butterworth `bandpass`, `bandstop`, `lowpass`, `highpass`, `corners`, `zerophase` | Chebyshev, FIR, other `ftype` |
+| `differentiate`, `integrate` | `gradient`, `cumtrapz` | `spline`; masked arrays |
+| `normalize` | `norm`, `Stream.normalize(global_max)` | masked arrays with infinite samples |
+| `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
+| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`{.gd-no-link}; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
+
+float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`; with `inplace=True`, float64 data is processed in its own memory without a copy. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects. `remove_response` and `remove_sensitivity` are described in [About instrument responses](inventory.qmd).
+
+A stream's traces are processed in parallel; results do not depend on the number of threads.
+
+### Cross-correlation
+
+| Step | How |
+|---|---|
+| Coefficient | Pearson's for each delay, both windows demeaned (ObsPy's `correlate_template(..., normalize="full")`; equal to 1e-9); FFTs for long windows |
+| Search | in whole samples from the picks' nearest samples, so a refined `lag` can exceed `max_lag` by up to a sample; a peak on the edge is status 6 |
+| Components | correlation functions averaged, after moving them onto one lag grid where the picks fall at different fractions of a sample |
+| Subsample | a cosine through the peak and its two neighbours [@cespedes1995], exact for a peak shaped like a cosine; a parabola is biased by up to 0.05 samples at a quarter of the sampling rate. Where the cosine would peak above 1.01, the parabola, or the sample itself |
+| Overlapping traces | the one in which the pick is farthest from the ends |
+| Self-match | two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured (status 8) |
+
+On the synthetic example of the guide (picks off by 30 ms), the cross-correlation times recover the differential times of the exact picks far better than the noisy catalog times:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: synthetic waveforms and noisy picks (as in the guide)"
+import aseis
+import aseis.growclust as grow
+import aseis.waveform as wf
+import numpy as np
+from aseis import examples
+
+ex = examples.load()
+rng = np.random.default_rng(0)
+
+
+def wavelet(t, freq):
+    return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
+
+
+st = aseis.Stream()
+for event in ex.catalog:
+    start = event.preferred_origin().time - 5.0
+    t = np.arange(4000) / 100.0
+    arrivals = {}
+    for p in event.picks:
+        arrivals.setdefault(p.waveform_id.station_code, {})[p.phase_hint] = (
+            p.time - start
+        )
+    for sta, arrival in arrivals.items():
+        for comp, phase, freq in (("Z", "P", 5.0), ("N", "S", 3.0), ("E", "S", 3.0)):
+            x = 0.05 * rng.standard_normal(t.size)
+            if phase in arrival:
+                x += wavelet(t - arrival[phase], freq)
+            header = dict(
+                network="XX", station=sta, channel=f"HH{comp}",
+                sampling_rate=100.0, starttime=start,
+            )
+            st += aseis.Trace(x, header=header)
+catalog = ex.catalog.copy()
+for event in catalog:
+    for p in event.picks:
+        p.time += float(rng.normal(0.0, 0.03))
+filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+```
+
+```{python}
+cc = wf.correlation_differential_times(catalog, filtered)
+ct = grow.catalog_differential_times(catalog)
+key = ["event_id_1", "event_id_2", "network", "station", "phase"]
+exact = grow.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
+both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
+print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
+      f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
+```
+
+## Validation
+
+There is no compiled oracle: the tests run ObsPy itself on a copy of the same data, in CI on Linux, macOS and Windows. Tolerances, relative to the largest reference sample:
+
+| Method | Tolerance | Why |
+|---|---|---|
+| `detrend` simple/constant/demean, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `merge` | exact | same operations in the same order |
+| `taper` with hann, hamming, boxcar, triang, bartlett and cosine windows | 1e-15 | numpy's SIMD `cos` can differ by one ulp |
+| `filter` (Butterworth) | 1e-11 | numpy's SIMD `tan` can differ by one ulp; measured at most 1.5e-13 for orders up to 10 |
+| `detrend` linear | 1e-12 | closed form versus LAPACK; measured 2e-16 |
+| `detrend` polynomial (order up to 5) | 1e-9 | conditioning of `np.polyfit`; measured up to 1e-11 |
+| `taper` with exp/sin/pow/Bessel windows | 1e-13 | libm versus numpy |
+| float32 data | 8 float32 ulps of the largest input | ObsPy computes parts in float32 |
+
+Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
+
+## Differences from ObsPy
+
+- Methods return new objects; `inplace=True` changes the input. Empty traces come back as empty traces where ObsPy returns `None`.
+- `detrend("simple")` of a single sample gives 0, not NaN.
+- `integrate` of integer data accumulates in float64; ObsPy's int32 sums wrap around.
+- `filter` raises `ValueError` for non-finite frequencies, a zero sampling rate or more than 1000 corners, and returns an empty trace unchanged.
+- `Stream.merge` rejects an invalid `method` or `interpolation_samples` before merging, and puts merged traces first in a fixed order (ObsPy's order depends on reused object ids).
+- A stream method checks all traces before changing any.
+- `detrend("polynomial")` is numerically more accurate than `np.polyfit`; float32 data is processed in float64 and rounded once.
+
+`legacy_obspy=True` runs ObsPy's own code and reproduces it exactly. The full list, with tests and tolerances, is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-waveform/PORTING.md).
+
+## Performance
+
+Best of 5 runs, wall clock, seconds, on 16 CPUs (`crates/aseis-waveform/benches/bench_vs_obspy.py`, ObsPy 1.5.2, numpy 2.5.5). Compare **aseis default** with **ObsPy copy+op** (both leave the input unchanged: ObsPy's `st.copy().method(...)`, the copy timed) and **aseis in place** with **ObsPy in place** (on a fresh copy, not timed).
+
+| shape | method | ObsPy in place | ObsPy copy+op | aseis default, 1 thread | aseis default, all threads | aseis in place, 1 thread | aseis in place, all threads |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1 x 1e6 | detrend linear | 0.0430 | 0.0447 | 0.0021 | 0.0021 | 0.0018 | 0.0018 |
+| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
+| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0012 | 0.0012 | 0.0009 | 0.0009 |
+| 1 x 1e6 | filter bandpass zerophase | 0.0131 | 0.0138 | 0.0108 | 0.0108 | 0.0105 | 0.0105 |
+| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
+| 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
+| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
+| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
+| 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
+| 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
+| 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
+| 500 x 1e5 | taper 5% hann | 0.2285 | 0.3914 | 0.1979 | 0.0482 | 0.0442 | 0.0070 |
+| 500 x 1e5 | filter bandpass zerophase | 1.1209 | 1.3045 | 0.6714 | 0.0933 | 0.5405 | 0.0654 |
+| 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
+| 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
+| 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
+| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
+| 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
+
+Where aseis is not faster:
+
+- `normalize` of one trace in place, on one thread, ties with ObsPy: both are bound by the division of every sample.
+- `trim` with padding of one trace in place ties with ObsPy: both make one copy.
+- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s) and faster with all threads: aseis builds every padded trace before any input is released, so the output is fresh memory and costs page faults. A trim without padding makes no copy: the data are views, as in ObsPy.
+
+Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows. How the work is scheduled across threads is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-waveform/PORTING.md#speed).
+
+## Licence and attribution
+
+ObsPy is © The ObsPy Development Team, LGPL-3.0; SciPy and NumPy are © their developers, BSD-3-Clause. The Rust crate `aseis-waveform` names them in its `lib.rs` header and is distributed under aseis's GPL-3.0-only licence.
+
+## Limits
+
+- Only the methods in the table above are in Rust; `simulate`, `resample`, `decimate`, `interpolate`, `split`, `rotate`, `trigger`, `spectrogram`, `plot`, `write` and the rest are ObsPy's, unchanged.
+- `aseis.read` is `obspy.read`: file reading is ObsPy's.
+
+## References

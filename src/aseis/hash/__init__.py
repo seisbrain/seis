@@ -1,6 +1,6 @@
 """
 HASH (Hardebeck & Shearer) focal mechanisms from P-wave polarities and,
-optionally, S/P amplitude ratios, computed by the Rust rewrite. See
+optionally, S/P amplitude ratios. See
 `focal_mechanisms()` for catalogs (ObsPy, obsplus pydantic or event
 tables) and `focal_mechanisms_arrays()` for plain arrays;
 `focal_mechanism_inputs()` gives the arrays of a catalog. The environment

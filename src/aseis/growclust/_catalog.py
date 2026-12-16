@@ -181,7 +181,7 @@ def relocate(
 
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
     model, or GrowClust3D (Trugman et al., 2023) with a projection or
-    travel-time grids, both rewritten in Rust. For a plain events table use
+    travel-time grids. For a plain events table use
     `aseis.growclust.relocate_tables()`.
 
     Parameters

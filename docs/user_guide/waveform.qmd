@@ -2,12 +2,12 @@
 title: "Waveforms"
 ---
 
-`aseis.Trace` and `aseis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with their common processing methods in Rust. A stream's traces are processed in parallel.
+`aseis.Trace` and `aseis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with fast processing methods; a stream's traces are processed in parallel. Background, validation and licence: [About waveform processing](about/waveform.qmd).
 
 ::: {.callout-important}
 ## Methods return new objects
 
-ObsPy's processing methods change the trace in place. aseis's return a new `Trace` or `Stream` and leave the input, its stats and its processing history unchanged. Pass `inplace=True` to change the input instead; float64 data is then processed in its own memory, without a copy.
+ObsPy's processing methods change the trace in place. aseis's return a new `Trace` or `Stream` and leave the input unchanged. Pass `inplace=True` to change the input instead.
 
 ```python
 st = st.filter("bandpass", freqmin=1, freqmax=10)   # aseis
@@ -15,9 +15,7 @@ st.filter("bandpass", freqmin=1, freqmax=10, inplace=True)  # or, like ObsPy
 ```
 :::
 
-[Methods in Rust](#methods) · [Differences from ObsPy](#differences-from-obspy)
-
-## Example
+## Process a stream
 
 ```{python}
 import aseis
@@ -28,14 +26,15 @@ out = (
     .taper(0.05)
     .filter("bandpass", freqmin=2.0, freqmax=15.0)  # causal: zerophase=False
 )
-print(type(out).__name__, type(out[0]).__name__)
-print(out[0].stats.processing[-1])
+print(type(out).__name__, out[0].stats.processing[-1])
 print("input unchanged:", st[0].stats.get("processing") is None)
 ```
 
-The filter is causal, the default, because picks often follow. A zero-phase filter (`zerophase=True`) spreads an onset's energy to before it and makes picks early; keep it for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking), and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers) on tapers longer than a picker's warm-up.
+Use a causal filter (the default) before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep `zerophase=True` for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
 
-`aseis.Trace` and `aseis.Stream` are subclasses, so ObsPy functions, plotting, writing and the methods aseis does not override work as before. Convert either way without copying data:
+Every ObsPy method, argument, plot and writer works. `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)) are fast; other options of these methods (Chebyshev and FIR filters, spline detrend, some windows) run ObsPy's code, on a copy unless `inplace=True`.
+
+## Convert to and from ObsPy
 
 ```{python}
 import obspy
@@ -48,27 +47,9 @@ back = wf.to_obspy(st)          # plain ObsPy objects, same arrays
 print(st[0].data is plain[0].data, back[0].data is plain[0].data)
 ```
 
-## Methods
+## Cut half-open time windows
 
-**Original:** ObsPy 1.5.2 (LGPL-3.0) and the SciPy [@virtanen2020] filters and windows it calls (BSD-3-Clause) · **In Rust:** `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)), and [cross-correlation differential times](#cross-correlation-differential-times)
-
-Each takes ObsPy's arguments plus `inplace=False` and `legacy_obspy=False`. The result's `stats.processing` entry is ObsPy's.
-
-| Method | In Rust | Runs ObsPy's code |
-|---|---|---|
-| `detrend` | `simple`, `linear`/`constant`/`demean` with `bp`, `polynomial` | `spline`; masked arrays |
-| `taper` | `hann`, `hamming`, `blackman`, `blackmanharris`, `nuttall`, `flattop`, `barthann`, `bartlett`, `bohman`, `boxcar`, `parzen`, `triang`, `kaiser`, `gaussian`, `general_gaussian`, `cosine`; `sym`, `side`, `max_length` | `chebwin`, `dpss`, others |
-| `filter` | Butterworth `bandpass`, `bandstop`, `lowpass`, `highpass`, `corners`, `zerophase` | Chebyshev, FIR, other `ftype` |
-| `differentiate`, `integrate` | `gradient`, `cumtrapz` | `spline`; masked arrays |
-| `normalize` | `norm`, `Stream.normalize(global_max)` | masked arrays with infinite samples |
-| `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
-| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`{.gd-no-link}; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
-
-float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code. Where ObsPy's code runs, it runs on a copy unless `inplace=True`. ObsPy's own code calling these methods (for example `resample`, `decimate`, `Stream.cutout`) gets `inplace=True`, as it expects.
-
-## Time windows
-
-`trim` and `slice` keep the samples nearest their bounds by default (`nearest_sample=True`), so a sample just past the end can be kept. `nearest_sample=False` keeps only the samples inside the bounds, both included. For a half-open window `[t1, t2)`, as when cutting a day into hours, use `nearest_sample=False` and drop a last sample that falls exactly on `t2`:
+`trim` and `slice` keep the samples nearest their bounds by default (`nearest_sample=True`), so a sample just past the end can be kept. For a half-open window `[t1, t2)`, as when cutting a day into hours, use `nearest_sample=False` (both bounds included) and drop a last sample that falls exactly on `t2`:
 
 ```{python}
 import numpy as np
@@ -82,16 +63,15 @@ for offset in (0.0, 4e-6):  # a sample grid on t1, and one 4 µs late
     part = tr.trim(t1, t2, nearest_sample=False)       # t1 <= t <= t2
     if part.stats.npts and part.stats.endtime == t2:   # drop a sample on t2
         part = part.trim(endtime=t2 - part.stats.delta, nearest_sample=False)
-    print(f"grid {offset * 1e6:.0f} µs late: default {nearest.stats.npts} samples "
-          f"to {nearest.stats.endtime - t2:+.6f} s from t2; half-open "
-          f"{part.stats.npts} samples to {part.stats.endtime - t2:+.6f} s")
+    print(f"grid {offset * 1e6:.0f} µs late: default {nearest.stats.npts} samples, "
+          f"half-open {part.stats.npts}, ending {part.stats.endtime - t2:+.6f} s from t2")
 ```
 
-The default keeps 21 samples on both grids, the last on or after `t2`; the half-open window keeps 20, all before it. As in ObsPy, bounds are compared after rounding to 10⁻⁷ of a sample, so on very slow channels a sample a few microseconds from a bound counts as on it (at 0.01 Hz, 4 µs is 4 × 10⁻⁸ of a sample).
+As in ObsPy, bounds are compared after rounding to 10⁻⁷ of a sample, so on very slow channels a sample a few microseconds from a bound counts as on it.
 
-## Overlaps and sample grids
+## Merge overlapping traces
 
-`Stream.get_gaps` counts an overlap in samples, so two copies of the same data, one a fraction of a sample off the other's grid, look the same as two aligned copies. `merge(method=-1)` merges overlapping traces of one id only where their overlapping samples are equal and their grids agree within `misalignment_threshold` (a positive fraction of a sample, 0.01 by default). So when two traces that `get_gaps` shows overlapping stay apart after the merge, their samples conflict or their grids are offset (traces separated by a gap stay apart too). A threshold smaller than the default finds offsets the default merges away:
+`merge(method=-1)` merges overlapping traces of one id only where their overlapping samples are equal and their sample grids agree within `misalignment_threshold` (a fraction of a sample, 0.01 by default). `get_gaps` counts overlaps in samples, so it cannot tell an aligned duplicate from one a fraction of a sample off. If traces that overlap stay apart after a merge, their samples conflict or their grids are offset. A smaller threshold finds offsets the default merges away:
 
 ```{python}
 x = np.random.default_rng(0).normal(size=3000)
@@ -102,40 +82,34 @@ for shift in (0.0, 1e-4):  # the second copy on the grid, or 0.1 ms (1% of a sam
     b = aseis.Trace(x[1500:], header={"station": "A", "sampling_rate": 100.0,
                                       "starttime": t0 + 15.0 + shift})
     pair = aseis.Stream([a, b])
-    overlap = -pair.get_gaps()[0][-1]  # get_gaps gives overlaps as negative gaps
     counts = [len(pair.merge(method=-1, misalignment_threshold=m))
               for m in (0.01, 0.001)]
-    print(f"shift {shift} s: overlap {overlap} samples, traces after merge "
-          f"(threshold 0.01, 0.001): {counts}")
+    print(f"shift {shift} s: traces after merge (threshold 0.01, 0.001): {counts}")
 ```
 
-Both overlaps are 500 samples. With the default threshold both pairs merge; at 0.001 the offset pair stays two traces. Its time offset is `(b.stats.starttime - a.stats.starttime) % a.stats.delta`, here 0.1 ms.
-
-To keep both clocks instead of merging, check that the overlap is a duplicate (the same values at the nearest samples) and drop it from the later trace on that trace's own grid:
+The grid offset is `(b.stats.starttime - a.stats.starttime) % a.stats.delta`. To keep both clocks instead, check that the overlap is a duplicate and drop it from the later trace on that trace's own grid:
 
 ```{python}
 # a and b: the pair 0.1 ms off the grid, from the loop above
 n = round((a.stats.endtime - b.stats.starttime) / a.stats.delta) + 1  # b's samples to a's end
 first, second = a.data[-n:], b.data[:n]
 duplicate = (not np.ma.is_masked(first) and not np.ma.is_masked(second)
-             and np.array_equal(first, second))  # the overlap repeats a's samples
+             and np.array_equal(first, second))
 if not duplicate:
     raise ValueError("the overlap conflicts: compare the traces before choosing")
 tail = b.copy().trim(starttime=b.stats.starttime + n * b.stats.delta,
                      nearest_sample=False)
 clean = aseis.Stream([a, tail])
-offset = (tail.stats.starttime - a.stats.starttime) % a.stats.delta
-print(f"dropped {n} samples; tail starts {tail.stats.starttime}, "
-      f"{offset * 1e3:.1f} ms off a's grid; gaps and overlaps: {clean.get_gaps()}")
+print(f"dropped {n} samples; gaps and overlaps left: {clean.get_gaps()}")
 ```
 
-The tail starts on its own grid, 0.1 ms after a's, so each sample keeps its recorded time, and the stream has no overlap left. Samples that differ in the overlap, or masked ones (gaps a merge filled), are not a duplicate: compare the traces before choosing one.
+Samples that differ in the overlap, or masked ones (gaps a merge filled), are not a duplicate: compare the traces before choosing one.
 
 ## Cross-correlation differential times
 
-`wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `grow.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004], and returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
+`wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `grow.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
 
-It measures the stream as given, so filter first, and split a stream with gaps before (`st.split()`), as filters refuse masked data. A zero-phase filter (`zerophase=True`) adds no phase delay, so the arrivals stay near their picks. A causal filter delays each frequency by its own amount, which moves arrivals later in their windows and shifts events with different spectra differently.
+Filter first, with `zerophase=True` so that arrivals stay near their picks, and split a stream with gaps (`st.split()`), as filters refuse masked data.
 
 ```{python}
 #| code-fold: true
@@ -187,62 +161,47 @@ import pandas as pd
 
 filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
 cc = wf.correlation_differential_times(catalog, filtered)
-cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
-```
-
-`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it. Compared with the differential times of the exact, noise-free picks at the same starting origins, which the noisy picks should reproduce:
-
-```{python}
 ct = grow.catalog_differential_times(catalog)
-key = ["event_id_1", "event_id_2", "network", "station", "phase"]
-exact = grow.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
-both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
-print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
-      f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
-
 relocated = grow.relocate(
     catalog, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
 )
+cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
-| Choice | Default | Keywords |
+`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust selects on `cc` (`min_cc`).
+
+| Choice | Default | Keyword |
 |---|---|---|
-| Window | 0.25 s before to 1 s after each pick, from the same trace for both events | `pre`, `post` |
-| Search | Delays up to ±0.3 s, in whole samples from the picks' nearest samples (the refined `lag` can exceed it by up to a sample); a peak on the edge is a failure (status 6), not a measurement | `max_lag` |
-| Channels | P on the vertical (`Z`), S on the horizontals (`N`, `E`, `1`, `2`) that both events have | `channels={"P": "Z", "S": "NE12"}` |
-| Components | Their correlation functions are averaged before the peak is found (moved onto one lag grid first where the picks fall at different fractions of a sample); `"best"` takes the component with the highest peak | `combine="mean"` |
-| Subsample | A cosine through the peak and its two neighbours [@cespedes1995], exact for a correlation peak shaped like a cosine; a parabola is biased by up to 0.05 samples at a quarter of the sampling rate. Where the cosine would peak above 1.01, the parabola, or the sample itself | |
-| Sign | Only positive peaks; a negative peak (reversed polarity) is a failure (status 7) | `allow_negative` |
-| Weight | `weight` is `cc²` (HypoDD's data weight); GrowClust selects on `cc` (`min_cc`) | |
+| Window | 0.25 s before to 1 s after each pick | `pre`, `post` |
+| Search | delays up to ±0.3 s; a peak on the edge is a failure | `max_lag` |
+| Channels | P on `Z`, S on the horizontals (`N`, `E`, `1`, `2`) both events have | `channels={"P": "Z", "S": "NE12"}` |
+| Components | correlation functions averaged before the peak is found; `"best"` takes the highest peak | `combine="mean"` |
+| Sign | positive peaks only; a negative peak (reversed polarity) is a failure | `allow_negative` |
 
-: Measurement choices {tbl-colwidths="[16,64,20]"}
+: Measurement choices {tbl-colwidths="[16,60,24]"}
 
-- The correlation coefficient is Pearson's for each delay, both windows demeaned (ObsPy's `correlate_template(..., normalize="full")`; equal to 1e-9). Long windows use FFTs.
-- Pairs without a trace of the channels at both events, windows that leave a trace or cross a gap (masked traces are split at their gaps) and traces of different sampling rates are left out, with one `MissingWaveformWarning` that counts them. `wf.CORRELATION_STATUS` lists the reasons; `wf.correlation_differential_times_arrays` returns them per row.
-- A trace belongs to a pick if it matches its network, station and component letter and holds the pick time; the pick's location and band (`HH` of `HHZ`) are matched when the pick has them. Of overlapping traces, the one in which the pick is farthest from the ends is used.
-- Two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured (status 8): the window would match itself.
-- Rows are computed in parallel; the results do not depend on the thread count. 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement; lags agree to 1e-15 s).
+A trace belongs to a pick if it matches its network, station and component letter and holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](about/waveform.qmd#cross-correlation).
 
-### Pairs left out
+### Find the pairs left out
 
-The table holds only the pairs measured. `MissingWaveformWarning` counts the pairs without usable waveforms (statuses 1 to 4); pairs whose correlation failed (statuses 5 to 8, most often a peak at `max_lag`, status 6) are left out without a warning. The pairs tried are those of `aseis.growclust.catalog_differential_times`, so the difference counts both. Here S of one station has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (no trace of the channels at both events, a window that leaves a trace or crosses a gap, different sampling rates); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings
 
-pairs = grow.catalog_differential_times(catalog)  # the pairs tried
 partial = aseis.Stream([tr for tr in filtered
                         if tr.stats.station != "S003" or tr.stats.channel == "HHZ"])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", wf.MissingWaveformWarning)
     narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)
-print(f"{len(pairs)} tried, {len(narrow)} measured")
+print(f"{len(ct)} tried, {len(narrow)} measured")
 print(*(str(w.message) for w in caught))
 ```
 
-The other pairs failed the correlation. Measured again with the default ±0.3 s, most come back, with lags from about 0.05 s out: their peak lay at the edge (the search is in whole samples from the picks' nearest samples, so a refined lag can fall a little inside the limit):
+Most of the rest come back with the default ±0.3 s. A lag found only by a wider search is worth a look: a large one often means a wrong pick or a skipped cycle.
 
 ```{python}
+key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", wf.MissingWaveformWarning)  # counted above
     wide = wf.correlation_differential_times(catalog, partial)
@@ -252,11 +211,9 @@ lag = recovered["lag"].abs()
 print(f"{len(recovered)} recovered, |lag| {lag.min():.3f} to {lag.max():.3f} s")
 ```
 
-A lag found only by a wider search is worth a look: a large one often means a wrong pick or a skipped cycle. The catalog function gives these counts in aggregate; `aseis.waveform.correlation_differential_times_arrays` gives each row's status.
+### Check the measurements
 
-### Quality checks
-
-Check the measurements before relocating with them. A coefficient means little until compared with that of noise: measure windows before each event's first arrival (here all picks moved to 3 s before the origin time, so no window holds signal) and keep coefficients above most of theirs. Then count the stations that link each event pair:
+A coefficient means little until compared with that of noise. Measure windows before each event's first arrival, keep coefficients above most of theirs, then count the stations that link each event pair:
 
 ```{python}
 noise = catalog.copy()
@@ -268,11 +225,11 @@ threshold = null["cc"].quantile(0.99)
 good = cc[cc["cc"] >= threshold]
 print(f"noise cc 99th percentile {threshold:.2f}: {len(good)} of {len(cc)} kept")
 pair, station = ["event_id_1", "event_id_2"], ["network", "station"]
-links = good.drop_duplicates([*pair, *station]).groupby(pair).size()  # stations per pair
+links = good.drop_duplicates([*pair, *station]).groupby(pair).size()
 print(f"event pairs linked by fewer than 4 stations: {(links < 4).sum()} of {len(links)}")
 ```
 
-Differential times of three events at one station and phase must close: dt(a, b) + dt(b, c) = dt(a, c). Pairs run from the earlier event in the catalog to the later, so each triangle is found once. A misfit of a sample or more (10 ms here) is worth inspecting:
+Differential times of three events at one station and phase must close: dt(a, b) + dt(b, c) = dt(a, c). A misfit of a sample or more is worth inspecting:
 
 ```{python}
 cols = ["event_id_1", "event_id_2", "network", "station", "phase", "dt"]
@@ -286,75 +243,29 @@ print(f"{len(tri)} triangles: median misfit {misfit.median() * 1e3:.2f} ms, "
       f"largest {misfit.max() * 1e3:.2f} ms")
 ```
 
-To run the original programs, write a dt.cc with `hdd.io.write_dt_cc` (`import aseis.hypodd as hdd`): integer event ids in `id_1` and `id_2`, the same numbers as in the event file you write with it, `origin_time_correction` 0, and `dt` as above (travel time of event 1 minus event 2). `aio.number_events` (`import aseis.io as aio`) gives the numbers of a catalog's events. dt.cc has no network column, so station codes must be unique across networks. HypoDD reads `weight` from the third column, GrowClust reads `cc` there, so give each program its own file:
+### Write dt.cc for the original programs
+
+Number the events as in the event file you write with it (`aio.number_events`), then write one file per program: HypoDD reads `weight` from the third column, GrowClust reads `cc` there. dt.cc has no network column, so station codes must be unique across networks.
 
 ```python
-_, ids = aio.number_events(catalog)  # the numbers of your event file
+import aseis.hypodd as hdd
+import aseis.io as aio
+
+_, ids = aio.number_events(catalog)
 numbered = cc.assign(id_1=cc.event_id_1.map(ids), id_2=cc.event_id_2.map(ids))
 hdd.io.write_dt_cc("dt.cc", numbered)                                    # HypoDD
 hdd.io.write_dt_cc("xcordata.txt", numbered.assign(weight=numbered.cc))  # GrowClust, tdif_fmt 12
 ```
 
-## Speed
+## Coming from ObsPy
 
-Best of 5 runs, wall clock, seconds, on 16 CPUs; compare **aseis default** with **ObsPy copy+op** (both leave the input unchanged) and **aseis in place** with **ObsPy in place**.
+| ObsPy | aseis |
+|---|---|
+| methods change the trace and return it | return a new object; `inplace=True` changes the input |
+| `detrend`, `taper`, `differentiate`, `integrate` of an empty trace return `None` | return the empty trace |
+| a stream method fails part way | checks every trace before changing any |
+| bad `filter` frequencies, sampling rate 0, bad `merge` method | `ValueError` before any work |
 
-::: {.callout-note collapse="true" title="How it was measured"}
-Measured with `crates/aseis-waveform/benches/bench_vs_obspy.py` (ObsPy 1.5.2, numpy 2.5.5). Four columns compare like with like:
-
-- **ObsPy in place**: ObsPy's method on a fresh copy of the stream, the copy not timed. This is how ObsPy works.
-- **ObsPy copy+op**: `st.copy().method(...)`, the copy timed too. This gives what aseis's default gives: a new stream, the input unchanged.
-- **aseis default** (`inplace=False`): compare with ObsPy copy+op.
-- **aseis in place** (`inplace=True`, on a fresh copy not timed): compare with ObsPy in place.
-
-The aseis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`).
-:::
-
-| shape | method | ObsPy in place | ObsPy copy+op | aseis default, 1 thread | aseis default, all threads | aseis in place, 1 thread | aseis in place, all threads |
-|---|---|---:|---:|---:|---:|---:|---:|
-| 1 x 1e6 | detrend linear | 0.0430 | 0.0447 | 0.0021 | 0.0021 | 0.0018 | 0.0018 |
-| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
-| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0012 | 0.0012 | 0.0009 | 0.0009 |
-| 1 x 1e6 | filter bandpass zerophase | 0.0131 | 0.0138 | 0.0108 | 0.0108 | 0.0105 | 0.0105 |
-| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
-| 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
-| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
-| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
-| 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
-| 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
-| 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
-| 500 x 1e5 | taper 5% hann | 0.2285 | 0.3914 | 0.1979 | 0.0482 | 0.0442 | 0.0070 |
-| 500 x 1e5 | filter bandpass zerophase | 1.1209 | 1.3045 | 0.6714 | 0.0933 | 0.5405 | 0.0654 |
-| 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
-| 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
-| 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
-| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
-| 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
-
-::: {.callout-note collapse="true" title="How the work is scheduled"}
-- Traces run in parallel.
-- A default call writes each output in one pass from the input into a new, uninitialised array: `normalize` divides into it and `taper` copies the middle and multiplies the ends (both for unmasked, contiguous float64 data; other inputs are converted to float64 first), and trim/slice copy runs and write the fill.
-- Within a pool, the element-wise work (`normalize`, `taper` and its cosine windows, and the conversion of a copy to float64) also splits a long trace (from 2 x 65,536 samples) across threads; each sample is computed as it is without splitting, so results do not depend on the thread count.
-- Calls with fewer than 65,536 samples in all and calls on a one-thread pool run on the calling thread, and so do single-trace calls other than `normalize` and `Stream.normalize(global_max=True)`: in the benchmark, sending one trace to the pool for `taper` or `detrend` cost more than splitting it saved. Handing these to the pool would only move the data to another core.
-- Stats are copied by a deep copy that shares strings and numbers, about four times faster than `copy.deepcopy`. On 500 short traces, copying stats was more than half the Python overhead.
-:::
-
-Where aseis is not faster:
-
-- `normalize` of one trace in place, on one thread, ties with ObsPy (0.9 to 1.0 ms against 0.9 ms across runs). Both are bound by the division of every sample (wider SIMD does not help: measured 0.47 ms with SSE2, AVX2 or AVX-512 for 10^6 samples), and finding the peak takes one pass.
-- `trim` with padding of one trace in place ties with ObsPy (0.5 to 0.6 ms each across runs): both make one copy.
-- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s); with all threads it is faster. ObsPy pads one trace at a time, so each old array is freed before the next one is allocated and the allocator reuses the memory. aseis builds every padded trace in one call before any input is released, so the 400 MB of output is fresh memory, and touching it costs about 100,000 page faults (about 1 µs each; counted with `getrusage`). A trim without padding, in place, makes no copy at all: the data are views, as in ObsPy.
-
-## Differences from ObsPy
-
-- Methods return new objects (above). Empty traces come back as empty traces where ObsPy returns `None`.
-- `detrend("simple")` of a single sample gives 0, not NaN.
-- `integrate` of integer data accumulates in float64; ObsPy's int32 sums wrap around.
-- `filter` raises `ValueError` for non-finite frequencies, a zero sampling rate or more than 1000 corners, and returns an empty trace unchanged.
-- `Stream.merge` rejects an invalid `method` or `interpolation_samples` before merging, and puts merged traces first in a fixed order (ObsPy's order depends on reused object ids).
-- A stream method checks all traces before changing any.
-- `detrend("polynomial")` is numerically more accurate than `np.polyfit`; filters agree with ObsPy to about 1e-13.
-
-`legacy_obspy=True` runs ObsPy's own code and reproduces it exactly. The full list, with tests and tolerances, is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-waveform/PORTING.md).
+`legacy_obspy=True` runs ObsPy's own code. All differences: [About waveform processing](about/waveform.qmd#differences-from-obspy).
 
 ## References

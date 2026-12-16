@@ -294,7 +294,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
 
 class OctoAssociator:
     """
-    PyOcto's associator, computed by the port.
+    PyOcto's associator, with PyOcto's interface and units (km, km/s).
 
     Takes PyOcto 0.2.2's arguments (see its documentation for their
     meanings) plus ``legacy_pyocto``.

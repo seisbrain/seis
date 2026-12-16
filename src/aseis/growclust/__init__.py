@@ -1,6 +1,6 @@
 """
 GrowClust (Trugman & Shearer, 2017) and GrowClust3D (Trugman et al., 2023)
-relative relocation from differential times, computed by the Rust rewrite.
+relative relocation from differential times.
 
 `relocate_tables()` works on plain tables (events, stations,
 differential times) and returns a result table; `relocate()` wraps it

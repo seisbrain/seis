@@ -1,13 +1,15 @@
 ---
 title: "HASH"
-tbl-colwidths: [30, 9, 19, 42]
+tbl-colwidths: [30, 20, 50]
 ---
 
 `aseis.hash.focal_mechanisms` finds double-couple focal mechanisms from P polarities and optional S/P ratios, with uncertainties and quality grades [@hardebeck2002; @hardebeck2003].
 
-## Example
+Background, validation and licence: [About HASH](about/hash.qmd).
 
-Locate first. The example events share one mechanism, strike/dip/rake 30/60/90 (auxiliary plane 210/30/90):
+## Find mechanisms for a catalog
+
+Locate first; the example events share one mechanism, strike/dip/rake 30/60/90:
 
 ```{python}
 import aseis.hash as ahash
@@ -23,7 +25,7 @@ print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
 print(fm.comments[0].text)
 ```
 
-The dip misfit is within the reported uncertainty. Lower hemisphere; filled: up, open: down:
+Lower hemisphere; filled: up, open: down:
 
 ```{python}
 #| code-fold: true
@@ -73,59 +75,37 @@ for ax, (s, d, r), title in [
 plt.show()
 ```
 
-**Original:** HASH v1.2, Jeanne Hardebeck and Peter Shearer (USGS), public domain [@hardebeck2008hash] · **Not included:** the output files (the sample drivers' input files are read by [`aseis.io.hash`](#hashs-example-files)) · [Differences](#differences-from-the-original)
-
-- **Rays:** traced in `velocity_models`; without them, each arrival's azimuth and takeoff angle (no `stations` needed).
 - **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a polarity; non-`impulsive` onsets get half weight.
-- **S/P ratios:** `sp_ratios`, a DataFrame of `event_id`, `network`, `station`, `sp_ratio` (linear, station-corrected; see [S/P ratios](#sp-ratios)).
-- **Signature:** [`aseis.hash.focal_mechanisms`](../reference/hash.focal_mechanisms.qmd).
+- **Rays:** traced in `velocity_models` (one or several 1D models, cycled through the trials); without them, each arrival's azimuth and takeoff angle are used and no `stations` are needed.
+- **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
 
-## Configuration
+## Choose the main options
 
-`None` takes the value in `aseis.hash.DEFAULTS`; see also [Results and inplace](basics.qmd#results-and-inplace).
+`None` takes the value in `aseis.hash.DEFAULTS` ([Results and inplace](basics.qmd#results-and-inplace)).
 
-| Option | Default | Original | Meaning |
-|---|---|---|---|
-| `sp_ratios` | None | S/P amplitude file (hash_driver3) | S/P ratios; then only impulsive polarities count. |
-| `min_observations` | 8 | `npolmin` | Fewest polarities plus S/P ratios. |
-| `max_azimuthal_gap` | 90 | `max_agap` | Largest azimuthal gap (°). |
-| `n_trials` | 30 | `nmc` | Monte-Carlo ray trials; the first unperturbed. |
-| `seed` | 0 | none | Random seed. |
+| Option | Default | Meaning |
+|---|---|---|
+| `min_observations` | 8 | Fewest polarities plus S/P ratios. |
+| `max_azimuthal_gap` | 90 | Largest azimuthal gap (°). |
+| `max_takeoff_gap` | 60 | Largest takeoff gap (°). |
+| `max_distance` | 120000 | Largest source-station distance (m). |
+| `bad_fraction` | 0.1 | Assumed fraction of wrong polarities. |
+| `n_trials` | 30 | Monte-Carlo ray trials; the first is unperturbed. |
+| `seed` | 0 | Random seed. |
 
-::: {.callout-note collapse="true" title="All 18 options"}
-| Option | Default | Original | Meaning |
-|---|---|---|---|
-| `sp_ratios` | None | S/P amplitude file (hash_driver3) | S/P ratios; then only impulsive polarities count. |
-| `min_observations` | 8 | `npolmin` | Fewest polarities plus S/P ratios. |
-| `max_azimuthal_gap` | 90 | `max_agap` | Largest azimuthal gap (°). |
-| `max_takeoff_gap` | 60 | `max_pgap` | Largest takeoff gap (°). |
-| `grid_spacing` | 5 | `dang` | Trial mechanism grid spacing (°, ≥ 1). |
-| `n_trials` | 30 | `nmc` | Monte-Carlo ray trials; the first unperturbed. |
-| `max_mechanisms` | 500 | `nmax0` | Most acceptable mechanisms kept (random subset beyond). |
-| `bad_fraction` | 0.1 | `badfrac` | Assumed fraction of wrong polarities. |
-| `max_distance` | 120000 | `delmax` | Largest source-station distance (m). |
-| `cutoff_angle` | 45 | `cangle` | Angle (°) within which mechanisms add to a solution's probability. |
-| `min_multiple_probability` | 0.1 | `prob_max` | Smallest probability of a further solution. |
-| `sp_noise` | 0.3 | `qbadfac` | Noise of log10 S/P ratios. |
-| `azimuth_uncertainty` | 5 | `sazi` | Azimuth standard deviation without models (°). |
-| `takeoff_uncertainty` | 10 | `sthe` | Takeoff standard deviation without models, unless the arrival has one (°). |
-| `depth_uncertainty` | 1000 | `sez` | Depth standard deviation with models, unless the origin has one (m). |
-| `max_depth` | 100000 | `dep2` | Deepest takeoff-table source (m below sea level); deeper events skipped. |
-| `seed` | 0 | none | Random seed. |
-| `legacy_hash_v12` | False | none | Reproduce v1.2's gap, misfit and probability bugs. |
-:::
+Every option, with its unit, is in [`aseis.hash.focal_mechanisms`](../reference/hash.focal_mechanisms.qmd).
 
-## Results
+## Read the results
 
-- **Mechanisms:** one `FocalMechanism` per solution, the likeliest preferred; plane 1 is the preferred plane (polarities cannot tell the fault).
+- **Mechanisms:** one `FocalMechanism` per solution, the likeliest preferred. Nodal plane 1 is the solution, plane 2 its auxiliary plane (polarities cannot tell which is the fault).
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction), `station_distribution_ratio`.
-- **Comment:** grade (A–D), probability, plane uncertainties (°), takeoff gap, acceptable mechanisms, S/P count and misfit.
-- **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed in a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`; all subclass `aseis.hash.HashWarning` ([warnings](basics.qmd#warnings)).
+- **Comment:** quality grade (A–D), probability, plane uncertainties (°), takeoff gap, number of acceptable mechanisms, and with S/P ratios their count and misfit.
+- **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
+- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, all subclasses of `aseis.hash.HashWarning` ([Warnings](basics.qmd#warnings)).
 
-## Inputs as numbers
+## Get the statistics as numbers
 
-`focal_mechanisms` turns a catalog into arrays and runs `focal_mechanisms_arrays` on them. `focal_mechanism_inputs` returns those arrays, selected the same way and with the events' ids, so every statistic of the comment is also a named array:
+`focal_mechanism_inputs` returns the arrays `focal_mechanisms` would run on, with the events' ids; `focal_mechanisms_arrays` then gives every statistic of the comment as a named array. Pass it the same search options:
 
 ```{python}
 inputs = ahash.focal_mechanism_inputs(located, ex.inventory, ex.model)
@@ -133,22 +113,22 @@ out = ahash.focal_mechanisms_arrays(**inputs)
 print(out["event_id"][0], out["quality"][0], out["probability"][0], out["takeoff_gap"][0])
 ```
 
-Per event: `event_id`, `status` (see `aseis.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`; per solution (`solution_event`): the planes, `probability`, the plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio` and `solution_quality`. Pass the search options of the `focal_mechanisms` call to `focal_mechanisms_arrays`.
+Per event: `event_id`, `status` (`aseis.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`. Per solution (`solution_event`): the planes, `probability`, plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio`, `solution_quality`.
 
-## S/P ratios
+## Add S/P ratios {#sp-ratios}
 
-The two layers take S/P ratios in different units:
+With S/P ratios, only impulsive polarities count. The two layers take them in different units:
 
 | Layer | Input | Unit |
 |---|---|---|
-| `focal_mechanisms` | `sp_ratios` table, column `sp_ratio` | linear S/P amplitude ratio, station-corrected |
-| `focal_mechanisms_arrays` | `log_sp_ratio`, where `polarity` is 0 | log10 of the same ratio |
+| `focal_mechanisms` | `sp_ratios` DataFrame: `event_id`, `network`, `station`, `sp_ratio` | linear S/P amplitude ratio, station-corrected |
+| `focal_mechanisms_arrays` | `log_sp_ratio` where `polarity` is 0, with `use_sp_ratios=True` | log10 of the same ratio |
 
-hash_driver3 prepares them from P and S amplitudes and their noise: it keeps a station when the P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise` and `S / S noise`) are at least `ratmin` (3 in example 3), and the station has a correction `c` (log10), and it uses `log_sp_ratio = log10(S / |P|) - c`. For the catalog layer, give `sp_ratio = 10 ** log_sp_ratio`.
+To prepare them as HASH's example 3 does, keep a station when its P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise`, `S / S noise`) are at least 3, and it has a log10 correction `c`; then `log_sp_ratio = log10(S / |P|) - c` and `sp_ratio = 10 ** log_sp_ratio`.
 
-## HASH's example files
+## Run HASH's input files {#hashs-example-files}
 
-`aseis.io.hash` reads the input files of HASH's sample drivers into DataFrames. These cells use three files of the HASH distribution; download them into your working directory: [north1.phase](data/hash/north1.phase), [scsn.reverse](data/hash/scsn.reverse), [example1.out](data/hash/example1.out).
+`aseis.io.hash` reads the input files of HASH's sample drivers into DataFrames. Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse).
 
 ```{python}
 #| echo: false
@@ -158,30 +138,19 @@ os.chdir("data/hash")
 ```
 
 ```{python}
-from pathlib import Path
-
 import aseis.io as aio
 
 events, picks = aio.hash.read_fpfit_phase("north1.phase")
-print(Path("north1.phase").read_text().splitlines()[1])
+reversals = aio.hash.read_reversals("scsn.reverse")
+fixed = aio.hash.apply_reversals(picks, events, reversals)  # by station and date
+print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
 picks.iloc[0]
 ```
 
-The card above is station `IR2`, `I` (unused), `P`, polarity `D` (down), weight `0` (impulsive; 1 is emergent and HASH skips 2 to 4), distance 25.8 km (`f4.1` in columns 59-62, no decimal point so one implied decimal; read as 25800 m), takeoff angle 121° (from the downward vertical, as aseis takes it; HASH works with 180 − 121), azimuth 51°, and the uncertainties of the takeoff angle (10°) and azimuth (1°). The last 139 cards of the file leave the uncertainties blank: they are NaN here, and HASH reads 0, no perturbation.
-
-The polarity reversal file lists stations whose polarity was reversed on a range of days. `apply_reversals` swaps the polarities as HASH's CHECK_POL does, by station and the event's date:
-
-```{python}
-reversals = aio.hash.read_reversals("scsn.reverse")
-fixed = aio.hash.apply_reversals(picks, events, reversals)
-print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
-```
-
-Example 1 (hash_driver1 with `example1.inp`) from these tables, compared with HASH's `example1.out`:
+Distances are in m and takeoff angles from the downward vertical; blank uncertainties are NaN, where HASH reads 0 (no perturbation). Run them through `focal_mechanisms_arrays` with example 1's controls:
 
 ```{python}
 import numpy as np
-from obspy.imaging.beachball import aux_plane
 
 polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
 use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
@@ -198,14 +167,9 @@ out = ahash.focal_mechanisms_arrays(
     event_id=events["event_id"].to_numpy(),
     max_output=300,  # example1.inp's maxout
     min_multiple_probability=0.25,
-    legacy_hash_v12=True,
 )
-hash_out = Path("example1.out").read_text().splitlines()[0].split()
-print("HASH: ", hash_out[0], "/".join(hash_out[21:24]), "quality", hash_out[28])
-sdr = [out[k][0] for k in ("strike", "dip", "rake")]  # the first event's solution
-aux = aux_plane(*sdr)
-print("aseis:", out["event_id"][0], "/".join(f"{x:.0f}" for x in sdr), "quality", out["quality"][0])
-print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
+sdr = "/".join(f"{out[k][0]:.0f}" for k in ("strike", "dip", "rake"))
+print(out["event_id"][0], sdr, "quality", out["quality"][0])
 ```
 
 ```{python}
@@ -213,37 +177,15 @@ print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
 os.chdir("../..")
 ```
 
-Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events.
+Weights 2 to 4 are skipped, as HASH does. The other readers: `read_scedc_phase` (`north2.phase`), `read_amplitudes`, `read_corrections`, `read_stations`, `read_stations_5char` and `read_velocity`; the phase, station and velocity files are also kinds of [`aseis.io`](io.qmd). HASH's controls as keywords: [About HASH](about/hash.qmd#controls-of-the-original).
 
-The other files: `read_scedc_phase` (`north2.phase`, drivers 2 and 3), `read_amplitudes` (`north3.amp`), `read_corrections` (`north3.statcor`), `read_stations` and `read_stations_5char` (`scsn.stations`, `scsn.stations_5char`) and `read_velocity` (`vz.*`). The phase, station and velocity files are also kinds of `aseis.io` (`aio.read_events`, `aio.read_stations`, `aio.read_velocity_model(..., vp_vs=1.73)`); the columns are those of the drivers' Fortran FORMAT statements, which differ from the manual in places.
+## Coming from HASH
 
-### The examples' controls as keywords
-
-| HASH control | ex. 1 | ex. 2 | ex. 3 | Keyword |
-|---|---|---|---|---|
-| `npolmin` | 8 | 8 | 8 (unused) | `min_observations` (ex. 3: 0) |
-| `max_agap`, `max_pgap` | 90, 60 | 90, 60 | none | `max_azimuthal_gap`, `max_takeoff_gap` (ex. 3: 360, 180) |
-| `dang` | 5 | 5 | 5 | `grid_spacing` |
-| `nmc` | 30 | 30 | 30 | `n_trials` |
-| `maxout` | 300 | 500 | 300 | `max_output` (arrays layer only) |
-| `nmax0` (`param.inc`) | 500 | 500 | 500 | `max_mechanisms` |
-| `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
-| `qbadfac` | | | 0.3 | `sp_noise` |
-| `delmax` | 120 | 120 | 120 (unused) | `max_distance` in m, e.g. 120000 (ex. 3: larger than every distance) |
-| `cangle` | 45 | 45 | 45 | `cutoff_angle` |
-| `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
-| `ratmin` | | | 3 | none: applied when [preparing S/P ratios](#sp-ratios) |
-| S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
-
-`maxout` is not `max_mechanisms`: HASH's drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file, which is `max_output`. Driver 3 reads `npolmin` and `delmax` but never applies them, and it has no gap test; to reproduce `example3.out`, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
-
-## Differences from the original
-
-- **Bug fixes:** misfits of the wrong mechanism, gaps truncated to whole degrees, a truncated rotation in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
-- **Random streams:** per event, from `seed` and its resource id, so independent of other events and threads; equal to the original within Monte-Carlo noise.
-- **Limits:** no fixed array limits; `grid_spacing` down to 1°.
-- **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
-- **Conventions:** takeoff from the downward vertical (QuakeML); depths in m below sea level.
-- More in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-hash/PORTING.md).
+| In HASH | In aseis |
+|---|---|
+| Takeoff angles from the upward vertical | From the downward vertical (QuakeML); depths and distances in m. |
+| `maxout` | `max_output` (arrays layer only); `nmax0` is `max_mechanisms`. |
+| One random stream for the run | One per event, from `seed` and its resource id: results do not depend on the other events or threads. |
+| Wrong-plane misfits, whole-degree gaps, a truncated rotation (v1.2 bugs) | Fixed, so grades are better on average; `legacy_hash_v12=True` restores them ([differences](about/hash.qmd#differences-from-the-original)). |
 
 ## References

@@ -60,6 +60,19 @@ Every program package has the same shape and the same names. A new program copie
 | Binding | `crates/aseis-py/src/<prog>.rs`: one `common::settings!` list (gives `apply`, `dump` and `DEFAULTS`), `check_params`, inputs read through `common::Table` or views, outputs through `common::Columns`/`columns!`, work in `common::detach` | `hash.rs` |
 | I/O (Wave 3, R13) | `aseis.<prog>.io.read_<file>(path=None, *, text=None)` and `write_<file>`; until then the readers keep their present forms | |
 
+## Documentation structure
+
+The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. The sidebar is set in `docs/great-docs.yml` (`user_guide:`).
+
+| Kind | Where | What goes there |
+|---|---|---|
+| Tutorial | `docs/user_guide/workflow.qmd` (Get started, with `installation.qmd`) | One learning path on the example data: picks → association → location → relocation → mechanisms. Links to the guides for more; no option lists, no background. |
+| How-to guides | `docs/user_guide/<prog>.qmd`, `io.qmd` | Task by task ("Locate a catalog", "Read Hypoinverse files"): short runnable examples, a table of the few options users change, then a link to the API reference for the rest. Only what a user needs to act correctly; a behaviour that users of the original would trip over gets one line (or a row of a short "Coming from <original>" table) and a link to the about-note. |
+| Reference | API reference (generated from docstrings, sections in `great-docs.yml`), `docs/user_guide/basics.qmd` (conventions: inputs, units, names) | Every parameter, return value and unit, in the docstring. Guides link here instead of repeating parameters. |
+| Explanation | `docs/user_guide/about/<prog>.qmd` ("About <Program>"), `about/aseis.qmd` (how aseis is made, validation and limits, licences) | What the program is based on (authors, papers, versions), how the rewrite was made (from the original, or clean-room for HypoDD), validation (oracles, tolerances, example comparisons), differences from the original with a link to `crates/aseis-<prog>/PORTING.md`, the original's control names, performance, licence and attribution, limits. |
+
+Never put porting, Rust/pyo3 or speed details, oracle comparisons, tolerances, Fortran/C quirks, file-format history or licences in a guide or the tutorial: they go in the program's about-note. A docstring's summary says what the function does; provenance goes in its `Notes` section or the about-note. A new program adds a guide, an about-note and their two sidebar entries. Guides stay short: prefer a code example to a paragraph and a table to a list of caveats. `docs/index.qmd` is task-first, with one line on what aseis is.
+
 ## Imports in docs and examples
 
 Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts import every aseis module the same way, with the same alias everywhere, and call through it (`hypo.locate(...)`), never `from aseis.<program> import ...` or `aseis.<program>.<function>(...)`. Prose that names a module or function keeps the full name (`aseis.hypoinverse.locate`). Library code and tests may import as they need.

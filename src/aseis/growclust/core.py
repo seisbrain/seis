@@ -482,7 +482,7 @@ def relocate_arrays(
     **extra,
 ) -> dict:
     """
-    Relocate events given as arrays (the Rust binding with array checks).
+    Relocate events given as arrays.
 
     Parameters
     ----------
@@ -1258,8 +1258,7 @@ def relocate_tables(
 
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
     model, or GrowClust3D (Trugman et al., 2023) with a projection or
-    travel-time grids, both rewritten in Rust. For a catalog use
-    `aseis.growclust.relocate()`.
+    travel-time grids. For a catalog use `aseis.growclust.relocate()`.
 
     Parameters
     ----------

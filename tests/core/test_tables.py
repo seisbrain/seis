@@ -3043,3 +3043,45 @@ def test_copies_and_attached_tables_own_their_frames():
         other.picks.loc[0, "station"] = "CHANGED"
         other.events["extra"] = 1
     assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events
+
+
+class TestConcatAndSelect:
+    """Join the tables of several catalogs, and keep some events."""
+
+    def test_concat_is_the_whole_catalog(self, full, full_tables):
+        parts = [ev.Catalog(full.events[:1]), T.to_tables(ev.Catalog(full.events[1:]))]
+        both = T.concat_tables(parts)
+        assert isinstance(both, T.EventTables)
+        assert_tables_equal(both, full_tables)
+        assert T.concat_tables([full_tables]).origins is not full_tables.origins
+        empty = T.concat_tables([])
+        assert all(len(df) == 0 for df in empty.as_dict().values())
+        assert_tables_equal(empty, T.EventTables())
+        unread = T.to_tables(ev.Catalog(full.events[:1]), read_picks=False)
+        assert T.concat_tables([unread, parts[1]]).unread == unread.unread
+
+    def test_concat_refuses_repeated_events(self, full):
+        with pytest.raises(ValueError, match=r"1 event id.* more than one input: smi"):
+            T.concat_tables([ev.Catalog(full.events[:2]), ev.Catalog(full.events[1:])])
+
+    def test_select_is_the_sub_catalog(self, full, full_tables):
+        ids = full_tables.events["event_id"]
+        # The tables' order, whatever the order of the ids; repeats once.
+        some = full_tables.select([ids[2], ids[0], ids[2]])
+        assert_tables_equal(
+            some, T.to_tables(ev.Catalog([full.events[0], full.events[2]]))
+        )
+        assert_tables_equal(
+            full_tables.select(ids[1]), T.to_tables(ev.Catalog(full.events[1:2]))
+        )
+        assert_tables_equal(full_tables.select(ids), full_tables)
+        assert len(full_tables.select([]).events) == 0
+        assert len(full_tables.events) == len(full.events)
+        with pytest.raises(
+            ValueError, match=r"1 event id.* not events of the tables: x"
+        ):
+            full_tables.select([ids[0], "x"])
+        with pytest.raises(ValueError, match=r"6 event id.*: a, b, c, d, e \.\.\."):
+            full_tables.select(list("abcdef"))
+        unread = T.to_tables(full, read_picks=False)
+        assert unread.select(ids[:1]).unread == unread.unread

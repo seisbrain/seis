@@ -944,11 +944,14 @@ def fit_spectra(
         0.38 for P, Kaneko & Shearer, 2014; Madariaga, 1976, gives 0.21
         for S and 0.32 for P).
     t_star_min, t_star_max : float, optional
-        Bounds of t* (s, default 0.001 and 0.25).
+        Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
+        example from a regional Q): the fit then has one parameter fewer,
+        and t* has no uncertainty.
     fc_min, fc_max : float, optional
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).
         Given bounds hold even when the starting value is outside them.
+        Equal bounds fix fc, which then never has status 3 or 4.
     n, gamma : float, optional
         Shape of the source spectrum, fixed in the fit (`source_spectrum()`):
         the high-frequency fall-off n (default 2) and the corner sharpness

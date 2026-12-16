@@ -152,6 +152,33 @@ def test_fit_options(kw):
         np.testing.assert_allclose(fits.radius, s_fits().radius * k, rtol=0.05)
 
 
+def test_equal_bounds_fix_t_star_and_fc():
+    """Equal bounds fix t* (the fc-t* trade-off test): at the truth the
+    fit recovers fc, t* has no uncertainty; fixed lower, fc drops. A fixed
+    fc is not at a bound (no status 3 or 4)."""
+    d = dataset()
+
+    def fit(**kw):
+        return asrc.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
+
+    fixed = fit(t_star_min=T_STAR, t_star_max=T_STAR)
+    assert (fixed.status == 0).all()
+    assert (fixed.t_star == T_STAR).all()
+    assert (fixed.t_star_lower == 0).all() and (fixed.t_star_upper == 0).all()
+    assert (fixed.fc_lower > 0).all()
+    for e, row in d.truth.iterrows():
+        np.testing.assert_allclose(
+            fixed.fc[fixed.event_id == row.event_id], FC[e], rtol=0.03
+        )
+    low = fit(t_star_min=0.005, t_star_max=0.005)
+    assert (low.fc[low.status == 0] < s_fits().fc[low.status == 0]).all()
+    fc = fit(fc_min=5.0, fc_max=5.0)
+    assert (fc.status == 0).all() and (fc.fc == 5.0).all()
+    assert (fc.fc_lower == 0).all()
+    with pytest.raises(ValueError, match="t_star_max"):
+        fit(t_star_min=0.03, t_star_max=0.02)
+
+
 def test_spectral_shapes():
     """The synthetic pulses are Brune's: the default shape fits them best,
     and the sharper corner of Boatwright (1980) misfits them more, with a

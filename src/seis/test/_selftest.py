@@ -520,7 +520,7 @@ def _check_hypodd(data: _Data) -> str:
 
     ex = data.example
     start = _perturbed(data.located)
-    dt = hdd.catalog_differential_times(start, ex.inventory, ex.model)
+    dt = hdd.ph2dt_differential_times(start, ex.inventory)
     origins = _preferred(
         hdd.relocate(start, ex.inventory, ex.model, differential_times=dt)
     )

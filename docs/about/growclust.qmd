@@ -76,6 +76,7 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 - **`tdifmax`** also drops large negative times, with a warning.
 - **Datum:** the mean elevation of the stations used, not all listed; depths are below sea level, not the datum.
 - **GrowClust3D grids:** NonLinLoc's `AZIMUTHAL_EQUIDIST`, `SIMPLE` and `SDC` grids work, with NonLinLoc's ellipsoids, and projections compare exactly (`==`). `legacy_growclust=True` reads grid projections as GrowClust3D does (PROJ's ellipsoids, PROJ's `aeqd` for NonLinLoc's spherical `AZIMUTHAL_EQUIDIST`; `SIMPLE` and `SDC` refused): positions differ by 4 mm in 100 000 m with `WGS-84` and 4.1 m with `International`, up to 0.33% of the distance with `AZIMUTHAL_EQUIDIST` at 36°N (0.67% at the equator).
+- **Catalogs:** events without a depth are left out with an `UnusableEventWarning` (not put at 0 m); new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); depth and time MAD uncertainties are recorded at confidence level 50 (the horizontal one, the quadrature sum of the east and north MADs, without a level).
 - **3D models:** `seis.locate.nonlinloc.travel_time_grids` computes a 3D velocity model's grids, by an explicit call.
 
 Every deviation, with the original routine, the reason and its test: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md).

@@ -245,3 +245,35 @@ def test_griffe_parses_without_warnings(caplog):
             if target.docstring is not None:
                 target.docstring.parse(griffe.Parser.numpy)
     assert not [r.getMessage() for r in caplog.records]
+
+
+#: A call of a waveform processing method as a statement or a code span of
+#: its own, its result unused (``st.differentiate()``).
+DISCARDED = re.compile(
+    r"(?:^\s*(?:>>> )?|``?)[a-z_]\w*(?:\[\d+\])?\."
+    r"(?:(?:remove_response|remove_sensitivity|differentiate|integrate|detrend"
+    r"|taper|normalize|trim|slice|merge)\(|filter\([\"'])"
+)
+
+
+def discarded_calls(text: str) -> list[str]:
+    """The lines of ``text`` calling a processing method for its effect."""
+    bad, previous = [], ""
+    for line in text.splitlines():
+        continued = previous.rstrip().endswith(("(", "=", ",", "\\"))
+        if not continued and "inplace=True" not in line and DISCARDED.search(line):
+            bad.append(line.strip())
+        previous = line if line.strip() else previous
+    return bad
+
+
+def test_examples_keep_the_new_stream():
+    """seis's Trace and Stream methods return a new object: the API
+    reference, the guides and the README assign it (or pass
+    ``inplace=True``), never call them for an effect in place."""
+    root = GREAT_DOCS.parents[1]
+    texts = [(name, doc_of(obj)) for name, obj in OBJECTS]
+    pages = [root / "README.md", *sorted((root / "docs").rglob("*.qmd"))]
+    texts += [(str(p.relative_to(root)), p.read_text()) for p in pages]
+    bad = [(name, line) for name, text in texts for line in discarded_calls(text)]
+    assert not bad, f"processing calls whose result is lost: {bad}"

@@ -236,10 +236,10 @@ def derived_uncertainty(uncertainty, lower, upper) -> np.ndarray:
     return np.where(np.isnan(unc), side, unc)
 
 
-def _reference_arrivals(tables) -> pd.DataFrame:
+def _reference_arrivals(tables, *, one_per_pick: bool = True) -> pd.DataFrame:
     """
     The arrivals of each event's reference origin (`preferred_origins()`),
-    the last one of each event and pick.
+    with ``one_per_pick`` the last one of each event and pick.
     """
     arrivals = tables.arrivals
     if not len(arrivals):
@@ -252,6 +252,8 @@ def _reference_arrivals(tables) -> pd.DataFrame:
             keys(ref, "event_id", "resource_id"),
         )
     ]
+    if not one_per_pick:
+        return arr
     # Arrivals name picks of their own event only.
     return arr.drop_duplicates(["event_id", "pick_id"], keep="last")
 

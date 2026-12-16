@@ -233,8 +233,7 @@ def locate(
         Assumed reading and timing error in s (ERR command).
     weight_thresholds
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
-        are assigned; larger uncertainties get code 4 (unused). Picks
-        without uncertainty get full weight.
+        are assigned, as in `seis.locate.hypoinverse.locate()`.
     commands
         Extra Hypoinverse commands (e.g. ``["DIS 4 50 1 3"]``) appended to the
         command file before locating.

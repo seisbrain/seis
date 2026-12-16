@@ -72,3 +72,16 @@ def test_synthetic3d_has_a_laterally_varying_model():
     assert 0 < max(shifts) < 0.06
     assert all(p.polarity for e in ex.catalog for p in e.picks if p.phase_hint == "P")
     assert set(ex.differential_times["phase"]) == {"P", "S"}
+
+
+def test_example_waveforms_are_seis_waveforms():
+    """The example streams are seis's, whose methods return new objects."""
+    import seis
+
+    st = examples.make_source(n_events=1, n_stations=1).stream
+    ref, current = examples.make_dvv_pair(np.array([0.0]))
+    assert type(st) is seis.Stream and {type(tr) for tr in st} == {seis.Trace}
+    assert type(ref) is seis.Trace and type(current) is seis.Stream
+    before = st[0].data.copy()
+    assert st.detrend("constant") is not st
+    np.testing.assert_array_equal(st[0].data, before)

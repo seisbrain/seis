@@ -1,10 +1,12 @@
 """
 Inputs of `seis.pick.polarity()` from catalogs and pick tables, and its
-results written back into the kind of input.
+results written back into the kind of input; the trace of each pick, for
+`polarity()` and `refine()`.
 """
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass
 
@@ -15,10 +17,10 @@ from seis.core import _objects
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._keys import id_string
-from seis.core.select import derived_uncertainty, phase_kind
+from seis.core.select import derived_uncertainty, phase_kind, phase_picks
 from seis.core.times import to_datetime64
 from seis.pick._warnings import PickSkippedWarning
-from seis.waveform._xcorr import _Lookup
+from seis.waveform._xcorr import CHANNELS, _Lookup
 
 #: Start of the pick comment that holds the probabilities.
 COMMENT_PREFIX = "seis.pick.polarity"
@@ -68,7 +70,7 @@ def _float(df: pd.DataFrame, name: str) -> np.ndarray:
     return pd.to_numeric(df[name], errors="coerce").to_numpy(dtype=np.float64)
 
 
-def _labels(df: pd.DataFrame) -> list[str]:
+def pick_labels(df: pd.DataFrame) -> list[str]:
     """``NET.STA.LOC.CHA <time>`` of each pick, for warnings."""
     cols = [_text(df, c) for c in ("network", "station", "location", "channel")]
     times = pd.Series(np.atleast_1d(to_datetime64(df["time"].to_numpy())))
@@ -92,48 +94,105 @@ class Plan:
     uncertainty: np.ndarray
 
 
-def plan(traces: list, picks: pd.DataFrame) -> Plan:
+def p_picks(rows: Rows) -> np.ndarray:
     """
-    The P picks of ``picks`` paired with the vertical trace that holds
-    them; the others are left out with one `PickSkippedWarning` per
-    reason.
+    Whether each pick of ``rows`` is a P pick: by its phase hint, and for
+    a catalog by the rule of the other programs
+    (`seis.core.select.phase_picks()`: a pick without a hint takes the
+    phase of the arrival of its event's reference origin that uses it).
     """
-    labels = _labels(picks)
-    is_p = phase_kind(_text(picks, "phase_hint")) == "P"
+    if rows.tables is None:
+        return phase_kind(_text(rows.picks, "phase_hint")) == "P"
+    tables = copy.copy(rows.tables)
+    tables.picks = rows.picks.assign(_row=np.arange(len(rows.picks)))
+    out = np.zeros(len(rows.picks), dtype=bool)
+    out[phase_picks(tables, ("P",), arrivals=False)["_row"].to_numpy()] = True
+    return out
+
+
+def components(picks: pd.DataFrame) -> list[str]:
+    """
+    The trace components (last letters of channel codes) to look for each
+    pick on, in order: its own where its channel code has one (three
+    letters or more), else by its phase hint (`seis.waveform.CHANNELS`:
+    P on Z, S on N, E, 1 or 2; none for other hints).
+    """
+    kind = phase_kind(_text(picks, "phase_hint"))
+    return [
+        c[-1].upper() if len(c) >= 3 else CHANNELS.get(str(k), "")
+        for c, k in zip(_text(picks, "channel"), kind, strict=True)
+    ]
+
+
+def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
+    """
+    The trace of each pick of ``rows`` (positions in ``picks``): the
+    first of its component ``letters`` (a str per row) with a trace of
+    the pick's station, location and band and instrument codes (where the
+    pick has them) that holds the pick's time (`_Lookup`, as
+    `seis.waveform.correlation_differential_times()` finds them); a trace
+    of exactly the pick's location (an empty one too) before one of
+    another location for a pick without one.
+    Returns the rows found, their traces (positions in ``traces``) and
+    sample positions (fractional), and the rows without one.
+    """
+    times = np.atleast_1d(to_datetime64(picks["time"]))
+    ns = times.view(np.int64)
+    net, sta, loc, cha = (
+        _text(picks, c) for c in ("network", "station", "location", "channel")
+    )
+    lookup = _Lookup(traces)
+    found, trace, index, missing = [], [], [], []
+    for i, wanted in zip(rows, letters, strict=True):
+        k, x = -1, np.nan
+        pick = (net[i], sta[i], loc[i], cha[i], ns[i])
+        # A trace of the pick's own location first (an empty location is a
+        # location too), then of any location where the pick has none.
+        tries = [(c, exact) for exact in (True, False) for c in wanted]
+        for letter, exact in [] if np.isnat(times[i]) else tries:
+            k, x = lookup.find(pick, letter, exact_location=exact)
+            if k >= 0:
+                break
+        if k < 0:
+            missing.append(i)
+            continue
+        found.append(i)
+        trace.append(k)
+        index.append(x)
+    return (
+        np.asarray(found, dtype=np.int64),
+        np.asarray(trace, dtype=np.int64),
+        np.asarray(index, dtype=np.float64),
+        missing,
+    )
+
+
+def plan(traces: list, given: Rows) -> Plan:
+    """
+    The P picks of ``given`` (`p_picks()`) paired with the vertical trace
+    that holds them; the others are left out with one
+    `PickSkippedWarning` per reason.
+    """
+    picks = given.picks
+    labels = pick_labels(picks)
+    is_p = p_picks(given)
     aw.warn_events(
         PickSkippedWarning,
         "left unchanged: not P picks (polarity is measured on P picks only)",
         [labels[i] for i in np.flatnonzero(~is_p)],
         noun="pick(s)",
     )
-    times = np.atleast_1d(to_datetime64(picks["time"].to_numpy()))
-    ns = times.astype(np.int64)
-    has_time = ~np.isnat(times)
-    net, sta, loc, cha = (
-        _text(picks, c) for c in ("network", "station", "location", "channel")
+    wanted = np.flatnonzero(is_p)
+    rows, found, index, missing = find_traces(
+        traces, picks, wanted, ["Z"] * len(wanted)
     )
-    lookup = _Lookup(traces)
-    rows, found, index, missing = [], [], [], []
-    for i in np.flatnonzero(is_p):
-        k, x = (
-            lookup.find((net[i], sta[i], loc[i], cha[i], ns[i]), "Z")
-            if has_time[i]
-            else (-1, np.nan)
-        )
-        if k < 0:
-            missing.append(labels[i])
-            continue
-        rows.append(i)
-        found.append(k)
-        index.append(x)
     aw.warn_events(
         PickSkippedWarning,
         "left unchanged: no vertical (Z) trace of their station holds them",
-        missing,
+        [labels[i] for i in missing],
         noun="pick(s)",
     )
-    rows = np.asarray(rows, dtype=np.int64)
-    used, trace = np.unique(np.asarray(found, dtype=np.int64), return_inverse=True)
+    used, trace = np.unique(found, return_inverse=True)
     unc = derived_uncertainty(
         *(
             _float(picks, c)[rows]
@@ -170,7 +229,7 @@ def results(
     the pick already has is kept unless ``overwrite``.
     """
     n = len(picks)
-    labels = _labels(picks)
+    labels = pick_labels(picks)
     status = np.asarray(r["status"], dtype=np.int64)
     for code in np.unique(status[status != 0]):
         aw.warn_events(

@@ -197,7 +197,10 @@ PICK_SCHEMA = MappingProxyType(
 )
 
 #: One row per arrival (obsplus ``arrivals_to_df`` names), linked to its
-#: origin and pick.
+#: origin and pick. ``takeoff_azimuth`` is seis's own (`OWN_ARRIVAL_FIELDS`):
+#: the azimuth (degrees clockwise from north) in which the ray leaves the
+#: source, where a program traces rays (NonLinLoc in 3D models); QuakeML's
+#: ``azimuth`` is the geographic azimuth from the source to the station.
 ARRIVAL_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -210,6 +213,7 @@ ARRIVAL_SCHEMA = MappingProxyType(
         "distance": "float",
         "takeoff_angle": "float",
         **_errors("takeoff_angle_"),
+        "takeoff_azimuth": "float",
         "time_residual": "float",
         "horizontal_slowness_residual": "float",
         "backazimuth_residual": "float",
@@ -339,6 +343,19 @@ UNREPRESENTED = (
     "Comment.resource_id",
     "WaveformStreamID.seed_string",
 )
+
+#: The QuakeML namespace of seis's own fields: ObsPy objects hold them in
+#: ``extra`` under it (QuakeML writes them as elements of this namespace).
+NAMESPACE = "https://seisbrain.github.io/seis"
+
+#: seis's own arrival fields, which QuakeML lacks: ObsPy arrivals hold them
+#: in ``extra`` (`NAMESPACE`), obsplus pydantic arrivals (which have no
+#: ``extra``) as a comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
+OWN_ARRIVAL_FIELDS = ("takeoff_azimuth",)
+
+#: The start of the text of a comment that holds one of seis's own fields
+#: in an obsplus pydantic object.
+OWN_FIELD_TAG = "seis:"
 
 #: The schema of each table of `seis.core.tables.EventTables`.
 SCHEMAS = MappingProxyType(
@@ -514,8 +531,11 @@ __all__ = [
     "EVENT_SCHEMA",
     "FOCAL_MECHANISM_SCHEMA",
     "MAGNITUDE_SCHEMA",
+    "NAMESPACE",
     "OBJECT_CLASSES",
     "ORIGIN_SCHEMA",
+    "OWN_ARRIVAL_FIELDS",
+    "OWN_FIELD_TAG",
     "PICK_SCHEMA",
     "SCHEMAS",
     "TABLES",

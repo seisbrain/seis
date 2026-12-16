@@ -509,8 +509,10 @@ def locate(
         pick). Picks on channels without coordinates or without a time,
         and second P or S picks of a channel, are left out with a warning.
     stations : Inventory or DataFrame
-        Coordinates of the picked channels (by channel, else the station's
-        first channel).
+        Coordinates of the picked channels: the receiver of each pick
+        (`seis.core.stations.StationLookup`: by channel, else location,
+        else station, in the epoch of the pick time), at the elevation of
+        its sensor (`seis.core.stations.receiver_elevation()`).
     velocity_model : xarray.Dataset, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
         placed at each event's depth datum (stations are on the model

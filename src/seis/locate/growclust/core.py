@@ -26,7 +26,12 @@ from seis.core._relative import (
 )
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
-from seis.core.stations import StationsLike, channel_table, first_channels
+from seis.core.stations import (
+    StationsLike,
+    channel_table,
+    first_channels,
+    receiver_elevation,
+)
 from seis.core.times import checked_ns, epoch_seconds
 from seis.core.velocity import (
     check_layered_model,
@@ -852,8 +857,8 @@ def _inputs(
     dts = check_differential_times(dts)
     _check_cc(dts)
     rxcor = _rxcor(dts) if "cc" in dts.columns else np.zeros(0)
-    # The station-level coordinates: each station's first channel
-    # (seis.core.select.join_stations' rule for rows without a channel).
+    # The station-level coordinates: each station's first channel's
+    # receiver (GrowClust has one position per station code).
     first = first_channels(channel_table(stations))
     # Ids as the differential times' (check_differential_times) are read.
     ids = id_strings(events["event_id"]).to_numpy(dtype=object)
@@ -881,7 +886,13 @@ def _inputs(
     # missing.
     code, keys = _station_keys(dts["network"], dts["station"])
     _, st_keys = _station_keys(first["network"], first["station"])
-    coords = first[["latitude", "longitude", "elevation"]].to_numpy(np.float64)
+    coords = np.column_stack(
+        [
+            first["latitude"].to_numpy(np.float64),
+            first["longitude"].to_numpy(np.float64),
+            receiver_elevation(first),
+        ]
+    )
     st_row = st_keys.get_indexer(keys)
     good = st_row >= 0
     good[good] = np.isfinite(coords[st_row[good]]).all(axis=1)
@@ -1011,7 +1022,7 @@ def _check_sources(used, stas: pd.DataFrame, projection: Projection) -> None:
         x, y = Projection.from_string(frame).to_xy(
             st["latitude"].to_numpy(np.float64), st["longitude"].to_numpy(np.float64)
         )
-        z = st["depth"].to_numpy(np.float64) - st["elevation"].to_numpy(np.float64)
+        z = -receiver_elevation(st)
         xyz = np.column_stack([x, y, z])
         off = np.sqrt(((np.asarray(sources, dtype=np.float64) - xyz) ** 2).sum(axis=1))
         far = ~(off <= _SOURCE_TOLERANCE)
@@ -1421,7 +1432,9 @@ def relocate_tables(
     (`seis.core._keys.id_strings()`, so ObsPy and pydantic resource
     ids give their id), as in the differential times.
 
-    Stations: the first channel (row) of a network and station is used.
+    Stations: the first channel (row) of a network and station is used,
+    at its sensor's elevation (`seis.core.stations.first_channels()`,
+    `seis.core.stations.receiver_elevation()`).
     With a velocity model and no projection, GrowClust puts every station
     at its datum, the mean elevation of the stations that the differential
     times use, as the original does with station elevations (station list

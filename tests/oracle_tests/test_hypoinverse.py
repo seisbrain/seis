@@ -471,6 +471,52 @@ def test_datum_matches_the_reference(one_event):
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
 
 
+def test_buried_and_moved_receivers_match_the_reference(one_event):
+    # Sensors buried 300 m at every other station and an earlier epoch of
+    # every channel 0.5 degree away, listed first: both programs are given
+    # the sensors' elevations in the picks' epoch (finding 5 and 11), and
+    # the datum is the mean of the five closest sensors.
+    cat = one_event.catalog.copy()
+    for p in cat[0].picks:
+        p.waveform_id.channel_code = "HHZ"
+    rows = [
+        dict(
+            network=net.code,
+            station=sta.code,
+            location="",
+            channel="HHZ",
+            latitude=sta.latitude,
+            longitude=sta.longitude,
+            elevation=400.0 + 137.0 * i,
+            depth=300.0 * (i % 2),
+        )
+        for net in one_event.inventory
+        for i, sta in enumerate(net)
+    ]
+    now = pd.DataFrame(rows).assign(start_date=pd.Timestamp("2000-01-01"))
+    before = now.assign(
+        latitude=now["latitude"] + 0.5, start_date=pd.NaT, end_date=now["start_date"]
+    )
+    stations = pd.concat([before, now], ignore_index=True)
+    ours, theirs = located_both(
+        cat,
+        one_event,
+        stations,
+        both={},
+        port=dict(max_iterations=0),
+        ref=dict(commands=["CON 0 0.04 0.001"]),
+    )
+    assert_close(ours, theirs)
+    dist = sorted(
+        (gps2dist_azimuth(ours[0], ours[1], r["latitude"], r["longitude"])[0], i)
+        for i, r in enumerate(rows)
+    )
+    assert dist[4][0] + 500.0 < dist[5][0]  # m: the five closest are clear
+    expected = sum(rows[i]["elevation"] - rows[i]["depth"] for _, i in dist[:5]) / 5
+    assert abs(ours[3] - expected) <= 0.5, (ours[3], expected)
+    assert abs(theirs[3] - expected) <= 0.5, (theirs[3], expected)
+
+
 def test_reference_arrivals_keep_the_catalog_order(one_event):
     # hyp2000 writes its phase lines in its own order; the wrapper's
     # arrivals follow the catalog's picks, as the port's do.

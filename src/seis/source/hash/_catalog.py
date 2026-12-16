@@ -168,13 +168,13 @@ def _station_rays(
 ) -> tuple[pd.DataFrame, list[str]]:
     """
     Azimuth and distance (m) from each row's event (``event`` position) to
-    its station (``network``, ``station``, ``location``, ``channel``),
-    taking the coordinates as `seis.core.select.join_stations()` does,
-    and the ``NET.STA`` code of each row left out because its station has
-    no coordinates.
+    its station (``network``, ``station``, ``location``, ``channel`` and,
+    if given, ``time``), taking the coordinates as
+    `seis.core.select.join_stations()` does, and the ``NET.STA`` code of
+    each row left out because its station has no coordinates.
     """
-    nslc = ["network", "station", "location", "channel"]
-    joined = join_stations(rows[nslc], stations, how="left")
+    cols = ["network", "station", "location", "channel", "time"]
+    joined = join_stations(rows[[c for c in cols if c in rows]], stations, how="left")
     found = joined["latitude"].notna().to_numpy()
     lost = rows[~found]
     lost = (lost["network"].astype(str) + "." + lost["station"].astype(str)).tolist()
@@ -344,8 +344,8 @@ def collect(
     deeper; other events are listed in `Inputs.skipped` (``"<event
     id> (<reason>)"``). P picks with a positive or negative polarity become
     observations; the others are not used. With ``use_tables`` the azimuth
-    and distance of an observation come from the station coordinates (by
-    channel, else the station's first channel); observations at stations
+    and distance of an observation come from the coordinates of its
+    receiver (`seis.core.stations.StationLookup`); observations at stations
     without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
     arrival for the pick (the ray's ``takeoff_azimuth`` where given, else

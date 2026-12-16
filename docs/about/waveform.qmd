@@ -274,7 +274,7 @@ Where seis is not faster:
 - `normalize` of one trace in place, on one thread, ties with ObsPy: both are bound by the division of every sample.
 - `trim` with padding of one trace in place ties with ObsPy: both make one copy.
 
-An in-place `trim` of many traces runs in batches, so each batch's new data reuse the memory of the old data of the batches before it, as ObsPy's trace-by-trace trim does; a trim without padding makes no copy: the data are views, as in ObsPy.
+An in-place `trim` of a large stream runs in batches, so that each batch's new data can reuse the memory of the old data of the batches before it, as with ObsPy's trace-by-trace trim (see PORTING.md for when it runs in one batch). A trim without padding makes no copy: the data are views, as in ObsPy.
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows. How the work is scheduled across threads is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-waveform/PORTING.md#speed).
 

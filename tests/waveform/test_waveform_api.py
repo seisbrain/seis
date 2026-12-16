@@ -318,28 +318,84 @@ def test_inplace_padded_trim_lets_old_data_go_batch_by_batch(monkeypatch, thread
     assert [n for n, _ in alive] == [10]
 
 
-def test_inplace_trim_in_batches_checks_every_trace_first(monkeypatch):
-    """A fill value that does not suit a later batch's dtype raises before
-    any trace is trimmed, as when the stream was trimmed in one call."""
-    st = from_obspy(stream(6, 400))
-    st += from_obspy(stream(2, 400))
-    for tr in st[6:]:
-        tr.data = tr.data.astype(np.int16)
-    before = st.copy()
+def _unaligned(values: np.ndarray) -> np.ndarray:
+    """``values`` (float64) in an array that is not 8-byte aligned."""
+    buffer = bytearray(values.nbytes + 1)
+    out = np.ndarray(len(values), dtype=np.float64, buffer=buffer, offset=1)
+    out[:] = values
+    assert out.flags.c_contiguous and not out.flags.aligned
+    return out
+
+
+def test_inplace_trim_is_in_batches_only_where_no_error_can_come_later(
+    monkeypatch,
+):
+    """Batches are used only where no error can come after the first one,
+    so an error leaves an in-place trim undone, as in one call: a gap
+    sample that does not suit a later trace's dtype raises first; a stream
+    with a trace assembled with numpy, with unaligned data or with a trace
+    in it twice is one batch (as before batching)."""
     monkeypatch.setattr(core._rs, "threads", lambda: 1)
     monkeypatch.setattr(core, "_BATCH_BYTES", 400 * 8)  # one trace a batch
+    calls, assemble = [], core._rs.assemble_arrays
+
+    def spy(words, *args, **kwargs):
+        calls.append(len(words))
+        return assemble(words, *args, **kwargs)
+
+    monkeypatch.setattr(core._rs, "assemble_arrays", spy)
+    st = from_obspy(stream(6, 400)) + from_obspy(stream(2, 400))
+    for tr in st[6:]:
+        tr.data = tr.data.astype(np.int16)
     assert core._batch_sizes(st.traces, True) == [1] * 6 + [2]
+    before = st.copy()
     with pytest.raises(TypeError, match="cast"):
         st.trim(T0 - 1, T0 + 5, pad=True, fill_value=1.5, inplace=True)
-    assert_same(st, before)
-    # So is a fill that the numpy assembly (of padded non-native data,
-    # which Rust does not take) would make later.
+    assert_same(st, before) and calls == []
+    # numpy assembly (non-native data, padded): one batch.
     for tr in st[6:]:
         tr.data = tr.data.astype(">i2")
     before = st.copy()
     with pytest.raises(TypeError, match="cast"):
         st.trim(T0 - 1, T0 + 5, pad=True, fill_value=1.5, inplace=True)
-    assert_same(st, before)
+    assert_same(st, before) and calls == []
+    want = st.copy().trim(T0 - 1, T0 + 5, pad=True, fill_value=2)
+    st.trim(T0 - 1, T0 + 5, pad=True, fill_value=2, inplace=True)
+    assert_same(st, want) and calls == [6]
+    # Unaligned data, which the Rust assembly refuses: one batch, which
+    # raises before any trace is trimmed.
+    st = from_obspy(stream(3, 400))
+    st[2].data = _unaligned(st[2].data)
+    before, calls[:] = st.copy(), []
+    with pytest.raises(ValueError, match="contiguous"):
+        st.trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0, inplace=True)
+    assert_same(st, before) and calls == [3]
+
+
+def test_inplace_trim_of_a_trace_in_the_stream_twice(monkeypatch):
+    """A trace that is in the stream twice is trimmed from its own data
+    both times, whatever the pool's threads (one batch, as before)."""
+    monkeypatch.setattr(core, "_BATCH_BYTES", 400 * 8)
+    tr = from_obspy(trace(400, 1))
+    want = tr.copy().trim(T0 - 1, T0 + 5, pad=True, fill_value=-1.0)
+    for threads in (1, 2):
+        monkeypatch.setattr(core._rs, "threads", lambda t=threads: t)
+        st = Stream([tr.copy()])
+        st.traces.append(st[0])
+        st.trim(T0 - 1, T0 + 5, pad=True, fill_value=-1.0, inplace=True)
+        assert st[0] is st[1]
+        assert_same(st[0], want, check_processing=False)  # (trimmed twice)
+
+
+def test_small_inplace_trims_do_not_start_the_pool(monkeypatch):
+    def no_pool():
+        raise AssertionError("the pool was asked")
+
+    monkeypatch.setattr(core._rs, "threads", no_pool)
+    st = from_obspy(stream(3, 400))
+    want = st.copy().trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0)
+    st.trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0, inplace=True)
+    assert_same(st, want)
 
 
 def test_merge_and_padded_trim_outputs_are_moved_from_rust():

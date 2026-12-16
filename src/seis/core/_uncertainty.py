@@ -1,0 +1,61 @@
+"""
+Uncertainties as standard deviations: the one conversion for a program
+that needs a sigma from a catalog's uncertainty and its confidence level.
+
+seis writes an uncertainty with the confidence level that says what it is
+(`ONE_SIGMA` for a standard deviation, 95 for HypoDD's 1.96 sigma,
+`MAD_LEVEL` for GrowClust's bootstrap median absolute deviation).
+"""
+
+from __future__ import annotations
+
+from statistics import NormalDist
+
+import numpy as np
+
+#: The confidence level (%) of one standard deviation of a Gaussian (the
+#: level of a one-sigma uncertainty).
+ONE_SIGMA = 68.27
+
+#: The exact level of one sigma (%), 100 erf(1 / sqrt(2)).
+_EXACT_ONE_SIGMA = 68.26894921370859
+
+#: Levels (%) this close to one sigma's are one sigma, as rounded in
+#: catalogs (68.27, NonLinLoc's 68.3): their uncertainties stay unchanged.
+ONE_SIGMA_TOLERANCE = 0.05
+
+#: The confidence level (%) of a median absolute deviation: half the
+#: values lie within one MAD of the median, so a MAD is the half-width of
+#: the central 50% interval (a Gaussian's is 0.6745 sigma: sigma is 1.4826
+#: MAD).
+MAD_LEVEL = 50.0
+
+
+def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
+    """
+    Standard deviations (float64) of uncertainties given at confidence
+    levels (%; arrays that broadcast).
+
+    An uncertainty at level p is taken as the half-width of a Gaussian's
+    central p% interval and divided by its normal quantile (1.959964 at
+    95%, 0.674490 at 50%, so a median absolute deviation becomes 1.4826
+    times itself). An uncertainty at a one-sigma level as catalogs round
+    it (68.27, 68.3; within `ONE_SIGMA_TOLERANCE` of 68.2689), without a
+    level (NaN), or with one outside (0, 100), is taken as one standard
+    deviation, unchanged. NaN uncertainties stay NaN.
+    """
+    value = np.asarray(uncertainty, dtype=np.float64)
+    level = np.asarray(confidence_level, dtype=np.float64)
+    value, level = np.broadcast_arrays(value, level)
+    one = np.abs(level - _EXACT_ONE_SIGMA) <= ONE_SIGMA_TOLERANCE
+    known = (level > 0.0) & (level < 100.0) & ~one
+    factor = np.ones(value.shape)
+    levels, where = np.unique(level[known], return_inverse=True)
+    quantiles = np.array(
+        [NormalDist().inv_cdf(0.5 + p / 200.0) for p in levels], dtype=np.float64
+    )
+    factor[known] = quantiles[where]
+    return value / factor
+
+
+__all__ = ["MAD_LEVEL", "ONE_SIGMA", "ONE_SIGMA_TOLERANCE", "standard_deviation"]

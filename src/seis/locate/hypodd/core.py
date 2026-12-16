@@ -19,6 +19,7 @@ from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, layered_model, require_1d
+from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import (
     SKIPPED,
@@ -750,11 +751,14 @@ def _run(
 ):
     """Collect, relocate and tabulate; see `relocate_tables()`. Returns the
     inputs and the table. The picks are read only when ``keep_picks`` (an
-    output built from the tables)."""
+    output with arrivals, built from the tables) and the catalog has
+    arrivals to carry (`read_arrivals()`), after the parameters are
+    checked."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     velocity_model = model_path(velocity_model)
     table = _check(opt, velocity_model)
-    inputs = collect(catalog, stations, velocity_model, read_picks=keep_picks)
+    read = keep_picks and read_arrivals(catalog)
+    inputs = collect(catalog, stations, velocity_model, read_picks=read)
     n = len(inputs.event_ids)
     solver = opt["solver"]
     if solver is None:
@@ -1127,11 +1131,15 @@ def relocate(
         new preferred origin (method ``smi:local/seis/method/hypodd``) whose
         comment gives its cluster and the data used, with the errors as origin
         uncertainty, depth and time errors (95% confidence level) when the solver
-        gives them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did
-        not relocate keep their origins and get a comment saying why; events
-        skipped for an incomplete origin are unchanged. `relocate_tables()`
-        gives the results as one table, and `relocate_arrays()` the raw
-        arrays.
+        gives them (SVD, or LSQR with ``lsqr_errors``), and the arrivals of the
+        origin it started from: their picks, phases and weights, with the
+        distances and azimuths from the new epicentre (no takeoff angles or
+        residuals, which belong to the old hypocentre; trace new rays, e.g. with
+        `seis.source.hash.focal_mechanisms()`'s ``velocity_models``). Events
+        that HypoDD did not relocate keep their origins and get a comment
+        saying why; events skipped for an incomplete origin are unchanged.
+        `relocate_tables()` gives the results as one table, and
+        `relocate_arrays()` the raw arrays.
 
     Raises
     ------
@@ -1233,9 +1241,10 @@ def relocate(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    kind = T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
-    # A tables result carries the tables' picks; an object result keeps the
-    # source's.
-    inputs, frame = _run(catalog, stations, velocity_model, options, kind == "tables")
-    return T.output_results(catalog, inputs.tables, results(frame), inplace=inplace)
+    # The picks and arrivals are read: the new origins carry the arrivals.
+    inputs, frame = _run(catalog, stations, velocity_model, options, True)
+    return T.output_results(
+        catalog, inputs.tables, results(frame, inputs.tables, stations), inplace=inplace
+    )

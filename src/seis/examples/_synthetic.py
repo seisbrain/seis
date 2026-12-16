@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Catalog, Inventory, Stream, Trace, UTCDateTime
+from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import (
     Event,
     Origin,
@@ -25,9 +24,7 @@ from seis.core._keys import id_string
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
-
-if TYPE_CHECKING:
-    from seis.waveform import Stream as SeisStream
+from seis.waveform import Stream, Trace
 
 #: A simple crustal model used by default (each dataset gets its own copy):
 #: layer tops in m, velocities in m/s, Vp/Vs 1.75.
@@ -292,9 +289,8 @@ class SourceExample:
         The stations, with HHZ, HHN and HHE channels.
     model : xarray.Dataset
         The 1D velocity model.
-    stream : seis.waveform.Stream
-        Velocity records (m/s) of every event at every station, as an seis
-        Stream (its processing methods return new streams).
+    stream : seis.Stream
+        Velocity records (m/s) of every event at every station.
     truth : pandas.DataFrame
         One row per event: ``event_id``, ``mw``, ``m0`` (N·m), ``fc`` (Hz)
         and ``t_star`` (s).
@@ -303,7 +299,7 @@ class SourceExample:
     catalog: Catalog
     inventory: Inventory
     model: xr.Dataset
-    stream: SeisStream
+    stream: Stream
     truth: pd.DataFrame
 
 
@@ -380,8 +376,6 @@ def make_source(
     from seis._seis import source as _src
     from seis.core import tables as T
     from seis.source import _catalog as C
-    from seis.waveform import Stream as SeisStream
-    from seis.waveform import Trace as SeisTrace
 
     ds = make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     tables = T.to_tables(ds.catalog)
@@ -428,9 +422,8 @@ def make_source(
                 sampling_rate=sampling_rate,
                 starttime=start,
             )
-            data = x + scale * rng.standard_normal(n)
-            traces.append(SeisTrace(data, header=header))
-    return SourceExample(ds.catalog, ds.inventory, ds.model, SeisStream(traces), truth)
+            traces.append(Trace(x + scale * rng.standard_normal(n), header=header))
+    return SourceExample(ds.catalog, ds.inventory, ds.model, Stream(traces), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):
@@ -490,13 +483,10 @@ def make_dvv_pair(
 
     Returns
     -------
-    tuple of obspy.Trace and obspy.Stream
+    tuple of seis.Trace and seis.Stream
         The reference (``XX.DVV..HHZ``, starting 2020-01-01) and one current
         trace per value of ``dvv`` (the same id, starting a day apart).
     """
-    from seis.waveform import Stream as SeisStream
-    from seis.waveform import Trace as SeisTrace
-
     rng = np.random.default_rng(seed)
     values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
     n = round(duration * sampling_rate)
@@ -528,10 +518,10 @@ def make_dvv_pair(
             extra = _coda(lag, f, a, p, np.inf)
             data = data + noise * rms * extra / np.sqrt(np.mean(extra**2))
         current.append(
-            SeisTrace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
+            Trace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
         )
-    ref_trace = SeisTrace(reference, header={**header, "starttime": start})
-    return ref_trace, SeisStream(current)
+    ref_trace = Trace(reference, header={**header, "starttime": start})
+    return ref_trace, Stream(current)
 
 
 __all__ = [

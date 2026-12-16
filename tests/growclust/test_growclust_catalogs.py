@@ -121,9 +121,10 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     """A reference origin time outside datetime64[ns] leaves its event out
     with the shared ``EventSkippedWarning`` and unchanged (before: pandas'
     ``OutOfBoundsDatetime``); an unused origin or pick out of range is
-    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Picks are
-    not read (``to_tables(..., read_picks=False)``): one out of range is not
-    even seen, and the output keeps it."""
+    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Without
+    arrivals to carry, picks are not read (``to_tables(...,
+    read_picks=False)``): one out of range is not even seen, and the
+    output keeps it."""
     cat = dataset.catalog.copy()
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
@@ -212,8 +213,8 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
 
 def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     """A mapping of tables gives what its EventTables give: its picks,
-    arrivals and amplitudes stay in the result (GrowClust reads none of
-    them, but the result is built from the tables)."""
+    arrivals and amplitudes stay in the result, which adds the arrivals of
+    the new origins."""
     tables = to_tables(dataset.catalog)
     pick = tables.picks.iloc[:1]
     origin = tables.origins[tables.origins["event_id"] == pick["event_id"].iloc[0]]
@@ -239,17 +240,27 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     got = relocate(tables.as_dict(), *args, differential_times=dts, **SHIFTS)
     for name in ("picks", "arrivals", "amplitudes"):
         assert len(getattr(tables, name)), name
-        pd.testing.assert_frame_equal(getattr(got, name), getattr(tables, name))
-        pd.testing.assert_frame_equal(getattr(want, name), getattr(tables, name))
-    ids = ["resource_id", "creation_time", "comments"]  # (new ids per call)
-    pd.testing.assert_frame_equal(
-        got.origins.drop(columns=ids), want.origins.drop(columns=ids)
-    )
+        for out in (got, want):
+            df = getattr(out, name)
+            old = df[df["resource_id"].isin(getattr(tables, name)["resource_id"])]
+            pd.testing.assert_frame_equal(
+                old.reset_index(drop=True), getattr(tables, name)
+            )
+    ids = ["resource_id", "origin_id", "creation_time", "comments"]  # (new ids)
+    for name in ("origins", "arrivals"):
+        a, b = getattr(got, name), getattr(want, name)
+        pd.testing.assert_frame_equal(
+            a.drop(columns=ids, errors="ignore"), b.drop(columns=ids, errors="ignore")
+        )
+    # The relocated origin of the event with the arrival carries a copy.
+    carried = got.arrivals[got.arrivals["pick_id"] == pick["resource_id"].iloc[0]]
+    assert len(carried) == 2 and carried["phase"].nunique() == 1
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     """A repeated origin id warns (``DuplicateWarning``); a repeated pick
-    id is not seen, since picks are not read, and both change nothing."""
+    id is not seen, since picks are not read without arrivals to carry,
+    and both change nothing."""
     cat = dataset.catalog.copy()
     cat[2].origins.insert(0, cat[2].origins[0].copy())
     with pytest.warns(aw.DuplicateWarning, match="repeat a resource id"):
@@ -735,3 +746,59 @@ def test_shared_result_columns(dataset, dts):
             for e in ev["event_id"]
         ]
         assert table[column].tolist() == expected
+
+
+def test_relocated_origins_carry_the_arrivals(dataset, dts):
+    """
+    Relocated origins carry the arrivals of the origin they started from
+    (pick, phase, weight; distance and azimuth from the new epicentre; no
+    takeoff angle or residual), so phases resolved from arrivals survive
+    relocation. HASH then asks for rays, and traces them in 1D models.
+    """
+    from obspy.core.event import ResourceIdentifier
+    from shared import check_carried_arrivals
+
+    import seis.locate.hypoinverse as hypo
+    import seis.source.hash as ahash
+    from seis.core.select import phase_picks
+
+    located = hypo.locate(dataset.catalog, dataset.inventory, dataset.model)
+    for event in located:
+        for pick in event.picks:  # phases only from the arrivals
+            pick.phase_hint = None
+    # Two arrivals of one pick (e.g. Pg and Pn) are both carried, in order.
+    first = located[0].preferred_origin()
+    twin = first.arrivals[0].copy()
+    twin.resource_id = ResourceIdentifier()
+    twin.phase, twin.time_weight = first.arrivals[0].phase + "n", 0.4
+    first.arrivals.append(twin)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UnusableEventWarning)
+        out = relocate(
+            located, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
+    assert check_carried_arrivals(located, out, dataset.inventory) == len(out)
+    assert out[0].preferred_origin().arrivals[-1].phase == twin.phase
+    picks = phase_picks(to_tables(out))
+    assert len(picks) == sum(len(e.picks) for e in out)
+    # Uncertainties are bootstrap MADs, of depth and time at the 50%
+    # confidence level; the horizontal one (hypot of two MADs) has none.
+    boot = relocate(
+        located,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        n_bootstrap=5,
+        **SHIFTS,
+    )
+    origin = boot[0].preferred_origin()
+    assert origin.depth_errors.uncertainty > 0
+    assert origin.depth_errors.confidence_level == 50.0
+    assert origin.time_errors.confidence_level == 50.0
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    assert origin.origin_uncertainty.confidence_level is None
+    with pytest.warns(ahash.MissingRayWarning, match="give stations and velocity"):
+        ahash.focal_mechanisms(out, n_trials=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ahash.MissingRayWarning)
+        ahash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)

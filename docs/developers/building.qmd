@@ -17,7 +17,7 @@ The wheel goes to `target/wheels/` (one `cp314-abi3` wheel per platform, for CPy
 ```bash
 uv venv --python 3.14 /tmp/seis-wheel
 uv pip install --python /tmp/seis-wheel target/wheels/seis-*.whl
-/tmp/seis-wheel/bin/python -I -m seis.test
+/tmp/seis-wheel/bin/seis test
 ```
 
 The wheel needs no compiler and no system libraries: the Rust dependencies are pure Rust, and the original programs in `vendor/` are never built into it.
@@ -31,6 +31,8 @@ uv pip install matplotlib great-docs==0.18.0
 great-docs build      # the site goes to docs/_site
 ```
 
+The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building never reruns them. To measure again, with a release build and the originals set up ([Running the tests](tests.qmd)), run `seis benchmark --out docs/benchmarks/data` (`--program NAME` for some programs only), then rebuild.
+
 ## Layout
 
 | Path | What it holds |
@@ -42,10 +44,11 @@ great-docs build      # the site goes to docs/_site
 | `src/seis/core` | tables, stations, velocity models, grids and projections shared by every task |
 | `src/seis/examples` | the example datasets |
 | `src/seis/test` | the self-test, test helpers, and `seis.test.reference`, which runs the original programs |
+| `src/seis/_cli`, `src/seis/benchmark` | the `seis` command line, one module per subcommand; the benchmark harness behind `seis benchmark` |
 | `tests/<program>`, `tests/core` | Python tests; `tests/oracle_tests` the tests against the originals |
 | `fuzz/<program>` | a cargo-fuzz crate per program |
 | `vendor/` | the original programs' sources, built only by `scripts/build_reference.sh` for the oracle tests |
-| `docs/` | this site: `user_guide/`, `about/`, `developers/` and `great-docs.yml` |
+| `docs/` | this site: `user_guide/`, `about/`, `benchmarks/` (with the timings in `data/` and the plotting helpers in `_plots.py`), `developers/` and `great-docs.yml` |
 
 : Repository layout {tbl-colwidths="[30,70]"}
 

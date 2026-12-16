@@ -29,61 +29,10 @@ import time
 import numpy as np
 import obspy
 
+# The streams and methods of `seis benchmark --program waveform`.
+from seis.benchmark._programs.waveform import make_stream, methods, pieces
+
 SHAPES = {"1 x 1e6": (1, 1_000_000), "500 x 1e5": (500, 100_000)}
-
-
-def make_stream(n_traces: int, npts: int) -> obspy.Stream:
-    rng = np.random.default_rng(0)
-    t0 = obspy.UTCDateTime(2024, 1, 1)
-    return obspy.Stream(
-        [
-            obspy.Trace(
-                np.cumsum(rng.standard_normal(npts)),
-                header={
-                    "station": f"S{i:03d}",
-                    "sampling_rate": 100.0,
-                    "starttime": t0,
-                },
-            )
-            for i in range(n_traces)
-        ]
-    )
-
-
-def pieces(st: obspy.Stream) -> obspy.Stream:
-    """Each trace as three pieces: an equal-data overlap and a gap."""
-    out = obspy.Stream()
-    for tr in st:
-        t, d = tr.stats.starttime, tr.stats.delta
-        n = tr.stats.npts
-        out += tr.slice(t, t + (n // 2) * d).copy()
-        out += tr.slice(t + (n // 2 - 100) * d, t + (n - 1000) * d).copy()
-        out += tr.slice(t + (n - 900) * d, t + n * d).copy()
-    return out
-
-
-def methods(st: obspy.Stream):
-    t = st[0].stats.starttime
-    end = st[0].stats.endtime
-    return {
-        "detrend linear": ("detrend", ("linear",), {}),
-        "detrend demean": ("detrend", ("demean",), {}),
-        "taper 5% hann": ("taper", (0.05,), {}),
-        "filter bandpass zerophase": (
-            "filter",
-            ("bandpass",),
-            {"freqmin": 1.0, "freqmax": 10.0, "corners": 4, "zerophase": True},
-        ),
-        "differentiate": ("differentiate", (), {}),
-        "integrate": ("integrate", (), {}),
-        "normalize": ("normalize", (), {}),
-        "trim with padding": (
-            "trim",
-            (t + 1.234, end + 2.0),
-            {"pad": True, "fill_value": 0.0},
-        ),
-        "merge (gaps, overlaps)": ("merge", (), {}),
-    }
 
 
 def best(func, repeat: int, setup=None) -> float:

@@ -4,20 +4,18 @@ title: "HASH"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
-`seis.source.hash.focal_mechanisms` against HASH v1.2 (`hash_seis`, a driver built from the unmodified Fortran 77 subroutines) on the same synthetic catalog: 16 stations, P polarities of one double-couple mechanism, takeoff angles from a four-layer model, the default 30 Monte-Carlo trials.
-
-Original: HASH v1.2 (Fortran 77).
+seis and HASH v1.2 (`hash_seis`) estimate focal mechanisms from P-wave polarities at 16 stations using a four-layer velocity model and 30 Monte Carlo trials.
 
 seis also fixes 4 bugs of HASH; see [Differences from the original](../about/hash.qmd#differences-from-the-original).
 
@@ -25,6 +23,7 @@ seis also fixes 4 bugs of HASH; see [Differences from the original](../about/has
 #| echo: false
 #| output: asis
 print(bp.load_note("hash"))
+print(bp.slower("hash"))
 print(bp.problems("hash"))
 ```
 
@@ -35,10 +34,4 @@ print(bp.problems("hash"))
 bp.show(bp.case_figure, "hash", "focal_mechanisms")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("hash", "focal_mechanisms"))
-```
-
-Raw data: [hash.csv](data/hash.csv) (one row per timed repetition).
+[Raw timings (hash.csv)](data/hash.csv)

@@ -38,125 +38,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# The layered model (m, m/s). Everything else here is in PyOcto's km.
-MODEL = {
-    "depth": [0.0, 10e3, 20e3, 35e3, 70e3],
-    "vp": [5.8e3, 6.2e3, 6.6e3, 8.0e3, 8.2e3],
-    "vs": [3.4e3, 3.6e3, 3.8e3, 4.5e3, 4.6e3],
-}
-KM = 1000.0
-NETWORKS = {
-    # lat range, lon range, grid, depth range, search padding (km)
-    "shallow": ((-22.0, -20.0), (-70.0, -68.0), (10, 10), (0.0, 30.0)),
-    "deep": ((-24.0, -16.0), (-71.0, -68.0), (20, 8), (0.0, 200.0)),
-}
-CONFIG = {
-    "shallow": dict(
-        zlim=(0.0, 30.0),
-        time_before=300.0,
-        n_picks=10,
-        n_p_picks=2,
-        n_s_picks=2,
-        n_p_and_s_picks=4,
-    ),
-    "deep": dict(
-        zlim=(0.0, 250.0),
-        time_before=300.0,
-        n_picks=10,
-        n_p_picks=2,
-        n_s_picks=2,
-        n_p_and_s_picks=4,
-    ),
-}
-MODEL_0D = {
-    "shallow": dict(p_velocity=6.3, s_velocity=3.7, tolerance=2.0, cutoff=100.0),
-    "deep": dict(p_velocity=7.0, s_velocity=4.0, tolerance=2.0, cutoff=250.0),
-}
-MODEL_1D = {
-    "shallow": dict(tolerance=1.5, cutoff=100.0),
-    "deep": dict(tolerance=1.5, cutoff=250.0),
-}
-
-
-def _table(delta=1.0, xdist=1200.0, zdist=300.0):
-    """The travel-time table of `MODEL`; the arguments in km."""
-    from seis.core import velocity
-    from seis.associate.octo import travel_time_table
-
-    model = velocity.layered_model(**MODEL)
-    return travel_time_table(
-        model, delta=delta * KM, xdist=xdist * KM, zdist=zdist * KM
-    )
-
-
-def generate(name: str, n_events: int, noise_factor: float, seed: int, table):
-    """Stations (id, x, y, z) and picks (station, phase, time, event)."""
-    from seis.core.proj import Projection
-
-    rng = np.random.default_rng(seed)
-    (lat0, lat1), (lon0, lon1), (nx, ny), (z0, z1) = NETWORKS[name]
-    proj = Projection.from_proj("tmerc", "WGS84", (lat0 + lat1) / 2, (lon0 + lon1) / 2)
-    la, lo = np.meshgrid(np.linspace(lat0, lat1, ny), np.linspace(lon0, lon1, nx))
-    sx, sy = (v / KM for v in proj.to_xy(la.ravel(), lo.ravel()))
-    stations = pd.DataFrame(
-        {"id": [f"S{i:04d}" for i in range(nx * ny)], "x": sx, "y": sy, "z": 0.0}
-    )
-    # Gutenberg-Richter magnitudes (b = 1) from -0.5 up
-    mags = -0.5 - np.log10(rng.random(4 * n_events))
-    duration = 24 * 3600.0
-    picks, n = [], 0
-    while n < n_events:
-        lat = rng.uniform(lat0, lat1)
-        lon = rng.uniform(lon0, lon1)
-        depth = rng.uniform(z0, z1)
-        mag = rng.choice(mags)
-        r = 120 * mag + 80
-        ex, ey = (v / KM for v in proj.to_xy(lat, lon))
-        dist = np.hypot(sx - ex, sy - ey)
-        hypo = np.hypot(dist, depth)
-        w = max(0.1 * r, 30)
-        p = (1 - 1 / (1 + np.exp(-(hypo - r) / w))) * 0.8
-        has_p = rng.random(len(sx)) < p
-        u = rng.random(len(sx))
-        has_s = np.where(has_p, u < 0.5 * (1 - p) + p, u < p - 0.5 * p)
-        if (has_p & has_s).sum() < 4 or has_p.sum() + has_s.sum() < 10:
-            continue
-        t0 = rng.random() * duration
-        for phase, has in (("P", has_p), ("S", has_s)):
-            k = np.flatnonzero(has)
-            tt = table.interpolate(dist[k] * KM, np.full(len(k), depth * KM), phase)
-            tt += rng.normal(size=len(k)) * np.maximum(0.01 * tt, 0.4)
-            picks.append(
-                pd.DataFrame(
-                    {
-                        "station": stations["id"].to_numpy()[k],
-                        "phase": phase,
-                        "time": t0 + tt,
-                        "event": n,
-                    }
-                )
-            )
-        n += 1
-    picks = pd.concat(picks, ignore_index=True)
-    m = int(noise_factor * len(picks))
-    false = pd.DataFrame(
-        {
-            "station": rng.choice(stations["id"].to_numpy(), m),
-            "phase": rng.choice(["P", "S"], m),
-            "time": rng.random(m) * duration,
-            "event": -1,
-        }
-    )
-    picks = pd.concat([picks, false], ignore_index=True)
-    picks = picks[np.isfinite(picks["time"])].sort_values("time", ignore_index=True)
-    return stations, picks
-
-
-def _limits(stations, pad=20.0):
-    return (
-        (stations["x"].min() - pad, stations["x"].max() + pad),
-        (stations["y"].min() - pad, stations["y"].max() + pad),
-    )
+# The generator of `seis benchmark --program octo`.
+from seis.benchmark._programs.octo import (
+    CONFIG,
+    MODEL_0D,
+    MODEL_1D,
+    NETWORKS,
+    generate,
+)
+from seis.benchmark._programs.octo import limits as _limits
+from seis.benchmark._programs.octo import make_table as _table
 
 
 def run_one(

@@ -1,7 +1,9 @@
 """
 Figures and tables of the benchmark pages, drawn from the committed CSVs
-(``docs/benchmarks/data``) when the docs build: rebuilding the docs never
-reruns a benchmark.
+(``docs/benchmarks/data``, written by
+``seis benchmark --out docs/benchmarks/data``) when the docs build:
+rebuilding the docs never reruns a benchmark. The programs' titles and
+cases come from the installed seis (``seis.benchmark._programs``).
 
 Every figure is drawn twice, for the site's light and dark themes (the
 page cell sets ``renderings: [light, dark]``). Colours are the first
@@ -25,7 +27,7 @@ import matplotlib.ticker
 import numpy as np
 import pandas as pd
 
-from benchmarks import harness
+from seis.benchmark import _harness as harness
 
 #: Per theme: text, secondary text, grid, and the series colours.
 THEMES = {
@@ -94,7 +96,7 @@ def show(draw: Callable[..., mpl.figure.Figure], *args, **kwargs) -> None:
 
 
 def data_dir() -> Path:
-    return harness.DATA
+    return Path(__file__).resolve().parent / "data"
 
 
 def machine() -> dict:
@@ -125,7 +127,7 @@ def summary(program: str) -> pd.DataFrame:
 def _program(program: str):
     import importlib
 
-    return importlib.import_module(f"benchmarks.programs.{program}")
+    return importlib.import_module(f"seis.benchmark._programs.{program}")
 
 
 def _ncpu(s: pd.DataFrame) -> int:
@@ -160,7 +162,7 @@ def speedups() -> pd.DataFrame:
     """For every program and case with an original: the original's time
     (own run where measured, else call) over seis's call, at the
     realistic size, on one thread and on all threads."""
-    from benchmarks.programs import PROGRAMS
+    from seis.benchmark import PROGRAMS
 
     rows = []
     for program in PROGRAMS:
@@ -526,14 +528,52 @@ def load_note(program: str) -> str:
     if not run:
         return ""
     text = (
-        f"Measured {run['date'][:10]}; 1-minute load average "
-        f"{_load(run['load_start'])} at the start, {_load(run['load_end'])} at the end"
+        f"Measured {run['date'][:10]} · 1-minute load average "
+        f"{_load(run['load_start'])} (start) → {_load(run['load_end'])} (end)"
     )
     if run.get("under_load"):
-        text += " (**measured under load**: other work was running)"
+        text += " · **measured under load**"
     if run.get("quick"):
-        text += " (**quick run**: small sizes, 2 repetitions)"
+        text += " · **quick run**"
     return text + "."
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def slower(program: str) -> str:
+    """A paragraph naming, from the data, the cases, thread counts and
+    sizes at which seis's whole call is slower than the original (its own
+    run where measured, else its Python call; a threaded original on as
+    many threads); '' where it never is."""
+    mod = _program(program)
+    if mod.ORIGINAL is None or not (data_dir() / f"{program}.csv").exists():
+        return ""
+    s = summary(program)
+    threaded = getattr(mod, "ORIGINAL_THREADED", False)
+    parts = []
+    for case, spec in mod.CASES.items():
+        c = s[s["case"] == case]
+        n, scope = _ncpu(c), _reference_scope(c)
+        where = []
+        for threads in sorted({1, n}):
+            sizes = [
+                size
+                for size in sorted(set(c["size"]))
+                if _median(c, "seis", "call", threads, size)
+                > _median(c, "original", scope, threads if threaded else 1, size)
+            ]
+            if sizes:
+                unit = spec.unit.removesuffix("s") if sizes == [1] else spec.unit
+                on = "1 thread" if threads == 1 else f"{threads} threads"
+                where.append(f"on {on} at {_and([f'{x:,}' for x in sizes])} {unit}")
+        if where:
+            name = f"for {spec.label or case} " if len(mod.CASES) > 1 else ""
+            parts.append(name + _and(where))
+    if not parts:
+        return ""
+    return f"\nseis's whole call is slower than the original {'; '.join(parts)}.\n"
 
 
 def why(program: str, case: str, text: str) -> str:
@@ -588,7 +628,7 @@ def speedup_table() -> str:
         f"<th>seis, {n} threads</th></tr>"
     )
     return (
-        "<details class='bench-table'><summary>Numbers</summary>\n"
+        "<details class='bench-table'><summary>Speed-ups by case</summary>\n"
         f"<table class='table table-sm'><thead>{head}</thead><tbody>{rows}"
         "</tbody></table></details>\n"
     )
@@ -598,13 +638,19 @@ REPOSITORY = "https://github.com/seisbrain/seis"
 
 
 def _commit(r: dict) -> str:
-    """The commit of a run, linked, with its date."""
+    """The commit of a run, linked (else the installed version), with its
+    date."""
     full = r.get("commit") or ""
-    label = f"[{full[:7]}]({REPOSITORY}/commit/{full})" if full else "unknown commit"
+    if full:
+        label = f"[{full[:7]}]({REPOSITORY}/commit/{full})"
+    elif r.get("version"):
+        label = f"seis {r['version']}"
+    else:
+        label = "unknown commit"
     if r.get("dirty"):
         label += " with uncommitted changes"
     if r.get("package", "seis") != "seis":
-        label += f" (when the package was still named {r['package']})"
+        label += f" (package name {r['package']})"
     return f"{label}, {r['date'][:10]}"
 
 
@@ -651,15 +697,19 @@ def provisional_note() -> str:
     """A callout saying the results are provisional, naming the commits
     they come from (linked)."""
     runs = machine()["programs"]
-    full = dict.fromkeys(r.get("commit") or "" for r in runs.values())
-    links = [f"[{c[:7]}]({REPOSITORY}/commit/{c})" for c in full if c]
-    which = ("commits " if len(links) > 1 else "commit ") + " and ".join(links)
+    # A run from an installed wheel has no commit, only a version.
+    which = dict.fromkeys(
+        f"commit [{r['commit'][:7]}]({REPOSITORY}/commit/{r['commit']})"
+        if r.get("commit")
+        else f"seis {r.get('version')}"
+        for r in runs.values()
+    )
+    which = " and ".join(which)
     return (
         "::: {.callout-note}\n"
-        f"These are provisional results, measured on {which} (see "
-        "[Commit, hardware and software](#commit-hardware-and-software) for "
-        "which program ran on which). Final numbers will follow on the "
-        "release commit.\n"
+        f"Provisional results from {which}. "
+        "See [run details](#commit-hardware-and-software). "
+        "Final timings will follow on the release commit.\n"
         ":::\n"
     )
 
@@ -676,7 +726,7 @@ def run_summary() -> str:
     )
 
 
-#: Rows of the software table: label and the `benchmarks.versions` names.
+#: Rows of the software table: label and the `seis.benchmark._versions` names.
 SOFTWARE = (
     ("seis", ("seis",)),
     ("Python and libraries", ("Python", "NumPy", "SciPy", "ObsPy", "pandas", "xarray")),
@@ -737,7 +787,7 @@ def load_table() -> str:
         else "Load average unknown"
     )
     if any(r.get("under_load") for r in runs.values()):
-        text += "; some programs were **measured under load** (see their pages)"
+        text += ". Some runs were **measured under load**"
     if any(r.get("quick") for r in runs.values()):
-        text += "; some are **quick runs** (see their pages)"
+        text += ". Some are **quick runs** (see their pages)"
     return text + "."

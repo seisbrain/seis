@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import seis.locate.hypoinverse as hypo
 import seis.test.reference.hypoinverse.core as reference
-from benchmarks.harness import Case, timed
-from benchmarks.programs import _data
+from seis.benchmark._harness import Case, timed
+from seis.benchmark._programs import _data
 
 TITLE = "Hypoinverse"
 SHORT = "hyp2000"

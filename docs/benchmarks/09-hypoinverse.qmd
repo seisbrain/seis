@@ -4,20 +4,18 @@ title: "Hypoinverse"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
-`seis.locate.hypoinverse.locate` against hyp2000 1.41 on the same synthetic catalog: 16 stations, P and S picks with 0.01 s of noise, a four-layer model. The original runs through `seis.test.reference.hypoinverse`, which writes its station, model, phase and command files, runs `hyp2000` and reads its archive.
-
-Original: hyp2000 1.41 (Fortran).
+seis and `hyp2000` 1.41 locate events using noisy P and S picks from 16 stations and a four-layer velocity model. The original's time is its own run, without the Python that writes its files and reads its results.
 
 seis also fixes 4 bugs of Hypoinverse; see [Differences from the original](../about/hypoinverse.qmd#differences-from-the-original).
 
@@ -25,6 +23,7 @@ seis also fixes 4 bugs of Hypoinverse; see [Differences from the original](../ab
 #| echo: false
 #| output: asis
 print(bp.load_note("hypoinverse"))
+print(bp.slower("hypoinverse"))
 print(bp.problems("hypoinverse"))
 ```
 
@@ -35,10 +34,4 @@ print(bp.problems("hypoinverse"))
 bp.show(bp.case_figure, "hypoinverse", "locate")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("hypoinverse", "locate"))
-```
-
-Raw data: [hypoinverse.csv](data/hypoinverse.csv) (one row per timed repetition).
+[Raw timings (hypoinverse.csv)](data/hypoinverse.csv)

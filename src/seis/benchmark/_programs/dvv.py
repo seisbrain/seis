@@ -1,7 +1,7 @@
 """Velocity changes (dv/v): the four methods of `seis.waveform` against
 SeisDvv.jl (Julia, through ``seis.test.reference.dvv``) on the same synthetic
-codas (the cases of ``crates/seis-dvv/benches/bench_vs_seisdvv.py``: 200 s
-at 20 Hz, measured from 20 to 180 s).
+codas (200 s at 20 Hz, measured from 20 to 180 s, with the parameters
+`PARAMS`, which ``crates/seis-dvv/benches/bench_vs_seisdvv.py`` uses too).
 
 SeisDvv.jl runs on one Julia thread (its loop over current traces is
 serial). Each repetition is one job of a single Julia process; every job
@@ -16,8 +16,8 @@ import numpy as np
 
 import seis.test.reference.dvv as reference
 import seis.waveform as wf
-from benchmarks.harness import Case, load_script
 from seis import examples
+from seis.benchmark._harness import Case
 
 TITLE = "dv/v"
 SHORT = "SeisDvv.jl"
@@ -37,9 +37,21 @@ CASES = {
 }
 
 
-def _params(case):
-    script = load_script("crates/seis-dvv/benches/bench_vs_seisdvv.py", "dvv_bench")
-    return script.CASES[case]
+#: The keywords of each method.
+PARAMS = {
+    "stretching": dict(freqmin=0.5, freqmax=2.0, max_dvv=0.02, n_stretch=101),
+    "mwcs": dict(
+        window_length=10.0,
+        window_step=5.0,
+        freqmin=0.5,
+        freqmax=2.0,
+        min_coherence=0.0,
+        max_delay_error=np.inf,
+        max_dvv=np.inf,
+    ),
+    "wcc": dict(window_length=10.0, window_step=5.0),
+    "dtw": dict(max_dvv=0.02),
+}
 
 
 def missing() -> str | None:
@@ -55,7 +67,7 @@ def setup(case, size):
     ref, cur = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, size), noise=0.2, duration=199.95, seed=1
     )
-    return ref.data, np.array([t.data for t in cur]), _params(case)
+    return ref.data, np.array([t.data for t in cur]), PARAMS[case]
 
 
 def run_seis(case, inputs, threads):

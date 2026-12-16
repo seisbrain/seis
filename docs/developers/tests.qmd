@@ -5,7 +5,7 @@ title: "Running the tests"
 The test suite is not installed with seis. To check an installation, run the self-test: a small case through every program in a few seconds.
 
 ```bash
-python -m seis.test    # exits with status 1 if a check failed
+seis test    # exits with status 1 if a check failed
 ```
 
 In Python, `seis.test.test()` prints the same table and returns it as a DataFrame:
@@ -59,8 +59,8 @@ pytest tests --cov=src/seis --cov-report=
 coverage report --omit='src/seis/test/reference/*' --fail-under=100 --show-missing --skip-covered
 cargo llvm-cov --workspace --exclude seis-py --release --summary-only --fail-under-lines 98
 
-uvx ruff@0.15.5 check src tests
-uvx ruff@0.15.5 format --check src tests
+uvx ruff@0.15.5 check src tests docs/benchmarks
+uvx ruff@0.15.5 format --check src tests docs/benchmarks
 uvx ty@1.4.0 check --python .venv
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

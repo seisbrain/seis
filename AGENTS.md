@@ -16,7 +16,8 @@ The public namespaces, by task:
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
-| `seis.test` | `seis.test.test()`, the self-test of an installation; test helpers; `seis.test.reference` runs the original programs as oracles |
+| `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
+| `seis.benchmark` | the benchmarks against the originals (`seis benchmark`); `run` and `PROGRAMS` only, the harness is private |
 
 A task namespace holds its program subpackages and the code they share (such as `seis.locate.catalog_differential_times`), never a dispatch function (`locate(method=...)`).
 
@@ -46,7 +47,8 @@ The programs:
 - `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
-- `benchmarks/`: the benchmark harness against the originals (`python -m benchmarks`, `--help` for the options); it writes `docs/benchmarks/data/`, from which the Benchmarks pages draw their graphs.
+- `src/seis/_cli/`: the `seis` console script, one module per subcommand, registered in `COMMANDS`.
+- `src/seis/benchmark/`: the benchmark harness against the originals, installed with seis (`seis benchmark`, `--help` for the options). `_programs/<name>.py` describes one comparison; a missing original is reported and seis is timed alone. `seis benchmark --out docs/benchmarks/data` regenerates the data the Benchmarks pages draw their graphs from (`docs/benchmarks/_plots.py`).
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
 
 ## Rules for program work
@@ -58,6 +60,7 @@ The programs:
 - Parallelize with rayon where it pays (independent events, grid searches, bootstrap). Results must be identical for any thread count: derive random streams from `seis_core::rng::Rng::for_stream(seed, stream_id)` per independent unit, never from a shared generator. Test `RAYON_NUM_THREADS=1` against the default.
 - Prefer pure-Rust dependencies (e.g. `faer` or `nalgebra` for linear algebra) so wheels need no system libraries.
 - No coverage exclusions (`# pragma: no cover`, `#[coverage(off)]`). Use `assert!`/`debug_assert!` for internal invariants that cannot be reached.
+- Every command-line tool is a subcommand of `seis`; no other console scripts and no `python -m` entry points besides `python -m seis` (the same command line).
 - Docstrings are numpydoc with Markdown: a one-line summary, then `Parameters`, `Returns` and the other numpydoc sections, code in backticks and examples in ```` ```python ```` fences. No reST field lists (`:param x:`), Sphinx roles (`:func:`), directives or `::` blocks: great-docs prints them as raw text. A code span naming a documented object (`` `seis.core.velocity.layered_model()` ``) links to it. `tests/core/test_docstrings.py` checks the API reference.
 
 ## Program API conventions
@@ -161,7 +164,9 @@ cargo llvm-cov -p seis-<prog> --summary-only
 .venv/bin/python -m pytest tests/<prog> --cov=src/seis/<prog>
 .venv/bin/python -m pytest tests --oracle                # with the oracle tests (needs SEIS_BIN_DIR)
 SEIS_ORACLE=1 cargo test -p seis-<prog> --release      # Rust differential tests: fail, not skip, on a missing oracle
-ruff check src tests benchmarks && ruff format --check src tests benchmarks
+ruff check src tests docs/benchmarks && ruff format --check src tests docs/benchmarks
+seis test                                               # the self-test of the installation
+seis benchmark --quick --program hash                   # benchmarks (originals optional)
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 

@@ -8,8 +8,8 @@ import numpy as np
 import seis.locate as locate
 import seis.locate.growclust as grow
 import seis.test.reference.growclust.core as reference
-from benchmarks.harness import Case, timed
-from benchmarks.programs import _data
+from seis.benchmark._harness import Case, timed
+from seis.benchmark._programs import _data
 
 TITLE = "GrowClust"
 SHORT = "GrowClust"

@@ -51,6 +51,10 @@ dev = [
   "ruff",
 ]
 
+[project.scripts]
+# Every command-line tool is a subcommand of `seis` (seis._cli).
+seis = "seis._cli:main"
+
 [project.urls]
 Homepage = "https://seisbrain.github.io/seis/"
 Documentation = "https://seisbrain.github.io/seis/"

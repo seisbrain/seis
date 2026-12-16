@@ -1,11 +1,11 @@
 """
 The timing machinery shared by every comparison.
 
-A program module (``benchmarks/programs/<name>.py``) describes one
+A program module (``seis.benchmark._programs.<name>``) describes one
 comparison: its cases (`Case`), how to make the inputs of a case at a size
 (``setup``), and how to run seis and the original on them
 (``run_seis``, ``run_original``). `measure` times one implementation at
-one size and thread count in the current process; ``run.py`` calls it in a
+one size and thread count in the current process; ``_run`` calls it in a
 fresh worker process per measurement, because seis's thread pool is sized
 once per process (``RAYON_NUM_THREADS``).
 
@@ -19,17 +19,12 @@ unless the dict sets ``call`` to ``None``.
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import os
 import time
 import warnings
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from pathlib import Path
 from types import ModuleType
-
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "docs" / "benchmarks" / "data"
 
 #: The scopes of a timing: ``call``, the end-to-end Python call (inputs in
 #: memory to results in memory); ``engine``, the part of an seis call spent
@@ -55,17 +50,6 @@ class Case:
     quick: tuple[int, ...]
     realistic: int
     label: str = ""
-
-
-def load_script(path: str | Path, name: str) -> ModuleType:
-    """Import a benchmark script of a crate (``crates/.../benches/x.py``)
-    by path, so the harness reuses its generators instead of copying
-    them."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @contextlib.contextmanager
@@ -141,18 +125,20 @@ def measure(
         ]
     func = module.run_seis if impl == "seis" else module.run_original
 
-    def once() -> dict:
+    def once() -> tuple[float, dict]:
+        """The wall time of one call, and its scopes."""
         arg = prepare(case, inputs, impl) if prepare else inputs
         with quiet():
             start = time.perf_counter()
             extra = func(case, arg, threads) or {}
-            return {"call": time.perf_counter() - start, **extra}
+            wall = time.perf_counter() - start
+        return wall, {"call": wall, **extra}
 
-    warm = once()["call"]
+    warm, _ = once()
     n = reps if warm * reps <= budget else max(min_reps, int(budget // warm))
     rows = []
     for r in range(n):
-        for scope, seconds in once().items():
+        for scope, seconds in once()[1].items():
             if seconds is not None:
                 rows.append({"repeat": r, "scope": scope, "seconds": seconds})
     return rows

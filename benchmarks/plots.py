@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -593,13 +594,18 @@ def speedup_table() -> str:
     )
 
 
+REPOSITORY = "https://github.com/seisbrain/seis"
+
+
 def _commit(r: dict) -> str:
-    label = f"commit {r['commit'][:10]}"
+    """The commit of a run, linked, with its date."""
+    full = r.get("commit") or ""
+    label = f"[{full[:7]}]({REPOSITORY}/commit/{full})" if full else "unknown commit"
     if r.get("dirty"):
         label += " with uncommitted changes"
     if r.get("package", "seis") != "seis":
         label += f" (when the package was still named {r['package']})"
-    return label
+    return f"{label}, {r['date'][:10]}"
 
 
 def _per_run(runs: dict, describe) -> str:
@@ -610,56 +616,111 @@ def _per_run(runs: dict, describe) -> str:
         by.setdefault(describe(r), []).append(_program(name).TITLE)
     if len(by) == 1:
         return next(iter(by))
-    return "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items())
+    return "; ".join(f"{k} ({', '.join(v)})" for k, v in by.items())
 
 
-def machine_table() -> str:
-    """The machine and software of the measurements, as Markdown: one value
-    per row, or each value with the programs measured with it."""
+def _cpu(model: str) -> str:
+    """A CPU model name without trademarks, generation and clock."""
+    for pattern in (
+        r"\(R\)",
+        r"\(TM\)",
+        r"\d+(st|nd|rd|th) Gen",
+        r"\s\d+-Core",
+        r"\bCore\b",
+        r"\bCPU\b",
+        r"\bProcessor\b",
+        r"@.*$",
+    ):
+        model = re.sub(pattern, " ", model)
+    return " ".join(model.split())
+
+
+def _hardware(r: dict) -> str:
+    m, sw = r["machine"], r.get("software", {})
+    cores = f"{m['physical_cores']} cores, " if m.get("physical_cores") else ""
+    parts = [f"{_cpu(m['cpu'])} ({cores}{m['logical_cpus']} threads)"]
+    if m.get("memory_gb"):
+        parts.append(f"{m['memory_gb']} GB RAM")
+    parts.append(m["os"])
+    if sw.get("Python"):
+        parts.append("Python " + ".".join(sw["Python"].split(".")[:2]))
+    return ", ".join(parts)
+
+
+def run_summary() -> str:
+    """The commit (linked) and date of the measurements, and the hardware,
+    as Markdown; per program where they differ."""
     runs = machine()["programs"]
     if not runs:
         return ""
+    return (
+        f"**Commit:** {_per_run(runs, _commit)}.\n\n"
+        f"**Hardware:** {_per_run(runs, _hardware)}.\n"
+    )
 
-    def field(name, default="unknown"):
-        return lambda r: r["machine"].get(name) or default
 
-    def packages(r):
-        p = r["machine"]["packages"]
-        return ", ".join(f"{k} {v}" for k, v in p.items() if v is not None)
+#: Rows of the software table: label and the `benchmarks.versions` names.
+SOFTWARE = (
+    ("seis", ("seis",)),
+    ("Python and libraries", ("Python", "NumPy", "SciPy", "ObsPy", "pandas", "xarray")),
+    ("Rust", ("Rust",)),
+    ("Hypoinverse", ("Hypoinverse",)),
+    ("NonLinLoc", ("NonLinLoc",)),
+    ("GrowClust", ("GrowClust",)),
+    ("HypoDD", ("hypoDD", "ph2dt")),
+    ("HASH", ("HASH",)),
+    ("PyOcto", ("PyOcto",)),
+    ("FilterPicker", ("FilterPicker",)),
+    ("SourceSpec", ("SourceSpec",)),
+    ("SeisDvv.jl", ("SeisDvv.jl", "Julia")),
+    ("Compilers of the originals", ("C compiler", "Fortran compiler")),
+)
 
-    rows = [
-        (
-            "CPU",
-            lambda r: (
-                f"{r['machine']['cpu']}, {r['machine']['logical_cpus']} logical CPUs"
-            ),
-        ),
-        ("Memory", lambda r: f"{r['machine']['memory_gb']} GB"),
-        ("OS", field("os")),
-        ("seis", lambda r: _commit(r) + ", release build"),
-        ("Python", field("python")),
-        ("Rust", field("rust")),
-        ("gfortran (originals)", field("gfortran")),
-        ("Julia (SeisDvv.jl)", field("julia", "not installed")),
-        ("Python packages", packages),
-    ]
-    table = [(k, _per_run(runs, f)) for k, f in rows]
-    dates = sorted(r["date"][:10] for r in runs.values())
+
+def software_table() -> str:
+    """The versions recorded when each run started, as a Markdown table."""
+    runs = machine()["programs"]
+    if not runs or not any("software" in r for r in runs.values()):
+        return ""
+
+    def row(names):
+        def describe(r):
+            sw = r.get("software", {})
+            values = [
+                f"{n.removesuffix(' compiler')} {sw[n]}"
+                if len(names) > 1
+                else str(sw[n])
+                for n in names
+                if sw.get(n)
+            ]
+            return ", ".join(values) or "not installed"
+
+        return describe
+
+    lines = [(label, _per_run(runs, row(names))) for label, names in SOFTWARE]
+    return "| Software | Version |\n|---|---|\n" + "".join(
+        f"| {k} | {v} |\n" for k, v in lines
+    )
+
+
+def load_table() -> str:
+    """Dates, load averages and run kinds of the measurements."""
+    runs = machine()["programs"]
+    if not runs:
+        return ""
     loads = [
         x
         for r in runs.values()
         for x in (r["load_start"], r["load_end"])
         if x is not None
     ]
-    span = dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
-    load = (
-        f"1-minute load average {min(loads):.1f} to {max(loads):.1f}"
+    text = (
+        f"1-minute load average {min(loads):.1f} to {max(loads):.1f} during the runs"
         if loads
-        else "load average unknown"
+        else "Load average unknown"
     )
     if any(r.get("under_load") for r in runs.values()):
-        load += "; some programs were **measured under load** (see their pages)"
+        text += "; some programs were **measured under load** (see their pages)"
     if any(r.get("quick") for r in runs.values()):
-        load += "; some are **quick runs** (see their pages)"
-    table.append(("Measured", f"{span}; {load}"))
-    return "| | |\n|---|---|\n" + "".join(f"| {k} | {v} |\n" for k, v in table)
+        text += "; some are **quick runs** (see their pages)"
+    return text + "."

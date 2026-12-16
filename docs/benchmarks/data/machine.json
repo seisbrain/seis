@@ -10,22 +10,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "inventory": {
@@ -38,22 +49,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "xcorr": {
@@ -66,22 +88,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "dvv": {
@@ -94,22 +127,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "pick": {
@@ -122,22 +166,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "polarity": {
@@ -150,22 +205,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "octo": {
@@ -178,22 +244,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "hypoinverse": {
@@ -206,22 +283,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "nonlinloc": {
@@ -234,22 +322,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "growclust": {
@@ -262,22 +361,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "hypodd": {
@@ -290,22 +400,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "hash": {
@@ -318,22 +439,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "source": {
@@ -346,22 +478,33 @@
       "package": "aseis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     },
     "cluster": {
@@ -375,22 +518,33 @@
       "package": "seis",
       "machine": {
         "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
         "logical_cpus": 16,
         "memory_gb": 31,
-        "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
-        "python": "3.14.0",
-        "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-        "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
-        "julia": "julia version 1.10.10",
-        "packages": {
-          "numpy": "2.5.5",
-          "scipy": "1.18.1",
-          "obspy": "1.5.2",
-          "pandas": "3.1.2",
-          "pyocto": "0.2.2",
-          "filterpicker": "1.1.0",
-          "sourcespec": "1.8"
-        }
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": "1.41",
+        "HASH": "v1.2",
+        "GrowClust": "commit 53226cf766",
+        "NonLinLoc": "7.1.07 (commit 3eb0c1e5be)",
+        "hypoDD": "2.1beta - 06/15/2016 (commit fb40407fb7)",
+        "ph2dt": "2.1b - 08/2012",
+        "SeisDvv.jl": "commit 0f8fa8fb79",
+        "Julia": "1.10.10",
+        "C compiler": "GNU 15.3.0",
+        "Fortran compiler": "GNU 15.3.0"
       }
     }
   }

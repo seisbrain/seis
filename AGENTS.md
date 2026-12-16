@@ -46,7 +46,7 @@ The programs:
 - `src/seis/test/`: test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
-- `benchmarks/`: the benchmark harness against the originals (`python -I benchmarks/run.py`); it writes `docs/benchmarks/data/`, from which the Benchmarks pages draw their graphs.
+- `benchmarks/`: the benchmark harness against the originals (`python -m benchmarks`, `--help` for the options); it writes `docs/benchmarks/data/`, from which the Benchmarks pages draw their graphs.
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
 
 ## Rules for program work

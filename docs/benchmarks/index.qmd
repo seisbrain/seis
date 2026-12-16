@@ -38,29 +38,33 @@ print(bp.speedup_table())
 
 - **Same inputs.** Each comparison gives both implementations the same data and parameters: synthetic catalogs and waveforms from `seis.examples`, or the generators of the original's own benchmark (PyOcto). Programs that read files get them from the wrappers of the differential tests (`seis.test.reference`).
 - **What is timed.** *seis*: the public Python call, end to end. *seis engine* (dotted lines): the part of that call spent in its arrays functions, the Rust work without building catalogs or tables. *Original, own run*: the original program's processes. *Original, Python call*: the same run through its `seis.test.reference` wrapper, which writes the input files and reads the results.
-- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting seis's threads: 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as seis.
+- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting seis's threads (and the BLAS, OpenMP and Julia thread counts set to the same, for both sides): 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as seis.
 - **Repetitions.** One untimed warm-up run, then 5 timed runs (at least 3 when 5 would take over 3 minutes). Graphs show the median, with bars from the fastest to the slowest run. SeisDvv.jl is timed inside Julia after it has compiled each method, so Julia's start and compilation are excluded.
 
-## Machine
+## Commit, hardware and software
 
 ```{python}
 #| echo: false
 #| output: asis
-print(bp.machine_table())
+print(bp.run_summary())
+print(bp.software_table())
+print(bp.load_table())
 ```
 
-## Rerun
+## Run the benchmarks yourself
 
-From a checkout with a release build of seis (`maturin develop --release`), the reference programs built by `scripts/build_reference.sh`, and the oracles installed (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`; SeisDvv.jl as in `tests/oracle_tests/test_waveform.py`, with `SEIS_SEISDVV_PROJECT`):
+From the root of a source checkout with a release build of seis (`maturin develop --release`):
 
 ```bash
-export SEIS_BIN_DIR=$PWD/build/reference/seis/bin
-python -I benchmarks/run.py                     # everything, about four hours
-python -I benchmarks/run.py --program hash      # one program
-python -I benchmarks/run.py --quick             # small sizes, to try it out
+python -m benchmarks --quick                       # small sizes, a few minutes per program
+python -m benchmarks --quick --seis-only           # seis alone, no original programs needed
+python -m benchmarks --program hash growclust      # chosen programs at full size
+python -m benchmarks --help                        # all options (--sizes, --threads, --out)
 ```
 
-It writes `docs/benchmarks/data/<program>.csv` and `machine.json`; rebuilding the docs redraws the graphs from them. A comparison whose original is missing is listed on its page as not measured.
+It prints a summary table (program, case, size, seis's time, the original's and the speed-up) and writes one CSV per program and `machine.json` to `docs/benchmarks/data` (or `--out DIR`); rebuilding the docs redraws these pages from them. The full run takes about four hours.
+
+The comparisons need the originals, unless `--seis-only` is given: the reference programs built by `scripts/build_reference.sh` with `SEIS_BIN_DIR` pointing at their `bin` directory, the PyPI oracles (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`), and SeisDvv.jl for dv/v (as in `tests/oracle_tests/test_waveform.py`, with `SEIS_SEISDVV_PROJECT`). A comparison whose original is missing is listed on its page as not measured.
 
 ## Caveats
 

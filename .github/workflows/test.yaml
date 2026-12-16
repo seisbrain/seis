@@ -313,7 +313,7 @@ jobs:
           path: dist
       - name: Load the extension in Alpine and run parallel work
         env:
-          IMAGE: python:${{ matrix.python }}-alpine
+          IMAGE: public.ecr.aws/docker/library/python:${{ matrix.python }}-alpine
         run: |
           cat > smoke.py <<'EOF'
           import glob, importlib.util, os, sysconfig

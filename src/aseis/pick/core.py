@@ -188,49 +188,141 @@ def empty_picks() -> pd.DataFrame:
 # --------------------------------------------------------- characteristic
 
 
-def characteristic(
-    data, method: str = "recursive", *, sampling_rate: float | None = None, **params
-):
+def _parts(tr: Trace) -> list[np.ndarray]:
     """
-    Characteristic functions of a stream, trace or array.
+    The samples of a trace between its gaps (masked samples) as float64,
+    as ``Trace.split()`` cuts it; only those samples are converted, and a
+    fully masked trace gives one empty part (so that its parameters are
+    checked as those of an empty trace).
+    """
+    if not np.ma.is_masked(tr.data):
+        return [_data(tr)]
+    runs = np.ma.flatnotmasked_contiguous(tr.data) or [slice(0, 0)]
+    raw = np.ma.getdata(tr.data)
+    return [np.ascontiguousarray(raw[r], dtype=np.float64) for r in runs]
+
+
+def _functions(traces: list[Trace], method: str, kw: dict) -> list[np.ndarray]:
+    """
+    The characteristic function of each trace, computed in parallel on
+    the samples between its gaps (each part on its own, as on the traces of
+    ``Trace.split()``, at the trace's sampling rate); a trace with gaps
+    gives a masked array with the same mask, whose masked samples hold NaN
+    (below every trigger threshold).
+    """
+    parts = [_parts(tr) for tr in traces]
+    rates = [
+        tr.stats.sampling_rate for tr, p in zip(traces, parts, strict=True) for _ in p
+    ]
+    flat = [x for p in parts for x in p]
+    cfs = iter(
+        _pick.characteristic(flat, np.array(rates, dtype=np.float64), method, **kw)
+    )
+    out = []
+    for tr, p in zip(traces, parts, strict=True):
+        if not np.ma.is_masked(tr.data):
+            out.append(next(cfs))
+            continue
+        mask = np.ma.getmaskarray(tr.data).copy()
+        full = np.full(len(mask), np.nan)
+        full[~mask] = np.concatenate([next(cfs) for _ in p])
+        out.append(np.ma.masked_array(full, mask=mask))
+    return out
+
+
+def characteristic(stream, method: str = "recursive", **params):
+    """
+    Characteristic functions of a stream or trace.
 
     Parameters
     ----------
-    data : obspy.Stream, obspy.Trace, numpy.ndarray or sequence of numpy.ndarray
-        An ObsPy Stream or Trace, or a numpy array (1-D, or 2-D with one
-        trace per row) or a sequence of 1-D arrays.
+    stream : obspy.Stream or obspy.Trace
+        An ObsPy Stream or Trace. A trace with gaps (masked samples) is
+        computed on the samples between them, each part on its own, as on
+        the traces of ``Trace.split()``.
     method : str, default "recursive"
         ``"classic"`` (Allen, 1978), ``"recursive"`` (Withers et al.,
         1998), ``"delayed"`` (delayed STA/LTA), ``"carl"`` (Earthworm's
         carlSTAtrig), ``"z"`` (Z-detector) or ``"filterpicker"`` (the
         summary function of Lomax et al., 2012).
-    sampling_rate : float or array_like, optional
-        Samples per second (one, or one per trace) of array input; taken
-        from the traces of a stream.
     **params
         The method's parameters, in seconds where they are windows; see
         ``DEFAULTS[method]`` (``on`` and ``off`` are for `trigger()`).
 
     Returns
     -------
-    obspy.Stream, obspy.Trace, numpy.ndarray or list of numpy.ndarray
-        For a Stream or Trace, a copy whose data are the functions (float64);
-        for an array, an array of the same shape (1-D or 2-D, the rows of a
-        2-D array computed in parallel); for a sequence, a list of arrays.
+    obspy.Stream or obspy.Trace
+        Of the kind of ``stream``: a copy of each trace whose data are its
+        function (float64), with the gaps of a trace with gaps kept as
+        masked samples, which hold NaN, so that `trigger_onset_arrays()`
+        of the data ends triggers there (a fully masked trace gives a fully
+        masked trace). The parts are computed at the trace's sampling rate,
+        which the traces of ``Trace.split()`` can carry rounded in the last
+        digit (93 Hz as 92.99999999999999).
+        `characteristic_arrays()` takes and returns numpy arrays.
+
+    Examples
+    --------
+    ```python
+    import aseis
+    import aseis.pick as apick
+
+    st = aseis.read()  # ObsPy's example stream
+    cf = apick.characteristic(st, "classic", sta=0.5, lta=10.0)
+    cf_z = apick.characteristic(st.select(component="Z")[0], "classic")
+    ```
     """
+    if not isinstance(stream, Stream | Trace):
+        raise TypeError(
+            "characteristic takes an obspy Stream or Trace, not "
+            f"{type(stream).__name__}; use characteristic_arrays for numpy arrays"
+        )
     kw = _method_params(method, params, "characteristic")
-    if isinstance(data, Stream | Trace):
-        traces = _stream(data)
-        arrays = [_data(tr) for tr in traces]
-        rates = np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64)
-        cfs = _pick.characteristic(arrays, rates, method, **kw)
-        out = []
-        for tr, cf in zip(traces, cfs, strict=True):
-            new = Trace(data=cf, header=tr.stats.copy())
-            out.append(new)
-        return out[0] if isinstance(data, Trace) and len(out) == 1 else Stream(out)
-    if sampling_rate is None:
-        raise ValueError("sampling_rate is needed for array input")
+    traces = [stream] if isinstance(stream, Trace) else list(stream)
+    out = [
+        Trace(data=cf, header=tr.stats.copy())
+        for tr, cf in zip(traces, _functions(traces, method, kw), strict=True)
+    ]
+    return out[0] if isinstance(stream, Trace) else Stream(out)
+
+
+def characteristic_arrays(data, sampling_rate, method: str = "recursive", **params):
+    """
+    Characteristic functions of arrays (see `characteristic()`).
+
+    Parameters
+    ----------
+    data : numpy.ndarray or sequence of numpy.ndarray
+        A numpy array (1-D, or 2-D with one trace per row) or a sequence of
+        1-D arrays.
+    sampling_rate : float or array_like
+        Samples per second, one, or one per trace.
+    method : str, default "recursive"
+        One of `METHODS` (see `characteristic()`).
+    **params
+        The method's parameters, in seconds where they are windows; see
+        ``DEFAULTS[method]`` (``on`` and ``off`` are for `trigger()`).
+
+    Returns
+    -------
+    numpy.ndarray or list of numpy.ndarray
+        The functions (float64) in the form of ``data``: an array of the
+        same shape (the rows of a 2-D array computed in parallel), or a
+        list of arrays for a sequence. A function is a signal, not a table,
+        so it keeps the form `trigger_onset_arrays()` takes.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+
+    import aseis.pick as apick
+
+    x = np.random.default_rng(0).normal(size=6000)
+    cf = apick.characteristic_arrays(x, 100.0, "recursive", sta=0.5, lta=10.0)
+    ```
+    """
+    kw = _method_params(method, params, "characteristic_arrays")
     arrays = _array_traces(data)
     rates = _rates(sampling_rate, len(arrays))
     if isinstance(data, np.ndarray):
@@ -420,7 +512,8 @@ def trigger_onset_arrays(
     ----------
     cf : numpy.ndarray or sequence of numpy.ndarray
         The functions: a 1-D array, a 2-D array with one function per row,
-        or a sequence of 1-D arrays, such as `characteristic()` returns.
+        or a sequence of 1-D arrays, such as `characteristic_arrays()`
+        returns.
         Contiguous float64 rows are not copied; other rows are copied as
         float64. Thresholds are compared in float64, so a float32 sample
         equal to a threshold in float32 (where ObsPy compares) can fall
@@ -461,7 +554,7 @@ def trigger_onset_arrays(
 
     x = np.random.default_rng(0).normal(size=6000)
     x[3000:] *= 10.0
-    cf = apick.characteristic(x, "recursive", sampling_rate=100.0)
+    cf = apick.characteristic_arrays(x, 100.0, "recursive")
     r = apick.trigger_onset_arrays(cf, 100.0, on=3.5, off=1.5)
     r["index"], r["end_index"]
     ```

@@ -304,6 +304,10 @@ def test_helpers(dataset):
     assert DEFAULTS["trial_depth"] == 5000.0
     assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7000.0
     assert "use_catalog_trial" not in HYPOINVERSE_DEFAULTS
+    # The preset passes as keywords to both layers; there is no switch.
+    for function in (locate, locate_arrays):
+        assert set(HYPOINVERSE_DEFAULTS) <= set(inspect.signature(function).parameters)
+        assert "hypoinverse_defaults" not in inspect.signature(function).parameters
     m = layered_model(dataset.model, "s")
     np.testing.assert_allclose(m.parameters()["velocity"], dataset.model.vs)
     with pytest.raises(ValueError, match="wave"):

@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from obspy import Stream
+from obspy import Stream, Trace
 from pick_helpers import RATE, T0, onset_signal, station_stream, trace
 
 import aseis.pick as ap
@@ -231,32 +231,52 @@ def test_refine_arrays():
 
 
 def test_characteristic_kinds():
+    """A Stream gives a Stream, a Trace a Trace; arrays go through
+    characteristic_arrays, in the form they come."""
     x = onset_signal(5, n=2000, at=1500)
     st = Stream([trace("HHZ", x), trace("HHN", x * 2)])
     cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
     assert isinstance(cf, Stream) and len(cf) == 2 and cf[0].stats == st[0].stats
+    assert cf[0] is not st[0] and cf[0].stats is not st[0].stats
     one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
+    assert isinstance(one, Trace)
     np.testing.assert_array_equal(one.data, cf[0].data)
-    arr = ap.characteristic(x, "classic", sampling_rate=RATE, sta=0.1, lta=1.0)
+    assert isinstance(ap.characteristic(Stream(), "classic"), Stream)
+    arr = ap.characteristic_arrays(x, RATE, "classic", sta=0.1, lta=1.0)
     np.testing.assert_array_equal(arr, cf[0].data)
-    both = ap.characteristic(np.stack([x, x]), "z", sampling_rate=[RATE, 50.0])
+    both = ap.characteristic_arrays(np.stack([x, x]), [RATE, 50.0], "z")
     assert both.shape == (2, 2000) and not np.array_equal(both[0], both[1])
-    many = ap.characteristic([x, x[:10]], "recursive", sampling_rate=RATE)
-    assert [len(c) for c in many] == [2000, 10]
-    assert ap.characteristic(np.empty((0, 5)), sampling_rate=RATE).shape == (0, 5)
-    assert ap.characteristic(np.empty((3, 0)), sampling_rate=RATE).shape == (3, 0)
+    many = ap.characteristic_arrays([x, x[:10]], RATE, "recursive")
+    assert isinstance(many, list) and [len(c) for c in many] == [2000, 10]
+    assert ap.characteristic_arrays(np.empty((0, 5)), RATE).shape == (0, 5)
+    assert ap.characteristic_arrays(np.empty((3, 0)), RATE).shape == (3, 0)
+    # the function of an array chains into trigger_onset_arrays
+    r = ap.trigger_onset_arrays(arr, RATE, on=3.0, off=1.0)
+    assert len(r["index"]) and np.all(r["index"] >= 1400)
 
 
 def test_characteristic_errors():
     x = np.zeros(100)
-    with pytest.raises(ValueError, match="sampling_rate"):
-        ap.characteristic(x)
+    for data in (x, [trace("HHZ", x)], None):
+        with pytest.raises(TypeError, match="characteristic_arrays"):
+            ap.characteristic(data)
+    # the former array call names its replacement
+    with pytest.raises(TypeError, match="use characteristic_arrays"):
+        ap.characteristic(x, "classic", sampling_rate=RATE)
+    # a fully masked trace checks its parameters as an empty trace does
+    for data in (np.zeros(0), np.ma.masked_all(10)):
+        with pytest.raises(ValueError, match="sta"):
+            ap.characteristic(trace("HHZ", data), "classic", sta=-2.0)
+    with pytest.raises(TypeError, match="sampling_rate"):
+        ap.characteristic(Stream(), sampling_rate=1.0)
     with pytest.raises(ValueError, match="1-D or 2-D"):
-        ap.characteristic(np.zeros((2, 2, 2)), sampling_rate=1.0)
+        ap.characteristic_arrays(np.zeros((2, 2, 2)), 1.0)
     with pytest.raises(ValueError, match="unknown method"):
-        ap.characteristic(x, "nope", sampling_rate=1.0)
+        ap.characteristic_arrays(x, 1.0, "nope")
     with pytest.raises(TypeError, match="argument 'lta': method 'z' takes"):
-        ap.characteristic(x, "z", sampling_rate=1.0, lta=3.0)
+        ap.characteristic_arrays(x, 1.0, "z", lta=3.0)
+    with pytest.raises(TypeError, match="argument 'lta': method 'z' takes"):
+        ap.characteristic(Stream(), "z", lta=3.0)
     with pytest.raises(
         TypeError, match="baer\\(\\) got an unexpected keyword argument 'bogus'"
     ):
@@ -268,10 +288,61 @@ def test_gaps_split_traces():
     masked = np.ma.masked_array(x, mask=np.zeros(len(x), bool))
     masked.mask[1000:1100] = True
     st = Stream([trace("HHZ", masked)])
-    cf = ap.characteristic(st, sta=0.1, lta=1.0)
-    assert len(cf) == 2
     df = ap.filterpicker(st)
     assert np.isclose(seconds(df), 30.0, atol=0.05).any()
+
+
+@pytest.mark.parametrize("kind", [Trace, Stream])
+def test_characteristic_keeps_gaps(kind):
+    """A trace with gaps gives one masked trace with the same mask, its
+    parts computed on their own as those of Trace.split()."""
+    x = onset_signal(6)
+    masked = np.ma.masked_array(x, mask=np.zeros(len(x), bool))
+    masked.mask[1000:1100] = True
+    masked.mask[:3] = True
+    tr = trace("HHZ", masked)
+    before = tr.copy()
+    out = ap.characteristic(tr if kind is Trace else Stream([tr]), sta=0.1, lta=1.0)
+    assert isinstance(out, kind)
+    got = out if kind is Trace else out[0]
+    assert len(got.data) == len(x) and got.stats == tr.stats
+    np.testing.assert_array_equal(got.data.mask, masked.mask)
+    assert tr == before  # the input is unchanged
+    parts = ap.characteristic(Stream([tr]).split(), sta=0.1, lta=1.0)
+    assert len(parts) == 2
+    for part in parts:
+        start = round((part.stats.starttime - tr.stats.starttime) * RATE)
+        np.testing.assert_array_equal(
+            got.data.data[start : start + len(part.data)], part.data
+        )
+    # a fully masked trace gives a fully masked trace, a trace without
+    # masked samples a plain one
+    blank = trace("HHZ", np.ma.masked_all(len(x)))
+    empty = ap.characteristic(blank)
+    assert isinstance(empty, Trace) and len(empty.data) == len(x)
+    assert np.ma.getmaskarray(empty.data).all()
+    plain = ap.characteristic(trace("HHZ", np.ma.masked_array(x)))
+    assert not np.ma.isMaskedArray(plain.data)
+    # masked samples hold NaN: a trigger on the data ends at a gap, as
+    # trigger() on the split traces does, even with a threshold below 0
+    assert np.isnan(got.data.data[got.data.mask]).all()
+    on = ap.trigger_onset_arrays(got.data, RATE, on=2.0, off=-1.0)
+    whole = ap.trigger_onset_arrays(got.data.filled(0.0), RATE, on=2.0, off=-1.0)
+    assert np.all((on["end_index"] < 1000) | (on["index"] >= 1100))
+    assert np.any((whole["index"] < 1000) & (whole["end_index"] >= 1000))
+    assert not len(ap.trigger_onset_arrays(empty.data, RATE, on=0.0, off=0.0)["index"])
+    # only the samples between the gaps are converted: masked storage may
+    # hold anything
+    odd = np.ma.masked_array(x.astype(np.float32), mask=masked.mask.copy())
+    signaling_nan = np.array([0x7FA00000], dtype=np.uint32).view(np.float32)[0]
+    odd.data[1000:1100] = signaling_nan  # its cast to float64 would raise
+    want = ap.characteristic(trace("HHZ", masked.astype(np.float32)), sta=0.1, lta=1.0)
+    with np.errstate(all="raise"):
+        cf = ap.characteristic(trace("HHZ", odd), sta=0.1, lta=1.0)
+    np.testing.assert_array_equal(cf.data, want.data)
+    mixed = ap.characteristic(Stream([tr, blank, trace("HHE", x)]), sta=0.1, lta=1.0)
+    np.testing.assert_array_equal(mixed[0].data, got.data)
+    assert mixed[1].data.mask.all() and not np.ma.isMaskedArray(mixed[2].data)
 
 
 def test_empty_inputs():

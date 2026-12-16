@@ -254,6 +254,10 @@ def write_archive(columns: dict) -> str:
     return _hyp.write_archive(columns)
 
 
+#: The line bookkeeping columns of `read_dataset()`.
+_LINES = ("pick_line", "skipped_event", "skipped_line")
+
+
 def read_dataset(
     stations: str,
     archive: str,
@@ -261,13 +265,18 @@ def read_dataset(
     delays: str = "",
     letters: tuple[int, int, int, int] = (5, 2, 3, 2),
     trials: str = "terminator",
-) -> dict:
+) -> tuple[dict, dict]:
     """
     Read Hypoinverse station, archive and delay files for locating.
 
-    The picks are matched to the stations as Hypoinverse does, and the
-    result passes directly to `aseis.hypoinverse.locate_arrays()`:
-    ``locate_arrays(**read_dataset(...), p_model=...)``.
+    The picks are matched to the stations as Hypoinverse does. The first
+    dict passes directly to `aseis.hypoinverse.locate_arrays()`, the
+    second joins the picks back to the archive's lines:
+
+    ```python
+    data, lines = hypo.read_dataset(stations, archive)
+    out = hypo.locate_arrays(**data, p_model=crh)
+    ```
 
     Parameters
     ----------
@@ -286,13 +295,17 @@ def read_dataset(
 
     Returns
     -------
-    dict
+    data : dict
         The station, pick and trial arrays of ``locate_arrays`` (trial
-        depths in m are model depths), with ``pick_line`` (station line of
-        each pick within its event) and the lines left out (unknown
-        stations or outside the time window) as ``skipped_event`` and
-        ``skipped_line``.
+        depths in m are model depths).
+    lines : dict
+        The archive's lines: ``pick_line``, the station line of each pick
+        within its event (counted from 0, an index into that event's
+        station lines of `read_archive()`), and the lines left out (unknown
+        stations or outside the time window) as ``skipped_event`` (event
+        row) and ``skipped_line`` (station line within it).
     """
-    return _hyp.read_dataset(
+    data = _hyp.read_dataset(
         stations, archive, delays=delays, letters=letters, trials=trials
     )
+    return data, {key: data.pop(key) for key in _LINES}

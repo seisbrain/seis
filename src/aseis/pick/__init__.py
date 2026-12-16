@@ -7,10 +7,11 @@ pickers, AIC onset refinement, and FilterPicker (Lomax et al., 2012).
 Every picker takes an ObsPy Stream and returns a pick table: the columns of
 the pick schema (`aseis.core.schema`) without ``event_id``, plus
 `EXTRA_COLUMNS`, ready for association into events. Each has an
-``*_arrays`` form, numpy arrays in and a dict of arrays out;
-`trigger_onset_arrays` triggers on a characteristic function already
-computed. Traces run in parallel; results do not depend on the number of
-threads.
+``*_arrays`` form, numpy arrays in and a dict of arrays out
+(`characteristic_arrays` returns the functions as arrays and
+`refine_arrays` one sample per pick); `trigger_onset_arrays` triggers on
+a characteristic function already computed. Traces run in parallel;
+results do not depend on the number of threads.
 """
 
 from aseis.pick._warnings import (
@@ -27,6 +28,7 @@ from aseis.pick.core import (
     baer,
     baer_arrays,
     characteristic,
+    characteristic_arrays,
     empty_picks,
     filterpicker,
     filterpicker_arrays,
@@ -49,6 +51,7 @@ __all__ = [
     "baer",
     "baer_arrays",
     "characteristic",
+    "characteristic_arrays",
     "empty_picks",
     "filterpicker",
     "filterpicker_arrays",

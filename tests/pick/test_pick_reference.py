@@ -38,7 +38,7 @@ import aseis.reference.pick as ref
 )
 def test_characteristic_matches_obspy(seed, method, params):
     x = onset_signal(seed, n=4000, at=2500) * 10.0 ** (seed - 2)
-    ours = ap.characteristic(x, method, sampling_rate=RATE, **params)
+    ours = ap.characteristic_arrays(x, RATE, method, **params)
     theirs = ref.characteristic(x, RATE, method, **params)
     scale = np.max(np.abs(theirs))
     np.testing.assert_allclose(ours, theirs, rtol=1e-9, atol=1e-9 * scale)
@@ -50,7 +50,7 @@ def test_delayed_matches_its_definition_and_fixes_obspy():
     definition."""
     x = onset_signal(0, n=3000, at=2000)
     nsta, nlta = 20, 200
-    ours = ap.characteristic(x, "delayed", sampling_rate=RATE, sta=0.2, lta=2.0)
+    ours = ap.characteristic_arrays(x, RATE, "delayed", sta=0.2, lta=2.0)
     sq = x**2
     for i in range(nsta + nlta + 50, len(x), 37):
         sta = sq[i - nsta + 1 : i + 1].mean()
@@ -61,7 +61,7 @@ def test_delayed_matches_its_definition_and_fixes_obspy():
     noise = np.random.default_rng(1).normal(size=3000)
     theirs = obspy_trigger.delayed_sta_lta(noise, nsta, nlta)
     assert np.median(theirs[1000:]) == pytest.approx(nlta / nsta, rel=0.1)
-    mine = ap.characteristic(noise, "delayed", sampling_rate=RATE, sta=0.2, lta=2.0)
+    mine = ap.characteristic_arrays(noise, RATE, "delayed", sta=0.2, lta=2.0)
     assert np.median(mine[1000:]) == pytest.approx(1.0, rel=0.2)
 
 
@@ -69,7 +69,7 @@ def test_obspy_nan_for_zero_data_ours_zero():
     zeros = np.zeros(500)
     assert np.isnan(obspy_trigger.classic_sta_lta(zeros, 5, 50)[100])
     for method in ("classic", "recursive", "delayed"):
-        cf = ap.characteristic(zeros, method, sampling_rate=RATE, sta=0.05, lta=0.5)
+        cf = ap.characteristic_arrays(zeros, RATE, method, sta=0.05, lta=0.5)
         assert not cf.any(), method
 
 

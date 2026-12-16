@@ -368,6 +368,18 @@ def test_given_grids_and_their_projection(synthetic):
         nll.locate(ds.catalog, ds.inventory, grids=grids, projection=PROJECTION)
     with pytest.raises(ValueError, match="velocity_model or grids"):
         nll.locate(ds.catalog, ds.inventory)
+    # a model or grids, not both, and no grid options with grids; checked
+    # before the model path is read
+    for model in (ds.model, "missing-model.csv"):
+        with pytest.raises(ValueError, match="not both"):
+            nll.locate(ds.catalog, ds.inventory, model, grids=grids)
+    for options, names in (
+        ({"solver": "fmm"}, "solver"),
+        ({"grid_spacing": 1000.0}, "grid_spacing"),
+        ({"solver": "plfd", "grid_spacing": 500.0}, "solver and grid_spacing"),
+    ):
+        with pytest.raises(ValueError, match=f"^{names} set how locate computes"):
+            nll.locate(ds.catalog, ds.inventory, grids=grids, **options)
     # not grids
     for bad, match in (
         (grids[keys[0]], "not one grid"),

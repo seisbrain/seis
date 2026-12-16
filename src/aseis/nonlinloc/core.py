@@ -1285,6 +1285,30 @@ def _known_phases(grids, phase_ids) -> set[str]:
     return known | {c for p, codes in ids for c in (p, *codes)}
 
 
+def _check_sources(velocity_model, grids, **grid_options) -> None:
+    """
+    Refuse a call of `locate()` that gives both or neither of a velocity
+    model (whose grids `locate()` computes) and precomputed ``grids``, or
+    the options of computed grids with ``grids``.
+    """
+    if grids is None:
+        if velocity_model is None:
+            raise ValueError("give a velocity_model or grids")
+        return
+    if velocity_model is not None:
+        raise ValueError(
+            "give a velocity_model (locate computes its grids) or precomputed "
+            "grids, not both"
+        )
+    given = [k for k, v in grid_options.items() if v is not None]
+    if given:
+        raise ValueError(
+            f"{' and '.join(given)} set how locate computes grids from a "
+            "velocity_model; with precomputed grids, leave them out (or pass "
+            "them to aseis.nonlinloc.travel_time_angle_grids)"
+        )
+
+
 def locate(
     catalog,
     stations: StationsLike,
@@ -1325,15 +1349,16 @@ def locate(
     """
     Locate the events of a catalog, as NLLoc does.
 
-    Travel times come from ``grids`` (e.g. `travel_time_angle_grids()`,
-    whose take-off angles are those of grids computed here, or
-    `travel_time_grids()` without angles, or
-    `aseis.io.read_grid()` of Grid2Time files, labelled
-    ``NET_STA_LOC``) or are computed from ``velocity_model`` for the picked
-    stations (2D grids of a 1D model, 3D grids of a 3D model; see
-    `travel_time_grids()` for how their times compare with
-    NonLinLoc's). Each event's P and S picks are located by oct-tree search
-    on a grid covering all ``stations`` plus ``margin`` m (its nodes within
+    Travel times are computed from ``velocity_model`` for the picked
+    stations (2D grids of a 1D model, 3D grids of a 3D model, with
+    ``grid_spacing`` and ``solver``; see `travel_time_grids()` for how
+    their times compare with NonLinLoc's) or come from precomputed
+    ``grids`` (e.g. `travel_time_angle_grids()`, whose take-off angles
+    are those of grids computed here, or `travel_time_grids()` without
+    angles, or `aseis.io.read_grid()` of Grid2Time files, labelled
+    ``NET_STA_LOC``): one or the other, never both. Each event's P and S
+    picks are located by oct-tree search on a grid covering all
+    ``stations`` plus ``margin`` m (its nodes within
     ``margin`` of the stations' box), down to ``max_depth`` m, or with a 3D
     model on the model's own volume (see Notes). The search grid,
     projection and depths depend only on the stations and parameters, so
@@ -1352,13 +1377,15 @@ def locate(
     velocity_model : xarray.Dataset, str or PathLike, optional
         1D model (`aseis.core.velocity.layered_model()`, depths m below
         sea level), or a 3D model grid
-        (`aseis.core.velocity.velocity_grid()`), if ``grids`` is None;
-        or the path of a model file, read with
+        (`aseis.core.velocity.velocity_grid()`), whose travel-time grids
+        are computed; or the path of a model file, read with
         `aseis.io.as_velocity_model()` (a control file's ``LAYER``
-        statements, NonLinLoc model grids, a CSV table, NetCDF, ...).
+        statements, NonLinLoc model grids, a CSV table, NetCDF, ...). Not
+        with ``grids``.
     grids : mapping or iterable of grids, optional
-        Travel-time grids, as in `locate_arrays()`; their projection is
-        used.
+        Precomputed travel-time grids, as in `locate_arrays()`; their
+        projection is used. Not with ``velocity_model``, ``grid_spacing``
+        or ``solver``.
     projection : Projection or str, optional
         Map projection (`aseis.core.proj.Projection` or its text); by
         default that of the grids or of a 3D model, or azimuthal
@@ -1367,7 +1394,8 @@ def locate(
         ``(shape, origin, spacing)`` of the search grid (m, depth below
         sea level), instead of the automatic one.
     grid_spacing : float, default 500.0
-        Node spacing (m) of travel-time grids computed from a 1D model.
+        Node spacing (m) of travel-time grids computed from a 1D model; not
+        with ``grids``.
     search_spacing : float, default 1000.0
         Node spacing (m) of the automatic search grid.
     margin : float, default 30000.0
@@ -1380,8 +1408,9 @@ def locate(
     pick_uncertainty : float, default 0.05
         Error (s) of picks without a time uncertainty.
     solver : str, default "plfd"
-        Solver of computed travel-time grids, ``"plfd"`` or ``"fmm"`` (see
-        `travel_time_grids()`).
+        Solver of travel-time grids computed from ``velocity_model``,
+        ``"plfd"`` or ``"fmm"`` (see `travel_time_grids()`); not with
+        ``grids``.
     search : str, default "octree"
         ``"octree"`` or ``"grid"``, as in `locate_arrays()`.
     octree : tuple, default (10, 10, 5, 10.0, 20000, True)
@@ -1507,8 +1536,7 @@ def locate(
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
     _check_octree(octree)
     T.check_input(catalog, inplace=inplace)
-    if grids is None and velocity_model is None:
-        raise ValueError("give a velocity_model or grids")
+    _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
     velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     grids = None if grids is None else _grid_list(grids)
     model = None

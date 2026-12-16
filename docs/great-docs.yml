@@ -111,6 +111,7 @@ reference:
       desc: Characteristic functions, triggers and pickers on ObsPy streams.
       contents:
         - pick.characteristic
+        - pick.characteristic_arrays
         - pick.trigger
         - pick.trigger_arrays
         - pick.trigger_onset_arrays

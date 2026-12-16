@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import os
-import struct
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -32,7 +29,6 @@ from aseis.pyocto.models import (
     _THREE_D_ALTERNATIVE,
     TravelTimeModel,
     TravelTimeTable,
-    _station_tables_model,
     table_of,
 )
 
@@ -172,49 +168,28 @@ def associate_arrays(
     )
 
 
-def _is_table_file(path: Path) -> bool:
-    """Whether ``path`` is a file that starts like a PyOcto travel-time table
-    (`TravelTimeTable.read()`: two node counts of at least 2 and a
-    positive finite spacing, and long enough for both tables)."""
-    if not path.is_file():
-        return False
-    with open(path, "rb") as f:
-        head = f.read(16)
-    if len(head) < 16:
-        return False
-    nx, nz, delta = struct.unpack("<iid", head)
-    return (
-        nx >= 2
-        and nz >= 2
-        and math.isfinite(delta)
-        and delta > 0
-        and path.stat().st_size >= 16 + 16 * nx * nz
-    )
+#: Where PyOcto's own table files go instead of a model path.
+_TABLE_FILES = (
+    "a path is a velocity model file; read a PyOcto travel-time table with "
+    "aseis.pyocto.TravelTimeTable.read(path), and give a directory of station "
+    "tables as aseis.pyocto.StationSpecificVelocityModel1D(path, tolerance)"
+)
 
 
 def model_file(model):
     """
-    A model given as a path: a velocity model file read with
-    `aseis.io.as_velocity_model()` (a 1D model; a 3D one refused), a
-    PyOcto table file or a directory of station tables kept as the path;
+    A model given as a path read as a velocity model file with
+    `aseis.io.as_velocity_model()` (a 1D model; a 3D one refused);
     anything else as given.
     """
     if not isinstance(model, str | os.PathLike):
         return model
-    path = Path(model)
-    if _is_table_file(path):
-        return model
-    if path.is_dir():
-        try:
-            aio.detect_format(path, "velocity_model")
-        except aio.FormatError:
-            return model  # a directory of station tables
     try:
         return aio.as_velocity_model(
             model, program="PyOcto", only_1d=_THREE_D_ALTERNATIVE
         )
     except aio.FormatError as e:
-        raise aio.FormatError(f"{e}; nor is it a PyOcto travel-time table") from e
+        raise aio.FormatError(f"{e}; {_TABLE_FILES}") from e
 
 
 def resolve_model(
@@ -237,13 +212,14 @@ def resolve_model(
     model : object
         A `TravelTimeModel` (returned as is); a PyOcto-style model object
         (``VelocityModel0D``, ``VelocityModel1D``,
-        ``StationSpecificVelocityModel1D``, in PyOcto's km); a pair of P
-        and S velocities (m/s, homogeneous); a `TravelTimeTable`; a table
-        file or a directory of station tables (path); or a 1D aseis
-        velocity model (a Dataset, `aseis.core.velocity.layered_model()`,
-        or the path of a model file that `aseis.io.as_velocity_model()`
-        reads) or a DataFrame with depth (m), vp and vs (m/s), whose table
-        is built. A built table starts at the model's top, or at sea level
+        ``StationSpecificVelocityModel1D``, in PyOcto's km, the last for a
+        directory of station tables); a pair of P and S velocities (m/s,
+        homogeneous); a `TravelTimeTable` (``TravelTimeTable.read(path)``
+        of a table file); or a 1D aseis velocity model (a Dataset,
+        `aseis.core.velocity.layered_model()`, or the path of a model file
+        that `aseis.io.as_velocity_model()` reads: a path is always a
+        velocity model) or a DataFrame with depth (m), vp and vs (m/s),
+        whose table is built. A built table starts at the model's top, or at sea level
         if the model starts below it; the stations are moved to that depth
         (the table's ``datum``) at the model's velocities there (a Dataset)
         or PyOcto's 5300 and 3100 m/s (a DataFrame).
@@ -253,10 +229,12 @@ def resolve_model(
         Tolerance of the arrival windows (s), see `DEFAULTS`.
     association_cutoff_distance : float, optional
         Cutoff distance (m) of the association, for models given as
-        velocities, tables or files; see `DEFAULTS`.
+        velocities, velocity models or tables (a `TravelTimeModel` or a
+        PyOcto model object carries its own and refuses this); see
+        `DEFAULTS`.
     location_cutoff_distance : float, optional
-        Cutoff distance (m) of the location, for models given as
-        velocities, tables or files; see `DEFAULTS`.
+        Cutoff distance (m) of the location, as ``association_cutoff_distance``;
+        see `DEFAULTS`.
     table_spacing : float, optional
         Node spacing (m) of a table built from a velocity model, see
         `DEFAULTS`.
@@ -281,27 +259,31 @@ def resolve_model(
         If ``model`` is of none of these kinds.
     ValueError
         If a table is to be built from a velocity model without ``xdist``
-        and ``zdist``, or the velocity model is not 1D.
+        and ``zdist``, the velocity model is not 1D, or cutoffs come with a
+        `TravelTimeModel` or a PyOcto model object.
     """
     model = model_file(model)
-    if isinstance(model, TravelTimeModel):
-        return model
-    if not isinstance(model, xr.Dataset) and hasattr(model, "to_model"):
-        return model.to_model(station_ids)
-    tol = float(DEFAULTS.value("tolerance", tolerance))
     cutoffs = {
         "association_cutoff_distance": association_cutoff_distance,
         "location_cutoff_distance": location_cutoff_distance,
     }
     cutoffs = {k: float(v) for k, v in cutoffs.items() if v is not None}
+    own = isinstance(model, TravelTimeModel) or (
+        not isinstance(model, xr.Dataset) and hasattr(model, "to_model")
+    )
+    if own and cutoffs:
+        raise ValueError(
+            f"{' and '.join(cutoffs)}: a {type(model).__name__} carries its own "
+            "cutoffs; give them to it (PyOcto's model classes take km)"
+        )
+    if isinstance(model, TravelTimeModel):
+        return model
+    if not isinstance(model, xr.Dataset) and hasattr(model, "to_model"):
+        return model.to_model(station_ids)
+    tol = float(DEFAULTS.value("tolerance", tolerance))
     if isinstance(model, tuple | list) and len(model) == 2:
         vp, vs = (float(v) for v in model)
         return TravelTimeModel.homogeneous(vp, vs, tol, **cutoffs)
-    if isinstance(model, str | Path):
-        if Path(model).is_dir():
-            cut = cutoffs.get("association_cutoff_distance")
-            return _station_tables_model(model, station_ids, tol, cut)
-        model = TravelTimeTable.read(str(model))
     surface = {}
     if isinstance(model, xr.Dataset | pd.DataFrame):
         if isinstance(model, xr.Dataset):
@@ -328,8 +310,8 @@ def resolve_model(
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
         "model must be a TravelTimeModel, a PyOcto model, a (vp, vs) pair, a "
-        "TravelTimeTable, a table file or directory, a 1D aseis velocity model "
-        f"(xarray.Dataset) or a velocity DataFrame, not {type(model).__name__}"
+        "TravelTimeTable, a 1D aseis velocity model (xarray.Dataset or its file) "
+        f"or a velocity DataFrame, not {type(model).__name__}"
     )
 
 
@@ -821,9 +803,10 @@ def associate(
         the model's top (or sea level, if the model starts below it) down
         past the search volume; stations are moved to the table's top at
         the model's velocities there), a ``(vp, vs)`` pair of velocities
-        (m/s), a PyOcto table file or directory of station tables, the
-        path of a 1D model file (`aseis.io.as_velocity_model()`: a CSV
-        table, ...), or anything `resolve_model()` takes.
+        (m/s), the path of a 1D model file (`aseis.io.as_velocity_model()`:
+        a CSV table, ...), or anything `resolve_model()` takes (PyOcto's
+        table files through ``TravelTimeTable.read(path)`` and
+        ``StationSpecificVelocityModel1D(directory, tolerance)``).
     location_model
         The model that locates the events (default ``velocity_model``), of
         the same kinds.
@@ -851,13 +834,14 @@ def associate(
         this one is still added to the default ``time_before``.
     association_cutoff_distance : float, optional
         Only picks at stations within this distance (m) of a search node
-        take part in the octree search; default None, no cutoff. Not used
-        for a PyOcto model object.
+        take part in the octree search; default None, no cutoff. A
+        `TravelTimeModel` or a PyOcto model object (whose classes take km)
+        carries its own, and giving this one with it raises ``ValueError``.
     location_cutoff_distance : float, optional
         Stations farther than this (m) from a trial source have no travel
         time, so they do not take part in locating an event; default None,
-        no cutoff. Used for velocities, velocity models and table files,
-        not for a directory of station tables or a PyOcto model object.
+        no cutoff. As ``association_cutoff_distance``, not with a
+        `TravelTimeModel` or a PyOcto model object.
     table_spacing : float, optional
         Node spacing (m) of a travel-time table built from a 1D velocity
         model; default 1000.0.

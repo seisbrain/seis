@@ -398,6 +398,11 @@ def test_settings():
     assert out["status"][0] == 0
     out = _hyp.locate(**data, p_model=model, hypoinverse_defaults=True)
     assert out["trial_depth"][0] == 7000.0
+    # The public preset, passed as keywords, is the binding's switch.
+    own = locate_arrays(**data, p_model=model, **hp.HYPOINVERSE_DEFAULTS)
+    assert set(own) == set(out)
+    for key in out:
+        np.testing.assert_array_equal(np.asarray(own[key]), np.asarray(out[key]))
     for settings_, match in (
         ({"damping": 3}, "unexpected keyword argument 'damping'"),
         ({"config": {}}, "unexpected keyword argument 'config'"),
@@ -591,30 +596,55 @@ def test_archive_round_trip():
 
 
 def test_dataset_locates_testone():
-    data = hp.read_dataset(
+    data, lines = hp.read_dataset(
         (TESTONE / "allseed.sta").read_text(),
         (TESTONE / "testone.phs").read_text(),
         delays=(TESTONE / "gey4.del").read_text(),
     )
     assert len(data["event_offsets"]) == 2
     _, crh = hp.read_crh((TESTONE / "gey.crh").read_text())
-    # The reader's result passes directly, line bookkeeping included.
-    assert {"pick_line", "skipped_event", "skipped_line"} <= set(data)
+    # The location inputs pass directly; the line bookkeeping is apart.
+    assert set(lines) == {"pick_line", "skipped_event", "skipped_line"}
+    assert not set(lines) & set(data)
+    assert len(lines["pick_line"]) == len(data["pick_time"])
+    assert len(lines["skipped_event"]) == len(lines["skipped_line"])
     out = locate_arrays(**data, p_model=crh, vp_vs=1.78)
     assert out["status"].tolist() == [0]
-    # The bookkeeping is checked, not used.
-    with pytest.raises(ValueError, match="pick_line has 1 elements"):
-        locate_arrays(**dict(data, pick_line=np.zeros(1)), p_model=crh)
-    with pytest.raises(ValueError, match="skipped_event has 1 elements"):
-        locate_arrays(**dict(data, skipped_event=np.zeros(1)), p_model=crh)
-    with pytest.raises(ValueError, match="give both skipped_event"):
-        locate_arrays(**dict(data, skipped_line=None), p_model=crh)
-    with pytest.raises(ValueError, match="pick_line must be one-dimensional"):
-        locate_arrays(**dict(data, pick_line=np.zeros((1, 1))), p_model=crh)
+    # the two dicts split the binding's columns, values unchanged
+    flat = _hyp.read_dataset(
+        (TESTONE / "allseed.sta").read_text(),
+        (TESTONE / "testone.phs").read_text(),
+        delays=(TESTONE / "gey4.del").read_text(),
+    )
+    assert set(flat) == set(data) | set(lines)
+    for key, value in flat.items():
+        np.testing.assert_array_equal((lines if key in lines else data)[key], value)
+    # with stations missing, lines are skipped; pick_line and skipped_line
+    # index the archive's station lines of each event
+    arc_text = (TESTONE / "testone.arc").read_text()
+    some, some_lines = hp.read_dataset("\n".join(STA_LINES), arc_text)
+    arc = hp.read_archive(arc_text)
+    known = set(hp.read_stations("\n".join(STA_LINES))["station"])
+    first = np.searchsorted(arc["phase_event"], np.arange(len(arc["header_minute"])))
+    n = np.diff(some["event_offsets"])
+    event = np.repeat(np.arange(len(n)), n)
+    picked = arc["phase_station"][first[event] + some_lines["pick_line"]]
+    skipped = arc["phase_station"][
+        first[some_lines["skipped_event"]] + some_lines["skipped_line"]
+    ]
+    assert (
+        len(picked)
+        and len(skipped)
+        and len(picked) + len(skipped) == len(arc["phase_station"])
+    )
+    assert set(picked) <= known and not set(skipped) & known
+    for key in lines:
+        with pytest.raises(TypeError, match=key):
+            locate_arrays(**data, **{key: lines[key]}, p_model=crh)
     arc = hp.read_archive((TESTONE / "testone.arc2").read_text())
     assert out["latitude"][0] == pytest.approx(arc["header_latitude"][0], abs=0.01)
     for trials in ("none", "header"):
-        assert len(hp.read_dataset("", "", trials=trials)["event_offsets"]) == 1
+        assert len(hp.read_dataset("", "", trials=trials)[0]["event_offsets"]) == 1
     with pytest.raises(ValueError, match="trials"):
         hp.read_dataset("", "", trials="x")
     with pytest.raises(ValueError, match="letters"):

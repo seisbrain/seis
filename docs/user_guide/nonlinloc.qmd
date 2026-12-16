@@ -379,28 +379,35 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 
 ### locate options
 
+`locate` takes its travel times from one of two sources, never both:
+
+- a `velocity_model`, whose grids it computes for the picked stations, with `grid_spacing` (1D models) and `solver`;
+- precomputed `grids`, from `travel_time_angle_grids` or `travel_time_grids` (with their own options, [below](#travel_time_grids-options)) or read from Grid2Time files.
+
+A `velocity_model` with `grids`, or `grid_spacing` or `solver` with `grids`, raises `ValueError`: set those options where the grids are computed. Every other option (search grid, likelihood, phases) applies to both.
+
 | Option | Default | Original | Meaning |
 |---|---|---|---|
 | `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
 | `search_grid` | covers all stations | `LOCGRID` | `(shape, origin, spacing)` in m. |
 | `method` | `"EDT_OT_WT"` | `LOCMETH` method | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"`, `"GAU_ANALYTIC"`. |
 | `sigma_time` | 0.2 | `LOCGAU` `SigmaT` | Model error added to pick errors (s). |
-| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
+| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for grids computed from `velocity_model`. |
 | `seed` | 0 | `CONTROL` seed | Seed of the pdf samples. |
 
 ::: {.callout-note collapse="true" title="All 30 options of locate"}
 | Option | Default | Original | Meaning |
 |---|---|---|---|
-| `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset, if no `grids`. |
-| `grids` | None | Grid2Time output | Grids labeled `NET_STA_LOC`, one projection. |
+| `velocity_model` | None | `LAYER`, model grid | 1D model or 3D model Dataset (or its file); not with `grids`. |
+| `grids` | None | Grid2Time output | Precomputed grids labeled `NET_STA_LOC`, one projection; not with `velocity_model`. |
 | `projection` | from `grids` or a 3D model, else azimuthal equidistant | `TRANS` | `Projection` or `TRANS` string. |
 | `search_grid` | covers all stations, or a 3D model | `LOCGRID` | `(shape, origin, spacing)` in m. |
-| `grid_spacing` | 500.0 | `VGGRID` `dx` | Computed grid spacing (m); 1D models. |
+| `grid_spacing` | 500.0 | `VGGRID` `dx` | Computed grid spacing (m); 1D models, not with `grids`. |
 | `search_spacing` | 1000.0 | `LOCGRID` `dx` | Automatic search grid spacing (m). |
 | `margin` | 30000.0 | `LOCGRID` extent | Search grid margin around stations (m); nodes stay within it; 1D models. |
 | `max_depth` | 40000.0, or shallowest grid or 3D model bottom | `LOCGRID` `z_num` | Search grid bottom (m). |
 | `pick_uncertainty` | 0.05 | `NLLOC_OBS` `ErrMag` | Error of picks without one (s). |
-| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids. |
+| `solver` | `"plfd"` | `GT_PLFD` | `"plfd"` or `"fmm"` for computed grids; not with `grids`. |
 | `search` | `"octree"` | `LOCSEARCH OCT`/`GRID` | `"octree"` or `"grid"` (exhaustive). |
 | `octree` | `(10, 10, 5, 10.0, 20000, True)` | `LOCSEARCH OCT` | Initial cells x, y, z; minimum side (m); maximum cells; stop at minimum size. |
 | `num_scatter` | 1000 | `LOCSEARCH` `num_scatter` | pdf samples for expectation, covariance, ellipsoid. |

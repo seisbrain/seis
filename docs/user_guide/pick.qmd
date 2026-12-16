@@ -62,13 +62,15 @@ apick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 apick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
 
+`characteristic` returns the kind it is given: a Stream for a Stream and a Trace for a Trace, with a trace's gaps kept as masked samples (each part between gaps computed on its own). `characteristic_arrays` takes numpy arrays and returns the functions in the same form.
+
 The originals:
 
 - FilterPicker [@lomax2012], ported from M. Bagagli's NumPy implementation (PyPI `filterpicker` 1.1.0, MIT).
 - The triggers and pickers of ObsPy's `obspy.signal.trigger` [@beyreuther2010] (LGPL-3.0): the classic [@allen1978], recursive [@withers1998] and delayed STA/LTA, Earthworm's carlSTAtrig, the Z-detector, the trigger on/off logic, the Baer–Kradolfer picker [@baer1987] and the AR-AIC picker [@leonard1999; @akazawa2004].
 - The AIC onset refinement [@maeda1985], for any pick.
 
-See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays and return a dict of arrays (sample indices, no times).
+See the [API reference](../reference/index.qmd) for the `*_arrays` forms, which take numpy arrays and return a dict of arrays (sample indices, no times); `characteristic_arrays` returns the functions themselves, and `refine_arrays` one sample per pick.
 
 ## Filtering before picking
 

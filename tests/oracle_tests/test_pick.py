@@ -114,8 +114,8 @@ def test_filterpicker_original_test_data(name, dt, thresholds, times, bands):
 
 def test_reference_characteristic_filterpicker():
     x = _fp_case(0)
-    ours = ap.characteristic(
-        x, "filterpicker", sampling_rate=RATE, legacy_filterpicker110=True
+    ours = ap.characteristic_arrays(
+        x, RATE, "filterpicker", legacy_filterpicker110=True
     )
     np.testing.assert_allclose(
         ours, ref.characteristic(x, RATE, "filterpicker"), rtol=1e-12, atol=1e-12

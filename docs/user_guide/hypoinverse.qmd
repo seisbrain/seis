@@ -33,7 +33,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 
 ## From Hypoinverse files
 
-`read_dataset` and `read_crh` read station, archive (phase), delay and CRH files; `locate_arrays` takes their result as it is, plus the options of `locate`. Hypoinverse's test event `testone` (station and delay files cut to its stations), with the settings of `testone.hyp`; download the files into your working directory: [testone.sta](data/hypoinverse/testone.sta), [testone.phs](data/hypoinverse/testone.phs), [testone.del](data/hypoinverse/testone.del), [gey.crh](data/hypoinverse/gey.crh).
+`read_dataset` and `read_crh` read station, archive (phase), delay and CRH files. `read_dataset` returns two dicts: the location inputs, which `locate_arrays` takes as they are, plus the options of `locate`, and the archive line of each pick (see **Channels** below). Hypoinverse's test event `testone` (station and delay files cut to its stations), with the settings of `testone.hyp`; download the files into your working directory: [testone.sta](data/hypoinverse/testone.sta), [testone.phs](data/hypoinverse/testone.phs), [testone.del](data/hypoinverse/testone.del), [gey.crh](data/hypoinverse/gey.crh).
 
 ```{python}
 #| echo: false
@@ -46,7 +46,7 @@ os.chdir("data/hypoinverse")
 from pathlib import Path
 
 read = lambda name: Path(name).read_text()
-data = hypo.read_dataset(
+data, lines = hypo.read_dataset(
     read("testone.sta"), read("testone.phs"), delays=read("testone.del")
 )
 _, crh = hypo.read_crh(read("gey.crh"))
@@ -81,7 +81,7 @@ print(out["n_weighted"][0], np.sum(w > 0.1))
 print(f"{out['rms'][0]:.6f} {np.sqrt(np.sum((w * r) ** 2) / np.sum(w**2)):.6f}")
 ```
 
-- **Channels:** `read_dataset` returns stations and picks as arrays without codes. `pick_line` is each pick's station line within its event, counted from 0, which indexes that event's rows of `read_archive`. An S on the same line as its P shares its `pick_line`:
+- **Channels:** `read_dataset` returns stations and picks as arrays without codes. Its second dict, `lines`, joins them back to the archive: `pick_line` is each pick's station line within its event, counted from 0, which indexes that event's rows of `read_archive`, and `skipped_event` and `skipped_line` are the lines left out (unknown stations, or outside the time window). An S on the same line as its P shares its `pick_line`:
 
 ```{python}
 import pandas as pd
@@ -90,7 +90,7 @@ arc = hypo.read_archive(read("testone.phs"))
 n_events = len(data["event_offsets"]) - 1
 event = np.repeat(np.arange(n_events), np.diff(data["event_offsets"]))
 first_row = np.searchsorted(arc["phase_event"], np.arange(n_events))
-row = first_row[event] + data["pick_line"]
+row = first_row[event] + lines["pick_line"]
 codes = pd.DataFrame(
     {
         "station": arc["phase_station"][row],
@@ -113,7 +113,7 @@ os.chdir("../..")
 
 ## Configuration
 
-`None` takes the value in `aseis.hypoinverse.DEFAULTS`, which matches Hypoinverse (`HYPOINVERSE_DEFAULTS`) except `trial_depth` (7000 m there) and `reading_error` (0.15 s). See also [Results and inplace](basics.qmd#results-and-inplace).
+`None` takes the value in `aseis.hypoinverse.DEFAULTS`, which matches Hypoinverse's own (`hypo.HYPOINVERSE_DEFAULTS`) except `trial_depth` (7000 m there) and `reading_error` (0.15 s). For Hypoinverse's, pass them as keywords, merged with any overrides: `hypo.locate(cat, inv, model, **(hypo.HYPOINVERSE_DEFAULTS | {"fix_depth": True}))`. See also [Results and inplace](basics.qmd#results-and-inplace).
 
 | Option | Default | Original | Meaning |
 |---|---|---|---|

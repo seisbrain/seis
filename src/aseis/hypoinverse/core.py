@@ -62,7 +62,17 @@ HYPOINVERSE_DEFAULTS = Defaults(_python_names(_hyp.defaults(hypoinverse=True)))
 """
 The location settings as Hypoinverse 1.41 sets them without commands.
 
-They apply with ``hypoinverse_defaults=True`` of `locate_arrays()`.
+Every key is a keyword of `locate_arrays()` and `locate()`; pass them
+all, or merged with overrides:
+
+```python
+out = hypo.locate_arrays(**data, p_model=crh, **hypo.HYPOINVERSE_DEFAULTS)
+own = hypo.HYPOINVERSE_DEFAULTS | {"trial_depth": 10000.0}
+located = hypo.locate(cat, inv, model, **own)
+```
+
+They differ from `DEFAULTS` in ``trial_depth`` (7000 m) and
+``reading_error`` (0.15 s).
 """
 
 #: The location settings: the keywords both :func:`locate_arrays` and
@@ -189,17 +199,13 @@ def locate_arrays(
     code_weights: Sequence[float] | None = None,
     min_datum_elevation: float | None = None,
     legacy_hypoinverse141: bool | None = None,
-    hypoinverse_defaults: bool | None = None,
-    pick_line=None,
-    skipped_event=None,
-    skipped_line=None,
     _debug_input_addresses: bool | None = None,
 ) -> dict[str, np.ndarray]:
     """
     Locate many events from arrays.
 
-    Every setting left ``None`` takes its value from `DEFAULTS` (or
-    `HYPOINVERSE_DEFAULTS` with ``hypoinverse_defaults``). The
+    Every setting left ``None`` takes its value from `DEFAULTS`; pass
+    ``**HYPOINVERSE_DEFAULTS`` for Hypoinverse 1.41's own. The
     Hypoinverse command each setting mirrors is in brackets.
 
     Parameters
@@ -301,12 +307,6 @@ def locate_arrays(
         Lowest station elevation used for the depth datum (m) [GEO].
     legacy_hypoinverse141 : bool, default False
         Reproduce Hypoinverse 1.41's precision accidents and bugs.
-    hypoinverse_defaults : bool, default False
-        Take the settings left ``None`` from Hypoinverse 1.41's own defaults.
-    pick_line, skipped_event, skipped_line : array_like of int, optional
-        The line bookkeeping of `read_dataset()`, so that its result
-        passes directly; ``pick_line`` must have one value per pick, and the
-        location does not use them.
 
     Returns
     -------
@@ -371,11 +371,9 @@ def locate_arrays(
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
     f, i = np.float64, np.int64
-    _check_lines(pick_time, pick_line, skipped_event, skipped_line)
     options = {
         "vp_vs": vp_vs,
         "s_offset": s_offset,
-        "hypoinverse_defaults": hypoinverse_defaults,
         "_debug_input_addresses": _debug_input_addresses,
     }
     out = _hyp.locate(
@@ -404,29 +402,6 @@ def locate_arrays(
     for key in ("remark", "quality"):
         out[key] = pd.array(out[key], dtype="str")
     return out
-
-
-def _rows(x, dtype, name: str) -> int:
-    """The length of a one-dimensional array that is given."""
-    a = as_1d(x, dtype, name)
-    assert a is not None
-    return len(a)
-
-
-def _check_lines(pick_time, pick_line, skipped_event, skipped_line) -> None:
-    """Check the line bookkeeping of a `read_dataset()` result."""
-    if pick_line is not None:
-        n = _rows(pick_time, np.float64, "pick_time")
-        m = _rows(pick_line, np.int64, "pick_line")
-        if m != n:
-            raise ValueError(f"pick_line has {m} elements but pick_time has {n}")
-    if (skipped_event is None) != (skipped_line is None):
-        raise ValueError("give both skipped_event and skipped_line, or neither")
-    if skipped_event is not None:
-        a = _rows(skipped_event, np.int64, "skipped_event")
-        b = _rows(skipped_line, np.int64, "skipped_line")
-        if a != b:
-            raise ValueError(f"skipped_event has {a} elements but skipped_line has {b}")
 
 
 def _model_path(velocity_model, s_velocity_model, vp_vs):

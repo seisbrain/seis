@@ -271,8 +271,11 @@ def test_pyocto(files, tmp_path):
     a = octo.travel_time_table(files["csv"], xdist=50000.0, zdist=20000.0)
     b = octo.travel_time_table(ds.model, xdist=50000.0, zdist=20000.0)
     np.testing.assert_array_equal(a.p_times, b.p_times)
-    # a file that is neither a model nor a table
-    for size in (20, 10):  # (shorter than a table's header, or not)
-        (tmp_path / "junk").write_bytes(b"\x00" * size)
-        with pytest.raises(aio.FormatError, match="nor is it a PyOcto travel-time"):
-            octo.associate(picks, ds.inventory, tmp_path / "junk", zlim=(0, 30000.0))
+    # a path is a velocity model file; a PyOcto table is not read as one
+    (tmp_path / "junk").write_bytes(b"\x00" * 20)
+    octo.TravelTimeTable.homogeneous(6000.0, 3500.0, 1000.0, 10, 10).write(
+        tmp_path / "table"
+    )
+    for path in ("junk", "table"):
+        with pytest.raises(aio.FormatError, match=r"TravelTimeTable\.read"):
+            octo.associate(picks, ds.inventory, tmp_path / path, zlim=(0, 30000.0))

@@ -24,6 +24,7 @@ from pyocto_helpers import (
     synthetic_picks,
 )
 
+import aseis.io as aio
 import aseis.pyocto as po
 from aseis.core import tables as T
 from aseis.core import velocity
@@ -265,8 +266,13 @@ class TestResolveModel:
         assert po.resolve_model((6000.0, 3500.0)).kind == "homogeneous"
         cut = po.resolve_model(table, association_cutoff_distance=5000.0)
         assert cut.kind == "table"
-        assert po.resolve_model(tmp_path / "t").kind == "table"
-        assert po.resolve_model(str(tmp_path / "t")).kind == "table"
+        read = po.TravelTimeTable.read(tmp_path / "t")
+        assert po.resolve_model(read).kind == "table"
+        assert po.resolve_model(po.VelocityModel1D(tmp_path / "t", 1.0)).kind == "table"
+        # a path is a velocity model file, never a table (file or directory)
+        for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path):
+            with pytest.raises(aio.FormatError, match=r"TravelTimeTable\.read"):
+                po.resolve_model(path)
         kw = dict(xdist=20000.0, zdist=10000.0)
         assert po.resolve_model(layered, **kw).kind == "table"
         # an attr is no PyOcto model method
@@ -336,12 +342,11 @@ class TestResolveModel:
         po.StationSpecificVelocityModel1D.create_model(
             df, 1.0, 10.0, 10.0, 1.0, stations, tmp_path
         )
-        assert po.resolve_model(tmp_path, ["A"]).kind == "station_tables"
-        # the cutoff is converted once: m in the native API (as by an
-        # explicit model of the same tables), km in PyOcto's class
-        native = po.resolve_model(
-            tmp_path, ["A"], association_cutoff_distance=10000.0
-        ).association_cutoff_distance
+        plain = po.StationSpecificVelocityModel1D(tmp_path, 1.0)
+        assert po.resolve_model(plain, ["A"]).kind == "station_tables"
+        assert po.resolve_model(plain, ["A"]).association_cutoff_distance is None
+        # PyOcto's class takes its cutoff in km, an explicit model of the
+        # same tables in m
         explicit = po.TravelTimeModel.station_tables(
             [po.TravelTimeTable.read(str(tmp_path / "A.pyocto"))],
             1,
@@ -349,9 +354,14 @@ class TestResolveModel:
             association_cutoff_distance=10000.0,
         ).association_cutoff_distance
         compat = po.StationSpecificVelocityModel1D(tmp_path, 1.0, 10.0)
-        assert native == explicit == compat.to_model(["A"]).association_cutoff_distance
-        assert native == pytest.approx(10000.0)
-        assert po.resolve_model(tmp_path, ["A"]).association_cutoff_distance is None
+        cut = po.resolve_model(compat, ["A"]).association_cutoff_distance
+        assert cut == explicit == pytest.approx(10000.0)
+        # a model that carries its own cutoffs refuses the native ones (m)
+        own = po.resolve_model(compat, ["A"])
+        for model in (compat, own, po.VelocityModel0D(6, 3.5, 1)):
+            for key in ("association_cutoff_distance", "location_cutoff_distance"):
+                with pytest.raises(ValueError, match=f"^{key}: a .* carries its own"):
+                    po.resolve_model(model, ["A"], **{key: 10000.0})
 
     def test_errors(self):
         with pytest.raises(ValueError, match="xdist"):

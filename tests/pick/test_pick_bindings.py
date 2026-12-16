@@ -339,7 +339,7 @@ def test_runs_on_the_aseis_pool():
         "import numpy as np\n"
         "import aseis.pick as ap\n"
         "x = np.random.default_rng(0).normal(size=(8, 5000))\n"
-        "ap.characteristic(x, 'classic', sampling_rate=100.0)\n"
+        "ap.characteristic_arrays(x, 100.0, 'classic')\n"
         "ap.filterpicker_arrays(x, 100.0)\n"
         "ap.baer_arrays(x, 100.0)\n"
         "ap.ar_aic_arrays(x, x[::-1], x * 2, 100.0)\n"

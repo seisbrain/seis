@@ -132,6 +132,37 @@ def correlation_differential_times_arrays(
     ValueError
         Invalid parameters, shapes, trace positions or sampling rates. Bad
         data fails its row only (``status``).
+
+    Examples
+    --------
+    One pair: a 5 Hz wavelet in each event's trace, event 2's picked 30
+    ms early. Pass the pick arrays by keyword; their positional order is
+    ``trace_1, index_1, trace_2, index_2``:
+
+    ```python
+    import numpy as np
+
+    import aseis.waveform as wf
+
+    t = np.arange(1000) / 100.0  # 10 s at 100 Hz
+
+
+    def wavelet(arrival):
+        x = t - arrival
+        return np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
+
+
+    data = np.vstack([wavelet(4.0), wavelet(5.03)])  # one trace per event
+    out = wf.correlation_differential_times_arrays(
+        data,
+        100.0,
+        trace_1=[0], index_1=[400.0],  # event 1: trace 0, sample 400 (4 s)
+        trace_2=[1], index_2=[500.0],  # event 2: trace 1, 5 s, 30 ms early
+        travel_time_1=[2.0], travel_time_2=[3.0],
+    )
+    print(out["status"][0], round(out["lag"][0], 3))  # 0 0.03
+    print(round(out["dt"][0], 3))  # -1.03: 2.0 - 3.0 - lag
+    ```
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     arrays = _array_traces(data)

@@ -194,7 +194,7 @@ cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 
 ```{python}
 ct = grow.catalog_differential_times(catalog)
-key = ["event_id_1", "event_id_2", "station", "phase"]
+key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 exact = grow.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
 both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
 print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
@@ -222,6 +222,69 @@ relocated = grow.relocate(
 - A trace belongs to a pick if it matches its network, station and component letter and holds the pick time; the pick's location and band (`HH` of `HHZ`) are matched when the pick has them. Of overlapping traces, the one in which the pick is farthest from the ends is used.
 - Two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured (status 8): the window would match itself.
 - Rows are computed in parallel; the results do not depend on the thread count. 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement; lags agree to 1e-15 s).
+
+### Pairs left out
+
+The table holds only the pairs measured. `MissingWaveformWarning` counts the pairs without usable waveforms (statuses 1 to 4); pairs whose correlation failed (statuses 5 to 8, most often a peak at `max_lag`, status 6) are left out without a warning. The pairs tried are those of `aseis.growclust.catalog_differential_times`, so the difference counts both. Here S of one station has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+
+```{python}
+import warnings
+
+pairs = grow.catalog_differential_times(catalog)  # the pairs tried
+partial = aseis.Stream([tr for tr in filtered
+                        if tr.stats.station != "S003" or tr.stats.channel == "HHZ"])
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always", wf.MissingWaveformWarning)
+    narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)
+print(f"{len(pairs)} tried, {len(narrow)} measured")
+print(*(str(w.message) for w in caught))
+```
+
+The other pairs failed the correlation. Measured again with the default ±0.3 s, most come back, with lags from about 0.05 s out: their peak lay at the edge (the search is in whole samples from the picks' nearest samples, so a refined lag can fall a little inside the limit):
+
+```{python}
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", wf.MissingWaveformWarning)  # counted above
+    wide = wf.correlation_differential_times(catalog, partial)
+recovered = wide.merge(narrow[key], on=key, how="left", indicator=True).query(
+    "_merge == 'left_only'")
+lag = recovered["lag"].abs()
+print(f"{len(recovered)} recovered, |lag| {lag.min():.3f} to {lag.max():.3f} s")
+```
+
+A lag found only by a wider search is worth a look: a large one often means a wrong pick or a skipped cycle. The catalog function gives these counts in aggregate; `aseis.waveform.correlation_differential_times_arrays` gives each row's status.
+
+### Quality checks
+
+Check the measurements before relocating with them. A coefficient means little until compared with that of noise: measure windows before each event's first arrival (here all picks moved to 3 s before the origin time, so no window holds signal) and keep coefficients above most of theirs. Then count the stations that link each event pair:
+
+```{python}
+noise = catalog.copy()
+for event in noise:
+    for p in event.picks:
+        p.time = event.preferred_origin().time - 3.0  # before any arrival
+null = wf.correlation_differential_times(noise, filtered)
+threshold = null["cc"].quantile(0.99)
+good = cc[cc["cc"] >= threshold]
+print(f"noise cc 99th percentile {threshold:.2f}: {len(good)} of {len(cc)} kept")
+pair, station = ["event_id_1", "event_id_2"], ["network", "station"]
+links = good.drop_duplicates([*pair, *station]).groupby(pair).size()  # stations per pair
+print(f"event pairs linked by fewer than 4 stations: {(links < 4).sum()} of {len(links)}")
+```
+
+Differential times of three events at one station and phase must close: dt(a, b) + dt(b, c) = dt(a, c). Pairs run from the earlier event in the catalog to the later, so each triangle is found once. A misfit of a sample or more (10 ms here) is worth inspecting:
+
+```{python}
+cols = ["event_id_1", "event_id_2", "network", "station", "phase", "dt"]
+site = ["network", "station", "phase"]
+ab = good[cols].rename(columns={"event_id_1": "a", "event_id_2": "b", "dt": "ab"})
+bc = good[cols].rename(columns={"event_id_1": "b", "event_id_2": "c", "dt": "bc"})
+ac = good[cols].rename(columns={"event_id_1": "a", "event_id_2": "c", "dt": "ac"})
+tri = ab.merge(bc, on=["b", *site]).merge(ac, on=["a", "c", *site])
+misfit = (tri["ab"] + tri["bc"] - tri["ac"]).abs()
+print(f"{len(tri)} triangles: median misfit {misfit.median() * 1e3:.2f} ms, "
+      f"largest {misfit.max() * 1e3:.2f} ms")
+```
 
 To run the original programs, write a dt.cc with `hdd.io.write_dt_cc` (`import aseis.hypodd as hdd`): integer event ids in `id_1` and `id_2`, the same numbers as in the event file you write with it, `origin_time_correction` 0, and `dt` as above (travel time of event 1 minus event 2). `aio.number_events` (`import aseis.io as aio`) gives the numbers of a catalog's events. dt.cc has no network column, so station codes must be unique across networks. HypoDD reads `weight` from the third column, GrowClust reads `cc` there, so give each program its own file:
 

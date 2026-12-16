@@ -18,7 +18,7 @@ The location, relocation and focal-mechanism programs take events, then stations
 - **Out:** the same kind (event tables for PyOcto's pick-table input); `core.to_obspy`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: obsplus pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
 - **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface: `grow.relocate_tables` and `hdd.relocate_tables` return one row per event, `octo.associate_tables` takes and returns PyOcto's DataFrames.
 - **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples.
-- **Read:** picks, each event's preferred origin (else its last) and its arrivals.
+- **Read:** picks, each event's preferred origin (else its last) and its arrivals. Pick evaluation status is not read, so rejected picks are used: drop them first ([Check the picks](workflow.qmd#check-the-picks)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`aseis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
 ## Stations

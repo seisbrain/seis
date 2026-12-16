@@ -38,7 +38,7 @@ from aseis import core, examples
 
 ex = examples.load()
 picks = core.to_tables(ex.catalog).picks
-stations = core.station_table(ex.inventory)
+stations = core.channel_table(ex.inventory)  # as aio.read_stations returns
 model = ex.model
 ```
 
@@ -66,6 +66,56 @@ model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
 Picks can come from an analyst or from waveforms with [`aseis.pick`](pick.qmd). Before picking, filter causally (`zerophase=False`, the default) and keep tapers shorter than the picker's warm-up: a zero-phase filter makes picks early ([filtering](pick.qmd#filtering-before-picking)), and a long taper can trigger ([tapers](pick.qmd#trace-edges-and-tapers)).
+
+### Check the picks
+
+The programs take the picks as given. Before locating a catalog from elsewhere, check four things the programs decide for you:
+
+- **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
+- **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
+- **Stations:** a pick takes its channel's coordinates, else those of its station's first channel, so a `BHZ` pick at a station whose inventory lists only `HH?` channels takes the coordinates of its first `HH?` channel. Picks at unknown stations are left out with a `MissingStationWarning`.
+- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id`; for picks without events, check `tables.picks` after association the same way.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: four problem picks added to the example's"
+import pandas as pd
+
+first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
+later = first["time"] + pd.Timedelta("20ms")
+problems = pd.DataFrame([
+    first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
+    first | {"resource_id": "smi:local/bhz", "channel": "BHZ", "time": later},
+    first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
+    first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
+])
+raw = pd.concat([picks, problems], ignore_index=True)
+```
+
+```{python}
+from aseis.core import select
+
+channels = core.channel_table(stations)
+nslc = ["network", "station", "location", "channel"]
+kind = pd.Series(select.phase_kind(raw["phase_hint"]), index=raw.index)  # "P", "S", "" unused
+listed = pd.MultiIndex.from_frame(raw[nslc]).isin(pd.MultiIndex.from_frame(channels[nslc]))
+repeated = raw.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])
+print("mode, status:", raw.value_counts(["evaluation_mode", "evaluation_status"]).to_dict())
+print("unused phase hints:", sorted(set(raw.loc[kind == "", "phase_hint"])))
+print("unknown stations:", select.missing_stations(raw, channels))
+print("channels not in the inventory:", sorted(set(select.seed_ids(raw[~listed]))))
+print("repeated station and phase:", int((repeated & (kind != "")).sum()))
+```
+
+Drop the rejected picks, the unused hints and the unknown stations, and keep the first reading of each station and phase (or the channel you trust most):
+
+```{python}
+unknown = select.missing_stations(raw, channels)
+usable = raw[(raw["evaluation_status"] != "rejected") & (kind != "")
+             & ~(raw["network"] + "." + raw["station"]).isin(unknown)]
+picks = usable[~usable.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])]
+print(len(raw), "picks,", len(picks), "kept")
+```
 
 ## 1. Associate
 

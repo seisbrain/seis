@@ -1,4 +1,4 @@
-"""The ``aseis._aseis.source`` bindings: zero copy, validation, fuzzing and
+"""The ``seis._seis.source`` bindings: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -8,14 +8,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from aseis._aseis import source as _src
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import source as _src
+from seis._seis.common import _data_address
 from shared import run_with_threads
 
-import aseis.source as asrc
-from aseis.testing import assert_runs_on_aseis_pool
+import seis.source as asrc
+from seis.test import assert_runs_on_seis_pool
 
 RATE = 100.0
 rng = np.random.default_rng(11)
@@ -292,7 +292,7 @@ def test_thread_count_does_not_change_results():
     script = """
 import pickle, sys, warnings
 warnings.simplefilter("ignore")
-import aseis.source as asrc
+import seis.source as asrc
 from source_helpers import dataset
 d = dataset()
 spec = asrc.spectra(d.catalog, d.stream)
@@ -308,12 +308,12 @@ sys.stdout.buffer.write(pickle.dumps((
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census is Linux only")
-def test_runs_on_the_aseis_pool():
+def test_runs_on_the_seis_pool():
     here = Path(__file__).parent
-    assert_runs_on_aseis_pool(
+    assert_runs_on_seis_pool(
         f"import sys\nsys.path[:0] = [{str(here)!r}, {str(here.parent)!r}]\n"
         "import warnings\nwarnings.simplefilter('ignore')\n"
-        "import aseis.source as asrc\n"
+        "import seis.source as asrc\n"
         "from source_helpers import dataset\n"
         "d = dataset()\n"
         "spec = asrc.spectra(d.catalog, d.stream)\n"

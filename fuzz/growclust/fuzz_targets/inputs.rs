@@ -5,7 +5,7 @@
 
 #![no_main]
 
-use aseis_growclust::io::{
+use seis_growclust::io::{
     EventList, StationList, format_event_list, format_station_list, format_velocity_model,
     format_xcor, parse_event_list, parse_station_list, parse_velocity_model, parse_xcor,
     read_xcor,

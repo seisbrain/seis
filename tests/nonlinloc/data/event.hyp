@@ -1,7 +1,7 @@
-NLLOC "./loc/aseis.20240501.120056_1.grid0" "LOCATED" "Location completed."
+NLLOC "./loc/seis.20240501.120056_1.grid0" "LOCATED" "Location completed."
 PUBLIC_ID 1
-SIGNATURE "aseis   obs:./aseis.obs   NLLoc:v7.1.07(25Jun2026)   run:13Dec2026 13h24m02"
-COMMENT "aseis NonLinLoc run"
+SIGNATURE "seis   obs:./seis.obs   NLLoc:v7.1.07(25Jun2026)   run:13Dec2026 13h24m02"
+COMMENT "seis NonLinLoc run"
 GRID  128 134 42  -61.9032 -66.4698 -1  1 1 1 PROB_DENSITY
 SEARCH OCTREE nInitial 500 nEvaluated 20004 smallestNodeSide 0.024805/0.025977/0.016016 oct_tree_integral 2.051451e-01 scatter_volume 2.027179e-01
 HYPOCENTER  x 4.83381 y -4.55466 z 13.7584  OT 53.5741  ix -1 iy -1 iz -1 MAXIMUM_LIKELIHOOD

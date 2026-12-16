@@ -1,4 +1,4 @@
-"""aseis.source fits, event averages and spectral magnitudes against the
+"""seis.source fits, event averages and spectral magnitudes against the
 synthetic truth."""
 
 from __future__ import annotations
@@ -10,10 +10,10 @@ import pandas as pd
 import pytest
 from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 
-import aseis.source as asrc
-from aseis.core import tables as T
-from aseis.core.velocity import velocity_at
-from aseis.source import _catalog as C
+import seis.source as asrc
+from seis.core import tables as T
+from seis.core.velocity import velocity_at
+from seis.source import _catalog as C
 
 
 def test_fits_recover_the_truth():
@@ -361,7 +361,7 @@ def test_geometry_uses_the_instrument_and_its_burial_depth():
     """A combined channel (``HHH``) takes the coordinates of its own
     instrument, not the station's first channel, and the depth below the
     sensor counts its burial."""
-    from aseis.core.geo import gps2dist_azimuth
+    from seis.core.geo import gps2dist_azimuth
 
     refs = pd.DataFrame(
         {

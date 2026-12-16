@@ -103,16 +103,16 @@ CLAUDE.md
 # profile stuff
 prof/
 
-# aseis
+# seis
 .scratch/
-src/aseis/bin/
+src/seis/bin/
 /target/
 /build/
 /fuzz/*/target/
 /fuzz/*/corpus/
 /fuzz/*/artifacts/
 /fuzz/*/coverage/
-src/aseis/*.so
+src/seis/*.so
 
 # virtual environments
 .venv/

@@ -40,8 +40,8 @@ def reference_names() -> list[str]:
 
 
 def resolve(name: str):
-    """The object ``aseis.<name>``: the longest importable module, then attributes."""
-    parts = f"aseis.{name}".split(".")
+    """The object ``seis.<name>``: the longest importable module, then attributes."""
+    parts = f"seis.{name}".split(".")
     for i in range(len(parts), 0, -1):
         try:
             obj = importlib.import_module(".".join(parts[:i]))
@@ -50,13 +50,13 @@ def resolve(name: str):
         for part in parts[i:]:
             obj = getattr(obj, part)
         return obj
-    raise AssertionError(f"cannot import aseis.{name}")
+    raise AssertionError(f"cannot import seis.{name}")
 
 
 def is_compiled(obj) -> bool:
     """A class of the extension module: documented from the Python source by
     static analysis, its constructor written out in the attribute docstring."""
-    return getattr(obj, "__module__", "").startswith("aseis._aseis")
+    return getattr(obj, "__module__", "").startswith("seis._seis")
 
 
 def documented_objects() -> list[tuple[str, object]]:
@@ -114,7 +114,7 @@ def test_reference_is_not_empty():
 @pytest.mark.parametrize(("name", "obj"), OBJECTS, ids=[n for n, _ in OBJECTS])
 def test_docstring_is_numpydoc_markdown(name, obj):
     doc = doc_of(obj)
-    assert doc, f"aseis.{name} has no docstring"
+    assert doc, f"seis.{name} has no docstring"
     bad = [
         line
         for line in doc.splitlines()
@@ -124,7 +124,7 @@ def test_docstring_is_numpydoc_markdown(name, obj):
         or LITERAL_MARKER.search(line)
     ]
     assert not bad, (
-        f"aseis.{name}: reST in a docstring prints as raw text; use numpydoc "
+        f"seis.{name}: reST in a docstring prints as raw text; use numpydoc "
         f"sections and Markdown (`code`, ```python fences): {bad}"
     )
     params = parameters_of(obj)
@@ -132,7 +132,7 @@ def test_docstring_is_numpydoc_markdown(name, obj):
         if inspect.isclass(obj) and "__init__" in vars(obj):
             doc += "\n" + doc_of(vars(obj)["__init__"])
         assert PARAMETERS.search(doc), (
-            f"aseis.{name} takes {params} but has no numpydoc Parameters section"
+            f"seis.{name} takes {params} but has no numpydoc Parameters section"
         )
 
 
@@ -140,7 +140,7 @@ def parsed_docstrings():
     """``(name, griffe object, sections)`` of every documented object with a
     docstring, parsed by griffe's numpy parser as great-docs parses them."""
     package = griffe.load(
-        "aseis",
+        "seis",
         docstring_parser=griffe.Parser.numpy,
         allow_inspection=False,
         resolve_aliases=False,
@@ -233,7 +233,7 @@ def test_griffe_parses_without_warnings(caplog):
     docstring without a warning: no unknown sections, no parameters missing
     from the signature, no missing types, no bad indentation."""
     package = griffe.load(
-        "aseis",
+        "seis",
         docstring_parser=griffe.Parser.numpy,
         allow_inspection=False,
         resolve_aliases=False,

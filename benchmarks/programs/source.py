@@ -1,4 +1,4 @@
-"""Source spectra and fits: `aseis.source.spectra_arrays` and
+"""Source spectra and fits: `seis.source.spectra_arrays` and
 `fit_spectra_arrays` against SourceSpec 1.8's functions for the same steps
 (taper, spectrum, band cut, log smoothing and resampling, noise weight,
 Brune fit with TNC), one record at a time, as the differential tests
@@ -13,9 +13,9 @@ from unittest import mock
 import numpy as np
 from obspy import Trace
 
-import aseis.source as asrc
-from aseis import testing
+import seis.source as ssrc
 from benchmarks.harness import Case
+from seis import examples
 
 TITLE = "Source spectra"
 SHORT = "SourceSpec"
@@ -29,7 +29,7 @@ FMIN = 3 * RATE / N
 FMAX = 30.0
 SMOOTH = 0.2
 #: Distance (m), density (kg/m^3), velocity (m/s) and radiation of the fit
-#: (aseis), and the moment coefficient (SourceSpec) that make the two
+#: (seis), and the moment coefficient (SourceSpec) that make the two
 #: give the same magnitudes, as in the differential test.
 DISTANCE, RHO, V, RAD, FREE = 3e4, 2500.0, 3000.0, 0.62, 2.0
 COEFF = 1e15
@@ -67,10 +67,10 @@ def _ssp():
 
 
 def setup(case, size):
-    """``size`` records: one S record of `aseis.testing.make_source_dataset`
+    """``size`` records: one S record of `seis.examples.make_source`
     with its signal and noise windows, each copy with its own noise."""
-    d = testing.make_source_dataset(n_events=1, n_stations=8, mw=3.0, fc=5.0)
-    spec = asrc.spectra(d.catalog, d.stream)
+    d = examples.make_source(n_events=1, n_stations=8, mw=3.0, fc=5.0)
+    spec = ssrc.spectra(d.catalog, d.stream)
     k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
     tr = d.stream.select(
         station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
@@ -86,11 +86,11 @@ def setup(case, size):
     return records, first, noise
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     records, first, noise = inputs
     n = len(records)
     t0, n0 = first / RATE, noise / RATE
-    out = asrc.spectra_arrays(
+    out = ssrc.spectra_arrays(
         records,
         np.full(n, RATE),
         np.arange(n),
@@ -104,7 +104,7 @@ def run_aseis(case, inputs, threads):
         smooth_width=SMOOTH,
     )
     one = np.ones(n)
-    asrc.fit_spectra_arrays(
+    ssrc.fit_spectra_arrays(
         out["frequency"],
         out["signal"],
         out["noise"],

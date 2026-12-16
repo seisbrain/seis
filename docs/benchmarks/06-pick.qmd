@@ -1,0 +1,108 @@
+---
+title: "Pickers"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+The arrays functions of `seis.pick` against ObsPy's characteristic functions and pickers (`obspy.signal.trigger`, C) and FilterPicker 1.1.0 (PyPI `filterpicker`, Python), through the wrappers the differential tests use (`seis.test.reference.pick`: the same parameters, in each one's units). Each trace is an hour of noise at 100 Hz with an onset every ten minutes; AR-AIC takes three such traces per station. seis takes all traces in one call and runs them in parallel; the originals take one trace at a time, in a Python loop.
+
+Original: ObsPy 1.5.2 (C) and FilterPicker 1.1.0 (Python).
+
+seis also fixes 8 bugs of the originals (4 in FilterPicker, 4 in ObsPy's pickers); see [Differences from the originals](../about/pick.qmd#differences-from-the-originals).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("pick"))
+print(bp.problems("pick"))
+```
+
+## FilterPicker
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pick", "filterpicker")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pick", "filterpicker"))
+```
+
+FilterPicker 1.1.0 is pure Python. A profile puts 91% of its time in `_loopOverBands`, a Python loop over every sample of every band: 2.9 million iterations for one hour at 100 Hz. seis runs the same recursion compiled, about 28 ms per trace on one thread (198×). With 16 threads it runs the ten traces at once (1,081×).
+
+## Classic STA/LTA
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pick", "classic")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pick", "classic"))
+```
+
+## Recursive STA/LTA
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pick", "recursive")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pick", "recursive"))
+```
+
+## Baer-Kradolfer
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pick", "baer")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pick", "baer"))
+```
+
+## AR-AIC
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pick", "ar_aic")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pick", "ar_aic"))
+```
+
+Raw data: [pick.csv](data/pick.csv) (one row per timed repetition).

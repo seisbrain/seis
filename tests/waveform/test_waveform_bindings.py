@@ -1,4 +1,4 @@
-"""The aseis._aseis.waveform bindings: zero copy, validation, fuzzing and
+"""The seis._seis.waveform bindings: zero copy, validation, fuzzing and
 thread-count determinism."""
 
 from __future__ import annotations
@@ -7,15 +7,15 @@ import os
 import sys
 from collections import Counter
 
-import aseis._aseis.waveform as rs
 import numpy as np
 import pytest
+import seis._seis.waveform as rs
 import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from shared import SAMPLE_SEED, run_with_threads
 
-from aseis.testing import assert_runs_on_aseis_pool
+from seis.test import assert_runs_on_seis_pool
 
 DTYPES = ("float64", "float32", "int64", "int32", "int16")
 
@@ -465,7 +465,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from waveform_helpers import stream
-from aseis.waveform import from_obspy
+from seis.waveform import from_obspy
 st = from_obspy(stream(40, 3000))
 out = []
 out.append(st.detrend("linear"))
@@ -498,10 +498,10 @@ def test_thread_count_does_not_change_results():
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_aseis_pool():
-    assert_runs_on_aseis_pool(
-        "import aseis\n"
-        "st = aseis.read()\n"
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
+        "import seis\n"
+        "st = seis.read()\n"
         "st.filter('bandpass', freqmin=1.0, freqmax=5.0)\n"
         "st.detrend('linear').taper(0.1).integrate().normalize()\n"
         "st.merge()\n",

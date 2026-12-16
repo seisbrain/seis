@@ -6,7 +6,7 @@
 
 mod common;
 
-use aseis_growclust::{GridKind, GridValues, ShallowMode, TravelTimeGrid};
+use seis_growclust::{GridKind, GridValues, ShallowMode, TravelTimeGrid};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;

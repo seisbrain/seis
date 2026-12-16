@@ -1,1 +1,1 @@
-"""Benchmarks of aseis against the programs it rewrites (see run.py)."""
+"""Benchmarks of seis against the programs it rewrites (see run.py)."""

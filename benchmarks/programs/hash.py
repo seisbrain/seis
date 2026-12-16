@@ -1,10 +1,10 @@
-"""HASH: `focal_mechanisms` against HASH v1.2 (the ``hash_aseis`` driver
+"""HASH: `focal_mechanisms` against HASH v1.2 (the ``hash_seis`` driver
 of its Fortran routines) on the same catalog and model."""
 
 from __future__ import annotations
 
-import aseis.hash as ahash
-import aseis.reference.hash.core as reference
+import seis.source.hash as shash
+import seis.test.reference.hash.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
 
@@ -19,7 +19,7 @@ CASES = {
 
 
 def missing() -> str | None:
-    return _data.missing_programs("hash_aseis")
+    return _data.missing_programs("hash_seis")
 
 
 def setup(case, size):
@@ -27,9 +27,9 @@ def setup(case, size):
     return ds.catalog, ds.inventory, ds.model
 
 
-def run_aseis(case, inputs, threads):
-    with timed((ahash.core, "focal_mechanisms_arrays")) as engine:
-        ahash.focal_mechanisms(*inputs)
+def run_seis(case, inputs, threads):
+    with timed((shash.core, "focal_mechanisms_arrays")) as engine:
+        shash.focal_mechanisms(*inputs)
     return {"engine": engine[0]}
 
 

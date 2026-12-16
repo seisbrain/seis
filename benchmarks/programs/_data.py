@@ -1,5 +1,5 @@
 """Inputs shared by the programs' benchmarks, cached on disk between the
-worker processes of one run (``ASEIS_BENCH_CACHE``, set by ``run.py``)."""
+worker processes of one run (``SEIS_BENCH_CACHE``, set by ``run.py``)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from aseis.testing import make_synthetic_dataset
+from seis.examples import make_synthetic
 
 
 def cached(key: str, make: Callable[[], Any]) -> Any:
     """``make()``, pickled under ``key`` in the run's cache directory."""
-    root = os.environ.get("ASEIS_BENCH_CACHE")
+    root = os.environ.get("SEIS_BENCH_CACHE")
     if not root:
         return make()
     path = Path(root) / f"{key}.pkl"
@@ -29,7 +29,7 @@ def cached(key: str, make: Callable[[], Any]) -> Any:
 
 def events(n_events: int, n_stations: int = 16, *, cluster: bool = False):
     """
-    `aseis.testing.make_synthetic_dataset` with ``n_events`` events
+    `seis.examples.make_synthetic` with ``n_events`` events
     (0.01 s of pick noise). With ``cluster`` the events fill a sphere whose
     volume grows with their number (170 m times the cube root of the
     count, as the HypoDD oracle test's 500 events), so that relocation
@@ -38,7 +38,7 @@ def events(n_events: int, n_stations: int = 16, *, cluster: bool = False):
     kw = {"event_radius": 170.0 * n_events ** (1 / 3)} if cluster else {}
 
     def make():
-        return make_synthetic_dataset(
+        return make_synthetic(
             n_events=n_events, n_stations=n_stations, pick_noise=0.01, seed=3, **kw
         )
 
@@ -47,7 +47,7 @@ def events(n_events: int, n_stations: int = 16, *, cluster: bool = False):
 
 def missing_programs(*names: str) -> str | None:
     """Why the reference programs ``names`` cannot run, else None."""
-    from aseis.core.programs import ProgramNotFoundError, program_path
+    from seis.test.reference._programs import ProgramNotFoundError, program_path
 
     absent = []
     for name in names:
@@ -56,5 +56,5 @@ def missing_programs(*names: str) -> str | None:
         except ProgramNotFoundError:
             absent.append(name)
     if absent:
-        return f"{', '.join(absent)} not found (set ASEIS_BIN_DIR)"
+        return f"{', '.join(absent)} not found (set SEIS_BIN_DIR)"
     return None

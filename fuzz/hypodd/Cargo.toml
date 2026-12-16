@@ -1,5 +1,5 @@
 [package]
-name = "aseis-hypodd-fuzz"
+name = "seis-hypodd-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
-aseis-hypodd = { path = "../../crates/aseis-hypodd" }
+seis-hypodd = { path = "../../crates/seis-hypodd" }
 
 # Not part of the main workspace.
 [workspace]

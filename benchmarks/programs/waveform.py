@@ -1,12 +1,12 @@
-"""Waveform processing: `aseis.Stream` methods against ObsPy's on the same
+"""Waveform processing: `seis.Stream` methods against ObsPy's on the same
 streams (the methods and streams of
-``crates/aseis-waveform/benches/bench_vs_obspy.py``). Both work in place
+``crates/seis-waveform/benches/bench_vs_obspy.py``). Both work in place
 on a fresh copy made before each repetition (not timed): ObsPy's
-methods change the stream, and aseis's do so with ``inplace=True``."""
+methods change the stream, and seis's do so with ``inplace=True``."""
 
 from __future__ import annotations
 
-import aseis.waveform as wf
+import seis.waveform as wf
 from benchmarks.harness import Case, load_script
 
 TITLE = "Waveform"
@@ -28,7 +28,7 @@ CASES = {
 
 
 def _bench():
-    return load_script("crates/aseis-waveform/benches/bench_vs_obspy.py", "wf_bench")
+    return load_script("crates/seis-waveform/benches/bench_vs_obspy.py", "wf_bench")
 
 
 def setup(case, size):
@@ -41,12 +41,12 @@ def setup(case, size):
 
 
 def prepare(case, inputs, impl):
-    obspy_stream, aseis_stream, method, args, kwargs = inputs
-    stream = aseis_stream if impl == "aseis" else obspy_stream
+    obspy_stream, seis_stream, method, args, kwargs = inputs
+    stream = seis_stream if impl == "seis" else obspy_stream
     return stream.copy(), method, args, kwargs
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     stream, method, args, kwargs = inputs
     getattr(stream, method)(*args, inplace=True, **kwargs)
 

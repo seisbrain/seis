@@ -7,14 +7,14 @@ import warnings
 import pytest
 from obspy import read_events
 
-from aseis.testing import make_synthetic_dataset
+from seis.examples import make_synthetic
 
 
 @pytest.fixture(scope="session")
 def small_synthetic():
     """A small synthetic dataset (ObsPy catalog with picks, and stations):
     four events, six stations."""
-    return make_synthetic_dataset(n_events=4, n_stations=6, seed=3)
+    return make_synthetic(n_events=4, n_stations=6, seed=3)
 
 
 @pytest.fixture(scope="session")

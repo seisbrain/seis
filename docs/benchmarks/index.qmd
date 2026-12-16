@@ -15,11 +15,11 @@ sys.path.insert(0, str(top))
 from benchmarks import plots as bp
 ```
 
-How long aseis takes against the programs it rewrites, on the same inputs and the same machine. Each program's page has the scaling with input size and threads, the numbers, and the raw timings as CSV.
+How long seis takes against the programs it rewrites, on the same inputs and the same machine. Each program's page has the scaling with input size and threads, the numbers, and the raw timings as CSV. Speed is not the only difference: seis also fixes bugs of several originals, and each program's page links to the list in its About note.
 
 ## Summary
 
-The original's time divided by aseis's, at a realistic size of each case. aseis's time is its whole Python call (a catalog, stream or arrays in; results out). Where the original is a separate program, its time is its own run on its input files: process start and its own file reading and writing, but not the Python that writes those files and reads its results. That is the measure most favourable to the original. PyOcto is threaded, so its all-threads bar compares with PyOcto on as many threads. Bars left of 1× are cases where aseis is slower.
+The original's time divided by seis's, at a realistic size of each case. seis's time is its whole Python call (a catalog, stream or arrays in; results out). Where the original is a separate program, its time is its own run on its input files: process start and its own file reading and writing, but not the Python that writes those files and reads its results. That is the measure most favourable to the original. PyOcto is threaded, so its all-threads bar compares with PyOcto on as many threads. Bars left of 1× are cases where seis is slower.
 
 ```{python}
 #| echo: false
@@ -36,9 +36,9 @@ print(bp.speedup_table())
 
 ## Method
 
-- **Same inputs.** Each comparison gives both implementations the same data and parameters: synthetic catalogs and waveforms from `aseis.testing`, or the generators of the original's own benchmark (PyOcto). Programs that read files get them from the wrappers of the differential tests (`aseis.reference`).
-- **What is timed.** *aseis*: the public Python call, end to end. *aseis engine* (dotted lines): the part of that call spent in its arrays functions, the Rust work without building catalogs or tables. *Original, own run*: the original program's processes. *Original, Python call*: the same run through its `aseis.reference` wrapper, which writes the input files and reads the results.
-- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting aseis's threads: 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as aseis.
+- **Same inputs.** Each comparison gives both implementations the same data and parameters: synthetic catalogs and waveforms from `seis.examples`, or the generators of the original's own benchmark (PyOcto). Programs that read files get them from the wrappers of the differential tests (`seis.test.reference`).
+- **What is timed.** *seis*: the public Python call, end to end. *seis engine* (dotted lines): the part of that call spent in its arrays functions, the Rust work without building catalogs or tables. *Original, own run*: the original program's processes. *Original, Python call*: the same run through its `seis.test.reference` wrapper, which writes the input files and reads the results.
+- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting seis's threads: 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as seis.
 - **Repetitions.** One untimed warm-up run, then 5 timed runs (at least 3 when 5 would take over 3 minutes). Graphs show the median, with bars from the fastest to the slowest run. SeisDvv.jl is timed inside Julia after it has compiled each method, so Julia's start and compilation are excluded.
 
 ## Machine
@@ -51,11 +51,11 @@ print(bp.machine_table())
 
 ## Rerun
 
-From a checkout with a release build of aseis (`maturin develop --release`), the reference programs built by `scripts/build_reference.sh`, and the oracles installed (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`; SeisDvv.jl as in `tests/oracle_tests/test_waveform.py`):
+From a checkout with a release build of seis (`maturin develop --release`), the reference programs built by `scripts/build_reference.sh`, and the oracles installed (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`; SeisDvv.jl as in `tests/oracle_tests/test_waveform.py`, with `SEIS_SEISDVV_PROJECT`):
 
 ```bash
-export ASEIS_BIN_DIR=$PWD/build/reference/aseis/bin
-python -I benchmarks/run.py                     # everything, about two hours
+export SEIS_BIN_DIR=$PWD/build/reference/seis/bin
+python -I benchmarks/run.py                     # everything, about four hours
 python -I benchmarks/run.py --program hash      # one program
 python -I benchmarks/run.py --quick             # small sizes, to try it out
 ```

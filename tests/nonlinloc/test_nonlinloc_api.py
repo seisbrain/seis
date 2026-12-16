@@ -1,4 +1,4 @@
-"""The ObsPy-level API of :mod:`aseis.nonlinloc` against synthetic truth."""
+"""The ObsPy-level API of :mod:`seis.locate.nonlinloc` against synthetic truth."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from aseis._aseis import nonlinloc as _nll
 from nll_helpers import (
     MODEL,
     PROJECTION,
@@ -24,17 +23,18 @@ from nll_helpers import (
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Pick, QuantityError, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import nonlinloc as _nll
 from shared import Unreadable
 
-from aseis import nonlinloc as nll
-from aseis.core import grid as G
-from aseis.core import tables as T
-from aseis.core import warnings as aw
-from aseis.core.params import Defaults
-from aseis.core.proj import Projection, as_projection
-from aseis.core.velocity import layered_model
-from aseis.nonlinloc.core import _search_grid
-from aseis.testing import make_synthetic_dataset
+from seis.core import grid as G
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core._params import Defaults
+from seis.core.proj import Projection, as_projection
+from seis.core.velocity import layered_model
+from seis.examples import make_synthetic
+from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc.core import _search_grid
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +47,7 @@ def located(synthetic):
 
 
 def test_locations_recover_the_truth(synthetic, located):
-    """Exact picks of a 1D model (ray-traced in ``aseis.testing``): the
+    """Exact picks of a 1D model (ray-traced in ``seis.test``): the
     maximum-likelihood point is within 100 m of the truth horizontally,
     200 m in depth and 0.03 s in time (500 m grid nodes, oct-tree cells
     down to 10 m)."""
@@ -111,7 +111,7 @@ def test_arrival_takeoff_angles_and_azimuths(synthetic, located):
     tracing in the 1D model at the located hypocenter: median within 1
     degree, 90% within 5 (rays near the head-wave crossover differ more:
     the grid angles come from travel-time gradients)."""
-    from aseis.core.traveltime import first_arrival
+    from seis.core.traveltime import first_arrival
 
     cat, _ = located
     inv = {s.code: s for s in synthetic.inventory[0]}
@@ -205,7 +205,7 @@ def test_default_grids_ignore_which_stations_are_picked():
     """The default grids' top and reach come from all stations: an event
     picked only at sea-level stations gets the same origin whether or not
     another event of the call has picks at an elevated station."""
-    ds = make_synthetic_dataset(n_events=2, n_stations=8, station_radius=5.0, seed=5)
+    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5.0, seed=5)
     high = ds.inventory[0][0]
     high.elevation = 300.0
     for cha in high.channels:
@@ -279,12 +279,12 @@ def test_warnings_and_skipped_data(synthetic):
     assert issubclass(nll.EventSkippedWarning, aw.EventSkippedWarning)
     assert issubclass(nll.LocationFailedWarning, aw.LocationFailedWarning)
     assert issubclass(nll.DuplicatePickWarning, aw.DuplicatePickWarning)
-    assert issubclass(nll.NonLinLocWarning, aw.AseisWarning)
+    assert issubclass(nll.NonLinLocWarning, aw.SeisWarning)
     assert issubclass(nll.PickSkippedWarning, aw.PickSkippedWarning)
     # grid failures have no shared kind
     assert nll.GridFailedWarning.__mro__[1:] == (
         nll.NonLinLocWarning,
-        *aw.AseisWarning.__mro__,
+        *aw.SeisWarning.__mro__,
     )
     assert out[1].preferred_origin() is not cat[1].preferred_origin()
     assert "smi:x/empty" in kinds[nll.EventSkippedWarning]
@@ -781,7 +781,7 @@ def test_correlated_errors(synthetic):
     A correlation length correlates the errors of nearby stations: the
     weights and the misfit change, the locations stay near the truth.
     """
-    noisy = make_synthetic_dataset(pick_noise=0.05, seed=3)
+    noisy = make_synthetic(pick_noise=0.05, seed=3)
     _, plain = with_arrays(nll.locate, noisy.catalog, noisy.inventory, noisy.model)
     _, corr = with_arrays(
         nll.locate,
@@ -812,8 +812,8 @@ def test_travel_time_grids_to_a_directory(tmp_path):
         )
     assert len(files) == len(mem) - 2
     names = sorted(p.name for p in (tmp_path / "grids").iterdir())
-    assert "aseis.P.XX_S00_--.time.buf" in names
-    assert "aseis.S.XX_S06_--.angle.hdr" in names and len(names) == 4 * len(files)
+    assert "seis.P.XX_S00_--.time.buf" in names
+    assert "seis.S.XX_S06_--.angle.hdr" in names and len(names) == 4 * len(files)
     for k, g in files.items():
         t, a = g["time"], g["angles"]
         assert is_mapped(t.values) and is_mapped(a.values)
@@ -951,7 +951,7 @@ def test_invalid_arguments(synthetic):
         nll.locate(ds.catalog, ds.inventory, ds.model, solver="podvin")
     with pytest.raises(TypeError):
         nll.locate(ds.catalog, ds.inventory, ds.model, nonsense=1)
-    # keywords of aseis.reference.nonlinloc.locate, some former, name their
+    # keywords of seis.test.reference.nonlinloc.locate, some former, name their
     # replacement
     for old, new in [
         ("margin_km", "margin"),
@@ -976,7 +976,7 @@ def test_legacy_flag_changes_only_the_documented_values(synthetic):
     """``legacy_nonlinloc`` reproduces the original's Vp/Vs estimate (pair 0
     left out, ``B`` not squared); the location is unchanged."""
     ds = synthetic
-    noisy = make_synthetic_dataset(pick_noise=0.05, seed=3)
+    noisy = make_synthetic(pick_noise=0.05, seed=3)
     _, new = with_arrays(nll.locate, noisy.catalog, noisy.inventory, noisy.model)
     _, old = with_arrays(
         nll.locate, noisy.catalog, noisy.inventory, noisy.model, legacy_nonlinloc=True
@@ -1080,7 +1080,7 @@ def test_networks_across_the_antimeridian():
     )
     assert abs(abs(centre.longitude) - 180.0) < 1e-9
     # a dataset at longitude 0 turned by 179.95 degrees (picks unchanged)
-    ds = make_synthetic_dataset(n_events=2, center=(-17.0, 0.0), seed=4)
+    ds = make_synthetic(n_events=2, center=(-17.0, 0.0), seed=4)
 
     def turn(lon):
         return (lon + 179.95 + 180.0) % 360.0 - 180.0

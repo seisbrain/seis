@@ -1,4 +1,4 @@
-"""Shared data and comparisons for the aseis.waveform tests."""
+"""Shared data and comparisons for the seis.waveform tests."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import numpy as np
 import obspy
 from obspy import UTCDateTime
 
-from aseis import testing
+from seis import examples
 
 DTYPES = ("float64", "float32", "int64", "int32", "int16")
 LENGTHS = (1, 2, 3, 5, 17, 256, 1001)
@@ -104,7 +104,7 @@ def tolerance(obj, rtol: float = 0.0) -> dict:
     largest output and of the largest input sample (rounding errors scale
     with the input; a detrended output can be all rounding noise), plus
     for float32 data 8 float32 ulps of the largest input sample (ObsPy
-    computes some steps in float32; aseis computes in float64 and rounds
+    computes some steps in float32; seis computes in float64 and rounds
     the result once)."""
     traces = obj if isinstance(obj, obspy.Stream) else [obj]
     scale = max(
@@ -145,16 +145,14 @@ def dataset_with_waveforms(
     *, n_events=5, n_stations=8, pick_noise=0.03, noise=0.05, seed=3
 ):
     """
-    A synthetic catalog (`aseis.testing.make_synthetic_dataset`) and event
+    A synthetic catalog (`seis.examples.make_synthetic`) and event
     waveforms in which every arrival is a wavelet at its exact time (a P
     wavelet on HHZ, an S wavelet on HHN and HHE), with picks that are the
     exact arrivals plus Gaussian noise of ``pick_noise`` s (data noise
     ``noise`` times the wavelet peak). Returns the
     noisy catalog, the stream, the exact catalog and the inventory.
     """
-    data = testing.make_synthetic_dataset(
-        n_events=n_events, n_stations=n_stations, seed=seed
-    )
+    data = examples.make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     exact = data.catalog
     noisy = exact.copy()
     rng = np.random.default_rng(seed)

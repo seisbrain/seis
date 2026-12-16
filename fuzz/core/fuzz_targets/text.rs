@@ -1,9 +1,9 @@
 #![no_main]
-//! Text decoding and line splitting of any bytes (`aseis_core::text`).
+//! Text decoding and line splitting of any bytes (`seis_core::text`).
 
 use std::borrow::Cow;
 
-use aseis_core::text::{BOM, decode, lines, normalize_newlines};
+use seis_core::text::{BOM, decode, lines, normalize_newlines};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

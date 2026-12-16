@@ -1,0 +1,97 @@
+---
+title: "Velocity changes (dv/v)"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+The four dv/v methods of `seis.waveform` (`*_arrays`) against SeisDvv.jl, on synthetic codas of known dv/v: 200 s at 20 Hz, measured from 20 to 180 s (the parameters of the differential tests). SeisDvv.jl runs in one Julia process on one thread (its loop over current traces is serial); each repetition is a job that first runs on one current trace, which compiles it, and is then timed inside Julia, so Julia's start and compilation are excluded.
+
+Original: SeisDvv.jl (Julia, one thread).
+
+No bugs are counted against SeisDvv.jl; the differences are listed in [Differences from SeisDvv.jl](../about/waveform.qmd#differences-from-seisdvv.jl).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("dvv"))
+print(bp.problems("dvv"))
+```
+
+## Stretching
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "stretching")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "stretching"))
+```
+
+Stretching is 16× faster on one thread and 96× on 16 threads. SeisDvv.jl measures one current trace at a time on one thread, so the step from 16× to 96× is seis's threads.
+
+## MWCS
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "mwcs")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "mwcs"))
+```
+
+SeisDvv.jl's MWCS is about 4 ms per trace. A Julia profile puts about 38% of it in `getCoherence`, which finds the non-zero spectral values with `findall` and `intersect` over the whole spectrum matrix, and about 37% in the per-window phase-slope fits: a `GLM.glm` model on a new `DataFrame` for each window (its own comment notes that an unweighted `v \ phi` would be much faster). seis computes the coherence directly and fits each slope in closed form, about 155 µs per trace on one thread (26×). Across cores it is 196× on 16 threads.
+
+## WCC
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "wcc")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "wcc"))
+```
+
+SeisDvv.jl's windowed cross-correlation is about 1.8 ms per trace. A Julia profile puts about 80% of it in `DSP.xcorr`, called once per window, and about two thirds of the total in FFTW creating new FFT plans on every call. seis plans its FFTs once per call and transforms each reference window once for all current traces. That gives 19× on one thread and 155× on 16.
+
+## DTW
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "dtw")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "dtw"))
+```
+
+Raw data: [dvv.csv](data/dvv.csv) (one row per timed repetition).

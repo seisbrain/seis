@@ -1,8 +1,8 @@
 //! Everything a read document offers, exercised.
 
-use aseis_stationxml::compile::{compilable, compile};
-use aseis_stationxml::index::Index;
-use aseis_stationxml::{Part, fragment, read};
+use seis_stationxml::compile::{compilable, compile};
+use seis_stationxml::index::Index;
+use seis_stationxml::{Part, fragment, read};
 
 /// Read `bytes` sequentially and in parallel (the same result), then
 /// resolve its dates, index it, look up every channel, build fragments

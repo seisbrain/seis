@@ -1,4 +1,4 @@
-# GrowClust (Daniel Trugman, GPL-3), Fortran 90 version, built for aseis.
+# GrowClust (Daniel Trugman, GPL-3), Fortran 90 version, built for seis.
 set(GC ${CMAKE_CURRENT_SOURCE_DIR}/SRC)
 add_executable(growclust
   ${GC}/grow_params.f90 ${GC}/input_subs.f90 ${GC}/vel_subs.f90
@@ -10,5 +10,5 @@ set_target_properties(growclust PROPERTIES
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   target_compile_options(growclust PRIVATE -mcmodel=medium)
 endif()
-target_link_options(growclust PRIVATE ${ASEIS_STATIC_LINK_FLAGS})
-aseis_install_programs(growclust)
+target_link_options(growclust PRIVATE ${SEIS_STATIC_LINK_FLAGS})
+seis_install_programs(growclust)

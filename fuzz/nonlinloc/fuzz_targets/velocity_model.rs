@@ -7,8 +7,8 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_nonlinloc::GridValues;
-use aseis_nonlinloc::velocity::{ModelGridType, model_from_velocity};
+use seis_nonlinloc::GridValues;
+use seis_nonlinloc::velocity::{ModelGridType, model_from_velocity};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array3, s};

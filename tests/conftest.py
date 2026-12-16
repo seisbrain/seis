@@ -1,6 +1,6 @@
 """Shared pytest fixtures, and the ``--oracle`` switch.
 
-The oracle tests (``tests/oracle_tests``) compare aseis with the original
+The oracle tests (``tests/oracle_tests``) compare seis with the original
 programs. They are skipped unless pytest runs with ``--oracle``; then a
 missing oracle (:func:`shared.missing_oracles`) fails the run.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import shared
 
-from aseis.testing import make_synthetic_dataset
+from seis.examples import make_synthetic
 
 TESTS = Path(__file__).resolve().parent
 ORACLE_TESTS = TESTS / "oracle_tests"
@@ -79,4 +79,4 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture(scope="session")
 def synthetic():
     """A small synthetic dataset with known hypocenters and mechanisms."""
-    return make_synthetic_dataset()
+    return make_synthetic()

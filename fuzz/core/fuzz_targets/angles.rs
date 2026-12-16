@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_core::grid::angles::{pack, pack_split, unpack, unpack_split};
+use seis_core::grid::angles::{pack, pack_split, unpack, unpack_split};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
@@ -22,8 +22,8 @@ fuzz_target!(|data: &[u8]| {
         shape,
         (0..n)
             .map(|_| match b.below(8) {
-                0 => pack(aseis_core::grid::NULL_ANGLES),
-                k => pack(aseis_core::grid::TakeOff {
+                0 => pack(seis_core::grid::NULL_ANGLES),
+                k => pack(seis_core::grid::TakeOff {
                     azimuth: if k == 1 { -1.0 } else { b.finite(0.0, 360.0) },
                     dip: b.finite(0.0, 180.0),
                     quality: b.below(16) as i64,

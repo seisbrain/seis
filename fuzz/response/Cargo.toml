@@ -1,5 +1,5 @@
 [package]
-name = "aseis-response-fuzz"
+name = "seis-response-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aseis-response = { path = "../../crates/aseis-response" }
+seis-response = { path = "../../crates/seis-response" }
 rayon = "1"
 
 # Not part of the main workspace.

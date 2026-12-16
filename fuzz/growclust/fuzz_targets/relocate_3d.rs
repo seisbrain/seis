@@ -6,7 +6,7 @@
 
 mod common;
 
-use aseis_growclust::{
+use seis_growclust::{
     Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
     StationGrids, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
 };

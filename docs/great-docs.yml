@@ -1,9 +1,9 @@
-# Great Docs configuration for aseis.
+# Great Docs configuration for seis.
 # Options and their defaults: https://posit-dev.github.io/great-docs/user-guide/configuration.html
 # Build with `great-docs build` from the repository root; the site goes to docs/_site/.
 
-display_name: aseis
-site_url: https://seisbrain.github.io/aseis/
+display_name: seis
+site_url: https://seisbrain.github.io/seis/
 parser: numpy
 dynamic: true
 
@@ -21,6 +21,7 @@ bibliography:
   - bib/pick.bib
   - bib/pyocto.bib
   - bib/waveform.bib
+  - bib/seisbench.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -41,22 +42,22 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "Process waveforms, locate earthquakes and find focal mechanisms in Python."
+  tagline: "A complete earthquake seismology environment"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)
 repo_style: icon
 
 announcement:
-  content: "**Experimental release.** Validate results before research use."
-  url: https://seisbrain.github.io/aseis/user-guide/about/aseis.html#validation-and-limits
+  content: "**Warning: Highly experimental software.** Validate before serious use."
+  url: https://seisbrain.github.io/seis/about/seis.html#validation-and-limits
   type: warning
   dismissable: true
 
 quarto:
   format:
     html:
-      css: [assets/aseis.css]
+      css: [assets/seis.css]
       include-after-body: [assets/mobile-toc.html]
       toc-depth: 3
 
@@ -65,53 +66,87 @@ user_guide:
     contents:
       - installation.qmd
       - workflow.qmd
-  - section: How-to guides
+  - section: Waveforms
     contents:
       - waveform.qmd
+  - section: Inventory
+    contents:
       - inventory.qmd
+  - section: Files
+    contents:
+      - io.qmd
+  - section: Picking
+    contents:
       - pick.qmd
-      - pyocto.qmd
+      - seisbench.qmd
+  - section: Association
+    contents:
+      - octo.qmd
+  - section: Location
+    contents:
       - hypoinverse.qmd
       - nonlinloc.qmd
       - growclust.qmd
       - hypodd.qmd
+  - section: Source
+    contents:
       - hash.qmd
       - source.qmd
-      - io.qmd
   - section: Reference
     contents:
       - basics.qmd
-  - section: About the programs
-    contents:
-      - about/aseis.qmd
-      - about/waveform.qmd
-      - about/inventory.qmd
-      - about/pick.qmd
-      - about/pyocto.qmd
-      - about/hypoinverse.qmd
-      - about/nonlinloc.qmd
-      - about/growclust.qmd
-      - about/hypodd.qmd
-      - about/hash.qmd
-      - about/source.qmd
-      - about/io.qmd
 
-# Benchmarks: a navbar entry of its own after the API Reference, its pages
-# in docs/benchmarks (numeric prefixes set the sidebar order).
+# The about-notes (background, validation, licences): a top-level navbar
+# section with its own sidebar, after the API reference.
 sections:
+  - title: About
+    dir: about
+    navbar_after: API Reference
+    sidebar_groups:
+      - section: About seis
+        contents:
+          - seis.qmd
+      - section: Waveforms
+        contents:
+          - waveform.qmd
+      - section: Inventory
+        contents:
+          - inventory.qmd
+      - section: Files
+        contents:
+          - io.qmd
+      - section: Picking
+        contents:
+          - pick.qmd
+          - seisbench.qmd
+      - section: Association
+        contents:
+          - octo.qmd
+      - section: Location
+        contents:
+          - hypoinverse.qmd
+          - nonlinloc.qmd
+          - growclust.qmd
+          - hypodd.qmd
+      - section: Source
+        contents:
+          - hash.qmd
+          - source.qmd
+  # Benchmarks: timings against the originals, next to About; its pages in
+  # docs/benchmarks (numeric prefixes set the sidebar order).
   - title: Benchmarks
     dir: benchmarks
-    navbar_after: API Reference
+    navbar_after: About
 
 members_on_same_page: true
 
 reference:
   title: API Reference
   desc: The public functions and classes of each program, and the shared helpers they use.
-  package: aseis
+  package: seis
   sections:
     - title: Waveforms
-      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, trace alignment, and velocity changes (dv/v).
+      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, and velocity changes (dv/v).
       contents:
         - waveform.Trace
         - waveform.Stream
@@ -120,9 +155,9 @@ reference:
         - waveform.to_obspy
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
-        - waveform.align_picks
-        - waveform.align_similarity
-        - waveform.align_similarity_arrays
+        - waveform.trim_to
+        - waveform.cluster
+        - waveform.cluster_arrays
         - waveform.stretching
         - waveform.stretching_arrays
         - waveform.mwcs
@@ -133,9 +168,9 @@ reference:
         - waveform.dtw_arrays
         - waveform.DvvWarning
         - waveform.MissingWaveformWarning
-        - waveform.UnalignedTraceWarning
+        - waveform.MissingWindowWarning
         - waveform.WaveformWarning
-    - title: Inventories and instrument responses
+    - title: Inventory
       desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
       contents:
         - inventory.read_inventory
@@ -143,149 +178,8 @@ reference:
         - inventory.response_spectrum
         - inventory.fft_frequencies
         - inventory.ResponseWarning
-    - title: Phase picking
-      desc: Characteristic functions, triggers and pickers on ObsPy streams.
-      contents:
-        - pick.characteristic
-        - pick.characteristic_arrays
-        - pick.trigger
-        - pick.trigger_arrays
-        - pick.trigger_onset_arrays
-        - pick.filterpicker
-        - pick.filterpicker_arrays
-        - pick.baer
-        - pick.baer_arrays
-        - pick.ar_aic
-        - pick.ar_aic_arrays
-        - pick.refine
-        - pick.refine_arrays
-        - pick.polarity
-        - pick.polarity_arrays
-        - pick.empty_picks
-    - title: PyOcto
-      desc: Phase association by octree space-time partitioning.
-      contents:
-        - pyocto.associate
-        - pyocto.associate_tables
-        - pyocto.associate_arrays
-        - pyocto.resolve_model
-        - pyocto.travel_time_table
-        - pyocto.OctoAssociator
-        - pyocto.VelocityModel0D
-        - pyocto.VelocityModel1D
-        - pyocto.StationSpecificVelocityModel1D
-    - title: Hypoinverse
-      desc: Absolute earthquake location in layered velocity models.
-      contents:
-        - hypoinverse.locate
-        - hypoinverse.locate_arrays
-        - hypoinverse.origin_table
-        - hypoinverse.CrustModel
-        - hypoinverse.layered_model
-    - subtitle: Hypoinverse files
-      contents:
-        - hypoinverse.read_dataset
-        - hypoinverse.read_stations
-        - hypoinverse.read_crh
-        - hypoinverse.read_crt
-        - hypoinverse.read_delays
-        - hypoinverse.read_archive
-        - hypoinverse.write_stations
-        - hypoinverse.write_crh
-        - hypoinverse.write_crt
-        - hypoinverse.write_delays
-        - hypoinverse.write_archive
-    - title: NonLinLoc
-      desc: Probabilistic, non-linear location on travel-time grids.
-      contents:
-        - nonlinloc.locate
-        - nonlinloc.locate_arrays
-        - nonlinloc.travel_time_grids
-        - nonlinloc.travel_time_angle_grids
-        - nonlinloc.pdf_grid
-    - subtitle: NonLinLoc files
-      contents:
-        - nonlinloc.control_inputs
-        - nonlinloc.parse_obs
-        - nonlinloc.obs_inputs
-        - nonlinloc.write_obs
-        - nonlinloc.read_scatter
-        - nonlinloc.write_scatter
-        - nonlinloc.parse_control
-        - nonlinloc.format_control
-    - title: GrowClust
-      desc: Relative relocation by hierarchical clustering of differential times.
-      contents:
-        - growclust.relocate
-        - growclust.relocate_tables
-        - growclust.relocate_arrays
-        - growclust.catalog_differential_times
-        - growclust.travel_time_tables
-        - growclust.table_grid
-        - growclust.TravelTimeTables
-    - subtitle: GrowClust files
-      contents:
-        - growclust.io.read_events
-        - growclust.io.read_stations
-        - growclust.io.read_differential_times
-        - growclust.io.read_catalog
-        - growclust.io.read_clusters
-    - title: HypoDD
-      desc: Double-difference relative relocation.
-      contents:
-        - hypodd.relocate
-        - hypodd.relocate_tables
-        - hypodd.relocate_arrays
-        - hypodd.catalog_differential_times
-        - hypodd.catalog_differential_times_arrays
-        - hypodd.travel_times
-    - subtitle: HypoDD files
-      contents:
-        - hypodd.io.read_inputs
-        - hypodd.io.read_hypodd_inp
-        - hypodd.io.read_stations
-        - hypodd.io.read_phase
-        - hypodd.io.read_events
-        - hypodd.io.read_dt_ct
-        - hypodd.io.read_dt_cc
-        - hypodd.io.write_stations
-        - hypodd.io.write_phase
-        - hypodd.io.write_events
-        - hypodd.io.write_dt_ct
-        - hypodd.io.write_dt_cc
-    - title: HASH
-      desc: First-motion and S/P amplitude ratio focal mechanisms.
-      contents:
-        - hash.focal_mechanisms
-        - hash.focal_mechanism_inputs
-        - hash.focal_mechanisms_arrays
-        - hash.takeoff_table
-        - hash.TakeoffTable
-    - title: Source parameters and magnitudes
-      desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
-      contents:
-        - source.spectra
-        - source.spectra_arrays
-        - source.fit_spectra
-        - source.fit_spectra_arrays
-        - source.source_parameters
-        - source.spectral_magnitudes
-        - source.wood_anderson
-        - source.local_magnitudes
-        - source.local_magnitudes_arrays
-        - source.local_magnitude
-        - source.peak_ground_motion
-        - source.peak_ground_motion_arrays
-        - source.horizontal_peaks
-        - source.horizontal_peaks_arrays
-        - source.moment_magnitude
-        - source.seismic_moment
-        - source.energy_magnitude
-        - source.source_spectrum
-        - source.radiation_pattern
-        - source.SourceWarning
-    - title: Files and formats
-      desc: One reader and writer per kind of data (aseis.io), whatever the file format.
+    - title: Files
+      desc: One reader and writer per kind of data (seis.io), whatever the file format.
       contents:
         - io.read_stations
         - io.read_events
@@ -324,6 +218,162 @@ reference:
         - io.hash.read_stations
         - io.hash.read_stations_5char
         - io.hash.read_velocity
+    - title: Picking
+      desc: Characteristic functions, triggers and pickers on ObsPy streams.
+      contents:
+        - pick.characteristic
+        - pick.characteristic_arrays
+        - pick.trigger
+        - pick.trigger_arrays
+        - pick.trigger_onset_arrays
+        - pick.filterpicker
+        - pick.filterpicker_arrays
+        - pick.baer
+        - pick.baer_arrays
+        - pick.ar_aic
+        - pick.ar_aic_arrays
+        - pick.refine
+        - pick.refine_arrays
+        - pick.polarity
+        - pick.polarity_arrays
+        - pick.empty_picks
+    - subtitle: SeisBench
+      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
+      contents:
+        - pick.seisbench.pick
+        - pick.seisbench.characteristic
+        - pick.seisbench.picks_table
+        - pick.seisbench.detections_table
+        - pick.seisbench.annotations
+    - title: Association
+      desc: Phase association, grouping picks into events.
+
+    - subtitle: Octo
+      desc: Octree space-time association, based on PyOcto.
+      contents:
+        - associate.octo.associate
+        - associate.octo.associate_tables
+        - associate.octo.associate_arrays
+        - associate.octo.resolve_model
+        - associate.octo.travel_time_table
+        - associate.octo.OctoAssociator
+        - associate.octo.VelocityModel0D
+        - associate.octo.VelocityModel1D
+        - associate.octo.StationSpecificVelocityModel1D
+    - title: Location
+      desc: Absolute location and relative relocation, and the differential times the relocation programs share.
+      contents:
+        - locate.catalog_differential_times
+        - locate.check_differential_times
+    - subtitle: Hypoinverse
+      desc: Absolute earthquake location in layered velocity models.
+      contents:
+        - locate.hypoinverse.locate
+        - locate.hypoinverse.locate_arrays
+        - locate.hypoinverse.origin_table
+        - locate.hypoinverse.CrustModel
+        - locate.hypoinverse.layered_model
+    - subtitle: Hypoinverse files
+      contents:
+        - locate.hypoinverse.read_dataset
+        - locate.hypoinverse.read_stations
+        - locate.hypoinverse.read_crh
+        - locate.hypoinverse.read_crt
+        - locate.hypoinverse.read_delays
+        - locate.hypoinverse.read_archive
+        - locate.hypoinverse.write_stations
+        - locate.hypoinverse.write_crh
+        - locate.hypoinverse.write_crt
+        - locate.hypoinverse.write_delays
+        - locate.hypoinverse.write_archive
+    - subtitle: NonLinLoc
+      desc: Probabilistic, non-linear location on travel-time grids.
+      contents:
+        - locate.nonlinloc.locate
+        - locate.nonlinloc.locate_arrays
+        - locate.nonlinloc.travel_time_grids
+        - locate.nonlinloc.travel_time_angle_grids
+        - locate.nonlinloc.pdf_grid
+    - subtitle: NonLinLoc files
+      contents:
+        - locate.nonlinloc.control_inputs
+        - locate.nonlinloc.parse_obs
+        - locate.nonlinloc.obs_inputs
+        - locate.nonlinloc.write_obs
+        - locate.nonlinloc.read_scatter
+        - locate.nonlinloc.write_scatter
+        - locate.nonlinloc.parse_control
+        - locate.nonlinloc.format_control
+    - subtitle: GrowClust
+      desc: Relative relocation by hierarchical clustering of differential times.
+      contents:
+        - locate.growclust.relocate
+        - locate.growclust.relocate_tables
+        - locate.growclust.relocate_arrays
+        - locate.growclust.travel_time_tables
+        - locate.growclust.table_grid
+        - locate.growclust.TravelTimeTables
+    - subtitle: GrowClust files
+      contents:
+        - locate.growclust.io.read_events
+        - locate.growclust.io.read_stations
+        - locate.growclust.io.read_differential_times
+        - locate.growclust.io.read_catalog
+        - locate.growclust.io.read_clusters
+    - subtitle: HypoDD
+      desc: Double-difference relative relocation.
+      contents:
+        - locate.hypodd.relocate
+        - locate.hypodd.relocate_tables
+        - locate.hypodd.relocate_arrays
+        - locate.hypodd.catalog_differential_times
+        - locate.hypodd.catalog_differential_times_arrays
+        - locate.hypodd.travel_times
+    - subtitle: HypoDD files
+      contents:
+        - locate.hypodd.io.read_inputs
+        - locate.hypodd.io.read_hypodd_inp
+        - locate.hypodd.io.read_stations
+        - locate.hypodd.io.read_phase
+        - locate.hypodd.io.read_events
+        - locate.hypodd.io.read_dt_ct
+        - locate.hypodd.io.read_dt_cc
+        - locate.hypodd.io.write_stations
+        - locate.hypodd.io.write_phase
+        - locate.hypodd.io.write_events
+        - locate.hypodd.io.write_dt_ct
+        - locate.hypodd.io.write_dt_cc
+    - title: Source
+      desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
+      contents:
+        - source.spectra
+        - source.spectra_arrays
+        - source.fit_spectra
+        - source.fit_spectra_arrays
+        - source.source_parameters
+        - source.spectral_magnitudes
+        - source.wood_anderson
+        - source.local_magnitudes
+        - source.local_magnitudes_arrays
+        - source.local_magnitude
+        - source.peak_ground_motion
+        - source.peak_ground_motion_arrays
+        - source.horizontal_peaks
+        - source.horizontal_peaks_arrays
+        - source.moment_magnitude
+        - source.seismic_moment
+        - source.energy_magnitude
+        - source.source_spectrum
+        - source.radiation_pattern
+        - source.SourceWarning
+    - subtitle: HASH
+      desc: First-motion and S/P amplitude ratio focal mechanisms.
+      contents:
+        - source.hash.focal_mechanisms
+        - source.hash.focal_mechanism_inputs
+        - source.hash.focal_mechanisms_arrays
+        - source.hash.takeoff_table
+        - source.hash.TakeoffTable
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
@@ -359,9 +409,15 @@ reference:
         - core.grid.station_label
         - core.grid.projection_of
     - title: Examples
-      desc: Example datasets for trying out the programs.
+      desc: Example datasets with known truth for trying out the programs, and makers of new ones.
       contents:
         - examples.load
+        - examples.names
         - examples.Example
-        - testing.make_synthetic_dataset
-        - testing.make_source_dataset
+        - examples.make_synthetic
+        - examples.SyntheticExample
+        - examples.make_source
+        - examples.SourceExample
+        - examples.make_dvv_pair
+        - examples.double_couple_tensor
+        - examples.radiation

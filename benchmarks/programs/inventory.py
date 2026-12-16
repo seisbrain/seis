@@ -1,7 +1,7 @@
 """Instrument responses and StationXML: `remove_response` and
-`read_inventory` of aseis against ObsPy's, on the networks of
-``crates/aseis-response/benches/bench_vs_obspy.py`` and
-``crates/aseis-stationxml/benches/bench_vs_obspy.py`` (two of ObsPy's
+`read_inventory` of seis against ObsPy's, on the networks of
+``crates/seis-response/benches/bench_vs_obspy.py`` and
+``crates/seis-stationxml/benches/bench_vs_obspy.py`` (two of ObsPy's
 bundled responses, each channel with its own calibration)."""
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import os
 import numpy as np
 import obspy
 
-import aseis
-import aseis.waveform as wf
+import seis
+import seis.waveform as wf
 from benchmarks.harness import Case, load_script
 from benchmarks.programs import _data
 
@@ -43,13 +43,11 @@ NPTS = 360_000
 
 
 def _script(name):
-    return load_script(
-        f"crates/aseis-{name}/benches/bench_vs_obspy.py", f"{name}_bench"
-    )
+    return load_script(f"crates/seis-{name}/benches/bench_vs_obspy.py", f"{name}_bench")
 
 
 def _xml(size):
-    path = os.path.join(os.environ.get("ASEIS_BENCH_CACHE", "."), f"inv-{size}.xml")
+    path = os.path.join(os.environ.get("SEIS_BENCH_CACHE", "."), f"inv-{size}.xml")
     _script("stationxml").make_inventory(size, path)
     return path
 
@@ -67,8 +65,8 @@ def setup(case, size):
 def prepare(case, inputs, impl):
     if case != "remove_response":
         return inputs
-    inventory, obspy_stream, aseis_stream = inputs
-    return inventory, (aseis_stream if impl == "aseis" else obspy_stream).copy()
+    inventory, obspy_stream, seis_stream = inputs
+    return inventory, (seis_stream if impl == "seis" else obspy_stream).copy()
 
 
 def _first_removal(read, trace_class, path, channel):
@@ -80,14 +78,14 @@ def _first_removal(read, trace_class, path, channel):
     tr.remove_response(read(path), **RESPONSE)
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     if case == "remove_response":
         inventory, stream = inputs
         stream.remove_response(inventory, inplace=True, **RESPONSE)
     elif case == "read":
-        aseis.read_inventory(inputs[0])
+        seis.read_inventory(inputs[0])
     else:
-        _first_removal(aseis.read_inventory, aseis.Trace, *inputs)
+        _first_removal(seis.read_inventory, seis.Trace, *inputs)
 
 
 def run_original(case, inputs, threads):

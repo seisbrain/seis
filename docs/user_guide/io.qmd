@@ -2,17 +2,17 @@
 title: "Files and formats"
 ---
 
-`aseis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format, so any program takes what any reader returns. How formats are detected, decoded and written: [About file handling](about/io.qmd).
+`seis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format, so any program takes what any reader returns. How formats are detected, decoded and written: [About file handling](../about/io.qmd).
 
 | Kind | Reader | Returns | Writer |
 |---|---|---|---|
 | stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m) | `write_stations` |
-| events | `read_events` | `aseis.core.EventTables` (picks are its `picks` table) | `write_events` |
-| differential times | `read_differential_times` | the table of `aseis.core.relative.check_differential_times` | `write_differential_times` |
+| events | `read_events` | `seis.core.EventTables` (picks are its `picks` table) | `write_events` |
+| differential times | `read_differential_times` | the table of `seis.locate.check_differential_times` | `write_differential_times` |
 | velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 
-Inventories are read by `aseis.read_inventory` ([Instrument responses](inventory.qmd)). Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` functions.
+Inventories are read by `seis.read_inventory` ([Instrument responses](inventory.qmd)). Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` functions.
 
 ## Read a file
 
@@ -23,7 +23,7 @@ import io
 import tempfile
 from pathlib import Path
 
-import aseis.io as aio
+import seis.io as aio
 
 folder = Path(tempfile.mkdtemp())
 csv = """network,station,location,channel,latitude,longitude,elevation
@@ -41,7 +41,7 @@ CSV columns are read as text first, so codes such as location `00` and network `
 
 ## Choose the format
 
-The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `aseis.io.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
+The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `seis.io.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
 
 ```{python}
 print(aio.detect_format(csv.encode()))
@@ -59,7 +59,7 @@ aio.formats()[["name", "reads", "writes", "extensions"]]
 | Format | Kinds | Note |
 |---|---|---|
 | `csv`, `parquet` | stations, differential times, 1D velocity models | |
-| `netcdf`, `zarr` | 1D and 3D velocity models, grids | opened lazily; NetCDF 4 and zarr need [`aseis[io]`](#install-the-optional-formats) |
+| `netcdf`, `zarr` | 1D and 3D velocity models, grids | opened lazily; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | through ObsPy |
@@ -92,7 +92,7 @@ Writing over an existing zarr store raises `FileExistsError`: remove it first.
 A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s) is a 1D model; NetCDF and zarr hold 1D or 3D models:
 
 ```{python}
-from aseis.core import velocity
+from seis.core import velocity
 
 model = velocity.layered_model(
     [0.0, 5000.0, 25000.0], [5500.0, 6200.0, 8000.0], [3200.0, 3600.0, 4600.0]
@@ -137,12 +137,12 @@ print(back.attrs["grid_type"], back.shape, aio.detect_format(folder / "layer.P.m
 
 ## Read and write events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. `aseis.core.to_obspy` and `aseis.core.to_pydantic` convert them to catalogs.
+`read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_obspy` and `seis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
-from aseis import testing
+from seis import examples
 
-catalog = testing.make_synthetic_dataset(n_events=3).catalog
+catalog = examples.make_synthetic(n_events=3).catalog
 aio.write_events(catalog, folder / "catalog.xml")
 tables = aio.read_events(folder / "catalog.xml")
 print(tables)
@@ -165,7 +165,7 @@ Ids that already are decimal integers keep their numbers; the others get the nex
 NetCDF 4 (HDF5) files and zarr stores need h5netcdf, h5py and zarr:
 
 ```bash
-pip install 'aseis[io]'
+pip install 'seis[io]'
 ```
 
 Without them, reading such a file raises an `ImportError` that names the extra.

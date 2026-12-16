@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 
-import aseis.growclust as grow
-import aseis.reference.growclust.core as reference
+import seis.locate as locate
+import seis.locate.growclust as grow
+import seis.test.reference.growclust.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
 
@@ -30,7 +31,7 @@ def _differential_times(size):
     """The oracle test's: catalog differential times with 3 ms of noise
     and correlations uniform in [0.5, 1]."""
     ds = _data.events(size, cluster=True)
-    dts = grow.catalog_differential_times(ds.catalog)
+    dts = locate.catalog_differential_times(ds.catalog)
     rng = np.random.default_rng(0)
     dts["dt"] = (dts["dt"] + rng.normal(0, 0.003, len(dts))).round(5)
     dts["cc"] = rng.uniform(0.5, 1.0, len(dts)).round(4)
@@ -43,7 +44,7 @@ def setup(case, size):
     return ds, dts
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     ds, dts = inputs
     targets = [(grow.core, "travel_time_tables"), (grow.core, "relocate_arrays")]
     with timed(*targets) as engine:

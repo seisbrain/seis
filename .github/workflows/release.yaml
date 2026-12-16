@@ -1,4 +1,4 @@
-# Publishes aseis to PyPI when a GitHub release is published. Every check
+# Publishes seis to PyPI when a GitHub release is published. Every check
 # runs first through test.yaml (lint, coverage, an sdist and one wheel per
 # platform, each wheel installed and tested on Python 3.15, except the
 # cross-compiled macOS arm64 wheel, which is only checked to be arm64); the
@@ -10,8 +10,8 @@
 #
 # Publishing (only from this file: the PyPI trusted publisher is registered
 # for release.yaml, and the upload must run in this top-level workflow):
-#   1. On PyPI, add a trusted publisher for the project `aseis`: owner
-#      seisbrain, repository aseis, workflow release.yaml, environment pypi.
+#   1. On PyPI, add a trusted publisher for the project `seis`: owner
+#      seisbrain, repository seis, workflow release.yaml, environment pypi.
 #   2. In the repository settings, create the environment `pypi` with a
 #      deployment rule allowing only `v*` tags (no required reviewer:
 #      publishing the release is the approval).
@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 15
     environment:
       name: pypi
-      url: https://pypi.org/p/aseis
+      url: https://pypi.org/p/seis
     permissions:
       id-token: write # PyPI trusted publishing
     steps:

@@ -1,4 +1,4 @@
-"""The source layer of aseis.io: sources, compression, decoding, and LF-only
+"""The source layer of seis.io: sources, compression, decoding, and LF-only
 atomic writes on every platform."""
 
 from __future__ import annotations
@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from aseis._aseis import common as _common
 from io_helpers import stations, time_grid
+from seis._seis import common as _common
 
-import aseis.io as aio
-from aseis.io import _source, table
-from aseis.io import xarray as axr
+import seis.io as aio
+from seis.io import _source, table
+from seis.io import xarray as axr
 
 HAS_ZSTD = _source._zstd() is not None
 needs_zstd = pytest.mark.skipif(not HAS_ZSTD, reason="this Python has no zstd")
@@ -95,11 +95,11 @@ def test_line_endings_and_bom_read_the_same():
 def test_decoding_ignores_the_locale(tmp_path):
     """Windows fix: ``Path.read_text`` decodes with the locale's encoding
     (cp1252 on Windows without UTF-8 mode, ASCII under the C locale);
-    aseis.io decodes UTF-8 whatever the locale."""
+    seis.io decodes UTF-8 whatever the locale."""
     path = tmp_path / "s.csv"
     path.write_bytes(CSV.encode())
     code = (
-        "import locale, sys, aseis.io as aio; "
+        "import locale, sys, seis.io as aio; "
         f"t = aio.read_stations({str(path)!r}); "
         "print(locale.getpreferredencoding(False)); "
         "sys.exit(0 if t['station'][0] == '\\u00c4B' else 1)"
@@ -119,7 +119,7 @@ def test_decoding_ignores_the_locale(tmp_path):
 
 
 def test_writers_write_lf_only(tmp_path, synthetic):
-    """Windows fix: ``Path.write_text`` writes CRLF on Windows; aseis.io
+    """Windows fix: ``Path.write_text`` writes CRLF on Windows; seis.io
     writes bytes with LF endings on every platform."""
     aio.write_stations(stations(), tmp_path / "s.csv")
     aio.write_stations(stations(), tmp_path / "s.xml")

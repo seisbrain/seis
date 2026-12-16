@@ -1,8 +1,8 @@
 """
-The catalog API on the shared event tables (``aseis.core``): input and
+The catalog API on the shared event tables (``seis.core``): input and
 output kinds, ``inplace``, pick uncertainties, shared warnings, events and
 picks without ids. Each deliberate change of the migration onto the shared
-core (``crates/aseis-nonlinloc/PORTING.md``) has a test here.
+core (``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
 from shared import Unreadable
 
-from aseis import nonlinloc as nll
-from aseis.core import tables as T
-from aseis.core import warnings as aw
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.locate import nonlinloc as nll
 
 #: Fast location parameters; every test compares runs with equal ones.
 KW = dict(search_spacing=2000.0, grid_spacing=1000.0)
@@ -233,7 +233,7 @@ def test_events_and_picks_without_ids(synthetic, two):
     for pick in cat[1].picks:
         pick.resource_id = None
     out = quiet_locate(cat, ds)
-    assert str(out[0].resource_id).startswith("smi:local/aseis/event/")
+    assert str(out[0].resource_id).startswith("smi:local/seis/event/")
     for event in out:
         ids = {str(p.resource_id) for p in event.picks}
         arrivals = event.preferred_origin().arrivals
@@ -291,7 +291,7 @@ def test_shared_warning_kinds(synthetic, two):
 def test_defaults_are_read_only():
     """DEFAULTS is a frozen dict, nested values included, and shares no
     mutable state with the bindings' defaults."""
-    from aseis._aseis import nonlinloc as _nll
+    from seis._seis import nonlinloc as _nll
 
     assert isinstance(nll.DEFAULTS, dict)
     with pytest.raises(TypeError):
@@ -353,7 +353,7 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
 
 
 def test_search_info_is_a_text_column(synthetic, two):
-    """``search_info`` follows aseis's text-column convention: a pyarrow
+    """``search_info`` follows seis's text-column convention: a pyarrow
     string array, one entry per event."""
     import pyarrow as pa
 

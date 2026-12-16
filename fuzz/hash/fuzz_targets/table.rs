@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hash::{TableGrid, TakeoffTable};
+use seis_hash::{TableGrid, TakeoffTable};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

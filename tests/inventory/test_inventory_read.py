@@ -1,4 +1,4 @@
-"""``aseis.read_inventory``: the Rust StationXML reader against
+"""``seis.read_inventory``: the Rust StationXML reader against
 ``obspy.read_inventory`` on ObsPy's bundled files and on documents that
 exercise each rule, and the inputs it leaves to ObsPy."""
 
@@ -35,8 +35,8 @@ from stationxml_helpers import (
     stationxml_files,
 )
 
-import aseis
-from aseis.inventory import _inventory
+import seis
+from seis.inventory import _inventory
 
 
 def lazy(inv) -> bool:
@@ -57,7 +57,7 @@ def test_corpus_has_the_stationxml_files():
 
 def test_bundled_files_read_like_obspy(corpus_file):
     # Every bundled file takes the Rust path and equals ObsPy's result.
-    inv = aseis.read_inventory(corpus_file, _strict=True)
+    inv = seis.read_inventory(corpus_file, _strict=True)
     assert lazy(inv)
     same_outcome(corpus_file)
 
@@ -96,7 +96,7 @@ def test_synthetic_inventory_of_every_stage_type(tmp_path):
     inv = inventory_of(st, responses)
     path = tmp_path / "inv.xml"
     inv.write(str(path), format="STATIONXML")
-    assert lazy(aseis.read_inventory(str(path), _strict=True))
+    assert lazy(seis.read_inventory(str(path), _strict=True))
     _, b = same_outcome(str(path))
     assert len(b.get_contents()["channels"]) == len(responses)
 
@@ -230,7 +230,7 @@ CASES = {
     ),
     "utf16": (False, document("").decode().replace("UTF-8", "UTF-16").encode("utf-16")),
     "no_schema_version": (False, document("").replace(b' schemaVersion="1.2"', b"")),
-    # ObsPy raises; aseis leaves the document to ObsPy, which raises.
+    # ObsPy raises; seis leaves the document to ObsPy, which raises.
     "no_network_code": (False, document("<Network/>")),
     "no_site": (False, document(network("A", f'<Station code="S">{COORDS}</Station>'))),
     "latitude_out_of_bounds": (False, document(network("A", station("S", lat="91")))),
@@ -292,19 +292,19 @@ def test_cases_read_like_obspy(name):
     same_outcome(data)
     same_outcome(io.BytesIO(data))
     if rust:
-        assert lazy(aseis.read_inventory(data, _strict=True))
+        assert lazy(seis.read_inventory(data, _strict=True))
     else:
         # (In strict mode the reader's ValueError, or the error ObsPy's
         # functions raise on the header or on dates.)
         errors = (ValueError, AttributeError, TypeError)
         with pytest.raises(errors), warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            aseis.read_inventory(data, _strict=True)
+            seis.read_inventory(data, _strict=True)
 
 
 def test_explicit_format_reads_without_schema_version():
     data = CASES["no_schema_version"][1]
-    assert lazy(aseis.read_inventory(data, format="stationxml", _strict=True))
+    assert lazy(seis.read_inventory(data, format="stationxml", _strict=True))
     same_outcome(data, format="STATIONXML")
 
 
@@ -325,14 +325,14 @@ def test_inputs_left_to_obspy(tmp_path, monkeypatch):
         if isinstance(a, Exception):
             assert type(b) is type(a) and message(b) == message(a)
         else:
-            assert isinstance(b, aseis.Inventory) and not lazy(b)
+            assert isinstance(b, seis.Inventory) and not lazy(b)
             assert a == b
     gz = tmp_path / "a.xml.gz"
     gz.write_bytes(gzip.compress(data))
     a, b = same_outcome(str(gz))
     assert not lazy(b)
     # A single file matched by a pattern takes the Rust path.
-    assert lazy(aseis.read_inventory(str(tmp_path / "a.x?l"), _strict=True))
+    assert lazy(seis.read_inventory(str(tmp_path / "a.x?l"), _strict=True))
     # None: ObsPy's example inventory.
     a, b = same_outcome(None)
     assert not lazy(b)
@@ -341,8 +341,8 @@ def test_inputs_left_to_obspy(tmp_path, monkeypatch):
     same_outcome(io.StringIO(data.decode()))
     same_outcome(b"  " + data)
     same_outcome(b"x" + data)
-    with pytest.raises(ValueError, match="not read by aseis"):
-        aseis.read_inventory(str(tmp_path / "*.xml"), _strict=True)
+    with pytest.raises(ValueError, match="not read by seis"):
+        seis.read_inventory(str(tmp_path / "*.xml"), _strict=True)
     # A directory matched by name, and an unreadable object.
     same_outcome(str(tmp_path))
     same_outcome(object())
@@ -355,23 +355,23 @@ def test_inputs_left_to_obspy(tmp_path, monkeypatch):
         return obspy.Inventory()
 
     monkeypatch.setattr(obspy, "read_inventory", fake)
-    inv = aseis.read_inventory("https://example.invalid/inv.xml")
-    assert isinstance(inv, aseis.Inventory) and seen[0][0].startswith("https://")
+    inv = seis.read_inventory("https://example.invalid/inv.xml")
+    assert isinstance(inv, seis.Inventory) and seen[0][0].startswith("https://")
 
 
 def test_file_objects_are_read_from_their_position():
     data = example()
     f = io.BytesIO(b"junk" + data)
     f.seek(4)
-    inv = aseis.read_inventory(f, _strict=True)
+    inv = seis.read_inventory(f, _strict=True)
     assert lazy(inv) and f.tell() == len(data) + 4
     # Left to ObsPy, a file object is read again from the same position.
     bad = CASES["water_level_warning"][1]
     f = io.BytesIO(b"junk" + bad)
     f.seek(4)
     with pytest.warns(UserWarning, match="could not be converted"):
-        inv = aseis.read_inventory(f)
-    assert isinstance(inv, aseis.Inventory) and not lazy(inv)
+        inv = seis.read_inventory(f)
+    assert isinstance(inv, seis.Inventory) and not lazy(inv)
 
 
 def test_leniency_is_documented():
@@ -381,7 +381,7 @@ def test_leniency_is_documented():
     data = document(network("A", "<Description><a\u00d7/></Description>"))
     with pytest.raises(etree.XMLSyntaxError):
         obspy.read_inventory(io.BytesIO(data), format="STATIONXML")
-    inv = aseis.read_inventory(data, _strict=True)
+    inv = seis.read_inventory(data, _strict=True)
     assert len(inv) == 1 and inv.get_contents()["networks"] == ["A"]
     with pytest.raises(etree.XMLSyntaxError):
         len(inv.networks)
@@ -390,18 +390,18 @@ def test_leniency_is_documented():
 def test_dropped_channel_warns_once_at_read():
     data = CASES["dropped_channel"][1]
     with pytest.warns(UserWarning, match="does not have a complete set") as w:
-        inv = aseis.read_inventory(data)
+        inv = seis.read_inventory(data)
     assert len(w) == 1
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert inv[0][0].channels == []
 
 
-def test_aseis_exports():
-    assert aseis.Inventory is _inventory.Inventory
-    assert aseis.read_inventory is _inventory.read_inventory
+def test_seis_exports():
+    assert seis.Inventory is _inventory.Inventory
+    assert seis.read_inventory is _inventory.read_inventory
     with pytest.raises(AttributeError):
-        aseis.no_such_name  # noqa: B018
+        seis.no_such_name  # noqa: B018
 
 
 def test_obspy_data_is_bundled():
@@ -533,6 +533,6 @@ def test_generated_documents_read_like_obspy(data):
         return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        lazy = aseis.read_inventory(data)
+        lazy = seis.read_inventory(data)
     if "_lazy" in lazy.__dict__:
         compiled_like_obspy(a, lazy, [(None, None), (2, None), (1, 1)])

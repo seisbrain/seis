@@ -1,22 +1,22 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/aseis-core",
-  "crates/aseis-dvv",
-  "crates/aseis-growclust",
-  "crates/aseis-hash",
-  "crates/aseis-hypodd",
-  "crates/aseis-hypoinverse",
-  "crates/aseis-nonlinloc",
-  "crates/aseis-pick",
-  "crates/aseis-pyocto",
-  "crates/aseis-py",
-  "crates/aseis-response",
-  "crates/aseis-source",
-  "crates/aseis-stationxml",
-  "crates/aseis-testsupport",
-  "crates/aseis-waveform",
-  "crates/aseis-xcorr",
+  "crates/seis-core",
+  "crates/seis-dvv",
+  "crates/seis-growclust",
+  "crates/seis-hash",
+  "crates/seis-hypodd",
+  "crates/seis-hypoinverse",
+  "crates/seis-nonlinloc",
+  "crates/seis-pick",
+  "crates/seis-octo",
+  "crates/seis-py",
+  "crates/seis-response",
+  "crates/seis-source",
+  "crates/seis-stationxml",
+  "crates/seis-testsupport",
+  "crates/seis-waveform",
+  "crates/seis-xcorr",
 ]
 exclude = ["fuzz"]
 

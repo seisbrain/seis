@@ -33,7 +33,7 @@ from obspy import Trace
 from shared import requires_reference
 from source_helpers import dataset
 
-import aseis.source as asrc
+import seis.source as asrc
 
 pytestmark = requires_reference("sourcespec")
 
@@ -84,7 +84,7 @@ def ssp():
 
 def window_data(event: int = 0):
     """One synthetic S record of an event: its samples, and the
-    first samples of the signal and noise windows of `aseis.source.spectra`
+    first samples of the signal and noise windows of `seis.source.spectra`
     (noise ending 1 s before the P pick)."""
     d = dataset()
     spec = asrc.spectra(d.catalog, d.stream)

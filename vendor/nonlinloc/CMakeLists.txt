@@ -1,4 +1,4 @@
-# NonLinLoc (Anthony Lomax, GPL-3), built for aseis.
+# NonLinLoc (Anthony Lomax, GPL-3), built for seis.
 # Mirrors src/CMakeLists.txt from upstream, without the test programs, and
 # installs the programs into the Python package.
 set(NLL ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -86,4 +86,4 @@ foreach(target IN LISTS NLL_TARGETS)
   set_target_properties(${target} PROPERTIES LINKER_LANGUAGE C)
 endforeach()
 
-aseis_install_programs(${NLL_TARGETS})
+seis_install_programs(${NLL_TARGETS})

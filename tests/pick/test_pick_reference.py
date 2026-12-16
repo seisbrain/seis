@@ -7,7 +7,7 @@ ObsPy's C in the same order (classic and recursive are bit-identical here;
 the window sums of z and carl differ by round-off, 1e-9 relative).
 ``pk_baer`` and ``ar_pick`` compute in float32, ours in float64: the Baer
 function agrees to 1e-4 relative and the picks exactly (ObsPy returns a
-1-based sample number, aseis the 0-based index); AR-AIC picks agree within
+1-based sample number, seis the 0-based index); AR-AIC picks agree within
 one sample.
 """
 
@@ -18,8 +18,8 @@ import pytest
 from obspy.signal import trigger as obspy_trigger
 from pick_helpers import RATE, onset_signal, three_component, wavelet
 
-import aseis.pick as ap
-import aseis.reference.pick as ref
+import seis.pick as ap
+import seis.test.reference.pick as ref
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -139,7 +139,7 @@ def test_trigger_onset_arrays_matches_obspy(seed, on, off, max_len, delete_long)
 @pytest.mark.parametrize("seed", range(3))
 def test_aic_matches_obspy(seed):
     x = onset_signal(seed, n=800, at=400)
-    from aseis._aseis import pick as _pick
+    from seis._seis import pick as _pick
 
     np.testing.assert_allclose(
         _pick.aic([x])[0], obspy_trigger.aic_simple(x), rtol=1e-10, atol=1e-10
@@ -156,7 +156,7 @@ def test_baer_matches_obspy_sample_numbers(seed):
     assert ours["index"].tolist() == [pick - 1]
     assert abs(ours["index"][0] - at) <= 80
     # ObsPy's function is ours shifted (its first sample repeats twice).
-    from aseis._aseis import pick as _pick
+    from seis._seis import pick as _pick
 
     mine = _pick.baer([x], np.array([RATE]), characteristic=True)["characteristic"][0]
     k = ours["index"][0]
@@ -212,7 +212,7 @@ def test_ar_aic_legacy_matches_obspy():
 
 def test_baer_time_is_obspys_one_based_sample_converted():
     """ObsPy's pk_baer returns a 1-based sample number p; the pick time is
-    (p - 1) / df after the first sample, which aseis.pick.baer reports."""
+    (p - 1) / df after the first sample, which seis.pick.baer reports."""
     from obspy import Stream
     from pick_helpers import T0, trace
 

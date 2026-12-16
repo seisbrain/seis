@@ -1,6 +1,6 @@
 """
 NonLinLoc with 3D velocity models: ``travel_time_grids`` and ``locate``
-with a model grid (:func:`aseis.core.velocity.velocity_grid`). The
+with a model grid (:func:`seis.core.velocity.velocity_grid`). The
 original Grid2Time on a 3D model is in ``tests/grids.rs``
 (``laterally_varying_model_matches_original``); NLLoc on 3D grids in
 ``tests/oracle_tests/test_nonlinloc.py``.
@@ -19,13 +19,13 @@ import xarray as xr
 from nll_helpers import MODEL, PROJECTION, is_mapped, stations, with_arrays
 from shared import run_with_threads
 
-from aseis import examples
-from aseis import nonlinloc as nll
-from aseis.core.grid import geometry, projection_of
-from aseis.core.proj import Projection
-from aseis.core.velocity import layered_to_grid, velocity_grid
-from aseis.nonlinloc import core
-from aseis.nonlinloc.core import _velocity_model
+from seis import examples
+from seis.core.grid import geometry, projection_of
+from seis.core.proj import Projection
+from seis.core.velocity import layered_to_grid, velocity_grid
+from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc import core
+from seis.locate.nonlinloc.core import _velocity_model
 
 
 @pytest.fixture(scope="module")
@@ -246,7 +246,8 @@ SCRIPT = """
 import pickle, sys, warnings
 import numpy as np
 from nll_helpers import with_arrays
-from aseis import examples, nonlinloc as nll
+from seis import examples
+from seis.locate import nonlinloc as nll
 warnings.simplefilter("ignore")
 solver = {solver!r}
 ex = examples.load("synthetic3d")

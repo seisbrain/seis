@@ -1,4 +1,4 @@
-"""aseis.source conversions, peak ground motion, Wood-Anderson and local
+"""seis.source conversions, peak ground motion, Wood-Anderson and local
 magnitudes, with ObsPy as the oracle of the last two."""
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from obspy import Stream, Trace, UTCDateTime
 from obspy.signal.invsim import WOODANDERSON, estimate_magnitude, simulate_seismometer
 from source_helpers import MW, dataset
 
-import aseis.source as asrc
-from aseis.core import tables as T
+import seis.source as asrc
+from seis.core import tables as T
 
 
 def test_moment_magnitude_round_trip():

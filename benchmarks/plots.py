@@ -31,16 +31,16 @@ THEMES = {
         "text": "#1d2b36",
         "muted": "#5b6670",
         "grid": "#e3e6e9",
-        "aseis": "#257de0",
-        "aseis1": "#00b894",
+        "seis": "#257de0",
+        "seis1": "#00b894",
         "original": "#f47230",
     },
     "dark": {
         "text": "#e6e9ec",
         "muted": "#9aa4ad",
         "grid": "#2c333b",
-        "aseis": "#338ced",
-        "aseis1": "#00a888",
+        "seis": "#338ced",
+        "seis1": "#00a888",
         "original": "#e76624",
     },
 }
@@ -152,7 +152,7 @@ def realistic(s: pd.DataFrame, spec: harness.Case) -> int:
 
 def speedups() -> pd.DataFrame:
     """For every program and case with an original: the original's time
-    (own run where measured, else call) over aseis's call, at the
+    (own run where measured, else call) over seis's call, at the
     realistic size, on one thread and on all threads."""
     from benchmarks.programs import PROGRAMS
 
@@ -181,10 +181,10 @@ def speedups() -> pd.DataFrame:
                     "size": f"{size:,} {spec.unit}",
                     "reference": scope,
                     "original_s": ref,
-                    "one": ref / _median(c, "aseis", "call", 1, size),
+                    "one": ref / _median(c, "seis", "call", 1, size),
                     # A threaded original (PyOcto) runs on as many threads.
                     "all": _median(c, "original", scope, n if threaded else 1, size)
-                    / _median(c, "aseis", "call", n, size),
+                    / _median(c, "seis", "call", n, size),
                     "threads": n,
                 }
             )
@@ -222,8 +222,8 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     h = 0.36
     for k, (col, colour, label) in enumerate(
         [
-            ("one", t["aseis1"], "aseis, 1 thread"),
-            ("all", t["aseis"], f"aseis, {int(df['threads'].max())} threads"),
+            ("one", t["seis1"], "seis, 1 thread"),
+            ("all", t["seis"], f"seis, {int(df['threads'].max())} threads"),
         ]
     ):
         y = df.index + (-h / 2 - 0.02 if k else h / 2 + 0.02)
@@ -303,7 +303,7 @@ def _line(ax, d, colour, label, marker, style="-", hollow=False):
 
 def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Figure:
     """Left: runtime against input size (log-log) for the original and
-    aseis; right: aseis's runtime against threads at the realistic size,
+    seis; right: seis's runtime against threads at the realistic size,
     with ideal scaling and the original's time for reference. Points are
     medians, bars the range of the repetitions."""
     t = THEMES[theme]
@@ -314,7 +314,7 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
     n = _ncpu(s)
     size = realistic(s, spec)
     threads = s[
-        (s["implementation"] == "aseis") & (s["scope"] == "call") & (s["size"] == size)
+        (s["implementation"] == "seis") & (s["scope"] == "call") & (s["size"] == size)
     ].sort_values("threads")
     two = getattr(mod, "PARALLEL", True) and threads["threads"].nunique() > 2
     fig, axes = plt.subplots(
@@ -354,16 +354,14 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
             style="--" if (s["scope"] == "native").any() else "-",
             hollow=many or (s["scope"] == "native").any(),
         )
-    _line(ax, _series(s, "aseis", "call", 1), t["aseis1"], "aseis, 1 thread", "^")
+    _line(ax, _series(s, "seis", "call", 1), t["seis1"], "seis, 1 thread", "^")
     if n > 1:
-        _line(
-            ax, _series(s, "aseis", "call", n), t["aseis"], f"aseis, {n} threads", "o"
-        )
+        _line(ax, _series(s, "seis", "call", n), t["seis"], f"seis, {n} threads", "o")
         _line(
             ax,
-            _series(s, "aseis", "engine", n),
-            t["aseis"],
-            f"aseis engine, {n} threads",
+            _series(s, "seis", "engine", n),
+            t["seis"],
+            f"seis engine, {n} threads",
             "o",
             style=":",
             hollow=True,
@@ -381,11 +379,11 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
             d.index,
             d,
             yerr=[d - lo, hi - d],
-            color=t["aseis"],
+            color=t["seis"],
             marker="o",
             capsize=2.5,
             elinewidth=1,
-            label="aseis",
+            label="seis",
         )
         base = d.iloc[0] * d.index[0]
         ax.plot(
@@ -418,6 +416,9 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
             ax.axhline(
                 ref, color=t["original"], linewidth=1.5, label=f"{name}, 1 thread"
             )
+            # Room above the line, which autoscaling ignores.
+            lo, hi = ax.get_ylim()
+            ax.set_ylim(lo, max(hi, ref * 2))
         _log_axes(ax, x_count=False)
         ax.set_xscale("log", base=2)
         ax.set_xticks(list(d.index), [str(i) for i in d.index])
@@ -443,8 +444,8 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
 
 
 def _label(impl: str, scope: str) -> str:
-    if impl == "aseis":
-        return "aseis engine" if scope == "engine" else "aseis"
+    if impl == "seis":
+        return "seis engine" if scope == "engine" else "seis"
     return "original, own run" if scope == "native" else "original"
 
 
@@ -523,8 +524,8 @@ def speedup_table() -> str:
     n = int(df["threads"].max()) if len(df) else 1
     head = (
         "<tr><th>program</th><th>case</th><th>size</th><th>original timed</th>"
-        "<th>original (s)</th><th>aseis, 1 thread</th>"
-        f"<th>aseis, {n} threads</th></tr>"
+        "<th>original (s)</th><th>seis, 1 thread</th>"
+        f"<th>seis, {n} threads</th></tr>"
     )
     return (
         "<details class='bench-table'><summary>Numbers</summary>\n"
@@ -533,18 +534,30 @@ def speedup_table() -> str:
     )
 
 
+def _commits(runs) -> str:
+    """The commits measured: one, or each with its programs."""
+    by: dict[str, list[str]] = {}
+    for name, r in runs:
+        label = f"commit {r['commit'][:10]}"
+        if r.get("dirty"):
+            label += " with uncommitted changes"
+        if r.get("package", "seis") != "seis":
+            label += f" (when the package was still named {r['package']})"
+        by.setdefault(label, []).append(_program(name).TITLE)
+    if len(by) == 1:
+        return next(iter(by))
+    return "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items())
+
+
 def machine_table() -> str:
     """The machine and software of the measurements, as Markdown."""
     m = machine()["machine"]
     p = m["packages"]
-    commit = (m["aseis_commit"] or "unknown")[:10]
-    if m.get("aseis_dirty"):
-        commit += " (with uncommitted changes)"
     rows = [
         ("CPU", f"{m['cpu']}, {m['logical_cpus']} logical CPUs"),
         ("Memory", f"{m['memory_gb']} GB"),
         ("OS", m["os"]),
-        ("aseis", f"commit {commit}, release build"),
+        ("seis", f"{_commits(machine()['programs'].items())}, release build"),
         ("Python", m["python"]),
         ("Rust", m["rust"] or "unknown"),
         ("gfortran (originals)", m["gfortran"] or "unknown"),

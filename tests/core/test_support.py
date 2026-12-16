@@ -21,11 +21,13 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
-import aseis
-from aseis.core import events, relative, select, traveltime, velocity
-from aseis.core import tables as T
-from aseis.core import warnings as aw
-from aseis.core.velocity import (
+import seis
+from seis.core import _events as events
+from seis.core import _relative as relative
+from seis.core import select, traveltime, velocity
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core.velocity import (
     layer_nodes,
     layered_model,
     velocity_at,
@@ -108,14 +110,14 @@ class TestEvents:
             comments=["a", "b"],
         )
         assert [c.text for c in two.comments] == ["a", "b"]
-        assert two.creation_info.version == aseis.__version__
-        assert str(origin.method_id) == "smi:local/aseis/method/prog"
-        assert origin.creation_info.author == "aseis/prog"
-        assert events.creation_info("prog").author == "aseis/prog"
+        assert two.creation_info.version == seis.__version__
+        assert str(origin.method_id) == "smi:local/seis/method/prog"
+        assert origin.creation_info.author == "seis/prog"
+        assert events.creation_info("prog").author == "seis/prog"
         assert str(events.new_id("prog", "pick")).startswith(
-            "smi:local/aseis/prog/pick/"
+            "smi:local/seis/prog/pick/"
         )
-        assert str(origin.resource_id).startswith("smi:local/aseis/prog/origin")
+        assert str(origin.resource_id).startswith("smi:local/seis/prog/origin")
         arrival = events.make_arrival(
             "prog",
             "smi:local/p",
@@ -238,9 +240,9 @@ class TestRelative:
         assert list(one.columns) == relative.DT_ALL_COLUMNS and len(one) == 0
 
     def test_catalog_differential_times_brute_force(self):
-        from aseis.testing import make_synthetic_dataset
+        from seis.examples import make_synthetic
 
-        cat = make_synthetic_dataset(n_events=8, n_stations=5, seed=7).catalog
+        cat = make_synthetic(n_events=8, n_stations=5, seed=7).catalog
         e = cat.events
         # Arrival weights, a repeated pick (the first one counts) and an
         # event without a reference origin.
@@ -297,7 +299,7 @@ class TestVelocity:
         assert vel[0] == pytest.approx(5000 / 1.75)
         got = velocity_at(m, [-1000.0, 0.0, 4900.0, 5000.0, 100000.0])
         assert got.tolist() == [5000, 5000, 5000, 6000, 6000]
-        assert layered_model([0.0], [5000.0], [3000.0]).attrs["name"] == "aseis"
+        assert layered_model([0.0], [5000.0], [3000.0]).attrs["name"] == "seis"
         with pytest.raises(ValueError, match="bottom"):
             layer_nodes(m, 5000.0)
 
@@ -375,7 +377,7 @@ class TestVelocity:
         # a model without a name gets the default
         unnamed = m.copy()
         unnamed.attrs = {}
-        assert check(unnamed).attrs["name"] == "aseis" and unnamed.attrs == {}
+        assert check(unnamed).attrs["name"] == "seis" and unnamed.attrs == {}
 
     def test_check_velocity_model(self):
         m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])
@@ -436,7 +438,7 @@ class TestTravelTime:
 
 def _brute_force_dt(cat, max_m):
     """The old pair loop, with the documented hypocentre distance."""
-    from aseis.core import geo
+    from seis.core import geo
 
     located = []
     for e in cat.events:
@@ -548,7 +550,7 @@ class TestMakeObjects:
             depth_type="from location",
         )
         assert origin.quality is quality and origin.depth_type == "from location"
-        assert origin.method_id.id == "smi:local/aseis/method/p"
+        assert origin.method_id.id == "smi:local/seis/method/p"
         rid = ev.ResourceIdentifier("smi:x/o")
         assert (
             events.make_origin(
@@ -679,7 +681,7 @@ class TestGrowClustInputs:
             relative.check_differential_times(self._table().iloc[:0], reads_cc=True)
 
     def test_growclust_reference_warns(self, small_synthetic, tmp_path):
-        from aseis.reference.growclust.core import write_inputs
+        from seis.test.reference.growclust.core import write_inputs
 
         dt = relative.catalog_differential_times(small_synthetic.catalog).drop(
             columns="cc"
@@ -739,18 +741,18 @@ class TestGrowClustInputs:
 )
 def test_env_flag_rule(monkeypatch, value, on):
     """The one rule of every environment switch (the same table as
-    ``aseis_core::env``'s test)."""
+    ``seis_core::env``'s test)."""
     if value is None:
-        monkeypatch.delenv("ASEIS_TEST_SWITCH", raising=False)
+        monkeypatch.delenv("SEIS_TEST_SWITCH", raising=False)
     else:
-        monkeypatch.setenv("ASEIS_TEST_SWITCH", value)
-    assert env_flag("ASEIS_TEST_SWITCH") is on
+        monkeypatch.setenv("SEIS_TEST_SWITCH", value)
+    assert env_flag("SEIS_TEST_SWITCH") is on
 
 
 @pytest.mark.parametrize(
     "value", ["2", "y", "enabled", "-1", "0.0", "\x1cyes", "\u00a01"]
 )
 def test_env_flag_rejects_other_values(monkeypatch, value):
-    monkeypatch.setenv("ASEIS_TEST_SWITCH", value)
-    with pytest.raises(ValueError, match="ASEIS_TEST_SWITCH="):
-        env_flag("ASEIS_TEST_SWITCH")
+    monkeypatch.setenv("SEIS_TEST_SWITCH", value)
+    with pytest.raises(ValueError, match="SEIS_TEST_SWITCH="):
+        env_flag("SEIS_TEST_SWITCH")

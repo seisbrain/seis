@@ -1,4 +1,4 @@
-"""The lazy ``aseis.Inventory``: what works without building ObsPy
+"""The lazy ``seis.Inventory``: what works without building ObsPy
 objects, the same results as ObsPy's inventory, mutation, copying and
 pickling."""
 
@@ -27,8 +27,8 @@ from stationxml_helpers import (
     stationxml_files,
 )
 
-import aseis
-from aseis.inventory._inventory import wrap
+import seis
+from seis.inventory._inventory import wrap
 
 
 def lazy(inv) -> bool:
@@ -37,7 +37,7 @@ def lazy(inv) -> bool:
 
 def pair(data: bytes | None = None):
     data = example() if data is None else data
-    return obspy.read_inventory(io.BytesIO(data)), aseis.read_inventory(
+    return obspy.read_inventory(io.BytesIO(data)), seis.read_inventory(
         data, _strict=True
     )
 
@@ -98,14 +98,14 @@ def test_obspy_methods_build_the_networks():
 
 
 def test_constructed_inventories_are_obspy_ones():
-    inv = aseis.Inventory(networks=[obspy.core.inventory.Network("A")], source="x")
+    inv = seis.Inventory(networks=[obspy.core.inventory.Network("A")], source="x")
     ref = obspy.Inventory(networks=[obspy.core.inventory.Network("A")], source="x")
     assert inv == ref and not lazy(inv) and len(inv) == 1
     assert inv.select(network="A") == ref.select(network="A")
     assert inv.get_contents() == ref.get_contents()
     assert wrap(inv) is inv
     w = wrap(ref)
-    assert isinstance(w, aseis.Inventory) and w.networks is ref.networks
+    assert isinstance(w, seis.Inventory) and w.networks is ref.networks
 
 
 # --------------------------------------------------------------------------
@@ -291,7 +291,7 @@ def test_changes_to_handed_out_channels_are_seen():
 
 def test_changes_to_responses_reach_remove_response():
     _, inv = pair()
-    tr = aseis.Trace(np.random.default_rng(1).standard_normal(500))
+    tr = seis.Trace(np.random.default_rng(1).standard_normal(500))
     stats = {"network": "XX", "station": "AAA", "location": "00", "channel": "HHZ",
              "sampling_rate": 100, "starttime": UTCDateTime(2012, 1, 1)}  # fmt: skip
     tr.stats.update(stats)
@@ -367,7 +367,7 @@ def test_threads_share_what_is_built():
     # (built once, under the document's lock).
     t = UTCDateTime(2012, 1, 1)
     for _ in range(5):
-        inv = aseis.read_inventory(example())
+        inv = seis.read_inventory(example())
         barrier = threading.Barrier(8)
         seen: dict = {"networks": [], "response": []}
 
@@ -390,7 +390,7 @@ def test_threads_share_what_is_built():
 
 
 def test_failed_materialization_can_be_retried(monkeypatch):
-    inv = aseis.read_inventory(example())
+    inv = seis.read_inventory(example())
     src = inv.__dict__["_lazy"].source
     station = src.station
 
@@ -409,7 +409,7 @@ def test_file_objects_are_left_where_obspy_leaves_them():
     data = example()
     for start in (0, 4):
         positions = []
-        for read in (obspy.read_inventory, aseis.read_inventory):
+        for read in (obspy.read_inventory, seis.read_inventory):
             f = io.BytesIO(b"junk"[:start] + data)
             f.seek(start)
             inv = read(f)
@@ -417,4 +417,4 @@ def test_file_objects_are_left_where_obspy_leaves_them():
         assert positions[0] == positions[1], start
     # (A BytesIO at its start can be read again, as with ObsPy.)
     f = io.BytesIO(data)
-    assert aseis.read_inventory(f) == aseis.read_inventory(f) == inv
+    assert seis.read_inventory(f) == seis.read_inventory(f) == inv

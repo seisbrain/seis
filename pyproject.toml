@@ -3,9 +3,9 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "aseis"
+name = "seis"
 version = "0.1.0"
-description = "Agentic Seismic Environment Including Skills: earthquake picking, association, location, relocation and focal mechanisms in Python"
+description = "Seismic Environment with Integrated Software: picking, association, location, relocation, focal mechanisms and magnitudes in Python"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"
@@ -31,12 +31,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# NetCDF 4 (HDF5) files and zarr stores in aseis.io; NetCDF 3 needs nothing more.
+# NetCDF 4 (HDF5) files and zarr stores in seis.io; NetCDF 3 needs nothing more.
 io = [
   "h5netcdf>=1.4",
   "h5py>=3.10",
   "zarr>=3",
 ]
+# SeisBench's pickers for seis.pick.seisbench (pulls in torch); tested with 0.13.0.
+seisbench = ["seisbench>=0.5"]
 test = [
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
   "griffe>=2.1",
@@ -45,19 +47,19 @@ test = [
   "pytest-cov",
 ]
 dev = [
-  "aseis[test,io]",
+  "seis[test,io]",
   "ruff",
 ]
 
 [project.urls]
-Homepage = "https://seisbrain.github.io/aseis/"
-Documentation = "https://seisbrain.github.io/aseis/"
-Repository = "https://github.com/seisbrain/aseis"
+Homepage = "https://seisbrain.github.io/seis/"
+Documentation = "https://seisbrain.github.io/seis/"
+Repository = "https://github.com/seisbrain/seis"
 
 [tool.maturin]
-manifest-path = "crates/aseis-py/Cargo.toml"
+manifest-path = "crates/seis-py/Cargo.toml"
 python-source = "src"
-module-name = "aseis._aseis"
+module-name = "seis._seis"
 features = ["extension-module"]
 include = [{ path = "LICENSE", format = "sdist" }]
 exclude = [
@@ -81,8 +83,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ty.src]
 # Enforce types in library code. Tests intentionally use invalid inputs.
-include = ["src/aseis"]
+include = ["src/seis"]
 
 [tool.ty.analysis]
 # The compiled extension has no stubs; its members are typed as Any.
-allowed-unresolved-imports = ["aseis._aseis", "aseis._aseis.**"]
+allowed-unresolved-imports = ["seis._seis", "seis._seis.**"]

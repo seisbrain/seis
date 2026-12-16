@@ -14,18 +14,18 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-import aseis.growclust as grow
-import aseis.hash as ahash
-import aseis.hypodd as hdd
-import aseis.hypoinverse as hypo
-import aseis.io as aio
-import aseis.nonlinloc as nll
-import aseis.pyocto as octo
-from aseis.core import to_tables, velocity
-from aseis.core.relative import catalog_differential_times
-from aseis.hypoinverse import formats as hpf
-from aseis.io import grid as agrid
-from aseis.testing import make_synthetic_dataset
+import seis.associate.octo as octo
+import seis.io as aio
+import seis.locate.growclust as grow
+import seis.locate.hypodd as hdd
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
+import seis.source.hash as ahash
+from seis.core import to_tables, velocity
+from seis.core._relative import catalog_differential_times
+from seis.examples import make_synthetic
+from seis.io import grid as agrid
+from seis.locate.hypoinverse import formats as hpf
 
 #: A Hypoinverse CRH file of P layers (tops from 0, two decimals).
 CRH = "model\n 5.00 0.00\n 6.00 4.00\n 6.60 15.0\n 8.00 30.0\n"
@@ -34,7 +34,7 @@ S_CRH = "model S\n 2.90 0.00\n 3.40 4.00\n 3.80 15.0\n 4.60 30.0\n"
 
 @cache
 def dataset():
-    return make_synthetic_dataset(n_events=4, n_stations=10, seed=2)
+    return make_synthetic(n_events=4, n_stations=10, seed=2)
 
 
 @pytest.fixture(scope="module")
@@ -149,7 +149,7 @@ def test_hypoinverse_layered_model(files):
 def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
     """The P layers of a CRH path are the CrustModel Hypoinverse reads from
     it, bit for bit."""
-    from aseis.hypoinverse._catalog import layered_model
+    from seis.locate.hypoinverse._catalog import layered_model
 
     (tmp_path / "p.crh").write_text(CRH)
     _, crust = hpf.read_crh(CRH)
@@ -255,7 +255,7 @@ def test_growclust(files, tmp_path):
 # ------------------------------------------------------------------- PyOcto
 
 
-def test_pyocto(files, tmp_path):
+def test_octo(files, tmp_path):
     ds = dataset()
     picks = to_tables(ds.catalog).picks.drop(columns="event_id")
     with warnings.catch_warnings():
@@ -270,7 +270,7 @@ def test_pyocto(files, tmp_path):
         )
     same_tables(got, want)
     assert len(want.events)
-    with pytest.raises(ValueError, match="PyOcto supports 1D velocity models only"):
+    with pytest.raises(ValueError, match="Octo supports 1D velocity models only"):
         octo.associate(picks, ds.inventory, files["3d"], zlim=(0, 30000.0))
     a = octo.travel_time_table(files["csv"], xdist=50000.0, zdist=20000.0)
     b = octo.travel_time_table(ds.model, xdist=50000.0, zdist=20000.0)

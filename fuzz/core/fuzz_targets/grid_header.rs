@@ -1,8 +1,8 @@
 #![no_main]
 //! Grid header text and grid buffers: parse, format, projection, decode.
 
-use aseis_core::grid::buf::{decode, encode};
-use aseis_core::grid::{FloatType, GridHeader};
+use seis_core::grid::buf::{decode, encode};
+use seis_core::grid::{FloatType, GridHeader};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

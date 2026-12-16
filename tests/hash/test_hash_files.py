@@ -1,4 +1,4 @@
-"""The readers of HASH's own input files (aseis.io.hash) on the files of
+"""The readers of HASH's own input files (seis.io.hash) on the files of
 vendor/hash, checked against the original drivers' outputs."""
 
 from __future__ import annotations
@@ -11,14 +11,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from aseis._aseis import hash as _hash
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from seis._seis import hash as _hash
 
-import aseis.hash as ahash
-import aseis.io as aio
-from aseis.core.geo import metres_to_degrees
-from aseis.io import hash as hio
+import seis.io as aio
+import seis.source.hash as ahash
+from seis.core.geo import metres_to_degrees
+from seis.io import hash as hio
 
 HASH = Path(__file__).parents[2] / "vendor" / "hash"
 
@@ -261,7 +261,7 @@ def test_sources_and_errors(tmp_path):
     ]
 
 
-# ------------------------------------------------------------------ aseis.io
+# ------------------------------------------------------------------ seis.io
 
 
 def test_registered_kinds():

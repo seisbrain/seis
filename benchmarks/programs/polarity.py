@@ -1,11 +1,11 @@
-"""First-motion polarities: `aseis.pick.polarity_arrays` throughput. No
+"""First-motion polarities: `seis.pick.polarity_arrays` throughput. No
 reference implementation exists, so there is no comparison."""
 
 from __future__ import annotations
 
 import numpy as np
 
-import aseis.pick as apick
+import seis.pick as spick
 from benchmarks.harness import Case
 
 TITLE = "Polarity"
@@ -29,6 +29,6 @@ def setup(case, size):
     return data, np.full(size, PICK), np.arange(size)
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     data, index, trace = inputs
-    apick.polarity_arrays(data, RATE, index, trace=trace)
+    spick.polarity_arrays(data, RATE, index, trace=trace)

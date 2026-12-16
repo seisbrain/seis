@@ -7,8 +7,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import aseis.nonlinloc as nll
-import aseis.reference.nonlinloc.core as reference
+import seis.locate.nonlinloc as nll
+import seis.test.reference.nonlinloc.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
 
@@ -43,7 +43,7 @@ def setup(case, size):
     return ds, projection, search_grid
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     ds, projection, search_grid = inputs
     targets = [(nll.core._nll, name) for name in ENGINE]
     with timed(*targets) as engine:

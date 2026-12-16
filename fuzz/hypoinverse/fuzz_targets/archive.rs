@@ -4,7 +4,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_hypoinverse::formats::{read_archive, write_archive};
+use seis_hypoinverse::formats::{read_archive, write_archive};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

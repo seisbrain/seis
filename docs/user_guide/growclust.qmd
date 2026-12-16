@@ -2,22 +2,22 @@
 title: "GrowClust"
 ---
 
-`aseis.growclust.relocate` relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection` or travel-time `grids` of a 3D model it runs GrowClust3D [@trugman2023].
+`seis.locate.growclust.relocate` relocates located earthquakes relative to each other from differential times, merging clusters from the best-correlated pairs down [@trugman2017]; with a `projection` or travel-time `grids` of a 3D model it runs GrowClust3D [@trugman2023].
 
-Background, validation and licence: [About GrowClust](about/growclust.qmd).
+Background, validation and licence: [About GrowClust](../about/growclust.qmd).
 
 ## Relocate a catalog {#example}
 
 Start from located events and make differential times from them:
 
 ```{python}
-import aseis.growclust as grow
-import aseis.hypoinverse as hypo
-from aseis import examples
+import seis.locate.growclust as grow
+import seis.locate.hypoinverse as hypo
+from seis import examples, locate
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-dt = grow.catalog_differential_times(located)
+dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
 o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
@@ -47,11 +47,11 @@ One row per pair, station and phase:
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 
-A 3D model goes in as travel-time grids, which `aseis.nonlinloc.travel_time_grids` computes; GrowClust3D then relocates in their map projection. The `synthetic3d` example's differential times come from a laterally varying model:
+A 3D model goes in as travel-time grids, which `seis.locate.nonlinloc.travel_time_grids` computes; GrowClust3D then relocates in their map projection. The `synthetic3d` example's differential times come from a laterally varying model:
 
 ```{python}
-import aseis.nonlinloc as nll
-from aseis.core import channel_table, grid
+import seis.locate.nonlinloc as nll
+from seis.core import channel_table, grid
 
 ex3 = examples.load("synthetic3d")
 dt3 = ex3.differential_times
@@ -68,13 +68,13 @@ three_d = grow.relocate_tables(events, ex3.inventory, differential_times=dt3, gr
 three_d[["event_id", "cluster_size", "depth"]].head(3)
 ```
 
-- `labels=` skips stations that no differential time uses; `directory=` writes the grids as NonLinLoc files and returns them memory-mapped, for reuse (`aseis.io.read_grid`). A 3D model passed as `velocity_model` raises `ValueError` naming these calls.
+- `labels=` skips stations that no differential time uses; `directory=` writes the grids as NonLinLoc files and returns them memory-mapped, for reuse (`seis.io.read_grid`). A 3D model passed as `velocity_model` raises `ValueError` naming these calls.
 - Grids from elsewhere go in the same way, keyed by station label and phase as `travel_time_grids` returns them; their projection is the relocation frame.
 - A station takes the grids of its network and station (its one location, else its first channel's); a grid whose source is more than 1 m from its station warns (`GridSourceWarning`).
 
 ## Relocate from GrowClust files {#from-growclust-files}
 
-`aseis.growclust.io` reads the event list, station list and text `xcordata` into tables for `relocate_tables`, and `aseis.io.read_velocity_model` reads the model (format `"growclust.vzmodel"`). Pass each reader the format its control file names. Example files: [evlist.txt](data/growclust/evlist.txt), [stlist.txt](data/growclust/stlist.txt), [xcordata.txt](data/growclust/xcordata.txt), [vzmodel.txt](data/growclust/vzmodel.txt).
+`seis.locate.growclust.io` reads the event list, station list and text `xcordata` into tables for `relocate_tables`, and `seis.io.read_velocity_model` reads the model (format `"growclust.vzmodel"`). Pass each reader the format its control file names. Example files: [evlist.txt](data/growclust/evlist.txt), [stlist.txt](data/growclust/stlist.txt), [xcordata.txt](data/growclust/xcordata.txt), [vzmodel.txt](data/growclust/vzmodel.txt).
 
 ```{python}
 #| echo: false
@@ -86,7 +86,7 @@ os.chdir("data/growclust")
 The settings of a control file such as GrowClust's `ssprings.inp` become reader arguments and keywords:
 
 ```{python}
-import aseis.io as aio
+import seis.io as aio
 
 stations = grow.io.read_stations("stlist.txt", 2)  # stlist_fmt 2, elevation in m
 table = grow.relocate_tables(
@@ -117,7 +117,7 @@ print(table.attrs["travel_time_grid"])
 os.chdir("../..")
 ```
 
-| Control file | aseis |
+| Control file | seis |
 |---|---|
 | `evlist_fmt`, `fin_evlist` | `grow.io.read_events(path, evlist_fmt)` |
 | `stlist_fmt`, `fin_stlist` | `grow.io.read_stations(path, stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
@@ -131,17 +131,17 @@ os.chdir("../..")
 | `nboot nbranch_min` | `n_bootstrap=`; for `nbranch_min`, `table[table.cluster_size >= nbranch_min]` |
 | `fout_*` | not written: the result table; `grow.travel_time_tables` gives the tables |
 
-: `ssprings.inp` (GrowClust's EXAMPLE) in aseis {tbl-colwidths="[40,60]"}
+: `ssprings.inp` (GrowClust's EXAMPLE) in seis {tbl-colwidths="[40,60]"}
 
-- **Travel-time grid:** without the `tt_*` keywords aseis chooses one from the events and stations (`aseis.growclust.table_grid`); `table.attrs["travel_time_grid"]` gives the grid used. The depth spacing is also the model's sampling step, so another grid can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `tt_dep1` or `tt_del1` (0 to 10500 m by 2000 m ends at 10000 m).
+- **Travel-time grid:** without the `tt_*` keywords seis chooses one from the events and stations (`seis.locate.growclust.table_grid`); `table.attrs["travel_time_grid"]` gives the grid used. The depth spacing is also the model's sampling step, so another grid can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `tt_dep1` or `tt_del1` (0 to 10500 m by 2000 m ends at 10000 m).
 - **Model datum:** the file's depths are below GrowClust's datum (mean station elevation with station format 2, else sea level); pass it as `datum=` (m) and get depths below sea level.
 - **Ids:** event ids are the file's numbers, as text.
 - **The original's output:** `grow.io.read_catalog` and `grow.io.read_clusters` read its catalog and cluster files with the result table's columns, to compare.
-- **NonLinLoc grids** for `grids=`: `aseis.io.read_grid`. All readers: [reference](../reference/index.qmd#growclust-files).
+- **NonLinLoc grids** for `grids=`: `seis.io.read_grid`. All readers: [reference](../reference/index.qmd#growclust-files).
 
 ## Choose the main options
 
-`None` takes `aseis.growclust.DEFAULTS`.
+`None` takes `seis.locate.growclust.DEFAULTS`.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -152,7 +152,7 @@ os.chdir("../..")
 | `p_only` | False | Keep only P differential times. |
 | `n_bootstrap`, `seed` | 0, 0 | Bootstrap resamples for uncertainties, and their seed. |
 
-All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`aseis.growclust.relocate`](../reference/growclust.relocate.qmd). The original's names (`rmin`, `nboot`, ...) raise `TypeError` naming the keyword to use; GrowClust3D options without `projection` or `grids` raise `ValueError`.
+All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.locate.growclust.relocate`](../reference/locate.growclust.relocate.qmd). The original's names (`rmin`, `nboot`, ...) raise `TypeError` naming the keyword to use; GrowClust3D options without `projection` or `grids` raise `ValueError`.
 
 ## Read the results
 
@@ -170,7 +170,7 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`aseis.g
 import numpy as np
 import pandas as pd
 
-from aseis.core import channel_table
+from seis.core import channel_table
 
 events = grow.events_table(located)
 stations = channel_table(ex.inventory).drop_duplicates(["network", "station"])
@@ -202,14 +202,14 @@ A merge's `rms` covers only the pairs linking the two clusters, at that moment's
 
 ## Coming from GrowClust
 
-| GrowClust | aseis |
+| GrowClust | seis |
 |---|---|
 | Depths below the datum, km | Depths below sea level, m; the datum is the mean elevation of the stations used |
 | `rmin`, `nboot`, ... in a control file | Keywords (`min_cc`, `n_bootstrap`); the old names raise `TypeError` naming the new one |
-| Single precision, rounded fine model | Double precision: results agree statistically, not digit for digit ([validation](about/growclust.qmd#validation)) |
+| Single precision, rounded fine model | Double precision: results agree statistically, not digit for digit ([validation](../about/growclust.qmd#validation)) |
 | `tdifmax` | Also drops large negative times, with a warning |
 | Stops on bad input | `ValueError` |
 
-All differences: [About GrowClust](about/growclust.qmd#differences-from-the-original).
+All differences: [About GrowClust](../about/growclust.qmd#differences-from-the-original).
 
 ## References

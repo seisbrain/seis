@@ -3,8 +3,8 @@
 
 mod common;
 
-use aseis_source::local::{DistanceCorrection, local_magnitudes, wood_anderson_traces};
-use aseis_source::spectrum::Motion;
+use seis_source::local::{DistanceCorrection, local_magnitudes, wood_anderson_traces};
+use seis_source::spectrum::Motion;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;

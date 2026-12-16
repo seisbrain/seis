@@ -4,7 +4,7 @@
 
 #![no_main]
 
-use aseis_growclust::io::{
+use seis_growclust::io::{
     format_fine_model, format_table, parse_bootstrap, parse_catalog, parse_clusters,
     parse_fine_model, parse_table,
 };

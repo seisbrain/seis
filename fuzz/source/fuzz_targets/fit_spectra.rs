@@ -4,7 +4,7 @@
 
 mod common;
 
-use aseis_source::fit::{FitInputs, FitParams, Phase, SpreadingModel, Weighting, fit_spectra};
+use seis_source::fit::{FitInputs, FitParams, Phase, SpreadingModel, Weighting, fit_spectra};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array1, Array2};

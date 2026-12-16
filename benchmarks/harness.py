@@ -3,10 +3,10 @@ The timing machinery shared by every comparison.
 
 A program module (``benchmarks/programs/<name>.py``) describes one
 comparison: its cases (`Case`), how to make the inputs of a case at a size
-(``setup``), and how to run aseis and the original on them
-(``run_aseis``, ``run_original``). `measure` times one implementation at
+(``setup``), and how to run seis and the original on them
+(``run_seis``, ``run_original``). `measure` times one implementation at
 one size and thread count in the current process; ``run.py`` calls it in a
-fresh worker process per measurement, because aseis's thread pool is sized
+fresh worker process per measurement, because seis's thread pool is sized
 once per process (``RAYON_NUM_THREADS``).
 
 Every measurement runs once untimed (the warm-up: imports, first-touch
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "docs" / "benchmarks" / "data"
 
 #: The scopes of a timing: ``call``, the end-to-end Python call (inputs in
-#: memory to results in memory); ``engine``, the part of an aseis call spent
+#: memory to results in memory); ``engine``, the part of an seis call spent
 #: in its arrays-level functions (the Rust work, without building tables or
 #: catalogs); ``native``, an original's own run: its processes on its
 #: native input files (process start and its own file reading and writing
@@ -76,7 +76,7 @@ def timed(*targets: tuple[object, str]) -> Generator[list[float]]:
     yielded. The functions must not call each other.
 
     With a reference wrapper's ``run_program`` this is the time of the
-    original's processes (scope ``native``); with an aseis program's
+    original's processes (scope ``native``); with an seis program's
     ``<verb>_arrays`` (or its binding's functions) that of the work in
     Rust behind the Python API (scope ``engine``).
     """
@@ -121,7 +121,7 @@ def measure(
     min_reps: int,
 ) -> list[dict]:
     """
-    Time ``impl`` (``"aseis"`` or ``"original"``) of ``module``'s
+    Time ``impl`` (``"seis"`` or ``"original"``) of ``module``'s
     ``case`` at ``size``: one warm-up call, then ``reps`` repetitions, or
     fewer (not below ``min_reps``) when the warm-up shows they would take
     longer than ``budget`` seconds. Returns one row per repetition and
@@ -139,7 +139,7 @@ def measure(
             for r, row in enumerate(scopes)
             for s, t in row.items()
         ]
-    func = module.run_aseis if impl == "aseis" else module.run_original
+    func = module.run_seis if impl == "seis" else module.run_original
 
     def once() -> dict:
         arg = prepare(case, inputs, impl) if prepare else inputs

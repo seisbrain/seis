@@ -2,7 +2,7 @@
 //! options: errors are fine, panics are not, and parallel equals serial.
 #![no_main]
 
-use aseis_response::deconvolve::{RemoveOptions, TraceSpec, remove_response};
+use seis_response::deconvolve::{RemoveOptions, TraceSpec, remove_response};
 use libfuzzer_sys::fuzz_target;
 
 mod common;

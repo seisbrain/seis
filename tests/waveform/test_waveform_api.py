@@ -1,4 +1,4 @@
-"""The aseis.waveform API: drop-in behaviour, inplace, fallbacks, legacy
+"""The seis.waveform API: drop-in behaviour, inplace, fallbacks, legacy
 mode, warnings, errors and zero copy."""
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ import pytest
 from obspy import UTCDateTime
 from waveform_helpers import T0, assert_same, real_stream, stream, trace
 
-import aseis
-import aseis.waveform._core as core
-from aseis.waveform import Stream, Trace, from_obspy, read, to_obspy
+import seis
+import seis.waveform._core as core
+from seis.waveform import Stream, Trace, from_obspy, read, to_obspy
 
 # (method, args, kwargs) run in Rust on Trace and Stream.
 METHODS = [
@@ -71,9 +71,9 @@ def merge_stream():
 
 def test_subclasses_and_exports():
     assert issubclass(Trace, obspy.Trace) and issubclass(Stream, obspy.Stream)
-    assert aseis.Trace is Trace and aseis.Stream is Stream and aseis.read is read
+    assert seis.Trace is Trace and seis.Stream is Stream and seis.read is read
     with pytest.raises(AttributeError, match="no attribute 'nope'"):
-        aseis.nope  # noqa: B018
+        seis.nope  # noqa: B018
     tr = Trace(np.arange(5.0))
     assert isinstance(tr, obspy.Trace)
     assert isinstance(tr.copy(), Trace)
@@ -114,7 +114,7 @@ def test_converters_share_data_and_copy_stats():
         to_obspy([1])
 
 
-def test_plain_obspy_traces_in_a_stream_come_back_as_aseis_traces():
+def test_plain_obspy_traces_in_a_stream_come_back_as_seis_traces():
     st = Stream([trace(50, 0), Trace(np.arange(5.0))])
     out = st.detrend()
     assert all(type(tr) is Trace for tr in out)
@@ -529,7 +529,7 @@ def test_masked_array_without_masked_samples():
 
 def test_empty_traces():
     # ObsPy skips empty traces in detrend, taper, differentiate and
-    # integrate (returning None); aseis returns the (empty) trace.
+    # integrate (returning None); seis returns the (empty) trace.
     tr = obspy.Trace(np.ones(0))
     for name, args, kwargs in METHODS[:6]:
         if name == "filter":
@@ -603,10 +603,10 @@ def test_copy_and_pickle_roundtrip():
     assert type(back) is Stream and type(back[0]) is Trace
 
 
-def test_aseis_pick_takes_an_aseis_stream():
+def test_seis_pick_takes_an_seis_stream():
     import pandas as pd
 
-    import aseis.pick
+    import seis.pick
 
     rng = np.random.default_rng(9)
     data = rng.standard_normal(4000)
@@ -616,13 +616,13 @@ def test_aseis_pick_takes_an_aseis_stream():
     )
     ours = from_obspy(obspy.Stream([tr])).detrend("demean").filter("highpass", freq=1.0)
     ref = obspy.Stream([tr.copy()]).detrend("demean").filter("highpass", freq=1.0)
-    df = aseis.pick.trigger(ours, "recursive")
+    df = seis.pick.trigger(ours, "recursive")
     assert len(df) >= 1
     first = (df["time"].min() - pd.Timestamp(T0.datetime)).total_seconds()
     assert 20.0 <= first <= 20.5
     pd.testing.assert_frame_equal(
         df.drop(columns=["resource_id", "creation_time"], errors="ignore"),
-        aseis.pick.trigger(ref, "recursive").drop(
+        seis.pick.trigger(ref, "recursive").drop(
             columns=["resource_id", "creation_time"], errors="ignore"
         ),
         rtol=1e-9,

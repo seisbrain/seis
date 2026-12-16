@@ -1,6 +1,6 @@
 """
 Differential tests against FilterPicker 1.1.0 (PyPI ``filterpicker``, see
-:mod:`aseis.reference.pick`); the ObsPy pickers are compared in
+:mod:`seis.test.reference.pick`); the ObsPy pickers are compared in
 ``tests/pick/test_pick_reference.py``. Legacy mode
 (``legacy_filterpicker110=True``) reproduces the original's picks and
 characteristic function to 1e-12 relative.
@@ -16,14 +16,14 @@ import pytest
 from pick_helpers import RATE, wavelet
 from shared import requires_reference
 
-import aseis.pick as ap
-import aseis.reference.pick as ref
+import seis.pick as ap
+import seis.test.reference.pick as ref
 
 pytestmark = requires_reference("filterpicker")
 
 #: The ``tests`` directory of a copy of the original repository, whose data
-#: are not committed here: set ``ASEIS_FILTERPICKER_TESTS`` to use them.
-FILTERPICKER_TESTS = Path(os.environ.get("ASEIS_FILTERPICKER_TESTS", "/nonexistent"))
+#: are not committed here: set ``SEIS_FILTERPICKER_TESTS`` to use them.
+FILTERPICKER_TESTS = Path(os.environ.get("SEIS_FILTERPICKER_TESTS", "/nonexistent"))
 
 
 def _fp_case(seed: int):
@@ -49,7 +49,7 @@ def test_filterpicker_legacy_matches_filterpicker110(seed, config):
     x = _fp_case(seed)
     theirs, cf = ref.filterpicker110(x, RATE, **config)
     ours = ap.filterpicker_arrays(x, RATE, legacy_filterpicker110=True, **config)
-    from aseis._aseis import pick as _pick
+    from seis._seis import pick as _pick
 
     mine = _pick.filterpicker(
         [x],

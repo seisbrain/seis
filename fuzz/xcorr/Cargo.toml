@@ -1,5 +1,5 @@
 [package]
-name = "aseis-xcorr-fuzz"
+name = "seis-xcorr-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -10,7 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
-aseis-xcorr = { path = "../../crates/aseis-xcorr" }
+seis-xcorr = { path = "../../crates/seis-xcorr" }
 
 # Not part of the main workspace.
 [workspace]

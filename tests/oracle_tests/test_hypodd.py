@@ -1,5 +1,5 @@
 """The rewrite against the original HypoDD and ph2dt (black-box binaries
-run by :mod:`aseis.reference.hypodd`) on synthetic catalogs.
+run by :mod:`seis.test.reference.hypodd`) on synthetic catalogs.
 
 Tolerances: hypoDD.reloc prints latitudes and longitudes to 1e-6 degrees
 (0.1 m) and depths to 1 m. Each test states what it measured; its caps
@@ -24,7 +24,6 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 import pytest
-from aseis._aseis import hypodd as _hypodd
 from hypodd_helpers import (
     PH,
     SMALL,
@@ -35,6 +34,7 @@ from hypodd_helpers import (
 )
 from obspy import UTCDateTime
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import hypodd as _hypodd
 from shared import (
     PICK_WEIGHTS,
     hypodd_examples,
@@ -43,14 +43,14 @@ from shared import (
     weighted_picks_catalog,
 )
 
-import aseis.hypodd as hypodd
-from aseis.core.programs import run_program
-from aseis.core.relative import DT_COLUMNS, catalog_differential_times
-from aseis.core.stations import station_table
-from aseis.core.velocity import layered_model
-from aseis.hypodd import io
-from aseis.reference import hypodd as reference
-from aseis.testing import make_synthetic_dataset
+import seis.locate.hypodd as hypodd
+from seis.core._relative import DT_COLUMNS, catalog_differential_times
+from seis.core.stations import station_table
+from seis.core.velocity import layered_model
+from seis.examples import make_synthetic
+from seis.locate.hypodd import io
+from seis.test.reference import hypodd as reference
+from seis.test.reference._programs import run_program
 
 pytestmark = requires_reference("ph2dt", "hypoDD")
 
@@ -101,7 +101,7 @@ def compare(a, b, h_max, z_max, err_max=None, t_slack=TIME_SLACK):
     n = 0
     for x, y in zip(a, b, strict=True):
         ox, oy = x.preferred_origin(), y.preferred_origin()
-        assert str(ox.method_id) == str(oy.method_id) == "smi:local/aseis/method/hypodd"
+        assert str(ox.method_id) == str(oy.method_id) == "smi:local/seis/method/hypodd"
         h = gps2dist_azimuth(ox.latitude, ox.longitude, oy.latitude, oy.longitude)[0]
         dz = ox.depth - oy.depth
         assert np.isfinite([h, dz]).all()
@@ -187,7 +187,7 @@ def _ph2dt_rows(tmp_path, ours, catalog):
     return merged
 
 
-@pytest.mark.filterwarnings("ignore::aseis.hypodd.PickWeightChangeWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_arrival_weights_match_the_reference(noisy, tmp_path):
     """Picks weighted by their arrivals (some flagged negative, some named
     by two arrivals, some without a phase hint, and a later origin with
@@ -212,7 +212,7 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     np.testing.assert_allclose(merged["weight"], merged["weight_oracle"], atol=5.1e-5)
 
 
-@pytest.mark.filterwarnings("ignore::aseis.hypodd.PickWeightChangeWarning")
+@pytest.mark.filterwarnings("ignore::seis.locate.hypodd.PickWeightChangeWarning")
 def test_tiny_negative_weights_keep_their_flag(tmp_path):
     """All picks of one event weigh -0.00001: ph2dt's flag of picks to use
     always, beyond max_observations. The oracle's phase.dat keeps the sign
@@ -220,7 +220,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
     keep every flagged pair."""
     from obspy.core.event import Arrival
 
-    data = make_synthetic_dataset(n_events=12, seed=3)
+    data = make_synthetic(n_events=12, seed=3)
     first = data.catalog[0]
     origin = first.preferred_origin()
     for pick in first.picks:
@@ -248,7 +248,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     real pick at that station."""
     from copy import deepcopy
 
-    data = make_synthetic_dataset(n_events=12, seed=3)
+    data = make_synthetic(n_events=12, seed=3)
     event = data.catalog[0]
     picks = event.picks
     first = picks[0]
@@ -360,7 +360,7 @@ def test_defaults_match_the_reference(tmp_path):
     in depth, 4.32 ms in origin time beyond the print resolution and
     errors within 0.74%."""
     dataset = rounded(
-        make_synthetic_dataset(
+        make_synthetic(
             n_events=12, n_stations=32, seed=3, station_radius=160000.0, pick_noise=0.01
         )
     )
@@ -386,7 +386,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     lid's base: the port does the same, and the residuals of one
     iteration agree."""
     model = layered_model([0.0, 5000.0], [8000.0, 4000.0], [4600.0, 2300.0])
-    dataset = make_synthetic_dataset(
+    dataset = make_synthetic(
         n_events=10,
         n_stations=12,
         model=model,
@@ -472,8 +472,8 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
 def test_reference_argument_errors(noisy, monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from aseis.core.programs import ProgramError
-    from aseis.reference.hypodd import core as reference_core
+    from seis.test.reference._programs import ProgramError
+    from seis.test.reference.hypodd import core as reference_core
 
     args = (noisy.catalog, noisy.inventory, noisy.model)
     with pytest.raises(ValueError, match="give cross_dt"):
@@ -500,7 +500,7 @@ def _oracle_dt_frame(path, catalog, inventory, model):
     """The oracle's dt.ct as a ``catalog_dt`` DataFrame (dt = TT1 - TT2, as
     printed: to 1 ms), mapped back as the reference wrapper numbered the
     events and coded the stations (not by the port's reading)."""
-    from aseis.core.relative import event_numbers, station_codes
+    from seis.core._relative import event_numbers, station_codes
 
     numbers = event_numbers(catalog)
     stations = station_table(inventory)
@@ -559,7 +559,7 @@ def test_500_events_match_the_reference(tmp_path):
     0.82 m and 1.61 m, and the change of input alone moves some depths by
     more than 5 m: the differences come from the differential times."""
     n = 500
-    ds = make_synthetic_dataset(
+    ds = make_synthetic(
         n_events=n,
         n_stations=30,
         pick_noise=0.01,
@@ -627,7 +627,7 @@ class TestNumbering:
         return event, phase, pairs
 
     def _check(self, cat, inventory, model, path):
-        from aseis.core.relative import catalog_differential_times, event_numbers
+        from seis.core._relative import catalog_differential_times, event_numbers
 
         dt = catalog_differential_times(cat, max_separation=100000.0)
         out = reference.relocate(
@@ -659,7 +659,7 @@ class TestNumbering:
         cat = noisy.catalog.copy()
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
-        assert list(numbers)[1].startswith("smi:local/aseis/event/")
+        assert list(numbers)[1].startswith("smi:local/seis/event/")
 
 
 @pytest.mark.parametrize(
@@ -681,7 +681,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     data counts within 3: reweighting in single precision moves a few
     observations across the residual cutoffs.
     """
-    from aseis.core.programs import run_program
+    from seis.test.reference._programs import run_program
 
     kinds = {"both": ("cc", "ct"), "ct": ("ct",), "cc": ("cc",)}[data]
     write_hypodd_files(

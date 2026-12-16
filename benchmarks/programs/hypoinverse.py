@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import aseis.hypoinverse as hypo
-import aseis.reference.hypoinverse.core as reference
+import seis.locate.hypoinverse as hypo
+import seis.test.reference.hypoinverse.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
 
@@ -24,7 +24,7 @@ def setup(case, size):
     return ds.catalog, ds.inventory, ds.model
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     with timed((hypo.core, "locate_arrays")) as engine:
         hypo.locate(*inputs)
     return {"engine": engine[0]}

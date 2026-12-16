@@ -25,10 +25,11 @@ from obspy.core.event import (
 )
 from shared import Unreadable
 
-from aseis.core import tables as T
-from aseis.core import warnings as aw
-from aseis.core.select import preferred_origins
-from aseis.hypoinverse import (
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core.select import preferred_origins
+from seis.examples import make_synthetic
+from seis.locate.hypoinverse import (
     DEFAULTS,
     DuplicatePickWarning,
     HypoinverseWarning,
@@ -40,15 +41,14 @@ from aseis.hypoinverse import (
     locate,
     weight_codes,
 )
-from aseis.hypoinverse._catalog import pick_uncertainty
-from aseis.reference import hypoinverse as reference
-from aseis.reference.hypoinverse.formats import PhaseLine
-from aseis.testing import make_synthetic_dataset
+from seis.locate.hypoinverse._catalog import pick_uncertainty
+from seis.test.reference import hypoinverse as reference
+from seis.test.reference.hypoinverse.formats import PhaseLine
 
 
 @pytest.fixture(scope="module")
 def dataset():
-    ds = make_synthetic_dataset(n_events=3, seed=5, pick_noise=0.03)
+    ds = make_synthetic(n_events=3, seed=5, pick_noise=0.03)
     for e, ev in enumerate(ds.catalog):
         for k, pick in enumerate(ev.picks):
             pick.resource_id = ResourceIdentifier(f"smi:local/pick/{e}/{k}")
@@ -255,7 +255,7 @@ def test_warning_kinds():
         (PickSkippedWarning, aw.PickSkippedWarning),
     ):
         assert issubclass(ours, HypoinverseWarning) and issubclass(ours, shared)
-    assert issubclass(HypoinverseWarning, aw.AseisWarning)
+    assert issubclass(HypoinverseWarning, aw.SeisWarning)
     # As in the core: a duplicate pick is a skipped pick; neither is an
     # event's warning.
     assert issubclass(DuplicatePickWarning, PickSkippedWarning)
@@ -305,7 +305,7 @@ def test_events_without_ids_get_one(dataset):
     cat[1].picks = []
     cat[1].resource_id = None
     ids = T.to_tables(cat).events["event_id"].tolist()
-    assert all(i.startswith("smi:local/aseis/event/") for i in ids)
+    assert all(i.startswith("smi:local/seis/event/") for i in ids)
     with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
         out = run(cat, dataset)
     assert len(rec) == 1

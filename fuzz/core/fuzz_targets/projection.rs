@@ -6,7 +6,7 @@
 #[path = "common.rs"]
 mod common;
 
-use aseis_core::proj::Projection;
+use seis_core::proj::Projection;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

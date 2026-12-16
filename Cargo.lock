@@ -105,222 +105,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aseis-core"
-version = "0.1.0"
-dependencies = [
- "approx",
- "geographiclib-rs",
- "memmap2",
- "ndarray",
- "proptest",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-dvv"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-xcorr",
- "ndarray",
- "proptest",
- "rayon",
- "realfft",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-growclust"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-testsupport",
- "flate2",
- "geographiclib-rs",
- "ndarray",
- "proptest",
- "rayon",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-hash"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-testsupport",
- "ndarray",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-hypodd"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-testsupport",
- "nalgebra",
- "ndarray",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-hypoinverse"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-testsupport",
- "ndarray",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-nonlinloc"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-testsupport",
- "libc",
- "memmap2",
- "ndarray",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-pick"
-version = "0.1.0"
-dependencies = [
- "libm",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-py"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-buffer",
- "arrow-data",
- "arrow-schema",
- "aseis-core",
- "aseis-dvv",
- "aseis-growclust",
- "aseis-hash",
- "aseis-hypodd",
- "aseis-hypoinverse",
- "aseis-nonlinloc",
- "aseis-pick",
- "aseis-pyocto",
- "aseis-response",
- "aseis-source",
- "aseis-stationxml",
- "aseis-waveform",
- "aseis-xcorr",
- "ndarray",
- "numpy",
- "pyo3",
- "rayon",
-]
-
-[[package]]
-name = "aseis-pyocto"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-core",
- "aseis-nonlinloc",
- "aseis-testsupport",
- "ndarray",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-response"
-version = "0.1.0"
-dependencies = [
- "aseis-waveform",
- "proptest",
- "rayon",
- "realfft",
- "rustfft",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-source"
-version = "0.1.0"
-dependencies = [
- "approx",
- "aseis-waveform",
- "libm",
- "ndarray",
- "proptest",
- "rayon",
- "realfft",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-stationxml"
-version = "0.1.0"
-dependencies = [
- "aseis-core",
- "aseis-response",
- "proptest",
- "quick-xml",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-testsupport"
-version = "0.1.0"
-dependencies = [
- "aseis-core",
- "flate2",
-]
-
-[[package]]
-name = "aseis-waveform"
-version = "0.1.0"
-dependencies = [
- "approx",
- "proptest",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "aseis-xcorr"
-version = "0.1.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "rayon",
- "realfft",
- "thiserror",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1145,6 +929,223 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "seis-core"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "geographiclib-rs",
+ "memmap2",
+ "ndarray",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-dvv"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-xcorr",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-growclust"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "flate2",
+ "geographiclib-rs",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-testsupport",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-hash"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-hypodd"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "nalgebra",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-hypoinverse"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-nonlinloc"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "libc",
+ "memmap2",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-octo"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-nonlinloc",
+ "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-pick"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "proptest",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-py"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-schema",
+ "ndarray",
+ "numpy",
+ "pyo3",
+ "rayon",
+ "seis-core",
+ "seis-dvv",
+ "seis-growclust",
+ "seis-hash",
+ "seis-hypodd",
+ "seis-hypoinverse",
+ "seis-nonlinloc",
+ "seis-octo",
+ "seis-pick",
+ "seis-response",
+ "seis-source",
+ "seis-stationxml",
+ "seis-waveform",
+ "seis-xcorr",
+]
+
+[[package]]
+name = "seis-response"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rayon",
+ "realfft",
+ "rustfft",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-source"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "libm",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-stationxml"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "quick-xml",
+ "rayon",
+ "seis-core",
+ "seis-response",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-testsupport"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "seis-core",
+]
+
+[[package]]
+name = "seis-waveform"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-xcorr"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-testsupport",
+ "thiserror",
 ]
 
 [[package]]

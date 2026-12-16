@@ -8,8 +8,6 @@
     "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "gfortran": "GNU Fortran (conda-forge gcc 15.3.0-8) 15.3.0",
     "julia": "julia version 1.10.10",
-    "aseis_commit": "2bce89c345affd5fcac4211c275014e6557b31da",
-    "aseis_dirty": false,
     "packages": {
       "numpy": "2.5.5",
       "scipy": "1.18.1",
@@ -26,91 +24,127 @@
       "quick": false,
       "load_start": 1.28,
       "load_end": 5.4,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "inventory": {
       "date": "2026-12-16T10:16:47+00:00",
       "quick": false,
       "load_start": 5.4,
       "load_end": 2.59,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "xcorr": {
       "date": "2026-12-16T10:18:29+00:00",
       "quick": false,
       "load_start": 2.59,
       "load_end": 2.27,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "dvv": {
       "date": "2026-12-16T10:45:18+00:00",
       "quick": false,
       "load_start": 2.27,
       "load_end": 7.47,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "pick": {
       "date": "2026-12-16T11:09:02+00:00",
       "quick": false,
       "load_start": 7.47,
       "load_end": 7.35,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "polarity": {
       "date": "2026-12-16T11:11:04+00:00",
       "quick": false,
       "load_start": 7.35,
       "load_end": 3.13,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
-    "pyocto": {
+    "octo": {
       "date": "2026-12-16T12:08:25+00:00",
       "quick": false,
       "load_start": 3.13,
       "load_end": 13.87,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "hypoinverse": {
       "date": "2026-12-16T12:13:56+00:00",
       "quick": false,
       "load_start": 13.87,
       "load_end": 1.07,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "nonlinloc": {
       "date": "2026-12-16T12:28:30+00:00",
       "quick": false,
       "load_start": 1.07,
       "load_end": 1.3,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "growclust": {
       "date": "2026-12-16T13:28:42+00:00",
       "quick": false,
       "load_start": 1.3,
       "load_end": 2.37,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "hypodd": {
       "date": "2026-12-16T13:32:56+00:00",
       "quick": false,
       "load_start": 2.37,
       "load_end": 1.4,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "hash": {
       "date": "2026-12-16T13:50:57+00:00",
       "quick": false,
       "load_start": 1.4,
       "load_end": 4.36,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
     },
     "source": {
       "date": "2026-12-16T13:53:03+00:00",
       "quick": false,
       "load_start": 4.36,
       "load_end": 5.36,
-      "under_load": false
+      "under_load": false,
+      "commit": "2bce89c345affd5fcac4211c275014e6557b31da",
+      "package": "aseis"
+    },
+    "cluster": {
+      "date": "2026-12-16T14:03:33+00:00",
+      "quick": true,
+      "load_start": 7.41,
+      "load_end": 6.5,
+      "under_load": true,
+      "commit": "1f2f9417716d2e2149e16d8798030ae1877ccc5f",
+      "dirty": true,
+      "package": "seis"
     }
   }
 }

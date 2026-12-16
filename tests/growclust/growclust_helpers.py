@@ -13,12 +13,12 @@ from hypothesis.extra.numpy import arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Origin
 
-import aseis.io as aio
-from aseis.core.grid import make_grid, station_label
-from aseis.core.proj import Projection
-from aseis.core.velocity import layer_nodes
-from aseis.growclust import TravelTimeTables
-from aseis.testing import DEFAULT_MODEL
+import seis.io as aio
+from seis.core.grid import make_grid, station_label
+from seis.core.proj import Projection
+from seis.core.velocity import layer_nodes
+from seis.examples import DEFAULT_MODEL
+from seis.locate.growclust import TravelTimeTables
 
 COMMENT = re.compile(
     r"GrowClust cluster (\d+) with (\d+) events; (\d+) pairs, (\d+) P and (\d+) S "
@@ -118,7 +118,7 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     An ObsPy catalog (events in a 3000 m cluster at 8000 m depth, catalog
     errors up to 600 m), a station DataFrame, P and S differential times
     (t1 - t2) from the true field with correlations ``cc``, float32 P
-    ``TIME`` grids of the field (:mod:`aseis.core.grid`) by
+    ``TIME`` grids of the field (:mod:`seis.core.grid`) by
     ``("XX_Snn_--", "P")``, the projection and the true projected
     positions.
     """
@@ -282,10 +282,10 @@ def with_arrays(call, *args, **kwargs):
     """``call(*args, **kwargs)`` and the arrays of its :func:`relocate_arrays`
     call (None without one), which it does not return."""
     return shared.spy_arrays(
-        "aseis.growclust.core.relocate_arrays", call, *args, **kwargs
+        "seis.locate.growclust.core.relocate_arrays", call, *args, **kwargs
     )
 
 
 def read_vzmodel(path, **options):
-    """GrowClust's velocity model file, read by aseis.io."""
+    """GrowClust's velocity model file, read by seis.io."""
     return aio.read_velocity_model(path, format="growclust.vzmodel", **options)

@@ -1,5 +1,5 @@
 """Format names, detection (explicit format, then extension, then content),
-the format table, and the ObsPy fallback of aseis.io."""
+the format table, and the ObsPy fallback of seis.io."""
 
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ from io_helpers import (
     time_grid,
 )
 
-import aseis.io as aio
-from aseis.core.stations import channel_table
-from aseis.io import FormatError, _obspy, _registry, table
-from aseis.io import grid as agrid
-from aseis.io import xarray as axr
+import seis.io as aio
+from seis.core.stations import channel_table
+from seis.io import FormatError, _obspy, _registry, table
+from seis.io import grid as agrid
+from seis.io import xarray as axr
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
@@ -128,7 +128,7 @@ def test_undetected_content(tmp_path):
 def test_ambiguous_content(tmp_path):
     """A zarr store next to a grid header of the same name is both."""
     if not axr._installed("zarr"):
-        pytest.skip("needs aseis[io] (zarr)")
+        pytest.skip("needs seis[io] (zarr)")
     aio.write_grid(time_grid(), tmp_path / "g", format="zarr")
     aio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid")
     with pytest.raises(
@@ -217,10 +217,10 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     aio.write_events(cat, tmp_path / "c.zmap", format="zmap")
     got = aio.read_events(tmp_path / "c.zmap", format="ZMAP")
     assert len(got.events) == len(cat) and len(got.picks) == 0
-    # detected by ObsPy when no aseis format recognizes the content
+    # detected by ObsPy when no seis format recognizes the content
     detected = aio.read_events((tmp_path / "c.zmap").read_bytes())
     assert len(detected.events) == len(cat)
-    # ObsPy's CSV event format, by name, though aseis has a csv format
+    # ObsPy's CSV event format, by name, though seis has a csv format
     with pytest.warns(UserWarning, match="No magnitude"):
         aio.write_events(cat, tmp_path / "c.csv", format="csv")
     assert len(aio.read_events(tmp_path / "c.csv", format="CSV").events) == len(cat)

@@ -4,8 +4,8 @@ The HypoDD rewrite is clean-room: the originals are only run."""
 
 from __future__ import annotations
 
-import aseis.hypodd as hdd
-import aseis.reference.hypodd.core as reference
+import seis.locate.hypodd as hdd
+import seis.test.reference.hypodd.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
 
@@ -27,7 +27,7 @@ def setup(case, size):
     return ds.catalog, ds.inventory, ds.model
 
 
-def run_aseis(case, inputs, threads):
+def run_seis(case, inputs, threads):
     with timed(*[(hdd.core, name) for name in ENGINE]) as engine:
         dts = hdd.catalog_differential_times(*inputs)
         hdd.relocate(*inputs, differential_times=dts)

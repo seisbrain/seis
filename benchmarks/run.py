@@ -1,5 +1,5 @@
 """
-Run the benchmarks of aseis against the original programs and write the
+Run the benchmarks of seis against the original programs and write the
 raw timings to ``docs/benchmarks/data/<program>.csv`` and the machine
 description to ``docs/benchmarks/data/machine.json``.
 
@@ -7,11 +7,11 @@ description to ``docs/benchmarks/data/machine.json``.
 
 Each measurement (program, case, size, implementation, thread count) runs
 in a fresh worker process (this script with ``--worker``), with
-``RAYON_NUM_THREADS`` set for aseis. One CSV row per timed repetition and
+``RAYON_NUM_THREADS`` set for seis. One CSV row per timed repetition and
 scope; see ``benchmarks/harness.py`` for the timing rules. Needs a release
-build of aseis, the reference binaries in ``ASEIS_BIN_DIR``, the PyPI
+build of seis, the reference binaries in ``SEIS_BIN_DIR``, the PyPI
 oracles (``pyocto==0.2.2``, ``filterpicker==1.1.0``, ``sourcespec==1.8``,
-``six``), and for dv/v Julia with ``ASEIS_SEISDVV_PROJECT``; a missing
+``six``), and for dv/v Julia with ``SEIS_SEISDVV_PROJECT``; a missing
 original is recorded as such and its comparison skipped.
 """
 
@@ -143,7 +143,7 @@ def plan(mod, quick: bool, ncpu: int):
             if not parallel:
                 ours = [1]
             for threads in ours:
-                yield case, spec, size, "aseis", threads
+                yield case, spec, size, "seis", threads
             if getattr(mod, "ORIGINAL", None) is None:
                 continue
             theirs = [1]
@@ -196,6 +196,7 @@ def run_program(name: str, args, ncpu: int) -> dict:
         "load_start": round(start, 2),
         "load_end": round(end, 2),
         "under_load": args.under_load,
+        **code_version(),
     }
 
 
@@ -225,13 +226,9 @@ def _memory_gb() -> float | None:
         return None
 
 
-def machine(ncpu: int) -> dict:
-    versions = {}
-    for p in PACKAGES:
-        try:
-            versions[p] = importlib.metadata.version(p)
-        except importlib.metadata.PackageNotFoundError:
-            versions[p] = None
+def code_version() -> dict:
+    """The commit measured, and whether the code had uncommitted changes
+    (the run's own data do not count)."""
     commit = _first_line(["git", "-C", str(harness.ROOT), "rev-parse", "HEAD"])
     # The data this run writes do not count as a change of the code.
     dirty = _first_line(
@@ -246,6 +243,16 @@ def machine(ncpu: int) -> dict:
             ":!docs/benchmarks/data",
         ]
     )
+    return {"commit": commit, "dirty": bool(dirty), "package": "seis"}
+
+
+def machine(ncpu: int) -> dict:
+    versions = {}
+    for p in PACKAGES:
+        try:
+            versions[p] = importlib.metadata.version(p)
+        except importlib.metadata.PackageNotFoundError:
+            versions[p] = None
     return {
         "cpu": _cpu_model(),
         "logical_cpus": ncpu,
@@ -254,9 +261,7 @@ def machine(ncpu: int) -> dict:
         "python": platform.python_version(),
         "rust": _first_line(["rustc", "--version"]),
         "gfortran": _first_line(["gfortran", "--version"]),
-        "julia": _first_line([os.environ.get("ASEIS_JULIA", "julia"), "--version"]),
-        "aseis_commit": commit,
-        "aseis_dirty": bool(dirty),
+        "julia": _first_line([os.environ.get("SEIS_JULIA", "julia"), "--version"]),
         "packages": versions,
     }
 
@@ -283,9 +288,9 @@ def main() -> None:
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     meta["machine"] = machine(ncpu)
     meta.setdefault("programs", {})
-    with tempfile.TemporaryDirectory(prefix="aseis-bench-") as cache:
+    with tempfile.TemporaryDirectory(prefix="seis-bench-") as cache:
         # Inputs made once and shared by the workers (`programs._data`).
-        os.environ.setdefault("ASEIS_BENCH_CACHE", cache)
+        os.environ.setdefault("SEIS_BENCH_CACHE", cache)
         for name in args.program or PROGRAMS:
             meta["programs"][name] = run_program(name, args, ncpu)
             meta_path.write_text(json.dumps(meta, indent=2) + "\n")

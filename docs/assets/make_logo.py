@@ -1,5 +1,5 @@
 """
-Draw the aseis logo: a focal-mechanism beachball.
+Draw the seis logo: a focal-mechanism beachball.
 
 The mark is a lower-hemisphere, equal-area beachball of an oblique-slip
 mechanism (strike 29, dip 65, rake 20) with the compressional quadrants

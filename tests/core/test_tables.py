@@ -21,10 +21,11 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
-import aseis
-from aseis.core import _objects, schema
-from aseis.core import tables as T
-from aseis.core import warnings as aw
+import seis
+from seis.core import _objects
+from seis.core import _schema as schema
+from seis.core import tables as T
+from seis.core import warnings as aw
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
 
@@ -794,7 +795,7 @@ class TestMappingInput:
         t = T.to_tables({"picks": picks})
         assert t.events["event_id"].tolist() == ["e1", "e2"]
         assert "extra" not in t.picks
-        assert t.picks["resource_id"].str.startswith("smi:local/aseis/pick/").all()
+        assert t.picks["resource_id"].str.startswith("smi:local/seis/pick/").all()
         assert t.picks["polarity"].tolist() == ["positive", "", ""]
         assert pd.isna(t.picks["time"].iloc[2])
 
@@ -1003,13 +1004,13 @@ def _results(t: T.EventTables):
 class TestResults:
     def test_new_rows(self):
         rows = T.new_rows("origins", "prog", event_id=["a", "b"], latitude=[1.0, 2.0])
-        assert rows["method_id"].tolist() == ["smi:local/aseis/method/prog"] * 2
-        assert rows["author"].tolist() == ["aseis/prog"] * 2
-        assert rows["resource_id"].str.startswith("smi:local/aseis/prog/origin/").all()
+        assert rows["method_id"].tolist() == ["smi:local/seis/method/prog"] * 2
+        assert rows["author"].tolist() == ["seis/prog"] * 2
+        assert rows["resource_id"].str.startswith("smi:local/seis/prog/origin/").all()
         assert rows["creation_time"].notna().all()
         with pytest.raises(ValueError, match="different lengths"):
             T.new_rows("origins", "p", event_id=["a"], latitude=[1.0, 2.0])
-        assert rows["version"].tolist() == [aseis.__version__] * 2
+        assert rows["version"].tolist() == [seis.__version__] * 2
         with pytest.raises(ValueError, match="no columns"):
             T.new_rows("origins", "p", event_id=["a"], bogus=[1])
         with pytest.raises(ValueError, match="no columns"):
@@ -1041,7 +1042,7 @@ class TestResults:
         assert isinstance(out, T.EventTables)
         events = out.events["event_id"].tolist()
         assert len(events) == 2 and all("assoc/event" in e for e in events)
-        assert out.events["author"].tolist() == ["aseis/assoc"] * 2
+        assert out.events["author"].tolist() == ["seis/assoc"] * 2
         assert out.events["preferred_origin_id"].tolist() == (
             origins["resource_id"].tolist()
         )
@@ -1139,7 +1140,7 @@ class TestResults:
         assert [s.station_magnitude_type for s in sms] == ["ML", "ML"]
         assert sms[0].amplitude_id is None
         assert sms[1].waveform_id.station_code == ""
-        assert sms[0].creation_info.author == "aseis/p"
+        assert sms[0].creation_info.author == "seis/p"
         cell = T.magnitude_contributions(ids, weight=[0.25, 0.75])
         assert [c.residual for c in cell] == [None, None]
         assert (
@@ -1217,9 +1218,7 @@ class TestResults:
             cat, T.to_tables(cat), _results(full_tables), inplace=True
         )
         assert out is cat and len(cat.events[0].origins) == 4
-        assert str(cat.events[0].preferred_origin_id).startswith(
-            "smi:local/aseis/test/"
-        )
+        assert str(cat.events[0].preferred_origin_id).startswith("smi:local/seis/test/")
         t = full_tables.copy()
         assert T.output_results(t, t, _results(t), inplace=True) is t
 
@@ -2013,7 +2012,7 @@ class TestCopiedOriginReferences:
     def _catalog(mode: str = "set"):
         """The event, its references made by ObsPy's setters (``"set"``),
         scoped (``"scoped"``), or bare (``"bare"``: no parent scope, as
-        objects made without setters, e.g. by aseis, hold them)."""
+        objects made without setters, e.g. by seis, hold them)."""
         rid = ev.ResourceIdentifier
         pick = ev.Pick(resource_id=rid("smi:x/p"), time=T0, waveform_id=_wid("A"))
         origin = ev.Origin(resource_id=rid("smi:x/o"), time=T0, latitude=1.0)
@@ -2382,7 +2381,7 @@ class TestEventStreams:
     def test_content_digest_golden(self):
         # The rule is fixed: changing it changes seeded results.
         key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
-        assert key == "smi:local/aseis/event/" + _objects.content_digest(
+        assert key == "smi:local/seis/event/" + _objects.content_digest(
             self._anonymous(0)
         )
         assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"

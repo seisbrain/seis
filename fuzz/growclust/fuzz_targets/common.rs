@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use aseis_growclust::{Config, TravelTimeTables, VelocityModel};
+use seis_growclust::{Config, TravelTimeTables, VelocityModel};
 
 include!("../../support/bytes.rs");
 include!("../../support/special.rs");
@@ -36,19 +36,19 @@ impl Bytes<'_> {
                 16 => c.nit = self.below(20),
                 17 => {
                     c.norm =
-                        aseis_growclust::Norm::from_code(self.below(5) as i64).unwrap_or(c.norm)
+                        seis_growclust::Norm::from_code(self.below(5) as i64).unwrap_or(c.norm)
                 }
                 18 => c.tdifmax = self.f64(0.0, 50.0),
                 19 => c.seed = self.u8() as u64,
                 20 => {
-                    c.samp_type = aseis_growclust::SampleType::from_code(self.below(3) as i64)
+                    c.samp_type = seis_growclust::SampleType::from_code(self.below(3) as i64)
                         .unwrap_or(c.samp_type)
                 }
                 _ => {
                     c.datum = match self.below(3) {
-                        0 => aseis_growclust::Datum::Zero,
-                        1 => aseis_growclust::Datum::MeanStationElevation,
-                        _ => aseis_growclust::Datum::Km(self.f64(-3.0, 3.0)),
+                        0 => seis_growclust::Datum::Zero,
+                        1 => seis_growclust::Datum::MeanStationElevation,
+                        _ => seis_growclust::Datum::Km(self.f64(-3.0, 3.0)),
                     }
                 }
             }

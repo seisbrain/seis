@@ -1,7 +1,7 @@
 """
 The programs' velocity model files read as velocity models
-(aseis.io._models) and the resolver programs call
-(:func:`aseis.io.as_velocity_model`).
+(seis.io._models) and the resolver programs call
+(:func:`seis.io.as_velocity_model`).
 """
 
 from __future__ import annotations
@@ -13,19 +13,19 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from aseis._aseis import hypoinverse as _hyp
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d
+from seis._seis import hypoinverse as _hyp
 
-import aseis.io as aio
-from aseis.core import grid as G
-from aseis.core import velocity
-from aseis.growclust import io as gio
-from aseis.hypodd import io as hio
-from aseis.hypoinverse import formats as hpf
-from aseis.io import grid as agrid
-from aseis.nonlinloc import format_control
+import seis.io as aio
+from seis.core import grid as G
+from seis.core import velocity
+from seis.io import grid as agrid
+from seis.locate.growclust import io as gio
+from seis.locate.hypodd import io as hio
+from seis.locate.hypoinverse import formats as hpf
+from seis.locate.nonlinloc import format_control
 
 VENDOR_CRH = (
     Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone" / "gey.crh"
@@ -103,7 +103,7 @@ def test_crh_round_trips_the_hypoinverse_model():
     np.testing.assert_array_equal(model["depth"], params["top"])
     np.testing.assert_array_equal(model["vp"], params["velocity"])
     np.testing.assert_array_equal(model["vs"], params["velocity"] / 1.78)
-    from aseis.hypoinverse._catalog import layered_model
+    from seis.locate.hypoinverse._catalog import layered_model
 
     again = layered_model(model, "P").parameters()
     for key in ("top", "velocity"):
@@ -380,8 +380,8 @@ def test_model_grids_errors(tmp_path):
 
 
 def _sniff(path: Path) -> bool:
-    from aseis.io import _models
-    from aseis.io._api import _source
+    from seis.io import _models
+    from seis.io._api import _source
 
     return _models._sniff_model(_source(path, None), "velocity_model")
 
@@ -560,5 +560,5 @@ def test_model_readers_take_any_text(text, fmt, options):
 def test_hypoinverse_formats_module_is_named():
     """formats() names the module of each format's lossless functions."""
     table = aio.formats("velocity_model").set_index("name")["module"]
-    assert table["hypoinverse.crh"] == "aseis.hypoinverse.formats"
+    assert table["hypoinverse.crh"] == "seis.locate.hypoinverse.formats"
     assert isinstance(table, pd.Series)

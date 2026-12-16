@@ -14,7 +14,7 @@ import obspy
 from inventory_helpers import OBSPY, _require_data
 from obspy.io.stationxml.core import _is_stationxml
 
-import aseis
+import seis
 
 HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?>'
@@ -152,10 +152,10 @@ def outcome(f):
 
 
 def read_both(*args, **kwargs):
-    """``(obspy result or exception, obspy warnings, aseis result or
-    exception, aseis warnings)`` for the same input."""
+    """``(obspy result or exception, obspy warnings, seis result or
+    exception, seis warnings)`` for the same input."""
     out = []
-    for reader in (obspy.read_inventory, aseis.read_inventory):
+    for reader in (obspy.read_inventory, seis.read_inventory):
         source = args[0] if args else None
         if isinstance(source, io.BytesIO):
             source = io.BytesIO(source.getvalue())
@@ -170,14 +170,14 @@ def read_both(*args, **kwargs):
 
 
 def same_outcome(source, **kwargs) -> tuple:
-    """Assert that aseis reads ``source`` as ObsPy does (equal inventory,
+    """Assert that seis reads ``source`` as ObsPy does (equal inventory,
     header, text and warnings, or the same exception); return both."""
     a, wa, b, wb = read_both(source, **kwargs)
     if isinstance(a, Exception):
         assert type(b) is type(a) and message(b) == message(a), (a, b)
         assert wa == wb
         return a, b
-    assert isinstance(b, aseis.Inventory), b
+    assert isinstance(b, seis.Inventory), b
     assert wa == wb
     assert outcome(lambda: str(a)) == outcome(lambda: str(b))
     assert len(a) == len(b)
@@ -223,7 +223,7 @@ def compiled_like_obspy(obspy_inv, lazy_inv, selections=((None, None),)) -> int:
     how many were compared."""
     import numpy as np
 
-    from aseis.inventory._compile import compile_responses
+    from seis.inventory._compile import compile_responses
 
     src = lazy_inv.__dict__["_lazy"].source
     channels = [c for n in obspy_inv for s in n for c in s]

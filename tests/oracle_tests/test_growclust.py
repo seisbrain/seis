@@ -1,4 +1,4 @@
-"""The rewrite against the original GrowClust (``aseis.reference.growclust``).
+"""The rewrite against the original GrowClust (``seis.test.reference.growclust``).
 
 Both run on the same catalog, stations, differential times and model. The
 reference writes its inputs as text (latitudes to 1e-6 degrees, depths to
@@ -33,14 +33,15 @@ from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
 from shared import requires_reference
 
-from aseis.core.programs import run_program
-from aseis.core.velocity import layered_model
-from aseis.growclust import catalog_differential_times, io, relocate, relocate_tables
-from aseis.reference.growclust import read_catalog
-from aseis.reference.growclust import relocate as reference
-from aseis.reference.growclust.core import DEFAULTS as CONTROL
-from aseis.reference.growclust.core import control_file, write_inputs
-from aseis.testing import make_synthetic_dataset
+from seis.core.velocity import layered_model
+from seis.examples import make_synthetic
+from seis.locate import catalog_differential_times
+from seis.locate.growclust import io, relocate, relocate_tables
+from seis.test.reference._programs import run_program
+from seis.test.reference.growclust import read_catalog
+from seis.test.reference.growclust import relocate as reference
+from seis.test.reference.growclust.core import DEFAULTS as CONTROL
+from seis.test.reference.growclust.core import control_file, write_inputs
 
 pytestmark = requires_reference("growclust")
 
@@ -84,7 +85,7 @@ def dataset():
     A synthetic dataset whose coordinates and times are rounded as the
     reference writes them, so that both programs see the same numbers.
     """
-    ds = make_synthetic_dataset(
+    ds = make_synthetic(
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
@@ -308,14 +309,14 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
 def test_reference_files_relocate_as_the_original(tmp_path):
     """
     The files the reference wrapper writes for the original, read back with
-    ``aseis.growclust.io``, relocate as the original does with them. The
+    ``seis.locate.growclust.io``, relocate as the original does with them. The
     stations stand at 1000 m and the model's top is 1500 m below sea level,
     so the datum (station list format 2) shifts the model's depths and the
     top layer is extended up to it. Both read the same numbers, so the
     tolerances are those of the ``TIGHT`` cases above, one printed digit
     (1.5e-5 degrees, 2 m, 2 ms; observed below 0.5 m and 0.5 ms).
     """
-    ds = make_synthetic_dataset(
+    ds = make_synthetic(
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
@@ -387,7 +388,7 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     1.5e-5 degrees, 2 m, 2 ms), while the automatic grid gives other
     locations. The original's catalog is read with ``io.read_catalog``.
     """
-    ds = make_synthetic_dataset(
+    ds = make_synthetic(
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
@@ -465,7 +466,7 @@ SSPRINGS = dict(
 
 def test_example_from_files(tmp_path):
     """
-    GrowClust's EXAMPLE read with ``aseis.growclust.io`` and relocated with
+    GrowClust's EXAMPLE read with ``seis.locate.growclust.io`` and relocated with
     the keywords of its control file (``ssprings.inp``) matches its
     published output, which the reference build reproduces byte for byte:
     the same cluster of every event and the same counts, and the agreement

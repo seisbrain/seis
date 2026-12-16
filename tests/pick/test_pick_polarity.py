@@ -1,4 +1,4 @@
-"""`aseis.pick.polarity` and `polarity_arrays`: the API on both input kinds,
+"""`seis.pick.polarity` and `polarity_arrays`: the API on both input kinds,
 agreement with the pickers' polarities and with true first motions, the
 HASH chain, zero copy, fuzzing and thread-count determinism."""
 
@@ -12,18 +12,18 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from aseis._aseis import pick as _pick
-from aseis._aseis.common import _data_address
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pick_helpers import RATE, T0, mechanism_waveforms, trace, wavelet
+from seis._seis import pick as _pick
+from seis._seis.common import _data_address
 from shared import run_with_threads
 
-import aseis.hash as ahash
-import aseis.hypoinverse as hypo
-import aseis.pick as apick
-from aseis.core import tables as T
-from aseis.core import warnings as aw
+import seis.locate.hypoinverse as hypo
+import seis.pick as apick
+import seis.source.hash as ahash
+from seis.core import tables as T
+from seis.core import warnings as aw
 
 N = 3000
 
@@ -497,7 +497,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from pick_helpers import wavelet
-from aseis._aseis import pick as p
+from seis._seis import pick as p
 rng = np.random.default_rng(5)
 xs = [rng.normal(size=4000) + wavelet(4000, 2000, s, 6.0) for s in (-20, 5, 0, 40)]
 index = np.tile(np.arange(1500.0, 2600.0, 0.7), 4)

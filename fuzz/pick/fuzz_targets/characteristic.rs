@@ -5,7 +5,7 @@
 
 mod common;
 
-use aseis_pick::{Characteristic, FilterPickerParams};
+use seis_pick::{Characteristic, FilterPickerParams};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

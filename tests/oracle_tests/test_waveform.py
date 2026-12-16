@@ -1,46 +1,46 @@
 """
-Differential tests of the dv/v measurements of `aseis.waveform` against
-SeisDvv.jl (`aseis.reference.dvv`, run through Julia), on synthetic codas
-and correlation functions of known dv/v (`aseis.testing.make_dvv_pair`).
+Differential tests of the dv/v measurements of `seis.waveform` against
+SeisDvv.jl (`seis.test.reference.dvv`, run through Julia), on synthetic codas
+and correlation functions of known dv/v (`seis.examples.make_dvv_pair`).
 
 The oracle needs Julia 1.10 and a Julia project with SeisDvv.jl and
 SeisNoise.jl at the pinned commits: make it once with
 
-    julia src/aseis/reference/dvv/setup.jl <directory>
+    julia src/seis/test/reference/dvv/setup.jl <directory>
 
-and set ``ASEIS_SEISDVV_PROJECT=<directory>`` (and ``ASEIS_JULIA`` to the
+and set ``SEIS_SEISDVV_PROJECT=<directory>`` (and ``SEIS_JULIA`` to the
 Julia executable unless ``julia`` is on the PATH). All cases run in one
 Julia process (about a minute, most of it compilation).
 
-Tolerances, by method (the deviations are in ``crates/aseis-dvv/PORTING.md``):
+Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 
 * DTW: the same integer warping path, so the shifts are equal and dv/v,
   its error and the intercept agree to rounding (1e-12).
 * MWCS: per-window delays to 1e-5 s (SeisNoise's taper multiplies one more
-  sample at the right end than the left; aseis's is symmetric), dv/v to
+  sample at the right end than the left; seis's is symmetric), dv/v to
   1e-6. Except in windows where SeisDvv's phase, unwrapped from 0 Hz, took
   up whole cycles below the band: there the delays differ by more than
-  0.25 s (about a period) and aseis's is the closer to the true delay;
+  0.25 s (about a period) and seis's is the closer to the true delay;
   dv/v and its error are compared for the traces without such windows.
-  The window lags differ by exactly half a sample (aseis puts a window of
+  The window lags differ by exactly half a sample (seis puts a window of
   ``n`` samples at its centre, ``(n - 1) / 2``, SeisDvv at ``n / 2``),
   which moves only the intercept, by ``dvv * 0.5 / fs``. The
   dv/v error differs by the factor ``sqrt((sum(w) - 2) / (n - 2))``:
   GLM.jl counts the weights ``w = 1 / error^2`` as frequency weights in the
-  residual degrees of freedom; aseis uses ``n - 2`` (weighted least
+  residual degrees of freedom; seis uses ``n - 2`` (weighted least
   squares). Both are checked to 1e-3 relative after those corrections.
-* WCC: SeisDvv keeps whole-sample delays and aseis refines them, so each
+* WCC: SeisDvv keeps whole-sample delays and seis refines them, so each
   delay differs by at most half a sample, and dv/v by at most the slope
   that half-sample changes can make, ``0.5 / fs * sum|x - mean(x)| /
   sum((x - mean(x))^2)`` over the window lags ``x``.
 * Stretching: SeisDvv refines the grid maximum on a cubic spline through
-  five grid points, aseis on the coefficient itself (golden section), so
-  aseis's dv/v correlates at least as well (checked with the coefficient
+  five grid points, seis on the coefficient itself (golden section), so
+  seis's dv/v correlates at least as well (checked with the coefficient
   recomputed in numpy) and lies within half a grid step of SeisDvv's; the
   error is Weaver et al.'s formula of each one's coefficient, so
-  SeisDvv's, rescaled to aseis's coefficient, matches to 1e-9 relative
+  SeisDvv's, rescaled to seis's coefficient, matches to 1e-9 relative
   (for both sides also rescaled from SeisDvv's one interval of lags,
-  smallest to largest, to aseis's sum over the two sides).
+  smallest to largest, to seis's sum over the two sides).
 """
 
 from __future__ import annotations
@@ -51,9 +51,9 @@ import numpy as np
 import pytest
 from shared import SEISDVV, requires_reference
 
-import aseis.reference.dvv as ref
-import aseis.waveform as wf
-from aseis import testing
+import seis.test.reference.dvv as ref
+import seis.waveform as wf
+from seis import examples
 
 pytestmark = requires_reference(SEISDVV)
 
@@ -96,7 +96,7 @@ CASES = [
 
 #: Keywords common to the cases of a method: the band, and no MWCS window
 #: selection (SeisDvv's selection drops a window only when it fails all
-#: three tests, a bug aseis fixes; see PORTING.md).
+#: three tests, a bug seis fixes; see PORTING.md).
 COMMON = {
     "stretching": dict(freqmin=0.5, freqmax=2.0),
     "mwcs": dict(
@@ -112,7 +112,7 @@ COMMON = {
 
 
 def _arrays(label):
-    reference, current = testing.make_dvv_pair(sampling_rate=FS, **DATA[label])
+    reference, current = examples.make_dvv_pair(sampling_rate=FS, **DATA[label])
     start = -80.0 if DATA[label].get("correlation") else 0.0
     return reference.data, np.array([tr.data for tr in current]), start
 
@@ -176,9 +176,9 @@ def test_mwcs_matches_seisdvv(oracle, k):
         ours["window_coherence"], theirs["window_coherence"], rtol=0, atol=1e-4
     )
     # SeisDvv unwraps the phase from 0 Hz, and below the band, where the
-    # traces are nearly silent, it can take up whole cycles; aseis unwraps
+    # traces are nearly silent, it can take up whole cycles; seis unwraps
     # across the band only (PORTING.md). Those windows' delays differ by
-    # about a period, and aseis's is the closer to the true delay.
+    # about a period, and seis's is the closer to the true delay.
     same = np.abs(ours["delay"] - theirs["delay"]) <= 1e-5
     off = ~same
     truth = -np.asarray(DATA[CASES[k][1]]["dvv"])[:, None] * ours["window_lag"]
@@ -253,7 +253,7 @@ def test_stretching_matches_seisdvv(oracle, k):
     )
     step = 2 * params["max_dvv"] / (n_stretch - 1)
     # SeisDvv's error takes the lags from the smallest to the largest |lag|
-    # as one interval; aseis integrates over each side's.
+    # as one interval; seis integrates over each side's.
     t = np.abs(lag[samples])
     sides = [np.abs(lag[[a, a + n - 1]]) for a, n in seg]
     span = np.sqrt(

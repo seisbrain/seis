@@ -3,7 +3,7 @@
 
 mod common;
 
-use aseis_pick::{BaerParams, baer};
+use seis_pick::{BaerParams, baer};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 

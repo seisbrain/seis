@@ -3,8 +3,8 @@ title: "Installation"
 ---
 
 ```bash
-pip install "aseis>=0.1"
-python -c "import aseis; print(aseis.__version__)"
+pip install "seis>=0.1"
+python -c "import seis; print(seis.__version__)"
 ```
 
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
@@ -14,8 +14,8 @@ Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no
 The bundled example dataset needs no downloads:
 
 ```{python}
-import aseis.hypoinverse as hypo
-from aseis import examples
+import seis.locate.hypoinverse as hypo
+from seis import examples
 
 ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
@@ -23,10 +23,10 @@ depth = located[0].preferred_origin().depth  # m below sea level
 print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 ```
 
-Next: the [Tutorial](workflow.qmd). aseis is experimental: read [Validation and limits](about/aseis.qmd#validation-and-limits) before research use.
+Next: the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
 
 ## Troubleshooting
 
-- **pip installs aseis 0.0.0** and `import aseis` fails: 0.0.0 is an old placeholder; ask for `"aseis>=0.1"`.
+- **pip installs seis 0.0.0** and `import seis` fails: 0.0.0 is an old placeholder; ask for `"seis>=0.1"`.
 - **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
-- **Latest code**: `pip install git+https://github.com/seisbrain/aseis` (needs [rustup](https://rustup.rs)).
+- **Latest code**: `pip install git+https://github.com/seisbrain/seis` (needs [rustup](https://rustup.rs)).

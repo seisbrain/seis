@@ -15,9 +15,11 @@ sys.path.insert(0, str(top))
 from benchmarks import plots as bp
 ```
 
-`aseis.Stream` methods against ObsPy's `Stream` methods on the same streams of 100,000-sample traces (float64, 100 Hz). Both change the stream in place: ObsPy's methods always do, aseis's with `inplace=True`; each repetition gets a fresh copy, made untimed. The merge case cuts each trace into three pieces with an overlap and a gap.
+`seis.Stream` methods against ObsPy's `Stream` methods on the same streams of 100,000-sample traces (float64, 100 Hz). Both change the stream in place: ObsPy's methods always do, seis's with `inplace=True`; each repetition gets a fresh copy, made untimed. The merge case cuts each trace into three pieces with an overlap and a gap.
 
 Original: ObsPy 1.5.2 (NumPy, SciPy).
+
+seis also fixes 2 bugs of ObsPy's waveform processing; see [Differences from ObsPy](../about/waveform.qmd#differences-from-obspy).
 
 ```{python}
 #| echo: false
@@ -40,6 +42,8 @@ bp.show(bp.case_figure, "waveform", "detrend")
 #| output: asis
 print(bp.case_table("waveform", "detrend"))
 ```
+
+Linear detrending is 16× faster on one thread and 56× on 16 threads. ObsPy's `detrend("linear")` calls `scipy.signal.detrend`, which builds a 100,000 × 2 design matrix for each trace and solves it with a general least-squares routine (an SVD). seis computes the line from two sums in one pass.
 
 ## Taper 5% hann
 

@@ -230,7 +230,7 @@ def _functions(traces: list[Trace], method: str, kw: dict) -> list[np.ndarray]:
 
 
 def characteristic(stream, method: str = "recursive", **params):
-    """
+    r"""
     Characteristic functions of a stream or trace.
 
     Parameters
@@ -260,6 +260,26 @@ def characteristic(stream, method: str = "recursive", **params):
         which the traces of ``Trace.split()`` can carry rounded in the last
         digit (93 Hz as 92.99999999999999).
         `characteristic_arrays()` takes and returns numpy arrays.
+
+    Notes
+    -----
+    With samples $u_i$ and windows of $n_s$ (``sta``) and $n_l$ (``lta``)
+    samples, the STA/LTA functions are ratios of mean squared amplitudes.
+    ``"classic"``: both windows end at sample $i$,
+
+    $$
+    c_i = \frac{\frac{1}{n_s}\sum_{j=i-n_s+1}^{i} u_j^2}
+    {\frac{1}{n_l}\sum_{j=i-n_l+1}^{i} u_j^2},
+    $$
+
+    0 for $i < n_l - 1$. ``"recursive"``: $s_i = u_i^2/n_s + (1 - 1/n_s)\,s_{i-1}$,
+    $l_i = u_i^2/n_l + (1 - 1/n_l)\,l_{i-1}$ from $s_0 = l_0 = 0$, and
+    $c_i = s_i/l_i$, 0 for $i < n_l$. ``"delayed"``: as ``"classic"`` with
+    the long window ending at sample $i - n_s - 1$, 0 for
+    $i < n_s + n_l + 50$. ``"z"``: the sum of $u_j^2$ over the $n_s$ samples
+    before $i$, minus its mean over the trace and divided by its standard
+    deviation. ``"carl"`` and ``"filterpicker"`` are written out, with the
+    others, in the [About the pickers](../about/pick.qmd) note.
 
     Examples
     --------
@@ -610,7 +630,7 @@ def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
 def filterpicker(
     stream, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
-    """
+    r"""
     Pick onsets with FilterPicker (Lomax, Satriano & Vassallo, 2012).
 
     The data are differenced and filtered into bands of corner periods
@@ -649,6 +669,27 @@ def filterpicker(
         A pick table with the pick ``uncertainty`` (s, the time from pick to
         trigger) and ``polarity``; ``strength`` is the characteristic function
         at the trigger and ``period`` the trigger band's corner period.
+
+    Notes
+    -----
+    Band $n$ has the corner period $T_n = r^n\,\Delta t$ ($r$ is
+    ``period_ratio``) and the filtered signal $Y_n$. Its characteristic
+    function compares the envelope $E_n = Y_n^2$ with its running mean and
+    standard deviation over ``long_window`` (Lomax et al., 2012, eqs. 6 and
+    7), and the summary function is the largest:
+
+    $$
+    F_n(i) = \frac{E_n(i) - \langle E_n \rangle(i-1)}{\langle \sigma(E_n) \rangle(i-1)},
+    \qquad F(i) = \max_n F_n(i),
+    $$
+
+    with $F_n$ below 1 set to 0 and above $5 S_1$ set to $5 S_1$. A trigger
+    at sample $i$, where $F(i) > S_1$ (``trigger_threshold``), is a pick when
+    $\sum_{j=i}^{i+n_\mathrm{up}-1} F(j) > S_2\, n_\mathrm{up}$
+    (``pick_threshold``, $n_\mathrm{up}$ the samples of ``up_window``). The
+    ``uncertainty`` is $\max(t_\mathrm{trig} - t_\mathrm{pick},\ T_k/40,\ \Delta t)$
+    for the trigger band $k$. The filters and the rest are in the
+    [About the pickers](../about/pick.qmd) note.
     """
     params = _given("filterpicker", params, "filterpicker")
     params.pop("on", None)
@@ -710,7 +751,7 @@ def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
 def baer(
     stream, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
-    """
+    r"""
     The first P onset of each trace by the Baer & Kradolfer (1987) picker.
 
     The picker is ObsPy's ``pk_baer``.
@@ -740,6 +781,23 @@ def baer(
         A pick table with ``polarity``, ``onset`` (impulsive for quality 0 or
         1, else emergent) and ``strength``, the ratio of the maximum amplitude
         after the pick to that before it.
+
+    Notes
+    -----
+    The characteristic function standardizes the envelope
+
+    $$
+    E_i = \big(u_i^2 + \omega_i\,\dot{u}_i^2\big)^2, \qquad
+    \dot{u}_i = \frac{u_i - u_{i-1}}{\Delta t}, \qquad
+    \omega_i = \frac{\sum_j u_j^2}{\sum_j \dot{u}_j^2},
+    $$
+
+    with sums over the earlier samples, as $c_i = (E_i - \mu)/\sigma$, where
+    $\mu$ and $\sigma$ are the mean and standard deviation of $E$ over the
+    first two ``noise_window`` and the samples where $c$ stayed below
+    ``update_threshold``. The pick is the first sample where $c_i$ exceeds
+    ``trigger_threshold`` (after the first two ``noise_window``) of a
+    trigger that lasts ``min_up``, with no drop longer than ``max_down``.
     """
     picked = _phased(split_traces(stream), phases)
     traces = [tr for tr, _ in picked]
@@ -861,7 +919,7 @@ def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
 
 
 def ar_aic(stream, **params) -> pd.DataFrame:
-    """
+    r"""
     P and S onsets of three-component stations by the AR-AIC picker.
 
     The picker is that of Akazawa (2004) and Leonard & Kennett (1999), ObsPy's
@@ -896,6 +954,25 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     StationSkippedWarning
         For groups left out (no vertical and two horizontals at the same
         time, or components of different sampling rates or sample times).
+
+    Notes
+    -----
+    On the cubed trace $w_i$ of a search window, autoregressive models of
+    order $M$ (``order_p``, ``order_s``) are fitted by Burg's method to its
+    first $L$ samples (``window_p``, ``window_s``), forward, and to its last
+    $L$, backward. With $\sigma_f^2(k)$ the mean squared forward prediction
+    error over the $L$ samples before sample $k$ and $\sigma_b^2(k)$ the
+    backward one over the $L$ samples after it, the onset is $\hat{k} - L$,
+    where $\hat{k}$ minimizes
+
+    $$
+    C(k) = -\ln\big[\sigma_f^2(k)\big]^2 - \ln\big[\sigma_b^2(k)\big]^2,
+    $$
+
+    the criterion of ObsPy's ``arpicker.c``. ``legacy_obspy=True`` keeps
+    ObsPy's prediction, which includes the predicted sample, and its
+    acceptance of negative $C$ only. The search windows are in the
+    [About the pickers](../about/pick.qmd) note.
     """
     found, skipped = _stations(split_traces(stream))
     aw.warn_events(
@@ -986,7 +1063,7 @@ def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.
 
 
 def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None):
-    """
+    r"""
     Refine pick times with the AIC onset (Maeda, 1985) of their traces.
 
     For each pick, its trace (see Notes) is cut to ``window = (before,
@@ -1027,6 +1104,17 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
 
     Notes
     -----
+    For the $n$ samples $u_1, \dots, u_n$ of the window, the AIC of a split
+    after sample $k$ is, as ObsPy's ``aic_simple`` computes it,
+
+    $$
+    \mathrm{AIC}(k) = k \ln \operatorname{var}(u_1, \dots, u_k)
+    + (n - k - 1) \ln \operatorname{var}(u_{k+1}, \dots, u_n),
+    $$
+
+    with variances of ddof 0, and the new pick is sample $\hat{k} + 1$ for
+    the $\hat{k}$ with the smallest finite AIC among $2 \le k \le n - 2$.
+
     A pick's trace is a trace of its station whose location and band and
     instrument codes are the pick's (where the pick has them; a trace of
     exactly the pick's location, an empty one too, before any other) and
@@ -1178,7 +1266,7 @@ def polarity(
     overwrite: bool | None = None,
     inplace: bool = False,
 ):
-    """
+    r"""
     Find the first-motion polarities of picks from their waveforms.
 
     The picks are not moved: pick first (any picker, or analyst picks),
@@ -1257,6 +1345,22 @@ def polarity(
 
     Notes
     -----
+    ``"pugh"``: for an onset at time $t$, the probability of an up first
+    motion is (Pugh et al., 2016, eq. 8)
+
+    $$
+    P_+(t) = \frac{1}{2}\left[1 + \operatorname{erf}\!\left(
+    \frac{\mathrm{pol}(t)\,\Delta(t)}{2\sigma}\right)\right],
+    $$
+
+    where $\mathrm{pol}(t)\,\Delta(t)$ is the signed amplitude change from
+    the turning point of the trace before $t$ to the one after it and
+    $\sigma$ the standard deviation of the noise window. ``p_up`` is its
+    mean over a normal onset time of mean $\tau + \delta\,\sigma_\tau$ and
+    standard deviation $\sigma_\tau$ within $10\,\sigma_\tau$ (eqs. 9-14
+    and 18), where $\tau$ is the pick time, $\sigma_\tau$ its uncertainty
+    and $\delta$ is ``pick_offset``; ``p_down = 1 - p_up``.
+
     A pick's trace is the vertical trace of its station whose location
     and band and instrument codes are the pick's (where the pick has
     them) and that holds the pick's time (of overlapping traces, the one

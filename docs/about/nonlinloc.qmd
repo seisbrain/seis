@@ -9,6 +9,72 @@ Background on `seis.locate.nonlinloc`: where it comes from, how it was made and 
 
 NonLinLoc 7.1.07 by Anthony Lomax and contributors [@lomax2000; @lomax2009]: Vel2Grid for 1D layered models, Grid2Time for travel-time and take-off angle grids, and NLLoc for the oct-tree and grid searches, with the NonLinLoc file formats (grid `.hdr`/`.buf`, `.scat`, `NLLOC_OBS`, control files, hyp files). Grid2Time computes travel times with the finite-difference method of Podvin and Lecomte [@podvin1991].
 
+## Method
+
+NLLoc does not linearise: it evaluates the posterior probability density of the hypocentre throughout the search volume, with the origin time eliminated from the search [@tarantola1982; @lomax2000; @lomax2009],
+
+$$
+\sigma(\mathbf{x}) \propto \rho(\mathbf{x}) \, L(\mathbf{x}) ,
+$$
+
+where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1 unless `use_prior_weights` with `weight`). Only picks with a travel time count; a pick without absolute timing (instrument starting with `*`) is paired only with picks of its own station and instrument.
+
+The travel-time (model) errors are correlated between stations as Gaussian in their distance [@tarantola1982; @lomax2000]:
+
+$$
+(\mathbf{C}_T)_{kl} = \sigma_T^2 \exp\!\left( -\frac{d_{kl}^2}{2\lambda^2} \right), \qquad K_{kl} = \exp\!\left( -\frac{d_{kl}^2}{2\lambda^2} \right),
+$$
+
+for picks $k$, $l$ of the same phase (0 otherwise), where $\sigma_T$ is `sigma_time` (s), $d_{kl}$ the distance (m) between their stations and $\lambda$ the `correlation_length` (m; 0 turns the correlation off, leaving $(\mathbf{C}_T)_{kk} = \sigma_T^2$).
+
+`GAU_ANALYTIC` is the L2 likelihood with the origin time eliminated analytically [@tarantola1982; @lomax2000]:
+
+$$
+\ln L(\mathbf{x}) = -\frac{1}{2} \sum_{k,l} \hat r_k W_{kl} \hat r_l , \qquad \hat r_k = (t_k - \bar t) - \left( T_k(\mathbf{x}) - \bar T(\mathbf{x}) \right), \qquad \mathbf{W} = (\mathbf{C}_t + \mathbf{C}_T)^{-1} ,
+$$
+
+where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, $W_{kl}$ is then multiplied by $\sqrt{p_k p_l}$, and $\bar t = \sum_{k,l} W_{kl} t_l / \sum_{k,l} W_{kl}$ and $\bar T$ alike are weighted means over the picks with absolute timing. The maximum-likelihood origin time is $\hat t_0 = \bar t - \bar T(\mathbf{x})$, and `rms` is $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$ with the residuals $r_k = t_k - \hat t_0 - T_k(\mathbf{x})$ and the weights $w_k \propto \sum_l W_{kl}$.
+
+The `EDT` methods use the equal differential-time likelihood, which needs no origin time and tolerates outliers [@lomax2009]:
+
+$$
+\ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{\sqrt{p_a p_b} \, (1 - K_{ab})}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
+$$
+
+where the sum runs once over each pair of picks, $N$ is the number of picks and $\sigma_a^2 = \sigma_{t,a}^2 + \sigma_T^2$, or with `gau2` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`, the default) $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$, which replaces $\sigma_T$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
+
+For `EDT_OT_WT` and `EDT_OT_WT_ML` the EDT likelihood is down-weighted where the origin times implied by the picks disagree:
+
+$$
+\ln L_{\mathrm{OT}}(\mathbf{x}) = \ln L(\mathbf{x}) + \max\!\left( -\frac{\operatorname{var}(t_0)}{\overline{\sigma^2}}, \ \ln 10^{-5} \right),
+$$
+
+where $\overline{\sigma^2}$ is the mean of $\sigma_a^2$ and $\operatorname{var}(t_0)$ the variance of the single-pick origin times $t_a - T_a(\mathbf{x})$: for `EDT_OT_WT` weighted by $\sum_{b>a} P_{ab}$ about their weighted mean, for `EDT_OT_WT_ML` as below. The origin time of an EDT location, and with `EDT_OT_WT_ML` at every point, is the maximum of
+
+$$
+L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = p_a \sum_{b \ne a} P_{ab} ,
+$$
+
+found from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ out to 3 times it, with the variance $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, $\sqrt{\operatorname{var}(\hat t_0)}$, as NLLoc reports, not a residual RMS; the arrival weights are $w_a \propto \sum_{b \ne a} P_{ab}$ (both scaled to sum to $N$).
+
+The oct-tree search (`search="octree"`) evaluates $\sigma$ at the centres of a coarse grid of cells, then repeatedly divides into 8 the leaf cell $i$ of highest probability
+
+$$
+P_i = V_i \, \sigma(\mathbf{x}_i)
+$$
+
+(with its neighbours of at least its size), where $V_i$ is the cell volume (m³) and $\mathbf{x}_i$ its centre [@lomax2009]. The pdf (`keep_pdf`) is normalised to unit integral over the leaves (oct-tree) or grid nodes (grid search, cells of volume $\Delta V$). The scatter samples are drawn cell by cell, $N_s P_i / \sum_j P_j$ per cell (the fraction by a random draw), uniformly within the cell, $N_s$ being `num_scatter`. NonLinLoc's Metropolis-Gibbs sampler (`LOCSEARCH MET`) is not ported.
+
+The expectation and covariance (`expectation`, `covariance`) are those of the $N$ samples $\mathbf{x}_n$ (oct-tree) or of the gridded pdf (grid search) [@lomax2000]:
+
+$$
+E(\mathbf{x}) = \frac{1}{N} \sum_n \mathbf{x}_n \quad\text{or}\quad \Delta V \sum_n \sigma(\mathbf{x}_n) \, \mathbf{x}_n , \qquad \mathbf{C} = E\!\left[ (\mathbf{x} - E(\mathbf{x})) (\mathbf{x} - E(\mathbf{x}))^T \right].
+$$
+
+Without scatter samples the oct-tree moments are integrated over the leaves, each a uniform cell. The 68% confidence ellipsoid (`ellipsoid`) has the eigenvectors of $\mathbf{C}$ as axes and semi-axes $\sqrt{\Delta\chi^2 \lambda_i}$, with $\lambda_i$ the eigenvalues (m²) and $\Delta\chi^2 = 3.53$ (3 degrees of freedom); the horizontal ellipse (`ellipse`) is that of the horizontal $2 \times 2$ block with $\Delta\chi^2 = 2.30$.
+
+Where seis departs from NLLoc in these steps (maximum-likelihood grid node, `prob_max`, statistics without scatter, cells without travel times): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
+
 ## How it was made
 
 `seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs, tables and arrays. It has two travel-time solvers:

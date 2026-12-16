@@ -142,7 +142,13 @@ Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_
 
 ## Spectral shape {#spectral-shape}
 
-`fit_spectra` fits Brune's spectrum unless told otherwise. Two keywords set the shape `Ω(f) = Ω0 / (1 + (f/fc)^(γn))^(1/γ)`, held fixed during the fit:
+`fit_spectra` fits Brune's spectrum unless told otherwise. Two keywords set the shape of the source spectrum, held fixed during the fit:
+
+$$
+\Omega(f) = \frac{\Omega_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}},
+$$
+
+with $\Omega_0$ the plateau, $f_c$ the corner frequency (Hz), $n$ (`n=`) the fall-off above the corner and $\gamma$ (`gamma=`) the sharpness of the corner:
 
 | Keywords | Shape |
 |---|---|

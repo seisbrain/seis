@@ -1,0 +1,94 @@
+---
+title: "About shared conventions"
+---
+
+The rules every program in seis shares: the notation of the equations in these notes, where receivers are, how catalog uncertainties become standard deviations, the 1D first-arrival travel time, and the differential time table of the relocation programs. The units are those of [Names and units](../user-guide/basics.qmd#names-and-units).
+
+## Notation
+
+Every about note writes its equations with these symbols and defines each again where it uses it.
+
+| Symbol | Meaning | Unit |
+|---|---|---|
+| $\mathbf{x} = (x, y, z)$ | hypocentre: east, north, depth below sea level | m |
+| $t_0$ | origin time | s |
+| $t_k$ | observed arrival time of pick $k$ | s |
+| $T_k(\mathbf{x})$ | predicted travel time to the receiver of pick $k$ | s |
+| $r_k = t_k - t_0 - T_k(\mathbf{x})$ | travel-time residual | s |
+| $w_k$ | weight | dimensionless |
+| $\sigma$ | standard deviation | unit of its quantity |
+| $v$, $v_P$, $v_S$ | velocity | m/s |
+| $\Delta$ | epicentral distance | m |
+| $R$ | hypocentral distance | m |
+| $f$, $\omega = 2\pi f$ | frequency | Hz, rad/s |
+| $\Delta t$ | sample interval | s |
+| $u(t)$, $U(f)$ | a trace and its Fourier transform | |
+| $M_0$ | seismic moment | N·m |
+| $f_c$ | corner frequency | Hz |
+| $t^*$ | attenuation time | s |
+| $\rho$, $\beta$ | density, S velocity at the source | kg/m³, m/s |
+| $\phi$, $i$ | azimuth (clockwise from north), takeoff angle (from the downward vertical) | degrees |
+
+Vectors and matrices are bold; $\log_{10}$ and $\ln$ are the decimal and natural logarithms.
+
+## Receiver elevation
+
+A receiver is placed at the elevation of its channel less the channel's burial depth (`seis.core.stations.receiver_elevation`):
+
+$$
+e_r = e - d,
+$$
+
+where $e$ is the channel's `elevation` (m above sea level) and $d$ its `depth` below the surface (m; missing counts as 0, while a missing elevation gives NaN). The receiver's depth below sea level, on the depth axis of velocity models and grids, is $z_r = -e_r = d - e$. Hypoinverse, NonLinLoc, GrowClust, HypoDD and PyOcto place receivers there; programs with one position per station take that of the station's first channel. `seis.source` takes the hypocentral distance from the receiver, with a missing elevation counted as sea level there:
+
+$$
+R = \sqrt{\Delta^2 + (z + e_r)^2},
+$$
+
+where $z$ is the source depth below sea level (m) and $\Delta$ the epicentral distance (m). HASH's takeoff tables end at the velocity model's first depth instead, where the rays arrive.
+
+## Uncertainties as standard deviations
+
+seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (Hypoinverse, NonLinLoc, magnitudes), 95 % for HypoDD's errors (1.96 standard deviations) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
+
+$$
+\sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
+$$
+
+where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty.
+
+## First-arrival travel time in a 1D model
+
+`seis.core.traveltime.first_arrival` gives the travel time and takeoff angle of the first arrival through the constant-velocity layers of a 1D model (flat earth), from a source at depth $z_s$ to a receiver at depth $z_r \le z_s$, both on the model's depth axis (m below sea level; give $z_r = -e_r$ for a receiver at elevation $e_r$, 0 by default) and not above its first depth. The layers between them, cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$ (m/s). The direct wave has the ray parameter $p$ (s/m) that reaches the epicentral distance $\Delta$,
+
+$$
+\Delta = \sum_j \frac{h_j\, p\, v_j}{\sqrt{1 - p^2 v_j^2}}, \qquad T_\mathrm{direct} = p\,\Delta + \sum_j h_j \frac{\sqrt{1 - p^2 v_j^2}}{v_j},
+$$
+
+found by 200 bisections of $[0, (1 - 10^{-12})/v_\mathrm{max}]$, or $p = 1/v_\mathrm{max}$ if the rays of that interval do not reach $\Delta$; it leaves the source upward at $i = 180^\circ - \arcsin(p\,v_s)$, with $v_s$ the velocity of the layer at the source. At $\Delta = 0$ it is $T = \sum_j h_j / v_j$ and $i = 180^\circ$; with source and receiver at one depth, $T = \Delta / v$ along the faster of the two layers there and $i = 90^\circ$.
+
+The head wave along a layer $n$ of velocity $v_n$, along its top at or below the source, or along its bottom at or above a buried receiver, counts when every layer its two legs cross is slower than $v_n$ and $\Delta$ is at least the critical distance $\sum_j h_j \tan i_j$ over both legs, $\sin i_j = v_j / v_n$:
+
+$$
+T_n = \frac{\Delta}{v_n} + \sum_{j \in \mathcal{S}} h_j \sqrt{v_j^{-2} - v_n^{-2}} + \sum_{j \in \mathcal{R}} h_j \sqrt{v_j^{-2} - v_n^{-2}},
+$$
+
+where $\mathcal{S}$ are the layer pieces between the source and the refracting interface and $\mathcal{R}$ those between the receiver and it; a layer above the source and a receiver at the surface lies in both, which gives the familiar $2h_j$. The first arrival is the smallest of $T_\mathrm{direct}$ and the $T_n$; a head wave leaves the source at $i = \arcsin(v_s / v_n)$ downward, $180^\circ - \arcsin(v_s/v_n)$ upward, or $90^\circ$ from a source on the interface. The function serves the example data and the tests as a ray tracer independent of the programs'.
+
+## Differential times
+
+GrowClust and HypoDD read one table of differential times ([the columns](../user-guide/io.qmd#differential-times)). Its `dt` is the travel time of a phase at a station from event 1 minus that from event 2. From catalog picks (`seis.locate.catalog_differential_times`), with pick times $t_k^{1}$, $t_k^{2}$ and origin times $t_0^{1}$, $t_0^{2}$ of the two events' reference origins,
+
+$$
+\mathrm{dt}_k = (t_k^{1} - t_0^{1}) - (t_k^{2} - t_0^{2}),
+$$
+
+each travel time exact to the nanosecond before it becomes a float; event 1 is the one that comes first in the catalog. The pairs are the events within `max_separation` (m, straight line) of each other with the same phase picked at the same station (the first pick of a station and phase in an event counts), and the weight is $(\lvert w_k^{1} \rvert + \lvert w_k^{2} \rvert)/2$ of the picks' weights, as HypoDD's ph2dt forms it (checked against the ph2dt program, not its manual). A table from elsewhere (`seis.locate.check_differential_times`, cross-correlation times of `seis.waveform.correlation_differential_times`) follows the same sign, which is HypoDD's dt.cc `DT = T1 - T2` [@waldhauser2001, p. 20] and GrowClust's `tdif_fmt` 12. Where the optional `origin_time_correction` $\delta t_\mathrm{OTC}$ is given (HypoDD's dt.cc OTC, a correction to the catalog's origin times), every program uses $\mathrm{dt}_k - \delta t_\mathrm{OTC}$, applied once; catalog times have none. The relocation programs minimise, each in its own norm, the double difference [@waldhauser2000, eq. 4]
+
+$$
+\mathrm{d}r_k^{12} = (\mathrm{dt}_k - \delta t_\mathrm{OTC}) - \big(T_k(\mathbf{x}_1) + \delta t_0^{1} - T_k(\mathbf{x}_2) - \delta t_0^{2}\big),
+$$
+
+the observed minus the predicted travel-time difference, where $T_k(\mathbf{x}_1)$ and $T_k(\mathbf{x}_2)$ are the predicted travel times (s) from the two hypocentres to the receiver and $\delta t_0^{1}$, $\delta t_0^{2}$ the changes (s) of the two origin times from the catalog's.
+
+## References

@@ -1232,7 +1232,7 @@ def relocate_tables(
     shallow: str | None = None,
     legacy_growclust: bool | None = None,
 ):
-    """
+    r"""
     Relocate events given as tables with GrowClust or GrowClust3D.
 
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
@@ -1484,6 +1484,33 @@ def relocate_tables(
     network; a station outside the model is left out there with a
     ``GridFailedWarning`` and here with a `MissingStationWarning`. The
     grids can be saved (``directory=``) and reused across relocations.
+
+    ``standard_error``, ``rms_p`` and ``rms_s`` are root mean squares (s) of an
+    event's final residuals over its good observations (correlation at least
+    ``min_cc``, station within ``max_station_distance``) with events of its own
+    cluster, all, P and S:
+
+    $$
+    r_k = \left(t_k^j - t_k^i\right)^{\mathrm{obs}} - \left[T_k(\mathbf{x}^j)
+    + \delta t^j - T_k(\mathbf{x}^i) - \delta t^i\right],
+    $$
+
+    where $(t_k^j - t_k^i)^{\mathrm{obs}}$ is the observed differential time of
+    event $j$ minus event $i$ (s; ``dt`` less any ``origin_time_correction`` is
+    event 1 minus event 2), $T_k(\mathbf{x})$ the travel time (s) from the relocated
+    hypocentre $\mathbf{x}$ and $\delta t$ the relocation's origin-time offset (s).
+    The uncertainties are unscaled median absolute deviations of the ``n_bootstrap``
+    resampled values $X_b$ (Trugman & Shearer, 2017, eq. 3),
+
+    $$
+    \mathrm{MAD}(X) = \operatorname{med}_b \left\lvert X_b - \operatorname{med}(X)
+    \right\rvert,
+    $$
+
+    of depth (m) and origin time (s), and ``horizontal_uncertainty`` is
+    $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$ (m),
+    from the MADs of latitude and longitude (GrowClust3D: of the projected
+    coordinates). More in [About GrowClust](../about/growclust.qmd#method).
     """
     options = DEFAULTS.collect(locals())
     if not isinstance(events, pd.DataFrame):

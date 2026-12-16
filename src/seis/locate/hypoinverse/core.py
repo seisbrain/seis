@@ -201,7 +201,7 @@ def locate_arrays(
     legacy_hypoinverse141: bool | None = None,
     _debug_input_addresses: bool | None = None,
 ) -> dict[str, np.ndarray]:
-    """
+    r"""
     Locate many events from arrays.
 
     Every setting left ``None`` takes its value from `DEFAULTS`; pass
@@ -362,9 +362,38 @@ def locate_arrays(
     weighting kept); ``n_weighted`` counts the readings with a final
     weight above 0.1 and ``n_s_weighted`` the S among them; ``gap`` and
     ``min_distance`` use the readings with a weight of at least 0.1;
-    ``n_valid`` counts the readings with weight codes 0-3; and ``rms`` is
-    ``sqrt(sum((w * r) ** 2) / sum(w ** 2))`` over the ``pick_weight``
-    ``w`` and ``pick_residual`` ``r`` of the event's readings.
+    ``n_valid`` counts the readings with weight codes 0-3; and ``rms`` is,
+    over the ``pick_weight`` $w_k$ and ``pick_residual`` $r_k$ of the
+    event's readings,
+
+    $$
+    \mathrm{RMS} = \sqrt{\sum_k (w_k r_k)^2 \Big/ \sum_k w_k^2} .
+    $$
+
+    Errors, as Hypoinverse's (``hysol.for``): with the singular values
+    $s_j$ and right singular vectors $\mathbf{v}_j$ of the weighted
+    derivative matrix (``singular_values``), ``covariance`` is
+
+    $$
+    \mathbf{C} = \left(\sigma_r^2 + f\,\mathrm{RMS}^2\right) \sum_j
+    \frac{\mathbf{v}_j \mathbf{v}_j^T}{s_j^2 + \epsilon^2}
+    $$
+
+    with $\sigma_r$ ``reading_error``, $f$ ``rms_error_factor`` and
+    $\epsilon$ ``eigtol`` (a parameter not solved for gets the variance
+    999 km²). ``error_axis_length`` are the square roots $\sqrt{\lambda_i}$
+    of the eigenvalues of its spatial $3 \times 3$ block, with unit
+    eigenvectors $\mathbf{e}_i$ (components east $x$, north $y$, down
+    $z$), and
+
+    $$
+    \mathrm{ERH} = \max_i \sqrt{\lambda_i}\sqrt{e_{i,x}^2 + e_{i,y}^2},
+    \qquad \mathrm{ERZ} = \max_i \sqrt{\lambda_i}\,|e_{i,z}| ,
+    $$
+
+    one standard deviation; these lengths are capped at 99 000 m. The
+    location step and the weights are in
+    [About Hypoinverse](../about/hypoinverse.qmd#method).
 
     Arrays of the right dtype (float64, int64) are used without copying,
     and the models are shared, not copied.

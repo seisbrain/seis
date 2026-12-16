@@ -11,6 +11,133 @@ Background on `seis.pick`; to use it, see [Phase picking](../user-guide/pick.qmd
 - **AIC onset refinement** [@maeda1985], which has no ObsPy counterpart: it cuts a window around a pick and moves the pick to the first sample after the AIC minimum.
 - **First-motion polarity** [@pugh2016], the Bayesian method of Pugh, White and Christie, written from the paper's equations; no code of any implementation was used, and there is no oracle. The Bayesian method of Pugh et al. (2016) is the subject of US patent 11,035,967. `method="sign"` uses FilterPicker's polarity rule instead.
 
+## Method
+
+A trace is the samples $u_i = u(i\,\Delta t)$, $i = 0, \dots, N - 1$, with sample interval $\Delta t$ (s). Windows given in seconds become sample counts, here $n_s$ for `sta` and $n_l$ for `lta`, as described in [How it was made](#how-it-was-made). The formulas are in samples, as the originals compute them.
+
+### Characteristic functions and triggers
+
+**Classic STA/LTA** [@allen1978], as ObsPy's `classic_sta_lta`, is the ratio of the mean squared amplitudes over two windows that both end at sample $i$:
+
+$$
+c_i = \frac{\frac{1}{n_s}\sum_{j=i-n_s+1}^{i} u_j^2}{\frac{1}{n_l}\sum_{j=i-n_l+1}^{i} u_j^2}, \qquad i \ge n_l - 1,
+$$
+
+and 0 before (and where the denominator is 0).
+
+**Recursive STA/LTA** [@withers1998], as ObsPy's `recursive_sta_lta`, replaces the windows with exponentially decaying averages, starting from $s_0 = l_0 = 0$ (sample 0 is not used):
+
+$$
+s_i = \frac{u_i^2}{n_s} + \Big(1 - \frac{1}{n_s}\Big)s_{i-1}, \qquad l_i = \frac{u_i^2}{n_l} + \Big(1 - \frac{1}{n_l}\Big)l_{i-1}, \qquad c_i = \frac{s_i}{l_i},
+$$
+
+with $c_i = 0$ for $i < n_l$, while the long average builds up.
+
+**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$ (samples before the trace count as 0), with $c_i = 0$ for $i < n_s + n_l + 50$. ObsPy adds the sample that leaves each window instead of subtracting it; seis subtracts it.
+
+**Z-detector** [@withers1998], of Swindell and Snell (1977), as ObsPy's `z_detect`: the energy of the $n_s$ samples before each sample, standardized over the trace,
+
+$$
+e_i = \sum_{j=i-n_s}^{i-1} u_j^2 \quad (e_i = 0 \text{ for } i < n_s), \qquad c_i = \frac{e_i - \bar{e}}{\sigma_e},
+$$
+
+where $\bar{e}$ and $\sigma_e$ are the mean and the standard deviation (ddof 0) of $e$ over the whole trace ($c_i = 0$ when $\sigma_e = 0$).
+
+**carlSTAtrig**, Earthworm's trigger [@johnson1995] as ObsPy's `carl_sta_trig`, works on the samples rather than their squares, with means over the samples before $i$ and a long-term mean delayed by one more sample:
+
+$$
+\begin{aligned}
+s_i &= \frac{1}{n_s}\sum_{j=i-n_s}^{i-1} u_j, & l_i &= \frac{1}{n_l}\sum_{j=i-n_l-1}^{i-2} s_j, \\
+s^{r}_i &= \frac{1}{n_s}\sum_{j=i-n_s}^{i-1} \lvert u_j - l_j \rvert, & l^{r}_i &= \frac{1}{n_l}\sum_{j=i-n_l}^{i-1} s^{r}_j,
+\end{aligned}
+\qquad
+c_i = s^{r}_i - \rho\, l^{r}_i - \lvert s_i - l_i \rvert - q,
+$$
+
+where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i = -1$ for $i < n_l$.
+
+**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`on`, `off`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
+
+### FilterPicker
+
+The bands are $n = 0, \dots, N_b$ with corner periods $T_n = r^n\,\Delta t$, where $r$ is `period_ratio` (2 in the paper) and $N_b$ the smallest integer with $T_{N_b} \ge T_\mathrm{filter}$ (`filter_window`, s). With $w_n = T_n / 2\pi$, $C^{HP}_n = w_n / (w_n + \Delta t)$ and $C^{LP}_n = \Delta t / (w_n + \Delta t)$, each band is two one-pole high-pass filters and one one-pole low-pass filter [@lomax2012, eqs. 3–5, eq. 5 as corrected in its erratum]:
+
+$$
+\begin{aligned}
+Y^{HP1}_n(i) &= C^{HP}_n\big[Y^{HP1}_n(i-1) + u_i - u_{i-1}\big], \\
+Y^{HP2}_n(i) &= C^{HP}_n\big[Y^{HP2}_n(i-1) + Y^{HP1}_n(i) - Y^{HP1}_n(i-1)\big], \\
+Y_n(i) &= Y_n(i-1) + C^{LP}_n\big[Y^{HP2}_n(i) - Y_n(i-1)\big],
+\end{aligned}
+$$
+
+with the filter states 0 at the start and $u_{-1}$ the mean of the samples in the first $T_\mathrm{long}$ (`long_window`, s). The paper applies eq. 3 to the first difference of eq. 2, which differences twice; seis, as filterpicker 1.1.0, differences once (see [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-pick/PORTING.md)). The characteristic function of a band compares its envelope with its running mean and standard deviation, and the summary function is their maximum [@lomax2012, eqs. 1, 6, 7]:
+
+$$
+E_n(i) = Y_n(i)^2, \qquad F_n(i) = \frac{E_n(i) - \langle E_n \rangle(i-1)}{\langle \sigma(E_n) \rangle(i-1)}, \qquad F(i) = \max_n F_n(i),
+$$
+
+where a running average is $\langle S \rangle(i) = C\,\langle S \rangle(i-1) + (1 - C)\,S(i)$ with $C = 1 - \Delta t / T_\mathrm{long}$, and $\langle \sigma(E_n) \rangle$ is the square root of the running average of $\big(E_n(i) - \langle E_n \rangle(i)\big)^2$. As in filterpicker 1.1.0, $F_n$ below 1 is set to 0, and $F_n$ above $5 S_1$ is set to $5 S_1$ (with $E_n$ reduced to match before it enters the averages); $F$ is 0 over the first $T_\mathrm{long}$, where no trigger counts.
+
+A trigger is a sample where $F(i) > S_1$ (`trigger_threshold`); its band $k$ is the lowest with $F_k(i) > S_1$. It becomes a pick when the integral of $F$ over the next $T_\mathrm{up}$ (`up_window`, $n_\mathrm{up}$ samples) exceeds $S_2\,T_\mathrm{up}$ (`pick_threshold`) [@lomax2012, p. 536]:
+
+$$
+\sum_{j=i}^{i+n_\mathrm{up}-1} F(j) > S_2\, n_\mathrm{up}.
+$$
+
+The pick is the last sample before the trigger where $F_k$ was below its running average $\langle F_k \rangle$ (held between 0.5 and $S_1/2$), and its uncertainty is $\max(t_\mathrm{trig} - t_\mathrm{pick},\ T_k/40,\ \Delta t)$ (s). No new pick is made until $F$ drops below 2. The polarity is the sign of the sum $S$ of the first differences of $Y_k$ from the pick to the trigger when $\lvert S \rvert$ exceeds 0.66 times the sum of their magnitudes, and undecidable otherwise.
+
+### Baer–Kradolfer
+
+As ObsPy's `pk_baer` [@baer1987], the envelope of sample $i$ combines the amplitude and its time derivative,
+
+$$
+E_i = \big(u_i^2 + \omega_i\,\dot{u}_i^2\big)^2, \qquad \dot{u}_i = \frac{u_i - u_{i-1}}{\Delta t}, \qquad \omega_i = \frac{\sum_j u_j^2}{\sum_j \dot{u}_j^2},
+$$
+
+with the sums accumulated over the samples before $i$ (`pk_mbaer.c` counts most of those of `noise_window` twice, and seis keeps that). The characteristic function is $c_i = (E_i - \mu)/\sigma$, where $\mu$ and $\sigma$ are the mean and the standard deviation (ddof 0) of $E$ over the earlier samples of the first two `noise_window` and those where $c$ was below `update_threshold`. A trigger starts where $c_i$ exceeds `trigger_threshold` (after the first two `noise_window`) and is the pick if it lasts at least `min_up` with no drop below the threshold longer than `max_down`. The polarity is the sign of $u_i - u_{i-1}$ at the pick. Its `strength` is the largest amplitude in `amplitude_window` after the pick divided by the largest before it.
+
+### AR-AIC
+
+As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`order_p`, `order_s`) fitted by Burg's method to the first $L$ samples of the search window (`window_p`, `window_s`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
+
+$$
+e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2.
+$$
+
+The onset is $\hat{k} - L$, where $\hat{k}$ minimizes, over samples with both errors positive,
+
+$$
+C(k) = -\ln\big[\sigma_f^2(k)\big]^2 - \ln\big[\sigma_b^2(k)\big]^2.
+$$
+
+This is the criterion of ObsPy's `arpicker.c`, on two windows of $L$ samples next to $k$ rather than on the whole segments before and after it. ObsPy predicts $w_i$ from $w_{i-j+1}$, $j = 1, \dots, M$, which includes $w_i$ itself, and accepts only $C(k) < 0$; `legacy_obspy=True` restores both.
+
+### AIC onset refinement
+
+The window of $n$ samples around a pick, $u_1, \dots, u_n$ (numbered from 1 here), is split at each $k$ by the AIC of Maeda [@maeda1985], as ObsPy's `aic_simple`:
+
+$$
+\mathrm{AIC}(k) = k \ln \operatorname{var}(u_1, \dots, u_k) + (n - k - 1) \ln \operatorname{var}(u_{k+1}, \dots, u_n),
+$$
+
+with variances of ddof 0. The new pick is sample $\hat{k} + 1$, the first after the split $\hat{k}$ with the smallest finite AIC among $2 \le k \le n - 2$. Maeda's eq. 2 has $(n - k)$ in the second term and constants that do not move the minimum; `aic_simple` and seis have $(n - k - 1)$.
+
+### Polarity probability
+
+For an onset at time $t$, the probability of an up first motion is [@pugh2016, eq. 8]
+
+$$
+P_+(t) = \frac{1}{2}\left[1 + \operatorname{erf}\!\left(\frac{\mathrm{pol}(t)\,\Delta(t)}{2\sigma}\right)\right],
+$$
+
+where $\mathrm{pol}(t)\,\Delta(t)$ is the signed amplitude change from the turning point of the trace before $t$ to the one after it ($\mathrm{pol} = +1$ when the next turning point is a maximum, $-1$ when a minimum; the trace is linear between samples) and $\sigma$ is the standard deviation of the noise, in the data's units. The onset time is normal with mean $\mu = \tau + \delta\,\sigma_\tau$ and standard deviation $\sigma_\tau$, where $\tau$ is the pick time, $\sigma_\tau$ its uncertainty (s) and $\delta$ is `pick_offset`, the paper's shift $\delta t = -\delta\,\sigma_\tau$ [@pugh2016, eq. 18]. Marginalizing over it within ten standard deviations [@pugh2016, eqs. 9–14] gives
+
+$$
+p_+ = \frac{\int_{\mu - 10\sigma_\tau}^{\mu + 10\sigma_\tau} P_+(t)\,\varphi(t)\,\mathrm{d}t}{\int_{\mu - 10\sigma_\tau}^{\mu + 10\sigma_\tau} \varphi(t)\,\mathrm{d}t}, \qquad \varphi(t) = \frac{1}{\sqrt{2\pi}\,\sigma_\tau}\, e^{-(t-\mu)^2 / 2\sigma_\tau^2}, \qquad p_- = 1 - p_+,
+$$
+
+the `p_up` and `p_down` of `polarity`; the denominator makes $p_+ + p_- = 1$ exactly where the paper has $\approx 1$ (eqs. 15–16). The polarity is positive when $p_+ \ge q$ and $p_+ > p_-$, negative when $p_- \ge q$ and $p_- > p_+$, and undecidable otherwise, where $q$ is `min_probability` [@pugh2016, eq. 17]. How seis evaluates these and the choices it makes are in [First-motion polarity](#first-motion-polarity).
+
 ## How it was made
 
 The Rust crate `seis-pick` translates both originals into double precision; traces run in parallel, with results identical for any number of threads. Windows given in seconds become samples by rounding, except in AR-AIC, which truncates as `arpicker.c` does, and FilterPicker, which rounds as filterpicker 1.1.0's `_sec2sample` does.
@@ -23,7 +150,7 @@ On a long trace, `trigger_onset_arrays` costs about as much as ObsPy's `trigger_
 
 ## First-motion polarity
 
-The probability of an up first motion is, for an onset at time $t$, $\tfrac12\big(1+\operatorname{erf}(\mathrm{pol}(t)\,\Delta(t)/(2\sigma))\big)$ (eq. 8 of @pugh2016): $\Delta(t)$ is the absolute amplitude change between the turning points of the trace before and after $t$, $\mathrm{pol}(t)$ is $+1$ if the next turning point is a maximum and $-1$ if a minimum, and $\sigma$ is the standard deviation of the noise. Marginalizing over a normal onset time with the pick's uncertainty as its standard deviation (eqs. 9–14), out to ten standard deviations, gives `p_up`, and `p_down = 1 - p_up` (eqs. 15–16). The pick is `"positive"` if `p_up` is at least `min_probability` and greater than `p_down`, `"negative"` likewise, and `"undecidable"` otherwise (eq. 17). Choices where the paper leaves room:
+The equations are in [Polarity probability](#polarity-probability). Choices where the paper leaves room:
 
 - The trace is linear between samples, so $\mathrm{pol}\,\Delta$ is constant from one sample to the next, and the integral over the onset time is an exact sum of normal masses over those steps. Flat steps take the direction of the next change. The sum is normalized by the mass within the ten standard deviations.
 - $\sigma$ is the standard deviation (ddof 0) of the `noise_window` of samples before the window over the onset time. A constant noise window gives $\sigma = 0$: certainty wherever the trace changes.

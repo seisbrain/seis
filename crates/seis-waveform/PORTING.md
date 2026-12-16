@@ -88,7 +88,7 @@ The seis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`
 | 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
 | 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
 | 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
-| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
+| 1 x 1e6 | trim with padding | 0.0007 | 0.0011 | 0.0004 | 0.0005 | 0.0007 | 0.0008 |
 | 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
 | 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
 | 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
@@ -97,7 +97,7 @@ The seis columns are given on one thread and on all threads (`RAYON_NUM_THREADS`
 | 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
 | 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
 | 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
-| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
+| 500 x 1e5 | trim with padding | 0.0743 | 0.2465 | 0.1710 | 0.0620 | 0.0524 | 0.0402 |
 | 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
 
 How the work is scheduled:
@@ -111,5 +111,6 @@ How the work is scheduled:
 Where seis is not faster:
 
 - `normalize` of one trace in place, on one thread, ties with ObsPy (0.9 to 1.0 ms against 0.9 ms across runs). Both are bound by the division of every sample (wider SIMD does not help: measured 0.47 ms with SSE2, AVX2 or AVX-512 for 10^6 samples), and finding the peak takes one pass.
-- `trim` with padding of one trace in place ties with ObsPy (0.5 to 0.6 ms each across runs): both make one copy.
-- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s); with all threads it is faster. ObsPy pads one trace at a time, so each old array is freed before the next one is allocated and the allocator reuses the memory. seis builds every padded trace in one call before any input is released, so the 400 MB of output is fresh memory, and touching it costs about 100,000 page faults (about 1 µs each; counted with `getrusage`). A trim without padding, in place, makes no copy at all: the data are views, as in ObsPy.
+- `trim` with padding of one trace in place ties with ObsPy (0.5 to 0.7 ms each across runs): both make one copy.
+
+An in-place `trim` of many traces runs in batches (`seis.waveform._core._batches`): each batch holds at least one trace per thread of the pool and 4 MiB of data per thread. The new data of a batch are made after the old data of the batches before it are released, as ObsPy does trace by trace, so the allocator reuses that memory. Before, seis built every padded trace before releasing any input: the 400 MB of output was fresh memory, and touching it cost about 100,000 page faults (about 1 µs each; counted with `getrusage`), which made the in-place trim of 500 traces slower than ObsPy on one thread (0.14 s against 0.07 s). The outputs are also allocated on the calling thread, not in the pool's threads, whose separate heaps gave the memory back to the system after each call. A trim without padding, in place, makes no copy at all: the data are views, as in ObsPy.

@@ -257,7 +257,7 @@ Best of 5 runs, wall clock, seconds, on 16 CPUs (`crates/seis-waveform/benches/b
 | 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 | 0.0006 | 0.0006 |
 | 1 x 1e6 | integrate | 0.0043 | 0.0050 | 0.0013 | 0.0013 | 0.0010 | 0.0010 |
 | 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0005 | 0.0010 | 0.0003 |
-| 1 x 1e6 | trim with padding | 0.0005 | 0.0009 | 0.0004 | 0.0004 | 0.0006 | 0.0006 |
+| 1 x 1e6 | trim with padding | 0.0007 | 0.0011 | 0.0004 | 0.0005 | 0.0007 | 0.0008 |
 | 1 x 1e6 | merge (gaps, overlaps) | 0.0017 | 0.0023 | 0.0005 | 0.0005 | 0.0008 | 0.0008 |
 | 500 x 1e5 | detrend linear | 1.1013 | 1.2922 | 0.2306 | 0.0693 | 0.1045 | 0.0292 |
 | 500 x 1e5 | detrend demean | 0.2344 | 0.4247 | 0.1736 | 0.0688 | 0.0466 | 0.0325 |
@@ -266,14 +266,15 @@ Best of 5 runs, wall clock, seconds, on 16 CPUs (`crates/seis-waveform/benches/b
 | 500 x 1e5 | differentiate | 0.1839 | 0.3363 | 0.1731 | 0.0702 | 0.0364 | 0.0311 |
 | 500 x 1e5 | integrate | 0.3122 | 0.4644 | 0.1968 | 0.0671 | 0.0561 | 0.0314 |
 | 500 x 1e5 | normalize | 0.0732 | 0.2245 | 0.1694 | 0.0548 | 0.0587 | 0.0315 |
-| 500 x 1e5 | trim with padding | 0.0731 | 0.2270 | 0.1611 | 0.0544 | 0.1448 | 0.0569 |
+| 500 x 1e5 | trim with padding | 0.0743 | 0.2465 | 0.1710 | 0.0620 | 0.0524 | 0.0402 |
 | 500 x 1e5 | merge (gaps, overlaps) | 0.2455 | 0.2877 | 0.1497 | 0.0583 | 0.1330 | 0.0446 |
 
 Where seis is not faster:
 
 - `normalize` of one trace in place, on one thread, ties with ObsPy: both are bound by the division of every sample.
 - `trim` with padding of one trace in place ties with ObsPy: both make one copy.
-- `trim` with padding of 500 traces in place is slower on one thread (0.14 s against 0.07 s) and faster with all threads: seis builds every padded trace before any input is released, so the output is fresh memory and costs page faults. A trim without padding makes no copy: the data are views, as in ObsPy.
+
+An in-place `trim` of many traces runs in batches, so each batch's new data reuse the memory of the old data of the batches before it, as ObsPy's trace-by-trace trim does; a trim without padding makes no copy: the data are views, as in ObsPy.
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows. How the work is scheduled across threads is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-waveform/PORTING.md#speed).
 

@@ -43,7 +43,11 @@ bp.show(bp.case_figure, "inventory", "remove_response")
 print(bp.case_table("inventory", "remove_response"))
 ```
 
-Most of the gain is evaluating the response. A profile of ObsPy on ten of these traces puts 98% of its time in evalresp's evaluation of the response (`_call_eval_resp_for_frequencies`): 360,001 frequencies for the FFT of each one-hour trace, through stages that include up to eleven FIR filters, repeated for every trace. seis evaluates FIR stages on the uniform FFT grid with a chirp-z transform, in O((m + n) log(m + n)) for m taps and n frequencies instead of the O(mn) of a direct sum, and evaluates a stage shared by several channels once per call. That gives 148× on one thread; running the traces in parallel takes it to 290× on 16.
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("inventory", "remove_response", "Most of the gain is evaluating the response. A profile of ObsPy on ten of these traces puts 98% of its time in evalresp's evaluation of the response (`_call_eval_resp_for_frequencies`): 360,001 frequencies for the FFT of each one-hour trace, repeated for every trace. The two responses have six and eleven stages: poles and zeros, then digital filters of up to 400 taps (four FIR stages in one, nine coefficient stages in the other). seis evaluates FIR stages of 48 taps or more on the uniform FFT grid with a chirp-z transform, in O((m + n) log(m + n)) for m taps and n frequencies instead of the O(mn) of a direct sum, and evaluates a stage shared by several channels once per call. That gives {one} on one thread; running the traces in parallel takes it to {all} on {threads}."))
+```
 
 ## Read StationXML
 

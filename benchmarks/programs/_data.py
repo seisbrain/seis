@@ -30,10 +30,11 @@ def cached(key: str, make: Callable[[], Any]) -> Any:
 def events(n_events: int, n_stations: int = 16, *, cluster: bool = False):
     """
     `seis.examples.make_synthetic` with ``n_events`` events
-    (0.01 s of pick noise). With ``cluster`` the events fill a sphere whose
-    volume grows with their number (170 m times the cube root of the
-    count, as the HypoDD oracle test's 500 events), so that relocation
-    finds neighbours at every size.
+    (0.01 s of pick noise). With ``cluster`` the events spread over a
+    horizontal radius that grows with the cube root of their number
+    (170 m times it, as the HypoDD oracle test's 500 events), in the
+    generator's fixed depth range, so that relocation finds neighbours at
+    every size.
     """
     kw = {"event_radius": 170.0 * n_events ** (1 / 3)} if cluster else {}
 

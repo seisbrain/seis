@@ -21,6 +21,7 @@ import matplotlib as mpl
 import matplotlib.figure
 import matplotlib.pyplot as plt
 import matplotlib.ticker
+import numpy as np
 import pandas as pd
 
 from benchmarks import harness
@@ -99,6 +100,10 @@ def machine() -> dict:
     return json.loads((data_dir() / "machine.json").read_text())
 
 
+def _load(value) -> str:
+    return "unknown" if value is None else f"{value:.1f}"
+
+
 def raw(program: str) -> pd.DataFrame:
     """The raw rows of ``program``: one per timed repetition and scope."""
     return pd.read_csv(data_dir() / f"{program}.csv", keep_default_na=False).assign(
@@ -163,6 +168,7 @@ def speedups() -> pd.DataFrame:
             continue
         s = summary(program)
         threaded = getattr(mod, "ORIGINAL_THREADED", False)
+        quick = machine()["programs"].get(program, {}).get("quick", False)
         for case, spec in mod.CASES.items():
             c = s[s["case"] == case]
             if not len(c):
@@ -171,20 +177,24 @@ def speedups() -> pd.DataFrame:
             size = realistic(c, spec)
             scope = _reference_scope(c)
             ref = _median(c, "original", scope, 1, size)
+            # A threaded original (PyOcto) runs on as many threads.
+            ref_all = _median(c, "original", scope, n, size) if threaded else ref
+            label = (
+                mod.TITLE
+                if len(mod.CASES) == 1
+                else f"{mod.TITLE}: {spec.label or case}"
+            )
             rows.append(
                 {
                     "program": mod.TITLE,
                     "case": spec.label or case,
-                    "label": mod.TITLE
-                    if len(mod.CASES) == 1
-                    else f"{mod.TITLE}: {spec.label or case}",
+                    "label": label + (" (quick run)" if quick else ""),
                     "size": f"{size:,} {spec.unit}",
                     "reference": scope,
                     "original_s": ref,
+                    "original_all_s": ref_all,
                     "one": ref / _median(c, "seis", "call", 1, size),
-                    # A threaded original (PyOcto) runs on as many threads.
-                    "all": _median(c, "original", scope, n if threaded else 1, size)
-                    / _median(c, "seis", "call", n, size),
+                    "all": ref_all / _median(c, "seis", "call", n, size),
                     "threads": n,
                 }
             )
@@ -217,6 +227,21 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     the right are faster than the original, to the left slower."""
     t = THEMES[theme]
     df = speedups().iloc[::-1].reset_index(drop=True)
+    finite = df[["one", "all"]].to_numpy() if len(df) else np.empty((0, 2))
+    finite = finite[np.isfinite(finite)]
+    if not finite.size:
+        fig, ax = plt.subplots(figsize=(7.0, 1.5), layout="constrained")
+        ax.text(
+            0.5,
+            0.5,
+            "No comparable measurements",
+            ha="center",
+            va="center",
+            color=t["text"],
+            transform=ax.transAxes,
+        )
+        ax.set_axis_off()
+        return fig
     n = len(df)
     fig, ax = plt.subplots(figsize=(7.0, 0.36 * n + 1.3), layout="constrained")
     h = 0.36
@@ -245,8 +270,8 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     ax.set_yticks(df.index, df["label"])
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="y", visible=False)
-    lo = min(df[["one", "all"]].min().min(), 0.5)
-    hi = max(df[["one", "all"]].max().max(), 2)
+    lo = min(finite.min(), 0.5)
+    hi = max(finite.max(), 2)
     ax.set_xlim(lo / 3, hi * 4)
     ax.xaxis.set_major_formatter(mpl.ticker.FuncFormatter(lambda x, _: _times(x)))
     ax.set_xlabel("speedup over the original (log scale)")
@@ -416,10 +441,11 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
             ax.axhline(
                 ref, color=t["original"], linewidth=1.5, label=f"{name}, 1 thread"
             )
-            # Room above the line, which autoscaling ignores.
-            lo, hi = ax.get_ylim()
-            ax.set_ylim(lo, max(hi, ref * 2))
         _log_axes(ax, x_count=False)
+        if len(theirs) <= 1 and math.isfinite(ref):
+            # Room for the reference line, which autoscaling ignores.
+            bottom = min(lo.min(), (base / d.index).min()) / 1.5
+            ax.set_ylim(bottom, max(hi.max(), ref) * 2)
         ax.set_xscale("log", base=2)
         ax.set_xticks(list(d.index), [str(i) for i in d.index])
         ax.xaxis.set_minor_locator(mpl.ticker.NullLocator())
@@ -500,13 +526,46 @@ def load_note(program: str) -> str:
         return ""
     text = (
         f"Measured {run['date'][:10]}; 1-minute load average "
-        f"{run['load_start']:.1f} at the start, {run['load_end']:.1f} at the end"
+        f"{_load(run['load_start'])} at the start, {_load(run['load_end'])} at the end"
     )
     if run.get("under_load"):
         text += " (**measured under load**: other work was running)"
     if run.get("quick"):
         text += " (**quick run**: small sizes, 2 repetitions)"
     return text + "."
+
+
+def why(program: str, case: str, text: str) -> str:
+    """``text`` with the case's numbers filled in from the data:
+    ``{one}`` and ``{all}`` (speed-ups on one and on all threads, as in
+    the summary), ``{threads}``, and ``{original_per}`` and ``{seis_per}``
+    (the original's and seis's one-thread time per unit of the case's
+    size, at the realistic size)."""
+    mod = _program(program)
+    spec = mod.CASES[case]
+    s = summary(program)
+    c = s[s["case"] == case]
+    size = realistic(c, spec)
+    every = speedups()
+    r = every[
+        (every["program"] == mod.TITLE) & (every["case"] == (spec.label or case))
+    ].iloc[0]
+    seis1 = _median(c, "seis", "call", 1, size)
+    return text.format(
+        one=_times(r["one"]),
+        all=_times(r["all"]),
+        threads=int(r["threads"]),
+        original_per=_seconds(float(f"{r['original_s'] / size:.2g}")),
+        seis_per=_seconds(float(f"{seis1 / size:.2g}")),
+    )
+
+
+def _ref_seconds(r: dict) -> str:
+    """The original's time; for a threaded original also on all threads."""
+    one = f"{r['original_s']:.4g}"
+    if r["original_all_s"] == r["original_s"] or not math.isfinite(r["original_all_s"]):
+        return one
+    return f"{one} (1 thread), {r['original_all_s']:.4g} ({r['threads']} threads)"
 
 
 def speedup_table() -> str:
@@ -517,7 +576,7 @@ def speedup_table() -> str:
         f"<td>{html.escape(r['program'])}</td><td>{html.escape(r['case'])}</td>"
         f"<td>{html.escape(r['size'])}</td>"
         f"<td>{'own run' if r['reference'] == 'native' else 'Python call'}</td>"
-        f"<td>{r['original_s']:.4g}</td><td>{_times(r['one'])}</td><td>{_times(r['all'])}</td>"
+        f"<td>{_ref_seconds(r)}</td><td>{_times(r['one'])}</td><td>{_times(r['all'])}</td>"
         "</tr>"
         for r in df.to_dict("records")
     )
@@ -534,46 +593,73 @@ def speedup_table() -> str:
     )
 
 
-def _commits(runs) -> str:
-    """The commits measured: one, or each with its programs."""
+def _commit(r: dict) -> str:
+    label = f"commit {r['commit'][:10]}"
+    if r.get("dirty"):
+        label += " with uncommitted changes"
+    if r.get("package", "seis") != "seis":
+        label += f" (when the package was still named {r['package']})"
+    return label
+
+
+def _per_run(runs: dict, describe) -> str:
+    """``describe(run)`` if every program gives the same, else each value
+    with its programs."""
     by: dict[str, list[str]] = {}
-    for name, r in runs:
-        label = f"commit {r['commit'][:10]}"
-        if r.get("dirty"):
-            label += " with uncommitted changes"
-        if r.get("package", "seis") != "seis":
-            label += f" (when the package was still named {r['package']})"
-        by.setdefault(label, []).append(_program(name).TITLE)
+    for name, r in runs.items():
+        by.setdefault(describe(r), []).append(_program(name).TITLE)
     if len(by) == 1:
         return next(iter(by))
     return "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items())
 
 
 def machine_table() -> str:
-    """The machine and software of the measurements, as Markdown."""
-    m = machine()["machine"]
-    p = m["packages"]
+    """The machine and software of the measurements, as Markdown: one value
+    per row, or each value with the programs measured with it."""
+    runs = machine()["programs"]
+    if not runs:
+        return ""
+
+    def field(name, default="unknown"):
+        return lambda r: r["machine"].get(name) or default
+
+    def packages(r):
+        p = r["machine"]["packages"]
+        return ", ".join(f"{k} {v}" for k, v in p.items() if v is not None)
+
     rows = [
-        ("CPU", f"{m['cpu']}, {m['logical_cpus']} logical CPUs"),
-        ("Memory", f"{m['memory_gb']} GB"),
-        ("OS", m["os"]),
-        ("seis", f"{_commits(machine()['programs'].items())}, release build"),
-        ("Python", m["python"]),
-        ("Rust", m["rust"] or "unknown"),
-        ("gfortran (originals)", m["gfortran"] or "unknown"),
-        ("Julia (SeisDvv.jl)", m["julia"] or "not installed"),
         (
-            "Python packages",
-            ", ".join(f"{k} {v}" for k, v in p.items() if v is not None),
+            "CPU",
+            lambda r: (
+                f"{r['machine']['cpu']}, {r['machine']['logical_cpus']} logical CPUs"
+            ),
         ),
+        ("Memory", lambda r: f"{r['machine']['memory_gb']} GB"),
+        ("OS", field("os")),
+        ("seis", lambda r: _commit(r) + ", release build"),
+        ("Python", field("python")),
+        ("Rust", field("rust")),
+        ("gfortran (originals)", field("gfortran")),
+        ("Julia (SeisDvv.jl)", field("julia", "not installed")),
+        ("Python packages", packages),
     ]
-    runs = machine()["programs"].values()
-    if runs:
-        dates = sorted(r["date"][:10] for r in runs)
-        loads = [x for r in runs for x in (r["load_start"], r["load_end"])]
-        span = dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
-        load = f"1-minute load average {min(loads):.1f} to {max(loads):.1f}"
-        if any(r.get("under_load") for r in runs):
-            load += "; some programs were **measured under load** (see their pages)"
-        rows.append(("Measured", f"{span}; {load}"))
-    return "| | |\n|---|---|\n" + "".join(f"| {k} | {v} |\n" for k, v in rows)
+    table = [(k, _per_run(runs, f)) for k, f in rows]
+    dates = sorted(r["date"][:10] for r in runs.values())
+    loads = [
+        x
+        for r in runs.values()
+        for x in (r["load_start"], r["load_end"])
+        if x is not None
+    ]
+    span = dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
+    load = (
+        f"1-minute load average {min(loads):.1f} to {max(loads):.1f}"
+        if loads
+        else "load average unknown"
+    )
+    if any(r.get("under_load") for r in runs.values()):
+        load += "; some programs were **measured under load** (see their pages)"
+    if any(r.get("quick") for r in runs.values()):
+        load += "; some are **quick runs** (see their pages)"
+    table.append(("Measured", f"{span}; {load}"))
+    return "| | |\n|---|---|\n" + "".join(f"| {k} | {v} |\n" for k, v in table)

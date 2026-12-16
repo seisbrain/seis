@@ -94,14 +94,30 @@ def worker(args) -> None:
     print(json.dumps(rows))
 
 
-def load() -> float:
-    return os.getloadavg()[0]
+#: Thread-count variables of the libraries both sides may use (BLAS and
+#: OpenMP under NumPy and SciPy, Julia), set to the measurement's threads,
+#: so an original measured on one thread does not use more through them.
+THREAD_VARIABLES = (
+    "RAYON_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "JULIA_NUM_THREADS",
+)
+
+
+def load() -> float | None:
+    """The 1-minute load average, where the system reports one."""
+    try:
+        return os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return None
 
 
 def run_one(name, case, size, impl, threads, reps, budget, min_reps) -> list[dict]:
     """One measurement in a worker process; a failure becomes one row with
     its status."""
-    env = dict(os.environ, RAYON_NUM_THREADS=str(threads))
+    env = dict(os.environ, **dict.fromkeys(THREAD_VARIABLES, str(threads)))
     command = [
         sys.executable,
         "-I",
@@ -173,7 +189,10 @@ def run_program(name: str, args, ncpu: int) -> dict:
         absent = missing
         if impl == "original" and hasattr(mod, "missing_case"):
             absent = absent or mod.missing_case(case)
-        if impl == "original" and absent:
+        # A program whose inputs come from a run of the original (its
+        # control file) cannot measure seis without it either.
+        needs = impl == "original" or getattr(mod, "NEEDS_ORIGINAL", False)
+        if needs and absent:
             rows.append(dict(base, status=f"missing: {absent}"))
             continue
         print(f"{name} {case} {size} {impl} {threads}", flush=True)
@@ -182,10 +201,10 @@ def run_program(name: str, args, ncpu: int) -> dict:
     end = load()
     path = args.out / f"{name}.csv"
     with path.open("w", newline="") as f:
-        out = csv.DictWriter(f, COLUMNS)
+        out = csv.DictWriter(f, COLUMNS, lineterminator="\n")
         out.writeheader()
         for r in rows:
-            r = dict(r, load_start=f"{start:.2f}", load_end=f"{end:.2f}")
+            r = dict(r, load_start=_load_text(start), load_end=_load_text(end))
             if isinstance(r.get("seconds"), float):
                 r["seconds"] = f"{r['seconds']:.6g}"
             out.writerow({c: r.get(c, "") for c in COLUMNS})
@@ -193,11 +212,16 @@ def run_program(name: str, args, ncpu: int) -> dict:
     return {
         "date": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "quick": args.quick,
-        "load_start": round(start, 2),
-        "load_end": round(end, 2),
+        "load_start": None if start is None else round(start, 2),
+        "load_end": None if end is None else round(end, 2),
         "under_load": args.under_load,
         **code_version(),
+        "machine": machine(ncpu),
     }
+
+
+def _load_text(value: float | None) -> str:
+    return "" if value is None else f"{value:.2f}"
 
 
 def _first_line(command: list[str]) -> str | None:
@@ -286,7 +310,9 @@ def main() -> None:
     ncpu = harness.cpu_count()
     meta_path = args.out / "machine.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    meta["machine"] = machine(ncpu)
+    # Each program's entry records the machine it ran on, so a partial
+    # rerun elsewhere is not attributed to this one.
+    meta.pop("machine", None)
     meta.setdefault("programs", {})
     with tempfile.TemporaryDirectory(prefix="seis-bench-") as cache:
         # Inputs made once and shared by the workers (`programs._data`).

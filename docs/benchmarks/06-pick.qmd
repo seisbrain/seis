@@ -43,7 +43,11 @@ bp.show(bp.case_figure, "pick", "filterpicker")
 print(bp.case_table("pick", "filterpicker"))
 ```
 
-FilterPicker 1.1.0 is pure Python. A profile puts 91% of its time in `_loopOverBands`, a Python loop over every sample of every band: 2.9 million iterations for one hour at 100 Hz. seis runs the same recursion compiled, about 28 ms per trace on one thread (198×). With 16 threads it runs the ten traces at once (1,081×).
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("pick", "filterpicker", 'FilterPicker 1.1.0 is pure Python. A profile puts 91% of its time in `_loopOverBands`, a Python loop over every sample of every band: 2.9 million iterations for one hour at 100 Hz. seis runs the same recursion compiled, about {seis_per} per trace on one thread ({one}). With {threads} threads it runs the ten traces at once ({all}).'))
+```
 
 ## Classic STA/LTA
 

@@ -43,7 +43,11 @@ bp.show(bp.case_figure, "waveform", "detrend")
 print(bp.case_table("waveform", "detrend"))
 ```
 
-Linear detrending is 16× faster on one thread and 56× on 16 threads. ObsPy's `detrend("linear")` calls `scipy.signal.detrend`, which builds a 100,000 × 2 design matrix for each trace and solves it with a general least-squares routine (an SVD). seis computes the line from two sums in one pass.
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("waveform", "detrend", 'Linear detrending is {one} faster on one thread and {all} on {threads}. ObsPy\'s `detrend("linear")` calls `scipy.signal.detrend`, which builds a design matrix of the trace\'s length by 2 for each trace and solves it with a general least-squares routine (an SVD). seis computes the mean and the slope with plain sums and subtracts the line.'))
+```
 
 ## Taper 5% hann
 

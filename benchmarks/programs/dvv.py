@@ -55,24 +55,24 @@ def setup(case, size):
     ref, cur = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, size), noise=0.2, duration=199.95, seed=1
     )
-    return ref.data, np.array([t.data for t in cur])
+    return ref.data, np.array([t.data for t in cur]), _params(case)
 
 
 def run_seis(case, inputs, threads):
-    reference_trace, current = inputs
+    reference_trace, current, params = inputs
     func = getattr(wf, f"{case}_arrays")
-    func(reference_trace, current, RATE, lag_window=LAG_WINDOW, **_params(case))
+    func(reference_trace, current, RATE, lag_window=LAG_WINDOW, **params)
 
 
 def run_original_batch(case, inputs, threads, reps):
-    reference_trace, current = inputs
+    reference_trace, current, params = inputs
     job = dict(
         method=case,
         reference=reference_trace,
         current=current,
         sampling_rate=RATE,
         start_lag=0.0,
-        params=dict(lag_window=LAG_WINDOW, **_params(case)),
+        params=dict(lag_window=LAG_WINDOW, **params),
     )
     results = reference.run([job] * (reps + 1), repeat=1)
     return [{"native": r["elapsed"]} for r in results[1:]]

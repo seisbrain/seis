@@ -15,7 +15,7 @@ sys.path.insert(0, str(top))
 from benchmarks import plots as bp
 ```
 
-seis's drop-in `OctoAssociator` (`seis.associate.octo`) against the original `pyocto` 0.2.2, both through PyOcto's own API, on the synthetic picks of PyOcto's benchmark (a 10 × 10 station grid over 2° × 2°, events over one day, picks detected with a probability that falls off with distance, timing errors, and half as many false picks as true ones), with a 0D and a 1D velocity model. PyOcto is threaded too: both run with the same thread count (`n_threads` for PyOcto). The associator is built before timing (the 1D model reads its travel-time table).
+seis's drop-in `OctoAssociator` (`seis.associate.octo`) against the original `pyocto` 0.2.2, both through PyOcto's own API, on the synthetic picks of PyOcto's benchmark (a 10 × 10 station grid over 2° × 2°, events over one day, picks detected with a probability that falls off with distance, timing errors, and half as many false picks as true ones), with a 0D and a 1D velocity model. PyOcto is threaded too: both run with the same thread count (`n_threads` for PyOcto). The velocity model objects are made before timing; building the associator and associating are timed, for both, including whatever the 1D model reads from its travel-time table when it is used.
 
 Original: pyocto 0.2.2 (C++, threaded).
 

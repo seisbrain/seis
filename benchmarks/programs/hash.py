@@ -3,7 +3,9 @@ of its Fortran routines) on the same catalog and model."""
 
 from __future__ import annotations
 
-import seis.source.hash as shash
+from unittest import mock
+
+import seis.source.hash as ahash
 import seis.test.reference.hash.core as reference
 from benchmarks.harness import Case, timed
 from benchmarks.programs import _data
@@ -28,12 +30,19 @@ def setup(case, size):
 
 
 def run_seis(case, inputs, threads):
-    with timed((shash.core, "focal_mechanisms_arrays")) as engine:
-        shash.focal_mechanisms(*inputs)
+    with timed(
+        (ahash.core, "focal_mechanisms_arrays"), (ahash.core, "takeoff_table")
+    ) as engine:
+        ahash.focal_mechanisms(*inputs)
     return {"engine": engine[0]}
 
 
 def run_original(case, inputs, threads):
-    with timed((reference, "run_program")) as native:
+    # The driver prints no acceptable planes (seis returns none either);
+    # the limit changes only the output, not the search.
+    with (
+        mock.patch.object(reference, "MAX_OUTPUT", 0),
+        timed((reference, "run_program")) as native,
+    ):
         reference.focal_mechanisms(*inputs)
     return {"native": native[0]}

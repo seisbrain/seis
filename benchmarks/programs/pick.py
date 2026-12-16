@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-import seis.pick as spick
+import seis.pick as apick
 import seis.test.reference.pick.core as reference
 from benchmarks.harness import Case
 
@@ -60,25 +60,24 @@ def setup(case, size):
 
 def run_seis(case, data, threads):
     if case == "filterpicker":
-        spick.filterpicker_arrays(data, RATE)
+        apick.filterpicker_arrays(data, RATE)
     elif case == "baer":
-        spick.baer_arrays(data, RATE)
+        apick.baer_arrays(data, RATE)
     elif case == "ar_aic":
-        spick.ar_aic_arrays(data[0::3], data[1::3], data[2::3], RATE)
+        apick.ar_aic_arrays(data[0::3], data[1::3], data[2::3], RATE)
     else:
-        spick.characteristic_arrays(data, RATE, case)
+        apick.characteristic_arrays(data, RATE, case)
 
 
 def run_original(case, data, threads):
+    # The results are kept until the end, as seis returns them all at once.
+    kept: list = []
     if case == "filterpicker":
-        for x in data:
-            reference.filterpicker110(x, RATE)
+        kept.extend(reference.filterpicker110(x, RATE) for x in data)
     elif case == "baer":
-        for x in data:
-            reference.baer(x, RATE)
+        kept.extend(reference.baer(x, RATE) for x in data)
     elif case == "ar_aic":
-        for z, n, e in zip(data[0::3], data[1::3], data[2::3], strict=True):
-            reference.ar_aic(z, n, e, RATE)
+        triples = zip(data[0::3], data[1::3], data[2::3], strict=True)
+        kept.extend(reference.ar_aic(z, n, e, RATE) for z, n, e in triples)
     else:
-        for x in data:
-            reference.characteristic(x, RATE, case)
+        kept.extend(reference.characteristic(x, RATE, case) for x in data)

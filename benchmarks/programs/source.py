@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 from obspy import Trace
 
-import seis.source as ssrc
+import seis.source as asrc
 from benchmarks.harness import Case
 from seis import examples
 
@@ -28,11 +28,11 @@ N = 501
 FMIN = 3 * RATE / N
 FMAX = 30.0
 SMOOTH = 0.2
-#: Distance (m), density (kg/m^3), velocity (m/s) and radiation of the fit
-#: (seis), and the moment coefficient (SourceSpec) that make the two
-#: give the same magnitudes, as in the differential test.
+#: Distance (m), density (kg/m^3), velocity (m/s), radiation and free
+#: surface of the fit (seis), and the moment coefficient SourceSpec gets
+#: from them, so that both fit the same magnitudes.
 DISTANCE, RHO, V, RAD, FREE = 3e4, 2500.0, 3000.0, 0.62, 2.0
-COEFF = 1e15
+COEFF = 4 * np.pi * RHO * V**3 / (FREE * RAD)
 
 
 def missing() -> str | None:
@@ -70,7 +70,7 @@ def setup(case, size):
     """``size`` records: one S record of `seis.examples.make_source`
     with its signal and noise windows, each copy with its own noise."""
     d = examples.make_source(n_events=1, n_stations=8, mw=3.0, fc=5.0)
-    spec = ssrc.spectra(d.catalog, d.stream)
+    spec = asrc.spectra(d.catalog, d.stream)
     k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
     tr = d.stream.select(
         station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
@@ -90,7 +90,7 @@ def run_seis(case, inputs, threads):
     records, first, noise = inputs
     n = len(records)
     t0, n0 = first / RATE, noise / RATE
-    out = ssrc.spectra_arrays(
+    out = asrc.spectra_arrays(
         records,
         np.full(n, RATE),
         np.arange(n),
@@ -104,7 +104,7 @@ def run_seis(case, inputs, threads):
         smooth_width=SMOOTH,
     )
     one = np.ones(n)
-    ssrc.fit_spectra_arrays(
+    asrc.fit_spectra_arrays(
         out["frequency"],
         out["signal"],
         out["noise"],

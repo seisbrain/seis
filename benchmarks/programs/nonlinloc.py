@@ -15,6 +15,8 @@ from benchmarks.programs import _data
 TITLE = "NonLinLoc"
 SHORT = "NonLinLoc"
 ORIGINAL = "NonLinLoc 7.1.07 (C): Vel2Grid, Grid2Time, NLLoc"
+#: The search grid comes from the original's control file (`setup`).
+NEEDS_ORIGINAL = True
 CASES = {
     "locate": Case("events", (10, 30, 100, 300), quick=(10, 30), realistic=100),
 }

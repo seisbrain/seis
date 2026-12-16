@@ -43,7 +43,11 @@ bp.show(bp.case_figure, "dvv", "stretching")
 print(bp.case_table("dvv", "stretching"))
 ```
 
-Stretching is 16× faster on one thread and 96× on 16 threads. SeisDvv.jl measures one current trace at a time on one thread, so the step from 16× to 96× is seis's threads.
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("dvv", "stretching", "Stretching is {one} faster on one thread and {all} on {threads}. SeisDvv.jl measures one current trace at a time on one thread, so the step from {one} to {all} is seis's threads."))
+```
 
 ## MWCS
 
@@ -60,7 +64,11 @@ bp.show(bp.case_figure, "dvv", "mwcs")
 print(bp.case_table("dvv", "mwcs"))
 ```
 
-SeisDvv.jl's MWCS is about 4 ms per trace. A Julia profile puts about 38% of it in `getCoherence`, which finds the non-zero spectral values with `findall` and `intersect` over the whole spectrum matrix, and about 37% in the per-window phase-slope fits: a `GLM.glm` model on a new `DataFrame` for each window (its own comment notes that an unweighted `v \ phi` would be much faster). seis computes the coherence directly and fits each slope in closed form, about 155 µs per trace on one thread (26×). Across cores it is 196× on 16 threads.
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("dvv", "mwcs", "SeisDvv.jl's MWCS takes about {original_per} per trace. A Julia profile puts about 38% of it in `getCoherence`, which finds the non-zero spectral values with `findall` and `intersect` over the whole spectrum matrix, and about 37% in the per-window phase-slope fits: a `GLM.glm` model on a new `DataFrame` for each window (its own comment notes that an unweighted `v \\ phi` would be much faster). seis computes the coherence directly and fits each slope in closed form, about {seis_per} per trace on one thread ({one}). Across cores it is {all} on {threads} threads."))
+```
 
 ## WCC
 
@@ -77,7 +85,11 @@ bp.show(bp.case_figure, "dvv", "wcc")
 print(bp.case_table("dvv", "wcc"))
 ```
 
-SeisDvv.jl's windowed cross-correlation is about 1.8 ms per trace. A Julia profile puts about 80% of it in `DSP.xcorr`, called once per window, and about two thirds of the total in FFTW creating new FFT plans on every call. seis plans its FFTs once per call and transforms each reference window once for all current traces. That gives 19× on one thread and 155× on 16.
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("dvv", "wcc", "SeisDvv.jl's windowed cross-correlation takes about {original_per} per trace. A Julia profile puts about 80% of it in `DSP.xcorr`, called once per window, and about two thirds of the total in FFTW creating new FFT plans on every call. seis plans its FFTs once per call and transforms each reference window once for all current traces. That gives {one} on one thread and {all} on {threads}."))
+```
 
 ## DTW
 

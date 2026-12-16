@@ -54,7 +54,8 @@ def setup(case, size):
 
 
 def prepare(case, inputs, impl):
-    """The associator, built untimed (the 1D model reads its table)."""
+    """The velocity model, made untimed; the associator is built in the
+    timed call."""
     stations, picks, path = inputs
     compare = _compare()
     module = octo if impl == "seis" else __import__("pyocto")

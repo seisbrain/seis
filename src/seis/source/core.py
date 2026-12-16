@@ -18,6 +18,7 @@ import pandas as pd
 import xarray as xr
 from obspy import Trace
 
+from seis._seis import common
 from seis._seis import source as _src
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -345,6 +346,47 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
         ]
     )
     return pd.DataFrame(_src.radiation_pattern(*flat))
+
+
+def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
+    """
+    Kagan angles between double-couple focal mechanisms: the smallest
+    rotation that takes one to the other (Kagan, 1991).
+
+    Parameters
+    ----------
+    strike_1, dip_1, rake_1 : float or array_like
+        Either nodal plane of the first mechanisms (degrees).
+    strike_2, dip_2, rake_2 : float or array_like
+        Either nodal plane of the second mechanisms (degrees), broadcast
+        against the first.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        The angles (degrees, 0 to 120), of the broadcast shape (a float for
+        scalars); NaN where an input is not finite.
+
+    Notes
+    -----
+    The angle is the smallest of the rotations between the frames (fault
+    normal, slip, null axis) of the two mechanisms over the four equivalent
+    frames of the second (HASH's MECH_ROT, which HASH uses to compare
+    mechanisms; Kagan, 1991, Geophys. J. Int. 106, 709-716). It does not
+    depend on the nodal plane given. Pairs run in parallel in Rust.
+
+    Examples
+    --------
+    ```python
+    import seis.source as asrc
+
+    asrc.kagan_angle(30.0, 60.0, 90.0, 210.0, 30.0, 90.0)  # its other plane: 0
+    asrc.kagan_angle(0.0, 45.0, 90.0, 0.0, 45.0, -90.0)  # thrust and normal: 90.0
+    ```
+    """
+    return _elementwise(
+        common.kagan_angle, strike_1, dip_1, rake_1, strike_2, dip_2, rake_2
+    )
 
 
 def local_magnitude(amplitude, distance, *, distance_correction=None):

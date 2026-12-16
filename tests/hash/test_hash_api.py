@@ -142,6 +142,55 @@ def test_tables_recover_the_true_mechanism(dataset):
     check_catalog(cat, dataset.catalog, MAX_ROTATION)
 
 
+def _axis_vector(azimuth, plunge):
+    """Unit (north, east, down) vector of an axis (degrees)."""
+    az, pl = np.radians(azimuth), np.radians(plunge)
+    return np.array([np.cos(pl) * np.cos(az), np.cos(pl) * np.sin(az), np.sin(pl)])
+
+
+def test_mechanisms_have_axes_and_grades(dataset):
+    """The P, T and N axes of each solution are the eigenvectors of its
+    moment tensor (largest T, smallest P), and the grade, probability and
+    acceptable count of focal_mechanisms_arrays are columns."""
+    tables = focal_mechanisms(
+        to_tables(dataset.catalog), dataset.inventory, dataset.model
+    )
+    fms = tables.focal_mechanisms
+    assert len(fms) and fms[["t_azimuth", "p_plunge", "n_azimuth"]].notna().all().all()
+    for r in fms.itertuples():
+        st, dp, rk = np.radians([r.strike_1, r.dip_1, r.rake_1])
+        normal = np.array(
+            [-np.sin(dp) * np.sin(st), np.sin(dp) * np.cos(st), -np.cos(dp)]
+        )
+        slip = np.array(
+            [
+                np.cos(rk) * np.cos(st) + np.cos(dp) * np.sin(rk) * np.sin(st),
+                np.cos(rk) * np.sin(st) - np.cos(dp) * np.sin(rk) * np.cos(st),
+                -np.sin(rk) * np.sin(dp),
+            ]
+        )
+        _, vectors = np.linalg.eigh(np.outer(normal, slip) + np.outer(slip, normal))
+        for axis, k in (("p", 0), ("n", 1), ("t", 2)):
+            got = _axis_vector(
+                getattr(r, f"{axis}_azimuth"), getattr(r, f"{axis}_plunge")
+            )
+            assert abs(got @ vectors[:, k]) == pytest.approx(1.0, abs=1e-9)
+            assert 0.0 <= getattr(r, f"{axis}_plunge") <= 90.0
+        assert np.isnan([r.t_length, r.p_length, r.n_length]).all()
+    inputs = focal_mechanism_inputs(dataset.catalog, dataset.inventory, dataset.model)
+    out = focal_mechanisms_arrays(**inputs)
+    assert fms["quality"].tolist() == [str(q) for q in out["solution_quality"]]
+    np.testing.assert_array_equal(fms["probability"], out["probability"])
+    np.testing.assert_array_equal(
+        fms["n_acceptable"], out["n_acceptable"][out["solution_event"]]
+    )
+    # In ObsPy objects: the axes, and seis's own fields in extra.
+    fm = focal_mechanisms(dataset.catalog, dataset.inventory, dataset.model)[0]
+    fm = fm.preferred_focal_mechanism()
+    assert fm.principal_axes.t_axis.plunge == fms["t_plunge"].iloc[0]
+    assert fm.extra.quality.value == fms["quality"].iloc[0]
+
+
 def test_given_rays_recover_the_true_mechanism(with_arrivals):
     # The arrival angles are exact: small uncertainties.
     cat = focal_mechanisms(

@@ -387,6 +387,7 @@ reference:
         - source.energy_magnitude
         - source.source_spectrum
         - source.radiation_pattern
+        - source.kagan_angle
         - source.SourceWarning
     - subtitle: HASH
       desc: First-motion and S/P amplitude ratio focal mechanisms.

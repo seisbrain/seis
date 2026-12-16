@@ -221,6 +221,14 @@ def full_event(k: int) -> ev.Event:
         )
         for j in range(3)
     ]
+    # seis's own fields (a relocation's cluster and counts), in ObsPy's extra.
+    for o in origins:
+        o.extra = AttribDict(
+            {
+                name: {"value": d.f(), "namespace": schema.NAMESPACE}
+                for name in schema.OWN_FIELDS["origins"]
+            }
+        )
     station_magnitudes = [
         ev.StationMagnitude(
             resource_id=d.rid("sm"), mag=d.f(), station_magnitude_type="ML"
@@ -259,6 +267,13 @@ def full_event(k: int) -> ev.Event:
         )
         for m in range(3)
     ]
+    # seis's own fields (HASH's grade, probability and count).
+    for m, fm in enumerate(mechanisms):
+        fm.extra = AttribDict(
+            quality={"value": "ABC"[m], "namespace": schema.NAMESPACE},
+            probability={"value": d.f(), "namespace": schema.NAMESPACE},
+            n_acceptable={"value": d.f(), "namespace": schema.NAMESPACE},
+        )
     magnitudes = [
         ev.Magnitude(
             resource_id=ev.ResourceIdentifier(f"{rid}/magnitude/{m}"),
@@ -482,6 +497,7 @@ COLUMN_PATHS = {
             )
         },
         "composite_times": "composite_times|second",
+        **{name: f"extra.{name}.value" for name in schema.OWN_FIELDS["origins"]},
         **_CREATION_PATHS,
     },
     "picks": {
@@ -578,6 +594,10 @@ COLUMN_PATHS = {
         "station_polarity_count": "station_polarity_count",
         "misfit": "misfit",
         "station_distribution_ratio": "station_distribution_ratio",
+        **{
+            name: f"extra.{name}.value"
+            for name in schema.OWN_FIELDS["focal_mechanisms"]
+        },
         "method_id": "method_id",
         "evaluation_mode": "evaluation_mode",
         "evaluation_status": "evaluation_status",
@@ -721,7 +741,13 @@ class TestRoundTrip:
         # (obsplus's to_obspy keeps seis's own fields as the pydantic
         # comments that hold them, not in ``extra``: compared without them.)
         tables = full_tables.as_dict()
-        tables["arrivals"] = tables["arrivals"].assign(takeoff_azimuth=np.nan)
+        for table, names in schema.OWN_FIELDS.items():
+            tables[table] = tables[table].assign(
+                **{
+                    n: "" if schema.SCHEMAS[table][n] == "str" else np.nan
+                    for n in names
+                }
+            )
         direct = T.to_obspy(tables)
         via = T.to_pydantic(tables).to_obspy()
         for a, b in zip(direct.events, via.events, strict=True):
@@ -1396,20 +1422,24 @@ EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
 
 
 def _without_own_fields(cat):
-    """A pydantic catalog without the comments that hold seis's own arrival
-    fields (which obsplus's conversion of ObsPy's ``extra`` drops), and the
-    number of comments removed."""
+    """A pydantic catalog without the comments that hold seis's own fields
+    (which obsplus's conversion of ObsPy's ``extra`` drops), and the number
+    of arrival comments removed."""
     removed = 0
+
+    def strip(obj) -> int:
+        kept = [c for c in obj.comments if not c.text.startswith(schema.OWN_FIELD_TAG)]
+        n = len(obj.comments) - len(kept)
+        obj.comments = kept
+        return n
+
     for event in cat.events:
         for origin in event.origins:
+            strip(origin)
             for arrival in origin.arrivals:
-                kept = [
-                    c
-                    for c in arrival.comments
-                    if not c.text.startswith(schema.OWN_FIELD_TAG)
-                ]
-                removed += len(arrival.comments) - len(kept)
-                arrival.comments = kept
+                removed += strip(arrival)
+        for fm in event.focal_mechanisms:
+            strip(fm)
     return cat, removed
 
 
@@ -1572,6 +1602,42 @@ class TestOwnFields:
         assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
         arrival = T.to_obspy(T.to_pydantic(mixed)).origins[0].arrivals[0]
         assert arrival.extra.takeoff_azimuth.value == 10.0
+
+    def test_origin_and_mechanism_fields_of_every_kind(self, tmp_path):
+        # A relocation's cluster on its origin, HASH's grade (text) on its
+        # mechanism: columns in the tables, tagged comments in pydantic,
+        # ObsPy extra, and QuakeML elements.
+        origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
+        origin.extra = AttribDict(cluster={"value": "3", "namespace": schema.NAMESPACE})
+        fm = ev.FocalMechanism(comments=[ev.Comment(text="seis:quality=B")])
+        fm.extra = AttribDict(
+            n_acceptable={"value": 12.0, "namespace": schema.NAMESPACE},
+            quality={"value": None, "namespace": schema.NAMESPACE},
+        )
+        event = ev.Event(origins=[origin], focal_mechanisms=[fm])
+        t = T.to_tables(event)
+        assert t.origins["cluster"].tolist() == [3.0]
+        assert np.isnan(t.origins["cluster_size"]).all()
+        assert t.focal_mechanisms[["quality", "n_acceptable"]].values.tolist() == [
+            ["B", 12.0]
+        ]
+        assert t.focal_mechanisms["comments"].tolist() == [()]
+        pyd = T.to_pydantic(t)
+        texts = [c.text for c in pyd.events[0].focal_mechanisms[0].comments]
+        assert texts == ["seis:quality=B", "seis:n_acceptable=12.0"]
+        assert [c.text for c in pyd.events[0].origins[0].comments] == [
+            "seis:cluster=3.0"
+        ]
+        obs = T.to_obspy(pyd)
+        assert obs[0].focal_mechanisms[0].extra.quality.value == "B"
+        assert obs[0].focal_mechanisms[0].comments == []
+        path = tmp_path / "own.xml"
+        obs.write(str(path), format="QUAKEML")
+        for kind in (pyd, obs, obspy.read_events(str(path))):
+            back = T.to_tables(kind)
+            assert back.focal_mechanisms["quality"].tolist() == ["B"]
+            assert back.focal_mechanisms["n_acceptable"].tolist() == [12.0]
+            assert back.origins["cluster"].tolist() == [3.0]
 
 
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its

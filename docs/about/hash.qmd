@@ -154,6 +154,7 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 - **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.
 - **Catalog inputs:** an origin's depth uncertainty and an arrival's takeoff angle uncertainty become standard deviations by their confidence level (95%: divided by 1.96; GrowClust's 50% MAD: times 1.4826; none: as given). Without velocity models, NonLinLoc's ray azimuth (`takeoff_azimuth`) is used where an arrival has one, else the station azimuth.
+- **Outputs:** each mechanism gets its P, T and N axes, and its grade, probability and number of acceptable mechanisms as fields (`quality`, `probability`, `n_acceptable`), which the original prints only.
 - **Files:** blank measurements read as NaN, not 0; station correction files read at their documented columns; no row limits or sort order.
 
 Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).

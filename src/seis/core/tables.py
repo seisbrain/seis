@@ -92,7 +92,13 @@ import seis
 from seis.core import _objects
 from seis.core import warnings as aw
 from seis.core._keys import id_string, id_strings, is_pydantic, isin, keys
-from seis.core._schema import ENUMS, OBJECT_CLASSES, SCHEMAS, TABLES, empty_table
+from seis.core._schema import (
+    ENUMS,
+    OBJECT_CLASSES,
+    SCHEMAS,
+    TABLES,
+    empty_table,
+)
 from seis.core.times import checked_ns, to_datetime64
 
 #: Preferred-object columns of the events table, by table name.
@@ -122,7 +128,10 @@ class EventTables:
     - ``origins``, one per origin: ``event_id``, ``resource_id``,
       ``preferred``, ``time`` (UTC), ``latitude`` and ``longitude``
       (degrees), ``depth`` (m below sea level), ``standard_error`` (s),
-      ``method_id``.
+      ``method_id``, and seis's own ``cluster``, ``cluster_size``,
+      ``n_dt_p`` and ``n_dt_s``: a relocation's cluster, its number of
+      events, and the P and S differential times used (GrowClust, HypoDD;
+      NaN for other origins).
     - ``picks``, one per pick: ``event_id``, ``resource_id``, ``network``,
       ``station``, ``location``, ``channel``, ``phase_hint``, ``time``
       (UTC), ``uncertainty`` (s), ``polarity``, ``onset``.
@@ -134,12 +143,12 @@ class EventTables:
       (degrees), ``time_residual`` (s), ``time_weight``, and seis's own
       ``takeoff_azimuth`` (degrees): the azimuth of the ray at the source
       where a program traces rays (NonLinLoc; in a 3D model it differs from
-      ``azimuth``). QuakeML has no such field: ObsPy arrivals hold it in
-      ``extra`` (namespace ``https://seisbrain.github.io/seis``), obsplus
-      pydantic arrivals as a comment ``"seis:takeoff_azimuth=<value>"``.
+      ``azimuth``).
     - ``focal_mechanisms``, one per mechanism: ``event_id``, ``preferred``,
       ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
-      ``rake_2`` (degrees).
+      ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``, ``p_*``
+      and ``n_*`` (degrees), and seis's own ``quality`` (a grade, "A"
+      best), ``probability`` and ``n_acceptable`` (HASH's).
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
     Ids are text: ``event_id`` is the event's resource id (made unique) and
@@ -157,6 +166,10 @@ class EventTables:
     standard deviation (HASH) divides a value by the Gaussian half-width of
     its level (1.96 at 95%, 0.6745 at 50%) and takes a value without a
     level as one standard deviation.
+    seis's own fields (named above) are not in QuakeML:
+    ObsPy objects hold them in ``extra`` (namespace
+    ``https://seisbrain.github.io/seis``, written to QuakeML as elements of
+    it), obsplus pydantic objects as a comment ``"seis:<name>=<value>"``.
     Names follow obsplus (``picks_to_df``, ``arrivals_to_df``,
     ``events_to_df``), and ``seis.core.tables.SCHEMAS`` lists every column
     of every table.

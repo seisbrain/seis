@@ -3,7 +3,9 @@
 
 use crate::error::{HashError, check_finite_params};
 use ndarray::ArrayView2;
-use seis_core::geom::{Vec3, acos_clamped, cross, dot, norm, unit, vectors_to_sdr};
+use seis_core::geom::{Vec3, acos_clamped, dot, min_rotation, unit, vectors_to_sdr};
+#[cfg(test)]
+use seis_core::geom::{cross, norm};
 
 /// Minimum rotation angle (degrees) between mechanism 1 (normal ``n1``,
 /// slip ``s1``) and mechanism 2. Mechanism 2 is ambiguous up to swapping
@@ -11,61 +13,18 @@ use seis_core::geom::{Vec3, acos_clamped, cross, dot, norm, unit, vectors_to_sdr
 /// in HASH's order; the first form giving the smallest rotation is returned
 /// with the angle.
 pub fn mech_rot(n1: &Vec3, s1: &Vec3, n2: &Vec3, s2: &Vec3) -> (f64, Vec3, Vec3) {
-    // The four forms (n2, s2), (-n2, -s2), (s2, n2), (-s2, -n2) share
-    // their dot and cross products up to exact sign changes (rounding is
-    // symmetric, and cross(s2, n2) = -cross(n2, s2) exactly), so these are
-    // computed once. The sums keep the per-form order, so each angle
-    // is bit-identical to evaluating its form separately.
-    let b1 = cross(n1, s1);
-    let bb = cross(n2, s2);
-    let (d1, d2, d3) = (dot(n1, n2), dot(s1, s2), dot(&b1, &bb));
-    let (e1, e2) = (dot(n1, s2), dot(s1, n2));
-    let (c1, c2, c3) = (cross(n1, n2), cross(s1, s2), cross(&b1, &bb));
-    let (f1, f2) = (cross(n1, s2), cross(s1, n2));
-    let neg = |v: Vec3| v.map(|x| -x);
-    let rots = [
-        angle(d1 + d2 + d3, &c1, &c2, &c3),
-        angle(-d1 + -d2 + d3, &neg(c1), &neg(c2), &c3),
-        angle(e1 + e2 + -d3, &f1, &f2, &neg(c3)),
-        angle(-e1 + -e2 + -d3, &neg(f1), &neg(f2), &neg(c3)),
-    ];
-    let mut best = (f64::INFINITY, *n2, *s2);
-    for (iter, &rot) in rots.iter().enumerate() {
-        if rot < best.0 {
-            let (mut nt, mut st) = if iter < 2 { (*n2, *s2) } else { (*s2, *n2) };
-            if iter % 2 == 1 {
-                nt = neg(nt);
-                st = neg(st);
-            }
-            best = (rot, nt, st);
-        }
+    let (rot, form) = min_rotation(n1, s1, n2, s2);
+    let (mut nt, mut st) = if form < 2 { (*n2, *s2) } else { (*s2, *n2) };
+    if form % 2 == 1 {
+        nt = nt.map(|x| -x);
+        st = st.map(|x| -x);
     }
-    best
-}
-
-/// Angle (degrees, in [0, 180]) of the rotation between two frames,
-/// ``atan2(|c1 + c2 + c3|, trace - 1)``, from the trace ``sum e_i . f_i``
-/// and the cross products ``c_i = e_i x f_i`` of the frame vectors.
-///
-/// For a rotation ``Q`` by ``w`` about unit axis ``r`` taking frame vectors
-/// ``e_i`` to ``f_i``: ``sum e_i . f_i = 1 + 2 cos w`` and
-/// ``sum e_i x f_i = 2 sin w r``, so ``w = atan2(|sum e x f|, sum e . f - 1)``.
-/// HASH finds the same angle from an explicitly constructed rotation axis,
-/// which loses precision when two of the difference vectors are parallel
-/// (see PORTING.md).
-#[inline]
-fn angle(trace: f64, c1: &Vec3, c2: &Vec3, c3: &Vec3) -> f64 {
-    let axial = [
-        c1[0] + c2[0] + c3[0],
-        c1[1] + c2[1] + c3[1],
-        c1[2] + c2[2] + c3[2],
-    ];
-    norm(&axial).atan2(trace - 1.0).to_degrees()
+    (rot, nt, st)
 }
 
 /// [`mech_rot`] as it was before the shared terms (commit fdbfd96): each
 /// form evaluated separately, with its own copy of the angle formula. Test
-/// oracle; it shares no code with [`angle`].
+/// oracle; it shares no code with `seis_core::geom::min_rotation`.
 #[cfg(test)]
 fn mech_rot_separately(n1: &Vec3, s1: &Vec3, n2: &Vec3, s2: &Vec3) -> (f64, Vec3, Vec3) {
     let b1 = cross(n1, s1);

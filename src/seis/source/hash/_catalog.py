@@ -477,12 +477,15 @@ def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
     New ``focal_mechanisms`` rows (`seis.core.tables.new_rows()`) of
     ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
-    event's preferred mechanism. Quality, probability, plane uncertainties,
-    takeoff gap and the number of acceptable mechanisms go into a comment.
+    event's preferred mechanism. The principal axes are those of the
+    solution, and the quality grade, probability and number of acceptable
+    mechanisms seis's own columns; these, the plane uncertainties and the
+    takeoff gap also go into a comment.
     """
     s = solutions
     planes = [s[k].to_numpy(dtype=np.float64) for k in ("strike", "dip", "rake")]
     aux = common.auxiliary_plane(*planes)
+    axes = common.principal_axes(*planes)
     ev = s["event"].to_numpy(dtype=np.int64)
     texts = [(_comment(row),) for row in s.itertuples(index=False)]
     return T.new_rows(
@@ -497,6 +500,14 @@ def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
         dip_2=aux[1],
         rake_2=aux[2],
         preferred_plane=np.ones(len(s)),
+        **{
+            f"{a}_{k}": axes[:, 2 * i + j]
+            for i, a in enumerate("tpn")
+            for j, k in enumerate(("azimuth", "plunge"))
+        },
+        quality=s["quality"].astype(str).to_numpy(dtype=object),
+        probability=s["probability"].to_numpy(dtype=np.float64),
+        n_acceptable=s["n_acceptable"].to_numpy(dtype=np.float64),
         azimuthal_gap=s["azimuthal_gap"].to_numpy(dtype=np.float64),
         station_polarity_count=s["n_polarities"].to_numpy(dtype=np.float64),
         misfit=s["misfit"].to_numpy(dtype=np.float64),

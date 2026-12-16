@@ -49,6 +49,7 @@ from seis.associate.octo.models import (
     _adjust_depth_velocity,
     _check_extent,
     _table,
+    _write_padding,
 )
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
@@ -89,14 +90,24 @@ def _pyocto_table(
     *,
     solver: str,
     shift: float = 0.0,
-    source: int = 0,
+    n_padding: int = 0,
 ) -> TravelTimeTable:
-    """The table of a velocity DataFrame (m), sized as PyOcto sizes it
-    (``int(extent / delta) + 1`` nodes: the last node is not served), in m."""
+    """The table of a velocity DataFrame (m and m/s), in m, for PyOcto's
+    ``delta``, ``xdist`` and ``zdist`` (km), with ``n_padding`` nodes above
+    the station, sized as PyOcto sizes it, in km: ``int(extent / delta) +
+    1`` nodes, plus the padding (the last node is not served); ``shift``
+    (m) as for `seis.associate.octo.models._table`."""
     _check_extent(delta=delta, xdist=xdist, zdist=zdist)
-    nx, nz = int(xdist / delta) + 1, int(zdist / delta) + 1
+    nx, nz = int(xdist / delta) + 1, int(zdist / delta) + 1 + n_padding
     return _table(
-        model, delta, nx, nz, zdist, solver=solver, shift=shift, source=source
+        model,
+        _metres(delta),
+        nx,
+        nz,
+        _metres(zdist + n_padding * delta),
+        solver=solver,
+        shift=shift,
+        source=n_padding,
     )
 
 
@@ -255,11 +266,7 @@ class VelocityModel1D:
             If ``model`` is not a DataFrame.
         """
         _pyocto_table(
-            _si_frame(model, "create_model"),
-            _metres(delta),
-            _metres(xdist),
-            _metres(zdist),
-            solver=solver,
+            _si_frame(model, "create_model"), delta, xdist, zdist, solver=solver
         ).write(str(path))
 
     _adjust_depth_velocity = staticmethod(_adjust_depth_velocity)
@@ -318,7 +325,7 @@ class StationSpecificVelocityModel1D:
         """
         if station_ids is None:
             raise ValueError("a station-specific model needs the station ids")
-        return StationTables.read(self.path).model(
+        return StationTables.read(self.path, station_ids).model(
             station_ids,
             float(self.tolerance),
             _metres(self.association_cutoff_distance),
@@ -372,21 +379,20 @@ class StationSpecificVelocityModel1D:
         """
         n_padding = math.ceil(z_padding_thickness / delta)
         model = _si_frame(model, "create_model")
-        delta_m, xdist_m = _metres(delta), _metres(xdist)
-        zdist_m = _metres(zdist + n_padding * delta)
-        tables = {
-            sid: _pyocto_table(
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+        # One table at a time, written as made, as PyOcto does.
+        for sid, elevation in zip(station["id"], station["elevation"], strict=True):
+            _pyocto_table(
                 model,
-                delta_m,
-                xdist_m,
-                zdist_m,
+                delta,
+                xdist,
+                zdist,
                 solver=solver,
-                shift=float(elevation) + n_padding * delta_m,
-                source=n_padding,
-            )
-            for sid, elevation in zip(station["id"], station["elevation"], strict=True)
-        }
-        StationTables(tables, n_padding).write(path)
+                shift=float(elevation) + n_padding * _metres(delta),
+                n_padding=n_padding,
+            ).write(str(path / f"{sid}.pyocto"))
+        _write_padding(path, n_padding)
 
 
 def _pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarray]:

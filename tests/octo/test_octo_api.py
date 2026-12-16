@@ -175,6 +175,18 @@ class TestTables:
         corner = np.array([11000.0])
         assert np.isnan(t.interpolate(corner, corner * 0, "P")).all()
 
+    @pytest.mark.parametrize(
+        ("extent", "delta"), [(2333.1, 333.3), (3000.0, 100.0 / 3), (300.0, 100.0)]
+    )
+    def test_tables_serve_extents_of_whole_spacings(self, extent, delta):
+        """An extent of a whole number of nodes is served whatever the
+        rounding of extent / delta and of the binding's km (2333.1 m of
+        333.3 m was not)."""
+        frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
+        t = po.travel_time_table(frame, delta=delta, xdist=extent, zdist=extent)
+        far = np.array([extent])
+        assert np.isfinite(t.interpolate(far, far, "P")).all()
+
     def test_profile_nodes_are_pyoctos(self):
         """create_model's node sampling, quirks included: node 2 (2 km)
         takes the next interval's first velocity, the last fills below."""
@@ -274,6 +286,36 @@ class TestModelClasses:
         with pytest.raises(ValueError, match="'C'"):
             m.to_model(["C"])
 
+    def test_sizes_are_pyoctos_in_km(self, tmp_path):
+        """PyOcto counts nodes in km: int(4.1 / 0.1) + 1 = 41 (the same
+        extent in m, 4100 / 100, would give 42), plus the padding nodes."""
+        model = pd.DataFrame({"depth": [0.0], "vp": [6.0], "vs": [3.5]})
+        compat.VelocityModel1D.create_model(model, 0.1, 4.1, 4.1, tmp_path / "m")
+        t = po.TravelTimeTable.read(tmp_path / "m")
+        assert (t.nx, t.nz) == (41, 41)
+        stations = pd.DataFrame({"id": ["A"], "elevation": [0.0]})
+        compat.StationSpecificVelocityModel1D.create_model(
+            model, 0.1, 4.1, 4.1, 0.25, stations, tmp_path / "s"
+        )
+        a = po.TravelTimeTable.read(tmp_path / "s" / "A.pyocto")
+        # n_padding = ceil(0.25 / 0.1) = 3
+        assert (a.nx, a.nz) == (41, 41 + 3)
+
+    def test_station_specific_reads_its_stations_only(self, tmp_path):
+        """A model reads the tables of its stations, not every table of the
+        directory (one unreadable here)."""
+        stations = pd.DataFrame({"id": ["A", "B"], "elevation": [0.0, 0.0]})
+        df = pd.DataFrame({"depth": [0.0], "vp": [6.0], "vs": [3.5]})
+        compat.StationSpecificVelocityModel1D.create_model(
+            df, 1.0, 10.0, 5.0, 1.0, stations, tmp_path
+        )
+        (tmp_path / "B.pyocto").write_bytes(b"not a table")
+        m = compat.StationSpecificVelocityModel1D(tmp_path, 1.0)
+        assert m.to_model(["A"]).kind == "station_tables"
+        assert sorted(po.StationTables.read(tmp_path, ["A", "C"]).tables) == ["A"]
+        with pytest.raises(ValueError, match="'C'"):
+            m.to_model(["A", "C"])
+
     def test_station_specific_bad_directories(self, tmp_path):
         m = compat.StationSpecificVelocityModel1D(tmp_path / "nope", 1.0)
         with pytest.raises(ValueError, match="directory"):
@@ -347,6 +389,34 @@ class TestStationTables:
         back = po.StationTables.read(tmp_path / "t")
         assert back.n_padding == 5 and sorted(back.tables) == ["XX.A.", "XX.B."]
         assert "2 stations" in repr(back)
+
+    def test_top_of_zlim_at_a_whole_number_of_nodes(self):
+        """A station 800 m down and zlim[0] 1000 m (one node) above it: the
+        top of zlim is served whatever the rounding of the km conversion."""
+        frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
+        stations = pd.DataFrame({"id": ["A"], "z": [800.0]})
+        tables = po.station_tables(frame, stations, xdist=5000.0, zlim=(-200.0, 5000.0))
+        model = tables.model(["A"], 1.0)
+        x = np.array([0.0, 5000.0])
+        for depth in (-200.0, 5000.0):
+            z = np.full(2, depth)
+            tt = model.travel_time(x, x * 0, z, "P", 0.0, 0.0, 800.0)
+            assert np.isfinite(tt).all()
+
+    def test_writing_replaces_the_tables_there(self, tmp_path):
+        """Tables written over others leave none of the old stations, which
+        would be read with the new padding."""
+        frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
+        two = pd.DataFrame({"id": ["A", "B"], "z": [0.0, 0.0]})
+        kw = dict(xdist=5000.0, zlim=(0.0, 5000.0))
+        po.station_tables(frame, two, **kw).write(tmp_path)
+        (tmp_path / "notes.txt").write_text("kept")
+        po.station_tables(frame, two[:1], **kw | {"zlim": (-2000.0, 5000.0)}).write(
+            tmp_path
+        )
+        back = po.StationTables.read(tmp_path)
+        assert sorted(back.tables) == ["A"] and back.n_padding == 3
+        assert (tmp_path / "notes.txt").read_text() == "kept"
 
     def test_projected_stations(self):
         """The stations of associate_tables (id, z) give the same tables."""
@@ -628,23 +698,25 @@ class TestArraysAndFrames:
             po.associate_tables(picks, stations, model, location_model=low, **config)
 
     def test_station_tables_cover_the_search(self):
-        """Station tables 2000 m up with 1000 m of padding start 3000 m above
-        sea level: a search reaching above that is refused (PyOcto searches
-        it with NaN travel times), one below it runs."""
+        """Station tables 2000 m up for searches from 3000 m above sea level:
+        1000 m is a whole number of nodes, so they get one node more (1500 m
+        of padding) and start 3500 m up. A search reaching above that is
+        refused (PyOcto searches it with NaN travel times), one below it
+        runs."""
         stations, picks, _ = _above_sea_level()
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
             frame, stations, xdist=60000.0, zlim=(-3000.0, 13000.0), delta=500.0
         )
         tables = po.resolve_model(model, stations["id"].tolist())
-        np.testing.assert_array_equal(tables.z_padding_thickness, 1000.0)
+        np.testing.assert_array_equal(tables.z_padding_thickness, 1500.0)
         config = limits_m(stations, zlim=(-3000.0, 10000.0)) | SMALL | ABOVE
         assert len(po.associate_tables(picks, stations, model, **config)[0]) > 0
-        high = config | {"zlim": (-3500.0, 10000.0)}
+        high = config | {"zlim": (-3600.0, 10000.0)}
         msg = (
-            r"zlim\[0\] = -3500.0 m is above the top of the velocity model's "
-            r"travel-time tables of 36 station\(s\).*deepest top is -3000.0 m.*"
-            r"station_tables\(\.\.\., zlim=\(-3500.0"
+            r"zlim\[0\] = -3600.0 m is above the top of the velocity model's "
+            r"travel-time tables of 36 station\(s\).*deepest top is -3500.0 m.*"
+            r"station_tables\(\.\.\., zlim=\(-3600.0"
         )
         with pytest.raises(ValueError, match=msg):
             po.associate_tables(picks, stations, model, **high)
@@ -654,7 +726,7 @@ class TestArraysAndFrames:
             )
         # one station lower: only its table falls short
         low = stations.assign(z=np.where(stations.index == 0, -1000.0, stations["z"]))
-        with pytest.raises(ValueError, match=r"of 1 station\(s\).*top is -2000.0 m"):
+        with pytest.raises(ValueError, match=r"of 1 station\(s\).*top is -2500.0 m"):
             po.associate_tables(picks, low, model, **config)
         # a model without a table per station: the associator's error
         with pytest.raises(ValueError, match="one table per station"):
@@ -678,6 +750,24 @@ class TestArraysAndFrames:
             po.associate_tables(picks, pd.concat([stations, stations]), model, **lim)
         with pytest.raises(ValueError, match="missing columns"):
             po.associate_tables(picks, stations.drop(columns="x"), model, **lim)
+
+    def test_private_settings_are_unknown(self):
+        """``_km`` (compat's own) is no setting of the native API."""
+        with pytest.raises(TypeError, match="_km"):
+            po.associate_arrays(
+                [0.0],
+                [0.0],
+                [0.0],
+                [],
+                [],
+                [],
+                model=po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0),
+                xlim=(0, 1000),
+                ylim=(0, 1000),
+                zlim=(0, 1000),
+                time_before=1.0,
+                _km=True,
+            )
 
     def test_associate_arrays_checks_dimensions(self):
         with pytest.raises(ValueError, match="one-dimensional"):
@@ -772,10 +862,28 @@ class TestCatalog:
         with pytest.raises(ValueError, match=r"zlim\[0\] = -3000.0 m is above the top"):
             po.associate(picks, channels, model, **(kw | {"zlim": (-3000.0, 10000.0)}))
 
-    @pytest.mark.parametrize("top", [-3000.0, -3500.0])
+    def test_station_tables_of_picks_whose_location_falls_back(self):
+        """Picks without a location code at stations listed with location
+        00 resolve to those channels and take the tables of NET.STA.00."""
+        picks, channels, proj, _, truth = _above_sea_level_tables()
+        channels = channels.assign(location="00")
+        frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
+        model = po.station_tables(
+            frame, channels, xdist=60000.0, zlim=(-3500.0, 13000.0), delta=500.0
+        )
+        assert all(k.endswith(".00") for k in model.tables)
+        kw = dict(projection=proj, zlim=(-3500.0, 10000.0)) | SMALL | ABOVE
+        got = po.associate(picks, channels, model, **kw)
+        want = po.associate(picks.assign(location="00"), channels, model, **kw)
+        columns = ["time", "latitude", "longitude", "depth"]
+        assert len(got.origins) == len(truth)
+        pd.testing.assert_frame_equal(got.origins[columns], want.origins[columns])
+
+    @pytest.mark.parametrize("top", [-2900.0, -3500.0])
     def test_station_tables_serve_searches_above_the_stations(self, top):
         """Round 8b, B2: station tables of a network 2 km up searched from
-        3.5 km above sea level. Tables reaching up to 3 km are refused;
+        3.5 km above sea level. Tables reaching up to 3 km (built for 2.9 km
+        and rounded up to whole nodes) are refused;
         tables reaching 3.5 km find every event. The half-space is the
         same above the stations, so its times cannot tell a source from
         its mirror image about the station plane: only the distance from

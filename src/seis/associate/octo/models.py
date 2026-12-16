@@ -51,14 +51,20 @@ def _check_extent(**values: float) -> None:
             raise ValueError(f"{name} must be positive and finite, not {v}")
 
 
+#: Relative rounding allowed in node counts (``extent / delta``).
+_ROUNDING = 1e-9
+
+
 def _nodes(delta: float, extent: float) -> int:
     """
     Nodes ``delta`` apart along a table axis that covers ``[0, extent]``
     inclusively: the interpolation needs a node beyond any point it serves
     (the last node itself is not served), so the axis ends at the first node
-    past ``extent``.
+    past ``extent``. A ratio within rounding of a whole number counts as
+    that number, so the binding's conversion to km cannot put ``extent``
+    on the last node.
     """
-    return math.floor(extent / delta) + 2
+    return math.floor(extent / delta + _ROUNDING) + 2
 
 
 def _as_model(model, function: str):
@@ -257,6 +263,11 @@ def _table(
     )
 
 
+def _write_padding(path: Path, n_padding: int) -> None:
+    """The ``n_padding`` file of a directory of station tables."""
+    (path / "n_padding").write_bytes(struct.pack("<i", n_padding))
+
+
 class StationTables:
     """
     One travel-time table per station, each starting ``n_padding`` nodes
@@ -292,7 +303,9 @@ class StationTables:
         return f"StationTables({len(self.tables)} stations, n_padding={self.n_padding})"
 
     @classmethod
-    def read(cls, path: str | os.PathLike) -> StationTables:
+    def read(
+        cls, path: str | os.PathLike, station_ids: Sequence[str] | None = None
+    ) -> StationTables:
         """
         Read a directory of station tables.
 
@@ -300,6 +313,9 @@ class StationTables:
         ----------
         path : str or os.PathLike
             The directory: ``<id>.pyocto`` per station and ``n_padding``.
+        station_ids : sequence of str, optional
+            Read only the tables of these stations (those in the directory);
+            default every table.
 
         Returns
         -------
@@ -327,15 +343,22 @@ class StationTables:
         (n_padding,) = struct.unpack("<i", data[:4])
         if n_padding < 0:
             raise ValueError(f"{padding} holds a negative padding ({n_padding})")
+        if station_ids is None:
+            files = sorted(path.glob("*.pyocto"))
+        else:
+            files = [path / f"{s}.pyocto" for s in dict.fromkeys(station_ids)]
         tables = {
             f.name.removesuffix(".pyocto"): TravelTimeTable.read(str(f))
-            for f in sorted(path.glob("*.pyocto"))
+            for f in files
+            if f.is_file()
         }
         return cls(tables, n_padding)
 
     def write(self, path: str | os.PathLike) -> None:
         """
-        Write the tables into a directory, created if needed.
+        Write the tables into a directory, created if needed, replacing the
+        tables already there: those of other stations are removed, so that
+        `read()` never mixes them with these.
 
         Parameters
         ----------
@@ -344,9 +367,13 @@ class StationTables:
         """
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
+        names = {f"{sid}.pyocto" for sid in self.tables}
+        for f in path.glob("*.pyocto"):
+            if f.name not in names:
+                f.unlink()
         for sid, table in self.tables.items():
             table.write(str(path / f"{sid}.pyocto"))
-        (path / "n_padding").write_bytes(struct.pack("<i", self.n_padding))
+        _write_padding(path, self.n_padding)
 
     def model(
         self,
@@ -493,7 +520,11 @@ def station_tables(
             f"zlim[1] = {bottom} m does not reach below the deepest station "
             f"({deepest} m below sea level)"
         )
-    n_padding = max(math.ceil((float(depth.max()) - top) / delta), 0)
+    # Padding nodes above the deepest station: one more than its height
+    # over zlim[0] needs, so the top source stays inside the table whatever
+    # the rounding of the binding's conversion to km.
+    above = (float(depth.max()) - top) / delta
+    n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0
     nx = _nodes(delta, xdist)
     tables = {}
     for sid, sz in zip(ids, depth, strict=True):

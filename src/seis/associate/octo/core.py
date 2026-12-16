@@ -28,8 +28,9 @@ from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees, wrap_longitude
 from seis.core.proj import Projection, as_projection
-from seis.core.select import PHASE_CODES, join_stations, phase_kind
+from seis.core.select import PHASE_CODES, phase_kind
 from seis.core.stations import (
+    StationLookup,
     StationsLike,
     receiver_elevation,
     warn_split_positions,
@@ -160,7 +161,8 @@ def associate_arrays(
         station_s_residual=station_s_residual,
         function="associate_arrays",
         _debug_input_addresses=_debug_input_addresses,
-        **params,
+        # checked here: an unknown name must not reach _associate's own
+        **_settings(params, "associate_arrays"),
     )
 
 
@@ -729,8 +731,24 @@ def station_projection(latitude, longitude) -> Projection:
     return Projection.from_proj("tmerc", "WGS84", (lat.min() + lat.max()) / 2, centre)
 
 
-def _station_keys(picks: pd.DataFrame) -> pd.Series:
-    return picks["network"] + "." + picks["station"] + "." + picks["location"]
+def _receivers(picks: pd.DataFrame, stations) -> tuple[pd.DataFrame, pd.Series]:
+    """
+    ``picks`` joined to their receivers' coordinates (NaN without one), as
+    `seis.core.select.join_stations()` joins them, and the station key of
+    each pick: ``NET.STA.LOC`` of its receiver's channel (that of
+    `station_tables()`, also when the pick's own location code fell back to
+    the station's), else of the pick.
+    """
+    lookup = StationLookup(stations)
+    pos = lookup.resolve(picks, picks["time"])
+    ch = lookup.channels
+    joined = picks.copy()
+    for col in ("latitude", "longitude", "elevation", "depth"):
+        joined[col] = np.append(ch[col].to_numpy(dtype=np.float64), np.nan)[pos]
+    own = picks["network"] + "." + picks["station"] + "." + picks["location"]
+    codes = ch["network"] + "." + ch["station"] + "." + ch["location"]
+    found = np.append(codes.to_numpy(dtype=object), "")[pos]
+    return joined, pd.Series(np.where(pos >= 0, found, own), index=picks.index)
 
 
 def associate(
@@ -772,10 +790,11 @@ def associate(
     stations
         An ObsPy Inventory or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
-        associator is a network, station and location code, at the
-        receiver of its first pick (`seis.core.stations.StationLookup`:
-        by channel, else location, else station, in the epoch of the pick
-        time; elevation less burial depth); picks without coordinates are
+        associator is the network, station and location code of the
+        channel its picks resolve to, at the receiver of its first pick
+        (`seis.core.stations.StationLookup`: by channel, else location,
+        else station, in the epoch of the pick time; elevation less burial
+        depth); picks without coordinates are
         left out with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D seis model (a Dataset,
@@ -885,7 +904,7 @@ def associate(
     for col in ("network", "station", "location", "channel"):
         picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
     kind, ns, ok = _usable_picks(picks["phase_hint"], picks["time"])
-    joined = join_stations(picks, stations, how="left")
+    joined, keys = _receivers(picks, stations)
     has_coords = joined["latitude"].notna().to_numpy()
     aw.warn_events(
         MissingStationWarning,
@@ -894,7 +913,6 @@ def associate(
         noun="station(s) with picks",
     )
     use = ok & has_coords
-    keys = _station_keys(picks)
     warn_split_positions(keys[use], joined[use], "network, station and location")
     first = joined[use].assign(key=keys[use]).drop_duplicates("key")
     ids = first["key"].tolist()

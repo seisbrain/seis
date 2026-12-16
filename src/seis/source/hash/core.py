@@ -611,9 +611,15 @@ def focal_mechanisms(
       ``takeoff_uncertainty``) and distance of the origin's arrival for each
       pick are used (as written by Hypoinverse or NonLinLoc), perturbed by
       ``azimuth_uncertainty`` and the takeoff angle uncertainty
-      (hash_driver1). An arrival without a distance counts as 0 m, so
-      ``max_distance`` never leaves it out. A pick without a usable arrival
-      takes the ray of another P arrival at the same station.
+      (hash_driver1). The azimuth is the ray's take-off azimuth where the
+      arrival has one (NonLinLoc's, which differs from the station azimuth
+      in 3D models; ``takeoff_azimuth`` in the event tables, ``extra`` in
+      ObsPy), else the station azimuth. An arrival without a distance counts
+      as 0 m, so ``max_distance`` never leaves it out. A pick without a
+      usable arrival takes the ray of another P arrival at the same station.
+      Relocated origins (`seis.locate.hypodd.relocate()`,
+      `seis.locate.growclust.relocate()`) have arrivals without takeoff
+      angles: give ``stations`` and ``velocity_models`` for them.
 
     The first trial uses the unperturbed rays (or depth).
 
@@ -666,7 +672,12 @@ def focal_mechanisms(
         arrival has one (degrees).
     depth_uncertainty : float, default 1000
         Source depth standard deviation with velocity models, unless the
-        origin has one (m).
+        origin has one (m). An origin's depth uncertainty becomes a standard
+        deviation by its confidence level (`depth_errors.confidence_level`):
+        a 95% uncertainty is divided by 1.96, a 50% one (GrowClust's
+        bootstrap median absolute deviation) multiplied by 1.4826, and one
+        without a level is used as it is. Arrivals' takeoff angle
+        uncertainties are converted the same way.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
@@ -728,7 +739,8 @@ def focal_mechanisms(
     mechanisms are found from polarities and ratios together (hash_driver3).
 
     ``depth_uncertainty`` applies to origins without a depth uncertainty or
-    with 0; their own takes precedence. 0 or less means 1000 m,
+    with 0; their own, as a standard deviation, takes precedence. 0 or less
+    means 1000 m,
     as in HASH. Depths above the model's surface are clamped to it without
     a warning.
 

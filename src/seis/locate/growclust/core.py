@@ -872,7 +872,9 @@ def _inputs(
     memory proportional to the number of differential times, nothing of
     size events x stations.
     """
-    require_columns(events, ("event_id", "time", "latitude", "longitude"), "events")
+    require_columns(
+        events, ("event_id", "time", "latitude", "longitude", "depth"), "events"
+    )
     require_columns(dts, _DT_REQUIRED, "differential times")
     if "weight" not in dts.columns:
         dts = dts.assign(weight=np.nan)  # (the shared checks need it)
@@ -890,16 +892,12 @@ def _inputs(
     ns, t = _event_times(events["time"])
     lat = events["latitude"].to_numpy(np.float64)
     lon = events["longitude"].to_numpy(np.float64)
-    depth = (
-        events["depth"].to_numpy(np.float64)
-        if "depth" in events
-        else np.zeros(len(events))
-    )
-    depth = np.where(np.isnan(depth), 0.0, depth)
-    usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon)
+    depth = events["depth"].to_numpy(np.float64)
+    # (An unknown depth is not taken as 0: the event is left out.)
+    usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(depth)
     aw.warn_events(
         UnusableEventWarning,
-        "without a usable origin (time, latitude and longitude) left out",
+        "without a usable origin (time, latitude, longitude and depth) left out",
         ids[~usable],
         noun="event(s)",
     )
@@ -1264,8 +1262,10 @@ def relocate_tables(
     ----------
     events : pandas.DataFrame
         One row per event: ``event_id`` (unique), ``time``, ``latitude``,
-        ``longitude`` (degrees) and optionally ``depth`` (m below sea
-        level; missing is 0), the starting locations.
+        ``longitude`` (degrees) and ``depth`` (m below sea level), the
+        starting locations. Events without one of them (NaN or NaT) are
+        left out with an `UnusableEventWarning`; give an explicit depth to
+        include an event whose depth is unknown.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
@@ -1400,7 +1400,7 @@ def relocate_tables(
     Warns
     -----
     UnusableEventWarning
-        Events without a time, latitude or longitude (or a time outside
+        Events without a time, latitude, longitude or depth (or a time outside
         ``datetime64[ns]``) are left out.
     UnknownEventWarning
         Differential times naming events that are not relocated are left
@@ -1599,11 +1599,7 @@ def _result_table(ids, ns, events: pd.DataFrame, rows, results: dict) -> pd.Data
         "time": ns.copy(),
         "latitude": events["latitude"].to_numpy(np.float64).copy(),
         "longitude": events["longitude"].to_numpy(np.float64).copy(),
-        "depth": (
-            events["depth"].to_numpy(np.float64).copy()
-            if "depth" in events
-            else np.zeros(n)
-        ),
+        "depth": events["depth"].to_numpy(np.float64).copy(),
     }
     nan = np.full(n, np.nan)
     for name in ("horizontal_uncertainty", "depth_uncertainty", "time_uncertainty"):

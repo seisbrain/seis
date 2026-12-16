@@ -1127,11 +1127,15 @@ def relocate(
         new preferred origin (method ``smi:local/seis/method/hypodd``) whose
         comment gives its cluster and the data used, with the errors as origin
         uncertainty, depth and time errors (95% confidence level) when the solver
-        gives them (SVD, or LSQR with ``lsqr_errors``). Events that HypoDD did
-        not relocate keep their origins and get a comment saying why; events
-        skipped for an incomplete origin are unchanged. `relocate_tables()`
-        gives the results as one table, and `relocate_arrays()` the raw
-        arrays.
+        gives them (SVD, or LSQR with ``lsqr_errors``), and the arrivals of the
+        origin it started from: their picks, phases and weights, with the
+        distances and azimuths from the new epicentre (no takeoff angles or
+        residuals, which belong to the old hypocentre; trace new rays, e.g. with
+        `seis.source.hash.focal_mechanisms()`'s ``velocity_models``). Events
+        that HypoDD did not relocate keep their origins and get a comment
+        saying why; events skipped for an incomplete origin are unchanged.
+        `relocate_tables()` gives the results as one table, and
+        `relocate_arrays()` the raw arrays.
 
     Raises
     ------
@@ -1233,9 +1237,10 @@ def relocate(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    kind = T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog, inplace=inplace)
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
-    # A tables result carries the tables' picks; an object result keeps the
-    # source's.
-    inputs, frame = _run(catalog, stations, velocity_model, options, kind == "tables")
-    return T.output_results(catalog, inputs.tables, results(frame), inplace=inplace)
+    # The picks and arrivals are read: the new origins carry the arrivals.
+    inputs, frame = _run(catalog, stations, velocity_model, options, True)
+    return T.output_results(
+        catalog, inputs.tables, results(frame, inputs.tables, stations), inplace=inplace
+    )

@@ -15,6 +15,7 @@ import pandas as pd
 
 from seis.core import tables as T
 from seis.core import warnings as aw
+from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import EARTH_RADIUS, metres_to_degrees
 from seis.core.grid import station_label
 from seis.core.proj import Projection
@@ -169,10 +170,12 @@ def result_rows(
         longitude=res["longitude"][rows],
         depth=hypo[:, 2],
         latitude_uncertainty=np.sqrt(np.maximum(h[:, 1, 1], 0.0)) / M_PER_DEG,
+        latitude_confidence_level=ONE_SIGMA,
         longitude_uncertainty=np.sqrt(np.maximum(h[:, 0, 0], 0.0))
         / (M_PER_DEG * np.cos(np.radians(lat))),
+        longitude_confidence_level=ONE_SIGMA,
         depth_uncertainty=np.sqrt(np.maximum(cov[:, 2, 2], 0.0)),
-        depth_confidence_level=68.3,
+        depth_confidence_level=ONE_SIGMA,
         min_horizontal_uncertainty=ce_col(ellipse[:, 1]),
         max_horizontal_uncertainty=ce_col(ellipse[:, 2]),
         azimuth_max_horizontal_uncertainty=ce_col((ellipse[:, 0] + 90.0 - rot) % 180.0),
@@ -185,7 +188,7 @@ def result_rows(
         preferred_description=np.where(has_ce, "confidence ellipsoid", "").astype(
             object
         ),
-        confidence_level=ce_col(np.full(n, 68.3)),
+        confidence_level=ce_col(np.full(n, ONE_SIGMA)),
         associated_phase_count=res["associated_phase_count"][rows].astype(np.float64),
         used_phase_count=res["used_phase_count"][rows].astype(np.float64),
         associated_station_count=np.bincount(
@@ -212,6 +215,7 @@ def result_rows(
         distance=metres_to_degrees(res["arrival_distance"][keep]),
         azimuth=res["arrival_azimuth"][keep],
         takeoff_angle=res["arrival_takeoff_angle"][keep],
+        takeoff_azimuth=res["arrival_ray_azimuth"][keep],
         time_correction=np.where(delay != 0.0, delay, np.nan),
     )
     return {"origins": origins, "arrivals": arrivals}

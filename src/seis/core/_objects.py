@@ -25,6 +25,7 @@ import datetime as _dt
 import gc
 import hashlib
 import re
+from collections.abc import Mapping
 from contextlib import contextmanager
 from operator import itemgetter
 from uuid import uuid4
@@ -33,6 +34,7 @@ import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 from obspy.core import event as _ev
+from obspy.core.util import AttribDict
 
 from seis.core import warnings as aw
 from seis.core._keys import isin, obsplus_schema
@@ -41,8 +43,11 @@ from seis.core._schema import (
     _QUALITY_COUNTS,
     _QUALITY_OTHER,
     _UNCERTAINTY,
+    NAMESPACE,
     OBJECT_CLASSES,
     ORIGIN_SCHEMA,
+    OWN_ARRIVAL_FIELDS,
+    OWN_FIELD_TAG,
     SCHEMAS,
 )
 from seis.core.times import (
@@ -591,6 +596,67 @@ def _arrival_columns(events, keys) -> dict:
         out[name] = _floats(v[name])
     out["earth_model_id"] = _rids(v["earth_model_id"])
     _creation(objs, out, v["creation_info"])
+    out.update(_own_fields(objs, out["comments"]))
+    return out
+
+
+def _own_value(value) -> float:
+    """A value of one of seis's own fields as a float (NaN if it is none)."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return np.nan
+
+
+def _extra_fields(extra) -> dict[str, float]:
+    """seis's own fields (`OWN_ARRIVAL_FIELDS`) in an ObsPy ``extra``: those
+    in seis's `NAMESPACE`."""
+    out = {}
+    for name in OWN_ARRIVAL_FIELDS:
+        item = extra.get(name)
+        if isinstance(item, Mapping) and item.get("namespace") == NAMESPACE:
+            out[name] = _own_value(item.get("value"))
+    return out
+
+
+def _tagged(text: str) -> tuple[str, float] | None:
+    """The field and value of a comment text holding one of seis's own
+    fields (``"seis:<name>=<value>"``), else None."""
+    if not text.startswith(OWN_FIELD_TAG):
+        return None
+    name, sep, value = text[len(OWN_FIELD_TAG) :].partition("=")
+    return (name, _own_value(value)) if sep and name in OWN_ARRIVAL_FIELDS else None
+
+
+def own_text(name: str, value: float) -> str:
+    """The comment text that holds one of seis's own fields in a pydantic
+    object."""
+    return f"{OWN_FIELD_TAG}{name}={float(value)!r}"
+
+
+def _own_fields(objs, comments) -> dict[str, np.ndarray]:
+    """
+    seis's own arrival fields (`OWN_ARRIVAL_FIELDS`) of ``objs``: from an
+    ObsPy ``extra`` in seis's `NAMESPACE`, else from a comment
+    ``"seis:<name>=<value>"`` (an obsplus pydantic arrival's), which
+    ``comments`` (the objects' comment texts, changed in place) then loses.
+    NaN where an object has none.
+    """
+    n = len(objs)
+    out = {name: np.full(n, np.nan) for name in OWN_ARRIVAL_FIELDS}
+    extras = [o.__dict__.get("extra") for o in objs]
+    for i in [i for i, x in enumerate(extras) if x]:
+        for name, value in _extra_fields(extras[i]).items():
+            out[name][i] = value
+    for i in [i for i, texts in enumerate(comments) if texts]:
+        kept = []
+        for text in comments[i]:
+            found = _tagged(text)
+            if found is None:
+                kept.append(text)
+            elif np.isnan(out[found[0]][i]):
+                out[found[0]][i] = found[1]
+        comments[i] = tuple(kept)
     return out
 
 
@@ -811,6 +877,19 @@ class PydanticKit:
     def finish_event(self, event):
         return event
 
+    def set_own(self, obj, name: str, value: float) -> None:
+        """Give ``obj`` one of seis's own fields: a pydantic object has no
+        ``extra``, so a comment ``"seis:<name>=<value>"`` (replacing one
+        the object has)."""
+        comments = obj.__dict__["comments"]
+        comments[:] = [
+            c for c in comments if (_tagged(c.text or "") or ("",))[0] != name
+        ]
+        rid = self.rid(f"{obj.resource_id.id}/{name}")
+        comments.append(
+            self.new("Comment", resource_id=rid, text=own_text(name, value))
+        )
+
     def models(self, values: tuple) -> list:
         """Copies of the objects of an ``objects`` cell."""
         to_kind = Converter(self).obj
@@ -902,6 +981,14 @@ class ObsPyKit:
     def finish_event(self, event):
         event.scope_resource_ids()
         return event
+
+    def set_own(self, obj, name: str, value: float) -> None:
+        """Give ``obj`` one of seis's own fields, in its ``extra`` under
+        seis's `NAMESPACE`."""
+        extra = obj.__dict__.get("extra")
+        if extra is None:
+            extra = obj.__dict__["extra"] = AttribDict()
+        extra[name] = AttribDict({"value": float(value), "namespace": NAMESPACE})
 
     def models(self, values: tuple) -> list:
         """ObsPy objects of an ``objects`` cell."""
@@ -998,7 +1085,28 @@ class Converter:
                 )
             if name == "Origin" and values.get("time") is None:
                 raise MissingOriginTime(own)
-        return self.new(name, **values)
+        out = self.new(name, **values)
+        if name == "Arrival":
+            self._own_fields(d, out)
+        return out
+
+    def _own_fields(self, d: dict, out) -> None:
+        """seis's own fields of an arrival (``d``, its ``__dict__``) on its
+        copy ``out``: from an ObsPy ``extra`` or a pydantic comment, as the
+        target kind holds them (`ObsPyKit.set_own()`)."""
+        extra = d.get("extra")
+        own = _extra_fields(extra) if extra else {}
+        if not self.to_pydantic:
+            comments = out.__dict__["comments"]
+            tagged = [(c, _tagged(c.text or "")) for c in comments]
+            if any(t is not None for _, t in tagged):
+                comments[:] = [c for c, t in tagged if t is None]
+                for _, t in tagged:
+                    if t is not None:
+                        own.setdefault(*t)
+        for name, value in own.items():
+            if not np.isnan(value):
+                self.k.set_own(out, name, value)
 
     def value(self, v, parent: str):
         t = type(v)
@@ -1466,7 +1574,7 @@ def build_arrivals(df: pd.DataFrame, k) -> list:
         strict=True,
     )
     new = k.new
-    return [
+    arrivals = [
         new(
             "Arrival",
             resource_id=r[0],
@@ -1480,6 +1588,11 @@ def build_arrivals(df: pd.DataFrame, k) -> list:
         )
         for r in rows
     ]
+    for name in OWN_ARRIVAL_FIELDS:
+        for a, value in zip(arrivals, c[name], strict=True):
+            if value is not None:
+                k.set_own(a, name, value)
+    return arrivals
 
 
 def _optional(new, name: str, values: dict, **extra):

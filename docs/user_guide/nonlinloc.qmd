@@ -282,7 +282,7 @@ All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time
 
 - **Origin** (new, preferred): maximum-likelihood time and hypocenter; errors from the covariance and 68% ellipsoid in `origin_uncertainty` (m).
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
-- **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth, take-off angle.
+- **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle, and the ray's take-off azimuth in `arrival.extra.takeoff_azimuth.value` (`takeoff_azimuth` in event tables), which HASH uses.
 - **Comments:** search summary (`prob_max`, Vp/Vs).
 - **Codes** of `locate_arrays`: `status` (`seis.locate.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
 - **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `DuplicatePickWarning`, `GridFailedWarning`.

@@ -314,3 +314,11 @@ Bootstrap (3-D case, 100 resamples, medians over clustered events, GrowClust3D v
 Bounds: 3 m horizontal and vertical, 2 ms origin time, 0.006 s RMS; bootstrap median MAD ratio below 1.3 (a MAD scaled by 1.4826 fails it), standard-error ratio below 1.5, origin-time MAD and standard error within 1 ms (GrowClust3D prints them to 1 ms). The differences come from GrowClust3D's printing (1e-5 degrees, about 1 m; 1 m depth; 1 ms), `Float32` grids and residuals, and the last grid-search step (half-width 1.5 km x (2/3)^14, about 5.1 m), within which near-ties can resolve differently.
 
 **3-D versus 1-D** (`tests/cartesian.rs::three_d_grids_beat_a_one_d_approximation`; Python `tests/growclust/test_growclust_3d.py::test_three_d_grids_beat_a_one_d_model`): in a medium whose velocity changes by 40 % across 60 km, the RMS of centroid-relative errors is 0.598 km in the catalog, 0.023 km with 3-D grids, 0.104 km with a 1-D distance grid and 0.102 km with 1-D tables (Python dataset: 0.54, 0.027 and 0.108 km).
+
+## Catalog results and missing depths (API audit, 2026-12-16)
+
+Python API changes; the crate is unchanged.
+
+- **Missing depth.** An event without a depth is left out with an `UnusableEventWarning`, as one without a time, latitude or longitude; `relocate_tables` requires the `depth` column. Before, a missing depth (NaN or no column) was taken as 0 m, a surface hypocentre that changed pair separations and the starting geometry. The original's event list always has a depth; HypoDD skips such events too. Test: `tests/growclust/test_growclust_api.py::test_table_inputs_are_checked`.
+- **Relocated origins carry the arrivals** of the origin they started from (`seis.locate._relocated.carried_arrivals`): pick, phase and time weight, with the epicentral distance and azimuth recomputed from the new epicentre; no takeoff angle or residual, which belong to the old hypocentre. Phases resolved from arrivals and arrival weights so survive relocation. `relocate` now reads the picks of object catalogs too. Test: `tests/growclust/test_growclust_catalogs.py::test_relocated_origins_carry_the_arrivals`.
+- **MAD confidence level.** The bootstrap MAD uncertainties are recorded at the confidence level 50 (a median absolute deviation is the half-width of the central half), so a consumer needing a standard deviation takes 1.4826 MAD. Same test.

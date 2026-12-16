@@ -11,7 +11,7 @@ import numpy as np
 
 import seis.pick as apick
 import seis.test.reference.pick.core as reference
-from benchmarks.harness import Case
+from seis.benchmark._harness import Case
 
 TITLE = "Pickers"
 SHORT = "ObsPy"

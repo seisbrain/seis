@@ -82,7 +82,8 @@ def program_path(name: str) -> Path:
     for directory in bin_dirs():
         candidate = directory / exe
         if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
+            # Absolute: the programs run in another working directory.
+            return candidate.absolute()
     msg = f"Program {name!r} was not found in {[str(d) for d in bin_dirs()]}."
     if PROGRAMS.get(name) == "HypoDD":
         msg += _HYPODD_HINT

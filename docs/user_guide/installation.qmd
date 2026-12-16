@@ -11,7 +11,13 @@ Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no
 
 ## Check it works
 
-Check your install: `python -c "import seis.test; seis.test.test()"` runs a small case through every program in a few seconds and prints a table of the results (`python -m seis.test` does the same and exits with status 1 if a check failed, for scripts and CI). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite.
+Check your install:
+
+```bash
+seis test
+```
+
+It runs a small case through every program in a few seconds, prints a table of the results and exits with status 1 if a check failed (`seis.test.test()` does the same in Python). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite, and [Command line](cli.qmd) the other commands.
 
 Or try one program on the bundled example dataset, which needs no downloads:
 

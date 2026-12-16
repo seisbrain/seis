@@ -4,20 +4,20 @@ title: "Source spectra"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
-`seis.source.spectra_arrays` and `fit_spectra_arrays` against the SourceSpec 1.8 functions for the same steps, one record at a time, as the differential tests compare them: taper, spectrum, band cut (0.6 to 30 Hz), log smoothing and resampling, noise weight, and the Brune fit: SourceSpec's TNC minimization against seis's grid search followed by bounded Levenberg–Marquardt, on the same magnitudes (SourceSpec's moment coefficient is computed from seis's density, velocity, radiation and free-surface values). Each record is an S window of 501 samples at 100 Hz from `seis.examples.make_source`, with its own noise.
+seis and SourceSpec 1.8 compute spectra and fit a Brune model to noisy S-wave windows of 501 samples at 100 Hz.
 
-Original: SourceSpec 1.8 (Python).
+SourceSpec uses TNC on each record. seis uses a grid search followed by bounded Levenberg–Marquardt.
 
 seis also fixes 3 bugs of SourceSpec; see [Differences from SourceSpec](../about/source.qmd#differences-from-sourcespec).
 
@@ -25,6 +25,7 @@ seis also fixes 3 bugs of SourceSpec; see [Differences from SourceSpec](../about
 #| echo: false
 #| output: asis
 print(bp.load_note("source"))
+print(bp.slower("source"))
 print(bp.problems("source"))
 ```
 
@@ -35,10 +36,4 @@ print(bp.problems("source"))
 bp.show(bp.case_figure, "source", "fit")
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.case_table("source", "fit"))
-```
-
-Raw data: [source.csv](data/source.csv) (one row per timed repetition).
+[Raw timings (source.csv)](data/source.csv)

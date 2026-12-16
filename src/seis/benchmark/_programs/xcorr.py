@@ -11,7 +11,7 @@ import obspy
 from obspy.signal.cross_correlation import xcorr_pick_correction
 
 import seis.waveform as wf
-from benchmarks.harness import Case
+from seis.benchmark._harness import Case
 
 TITLE = "Cross-correlation dt"
 SHORT = "ObsPy"

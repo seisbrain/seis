@@ -1,5 +1,6 @@
 """Inputs shared by the programs' benchmarks, cached on disk between the
-worker processes of one run (``SEIS_BENCH_CACHE``, set by ``run.py``)."""
+worker processes of one run (``SEIS_BENCH_CACHE``, set by
+`seis.benchmark.run`)."""
 
 from __future__ import annotations
 

@@ -24,6 +24,7 @@ aseis rewrites established seismology programs in Rust, exposes them to Python t
 - `src/aseis/testing.py`: synthetic datasets with known truth (`make_synthetic_dataset`).
 - `src/aseis/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
+- `benchmarks/`: the benchmark harness against the originals (`python -I benchmarks/run.py`); it writes `docs/benchmarks/data/`, from which the Benchmarks pages draw their graphs.
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/aseis/bin`. Never shipped in wheels.
 
 ## Rules for program work
@@ -136,7 +137,7 @@ cargo llvm-cov -p aseis-<prog> --summary-only
 .venv/bin/python -m pytest tests/<prog> --cov=src/aseis/<prog>
 .venv/bin/python -m pytest tests --oracle                # with the oracle tests (needs ASEIS_BIN_DIR)
 ASEIS_ORACLE=1 cargo test -p aseis-<prog> --release      # Rust differential tests: fail, not skip, on a missing oracle
-ruff check src tests && ruff format --check src tests
+ruff check src tests benchmarks && ruff format --check src tests benchmarks
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 

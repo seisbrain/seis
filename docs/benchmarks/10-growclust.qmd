@@ -1,0 +1,59 @@
+---
+title: "GrowClust"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.growclust.relocate` against the original GrowClust (Fortran 90) on the same catalog, differential times and model: events in a cluster whose volume grows with their number, 16 stations, the catalog differential times with 3 ms of noise and correlations uniform in [0.5, 1]. The bootstrap case adds 10 resamples (`n_bootstrap=10`).
+
+Original: GrowClust 1.x (Fortran 90).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("growclust"))
+print(bp.problems("growclust"))
+```
+
+## Relocate
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "growclust", "relocate")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("growclust", "relocate"))
+```
+
+## 10 bootstrap resamples
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "growclust", "bootstrap")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("growclust", "bootstrap"))
+```
+
+Raw data: [growclust.csv](data/growclust.csv) (one row per timed repetition).

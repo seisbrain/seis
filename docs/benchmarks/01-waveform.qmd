@@ -1,0 +1,119 @@
+---
+title: "Waveform processing"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.Stream` methods against ObsPy's `Stream` methods on the same streams of 100,000-sample traces (float64, 100 Hz). Both change the stream in place: ObsPy's methods always do, aseis's with `inplace=True`; each repetition gets a fresh copy, made untimed. The merge case cuts each trace into three pieces with an overlap and a gap.
+
+Original: ObsPy 1.5.2 (NumPy, SciPy).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("waveform"))
+print(bp.problems("waveform"))
+```
+
+## Detrend linear
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "detrend")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "detrend"))
+```
+
+## Taper 5% hann
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "taper")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "taper"))
+```
+
+## Filter bandpass zerophase
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "filter")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "filter"))
+```
+
+## Integrate
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "integrate")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "integrate"))
+```
+
+## Trim with padding
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "trim")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "trim"))
+```
+
+## Merge (gaps, overlaps)
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "waveform", "merge")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("waveform", "merge"))
+```
+
+Raw data: [waveform.csv](data/waveform.csv) (one row per timed repetition).

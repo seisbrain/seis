@@ -269,3 +269,13 @@ body.quarto-dark .sidebar-filter-container {
      come out from under the button */
   div.sourceCode pre { padding-right: 2.5rem; }
 }
+
+/* ---- Benchmark figures ------------------------------------------------------ */
+/* On phones a wide figure scrolls sideways at a readable size instead of
+   shrinking its labels to a few pixels */
+@media (max-width: 576px) {
+  .bench-figure .cell-output-display { overflow-x: auto; }
+  .bench-figure .cell-output-display img { min-width: 600px; max-width: none; }
+}
+.bench-table summary { color: var(--gd-text-muted); cursor: pointer; }
+.bench-table table { font-size: .85rem; margin-top: .5rem; }

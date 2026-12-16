@@ -1,0 +1,70 @@
+---
+title: "Benchmarks"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+How long aseis takes against the programs it rewrites, on the same inputs and the same machine. Each program's page has the scaling with input size and threads, the numbers, and the raw timings as CSV.
+
+## Summary
+
+The original's time divided by aseis's, at a realistic size of each case. aseis's time is its whole Python call (a catalog, stream or arrays in; results out). Where the original is a separate program, its time is its own run on its input files: process start and its own file reading and writing, but not the Python that writes those files and reads its results. That is the measure most favourable to the original. PyOcto is threaded, so its all-threads bar compares with PyOcto on as many threads. Bars left of 1× are cases where aseis is slower.
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.speedup_figure)
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.speedup_table())
+```
+
+## Method
+
+- **Same inputs.** Each comparison gives both implementations the same data and parameters: synthetic catalogs and waveforms from `aseis.testing`, or the generators of the original's own benchmark (PyOcto). Programs that read files get them from the wrappers of the differential tests (`aseis.reference`).
+- **What is timed.** *aseis*: the public Python call, end to end. *aseis engine* (dotted lines): the part of that call spent in its arrays functions, the Rust work without building catalogs or tables. *Original, own run*: the original program's processes. *Original, Python call*: the same run through its `aseis.reference` wrapper, which writes the input files and reads the results.
+- **Threads.** Each measurement runs in a fresh process, with `RAYON_NUM_THREADS` setting aseis's threads: 1 and all logical CPUs at every size, and 1, 2, 4, 8 and 16 at the realistic size of the parallel programs. The originals are single-threaded, except PyOcto, which runs with the same thread count as aseis.
+- **Repetitions.** One untimed warm-up run, then 5 timed runs (at least 3 when 5 would take over 3 minutes). Graphs show the median, with bars from the fastest to the slowest run. SeisDvv.jl is timed inside Julia after it has compiled each method, so Julia's start and compilation are excluded.
+
+## Machine
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.machine_table())
+```
+
+## Rerun
+
+From a checkout with a release build of aseis (`maturin develop --release`), the reference programs built by `scripts/build_reference.sh`, and the oracles installed (`pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six`; SeisDvv.jl as in `tests/oracle_tests/test_waveform.py`):
+
+```bash
+export ASEIS_BIN_DIR=$PWD/build/reference/aseis/bin
+python -I benchmarks/run.py                     # everything, about two hours
+python -I benchmarks/run.py --program hash      # one program
+python -I benchmarks/run.py --quick             # small sizes, to try it out
+```
+
+It writes `docs/benchmarks/data/<program>.csv` and `machine.json`; rebuilding the docs redraws the graphs from them. A comparison whose original is missing is listed on its page as not measured.
+
+## Caveats
+
+- Timings depend on the machine: the CPU, its core count, and other work running at the time (each page gives the load average around its run).
+- The inputs are synthetic; real data with more stations, gaps or longer records shift the numbers.
+- The originals are single-threaded (except PyOcto), so the all-threads bars include parallelism the original does not have; the 1-thread bars compare the implementations alone.
+- Subprocess timings include process start and the original's own file input and output, which matter most at small sizes.

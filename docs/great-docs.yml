@@ -96,6 +96,13 @@ user_guide:
       - about/source.qmd
       - about/io.qmd
 
+# Benchmarks: a navbar entry of its own after the API Reference, its pages
+# in docs/benchmarks (numeric prefixes set the sidebar order).
+sections:
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: API Reference
+
 members_on_same_page: true
 
 reference:

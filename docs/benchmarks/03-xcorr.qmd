@@ -1,0 +1,42 @@
+---
+title: "Cross-correlation differential times"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.waveform.correlation_differential_times_arrays` against ObsPy's `xcorr_pick_correction`, called once per pick pair, on 400 traces of a shifted wavelet with noise (60 s at 100 Hz) and random pairs of them: 0.5 s before and 0.8 s after the pick, lags up to 0.2 s. The work per pair is alike, not identical: ObsPy correlates zero-padded windows and fits a parabola to the peak; aseis correlates over the lag range and refines with a cosine fit.
+
+Original: ObsPy 1.5.2 xcorr_pick_correction.
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("xcorr"))
+print(bp.problems("xcorr"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "xcorr", "pairs")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("xcorr", "pairs"))
+```
+
+Raw data: [xcorr.csv](data/xcorr.csv) (one row per timed repetition).

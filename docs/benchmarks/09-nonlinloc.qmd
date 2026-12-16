@@ -1,0 +1,42 @@
+---
+title: "NonLinLoc"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.nonlinloc.locate` against NonLinLoc's `Vel2Grid`, `Grid2Time` and `NLLoc` on the same synthetic catalog (16 stations, P and S picks with 0.01 s of noise, a four-layer model). Both compute the travel-time grids for the picked stations, then run the oct-tree search; aseis is given the projection and search grid of the original's control file, so both search the same volume. Grid computation is part of each timing.
+
+Original: NonLinLoc 7.1.07 (C): Vel2Grid, Grid2Time, NLLoc.
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("nonlinloc"))
+print(bp.problems("nonlinloc"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "nonlinloc", "locate")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("nonlinloc", "locate"))
+```
+
+Raw data: [nonlinloc.csv](data/nonlinloc.csv) (one row per timed repetition).

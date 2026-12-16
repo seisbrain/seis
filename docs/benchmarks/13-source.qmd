@@ -1,0 +1,42 @@
+---
+title: "Source spectra"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.source.spectra_arrays` and `fit_spectra_arrays` against the SourceSpec 1.8 functions for the same steps, one record at a time, as the differential tests compare them: taper, spectrum, band cut (0.6 to 30 Hz), log smoothing and resampling, noise weight, and the Brune fit with TNC. Each record is an S window of 501 samples at 100 Hz from `aseis.testing.make_source_dataset`, with its own noise.
+
+Original: SourceSpec 1.8 (Python).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("source"))
+print(bp.problems("source"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "source", "fit")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("source", "fit"))
+```
+
+Raw data: [source.csv](data/source.csv) (one row per timed repetition).

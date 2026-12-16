@@ -1,0 +1,59 @@
+---
+title: "PyOcto"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+aseis's drop-in `OctoAssociator` (`aseis.pyocto`) against the original `pyocto` 0.2.2, both through PyOcto's own API, on the synthetic picks of PyOcto's benchmark (a 10 × 10 station grid over 2° × 2°, events over one day, picks detected with a probability that falls off with distance, timing errors, and half as many false picks as true ones), with a 0D and a 1D velocity model. PyOcto is threaded too: both run with the same thread count (`n_threads` for PyOcto). The associator is built before timing (the 1D model reads its travel-time table).
+
+Original: pyocto 0.2.2 (C++, threaded).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("pyocto"))
+print(bp.problems("pyocto"))
+```
+
+## 0D model
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pyocto", "0d")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pyocto", "0d"))
+```
+
+## 1D model
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "pyocto", "1d")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("pyocto", "1d"))
+```
+
+Raw data: [pyocto.csv](data/pyocto.csv) (one row per timed repetition).

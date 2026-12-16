@@ -1,0 +1,74 @@
+---
+title: "Responses and StationXML"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`aseis.Stream.remove_response` and `aseis.read_inventory` against ObsPy's on networks built from two of ObsPy's bundled 100 Hz responses (four and eleven FIR stages), each channel with its own calibration. Response removal: one hour of int32 noise per trace at 100 Hz, `output="VEL"`, `water_level=60`, in place on a fresh copy. StationXML: one file per size, each station with two epochs of three channels (334 stations is 85 MB). aseis's inventory is lazy: `read_inventory` parses the file in Rust and builds ObsPy objects only when they are used, so the *read* case flatters it; the *first removal* case (read, then remove the response of one minute of one channel) is the fairer measure of a script that reads a file and uses part of it.
+
+Original: ObsPy 1.5.2 (evalresp in C, lxml).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("inventory"))
+print(bp.problems("inventory"))
+```
+
+## Remove_response
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "inventory", "remove_response")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("inventory", "remove_response"))
+```
+
+## Read StationXML
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "inventory", "read")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("inventory", "read"))
+```
+
+## Read, remove one response
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "inventory", "first_removal")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("inventory", "first_removal"))
+```
+
+Raw data: [inventory.csv](data/inventory.csv) (one row per timed repetition).

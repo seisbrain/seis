@@ -1,0 +1,89 @@
+---
+title: "Velocity changes (dv/v)"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+The four dv/v methods of `aseis.waveform` (`*_arrays`) against SeisDvv.jl, on synthetic codas of known dv/v: 200 s at 20 Hz, measured from 20 to 180 s (the parameters of the differential tests). SeisDvv.jl runs in one Julia process on one thread (its loop over current traces is serial); each repetition is a job that first runs on one current trace, which compiles it, and is then timed inside Julia, so Julia's start and compilation are excluded.
+
+Original: SeisDvv.jl (Julia, one thread).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("dvv"))
+print(bp.problems("dvv"))
+```
+
+## Stretching
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "stretching")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "stretching"))
+```
+
+## Mwcs
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "mwcs")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "mwcs"))
+```
+
+## Wcc
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "wcc")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "wcc"))
+```
+
+## Dtw
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "dvv", "dtw")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("dvv", "dtw"))
+```
+
+Raw data: [dvv.csv](data/dvv.csv) (one row per timed repetition).

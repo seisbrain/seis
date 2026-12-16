@@ -11,14 +11,12 @@
 
 **seis: the Seismic Environment of Integrated Software.**
 
-Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays. The programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto as Octo, FilterPicker and ObsPy's waveform processing) are rewritten in Rust.
+Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays.
 
 **Documentation: https://seisbrain.github.io/seis/**
 
 > [!WARNING]
 > **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/seis/about/seis.html#validation-and-limits).
-
-seis is the (S)eismic (E)nvironment with (I)ntegrated (S)oftware.
 
 ## Install
 
@@ -26,7 +24,7 @@ seis is the (S)eismic (E)nvironment with (I)ntegrated (S)oftware.
 pip install "seis>=0.1"
 ```
 
-Python 3.14 or newer. The wheels are self-contained: no compiler or original binaries needed.
+Python 3.14 or newer. 
 
 ## Example
 

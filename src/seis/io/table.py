@@ -24,10 +24,13 @@ The columns of each kind:
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
-  ``station``, ``phase``, ``dt`` (s), ``weight``, optionally ``cc`` and
-  ``kind`` (`seis.locate.check_differential_times()`), and
-  kept as given where present, ``travel_time_1``, ``travel_time_2`` and
-  ``origin_time_correction`` (s).
+  ``station``, ``location``, ``channel``, ``phase``, ``dt`` (s),
+  ``weight``, optionally ``cc``, ``kind`` and ``origin_time_correction``
+  (s), and the provenance columns ``pick_id_1``, ``pick_id_2``,
+  ``travel_time_1``, ``travel_time_2`` (s), ``lag`` (s) and
+  ``n_components`` where present (`seis.locate.check_differential_times()`;
+  the [io guide](../user-guide/io.qmd#differential-times)). Other columns
+  are not kept.
 - 1D velocity models: ``depth`` (m, top of each layer), ``vp``, ``vs``
   (m/s), one row per layer (``model.to_dataframe().reset_index()`` of a
   `seis.core.velocity.layered_model()`); the model's ``name`` is not
@@ -69,14 +72,16 @@ _NUMERIC = {
         "dt",
         "weight",
         "cc",
+        "origin_time_correction",
         "travel_time_1",
         "travel_time_2",
-        "origin_time_correction",
+        "lag",
+        "n_components",
     ),
     "velocity_model": ("depth", "vp", "vs"),
 }
-#: Differential time columns kept as given next to the checked ones.
-_DT_EXTRA = ("travel_time_1", "travel_time_2", "origin_time_correction")
+#: Numeric columns read back as int64 when a CSV file has no empty field.
+_INTEGERS = ("n_components",)
 
 
 def _csv(src: Source) -> pd.DataFrame:
@@ -221,18 +226,12 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
         if col in df.columns and df[col].dtype == "str":
             values = df[col].str.strip()
             try:
-                df[col] = pd.to_numeric(values.where(values != "", np.nan)).astype(
-                    "float64"
-                )
+                number = pd.to_numeric(values.where(values != "", np.nan))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"{name}: column {col!r}: {e}") from e
+            integral = col in _INTEGERS and pd.api.types.is_integer_dtype(number)
+            df[col] = number.astype("int64" if integral else "float64")
     return df
-
-
-def _differential_times(df: pd.DataFrame) -> pd.DataFrame:
-    """The checked differential time table with its extra columns."""
-    out = check_differential_times(df)
-    return out.assign(**{c: df[c] for c in _DT_EXTRA if c in df.columns})
 
 
 def to_kind(df: pd.DataFrame, kind: str, name: str):
@@ -245,7 +244,7 @@ def to_kind(df: pd.DataFrame, kind: str, name: str):
         if kind == "stations":
             return channel_table(df)
         if kind == "differential_times":
-            return _differential_times(df)
+            return check_differential_times(df)
         return layered_model(df["depth"], df["vp"], df["vs"])
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
@@ -256,7 +255,7 @@ def from_kind(data, kind: str) -> pd.DataFrame:
     if kind == "stations":
         return channel_table(data)
     if kind == "differential_times":
-        return _differential_times(data)
+        return check_differential_times(data)
     require_1d(data, "a table", "write 3D models as netcdf or zarr")
     model = check_layered_model(data)
     return pd.DataFrame({n: model[n].values for n in ("depth", "vp", "vs")})

@@ -14,6 +14,7 @@ from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from seis._seis import growclust as _growclust
 from shared import Unreadable
 
+from seis import locate
 from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
@@ -163,31 +164,19 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     cat.append(far)
     cat.append(Event(resource_id="smi:local/empty"))
     extra = pd.DataFrame(
-        [
-            (
-                "smi:local/far",
-                "smi:local/nowhere",
-                "XX",
-                "S000",
-                "P",
-                0.1,
-                0.9,
-                np.nan,
-                "ct",
-            ),
-            (
-                str(cat[0].resource_id),
-                str(cat[1].resource_id),
-                "ZZ",
-                "NONE",
-                "P",
-                0.0,
-                0.9,
-                np.nan,
-                "ct",
-            ),
-        ],
-        columns=dts.columns,
+        {
+            "event_id_1": ["smi:local/far", str(cat[0].resource_id)],
+            "event_id_2": ["smi:local/nowhere", str(cat[1].resource_id)],
+            "network": ["XX", "ZZ"],
+            "station": ["S000", "NONE"],
+            "location": "",
+            "channel": "",
+            "phase": "P",
+            "dt": [0.1, 0.0],
+            "weight": 0.9,
+            "cc": np.nan,
+            "kind": "ct",
+        }
     )
     with pytest.warns(GrowClustWarning) as record:
         out, res = with_arrays(
@@ -387,12 +376,12 @@ def test_lower_level_functions():
     assert big["tt_ddep"] == 1600.0 and big["tt_ddel"] == 2100.0
     # Up to the next whole km, as the reference wrapper's control file.
     assert table_grid(10001.0, 50001.0)["tt_dep1"] == 26000.0
-    # The former weight= names its replacement, also next to rxcor.
-    rxcor = arrays.pop("rxcor")
+    # The former weight= names its replacement, also next to cc; cc is
+    # required (no correlation coefficient is made up).
+    cc = arrays.pop("cc")
     for kw, match in (
-        ({"weight": rxcor}, "'weight': use rxcor"),
-        ({"weight": rxcor, "rxcor": rxcor}, "'weight': use rxcor"),
-        ({}, "weight= is replaced by rxcor="),
+        ({"weight": cc, "cc": cc}, "'weight': use cc"),
+        ({}, "missing 1 required positional argument: 'cc'"),
     ):
         with pytest.raises(TypeError, match=match):
             relocate_arrays(**arrays, tables=small_tables(), **kw)
@@ -524,9 +513,9 @@ def test_empty_catalog(dataset, dts):
 
 def test_relocate_tables_matches_the_catalog_api(dataset, dts):
     from seis.core.stations import station_table
-    from seis.locate.growclust import RESULT_COLUMNS, events_table, relocate_tables
+    from seis.locate.growclust import RESULT_COLUMNS, relocate_tables
 
-    events = events_table(dataset.catalog)
+    events = locate.events_table(dataset.catalog)
     assert list(events.columns) == [
         "event_id",
         "time",
@@ -583,9 +572,9 @@ def test_relocate_tables_matches_the_catalog_api(dataset, dts):
     ],
 )
 def test_event_times_in_any_form(dataset, dts, convert):
-    from seis.locate.growclust import events_table, relocate_tables
+    from seis.locate.growclust import relocate_tables
 
-    events = events_table(dataset.catalog)
+    events = locate.events_table(dataset.catalog)
     ref = relocate_tables(
         events, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
     )
@@ -600,9 +589,9 @@ def test_event_times_in_any_form(dataset, dts, convert):
 
 
 def test_table_inputs_are_checked(dataset, dts):
-    from seis.locate.growclust import events_table, relocate_tables
+    from seis.locate.growclust import relocate_tables
 
-    events = events_table(dataset.catalog)
+    events = locate.events_table(dataset.catalog)
     stations = pd.DataFrame(
         dict(network=["XX"], station=["A"], latitude=[0.0], longitude=[0.0])
     )
@@ -760,7 +749,7 @@ def test_defaults_are_the_defaults(dataset, dts):
     from seis._seis import growclust as _gc
 
     from seis.core._params import Defaults
-    from seis.locate.growclust import DEFAULTS, events_table, relocate_tables
+    from seis.locate.growclust import DEFAULTS, relocate_tables
     from seis.test.reference.growclust.core import DEFAULTS as REFERENCE_DEFAULTS
 
     assert isinstance(DEFAULTS, Defaults)
@@ -778,7 +767,7 @@ def test_defaults_are_the_defaults(dataset, dts):
     }
     # With resamples, so that samp_type and seed count as well.
     one_d["n_bootstrap"] = 4
-    args = (events_table(dataset.catalog), dataset.inventory, dataset.model)
+    args = (locate.events_table(dataset.catalog), dataset.inventory, dataset.model)
     implicit = relocate_tables(*args, differential_times=dts, n_bootstrap=4, **SHIFTS)
     explicit = relocate_tables(*args, differential_times=dts, **{**one_d, **SHIFTS})
     pd.testing.assert_frame_equal(implicit, explicit)
@@ -880,10 +869,10 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     replaces the automatic value, which None keeps, and the result table
     reports the grid (attrs), which gives the same tables again."""
     import seis.locate.growclust.core as core
-    from seis.locate.growclust import DEFAULTS, events_table, relocate_tables
+    from seis.locate.growclust import DEFAULTS, relocate_tables
 
     assert all(DEFAULTS[k] is None for k in GRID)
-    args = (events_table(dataset.catalog), dataset.inventory, dataset.model)
+    args = (locate.events_table(dataset.catalog), dataset.inventory, dataset.model)
     built = []
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
@@ -938,9 +927,9 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     ],
 )
 def test_bad_grids(dataset, dts, grid, match):
-    from seis.locate.growclust import events_table, relocate_tables
+    from seis.locate.growclust import relocate_tables
 
-    args = (events_table(dataset.catalog), dataset.inventory, dataset.model)
+    args = (locate.events_table(dataset.catalog), dataset.inventory, dataset.model)
     with pytest.raises(ValueError, match=match):
         relocate_tables(*args, differential_times=dts, **grid)
     if match.endswith(("positive", "negative", "tt_del0", "finite", "number")):
@@ -957,10 +946,10 @@ def test_bad_grids(dataset, dts, grid, match):
 
 def test_grid_keywords_need_a_1d_model(dataset, dts):
     import seis.locate.nonlinloc as nll
-    from seis.locate.growclust import events_table, relocate_tables
+    from seis.locate.growclust import relocate_tables
 
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
-    events = events_table(dataset.catalog)
+    events = locate.events_table(dataset.catalog)
     with pytest.raises(ValueError, match=r"tt_ddep.*not to grids"):
         relocate_tables(
             events,
@@ -1037,7 +1026,6 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
     from seis.core.stations import station_table
     from seis.locate.growclust import (
         MissingStationWarning,
-        events_table,
         relocate_tables,
     )
 
@@ -1049,7 +1037,7 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
         with pytest.warns(MissingStationWarning, match=first):
             table, res = with_arrays(
                 relocate_tables,
-                events_table(dataset.catalog),
+                locate.events_table(dataset.catalog),
                 bad,
                 dataset.model,
                 differential_times=dts,
@@ -1138,11 +1126,11 @@ def test_size_limits_are_checked_first(dataset, dts, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(core, "LIMITS", {**core.LIMITS, "max_stations": 1})
         from seis.core.stations import station_table
-        from seis.locate.growclust import events_table, relocate_tables
+        from seis.locate.growclust import relocate_tables
 
         with pytest.raises(ValueError, match="stations"):
             relocate_tables(
-                events_table(dataset.catalog),
+                locate.events_table(dataset.catalog),
                 station_table(dataset.inventory),
                 dataset.model,
                 differential_times=dts,

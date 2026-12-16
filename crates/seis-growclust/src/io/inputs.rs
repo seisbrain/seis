@@ -433,7 +433,7 @@ pub struct XcorData {
     pub dt: Vec<f64>,
     /// Cross-correlation coefficient.
     pub rxcor: Vec<f64>,
-    /// Phase code (1 = P, 2 = S).
+    /// Phase (0 = P, 1 = S, [`Phase::index`]; the file's phase letter).
     pub phase: Vec<i64>,
 }
 
@@ -446,7 +446,7 @@ pub struct DiffTimeArrays {
     pub ev2: Vec<i64>,
     /// Station index.
     pub station: Vec<i64>,
-    /// Phase code.
+    /// Phase (0 = P, 1 = S).
     pub phase: Vec<i64>,
     /// Differential time (s).
     pub dt: Vec<f64>,
@@ -547,7 +547,7 @@ struct XcorObs<'l> {
     station: &'l str,
     dt: f64,
     rxcor: f64,
-    /// Phase code.
+    /// Phase (0 = P, 1 = S).
     phase: i64,
 }
 
@@ -597,7 +597,7 @@ impl XcorScanner {
         } else {
             Phase::P
         }
-        .code();
+        .index();
         Ok(Some(XcorObs {
             id1,
             id2,
@@ -714,7 +714,7 @@ pub fn format_xcor(x: &XcorData) -> String {
             let _ = writeln!(s, "# {:>9} {:>9} 0.0", key.0, key.1);
             last = Some(key);
         }
-        let ph = if x.phase[k] == Phase::S.code() {
+        let ph = if x.phase[k] == Phase::S.index() {
             'S'
         } else {
             'P'
@@ -1019,7 +1019,7 @@ mod tests {
         let x = parse_xcor(text, "x").unwrap();
         // the file's values as they are (the sign convention is a config)
         assert_eq!(x.dt, vec![-0.056, 0.1, 0.2]);
-        assert_eq!(x.phase, vec![1, 2, 2]);
+        assert_eq!(x.phase, vec![0, 1, 1]);
         assert_eq!(x.id1, vec![956586, 956586, 17]);
         let back = parse_xcor(&format_xcor(&x), "x").unwrap();
         assert_eq!(back, x);

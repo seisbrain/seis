@@ -2,7 +2,7 @@
 title: "HypoDD"
 ---
 
-`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.catalog_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
+`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
 
 Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
 
@@ -13,7 +13,7 @@ import seis.locate.hypodd as hdd
 from seis import examples
 
 ex = examples.load()
-dt = hdd.catalog_differential_times(ex.catalog, ex.inventory, ex.model)
+dt = hdd.ph2dt_differential_times(ex.catalog, ex.inventory, ex.model)
 relocated = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, differential_times=dt
 )
@@ -60,10 +60,10 @@ plt.show()
 
 ## Select the pairs
 
-`catalog_differential_times` returns a table you can filter, save and reuse:
+`ph2dt_differential_times` returns a table you can filter, save and reuse:
 
 ```{python}
-dt = hdd.catalog_differential_times(
+dt = hdd.ph2dt_differential_times(
     ex.catalog, ex.inventory, ex.model, max_separation=8000.0, max_observations=30
 )
 len(dt)

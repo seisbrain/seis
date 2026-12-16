@@ -202,7 +202,8 @@ np.savez(
     lon0=lon0,
 )
 
-# Plain-text arrays for examples/relocate_3d_grids.rs.
+# Plain-text arrays for examples/relocate_3d_grids.rs (phases 0 = P, 1 = S,
+# as DiffTimes takes them; rph holds the files' 1 and 2).
 os.makedirs(os.path.join(out, "3d"), exist_ok=True)
 with open(os.path.join(out, "3d", "events.txt"), "w") as fh:
     for t, la, lo, z_ in zip(tc, lat, lon, zc, strict=True):
@@ -212,4 +213,4 @@ with open(os.path.join(out, "3d", "stations.txt"), "w") as fh:
         fh.write(f"{n} {float(a_)!r} {float(o_)!r}\n")
 with open(os.path.join(out, "3d", "dts.txt"), "w") as fh:
     for a_, b_, s_, p_, t_, w_ in zip(e1, e2, rs, rph, tdif, rx, strict=True):
-        fh.write(f"{a_} {b_} {s_} {p_} {float(t_)!r} {float(w_)!r}\n")
+        fh.write(f"{a_} {b_} {s_} {p_ - 1} {float(t_)!r} {float(w_)!r}\n")

@@ -7,10 +7,10 @@ HypoDD reads event depths, layer tops and station elevations in one
 frame whose surface is depth 0: stations below it are put on it, and the
 first layer extends upward (its top is not used); the port treats
 sources above it as air quakes. seis puts that surface at the top of
-the model
-(``velocity_model.depth[0]``, m below sea level), the datum: event
-depths and layer tops are given relative to it, and station elevations
-as heights above it.
+the model (``velocity_model.depth[0]``, m below sea level), the datum.
+Depths and elevations stay relative to sea level here, as in every
+interface of seis; `seis.locate.hypodd.relocate_arrays()` converts them to
+the datum once.
 """
 
 from __future__ import annotations
@@ -19,19 +19,21 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as aio
 from seis.core import tables as T
 from seis.core import warnings as aw
+from seis.core._checks import require_columns
 from seis.core._relative import (
     check_differential_times,
     dt_events,
     dt_table,
     station_codes,
+    travel_time_differences,
 )
 from seis.core.select import (
     _preferred_rows,
+    phase_codes,
     phase_picks,
     pick_weights,
     reference_origins,
@@ -46,7 +48,6 @@ from seis.locate.hypodd._warnings import (
     MissingStationWarning,
     PickWeightChangeWarning,
 )
-from seis.locate.hypodd.io import _phase_codes
 
 PROGRAM = "hypodd"
 
@@ -138,8 +139,6 @@ class Inputs:
 
     #: The catalog's event tables.
     tables: T.EventTables
-    #: Datum: depth (m below sea level) of the top of the model.
-    datum: float
     #: Event ids of the events table (one per event of the tables).
     all_ids: np.ndarray
     #: Row in the events table of each event given to HypoDD.
@@ -147,7 +146,7 @@ class Inputs:
     #: Event id of each event given to HypoDD.
     event_ids: np.ndarray
     #: Event columns (``id``: events-table row + 1; time in s since 1970;
-    #: depth in m below the datum; errors in m; NaN when unknown).
+    #: depth in m below sea level; errors in m; NaN when unknown).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
     #: (`seis.core.select.preferred_origins()`).
@@ -156,7 +155,7 @@ class Inputs:
     station_keys: list[tuple[str, str]]
     #: HypoDD station code of each station row.
     codes: list[str]
-    #: Station columns (elevation in m above the datum).
+    #: Station columns (elevation in m above sea level).
     stations: dict[str, np.ndarray]
     #: Why each events-table row was skipped ('' for the events given to
     #: HypoDD).
@@ -167,7 +166,7 @@ class Inputs:
     start: dict[str, np.ndarray]
 
 
-def _station_rows(stations: StationsLike, datum: float):
+def _station_rows(stations: StationsLike):
     """One row per network and station: the coordinates of its first
     channel (the station-level rule of
     `seis.core.select.join_stations()`; HypoDD has one position per
@@ -190,23 +189,29 @@ def _station_rows(stations: StationsLike, datum: float):
     columns = {
         "latitude": column("latitude"),
         "longitude": column("longitude"),
-        "elevation": column("elevation") + datum,
+        "elevation": column("elevation"),
     }
     return keys, [codes[k] for k in keys], columns
 
 
-def collect(
-    catalog, stations: StationsLike, model: xr.Dataset, read_picks: bool = True
-) -> Inputs:
+#: The columns of an events table (`seis.locate.events_table()`) that
+#: HypoDD reads.
+EVENT_COLUMNS = ("event_id", "time", "latitude", "longitude", "depth")
+
+
+def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
     """
     The events of ``catalog`` (anything `seis.core.tables.to_tables()`
-    reads) whose reference origin (preferred, else last) has a time,
-    latitude, longitude and depth, and the stations, in HypoDD's terms;
-    the other events are skipped with an `EventSkippedWarning`.
-    Without ``read_picks`` the picks and arrivals are not read
-    (`catalog_picks()` then finds none).
+    reads, or an events table of `seis.locate.events_table()`) whose
+    reference origin (preferred, else last) has a time, latitude,
+    longitude and depth, and the stations, in HypoDD's terms; the other
+    events are skipped with an `EventSkippedWarning`. Without
+    ``read_picks`` the picks and arrivals are not read (`catalog_picks()`
+    then finds none).
     """
-    datum = float(model["depth"].values[0])
+    if isinstance(catalog, pd.DataFrame):
+        require_columns(catalog, EVENT_COLUMNS, "events")
+        catalog = {"events": catalog}
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)
@@ -236,13 +241,13 @@ def collect(
         "without a complete origin skipped (returned unchanged)",
         [f"{ids[i]} ({reasons[i]})" for i in range(len(ids)) if reasons[i]],
     )
-    keys, codes, station_columns = _station_rows(stations, datum)
+    keys, codes, station_columns = _station_rows(stations)
     cols = {
         "id": rows.astype(np.int64) + 1,
         "time": epoch_seconds(ns[rows].astype("datetime64[ns]")),
         "latitude": lat[rows],
         "longitude": lon[rows],
-        "depth": depth[rows] - datum,
+        "depth": depth[rows],
         "magnitude": _preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
         "horizontal_error": value("horizontal_uncertainty")[rows],
         "depth_error": value("depth_uncertainty")[rows],
@@ -250,7 +255,6 @@ def collect(
     }
     return Inputs(
         tables=tables,
-        datum=datum,
         all_ids=ids,
         rows=rows,
         event_ids=ids[rows],
@@ -309,7 +313,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
         "station": table["station"].to_numpy(np.int64),
         "time": np.ascontiguousarray(relative_seconds(rows, inputs.origins)),
         "weight": weight,
-        "phase": _phase_codes(table["phase"].to_numpy()),
+        "phase": phase_codes(table["phase"].to_numpy()),
     }
     return out, rows.reset_index(drop=True)
 
@@ -375,9 +379,10 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     (`seis.locate.check_differential_times()`: catalog rows of
     ``kind`` "ct", cross-correlation rows "cc"), with ``travel_time_1`` and
     ``travel_time_2`` for HypoDD's catalog data: those of the table where a
-    catalog row has both (they must agree with ``dt``: a ValueError
-    otherwise), else ``dt`` and 0, which hypoDD uses alike (only their
-    difference counts). Checked before the catalog is read.
+    catalog row has both (they must agree with ``dt``, before any
+    ``origin_time_correction``: a ValueError otherwise), else ``dt`` and 0,
+    which hypoDD uses alike (only their difference counts). Checked before
+    the catalog is read.
     """
     table = check_differential_times(dt)
     values = table["dt"].to_numpy(np.float64)
@@ -419,11 +424,14 @@ def differential_time_columns(
     The catalog ("ct") and cross-correlation ("cc") columns of hypoDD of a
     checked table (`checked_differential_times()`), for each of its
     `data_kinds()`. ``dt`` (with the catalog rows' travel times) and
-    ``weight`` are used (``cc`` is not); cross-correlation rows get an
-    origin time correction of 0. Rows of events or stations not in
-    ``inputs`` are dropped. Rows with a negative weight are kept, and
-    counted: hypoDD does not use them (no weight below 1e-5), as the
-    original does. Returns the columns by kind and what was dropped.
+    ``weight`` are used (``cc`` is not). The ``origin_time_correction`` is
+    applied here (`seis.core._relative.travel_time_differences()`, DT -
+    OTC as hypoDD applies it), to ``dt`` and to the catalog rows'
+    ``travel_time_1``, so hypoDD gets no correction of its own. Rows of
+    events or stations not in ``inputs`` are dropped. Rows with a negative
+    weight are kept, and counted: hypoDD does not use them (no weight
+    below 1e-5), as the original does. Returns the columns by kind and
+    what was dropped.
     """
     events = dt_events(table, inputs.event_ids)
     e1, e2, events_ok = events.event_1, events.event_2, events.known
@@ -441,7 +449,8 @@ def differential_time_columns(
         negative=int((keep & (weight < 0)).sum()),
     )
     is_cc = (table["kind"] == "cc").to_numpy()
-    phase = (table["phase"] == "S").to_numpy(dtype=np.int64)
+    phase = phase_codes(table["phase"])
+    corrected = travel_time_differences(table)
     out = {}
     for kind in data_kinds(table):
         rows = keep & (is_cc == (kind == "cc"))
@@ -453,11 +462,12 @@ def differential_time_columns(
             "weight": weight[rows],
         }
         if kind == "ct":
-            for name in ("travel_time_1", "travel_time_2"):
-                columns[name] = table[name].to_numpy(np.float64)[rows]
+            shift = corrected - table["dt"].to_numpy(np.float64)
+            tt1 = table["travel_time_1"].to_numpy(np.float64) + shift
+            columns["travel_time_1"] = tt1[rows]
+            columns["travel_time_2"] = table["travel_time_2"].to_numpy(np.float64)[rows]
         else:
-            columns["dt"] = table["dt"].to_numpy(np.float64)[rows]
-            columns["origin_time_correction"] = np.zeros(int(rows.sum()))
+            columns["dt"] = corrected[rows]
         out[kind] = columns
     return out, dropped
 
@@ -466,13 +476,9 @@ def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:
     """The differential time table (`seis.core._relative.dt_table()`)
     of ph2dt's ``dt`` columns, whose ``pick_1`` and ``pick_2`` are rows of
     ``picks`` (`catalog_picks()`) with ``travel_times``, and their
-    weights; with pick_id_1, pick_id_2, travel_time_1 and travel_time_2
-    added."""
+    weights; with travel_time_1 and travel_time_2 added."""
     p1, p2 = dt["pick_1"], dt["pick_2"]
-    ids = picks["resource_id"].to_numpy(dtype=object)
     return dt_table(picks, travel_times, p1, p2, weight=dt["weight"]).assign(
-        pick_id_1=ids[p1],
-        pick_id_2=ids[p2],
         travel_time_1=dt["travel_time_1"],
         travel_time_2=dt["travel_time_2"],
     )

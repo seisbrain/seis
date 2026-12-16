@@ -12,6 +12,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _growclust
 
+from seis.core._relative import DT_COLUMNS, check_differential_times
+from seis.core.select import PHASE_CODES
 from seis.core.velocity import layer_nodes
 from seis.examples import make_synthetic
 from seis.locate.growclust import io
@@ -90,6 +92,13 @@ def test_read_differential_times(tmp_path):
     assert list(dts["network"]) == [""] * 3
     np.testing.assert_array_equal(dts["dt"], [-0.056, 0.25, 1.5])
     np.testing.assert_array_equal(dts["cc"], [0.93, -0.5, 0.7])
+    # The shared differential-time schema, weight (seis's correlation
+    # weight, cc squared) included, so the table runs in HypoDD as read
+    # (before: no weight, location or channel).
+    assert list(dts.columns) == [*DT_COLUMNS, "cc", "kind"]
+    assert list(dts["location"]) == list(dts["channel"]) == [""] * 3
+    np.testing.assert_allclose(dts["weight"], np.square([0.93, -0.5, 0.7]))
+    pd.testing.assert_frame_equal(check_differential_times(dts), dts)
     # tdif_fmt 21: the file holds travel time 2 minus travel time 1.
     np.testing.assert_array_equal(
         io.read_differential_times(path, 21)["dt"], [0.056, -0.25, -1.5]
@@ -203,6 +212,9 @@ def test_parsers_return_numpy_without_a_copy():
                 assert value.flags.owndata is False, name
                 assert value.base is not None, name
     assert stations["station"].to_pylist() == ["PAH", "SRV2"]
+    # Phases in the codes of every public array: 0 P, 1 S (the file's 1 and
+    # 2 were passed through before).
+    assert xcor["phase"].tolist() == [PHASE_CODES[p] for p in "PSS"] == [0, 1, 1]
 
 
 TEXT = st.text(alphabet=st.sampled_from("0123456789 .-+eEdD#PSps\nAB\t,x"))

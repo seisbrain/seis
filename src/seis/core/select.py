@@ -1,7 +1,8 @@
 """
 Vectorized selections on event tables (`seis.core.tables`): the
 reference origin of each event, first-arrival P and S phases
-(`FIRST_ARRIVALS`), polarity codes, pick times
+(`FIRST_ARRIVALS`) and their integer codes (`PHASE_CODES`), polarity
+codes, pick times
 relative to a per-event reference, and picks joined to station coordinates.
 
 A typical pick input for a program::
@@ -16,6 +17,8 @@ A typical pick input for a program::
 """
 
 from __future__ import annotations
+
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -198,6 +201,25 @@ def pick_weights(time_weight) -> np.ndarray:
     """
     w = np.asarray(time_weight, dtype=np.float64)
     return np.where(np.isfinite(w), w, 1.0)
+
+
+#: Integer codes of the phases in every array interface of seis
+#: (``*_arrays`` functions): 0 for P, 1 for S. A program whose original
+#: numbers them otherwise (GrowClust's 1 and 2) converts internally.
+PHASE_CODES = MappingProxyType({"P": 0, "S": 1})
+
+
+def phase_codes(phases) -> np.ndarray:
+    """
+    The `PHASE_CODES` code (int64) of each phase, ``"P"`` or ``"S"`` in
+    either case; ``ValueError`` for any other value.
+    """
+    upper = pd.Series(np.asarray(phases, dtype=object), dtype=object).str.upper()
+    codes = upper.map(PHASE_CODES)
+    if codes.isna().any():
+        bad = pd.unique(np.asarray(phases, dtype=object)[codes.isna().to_numpy()])
+        raise ValueError(f"phases must be 'P' or 'S', not {bad[:5].tolist()}")
+    return codes.to_numpy(dtype=np.int64)
 
 
 #: Integer codes of pick polarities.
@@ -400,12 +422,14 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
 __all__ = [
     "FIRST_ARRIVALS",
     "NSLC",
+    "PHASE_CODES",
     "POLARITY_CODES",
     "derived_uncertainty",
     "event_picks",
     "join_stations",
     "missing_stations",
     "offsets",
+    "phase_codes",
     "phase_kind",
     "phase_kind_codes",
     "phase_picks",

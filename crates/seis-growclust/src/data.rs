@@ -159,7 +159,8 @@ pub struct DiffTimes<'a> {
     pub ev2: ArrayView1<'a, i64>,
     /// Index (0-based) of the station.
     pub station: ArrayView1<'a, i64>,
-    /// Phase code: 1 = P, 2 = S.
+    /// Phase: 0 = P, 1 = S (seis's codes, [`Phase::index`]; the
+    /// original's files number them 1 and 2, converted on reading).
     pub phase: ArrayView1<'a, i64>,
     /// Differential travel time (s), in the sign convention of
     /// [`Config::tdif_fmt`] (by default t(ev1) - t(ev2)).
@@ -204,9 +205,9 @@ impl DiffTimes<'_> {
         if let Some(i) = self
             .phase
             .iter()
-            .position(|&p| Phase::from_code(p).is_none())
+            .position(|&p| Phase::from_index(p).is_none())
         {
-            return Err(GrowClustError::input("phase", i, "must be 1 (P) or 2 (S)"));
+            return Err(GrowClustError::input("phase", i, "must be 0 (P) or 1 (S)"));
         }
         check_finite("dt", &self.dt)?;
         check_finite("rxcor", &self.rxcor)
@@ -351,7 +352,7 @@ pub(crate) fn select_pairs_by(
             let d = dist_of(q1, q2, dts.station[k] as usize);
             let r = dts.rxcor[k];
             rps += r;
-            let is_p = dts.phase[k] == Phase::P.code();
+            let is_p = dts.phase[k] == Phase::P.index();
             let kept = !(cfg.p_only && !is_p) && r >= cfg.rmincut;
             if kept {
                 nkeep += 1;
@@ -372,7 +373,7 @@ pub(crate) fn select_pairs_by(
                     let k = k as usize;
                     let s = dts.station[k] as usize;
                     out.obs.tdif.push(sign * dts.dt[k]);
-                    out.obs.phase.push(if dts.phase[k] == Phase::S.code() {
+                    out.obs.phase.push(if dts.phase[k] == Phase::S.index() {
                         Phase::S
                     } else {
                         Phase::P
@@ -418,7 +419,7 @@ mod tests {
             ev1: vec![0, 0, 1, 0, 1],
             ev2: vec![1, 1, 2, 1, 2],
             station: vec![0, 1, 0, 0, 1],
-            phase: vec![1, 2, 1, 2, 2],
+            phase: vec![0, 1, 0, 1, 1],
             dt: vec![0.1, 0.2, 0.3, 0.4, 0.5],
             rxcor: vec![0.9, 0.5, 0.8, 0.7, 0.3],
         }
@@ -569,6 +570,8 @@ mod tests {
         assert!(edit_dt(&|x| x.ev1[0] = -1));
         assert!(edit_dt(&|x| x.ev2[0] = 3));
         assert!(edit_dt(&|x| x.station[0] = 2));
+        assert!(edit_dt(&|x| x.phase[0] = 2)); // (the original's S code)
+        assert!(edit_dt(&|x| x.phase[0] = -1));
         assert!(edit_dt(&|x| x.phase[0] = 3));
         assert!(edit_dt(&|x| x.phase[0] = 257));
         assert!(edit_dt(&|x| x.dt[0] = f64::INFINITY));

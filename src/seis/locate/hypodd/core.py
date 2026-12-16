@@ -17,9 +17,9 @@ from seis._seis import hypodd as _hypodd
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults
+from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
-from seis.core.velocity import check_layered_model, layered_model, require_1d
-from seis.locate.hypodd import io
+from seis.core.velocity import check_layered_model, require_1d
 from seis.locate.hypodd._catalog import (
     SKIPPED,
     THREE_D_ALTERNATIVE,
@@ -73,7 +73,7 @@ LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
 STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
 
 #: Meaning of the ``status`` codes of
-#: `catalog_differential_times_arrays()` (0: linked).
+#: `ph2dt_differential_times_arrays()` (0: linked).
 PH2DT_STATUS = dict(_hypodd.PH2DT_STATUS)
 
 #: Meaning of the ``status`` codes of the ``clusters`` table of
@@ -113,7 +113,7 @@ EVENT_RESULT_COLUMNS = (
 )
 
 
-def catalog_differential_times_arrays(
+def ph2dt_differential_times_arrays(
     events: dict,
     stations: dict,
     picks: dict,
@@ -133,9 +133,10 @@ def catalog_differential_times_arrays(
     Parameters
     ----------
     events : dict
-        ``id`` (int64), ``time`` (s), ``latitude``, ``longitude`` and ``depth`` (m).
+        ``id`` (int64), ``time`` (s), ``latitude``, ``longitude`` and ``depth`` (m
+        below sea level).
     stations : dict
-        ``latitude``, ``longitude`` and ``elevation`` (m).
+        ``latitude``, ``longitude`` and ``elevation`` (m above sea level).
     picks : dict
         ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
         s), ``weight`` and ``phase`` (0 for P, 1 for S).
@@ -165,7 +166,9 @@ def catalog_differential_times_arrays(
         removed as too large for the separation), ``status`` (per event, see
         `PH2DT_STATUS`), ``invalid_row`` (the invalid pick of events with status
         3, else -1) and ``stats`` (counts and averages, as ph2dt.log reports them;
-        separations in m).
+        separations in m). The selection depends on differences of depths
+        only, so any common datum selects the same; only the offsets of
+        ``stats`` change.
 
     Notes
     -----
@@ -243,15 +246,15 @@ def relocate_arrays(
     ----------
     events : dict
         ``id`` (int64), ``time`` (s), ``latitude``, ``longitude``, ``depth`` (m below
-        the top of ``velocity_model``), and optionally ``magnitude``,
-        ``horizontal_error``, ``depth_error`` (m) and ``rms`` (s).
+        sea level), and optionally ``magnitude``, ``horizontal_error``,
+        ``depth_error`` (m) and ``rms`` (s).
     stations : dict
-        ``latitude``, ``longitude`` and ``elevation`` (m above the top of the model;
-        stations below it are put on it).
+        ``latitude``, ``longitude`` and ``elevation`` (m above sea level; stations
+        below the top of ``velocity_model`` are put on it).
     velocity_model : xarray.Dataset, str or PathLike
-        1D model (`seis.core.velocity.layered_model()`), or the path of a 1D
-        model file (`seis.io.as_velocity_model()`); its top is HypoDD's
-        surface.
+        1D model (`seis.core.velocity.layered_model()`, layer tops in m below sea
+        level), or the path of a 1D model file (`seis.io.as_velocity_model()`); its
+        top is HypoDD's surface (see Notes).
     catalog_dt : dict, optional
         Catalog differential times (dt.ct): ``event_1``, ``event_2``, ``station`` (rows
         of those tables), ``travel_time_1``, ``travel_time_2`` (s), ``weight`` and
@@ -304,7 +307,7 @@ def relocate_arrays(
     dict
         Tables (dicts of arrays): ``events`` (one row per input event: ``status``, see
         `STATUS`; ``cluster``; the new ``latitude``, ``longitude``,
-        ``depth`` (m below the top of the model) and ``time`` (s); offsets ``x``,
+        ``depth`` (m below sea level) and ``time`` (s); offsets ``x``,
         ``y``, ``z`` (m east, north and down from the cluster centroid) and their
         initial values; errors ``x_error``, ``y_error``, ``z_error`` (m) and
         ``time_error`` (s); the numbers of differential times used and their RMS
@@ -328,7 +331,12 @@ def relocate_arrays(
     -----
     Parameters left ``None`` take the value of `DEFAULTS`. Give ``catalog_dt``,
     ``cross_dt`` or both. The tables are dicts of one-dimensional arrays; float64 and
-    int64 arrays are used without copying.
+    int64 arrays are used without copying, except ``depth`` and ``elevation`` when
+    the model's top is not at sea level.
+
+    Depths and elevations are relative to sea level, as everywhere in seis. hypoDD
+    reads them in a frame whose surface is the top of the model: they are converted
+    to it (depth minus the top, elevation plus the top) and the results back.
 
     The ``origin_time_correction`` of ``cross_dt`` is subtracted from ``dt``; NaN is
     unknown (-999 in dt.cc), and such rows are dropped, as hypoDD drops them.
@@ -350,8 +358,14 @@ def relocate_arrays(
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
     ``m[i].as_py()`` one ``str``; a pyarrow scalar never equals a ``str``.
     """
-    top, vp, vs = model_columns(model_path(velocity_model))
-    return _hypodd.relocate(
+    velocity_model = model_path(velocity_model)
+    top, vp, vs = model_columns(velocity_model)
+    datum = float(velocity_model["depth"].values[0])
+    events, stations = (
+        _to_datum(events, "depth", -datum),
+        _to_datum(stations, "elevation", datum),
+    )
+    result = _hypodd.relocate(
         events,
         stations,
         top,
@@ -375,6 +389,19 @@ def relocate_arrays(
         lsqr_errors=lsqr_errors,
         _debug_input_addresses=_debug_input_addresses,
     )
+    if datum:
+        for table in ("events", "clusters"):
+            depth = result[table]["depth"]
+            depth += datum  # (in place: the arrays stay Rust's, not copied)
+    return result
+
+
+def _to_datum(table: dict, name: str, shift: float) -> dict:
+    """``table`` with its column ``name`` shifted by ``shift`` (a new
+    array), as given when there is no shift or no such column."""
+    if not shift or not isinstance(table, dict) or name not in table:
+        return table
+    return {**table, name: np.asarray(table[name], dtype=np.float64) + shift}
 
 
 def _holds_every_ray(a: np.ndarray, n: int) -> bool:
@@ -482,7 +509,7 @@ def travel_times(
     shape = _ray_shape([*coords, ph])
     coords = [c.astype(np.float64, copy=False) for c in coords]
     if ph.dtype.kind in "UST" or ph.dtype == object:
-        ph = io._phase_codes(ph.ravel()).reshape(ph.shape)
+        ph = phase_codes(ph.ravel()).reshape(ph.shape)
     else:
         ph = ph.astype(np.int64, copy=False)
     # Flattened as views where the strides allow (a 1-D or fully broadcast
@@ -498,10 +525,9 @@ def travel_times(
     )
 
 
-def catalog_differential_times(
+def ph2dt_differential_times(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
     min_weight: float | None = None,
     max_distance: float | None = None,
@@ -520,10 +546,6 @@ def catalog_differential_times(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, str or PathLike, optional
-        A 1D model, or the path of a 1D model file
-        (`seis.io.as_velocity_model()`); only its top is used, as the datum of
-        the depths; by default sea level.
     min_weight : float, default 0
         Picks with a smaller (non-negative) weight are not used (MINWGHT).
     max_distance : float, default 500000
@@ -545,15 +567,17 @@ def catalog_differential_times(
     Returns
     -------
     pandas.DataFrame
-        The differential time table of `seis.locate.check_differential_times()`
-        (``event_id_1``, ``event_id_2`` (the event ids of
+        The differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times), as
+        `seis.locate.catalog_differential_times()` makes it from the pairs
+        that ph2dt selects: ``event_id_1``, ``event_id_2`` (the event ids of
         `seis.core.tables.to_tables()`), ``network``, ``station``,
-        ``phase``, ``dt`` (travel time at event 1 minus at event 2, s), ``weight``
-        (ph2dt's (|w1| + |w2|) / 2 of the two picks, as in
-        `seis.locate.catalog_differential_times()`; never negative), ``cc``
-        (NaN: no correlation) and ``kind`` ("ct")) with the columns ``pick_id_1``,
-        ``pick_id_2``, ``travel_time_1`` and ``travel_time_2`` (s) added.
-        `catalog_differential_times_arrays()` gives the raw arrays.
+        ``location``, ``channel``, ``phase``, ``dt`` (travel time at event 1
+        minus at event 2, s), ``weight`` (ph2dt's (|w1| + |w2|) / 2 of the
+        two picks; never negative), ``cc`` (NaN: no correlation), ``kind``
+        ("ct"), ``pick_id_1``, ``pick_id_2``, ``travel_time_1`` and
+        ``travel_time_2`` (s). `ph2dt_differential_times_arrays()` gives the
+        raw arrays.
 
     Warns
     -----
@@ -568,9 +592,10 @@ def catalog_differential_times(
     -----
     Parameters left ``None`` take the value of ``DEFAULTS["ph2dt"]``; they are checked
     before the catalog is read. The pairs are chosen as HypoDD's ph2dt chooses them (see
-    `catalog_differential_times_arrays()`); the table is that of
-    `seis.locate.catalog_differential_times()`, which pairs every two events
-    within a distance instead.
+    `ph2dt_differential_times_arrays()`), not by the rule of
+    `seis.locate.catalog_differential_times()` (every two events within a
+    distance) that the rest of seis shares. The selection depends on
+    differences of depths only, so it needs no velocity model.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
@@ -610,7 +635,7 @@ def catalog_differential_times(
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    dt = hdd.catalog_differential_times(located, ex.inventory, max_separation=8000.0)
+    dt = hdd.ph2dt_differential_times(located, ex.inventory, max_separation=8000.0)
     relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(len(dt), "differential times")  # 1440
     ```
@@ -626,14 +651,10 @@ def catalog_differential_times(
         "min_observations": min_observations,
         "max_observations": max_observations,
     }
-    model = model_path(velocity_model)
-    if model is None:
-        model = layered_model([0.0], [6000.0], [3500.0])
-    model_columns(model)
     _hypodd.check_ph2dt_params(**options)
-    inputs = collect(catalog, stations, model)
+    inputs = collect(catalog, stations)
     cols, picks = catalog_picks(inputs)
-    out = catalog_differential_times_arrays(
+    out = ph2dt_differential_times_arrays(
         inputs.events, inputs.stations, cols, **options
     )
     return dt_frame(out["dt"], picks, cols["time"])
@@ -701,7 +722,7 @@ def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
     if not isinstance(opt["differential_times"], pd.DataFrame):
         raise TypeError(
             "differential_times must be a DataFrame: catalog differential times "
-            "(seis.locate.hypodd.catalog_differential_times), cross-correlation ones "
+            "(seis.locate.hypodd.ph2dt_differential_times), cross-correlation ones "
             "(seis.waveform.correlation_differential_times) or both in one table"
         )
     model = model_columns(velocity_model)
@@ -754,7 +775,7 @@ def _run(
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     velocity_model = model_path(velocity_model)
     table = _check(opt, velocity_model)
-    inputs = collect(catalog, stations, velocity_model, read_picks=keep_picks)
+    inputs = collect(catalog, stations, read_picks=keep_picks)
     n = len(inputs.event_ids)
     solver = opt["solver"]
     if solver is None:
@@ -820,7 +841,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     depth = start["depth"].copy()
     lat[rows[moved]] = ev["latitude"][moved]
     lon[rows[moved]] = ev["longitude"][moved]
-    depth[rows[moved]] = ev["depth"][moved] + inputs.datum
+    depth[rows[moved]] = ev["depth"][moved]
     frame = pd.DataFrame(
         {
             "event_id": pd.array(inputs.all_ids.astype(str), dtype="str"),
@@ -887,8 +908,12 @@ def relocate_tables(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        The events, with their reference origins and picks (see Notes).
+    catalog : DataFrame, Catalog, Event or EventTables
+        The events and their starting locations: an events table with
+        ``event_id``, ``time``, ``latitude``, ``longitude`` and ``depth`` (m below
+        sea level), as `seis.locate.events_table()` gives it and
+        `seis.locate.growclust.relocate_tables()` takes it, or a catalog (see
+        Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
     velocity_model : xarray.Dataset, str or PathLike
@@ -897,7 +922,7 @@ def relocate_tables(
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
     differential_times : DataFrame
         The differential times (`seis.locate.check_differential_times()`): catalog rows
-        (``kind`` "ct", dt.ct; `catalog_differential_times()`), cross-correlation
+        (``kind`` "ct", dt.ct; `ph2dt_differential_times()`), cross-correlation
         rows (``kind`` "cc", dt.cc; `seis.waveform.correlation_differential_times()`)
         or both (see Notes).
     phases : str, default "PS"
@@ -965,7 +990,7 @@ def relocate_tables(
     ------
     TypeError
         A keyword that the function does not take (the pair selection keywords of
-        `catalog_differential_times()` among them), ``differential_times`` that is not
+        `ph2dt_differential_times()` among them), ``differential_times`` that is not
         a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
@@ -1007,9 +1032,9 @@ def relocate_tables(
     first channel. Events relocated above the top of ``velocity_model`` are air quakes,
     and stations below it are put on it.
 
-    ``differential_times`` is a differential time table (event_id_1,
-    event_id_2, network, station, phase, dt, weight, and optionally cc and kind):
-    `catalog_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
+    ``differential_times`` is the differential time table of the
+    [io guide](../user-guide/io.qmd#differential-times):
+    `ph2dt_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
     `seis.locate.catalog_differential_times()` takes every pair within a
     distance, and `seis.waveform.correlation_differential_times()` measures pairs by
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
@@ -1017,7 +1042,8 @@ def relocate_tables(
     (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
     The kinds present choose the data hypoDD uses (IDAT) and the default
     ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
-    event 1 minus at event 2, and ``weight`` the data weight (it may be the
+    event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
+    as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
     are not used, negative ones with a warning (the tables of seis have none). A
@@ -1025,7 +1051,7 @@ def relocate_tables(
     hypoDD uses both, each with its own weight.
 
     ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
-    `catalog_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    `ph2dt_differential_times()`); the defaults, 150000 m and 500000 m, are the user
     guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
@@ -1079,7 +1105,7 @@ def relocate(
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
     differential_times : DataFrame
         The differential times (`seis.locate.check_differential_times()`): catalog rows
-        (``kind`` "ct", dt.ct; `catalog_differential_times()`), cross-correlation
+        (``kind`` "ct", dt.ct; `ph2dt_differential_times()`), cross-correlation
         rows (``kind`` "cc", dt.cc; `seis.waveform.correlation_differential_times()`)
         or both (see Notes).
     phases : str, default "PS"
@@ -1137,7 +1163,7 @@ def relocate(
     ------
     TypeError
         A keyword that the function does not take (the pair selection keywords of
-        `catalog_differential_times()` among them), ``differential_times`` that is not
+        `ph2dt_differential_times()` among them), ``differential_times`` that is not
         a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
@@ -1179,9 +1205,9 @@ def relocate(
     first channel. Events relocated above the top of ``velocity_model`` are air quakes,
     and stations below it are put on it.
 
-    ``differential_times`` is a differential time table (event_id_1,
-    event_id_2, network, station, phase, dt, weight, and optionally cc and kind):
-    `catalog_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
+    ``differential_times`` is the differential time table of the
+    [io guide](../user-guide/io.qmd#differential-times):
+    `ph2dt_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
     `seis.locate.catalog_differential_times()` takes every pair within a
     distance, and `seis.waveform.correlation_differential_times()` measures pairs by
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
@@ -1189,7 +1215,8 @@ def relocate(
     (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
     The kinds present choose the data hypoDD uses (IDAT) and the default
     ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
-    event 1 minus at event 2, and ``weight`` the data weight (it may be the
+    event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
+    as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
     are not used, negative ones with a warning (the tables of seis have none). A
@@ -1197,7 +1224,7 @@ def relocate(
     hypoDD uses both, each with its own weight.
 
     ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
-    `catalog_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    `ph2dt_differential_times()`); the defaults, 150000 m and 500000 m, are the user
     guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
@@ -1226,7 +1253,7 @@ def relocate(
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    dt = hdd.catalog_differential_times(located, ex.inventory, ex.model)
+    dt = hdd.ph2dt_differential_times(located, ex.inventory, ex.model)
     relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(relocated[0].preferred_origin().comments[0].text)  # HypoDD cluster 1; ...
     ```

@@ -56,6 +56,24 @@ impl Phase {
             Phase::S => 2,
         }
     }
+
+    /// Phase from seis's index (0 = P, 1 = S), that of [`DiffTimes`]
+    /// (`crate::DiffTimes`) and every array interface of seis.
+    pub fn from_index(index: i64) -> Option<Self> {
+        match index {
+            0 => Some(Phase::P),
+            1 => Some(Phase::S),
+            _ => None,
+        }
+    }
+
+    /// Seis's index (0 = P, 1 = S).
+    pub fn index(self) -> i64 {
+        match self {
+            Phase::P => 0,
+            Phase::S => 1,
+        }
+    }
 }
 
 /// A 1-D velocity model as three columns (first column depth or radius in
@@ -1112,6 +1130,12 @@ mod tests {
         assert_eq!(Phase::from_code(2), Some(Phase::S));
         assert_eq!(Phase::from_code(3), None);
         assert_eq!(Phase::S.code(), 2);
+        for ph in [Phase::P, Phase::S] {
+            assert_eq!(Phase::from_index(ph.index()), Some(ph));
+            assert_eq!(ph.index(), ph.code() - 1);
+        }
+        assert_eq!(Phase::from_index(2), None);
+        assert_eq!(Phase::from_index(-1), None);
         let bad = Config {
             tt_ddep: 1e-6,
             ..Config::default()

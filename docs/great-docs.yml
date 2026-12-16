@@ -321,8 +321,8 @@ reference:
         - locate.hypodd.relocate
         - locate.hypodd.relocate_tables
         - locate.hypodd.relocate_arrays
-        - locate.hypodd.catalog_differential_times
-        - locate.hypodd.catalog_differential_times_arrays
+        - locate.hypodd.ph2dt_differential_times
+        - locate.hypodd.ph2dt_differential_times_arrays
         - locate.hypodd.travel_times
     - subtitle: HypoDD files
       contents:

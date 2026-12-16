@@ -21,6 +21,7 @@ import xarray as xr
 
 from seis._seis import hypodd as _hypodd
 from seis.core import warnings as aw
+from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
 from seis.locate.hypodd._warnings import DataDroppedWarning, MissingStationWarning
@@ -43,14 +44,7 @@ def _text(values) -> pd.api.extensions.ExtensionArray:
 
 
 def _phase_labels(codes: np.ndarray) -> np.ndarray:
-    return np.where(np.asarray(codes) == 1, "S", "P")
-
-
-def _phase_codes(labels) -> np.ndarray:
-    upper = pd.Series(labels, dtype=str).str.upper().to_numpy()
-    if not np.isin(upper, ["P", "S"]).all():
-        raise ValueError("phases must be 'P' or 'S'")
-    return (upper == "S").astype(np.int64)
+    return np.where(np.asarray(codes) == PHASE_CODES["S"], "S", "P")
 
 
 def _columns(frame: pd.DataFrame, names: dict[str, type]) -> dict[str, np.ndarray]:
@@ -258,7 +252,7 @@ def write_phase(path: PathLike, events: pd.DataFrame, picks: pd.DataFrame) -> No
         ),
         "time": picks["time"].to_numpy(np.float64),
         "weight": picks["weight"].to_numpy(np.float64),
-        "phase": _phase_codes(picks["phase"]),
+        "phase": phase_codes(picks["phase"]),
     }
     _write(path, _hypodd.format_phase(ev, cols, codes))
 
@@ -346,7 +340,7 @@ def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
         "event_1": np.searchsorted(ids, id_1).astype(np.int64),
         "event_2": np.searchsorted(ids, id_2).astype(np.int64),
         "station": np.array([code_row[str(c)] for c in dt["station"]], dtype=np.int64),
-        "phase": _phase_codes(dt["phase"]),
+        "phase": phase_codes(dt["phase"]),
     }
     for k in floats:
         if k in dt.columns:
@@ -398,7 +392,7 @@ def read_ph2dt_inp(path: PathLike) -> dict:
     -------
     dict
         ``station_file``, ``phase_file`` and the parameters of
-        `seis.locate.hypodd.catalog_differential_times_arrays()`.
+        `seis.locate.hypodd.ph2dt_differential_times_arrays()`.
     """
     return dict(_hypodd.parse_ph2dt_inp(_read(path)))
 
@@ -419,7 +413,7 @@ def write_ph2dt_inp(
         Name of the phase file.
     **params
         Parameters of
-        `seis.locate.hypodd.catalog_differential_times_arrays()`; ``None`` or
+        `seis.locate.hypodd.ph2dt_differential_times_arrays()`; ``None`` or
         missing for the defaults.
     """
     _write(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
@@ -538,11 +532,13 @@ def read_inputs(path: PathLike) -> dict:
         ``catalog`` (``{"events": table}``: event_id, time (s since 1970),
         latitude, longitude, depth (m)), ``stations`` (network, empty;
         station, latitude, longitude, elevation (m)),
-        ``velocity_model``, ``differential_times`` (a table of
-        `seis.locate.check_differential_times()` with the data that IDAT
-        selects: dt.ct as rows of ``kind`` "ct", with their travel_time_1 and
-        travel_time_2, and dt.cc as rows of ``kind`` "cc") and the parameters
-        of `INPUT_PARAMETERS`.
+        ``velocity_model``, ``differential_times`` (the differential time
+        table of the [io guide](../user-guide/io.qmd#differential-times),
+        with the data that IDAT selects: dt.ct as rows of ``kind`` "ct",
+        with their travel_time_1 and travel_time_2, and dt.cc as rows of
+        ``kind`` "cc", with DT as ``dt`` and OTC as
+        ``origin_time_correction``) and the parameters of
+        `INPUT_PARAMETERS`.
 
     Raises
     ------
@@ -565,16 +561,18 @@ def read_inputs(path: PathLike) -> dict:
     (black-box findings; see the crate's PORTING.md). ``relocate_tables`` puts
     that surface at the top of ``velocity_model``, so the model returned
     has its first top at 0 and the other tops as in the file; depths and
-    elevations are those of the files (in m). A
-    cross-correlation time becomes DT - OTC, as hypoDD uses it. Rows of
+    elevations are those of the files (in m). A cross-correlation time
+    keeps the file's DT as ``dt`` and its OTC as ``origin_time_correction``,
+    which ``relocate_tables`` subtracts, DT - OTC, as hypoDD does. Rows of
     events or stations not in event.dat or station.dat are dropped, as
     `read_dt_ct()` does. The kinds of rows in ``differential_times`` are the
     data used; when IDAT selects both and one file gives no rows (dt.cc with
     only unknown OTCs, say), the other kind's ``min_obs_cc`` or
     ``min_obs_ct`` is the sum of the two, hypoDD's link threshold for both.
-    ``cc`` is NaN: dt.cc holds weights, not correlation coefficients, so
-    give the cross-correlation rows their ``cc`` before passing the table to
-    `seis.locate.growclust.relocate()`, which drops rows without one.
+    ``cc`` is NaN (none measured): dt.cc holds weights, not correlation
+    coefficients, so give the cross-correlation rows their ``cc`` before
+    passing the table to `seis.locate.growclust.relocate()`, which reads NaN
+    as a correlation of 1.0.
 
     A cluster selection (CID k) is relocating every cluster and keeping
     those rows of the result whose ``cluster`` is k: clusters are numbered
@@ -659,7 +657,11 @@ def read_inputs(path: PathLike) -> dict:
                 "correction (OTC -999) dropped, as hypoDD drops them",
             )
             cc, otc = cc[~unknown], otc[~unknown]
-        tables.append(_relative_table(cc, cc["dt"] - otc, "cc"))
+        tables.append(
+            _relative_table(cc, cc["dt"], "cc").assign(
+                origin_time_correction=otc.to_numpy(np.float64)
+            )
+        )
     out["differential_times"] = pd.concat(tables, ignore_index=True)
     if len(tables) == 2 and not all(len(t) for t in tables):
         # The kinds in the table are the data used; with one kind left, its
@@ -671,14 +673,16 @@ def read_inputs(path: PathLike) -> dict:
 
 def _relative_table(dt: pd.DataFrame, values: pd.Series, kind: str) -> pd.DataFrame:
     """A differential time table of `seis.core._relative` (no
-    network, no correlation) of ``kind`` from a table of `read_dt_ct()`
-    or `read_dt_cc()`."""
+    network, location, channel or correlation) of ``kind`` from a table of
+    `read_dt_ct()` or `read_dt_cc()`."""
     return pd.DataFrame(
         {
             "event_id_1": dt["id_1"].to_numpy(),
             "event_id_2": dt["id_2"].to_numpy(),
             "network": "",
             "station": dt["station"].to_numpy(),
+            "location": "",
+            "channel": "",
             "phase": dt["phase"].to_numpy(),
             "dt": values.to_numpy(np.float64),
             "weight": dt["weight"].to_numpy(np.float64),

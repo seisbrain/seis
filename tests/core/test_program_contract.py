@@ -101,12 +101,10 @@ def _growclust_data():
 
 @cache
 def _hypodd_data():
-    from seis.locate.hypodd import catalog_differential_times
+    from seis.locate.hypodd import ph2dt_differential_times
 
     data = _catalog_data(n_events=12, seed=3)
-    data.dts = catalog_differential_times(
-        data.input, data.inventory, data.model, **_PH2DT
-    )
+    data.dts = ph2dt_differential_times(data.input, data.inventory, **_PH2DT)
     return data
 
 

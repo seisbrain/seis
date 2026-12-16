@@ -19,12 +19,13 @@ from seis.core._checks import require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
-    DT_COLUMNS,
     check_differential_times,
     dt_events,
     growclust_rxcor,
+    travel_time_differences,
 )
 from seis.core.proj import Projection, as_projection
+from seis.core.select import PHASE_CODES
 from seis.core.stations import StationsLike, channel_table, first_channels
 from seis.core.times import checked_ns, epoch_seconds
 from seis.core.velocity import (
@@ -169,7 +170,7 @@ _ARRAY_REPLACED = {
         "result's clusters of size >= nbranch_min instead"
     ),
     "tdif_fmt": "dt is travel time 1 minus travel time 2 (the original's tdif_fmt 12)",
-    "weight": "use rxcor, the cross-correlation coefficient of each differential time",
+    "weight": "use cc, the cross-correlation coefficient of each differential time",
 }
 #: The binding's names of the results' ``settings``, as `relocate_arrays()`
 #: returns them (the keywords' names).
@@ -185,10 +186,6 @@ def _rust(params: Mapping) -> dict:
 #: travel-time tables of a 1D velocity model use.
 _THREE_D_ONLY = ("maxlink", "nbeststa", "torgdifmax", "shallow")
 _TABLE_ONLY = ("min_ray_parameter", *_GRID_KEYWORDS)
-
-#: The differential-time columns GrowClust needs: the shared ones without
-#: ``weight``, which it does not read (a missing one is added as NaN).
-_DT_REQUIRED = tuple(c for c in DT_COLUMNS if c != "weight")
 
 RESULT_COLUMNS = (
     "event_id",
@@ -440,12 +437,12 @@ def relocate_arrays(
     station_latitude,
     station_longitude,
     station_elevation,
-    event1,
-    event2,
+    event_1,
+    event_2,
     station,
     phase,
     dt,
-    rxcor=None,
+    cc,
     *,
     tables: TravelTimeTables | None = None,
     grids=None,
@@ -500,18 +497,21 @@ def relocate_arrays(
         Longitude of each station (degrees).
     station_elevation : array_like of float
         Elevation of each station (m).
-    event1 : array_like of int
+    event_1 : array_like of int
         0-based index of each differential time's first event.
-    event2 : array_like of int
+    event_2 : array_like of int
         0-based index of each differential time's second event.
     station : array_like of int
         0-based station index of each differential time.
     phase : array_like of int
-        Phase of each differential time: 1 = P, 2 = S.
+        Phase of each differential time: 0 = P, 1 = S
+        (`seis.core.select.PHASE_CODES`; GrowClust's files number them 1
+        and 2).
     dt : array_like of float
         Differential time, travel time 1 minus travel time 2 (s).
-    rxcor : array_like of float
-        Cross-correlation coefficient of each differential time.
+    cc : array_like of float
+        Cross-correlation coefficient of each differential time
+        (GrowClust's rxcor), finite.
     tables : TravelTimeTables, optional
         Travel-time tables of a layered model (`travel_time_tables()`).
     grids : list of xarray.DataArray or xarray.Dataset, optional
@@ -555,12 +555,11 @@ def relocate_arrays(
     Raises
     ------
     TypeError
-        Without ``rxcor``, and for a setting of the travel-time tables
-        (``min_ray_parameter``, ``tt_dep0`` ... ``tt_ddel``), the
-        binding's model arrays (``model_depth``, ``model_vp``,
-        ``model_vs``), ``nbranch_min``, ``tdif_fmt``, the former
-        ``weight``, or a name of the original (``rmin``, ``nboot``, ...):
-        the message names the replacement.
+        For a setting of the travel-time tables (``min_ray_parameter``,
+        ``tt_dep0`` ... ``tt_ddel``), the binding's model arrays
+        (``model_depth``, ``model_vp``, ``model_vs``), ``nbranch_min``,
+        ``tdif_fmt``, the former ``weight``, or a name of the original
+        (``rmin``, ``nboot``, ...): the message names the replacement.
     ValueError
         For grids without a projection, grids that are not travel-time
         grids, and for arrays or parameters the binding refuses.
@@ -589,20 +588,18 @@ def relocate_arrays(
     depths are counted from it, never the depths given or returned: build
     the tables with the same ``datum`` (`travel_time_tables()`).
 
-    ``rxcor`` is what ``min_cc``, ``min_pair_cc`` and ``min_cc_keep``
-    select on; it was ``weight`` before the migration onto the shared core.
-    Arrays of the right dtype are read in place.
+    ``cc`` is what ``min_cc``, ``min_pair_cc`` and ``min_cc_keep``
+    select on (the original's rxcor). The names and the phase codes are
+    those of every array interface of seis: GrowClust's 1 (P) and 2 (S)
+    are 0 and 1 here, and the merges' ``event1`` and ``event2`` are
+    ``event_1`` and ``event_2``. Arrays of the right dtype are read in
+    place.
     """
     scope = locals()
     params = _rust({k: scope[k] for k in _ARRAY_KEYWORDS if scope[k] is not None})
     if _debug_input_addresses:
         params["_debug_input_addresses"] = True
     reject_unknown("relocate_arrays", extra, _ARRAY_REPLACED)
-    if rxcor is None:
-        raise TypeError(
-            "relocate_arrays() needs rxcor, the cross-correlation coefficient of "
-            "each differential time (weight= is replaced by rxcor=)"
-        )
 
     def f64(a):
         return np.asarray(a, dtype=np.float64)
@@ -618,12 +615,12 @@ def relocate_arrays(
         f64(station_latitude),
         f64(station_longitude),
         f64(station_elevation),
-        i64(event1),
-        i64(event2),
+        i64(event_1),
+        i64(event_2),
         i64(station),
         i64(phase),
         f64(dt),
-        f64(rxcor),
+        f64(cc),
     )
     projection = _frame(projection)
     if projection is None:
@@ -804,60 +801,37 @@ _STATION_COLUMNS = (
 
 def _check_cc(dts: pd.DataFrame) -> None:
     """
-    A non-empty table without ``cc`` is refused: before the migration onto
-    the shared core GrowClust read ``weight`` as the correlation, so such
-    a table would silently lose its correlations.
+    A non-empty table without ``cc`` is refused: GrowClust reads ``cc``
+    (its rxcor), and a table without one would relocate with every rxcor
+    1.0 and ``min_cc`` selecting nothing out.
     """
     if "cc" not in dts.columns and len(dts):
         raise ValueError(
             "differential times have no cc column, the cross-correlation "
-            "coefficient GrowClust reads as rxcor (weight is not read; it was "
-            "the correlation before seis moved to cc): rename weight to cc if "
-            "it holds correlations, or add cc=NaN for differential times "
-            "without one (rxcor 1.0)"
+            "coefficient GrowClust reads as rxcor (weight is not read): add cc, "
+            "NaN for differential times without one (rxcor 1.0)"
         )
 
 
-def _kind_missing(dts: pd.DataFrame) -> np.ndarray:
-    """Rows of ``dts`` (as given) without a ``kind`` (no column, a missing
-    value or ""), whose kind `check_differential_times()` infers."""
-    if "kind" not in dts.columns:
-        return np.ones(len(dts), dtype=bool)
-    kind = dts["kind"]
-    return kind.isna().to_numpy() | (kind.to_numpy(dtype=object) == "")
-
-
-def _rxcor(dts: pd.DataFrame, inferred: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _rxcor(dts: pd.DataFrame) -> np.ndarray:
     """
     GrowClust's rxcor of each checked differential time
     (`seis.core._relative.growclust_rxcor()`: ``cc`` in [-1, 1] as given,
-    1.0 where NaN) and the failed correlations: a cross-correlation time
-    (``kind`` "cc") with ``cc`` NaN is a failed correlation: those rows are
-    returned to be left out, with a `MissingCorrelationWarning` that
-    counts them. Rows without a ``kind`` (``inferred``) and with ``cc`` NaN
-    read as catalog times; next to cross-correlation rows they warn too.
+    1.0 where NaN: no correlation measured). Cross-correlation times
+    (``kind`` "cc") without a ``cc``, such as those of a dt.cc file, warn
+    with a `MissingCorrelationWarning` that counts them: they pass every
+    ``min_cc`` cut.
     """
-    cc = dts["cc"].to_numpy(np.float64)
-    rxcor = growclust_rxcor(pd.DataFrame({"cc": cc}, copy=False))
-    catalog = dts["kind"].to_numpy(dtype=object) == "ct"
-    missing = np.isnan(cc)
-    failed = missing & ~catalog
-    if failed.any():
+    rxcor = growclust_rxcor(dts)
+    unknown = (dts["kind"] == "cc").to_numpy() & dts["cc"].isna().to_numpy()
+    if unknown.any():
         aw.warn(
             MissingCorrelationWarning,
-            f"{int(failed.sum())} cross-correlation differential time(s) (kind "
-            "'cc') have no correlation (cc NaN: failed) and are left out",
+            f"{int(unknown.sum())} cross-correlation differential time(s) (kind "
+            "'cc') have no cc (NaN: none measured, as in a dt.cc file) and are "
+            "read as rxcor 1.0, which passes every min_cc cut; give their cc",
         )
-    guessed = int((catalog & missing & inferred).sum())
-    if guessed and (~catalog).any():
-        aw.warn(
-            MissingCorrelationWarning,
-            f"{guessed} of {len(cc)} differential time(s) have no kind and no "
-            "correlation (cc NaN) and are read as catalog times (rxcor 1.0), "
-            "while others are cross-correlation times; give kind 'cc' to leave "
-            "out failed correlations",
-        )
-    return rxcor, failed
+    return rxcor
 
 
 def _inputs(
@@ -873,13 +847,9 @@ def _inputs(
     size events x stations.
     """
     require_columns(events, ("event_id", "time", "latitude", "longitude"), "events")
-    require_columns(dts, _DT_REQUIRED, "differential times")
-    if "weight" not in dts.columns:
-        dts = dts.assign(weight=np.nan)  # (the shared checks need it)
-    _check_cc(dts)
-    inferred = _kind_missing(dts)
     dts = check_differential_times(dts)
-    rxcor, failed = _rxcor(dts, inferred)
+    _check_cc(dts)
+    rxcor = _rxcor(dts) if "cc" in dts.columns else np.zeros(0)
     # The station-level coordinates: each station's first channel
     # (seis.core.select.join_stations' rule for rows without a channel).
     first = first_channels(channel_table(stations))
@@ -930,7 +900,7 @@ def _inputs(
     station = st_number[code]
 
     found = dt_events(dts, index)
-    event1, event2, known = found.event_1, found.event_2, found.known
+    event_1, event_2, known = found.event_1, found.event_2, found.known
     aw.warn_events(
         UnknownEventWarning,
         "not in the catalog or without a usable origin, their differential "
@@ -938,7 +908,7 @@ def _inputs(
         found.unknown,
         noun="event(s)",
     )
-    dt = dts["dt"].to_numpy(np.float64)
+    dt = travel_time_differences(dts)
     large = np.flatnonzero(np.abs(dt) > tdifmax)
     if len(large):
         # Only the rows the message names are formatted; all are counted.
@@ -959,7 +929,7 @@ def _inputs(
             )
             + (f" and {more} more" if more else ""),
         )
-    keep = known & (station >= 0) & ~failed
+    keep = known & (station >= 0)
     keep[large] = False
     stas = first.iloc[st_rows][list(_STATION_COLUMNS)].reset_index(drop=True)
     arrays = dict(
@@ -970,12 +940,12 @@ def _inputs(
         station_latitude=coords[st_rows, 0],
         station_longitude=coords[st_rows, 1],
         station_elevation=coords[st_rows, 2],
-        event1=event1[keep],
-        event2=event2[keep],
+        event_1=event_1[keep],
+        event_2=event_2[keep],
         station=station[keep],
-        phase=np.where(is_s[keep], 2, 1).astype(np.int64),
+        phase=np.where(is_s[keep], PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64),
         dt=dt[keep],
-        rxcor=rxcor[keep],
+        cc=rxcor[keep],
     )
     return ids, ns, rows, arrays, stas
 
@@ -1114,7 +1084,7 @@ def _station_grids(
             ),
             noun="station(s)",
         )
-        for name in ("event1", "event2", "station", "phase", "dt", "rxcor"):
+        for name in ("event_1", "event_2", "station", "phase", "dt", "cc"):
             arrays[name] = arrays[name][~rows]
     frames = [G.projection_of(g) for g in unique]
     frames = [_frame(p) for p in frames if p is not None]
@@ -1169,7 +1139,7 @@ def _max_station_distance(arrays: dict) -> float:
     s = unit(arrays["station_latitude"], arrays["station_longitude"])
     e = unit(arrays["latitude"], arrays["longitude"])
     chord2 = 0.0
-    for ev in (arrays["event1"], arrays["event2"]):
+    for ev in (arrays["event_1"], arrays["event_2"]):
         d2 = sum((a[ev] - b[st]) ** 2 for a, b in zip(e, s, strict=True))
         chord2 = max(chord2, float(d2.max()))
     return 2 * _MAX_CURVATURE_RADIUS * math.asin(min(math.sqrt(chord2) / 2, 1.0))
@@ -1265,7 +1235,9 @@ def relocate_tables(
     events : pandas.DataFrame
         One row per event: ``event_id`` (unique), ``time``, ``latitude``,
         ``longitude`` (degrees) and optionally ``depth`` (m below sea
-        level; missing is 0), the starting locations.
+        level; missing is 0), the starting locations;
+        `seis.locate.events_table()` gives it for a catalog, and
+        `seis.locate.hypodd.relocate_tables()` takes the same table.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
@@ -1276,10 +1248,9 @@ def relocate_tables(
         or ``grids``. A 3D model goes in as its travel-time grids (see
         Notes).
     differential_times : pandas.DataFrame
-        One row per event pair, station and phase: ``event_id_1``,
-        ``event_id_2``, ``network``, ``station``, ``phase``, ``dt`` (travel
-        time 1 minus travel time 2, s), ``cc`` and optionally ``kind``
-        (keyword only).
+        The differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times), with its ``cc``
+        column (keyword only; see Notes).
     grids : Mapping or iterable, optional
         Travel-time grids (``TIME`` or ``TIME2D`` DataArrays of
         `seis.core.grid`, or Datasets with a ``time`` variable, as
@@ -1394,8 +1365,9 @@ def relocate_tables(
         fewer than two nodes or one that ends above the deepest event or
         before the farthest station of a used differential time, grids
         that are not travel-time grids or whose projections differ, sizes
-        over the engine's limits, non-unique event ids, ``cc`` outside
-        [-1, 1], or a non-empty table without ``cc``.
+        over the engine's limits, non-unique event ids, a differential
+        time table that `seis.locate.check_differential_times()` refuses,
+        ``cc`` outside [-1, 1], or a non-empty table without ``cc``.
 
     Warns
     -----
@@ -1411,7 +1383,8 @@ def relocate_tables(
     GridSourceWarning
         A grid's ``source`` is more than 1 m from its station.
     MissingCorrelationWarning
-        Cross-correlation times without a correlation are left out.
+        Cross-correlation times (``kind`` "cc") without a ``cc``, read as
+        rxcor 1.0.
     DifferentialTimeWarning
         Differential times larger than ``tdifmax`` in magnitude are left
         out.
@@ -1464,15 +1437,11 @@ def relocate_tables(
     Differential times: ``cc`` is the cross-correlation coefficient that
     GrowClust reads as rxcor (``min_cc``, ``min_pair_cc`` and
     ``min_cc_keep`` select on it), in [-1, 1] or NaN where none was
-    measured. ``kind`` is "ct" (catalog time) or "cc" (cross-correlation
-    time); where missing, `seis.locate.check_differential_times()`
-    infers "cc" where ``cc`` is finite, else "ct". A catalog time without a
-    ``cc`` counts as fully correlated (rxcor 1.0); a cross-correlation time
-    with ``cc`` NaN is a failed correlation and is left out. A ``weight``
-    column is not read and may be absent. Before the migration onto the
-    shared core ``weight`` was the correlation, so a table without ``cc``
-    is refused: rename ``weight`` to ``cc`` if it holds correlations, or
-    add ``cc`` NaN.
+    measured, which counts as fully correlated (rxcor 1.0). A table without
+    ``cc`` is refused, since every rxcor would be 1.0. ``weight`` is not
+    read. GrowClust relocates ``dt`` less any ``origin_time_correction``
+    (the dt.cc convention; the original reads no correction, since it never
+    mixes catalog and cross-correlation times).
 
     Grids are in the projected frame of ``projection``, depths in m below
     sea level; a station with only one phase uses it scaled by
@@ -1506,7 +1475,7 @@ def relocate_tables(
     options = DEFAULTS.collect(locals())
     if not isinstance(events, pd.DataFrame):
         raise TypeError(
-            "events must be a pandas DataFrame (see events_table); for a "
+            "events must be a pandas DataFrame (see seis.locate.events_table); for a "
             "catalog use seis.locate.growclust.relocate"
         )
     velocity_model, config = _checked(options, velocity_model, grids, projection)

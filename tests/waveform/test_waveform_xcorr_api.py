@@ -21,14 +21,20 @@ import seis
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
+from seis import locate
 from seis.core._relative import (
-    DT_ALL_COLUMNS,
+    DT_COLUMNS,
     catalog_differential_times,
     check_differential_times,
     pick_pairs,
 )
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
+#: The columns of a correlation table, in the order of the shared schema.
+XCORR_COLUMNS = [
+    *DT_COLUMNS,
+    *("cc", "kind", "pick_id_1", "pick_id_2", "lag", "n_components"),
+]
 
 
 def arrays(a, b, i1=300.0, i2=300.0, **kw):
@@ -99,7 +105,7 @@ def test_synthetic_catalog_dt_is_the_true_travel_time_difference():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
     out = wf.correlation_differential_times(noisy, st)
     truth = catalog_differential_times(exact)
-    assert list(out.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert list(out.columns) == XCORR_COLUMNS
     assert len(out) == len(truth) > 50
     m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
     assert np.abs(m["dt"] - m["dt_true"]).max() < 1e-4  # (0.01 sample)
@@ -221,7 +227,7 @@ def test_missing_and_partial_waveforms():
     one = noisy.copy()
     one.events = one.events[:1]
     empty = wf.correlation_differential_times(one, st[0])
-    assert list(empty.columns) == [*DT_ALL_COLUMNS, "lag", "n_components"]
+    assert list(empty.columns) == XCORR_COLUMNS
     assert len(empty) == 0
 
 
@@ -381,7 +387,7 @@ def test_growclust_and_hypodd_take_the_table(measured):
     from seis.examples import DEFAULT_MODEL
 
     catalog, inv, dt = measured
-    events = grow.events_table(catalog)
+    events = locate.events_table(catalog)
     both = pd.concat([catalog_differential_times(catalog), dt], ignore_index=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

@@ -1,4 +1,47 @@
-"""Differential times and station codes for relative relocation programs."""
+"""
+Differential times and station codes for relative relocation programs.
+
+The differential time table
+---------------------------
+GrowClust and HypoDD take one table, made by
+`catalog_differential_times()`, `seis.locate.hypodd.ph2dt_differential_times()`
+and `seis.waveform.correlation_differential_times()`, read from the
+programs' files and written by `seis.io`. One row per observation:
+
+Required columns (`DT_COLUMNS`):
+
+- ``event_id_1``, ``event_id_2``: the two events (text ids, as
+  `seis.core.tables.to_tables()` gives them).
+- ``network``, ``station``, ``location``, ``channel``: the station
+  (text); ``location`` and ``channel`` may be ``""``, and are ``""`` where
+  the two picks of a pair differ.
+- ``phase``: ``"P"`` or ``"S"``.
+- ``dt``: the measured differential travel time (s), travel time at event
+  1 minus travel time at event 2, as the measurement gave it.
+- ``weight``: the a-priori weight of the observation (HypoDD's data
+  weight; GrowClust does not read it).
+
+Optional columns (`DT_OPTIONAL`):
+
+- ``cc``: the correlation coefficient, in [-1, 1]. NaN means no
+  correlation was measured (a catalog time), never a failed correlation:
+  a failed correlation is not a measurement, and its row is dropped where
+  it is made. GrowClust reads ``cc`` (NaN as 1.0) and needs the column.
+- ``kind``: ``"ct"`` for a catalog time (HypoDD's dt.ct) or ``"cc"`` for a
+  cross-correlation time (dt.cc); where missing, ``"cc"`` where ``cc`` is
+  finite, else ``"ct"``.
+- ``origin_time_correction``: a correction (s) of the measurement to the
+  catalog's origin times, as HypoDD's dt.cc OTC (USGS OFR 01-113). Every
+  program uses ``dt - origin_time_correction``
+  (`travel_time_differences()`), applied once, when it relocates; NaN or
+  missing is no correction.
+
+Provenance columns (`DT_PROVENANCE`), kept by the checks and by every
+reader and writer but read by no program: ``pick_id_1``, ``pick_id_2``
+(the picks paired), ``travel_time_1``, ``travel_time_2`` (s, the catalog
+travel times whose difference is ``dt``), ``lag`` (s) and ``n_components``
+(of a cross-correlation measurement).
+"""
 
 from __future__ import annotations
 
@@ -14,33 +57,54 @@ from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._keys import id_strings, isin
 
-#: Required columns of a differential time table. dt is the travel time at
-#: event 1 minus the travel time at event 2 (the HypoDD dt.cc convention);
-#: weight is the observation's quality weight (0 to 1).
-DT_COLUMNS = ["event_id_1", "event_id_2", "network", "station", "phase", "dt", "weight"]
+#: Required columns of a differential time table (see the module
+#: docstring): dt is the travel time at event 1 minus the travel time at
+#: event 2 (the HypoDD dt.cc convention); weight is the observation's
+#: a-priori weight.
+DT_COLUMNS = [
+    "event_id_1",
+    "event_id_2",
+    "network",
+    "station",
+    "location",
+    "channel",
+    "phase",
+    "dt",
+    "weight",
+]
 
-#: The columns of the differential time tables made here: `DT_COLUMNS`
-#: and two optional ones. ``cc`` is the cross-correlation coefficient, in
-#: [-1, 1], NaN where none was measured. ``kind`` is where the row came
-#: from (`DT_KINDS`): ``"ct"`` a catalog differential time (HypoDD's
-#: dt.ct), ``"cc"`` a waveform cross-correlation one (dt.cc), so a "cc" row
-#: with ``cc`` NaN is a failed correlation, not a catalog time. GrowClust
-#: reads ``cc`` as its rxcor (``min_cc`` selects on it; 1.0 where NaN,
-#: `growclust_rxcor()`); ``weight`` is never read as a correlation.
-DT_ALL_COLUMNS = [*DT_COLUMNS, "cc", "kind"]
+#: Optional columns read by the programs: the correlation coefficient
+#: ``cc`` (NaN: none measured), the ``kind`` of the row (`DT_KINDS`) and
+#: the ``origin_time_correction`` (s; `travel_time_differences()`).
+DT_OPTIONAL = ["cc", "kind", "origin_time_correction"]
+
+#: Provenance columns, kept as given and read by no program.
+DT_PROVENANCE = [
+    "pick_id_1",
+    "pick_id_2",
+    "travel_time_1",
+    "travel_time_2",
+    "lag",
+    "n_components",
+]
+
+#: Every column of a differential time table, in order.
+DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
 
 #: The values of ``kind``: catalog ("ct") and cross-correlation ("cc").
 DT_KINDS = ("ct", "cc")
+
+#: Text columns of the table (missing values become ``""``).
+_TEXT = ("network", "station", "location", "channel", "pick_id_1", "pick_id_2")
+#: Float columns besides ``dt``, ``weight`` and ``cc``.
+_FLOATS = ("origin_time_correction", "travel_time_1", "travel_time_2", "lag")
 
 
 def growclust_rxcor(dt: pd.DataFrame) -> np.ndarray:
     """
     GrowClust's rxcor of each differential time: ``cc`` as given, and 1.0
-    where NaN (no correlation measured, which counts as fully correlated,
-    as the catalog weight 1.0 did). ``cc`` outside [-1, 1], infinite
-    included, is a ``ValueError``: a failed correlation (0/0, x/0) must not
-    pass every cut as a perfect one. Dropping failed correlations (``kind``
-    "cc" with ``cc`` NaN) is the caller's choice.
+    where NaN (no correlation measured, which counts as fully correlated).
+    ``cc`` outside [-1, 1], infinite included, is a ``ValueError``.
     """
     cc = dt["cc"].to_numpy(dtype=np.float64)
     bad = np.flatnonzero(np.abs(cc) > 1.0)  # (infinite included, NaN not)
@@ -51,6 +115,20 @@ def growclust_rxcor(dt: pd.DataFrame) -> np.ndarray:
             f"{float(cc[bad[0]])} in row {bad[0]}"
         )
     return np.where(np.isnan(cc), 1.0, cc)
+
+
+def travel_time_differences(dt: pd.DataFrame) -> np.ndarray:
+    """
+    The differential travel times a program uses (float64, s): ``dt``
+    minus ``origin_time_correction`` where that is given and not NaN (the
+    dt.cc convention, DT - OTC; USGS OFR 01-113), else ``dt``. The one
+    place the correction is applied.
+    """
+    values = dt["dt"].to_numpy(dtype=np.float64)
+    if "origin_time_correction" not in dt.columns:
+        return values
+    otc = dt["origin_time_correction"].to_numpy(dtype=np.float64)
+    return values - np.where(np.isnan(otc), 0.0, otc)
 
 
 def station_codes(keys, max_length: int) -> dict[tuple[str, str], str]:
@@ -82,68 +160,74 @@ def station_codes(keys, max_length: int) -> dict[tuple[str, str], str]:
     return codes
 
 
-def check_differential_times(
-    dt: pd.DataFrame, *, reads_cc: bool = False
-) -> pd.DataFrame:
+def _text_column(values: pd.Series) -> pd.api.extensions.ExtensionArray:
+    """A text column, missing values as ``""``."""
+    if isinstance(values.dtype, pd.StringDtype):
+        return values.fillna("").array
+    out = values.to_numpy(dtype=object)
+    missing = pd.isna(out)
+    if missing.any():
+        out = np.where(missing, "", out)
+    return pd.array(out.astype(str), dtype="str")
+
+
+def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     """
     Validate a differential time table and normalize its columns.
 
-    Ids become text (ObsPy and pydantic resource ids give their id),
-    ``phase`` becomes P or S (a first arrival: ``P``, ``Pg``, ``Pn``...;
-    ``pP``, ``PKP`` and other phases are a ``ValueError``), and ``cc`` is
-    NaN when not given.
-
-    ``kind`` must be "ct" or "cc" where given. Where it is not (no column,
-    as in tables made before it, or a missing value, as after concatenating
-    such a table with a newer one) it is inferred from ``cc``: "cc" where
-    ``cc`` is finite, else "ct". A failed correlation without a ``kind``
-    therefore reads as a catalog time; give ``kind`` to tell them apart.
+    The table is the one of `seis.locate.catalog_differential_times()`
+    (columns in the [io guide](../user-guide/io.qmd#differential-times)).
+    Ids become text (ObsPy and pydantic resource ids give their id), the
+    station codes text (missing ``""``), ``phase`` P or S (a first
+    arrival: ``P``, ``Pg``, ``Pn``...; ``pP``, ``PKP`` and other phases
+    are a ``ValueError``), and ``kind`` is filled in: "cc" where ``cc`` is
+    finite, else "ct", where not given. No ``cc`` is made up: a table
+    without one stays without one.
 
     Parameters
     ----------
     dt : pandas.DataFrame
-        Differential times with the columns ``event_id_1``, ``event_id_2``,
-        ``network``, ``station``, ``phase``, ``dt`` (s, travel time at event
-        1 minus travel time at event 2) and ``weight`` (not checked here; each
-        program reads it as its own weight), and
-        optionally ``cc`` (correlation coefficient in [-1, 1]) and ``kind``
-        ("ct" catalog, "cc" cross-correlation).
-    reads_cc : bool, default False
-        For callers that read ``cc`` (GrowClust's rxcor): a table without a
-        ``cc`` column then raises one
-        `seis.core.warnings.MissingCorrelationWarning`, since every rxcor
-        becomes 1.0 and ``min_cc`` selects nothing out (``weight`` is not
-        read as a correlation).
+        Differential times with the columns ``event_id_1``,
+        ``event_id_2``, ``network``, ``station``, ``location``,
+        ``channel``, ``phase``, ``dt`` (s, travel time at event 1 minus
+        travel time at event 2) and ``weight``; optionally ``cc``
+        (correlation coefficient, NaN where none was measured), ``kind``
+        ("ct" catalog, "cc" cross-correlation) and
+        ``origin_time_correction`` (s), and the provenance columns
+        ``pick_id_1``, ``pick_id_2``, ``travel_time_1``,
+        ``travel_time_2``, ``lag`` and ``n_components``. Other columns are
+        left out.
 
     Returns
     -------
     pandas.DataFrame
-        The table with the columns ``event_id_1``, ``event_id_2``,
-        ``network``, ``station``, ``phase``, ``dt``, ``weight``, ``cc`` and
-        ``kind``.
+        The table with the required columns, ``kind``, and the optional
+        and provenance columns that ``dt`` has, in that order.
 
     Raises
     ------
     ValueError
-        If a column is missing, a phase is not a P or S first arrival or a
-        ``kind`` is not "ct" or "cc".
+        If a required column is missing, a phase is not a P or S first
+        arrival, a ``kind`` is not "ct" or "cc", or an
+        ``origin_time_correction`` is infinite.
     """
     require_columns(dt, DT_COLUMNS, "differential times")
-    if "cc" not in dt.columns:
-        if reads_cc and len(dt):
-            aw.warn(
-                aw.MissingCorrelationWarning,
-                f"the {len(dt)} differential time(s) have no cc column, so "
-                "GrowClust's rxcor is set to 1.0 for all of them and min_cc "
-                "removes none (weight is not read as a correlation); give cc, "
-                "NaN where unknown",
-            )
-        dt = dt.assign(cc=np.nan)
     given = dt["kind"] if "kind" in dt.columns else None
-    # (No copy: pandas copies a column on write, and only four change.)
-    out = dt[[*DT_COLUMNS, "cc"]]
+    columns = [c for c in DT_ALL_COLUMNS if c in dt.columns and c != "kind"]
+    # (No copy: pandas copies a column on write, and only a few change.)
+    out = dt[columns]
     out["event_id_1"] = id_strings(out["event_id_1"])
     out["event_id_2"] = id_strings(out["event_id_2"])
+    for c in _TEXT:
+        if c in out.columns:
+            out[c] = _text_column(out[c])
+    for c in ("dt", "weight", "cc", *_FLOATS):
+        if c in out.columns and out[c].dtype != np.float64:
+            out[c] = pd.to_numeric(out[c]).astype(np.float64)
+    if "origin_time_correction" in out.columns:
+        otc = out["origin_time_correction"].to_numpy()
+        if np.isinf(otc).any():
+            raise ValueError("origin_time_correction must be finite, or NaN for none")
     codes, kinds = select.phase_kind_codes(out["phase"])
     if (kinds == "")[codes].any():
         bad = pd.unique(out["phase"][(kinds == "")[codes]])[:5].tolist()
@@ -153,8 +237,9 @@ def check_differential_times(
             f"not {bad}"
         )
     out["phase"] = pd.array(kinds, dtype="str").take(codes)
-    out["kind"] = _dt_kinds(given, out["cc"])
-    return out
+    cc = out["cc"] if "cc" in out.columns else pd.Series(np.nan, index=out.index)
+    out["kind"] = _dt_kinds(given, cc)
+    return out[[c for c in DT_ALL_COLUMNS if c in out.columns]]
 
 
 def _dt_kinds(kind: pd.Series | None, cc: pd.Series):
@@ -243,22 +328,28 @@ def _located(t) -> pd.DataFrame:
     return origins[ok & origins["longitude"].notna()]
 
 
+def _pair_code(values: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
+    """The code of each pair of picks where both have it, else ``""``."""
+    a, b = values[p1], values[p2]
+    return np.where(a == b, a, "")
+
+
 def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
     """
-    A differential time table (`DT_ALL_COLUMNS`) of pairs of picks:
+    A differential time table (the module docstring) of pairs of picks:
     row ``i`` pairs pick ``pick_1[i]`` with pick ``pick_2[i]`` (positions in
-    ``picks``, which has ``event_id``, ``network``, ``station`` and
-    ``phase``, e.g. from `seis.core.select.phase_picks()`), at the
-    same station and phase. ``dt`` is ``travel_times[pick_1] -
+    ``picks``, which has ``event_id``, ``resource_id``, ``network``,
+    ``station``, ``location``, ``channel`` and ``phase``, e.g. from
+    `seis.core.select.phase_picks()`), at the same network, station and
+    phase. ``location`` and ``channel`` are the picks' where both have the
+    same, else ``""``. ``dt`` is ``travel_times[pick_1] -
     travel_times[pick_2]`` (seconds, one travel time per pick); ``weight``
     is given per row, or by default the mean of the absolute values of the
-    two picks' `seis.core.select.pick_weights()` (from
-    ``time_weight``), (|w1| + |w2|) / 2, as HypoDD's ph2dt forms a pair's
-    weight (a negative pick weight is its flag to select the reading, not
-    a negative weight; OFR 01-113), so a default weight is never negative;
-    ``cc`` is NaN and ``kind`` "ct". The table that
-    `catalog_differential_times()` returns, for programs with their
-    own pair selection (e.g. HypoDD's ph2dt).
+    two picks' `seis.core.select.pick_weights()` (from ``time_weight``),
+    (|w1| + |w2|) / 2, as HypoDD's ph2dt forms a pair's weight (a negative
+    pick weight is its flag to select the reading, not a negative weight;
+    OFR 01-113), so a default weight is never negative; ``cc`` is NaN,
+    ``kind`` "ct", and ``pick_id_1`` and ``pick_id_2`` are the picks' ids.
     """
     # (Empty lists are float arrays: no positions.)
     p1, p2 = (
@@ -289,17 +380,29 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
     if weight.shape != p1.shape:
         raise ValueError("weight must have one value per pair")
     ids = picks["event_id"].to_numpy(dtype=object)
+    pick_ids = picks["resource_id"].to_numpy(dtype=object)
+
+    def text(values):
+        return pd.array(np.asarray(values, dtype=object).astype(str), dtype="str")
+
     return pd.DataFrame(
         {
-            "event_id_1": ids[p1],
-            "event_id_2": ids[p2],
-            **{c: values[p1] for c, values in columns.items()},
+            "event_id_1": text(ids[p1]),
+            "event_id_2": text(ids[p2]),
+            "network": text(columns["network"][p1]),
+            "station": text(columns["station"][p1]),
+            **{
+                c: text(_pair_code(picks[c].to_numpy(dtype=object), p1, p2))
+                for c in ("location", "channel")
+            },
+            "phase": text(columns["phase"][p1]),
             "dt": travel[p1] - travel[p2],
             "weight": weight,
             "cc": np.full(len(p1), np.nan),
-            "kind": pd.array(["ct"] * len(p1), dtype="str"),
-        },
-        columns=DT_ALL_COLUMNS,
+            "kind": text(["ct"] * len(p1)),
+            "pick_id_1": text(pick_ids[p1]),
+            "pick_id_2": text(pick_ids[p2]),
+        }
     )
 
 
@@ -320,26 +423,38 @@ class PickPairs(NamedTuple):
     pick_2: np.ndarray
 
 
+def check_pair_options(max_separation, min_links) -> tuple[float, int]:
+    """
+    ``max_separation`` (m, finite, not negative) and ``min_links`` (an
+    integer, at least 1) checked: ``TypeError`` for a value of the wrong
+    type, ``ValueError`` for one out of range.
+    """
+    if isinstance(max_separation, bool) or not isinstance(
+        max_separation, int | float | np.integer | np.floating
+    ):
+        raise TypeError(
+            f"max_separation must be a number (m), not {type(max_separation).__name__}"
+        )
+    if not (np.isfinite(max_separation) and max_separation >= 0):
+        raise ValueError(
+            f"max_separation: must be finite and not negative (m), not {max_separation}"
+        )
+    if isinstance(min_links, bool) or not isinstance(min_links, int | np.integer):
+        raise TypeError(f"min_links must be an integer, not {type(min_links).__name__}")
+    if min_links < 1:
+        raise ValueError(f"min_links: must be at least 1, not {min_links}")
+    return float(max_separation), int(min_links)
+
+
 def pick_pairs(
-    catalog,
-    max_separation: float = 10000.0,
-    min_links: int = 1,
+    catalog, *, max_separation: float = 10000.0, min_links: int = 1
 ) -> PickPairs:
     """
-    The pairs of picks of `catalog_differential_times()`, which turns them
-    into differential times; waveform cross-correlation
-    (`seis.waveform.correlation_differential_times()`) measures them.
-
-    Parameters
-    ----------
-    catalog : Catalog or EventTables
-        The events and their picks: anything
-        `seis.core.tables.to_tables()` accepts.
-    max_separation : float, default 10000.0
-        Largest distance between the hypocentres of a pair (m, straight
-        line on the 6371 km sphere; a missing depth counts as 0).
-    min_links : int, default 1
-        Pairs with fewer picks in common are dropped.
+    The pairs of picks of `catalog_differential_times()` (whose docstring
+    states the rule), which turns them into differential times; waveform
+    cross-correlation (`seis.waveform.correlation_differential_times()`)
+    measures them. The options are checked (`check_pair_options()`) before
+    the catalog is read.
 
     Returns
     -------
@@ -348,8 +463,16 @@ def pick_pairs(
         of each pair (int64), ordered by the events' order, then network,
         station and phase; event 1 comes first in the catalog.
     """
+    max_separation, min_links = check_pair_options(max_separation, min_links)
     t = tables.to_tables(catalog)
     origins = _located(t)
+    no_depth = origins["depth"].isna().to_numpy()
+    aw.warn_events(
+        aw.EventSkippedWarning,
+        "without an origin depth left out of the pairs",
+        origins.index[no_depth].astype(str).tolist(),
+    )
+    origins = origins[~no_depth]
     picks = select.phase_picks(t)
     none = np.zeros(0, np.int64)
     empty = PickPairs(picks.iloc[:0].reset_index(drop=True), np.zeros(0), none, none)
@@ -370,7 +493,7 @@ def pick_pairs(
     )
     obs = obs[np.isfinite(obs["travel"])]
     obs = obs.drop_duplicates(["event", "network", "station", "phase"])
-    depth = np.nan_to_num(origins["depth"].to_numpy(dtype=np.float64))
+    depth = origins["depth"].to_numpy(dtype=np.float64)
     xyz = geo.ecef(origins["latitude"], origins["longitude"], depth)
     pairs = KDTree(xyz).query_pairs(max_separation, output_type="ndarray")
     if not len(pairs):
@@ -395,20 +518,27 @@ def pick_pairs(
 
 def catalog_differential_times(
     catalog,
+    *,
     max_separation: float = 10000.0,
     min_links: int = 1,
 ) -> pd.DataFrame:
     """
     Differential travel times between event pairs from catalog picks.
 
-    For every pair of events whose reference origins
-    (`seis.core.select.preferred_origins()`) are close enough, the
-    travel-time differences of the P and S phases picked at the same
-    station by both events. A travel time is the pick
-    time minus the origin time, exact to the nanosecond before the
-    conversion to float; the first pick of a station and phase in an event
-    counts. `seis.waveform.correlation_differential_times()` measures the
-    same pairs by waveform cross-correlation.
+    The pairs: every two events whose reference origins
+    (`seis.core.select.preferred_origins()`, which need a time, latitude,
+    longitude and depth; events without a depth are left out with an
+    `seis.core.warnings.EventSkippedWarning`) lie within
+    ``max_separation`` of each other, with the P and S phases picked at
+    the same network and station by both events (the first pick of a
+    station and phase in an event counts), and at least ``min_links`` of
+    them. This is the rule of every pair selection in seis except
+    `seis.locate.hypodd.ph2dt_differential_times()`, which selects as
+    HypoDD's ph2dt does; `seis.waveform.correlation_differential_times()`
+    measures the same pairs by waveform cross-correlation.
+
+    A travel time is the pick time minus the origin time, exact to the
+    nanosecond before the conversion to float.
 
     Parameters
     ----------
@@ -417,23 +547,39 @@ def catalog_differential_times(
         `seis.core.tables.to_tables()` accepts.
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m, straight
-        line on the 6371 km sphere; a missing depth counts as 0).
+        line on the 6371 km sphere).
     min_links : int, default 1
         Pairs with fewer observations are dropped.
 
     Returns
     -------
     pandas.DataFrame
-        One row per observation with the columns ``event_id_1``,
-        ``event_id_2``, ``network``, ``station``, ``phase``, ``dt`` (s),
-        ``weight``, ``cc`` and ``kind``, ordered by the events' order, then
-        network, station and phase. ``weight`` is the mean of the absolute
-        values of the two picks' weights, (|w1| + |w2|) / 2 as in HypoDD's
-        ph2dt, a pick's weight being its arrival's ``time_weight`` where that
-        is set and finite and 1.0 otherwise. Only the averaging was checked
-        against ph2dt (which reads its per-pick weights from its input
-        file); this is seis's one catalog weight rule. ``cc`` is NaN and
-        ``kind`` is ``"ct"``.
+        One row per observation, ordered by the events' order, then
+        network, station and phase: the differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times) with the columns
+        ``event_id_1``, ``event_id_2``, ``network``, ``station``,
+        ``location`` and ``channel`` (the picks', ``""`` where the two
+        differ), ``phase``, ``dt`` (s), ``weight``, ``cc`` (NaN),
+        ``kind`` (``"ct"``), ``pick_id_1`` and ``pick_id_2``. ``weight``
+        is the mean of the absolute values of the two picks' weights,
+        (|w1| + |w2|) / 2 as in HypoDD's ph2dt, a pick's weight being its
+        arrival's ``time_weight`` where that is set and finite and 1.0
+        otherwise. Only the averaging was checked against ph2dt (which
+        reads its per-pick weights from its input file); this is seis's
+        one catalog weight rule.
+
+    Raises
+    ------
+    TypeError
+        For an option of the wrong type.
+    ValueError
+        For a negative or infinite ``max_separation`` or a ``min_links``
+        below 1 (checked before the catalog is read).
+
+    Warns
+    -----
+    EventSkippedWarning
+        Events whose reference origin has no depth, left out.
 
     Examples
     --------
@@ -452,7 +598,41 @@ def catalog_differential_times(
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
-    return dt_table(*pick_pairs(catalog, max_separation, min_links))
+    links = pick_pairs(catalog, max_separation=max_separation, min_links=min_links)
+    return dt_table(*links)
+
+
+def events_table(catalog) -> pd.DataFrame:
+    """
+    Build the events table that the relocation programs' ``relocate_tables`` take.
+
+    Parameters
+    ----------
+    catalog : Catalog, Event, EventTables or Mapping
+        Anything `seis.core.tables.to_tables()` reads.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per event, in catalog order: ``event_id`` (the tables'
+        event ids: an event's resource id, ``x#2`` for the second event
+        with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
+        ``longitude`` and ``depth`` (m below sea level) of each event's
+        reference origin (the preferred one, else the last; NaN or NaT
+        without one). `seis.locate.growclust.relocate_tables()` and
+        `seis.locate.hypodd.relocate_tables()` take it as their events.
+    """
+    ref = select.reference_origins(tables.to_tables(catalog, read_picks=False))
+    return pd.DataFrame(
+        {
+            "event_id": ref["event_id"].to_numpy(dtype=object),
+            "time": ref["time"].to_numpy("datetime64[ns]"),
+            **{
+                c: ref[c].to_numpy(np.float64)
+                for c in ("latitude", "longitude", "depth")
+            },
+        }
+    )
 
 
 def event_numbers(catalog) -> dict[str, int]:
@@ -490,15 +670,20 @@ __all__ = [
     "DT_ALL_COLUMNS",
     "DT_COLUMNS",
     "DT_KINDS",
+    "DT_OPTIONAL",
+    "DT_PROVENANCE",
     "DtEvents",
     "PickPairs",
     "catalog_differential_times",
     "check_differential_times",
+    "check_pair_options",
     "dt_events",
     "dt_table",
     "event_numbers",
+    "events_table",
     "growclust_rxcor",
     "max_station_distance",
     "pick_pairs",
     "station_codes",
+    "travel_time_differences",
 ]

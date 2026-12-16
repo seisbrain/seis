@@ -43,7 +43,7 @@ More, with the test of each: [PORTING.md](https://github.com/seisbrain/seis/blob
 
 | Original | Keyword |
 |---|---|
-| MINWGHT, MAXDIST, MAXSEP (ph2dt) | `min_weight`, `max_distance`, `max_separation` of `catalog_differential_times` |
+| MINWGHT, MAXDIST, MAXSEP (ph2dt) | `min_weight`, `max_distance`, `max_separation` of `ph2dt_differential_times` |
 | MAXNGH, MINLNK, MINOBS, MAXOBS (ph2dt) | `max_neighbors`, `min_links`, `min_observations`, `max_observations` |
 | dt.ct, dt.cc, IDAT | `differential_times` (rows of `kind` "ct" and "cc"; the kinds present are the data) |
 | IPHA, DIST | `phases`, `max_distance` of `relocate` |

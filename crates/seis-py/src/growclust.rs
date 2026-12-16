@@ -418,8 +418,8 @@ fn parse_station_list<'py>(
 /// Parse GrowClust differential times (``fin_xcordat``, text format):
 /// ``# id1 id2 [otc]`` pair lines, each followed by ``sta dt rxcor phase``
 /// lines. Returns columns ``id1``, ``id2`` (int64), ``station`` (text),
-/// ``dt`` (s, as written), ``rxcor`` and ``phase`` (1 = P, 2 = S; phases
-/// other than S are P, as in the original).
+/// ``dt`` (s, as written), ``rxcor`` and ``phase`` (0 = P, 1 = S, seis's
+/// codes; phases other than S are P, as in the original).
 #[pyfunction]
 #[pyo3(signature = (text, path = "<xcordata>"))]
 fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -586,7 +586,8 @@ fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py
         size, "latitude" => lat, "longitude" => lon, depth, time_offset,
     );
     let merges = columns!(py, out.merges;
-        event1, event2, cluster, size1, size2, n_pairs, n_dt, "delta_latitude" => dlat,
+        "event_1" => event1, "event_2" => event2, cluster, size1, size2, n_pairs, n_dt,
+        "delta_latitude" => dlat,
         "delta_longitude" => dlon, "delta_depth" => ddep, distance, rms, rmed,
     );
     let s = out.summary;
@@ -645,12 +646,12 @@ struct Arrays<'py> {
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
-    event1: PyReadonlyArray1<'py, i64>,
-    event2: PyReadonlyArray1<'py, i64>,
+    event_1: PyReadonlyArray1<'py, i64>,
+    event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
     phase: PyReadonlyArray1<'py, i64>,
     dt: PyReadonlyArray1<'py, f64>,
-    rxcor: PyReadonlyArray1<'py, f64>,
+    cc: PyReadonlyArray1<'py, f64>,
 }
 
 /// The borrowed event, station and differential-time arrays.
@@ -684,12 +685,12 @@ impl<'py> Arrays<'py> {
                 elev: a.view(&self.station_elevation, "station_elevation")?,
             },
             dts: DiffTimes {
-                ev1: a.view(&self.event1, "event1")?,
-                ev2: a.view(&self.event2, "event2")?,
+                ev1: a.view(&self.event_1, "event_1")?,
+                ev2: a.view(&self.event_2, "event_2")?,
                 station: a.view(&self.station, "station")?,
                 phase: a.view(&self.phase, "phase")?,
                 dt: a.view(&self.dt, "dt")?,
-                rxcor: a.view(&self.rxcor, "rxcor")?,
+                rxcor: a.view(&self.cc, "cc")?,
             },
         })
     }
@@ -703,10 +704,11 @@ impl<'py> Arrays<'py> {
 /// top of the velocity model, never the depths given or returned).
 /// Stations: ``station_latitude``, ``station_longitude`` (degrees) and
 /// ``station_elevation`` (m; only used with ``datum="stations"``).
-/// Differential times, one row per observation: event indices ``event1``
-/// and ``event2``, station index ``station``, ``phase`` (1 = P, 2 = S),
-/// ``dt`` (s, t1 - t2 with the default ``tdif_fmt=12``) and ``rxcor``
-/// (the cross-correlation coefficient, which ``rmin``, ``rpsavgmin`` and
+/// Differential times, one row per observation: event indices ``event_1``
+/// and ``event_2``, station index ``station``, ``phase`` (0 = P, 1 = S,
+/// seis's codes; the original's 1 and 2 are not taken), ``dt`` (s, t1 - t2
+/// with the default ``tdif_fmt=12``) and ``cc`` (the cross-correlation
+/// coefficient, GrowClust's rxcor, which ``rmin``, ``rpsavgmin`` and
 /// ``rmincut`` select on). The travel-time tables come from ``tables``
 /// (a ``TravelTimeTables``, whose grid is fixed: a grid parameter given
 /// with it must equal the tables' ``grid``) or are built from
@@ -724,7 +726,7 @@ impl<'py> Arrays<'py> {
 #[pyfunction]
 #[pyo3(signature = (
     time, latitude, longitude, depth, station_latitude, station_longitude, station_elevation,
-    event1, event2, station, phase, dt, rxcor,
+    event_1, event_2, station, phase, dt, cc,
     *, tables=None, model_depth=None, model_vp=None, model_vs=None,
     _debug_input_addresses=false, **params
 ))]
@@ -738,12 +740,12 @@ fn relocate<'py>(
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
-    event1: PyReadonlyArray1<'py, i64>,
-    event2: PyReadonlyArray1<'py, i64>,
+    event_1: PyReadonlyArray1<'py, i64>,
+    event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
     phase: PyReadonlyArray1<'py, i64>,
     dt: PyReadonlyArray1<'py, f64>,
-    rxcor: PyReadonlyArray1<'py, f64>,
+    cc: PyReadonlyArray1<'py, f64>,
     tables: Option<Bound<'py, PyTables>>,
     model_depth: Option<PyReadonlyArray1<'py, f64>>,
     model_vp: Option<PyReadonlyArray1<'py, f64>>,
@@ -760,12 +762,12 @@ fn relocate<'py>(
         station_latitude,
         station_longitude,
         station_elevation,
-        event1,
-        event2,
+        event_1,
+        event_2,
         station,
         phase,
         dt,
-        rxcor,
+        cc,
     };
     let mut addresses = Addresses::new(_debug_input_addresses);
     let depth = arrays.depth_km(&mut addresses)?;
@@ -935,7 +937,7 @@ fn grid_index(
 #[pyfunction]
 #[pyo3(signature = (
     time, latitude, longitude, depth, station_latitude, station_longitude, station_elevation,
-    event1, event2, station, phase, dt, rxcor,
+    event_1, event_2, station, phase, dt, cc,
     *, projection, tables=None, grids=None, p_grid=None, s_grid=None,
     _debug_input_addresses=false, **params
 ))]
@@ -949,12 +951,12 @@ fn relocate_3d<'py>(
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
     station_elevation: PyReadonlyArray1<'py, f64>,
-    event1: PyReadonlyArray1<'py, i64>,
-    event2: PyReadonlyArray1<'py, i64>,
+    event_1: PyReadonlyArray1<'py, i64>,
+    event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
     phase: PyReadonlyArray1<'py, i64>,
     dt: PyReadonlyArray1<'py, f64>,
-    rxcor: PyReadonlyArray1<'py, f64>,
+    cc: PyReadonlyArray1<'py, f64>,
     projection: PyRef<'py, PyProjection>,
     tables: Option<Bound<'py, PyTables>>,
     grids: Option<Bound<'py, PyList>>,
@@ -972,12 +974,12 @@ fn relocate_3d<'py>(
         station_latitude,
         station_longitude,
         station_elevation,
-        event1,
-        event2,
+        event_1,
+        event_2,
         station,
         phase,
         dt,
-        rxcor,
+        cc,
     };
     let specs = match &grids {
         Some(g) => grid_arrays(g)?,

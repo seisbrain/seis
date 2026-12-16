@@ -1,0 +1,355 @@
+"""
+The self-test, `seis.test.test()`: every check passes on a working install,
+and a failed check is reported without stopping the others.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import io
+import runpy
+import sys
+import types
+
+import numpy as np
+import pandas as pd
+import pytest
+from seis._seis.common import _testing
+
+import seis.locate.hypodd as hdd
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
+import seis.test as stest
+import seis.waveform as wf
+from seis.test import _selftest
+
+_SPEC = importlib.util.find_spec("seisbench")
+HAS_SEISBENCH = _SPEC is not None and _SPEC.origin is not None
+
+#: Every program and module the self-test must cover.
+REQUIRED = {
+    "example data",
+    "waveform processing",
+    "response removal",
+    "cross-correlation dt",
+    "trim_to and cluster",
+    "dv/v",
+    "seis.io round trips",
+    "STA/LTA and Baer picks",
+    "FilterPicker",
+    "polarity",
+    "SeisBench conversions",
+    "Octo association",
+    "Hypoinverse location",
+    "NonLinLoc location",
+    "GrowClust relocation",
+    "HypoDD relocation",
+    "HASH mechanisms",
+    "spectra, Mw and fc",
+    "ML and PGV",
+}
+
+
+def only(*names):
+    """The checks of ``names``, for a short run."""
+    checks = dict(_selftest.CHECKS)
+    return tuple((name, checks[name]) for name in names)
+
+
+@pytest.fixture(scope="module")
+def result():
+    return stest.test(verbose=False)
+
+
+def test_every_check_passes(result):
+    assert list(result.columns) == list(_selftest.COLUMNS)
+    assert set(result["check"]) == REQUIRED
+    assert result["check"].is_unique
+    not_ok = result[result["status"] != "ok"]
+    expected = [] if HAS_SEISBENCH else ["SeisBench conversions"]
+    assert not_ok["check"].tolist() == expected, not_ok.to_string()
+    assert (not_ok["status"] == "skipped").all()
+    assert (result["error"] == "").all()
+    assert (result["detail"].str.len() > 0).all()
+    assert (result["seconds"] >= 0).all()
+    assert result.attrs["seconds"] >= result["seconds"].sum()
+    assert set(result.attrs["versions"]) == {
+        "seis",
+        "Python",
+        "numpy",
+        "ObsPy",
+        "platform",
+    }
+    assert result.attrs["threads"] >= 1
+
+
+def test_verbose_prints_each_check_and_the_link(capsys):
+    def ok(data):
+        return "fine"
+
+    def failing(data):
+        raise RuntimeError("boom")
+
+    def skipped(data):
+        raise _selftest._Skip("skipped (optional): not here")
+
+    checks = (("first", ok), ("second", failing), ("third", skipped))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_selftest, "CHECKS", checks)
+        quiet = stest.test(verbose=False)
+        assert capsys.readouterr().out == ""
+        loud = stest.test()
+    out = capsys.readouterr().out
+    columns = ["check", "status", "detail"]
+    assert quiet[columns].equals(loud[columns])
+    lines = out.splitlines()
+    assert lines[0] == "seis self-test: 3 checks, one small case each"
+    assert any(line.startswith("first ") and " ok " in line for line in lines)
+    assert any("FAILED" in line and "RuntimeError: boom" in line for line in lines)
+    assert any("skipped (optional): not here" in line for line in lines)
+    assert "3 checks in " in out and "1 ok, 1 FAILED, 1 skipped" in out
+    assert "| ObsPy " in out and f"| {loud.attrs['threads']} threads" in out
+    assert lines[-1] == f"Run the full test suite: {_selftest.TESTS_URL}"
+    assert loud["status"].tolist() == ["ok", "FAILED", "skipped"]
+    assert "RuntimeError: boom" in loud["error"][1]
+
+
+def test_a_failed_program_does_not_stop_the_others():
+    def broken(*args, **kwargs):
+        raise RuntimeError("NonLinLoc is broken")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(nll, "locate", broken)
+        result = stest.test(verbose=False)
+    row = result.set_index("check").loc["NonLinLoc location"]
+    assert row["status"] == "FAILED"
+    assert row["detail"] == "RuntimeError: NonLinLoc is broken"
+    assert "Traceback" in row["error"] and "NonLinLoc is broken" in row["error"]
+    others = result[result["check"] != "NonLinLoc location"]
+    assert not (others["status"] == "FAILED").any(), others.to_string()
+
+
+def test_a_failed_shared_step_fails_only_its_users():
+    """Relocation and mechanisms start from Hypoinverse's locations: with
+    Hypoinverse broken they fail, and the rest still pass."""
+
+    def broken(*args, **kwargs):
+        raise ValueError("Hypoinverse is broken")
+
+    users = [
+        "Hypoinverse location",
+        "GrowClust relocation",
+        "HypoDD relocation",
+        "HASH mechanisms",
+    ]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(hypo, "locate", broken)
+        mp.setattr(_selftest, "CHECKS", only(*users, "dv/v"))
+        result = stest.test(verbose=False).set_index("check")
+    assert (result.loc[users, "status"] == "FAILED").all()
+    assert (result.loc[users, "detail"] == "ValueError: Hypoinverse is broken").all()
+    assert result.loc["dv/v", "status"] == "ok"
+
+
+def test_a_check_that_mutates_its_input_harms_no_other():
+    """A processing method broken to change its input in place, then fail,
+    leaves the shared example waveforms intact for the later checks."""
+
+    def broken(self, *args, **kwargs):
+        for tr in self:
+            tr.data[:] = 0.0
+        raise RuntimeError("filter is broken")
+
+    failing = ["cross-correlation dt", "trim_to and cluster"]
+    passing = ["spectra, Mw and fc", "ML and PGV"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(wf.Stream, "filter", broken)
+        mp.setattr(_selftest, "CHECKS", only(*failing, *passing))
+        result = stest.test(verbose=False).set_index("check")
+    assert (result.loc[failing, "status"] == "FAILED").all()
+    assert (result.loc[passing, "status"] == "ok").all()
+
+
+def test_a_wrong_result_is_reported():
+    def wrong(reference, current, **kwargs):
+        return pd.DataFrame({"dvv": [0.0] * len(current)})
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(wf, "stretching", wrong)
+        mp.setattr(_selftest, "CHECKS", only("dv/v"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["FAILED"]
+    assert result["detail"][0] == "dv/v off by 4.0e-03"
+
+
+def test_a_relocation_that_does_not_move_fails():
+    """The relocation checks start 300 m off: a relocation that keeps its
+    input fails."""
+
+    def unmoved(tables, *args, **kwargs):
+        tables.origins["method_id"] = "smi:local/seis/method/hypodd"
+        return tables
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(hdd, "relocate", unmoved)
+        mp.setattr(_selftest, "CHECKS", only("HypoDD relocation"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["FAILED"]
+    assert result["detail"][0].startswith("an event 3")  # about 300 m
+
+
+def test_nan_results_fail():
+    def nan_filter(self, *args, **kwargs):
+        out = self.copy()
+        for tr in out:
+            tr.data = np.full(tr.stats.npts, np.nan)
+        return out
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(wf.Stream, "filter", nan_filter)
+        mp.setattr(_selftest, "CHECKS", only("waveform processing"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["FAILED"]
+    assert result["detail"][0].endswith(": data not finite")
+
+
+def test_seisbench_is_optional():
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_selftest.importlib.util, "find_spec", lambda name: None)
+        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["skipped"]
+    assert result["detail"][0] == "skipped (optional): seisbench is not installed"
+
+
+def test_a_seisbench_folder_is_not_an_install(tmp_path):
+    """A folder named seisbench on the path (as tests/seisbench) is a
+    namespace package, not SeisBench: the check skips."""
+    (tmp_path / "seisbench").mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.syspath_prepend(str(tmp_path))
+        mp.delitem(sys.modules, "seisbench", raising=False)
+        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
+        result = stest.test(verbose=False)
+    if HAS_SEISBENCH:  # the installed package comes before a namespace one
+        assert result["status"].tolist() == ["ok"]
+    else:
+        assert result["status"].tolist() == ["skipped"]
+
+
+def test_a_broken_seisbench_fails():
+    """Installed but not importable is a failure, not a skip."""
+    spec = importlib.machinery.ModuleSpec("seisbench", None, origin="installed")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_selftest.importlib.util, "find_spec", lambda name: spec)
+        mp.setitem(sys.modules, "seisbench.util", None)
+        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["FAILED"]
+    assert result["detail"][0].startswith("ModuleNotFoundError")
+
+
+@pytest.mark.skipif(not HAS_SEISBENCH, reason="seisbench is not installed")
+def test_seisbench_conversions(result):
+    row = result.set_index("check").loc["SeisBench conversions"]
+    assert row["status"] == "ok"
+    assert row["detail"] == "2 picks and 1 detection converted"
+
+
+class _Pick:
+    """SeisBench's Pick (seisbench.util), by its arguments."""
+
+    def __init__(
+        self,
+        trace_id,
+        start_time=None,
+        end_time=None,
+        peak_time=None,
+        peak_value=None,
+        phase=None,
+        polarity=None,
+    ):
+        self.trace_id, self.phase, self.polarity = trace_id, phase, polarity
+        self.start_time, self.end_time, self.peak_time = start_time, end_time, peak_time
+        self.peak_value = peak_value
+
+
+class _Detection:
+    """SeisBench's Detection (seisbench.util), by its arguments."""
+
+    def __init__(self, trace_id, start_time, end_time, peak_value=None):
+        self.trace_id, self.start_time, self.end_time = trace_id, start_time, end_time
+        self.peak_value = peak_value
+
+
+def test_seisbench_conversions_with_stand_ins():
+    """The conversions need no SeisBench: stand-ins of its classes check
+    them where it is not installed (as in CI)."""
+    util = types.ModuleType("seisbench.util")
+    util.Pick, util.Detection = _Pick, _Detection
+    package = types.ModuleType("seisbench")
+    package.__spec__ = importlib.machinery.ModuleSpec(
+        "seisbench", None, origin="stand-in"
+    )
+    package.util = util
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(sys.modules, "seisbench", package)
+        mp.setitem(sys.modules, "seisbench.util", util)
+        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
+        result = stest.test(verbose=False)
+    assert result["status"].tolist() == ["ok"], result["error"][0]
+    assert result["detail"][0] == "2 picks and 1 detection converted"
+
+
+def test_an_unknown_thread_count_is_reported(capsys):
+    def no_pool():
+        raise RuntimeError("cannot start threads")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_testing, "_pool_threads", no_pool)
+        mp.setattr(_selftest, "CHECKS", only("dv/v"))
+        result = stest.test()
+    assert result.attrs["threads"] is None
+    assert "| threads unknown" in capsys.readouterr().out
+
+
+def test_a_console_that_cannot_show_the_text(monkeypatch):
+    """Text the console's encoding lacks is replaced, not an error."""
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", console)
+    monkeypatch.setattr(_selftest, "CHECKS", (("accents", lambda data: "café 30°"),))
+    result = stest.test()
+    console.flush()
+    assert result["status"].tolist() == ["ok"]
+    assert "caf? 30?" in raw.getvalue().decode("ascii")
+
+
+def test_short_errors():
+    assert _selftest._short(ValueError()) == "ValueError"
+    assert _selftest._short(ValueError("one\ntwo")) == "ValueError: one"
+    assert _selftest._short(_selftest._Failed("wrong")) == "wrong"
+    long = _selftest._short(ValueError("x" * 200))
+    assert len(long) == 100 and long.endswith("...")
+
+
+def test_kagan_angle():
+    from seis import examples
+
+    a = examples.double_couple_tensor(30.0, 60.0, 90.0)
+    auxiliary = examples.double_couple_tensor(210.0, 30.0, 90.0)
+    assert _selftest._kagan(a, auxiliary) == pytest.approx(0.0, abs=1e-4)
+    rotated = examples.double_couple_tensor(40.0, 60.0, 90.0)
+    assert _selftest._kagan(a, rotated) == pytest.approx(10.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(("status", "code"), [("ok", 0), ("skipped", 0), ("FAILED", 1)])
+def test_python_m_seis_test_exits_with_the_status(monkeypatch, status, code):
+    def fake():
+        return pd.DataFrame({"check": ["a", "b"], "status": ["ok", status]})
+
+    monkeypatch.setattr(_selftest, "test", fake)
+    with pytest.raises(SystemExit) as exit_:
+        runpy.run_module("seis.test", run_name="__main__")
+    assert exit_.value.code == code

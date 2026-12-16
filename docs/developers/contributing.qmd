@@ -1,0 +1,37 @@
+---
+title: "Contributing"
+---
+
+The conventions a contribution follows, in short. [AGENTS.md](https://github.com/seisbrain/seis/blob/main/AGENTS.md) in the repository has the full rules, for people and coding agents alike; where this page and it differ, AGENTS.md is right.
+
+## API
+
+- **One thing well.** A function does one job. Compute functions do not filter, detrend or select data for the user: users call those steps first, and the docs show the calls composed.
+- **New objects, not in place.** New APIs return new objects and leave their inputs unchanged. The `Trace` and `Stream` processing methods seis overrides do too, unlike ObsPy's; `inplace=True` is the explicit exception where it exists.
+- **One shape per program.** `<verb>` takes a catalog (ObsPy, obsplus pydantic or `EventTables`) and returns the same kind, `<verb>_tables` takes DataFrames where the natural input is a table, `<verb>_arrays` takes numpy arrays and returns a dict of them.
+- **Fixed return types.** No keyword changes what a function returns (no `output=`, no `return_arrays=`): a different result is a different function.
+- **Keywords.** Flat and keyword-only, default `None` (the program's default, published read-only as `DEFAULTS`), with no `config=` dictionaries. A keyword with no shared concept keeps the original program's name, lower-case.
+- **Units.** SI base units everywhere in the API (m, s, m/s, kg/m³, N·m, J, Pa, Hz), angles in degrees, times as `UTCDateTime` or `datetime64` in catalogs and tables and float seconds in arrays. No unit suffixes in names. Each docstring states its units.
+- **Errors.** A bad value raises `ValueError("<name>: ...")`, an unknown keyword `TypeError`, before any work. Rust code returns typed errors and never panics on user input.
+- **Threads.** Parallel work runs on seis's thread pool and gives the same result for any number of threads: random streams come from `Rng::for_stream(seed, stream_id)` per independent unit.
+
+## Tests
+
+- Every program has Rust unit and property tests, Python tests against known truth, hypothesis fuzzing of its bindings, zero-copy and thread-count checks, oracle tests against its original with stated tolerances, and a cargo-fuzz crate.
+- Python line coverage stays at 100%, with no coverage exclusions.
+- Tests run against an installed wheel on Linux, macOS and Windows: no fixed CPU-time bounds and no POSIX-only checks without a skip.
+- [Running the tests](tests.qmd) has the commands.
+
+## Documentation
+
+The documentation follows [Diátaxis](https://diataxis.fr): the tutorial teaches one path through the example data; each guide (`docs/user_guide`) shows how to do tasks with short runnable examples; the API reference comes from the numpydoc docstrings (Markdown, no reST roles); the About pages (`docs/about`) explain what each program is based on, how it was rewritten and validated, its differences from the original and its licence. Porting details, tolerances and licences never go in a guide.
+
+Examples import each module with one alias everywhere (`import seis.locate.hypoinverse as hypo`, `import seis.waveform as wf`); the table is in AGENTS.md.
+
+## Licensing
+
+- seis is GPL-3.0-only.
+- HASH and Hypoinverse are public domain works of the US Government.
+- The GrowClust and NonLinLoc rewrites are derivative works of GPL-3 programs: each crate's `lib.rs` keeps a header naming the original authors.
+- **HypoDD is a clean-room rewrite.** HypoDD has no licence and its author asks that modified code not be redistributed. Do not read, download or translate HypoDD's source code. Work from the published method (Waldhauser & Ellsworth, 2000; Waldhauser, 2001, for the file formats) and use the compiled `hypoDD` and `ph2dt` only as black boxes.
+- A deliberate difference from an original (a bug fix, a removed array limit, a NaN guard) is recorded in the crate's `PORTING.md` with the original's file and routine, the reason and the test that shows it.

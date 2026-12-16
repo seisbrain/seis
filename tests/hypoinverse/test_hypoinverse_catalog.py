@@ -41,7 +41,6 @@ from seis.locate.hypoinverse import (
     locate,
     weight_codes,
 )
-from seis.locate.hypoinverse._catalog import pick_uncertainty
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
 
@@ -359,65 +358,79 @@ def test_repeated_events_are_located_alike(dataset):
 
 
 def test_nan_and_infinite_uncertainties(dataset):
+    """
+    Pick uncertainties follow the shared rule (`derived_uncertainty`): the
+    uncertainty, else the mean of both bounds, else the one given; NaN is
+    full weight; an infinite or negative one leaves the pick out with a
+    warning (before: negative ones had full weight, an upper bound alone
+    was ignored and a lower one alone halved).
+    """
     np.testing.assert_array_equal(
-        weight_codes(
-            [np.nan, np.inf, -1.0, 0.05, 0.06, 0.4, 0.41], DEFAULTS["weight_thresholds"]
-        ),
-        [0, 4, 0, 0, 1, 3, 4],
+        weight_codes([np.nan, 0.05, 0.06, 0.4, 0.41], DEFAULTS["weight_thresholds"]),
+        [0, 0, 1, 3, 4],
     )
-    # The first threshold an uncertainty is at or below wins, sorted or not.
-    np.testing.assert_array_equal(weight_codes([0.1, 0.3], (0.2, 0.15)), [0, 4])
+    # Above every threshold is code 4 (unused), with fewer than 4 too.
+    np.testing.assert_array_equal(weight_codes([0.1, 0.3], (0.1, 0.2)), [0, 4])
+    for bad in (-1.0, np.inf, -np.inf):
+        with pytest.raises(ValueError, match="finite and not negative"):
+            weight_codes([0.1, bad], DEFAULTS["weight_thresholds"])
     cat = dataset.catalog[:1].copy()
     base = run(cat, dataset)[0].preferred_origin()
     picks = cat[0].picks
+    ids = [str(p.resource_id) for p in picks]
     picks[0].time_errors = QuantityError(uncertainty=math.nan)  # full weight
-    picks[2].time_errors = QuantityError(uncertainty=math.inf)  # code 4, unused
-    picks[4].time_errors = QuantityError(lower_uncertainty=math.inf)  # mean: inf
+    picks[2].time_errors = QuantityError(uncertainty=math.inf)  # left out
+    picks[4].time_errors = QuantityError(uncertainty=-0.01)  # left out
     picks[6].time_errors = QuantityError(lower_uncertainty=0.0, upper_uncertainty=0.04)
-    # An upper uncertainty alone is not used: full weight.
-    picks[8].time_errors = QuantityError(upper_uncertainty=math.inf)
-    # A lower one alone: half of it (a missing upper counts as 0), code 3.
-    picks[10].time_errors = QuantityError(lower_uncertainty=0.6)
+    # One bound alone is the uncertainty: an upper one too, a lower one
+    # is not halved.
+    picks[8].time_errors = QuantityError(upper_uncertainty=0.6)  # code 4
+    picks[10].time_errors = QuantityError(lower_uncertainty=0.3)  # code 3
     picks[12].time_errors = QuantityError(lower_uncertainty=0.9, upper_uncertainty=0.0)
-    picks[14].time_errors = QuantityError(
-        lower_uncertainty=math.inf, upper_uncertainty=1
+    picks[14].time_errors = QuantityError(lower_uncertainty=-0.1, upper_uncertainty=1)
+    picks[16].time = None  # left out, in the same warning
+    with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
+        origin = run(cat, dataset)[0].preferred_origin()
+    assert len(record) == 1
+    message = str(record[0].message)
+    assert message.startswith("4 pick(s)")
+    assert all(ids[k] in message for k in (2, 4, 14, 16))
+    assert (
+        f"{ids[16]} (no time)" in message
+        and f"{ids[2]} (time uncertainty inf)" in message
     )
-    origin = run(cat, dataset)[0].preferred_origin()
     weight = {str(a.pick_id): a.time_weight for a in origin.arrivals}
     before = {str(a.pick_id): a.time_weight for a in base.arrivals}
-    ids = [str(p.resource_id) for p in picks]
-    for k in (2, 4, 12, 14):  # codes 4: unused
+    for k in (2, 4, 14):
+        assert ids[k] not in weight and ids[k] in before, k
+    for k in (8, 12):  # code 4: unused
         assert weight[ids[k]] == 0.0 < before[ids[k]], k
-    for k in (0, 6, 8, 10):  # codes 0, 0, 0, 3
+    for k in (0, 6, 10):  # codes 0, 0, 3
         assert weight[ids[k]] > 0, k
     assert weight[ids[10]] < before[ids[10]]
-    # The rule on the raw columns, case by case (the cases of the
-    # before/after comparison, PORTING.md): uncertainty where given, else
-    # the mean of lower and upper (a missing upper counting as 0) where the
-    # lower is given, else none.
-    nan, inf = math.nan, math.inf
-    cases = [  # (uncertainty, lower, upper) -> code
-        ((nan, nan, nan), 0),
-        ((inf, nan, nan), 4),
-        ((-1.0, nan, nan), 0),
-        ((0.3, 0.01, 0.01), 3),
-        ((nan, nan, 0.9), 0),
-        ((nan, nan, inf), 0),
-        ((nan, inf, nan), 4),
-        ((nan, 0.1, nan), 0),
-        ((nan, 0.3, nan), 2),
-        ((nan, 0.3, 0.3), 3),
-        ((nan, 0.3, 0.15), 3),
-        ((nan, inf, -inf), 0),
-        ((nan, 1e308, 1e308), 4),
-    ]
-    unc, lower, upper = np.array([c for c, _ in cases]).T
-    np.testing.assert_array_equal(
-        weight_codes(
-            pick_uncertainty(unc, lower, upper), DEFAULTS["weight_thresholds"]
-        ),
-        [code for _, code in cases],
-    )
+
+
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        [[0.1]],
+        [],
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        [0.2, 0.1],
+        [0.1, 0.1],
+        [-0.1, 0.2],
+        [0.1, np.inf],
+        [0.1, np.nan],
+        ["a"],
+    ],
+)
+def test_bad_weight_thresholds(dataset, thresholds):
+    """Thresholds are 1 to 4 finite, non-negative values in increasing
+    order, checked before the catalog is read."""
+    with pytest.raises(ValueError, match="weight_thresholds"):
+        weight_codes([0.1], thresholds)
+    with pytest.raises(ValueError, match="weight_thresholds"):
+        run(Unreadable(), dataset, weight_thresholds=thresholds)
 
 
 def test_reference_takes_the_ports_defaults():
@@ -472,3 +485,32 @@ def test_nan_station_latitude_is_missing_and_inf_is_an_error(dataset):
         bad.loc[row, column] = value
         with pytest.raises(ValueError, match="station 0 has"):
             locate(cat, bad, dataset.model)
+
+
+def test_errors_are_one_sigma(dataset):
+    """ERH and ERZ (the largest projections of the principal standard
+    errors) are recorded at the one-sigma confidence level."""
+    origin = run(dataset.catalog[:1], dataset)[0].preferred_origin()
+    assert origin.depth_errors.uncertainty > 0
+    assert origin.depth_errors.confidence_level == 68.27
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    assert origin.origin_uncertainty.confidence_level == 68.27
+
+
+def test_unsolved_depth_has_no_uncertainty(dataset):
+    """A held depth has Hypoinverse's placeholder error (31.6 km, from a
+    variance of 999 km²), which is not an uncertainty: the catalog gives
+    none, so HASH takes its default instead (the raw ERZ stays in
+    `locate_arrays`)."""
+    from seis.locate.hypoinverse._catalog import UNSOLVED_ERROR, solved
+
+    origin = run(dataset.catalog[:1], dataset, fix_depth=True)[0].preferred_origin()
+    assert origin.depth_errors.uncertainty is None
+    assert origin.depth_errors.confidence_level is None
+    assert origin.origin_uncertainty.horizontal_uncertainty > 0
+    np.testing.assert_array_equal(
+        solved([UNSOLVED_ERROR, 31610.0, 31600.0, np.nan, 500.0]),
+        [False, False, False, False, True],
+    )
+    for event in run(dataset.catalog, dataset, fix_depth=True):
+        assert event.preferred_origin().depth_errors.uncertainty is None

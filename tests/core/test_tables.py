@@ -10,6 +10,7 @@ import typing
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -19,6 +20,7 @@ from hypothesis import strategies as st
 from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from obspy.core.util import AttribDict
 from shared import as_kind
 
 import seis
@@ -127,6 +129,10 @@ def full_event(k: int) -> ev.Event:
                 creation_info=_ci(d, j),
                 comments=_comments(j),
             )
+        )
+        # seis's own field (the ray's takeoff azimuth), in ObsPy's extra.
+        arrivals[-1].extra = AttribDict(
+            takeoff_azimuth={"value": d.f(), "namespace": schema.NAMESPACE}
         )
         amplitudes.append(
             ev.Amplitude(
@@ -513,6 +519,7 @@ COLUMN_PATHS = {
         "distance": "distance",
         "takeoff_angle": "takeoff_angle",
         **_errors("takeoff_angle", "takeoff_angle_errors"),
+        "takeoff_azimuth": "extra.takeoff_azimuth.value",
         "time_residual": "time_residual",
         "horizontal_slowness_residual": "horizontal_slowness_residual",
         "backazimuth_residual": "backazimuth_residual",
@@ -711,8 +718,12 @@ class TestRoundTrip:
                     assert np.all(np.abs((a - b).astype(np.int64)) <= tolerance)
 
     def test_obspy_build_equals_pydantic_to_obspy(self, full_tables):
-        direct = T.to_obspy(full_tables)
-        via = T.to_pydantic(full_tables).to_obspy()
+        # (obsplus's to_obspy keeps seis's own fields as the pydantic
+        # comments that hold them, not in ``extra``: compared without them.)
+        tables = full_tables.as_dict()
+        tables["arrivals"] = tables["arrivals"].assign(takeoff_azimuth=np.nan)
+        direct = T.to_obspy(tables)
+        via = T.to_pydantic(tables).to_obspy()
         for a, b in zip(direct.events, via.events, strict=True):
             assert a.picks == b.picks
             assert a.origins == b.origins
@@ -1380,6 +1391,24 @@ def _events_lost(a, b) -> set:
 EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
 
 
+def _without_own_fields(cat):
+    """A pydantic catalog without the comments that hold seis's own arrival
+    fields (which obsplus's conversion of ObsPy's ``extra`` drops), and the
+    number of comments removed."""
+    removed = 0
+    for event in cat.events:
+        for origin in event.origins:
+            for arrival in origin.arrivals:
+                kept = [
+                    c
+                    for c in arrival.comments
+                    if not c.text.startswith(schema.OWN_FIELD_TAG)
+                ]
+                removed += len(arrival.comments) - len(kept)
+                arrival.comments = kept
+    return cat, removed
+
+
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its
 # waveform ids (the comparison's doing, not the tables').
 @pytest.mark.filterwarnings('ignore:Setting attribute "seed_string":UserWarning')
@@ -1403,6 +1432,9 @@ class TestFidelity:
         before = sc.Catalog.model_validate(full)
         built = as_kind(T.to_tables(full), output)
         after = sc.Catalog.model_validate(built) if output == "obspy" else built
+        if output == "pydantic":  # (ObsPy's extra, which obsplus drops)
+            after, removed = _without_own_fields(after)
+            assert removed == len(T.to_tables(full).arrivals)
         assert _events_lost(before, after) <= EVENT_LOSSES
 
 
@@ -1428,6 +1460,114 @@ def _one_origin(t: T.EventTables, event_ids=None, **columns) -> dict:
         phase="P",
     )
     return {"origins": origins, "arrivals": arrivals}
+
+
+def _arrival_event(extra=None, comments=()):
+    """An ObsPy event with one P pick and an origin with its arrival."""
+    pick = ev.Pick(
+        resource_id=ev.ResourceIdentifier("smi:local/own/pick"),
+        time=T0,
+        phase_hint="P",
+        waveform_id=ev.WaveformStreamID("XX", "A", "", "HHZ"),
+    )
+    arrival = ev.Arrival(
+        resource_id=ev.ResourceIdentifier("smi:local/own/arrival"),
+        pick_id=pick.resource_id,
+        phase="P",
+        comments=[ev.Comment(text=t) for t in comments],
+    )
+    if extra is not None:
+        arrival.extra = AttribDict(extra)
+    origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0, arrivals=[arrival])
+    return ev.Event(
+        resource_id=ev.ResourceIdentifier("smi:local/own"),
+        picks=[pick],
+        origins=[origin],
+    )
+
+
+def _own(value, namespace=schema.NAMESPACE):
+    return {"takeoff_azimuth": {"value": value, "namespace": namespace}}
+
+
+class TestOwnFields:
+    """seis's own arrival field (``takeoff_azimuth``): ObsPy ``extra`` in
+    seis's namespace, a tagged comment in pydantic, a column in the tables."""
+
+    def test_obspy_extra_is_read(self):
+        cases = [
+            (_own(12.5), 12.5),
+            (_own("33.25"), 33.25),  # (QuakeML gives text)
+            (_own(1.0, "http://elsewhere"), np.nan),  # another namespace
+            (_own("north"), np.nan),
+            ({"takeoff_azimuth": 4.0}, np.nan),  # not a QuakeML extra
+        ]
+        for extra, want in cases:
+            t = T.to_tables(_arrival_event(extra))
+            np.testing.assert_equal(t.arrivals["takeoff_azimuth"].to_numpy(), [want])
+
+    def test_quakeml_round_trip(self, tmp_path):
+        out = T.to_obspy(T.to_tables(_arrival_event(_own(12.5))))
+        path = tmp_path / "own.xml"
+        out.write(str(path), format="QUAKEML")
+        assert schema.NAMESPACE in path.read_text()
+        back = T.to_tables(obspy.read_events(str(path)))
+        assert back.arrivals["takeoff_azimuth"].tolist() == [12.5]
+
+    def test_kinds_hold_it_their_way(self):
+        t = T.to_tables(_arrival_event(_own(12.5), comments=["kept"]))
+        assert t.arrivals["comments"].tolist() == [("kept",)]
+        pyd = T.to_pydantic(t)
+        texts = [c.text for c in pyd.events[0].origins[0].arrivals[0].comments]
+        assert texts == ["kept", "seis:takeoff_azimuth=12.5"]
+        obs = T.to_obspy(pyd)
+        arrival = obs[0].origins[0].arrivals[0]
+        assert [c.text for c in arrival.comments] == ["kept"]
+        assert arrival.extra.takeoff_azimuth.value == 12.5
+        assert arrival.extra.takeoff_azimuth.namespace == schema.NAMESPACE
+        for kind in (pyd, obs, T.to_pydantic(_arrival_event(_own(12.5)))):
+            back = T.to_tables(kind)
+            assert back.arrivals["takeoff_azimuth"].tolist() == [12.5]
+            assert back.arrivals["comments"].map(len).sum() <= 1
+
+    def test_tagged_comments(self):
+        # A tag in a comment of either kind is read; one of an unknown field
+        # or without a value stays a comment; ObsPy's extra wins over a tag.
+        texts = ["seis:takeoff_azimuth=7.0", "seis:other=1", "seis:nothing"]
+        t = T.to_tables(_arrival_event(comments=texts))
+        assert t.arrivals["takeoff_azimuth"].tolist() == [7.0]
+        assert t.arrivals["comments"].tolist() == [tuple(texts[1:])]
+        both = _arrival_event(_own(3.0), comments=texts[:1])
+        assert T.to_tables(both).arrivals["takeoff_azimuth"].tolist() == [3.0]
+        # Converted to pydantic as one comment (the extra's value), to ObsPy
+        # as extra.
+        pyd = T.to_pydantic(both).origins[0].arrivals[0]
+        assert [c.text for c in pyd.comments] == ["seis:takeoff_azimuth=3.0"]
+        obs = T.to_obspy(T.to_pydantic(_arrival_event(comments=texts)))
+        arrival = obs.origins[0].arrivals[0]
+        assert arrival.extra.takeoff_azimuth.value == 7.0
+        assert [c.text for c in arrival.comments] == texts[1:]
+
+    def test_every_path_reads_tags_alike(self):
+        # A tag without a number is a comment like any other, on every path;
+        # of several tags the first number counts (a NaN one carries none),
+        # read directly or through ObsPy and back.
+        bad = ["seis:takeoff_azimuth=north", "seis:takeoff_azimuth="]
+        texts = ["seis:takeoff_azimuth=nan", *bad, "seis:takeoff_azimuth=10"]
+        event = _arrival_event(comments=texts)
+        pyd = T.to_pydantic(event)
+        obs = T.to_obspy(pyd)
+        arrival = obs.origins[0].arrivals[0]
+        assert [c.text for c in arrival.comments] == bad
+        for kind in (event, pyd, obs, T.to_pydantic(obs)):
+            t = T.to_tables(kind)
+            assert t.arrivals["takeoff_azimuth"].tolist() == [10.0]
+            assert t.arrivals["comments"].tolist() == [tuple(bad)]
+        # A NaN extra leaves the comment's number.
+        mixed = _arrival_event(_own("north"), comments=texts[-1:])
+        assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
+        arrival = T.to_obspy(T.to_pydantic(mixed)).origins[0].arrivals[0]
+        assert arrival.extra.takeoff_azimuth.value == 10.0
 
 
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its
@@ -1461,6 +1601,8 @@ class TestCrossKind:
     def test_obspy_to_pydantic(self, full, full_tables):
         results = _one_origin(full_tables, full_tables.events["event_id"][:1])
         out = T.to_pydantic(T.output_results(full, full_tables, results))
+        out, removed = _without_own_fields(out)  # (obsplus drops ObsPy's extra)
+        assert removed == len(full_tables.arrivals)
         own = sc.Catalog.model_validate(full)
         assert out.events[1:] == own.events[1:]
         assert out.events[0].origins[:3] == own.events[0].origins

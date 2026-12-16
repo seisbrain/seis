@@ -24,6 +24,7 @@ from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._keys import keys
+from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
@@ -78,6 +79,33 @@ summary record, ``hyloc.for``).
 PHASE_CODES = {"P": 0, "S": 1}
 
 
+#: The most weight thresholds: codes 0-3 (code 4 is unused).
+MAX_THRESHOLDS = 4
+
+
+def check_thresholds(thresholds) -> np.ndarray:
+    """The weight thresholds as float64, checked: 1 to `MAX_THRESHOLDS`
+    finite, non-negative values in increasing order (``ValueError``)."""
+    try:
+        limits = np.asarray(thresholds, dtype=np.float64)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"weight_thresholds must be a sequence of numbers, not {thresholds!r}"
+        ) from None
+    if limits.ndim != 1 or not 1 <= len(limits) <= MAX_THRESHOLDS:
+        raise ValueError(
+            f"weight_thresholds must be a sequence of 1 to {MAX_THRESHOLDS} "
+            f"numbers (codes 0-3), not {thresholds!r}"
+        )
+    if not (np.isfinite(limits).all() and (limits >= 0).all()):
+        raise ValueError(
+            f"weight_thresholds must be finite and not negative, not {thresholds!r}"
+        )
+    if (np.diff(limits) <= 0).any():
+        raise ValueError(f"weight_thresholds must increase, not {thresholds!r}")
+    return limits
+
+
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
     """
     Hypoinverse weight codes of pick uncertainties.
@@ -87,41 +115,33 @@ def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
     uncertainty : array_like of float
         Pick uncertainties (s); NaN is missing.
     thresholds : sequence of float
-        Uncertainties at or below which codes 0, 1, 2, ... are assigned.
+        Uncertainties (s) at or below which codes 0, 1, 2 and 3 are
+        assigned: 1 to 4 finite, non-negative values in increasing order.
 
     Returns
     -------
     numpy.ndarray of int64
         0 at or below the first threshold, 1 at or below the second and so
-        on, 4 (unused) above every threshold (an infinite uncertainty too);
-        a missing uncertainty gets full weight (0).
-    """
-    unc = np.asarray(uncertainty, dtype=np.float64)
-    limits = np.asarray(thresholds, dtype=np.float64)
-    if limits.ndim != 1:
-        raise ValueError("weight_thresholds must be a sequence of numbers")
-    codes = np.full(unc.shape, 4, dtype=np.int64)
-    # The first threshold an uncertainty is at or below wins.
-    for code in range(len(limits) - 1, -1, -1):
-        codes[unc <= limits[code]] = code
-    codes[np.isnan(unc)] = 0
-    return codes
+        on, 4 (unused) above every threshold; a missing uncertainty gets
+        full weight (0).
 
-
-def pick_uncertainty(uncertainty, lower, upper) -> np.ndarray:
+    Raises
+    ------
+    ValueError
+        For invalid thresholds, or a negative or infinite uncertainty.
     """
-    Hypoinverse's pick uncertainty (s) from the raw QuantityError fields
-    (NaN where missing): ``uncertainty`` where given; else, where ``lower``
-    is given, the mean of ``lower`` and ``upper`` (a missing ``upper``
-    counting as 0); else NaN (full weight). An ``upper`` alone is not used.
-    Infinite values are kept (code 4).
-    """
+    limits = check_thresholds(thresholds)
     unc = np.asarray(uncertainty, dtype=np.float64)
-    lo = np.asarray(lower, dtype=np.float64)
-    hi = np.asarray(upper, dtype=np.float64)
-    with np.errstate(invalid="ignore", over="ignore"):
-        mean = 0.5 * (lo + np.where(np.isnan(hi), 0.0, hi))
-    return np.where(np.isnan(unc), mean, unc)
+    bad = ~np.isnan(unc) & ~(np.isfinite(unc) & (unc >= 0))
+    if bad.any():
+        raise ValueError(
+            "pick uncertainties must be finite and not negative (NaN is "
+            f"missing), not {unc[bad].ravel()[0]!r}"
+        )
+    # The first threshold at or above the uncertainty; above them all, 4.
+    first = np.searchsorted(limits, unc, side="left")
+    codes = np.where(first == len(limits), 4, first)
+    return np.where(np.isnan(unc), 0, codes).astype(np.int64)
 
 
 def weight_code(uncertainty: float | None, thresholds: Sequence[float]) -> int:
@@ -133,12 +153,18 @@ def weight_code(uncertainty: float | None, thresholds: Sequence[float]) -> int:
     uncertainty : float or None
         Pick uncertainty (s); None or NaN is missing.
     thresholds : sequence of float
-        Uncertainties at or below which codes 0, 1, 2, ... are assigned.
+        Uncertainties (s) at or below which codes 0, 1, 2 and 3 are
+        assigned.
 
     Returns
     -------
     int
         The weight code.
+
+    Raises
+    ------
+    ValueError
+        As `weight_codes()`.
     """
     value = np.nan if uncertainty is None else uncertainty
     return int(weight_codes(value, thresholds))
@@ -355,8 +381,10 @@ def collect(
     The picks and trials of every event of ``catalog`` (anything
     `seis.core.tables.to_tables()` reads). Its P and S picks
     (`seis.core.select.phase_picks()`) are used, except picks on
-    channels without coordinates, picks without a time and second P or S
-    picks of a channel, which are left out with one warning each. Each
+    channels without coordinates, picks without a time or with an
+    infinite or negative time uncertainty (`seis.core.select.derived_uncertainty()`)
+    and second P or S picks of a channel, which are left out with one
+    warning each. Each
     event's picks are ordered as the phase cards of a Hypoinverse phase
     file: one card per channel, in the order the channels first appear
     among the event's picks, with its P before its S. With
@@ -371,7 +399,12 @@ def collect(
     picks = event_picks(tables)
     found, station_row, channels = _channels(picks, stations)
     timed = picks["time"].notna().to_numpy()
-    usable = picks.assign(station_row=station_row)[found & timed]
+    # The shared rule (seis.core.select.derived_uncertainty): NaN (not
+    # given) is full weight; an infinite or negative value is an error of
+    # the pick.
+    unc = picks["derived_uncertainty"].to_numpy(dtype=np.float64)
+    bad = ~np.isnan(unc) & ~(np.isfinite(unc) & (unc >= 0))
+    usable = picks.assign(station_row=station_row)[found & timed & ~bad]
     dup = usable.duplicated(["event", *NSLC, "phase"]).to_numpy()
     used = usable[~dup]
     # The phase cards of a Hypoinverse phase file, which the reference
@@ -394,13 +427,21 @@ def collect(
         sorted(set(seed_ids(picks[~found]))),
         noun="channel(s)",
     )
-    untimed = picks.loc[found & ~timed, "resource_id"].tolist()
+    skipped = [f"{r} (no time)" for r in picks.loc[found & ~timed, "resource_id"]]
+    skipped += [
+        f"{r} (time uncertainty {u})"
+        for r, u in zip(
+            picks.loc[found & timed & bad, "resource_id"],
+            unc[found & timed & bad],
+            strict=True,
+        )
+    ]
     aw.warn_events(
         PickSkippedWarning,
-        "without a time left out",
-        untimed,
+        "without a time or with an infinite or negative time uncertainty left out",
+        skipped,
         noun="pick(s)",
-        count=len(untimed),
+        count=len(skipped),
     )
     duplicates = usable[dup]
     aw.warn_events(
@@ -422,14 +463,7 @@ def collect(
             "seconds": epoch_seconds(used["time"].to_numpy()),
             "onset": used["onset"].to_numpy(dtype=object),
             "polarity": used["polarity"].to_numpy(dtype=object),
-            "code": weight_codes(
-                pick_uncertainty(
-                    used["uncertainty"],
-                    used["lower_uncertainty"],
-                    used["upper_uncertainty"],
-                ),
-                weight_thresholds,
-            ),
+            "code": weight_codes(used["derived_uncertainty"], weight_thresholds),
             "station_row": used["station_row"].to_numpy(dtype=np.int64),
             "listed": used["listed"].to_numpy(dtype=np.int64),
         }
@@ -589,6 +623,21 @@ def _per_origin(origin: np.ndarray, n: int, mask=None, *keys) -> np.ndarray:
     return np.bincount(origin, minlength=n).astype(np.float64)
 
 
+#: The error (m) Hypoinverse gives a parameter it did not solve for (a
+#: held depth, a fixed hypocentre or origin time): the square root of the
+#: placeholder variance of 999 km² (``hysol.for``, `solve.rs`), not an
+#: uncertainty. Phase files print it as 31.61 km, hence the tolerance.
+UNSOLVED_ERROR = 999.0**0.5 * 1000.0
+UNSOLVED_TOLERANCE = 10.0
+
+
+def solved(error) -> np.ndarray:
+    """Whether each ERH or ERZ (m) is an uncertainty: finite and not
+    `UNSOLVED_ERROR`."""
+    e = np.asarray(error, dtype=np.float64)
+    return np.isfinite(e) & ~(np.abs(e - UNSOLVED_ERROR) <= UNSOLVED_TOLERANCE)
+
+
 def results(
     inputs: Inputs, solutions: dict, readings: dict, *, held_depth=None
 ) -> dict[str, pd.DataFrame]:
@@ -598,7 +647,8 @@ def results(
     ``readings`` (`READING_COLUMNS`): each origin (depth in m below
     sea level, depth and horizontal uncertainties in m; depth type
     ``"operator assigned"`` where ``held_depth`` (one bool per solution),
-    else ``"from location"``)
+    else ``"from location"``; no uncertainty for a parameter Hypoinverse
+    did not solve for, `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
     picks (residual, weight, distance in degrees, azimuth and takeoff
     angle), quality (phase and station counts of the arrivals, those with
@@ -649,11 +699,15 @@ def results(
             "operator assigned",
             "from location",
         ).astype(object),
-        depth_uncertainty=np.where(np.isfinite(erz), erz, np.nan),
-        horizontal_uncertainty=np.where(np.isfinite(erh), erh, np.nan),
+        # (ERH and ERZ: the largest projections of the principal standard
+        # errors, one sigma; not where a parameter was not solved for)
+        depth_uncertainty=np.where(solved(erz), erz, np.nan),
+        depth_confidence_level=np.where(solved(erz), ONE_SIGMA, np.nan),
+        horizontal_uncertainty=np.where(solved(erh), erh, np.nan),
         preferred_description=np.where(
-            np.isfinite(erh), "horizontal uncertainty", ""
+            solved(erh), "horizontal uncertainty", ""
         ).astype(object),
+        confidence_level=np.where(solved(erh), ONE_SIGMA, np.nan),
         associated_phase_count=_per_origin(origin, n),
         used_phase_count=_per_origin(origin, n, used),
         associated_station_count=_per_origin(origin, n, None, net, sta),
@@ -697,6 +751,7 @@ __all__ = [
     "SOLUTION_COLUMNS",
     "STATUS",
     "Inputs",
+    "check_thresholds",
     "collect",
     "layered_model",
     "quality_columns",

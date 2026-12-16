@@ -96,8 +96,9 @@ user_guide:
     contents:
       - basics.qmd
 
-# The about-notes (background, validation, licences): a top-level navbar
-# section with its own sidebar, after the API reference.
+# The about-notes (background, validation, licences) and the developer pages
+# (tests, building, contributing): top-level navbar sections with their own
+# sidebars, after the API reference.
 sections:
   - title: About
     dir: about
@@ -137,6 +138,15 @@ sections:
   - title: Benchmarks
     dir: benchmarks
     navbar_after: About
+  - title: Developers
+    dir: developers
+    navbar_after: Benchmarks
+    sidebar_groups:
+      - section: Developers
+        contents:
+          - tests.qmd
+          - building.qmd
+          - contributing.qmd
 
 members_on_same_page: true
 
@@ -421,3 +431,7 @@ reference:
         - examples.make_dvv_pair
         - examples.double_couple_tensor
         - examples.radiation
+    - title: Self-test
+      desc: A few seconds' check that every program works in this installation.
+      contents:
+        - test.test

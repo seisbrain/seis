@@ -412,7 +412,7 @@ def test_skipped_picks_are_named(dataset):
     assert messages[0].startswith("1 pick(s) more than 6 minutes")
     assert str(late.resource_id) in messages[0]
     assert messages[1].startswith("1 pick(s) without a time")
-    assert str(timeless.resource_id) in messages[1]
+    assert f"{timeless.resource_id} (no time)" in messages[1]
     origin = out[0].preferred_origin()
     assert len(origin.arrivals) == 32
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0

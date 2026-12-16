@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
-from obspy.core.event import Event, Origin
+from obspy.core.event import Arrival, Event, Origin
 from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
@@ -1077,9 +1077,9 @@ def test_pick_weight_change_is_announced_once(dataset, monkeypatch):
 
 
 def test_picks_are_read_only_where_needed(dataset, monkeypatch):
-    """The relocation reads no picks, except for tables input, whose result
-    carries them: an object result keeps the catalog's picks. ph2dt reads
-    them."""
+    """The table relocation reads no picks; the catalog relocation reads
+    them only when there are arrivals to carry to the new origins, and an
+    object result keeps the catalog's picks. ph2dt reads them."""
     from seis.core import tables as T
 
     dt = hypodd.catalog_differential_times(
@@ -1097,9 +1097,21 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     kw = dict(differential_times=dt, iterations=PLAIN, **SMALL)
     args = (dataset.inventory, dataset.model)
     hypodd.relocate_tables(dataset.catalog, *args, **kw)
+    assert not any(o.arrivals for e in dataset.catalog for o in e.origins)
     out = hypodd.relocate(dataset.catalog, *args, **kw)
     assert read == [False, False]
+    assert not any(o.arrivals for e in out for o in e.origins)
     assert [len(e.picks) for e in out] == [len(e.picks) for e in dataset.catalog]
+    # With an arrival to carry, a catalog relocation reads the picks.
+    cat = dataset.catalog.copy()
+    origin = cat[0].preferred_origin()
+    origin.arrivals.append(Arrival(pick_id=cat[0].picks[0].resource_id, phase="P"))
+    read.clear()
+    out = hypodd.relocate(cat, *args, **kw)
+    assert read == [True]
+    assert [a.pick_id for a in out[0].preferred_origin().arrivals] == [
+        cat[0].picks[0].resource_id
+    ]
     read.clear()
     out = hypodd.relocate(tables, *args, **kw)
     assert read == [True]
@@ -1365,3 +1377,32 @@ def test_catalog_differential_times_default_model(dataset):
     half_space = layered_model([0.0], [6000.0], [3500.0])
     same = hypodd.catalog_differential_times(*args, half_space, **PH)
     pd.testing.assert_frame_equal(frame, same)
+
+
+def test_relocated_origins_carry_the_arrivals(dataset):
+    """Relocated origins carry the arrivals of the origin they started from
+    (pick, phase, weight; distance and azimuth from the new epicentre; no
+    takeoff angle or residual), for objects and tables alike."""
+    from shared import check_carried_arrivals
+
+    import seis.locate.hypoinverse as hypo
+    from seis.core import tables as T
+
+    located = hypo.locate(dataset.catalog, dataset.inventory, dataset.model)
+    out = dd(
+        hypodd.relocate, located, dataset.inventory, dataset.model, iterations=PLAIN
+    )
+    assert check_carried_arrivals(located, out, dataset.inventory) == len(out)
+    origin = out[0].preferred_origin()
+    assert origin.depth_errors.confidence_level == 95.0
+    tables = dd(
+        hypodd.relocate,
+        T.to_tables(located),
+        dataset.inventory,
+        dataset.model,
+        iterations=PLAIN,
+    )
+    new = tables.origins[tables.origins["method_id"].str.endswith("/hypodd")]
+    carried = tables.arrivals[tables.arrivals["origin_id"].isin(new["resource_id"])]
+    assert len(carried) == len(T.to_tables(located).arrivals)
+    assert carried["takeoff_angle"].isna().all() and carried["distance"].notna().all()

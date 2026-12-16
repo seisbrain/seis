@@ -263,6 +263,36 @@ def test_catalog_inplace_and_references():
     assert type(apick.polarity(st_, pyd)) is type(pyd)
 
 
+@pytest.mark.parametrize("kind", ["obspy", "tables"])
+def test_catalog_phases_come_from_arrivals(kind):
+    """A pick without a phase hint is a P pick when an arrival of its
+    event's reference origin says so, as for the other programs; one of
+    another origin is not. Polarities land on the picks' own rows."""
+    st_ = stream_of(1.0, -1.0, 1.0)
+    cat = catalog_of(st_)
+    event = cat[0]
+    for pick in event.picks:
+        pick.phase_hint = None
+    origins = [
+        obspy.core.event.Origin(time=T0, latitude=0.0, longitude=0.0) for _ in "ab"
+    ]
+    origins[0].arrivals = [
+        obspy.core.event.Arrival(pick_id=p.resource_id, phase="P")
+        for p in event.picks[1:]
+    ]
+    origins[1].arrivals = [
+        obspy.core.event.Arrival(pick_id=event.picks[0].resource_id, phase="P")
+    ]
+    event.origins.extend(origins)
+    event.preferred_origin_id = origins[0].resource_id
+    given = cat if kind == "obspy" else T.to_tables(cat)
+    with pytest.warns(apick.PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
+        out = apick.polarity(st_, given)
+    picks = T.to_tables(out).picks
+    assert picks["polarity"].tolist() == ["", "negative", "positive"]
+    assert (picks["phase_hint"] == "").all()
+
+
 def test_skipped_picks_warn():
     st_ = stream_of(1.0)
     st_ += trace("HHE", onset(1.0), station="A")

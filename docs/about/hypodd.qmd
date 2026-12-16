@@ -35,6 +35,7 @@ The first iterations agree to under a metre; over long LSQR runs the two program
 - **ph2dt** keeps the first of repeated picks of a phase at a station.
 - **LSQR errors** are NaN unless `lsqr_errors=True`, and differ from the original's.
 - **Failures:** a numerical failure fails only its cluster. There is no `legacy_*` switch.
+- **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95.
 - **Units:** the Python API takes metres, so separation limits such as hypoDD's -9 (km) are -9000 (m); any WDCC or WDCT that is not positive is off.
 
 More, with the test of each: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md).

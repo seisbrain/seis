@@ -16,8 +16,10 @@ import xarray as xr
 
 from seis.core import tables as T
 from seis.core._params import reject_unknown
+from seis.core._uncertainty import MAD_LEVEL
 from seis.core.select import reference_origins
 from seis.core.stations import StationsLike, channel_table
+from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust.core import (
     _GRID_KEYWORDS,
     _KEYWORDS,
@@ -106,12 +108,23 @@ def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         relocated row: the location (depth in m below sea level),
         ``depth_type`` "from location", the RMS residual as
         ``standard_error``, the bootstrap MAD uncertainties (horizontal and
-        depth in m, time in s; NaN without them) and a comment with the
+        depth in m, time in s; NaN without them), depth and time at the
+        confidence level 50 (a MAD is the half-width of the central half of
+        the bootstrap locations; a Gaussian's is 0.6745 sigma), horizontal
+        without one (the quadrature sum of the east and north MADs, which
+        is no percentile of the horizontal offsets), and a comment with the
         cluster number and size and the pair and differential-time counts
         and residuals. Each becomes its event's preferred origin.
     """
     rows = table[table["relocated"].to_numpy()]
     h = rows["horizontal_uncertainty"].to_numpy(np.float64)
+    z = rows["depth_uncertainty"].to_numpy(np.float64)
+    t = rows["time_uncertainty"].to_numpy(np.float64)
+
+    def at_mad(x):
+        # A median absolute deviation is the half-width of the central 50%.
+        return np.where(np.isfinite(x), MAD_LEVEL, np.nan)
+
     return T.new_rows(
         "origins",
         PROGRAM,
@@ -126,8 +139,11 @@ def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         preferred_description=np.where(
             np.isfinite(h), "horizontal uncertainty", ""
         ).astype(object),
-        depth_uncertainty=rows["depth_uncertainty"].to_numpy(np.float64),
-        time_uncertainty=rows["time_uncertainty"].to_numpy(np.float64),
+        # (hypot of two MADs: no confidence level)
+        depth_uncertainty=z,
+        depth_confidence_level=at_mad(z),
+        time_uncertainty=t,
+        time_confidence_level=at_mad(t),
         comments=[_comment(r) for r in rows.itertuples(index=False)],
     )
 
@@ -280,9 +296,15 @@ def relocate(
         (part of a cluster of two or more) has a new preferred origin
         (depth in m below sea level) with the cluster number, size, data
         counts and residuals in a comment, the RMS residual as
-        ``quality.standard_error`` and, with enough bootstrap resamples,
-        the MAD uncertainties (horizontal in ``origin_uncertainty``, depth
-        and time errors). Other events keep their origins.
+        ``quality.standard_error``, with enough bootstrap resamples the MAD
+        uncertainties (horizontal in ``origin_uncertainty``, depth and time
+        errors; depth and time at confidence level 50), and the arrivals of
+        the origin it started from: their picks, phases and weights, with
+        the distances and azimuths from the new epicentre (no takeoff
+        angles or residuals, which belong to the old hypocentre; trace new
+        rays, e.g. with `seis.source.hash.focal_mechanisms()`'s
+        ``velocity_models``).
+        Other events keep their origins.
 
     Raises
     ------
@@ -315,7 +337,7 @@ def relocate(
 
     The starting locations are the events' reference origins (the
     preferred one, else the last; depths in m below sea level); events
-    without a time, latitude or longitude there are left out with an
+    without a time, latitude, longitude or depth there are left out with an
     `seis.locate.growclust.UnusableEventWarning`. Events are named by the
     tables' event ids (``x#2`` for the second event with id ``x``), as
     `seis.locate.catalog_differential_times()` names them.
@@ -385,20 +407,22 @@ def relocate(
     velocity_model, config = _checked(options, velocity_model, grids, projection)
     _check_sizes(_n_events(catalog), None, len(differential_times), config)
 
-    # GrowClust reads no picks, but the result of tables input is built from
-    # the tables, which must keep them (objects keep their own)
-    tables = T.to_tables(catalog, read_picks=T.object_kind(catalog) == "tables")
+    # GrowClust reads no picks, but the new origins carry the arrivals.
+    tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
+    channels = channel_table(stations)
     table = relocate_tables(
         _events(tables),
-        channel_table(stations),
+        channels,
         velocity_model,
         differential_times=differential_times,
         grids=grids,
         projection=projection,
         **options,
     )
+    origins = origin_rows(table)
+    arrivals = carried_arrivals(tables, origins, channels, PROGRAM)
     return T.output_results(
-        catalog, tables, {"origins": origin_rows(table)}, inplace=inplace
+        catalog, tables, {"origins": origins, "arrivals": arrivals}, inplace=inplace
     )
 
 

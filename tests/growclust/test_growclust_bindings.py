@@ -69,12 +69,12 @@ def positional(a):
         "station_latitude",
         "station_longitude",
         "station_elevation",
-        "event1",
-        "event2",
+        "event_1",
+        "event_2",
         "station",
         "phase",
         "dt",
-        "rxcor",
+        "cc",
     ]
     return [a[k] for k in keys]
 
@@ -142,7 +142,7 @@ def test_outputs_are_moved_not_copied(data, tables):
     }
     assert {"delta_latitude", "delta_longitude", "delta_depth"} <= set(out["merges"])
     assert out["bootstrap"]["cluster"].dtype == np.int64
-    assert len(out["merges"]["event1"]) == len(data["time"]) - 1
+    assert len(out["merges"]["event_1"]) == len(data["time"]) - 1
 
 
 def test_tables_are_lent_read_only(tables):
@@ -290,10 +290,12 @@ def test_invalid_inputs(data, tables):
     bad("length|len", dt=data["dt"][:-1])
     bad("length|len", latitude=data["latitude"][:-1])
     bad("length|len", station_elevation=data["station_elevation"][:-1])
-    bad("event|index", event1=data["event1"] + 100)
-    bad("event|index", event2=-data["event2"] - 1)
+    bad("event|index", event_1=data["event_1"] + 100)
+    bad("event|index", event_2=-data["event_2"] - 1)
     bad("station|index", station=data["station"] + 100)
     bad("phase", phase=data["phase"] + 5)
+    # 0 P and 1 S, as in every public array (2 was S before).
+    bad(r"must be 0 \(P\) or 1 \(S\)", phase=np.full_like(data["phase"], 2))
     nan = data["latitude"].copy()
     nan[0] = np.nan
     bad("lat|finite|NaN", latitude=nan)
@@ -380,12 +382,12 @@ def build_relocation(d: Draws):
         station_latitude=35.0 + d.reals(ns, -0.2, 0.2),
         station_longitude=-117.0 + d.reals(ns, -0.2, 0.2),
         station_elevation=d.reals(ns, 0.0, 2000.0),
-        event1=d.integers(nd, 0, nq - 1),
-        event2=d.integers(nd, 0, nq - 1),
+        event_1=d.integers(nd, 0, nq - 1),
+        event_2=d.integers(nd, 0, nq - 1),
         station=d.integers(nd, 0, ns - 1),
-        phase=d.integers(nd, 1, 2),
+        phase=d.integers(nd, 0, 1),
         dt=d.reals(nd, -1.0, 1.0),
-        rxcor=d.reals(nd, 0.0, 1.0),
+        cc=d.reals(nd, 0.0, 1.0),
     )
     what = d.choice(PERTURBATIONS)
     key = d.choice(sorted(kw))
@@ -396,11 +398,11 @@ def build_relocation(d: Draws):
         a = kw[key]
         kw[key] = a[:-1] if len(a) else np.zeros(1, a.dtype)
     elif what == "event index" and nd:
-        kw["event1"] = kw["event1"] + d.choice([-nq - 1, nq, 2**62])
+        kw["event_1"] = kw["event_1"] + d.choice([-nq - 1, nq, 2**62])
     elif what == "station index" and nd:
         kw["station"] = kw["station"] + d.choice([-ns - 1, ns])
     elif what == "phase" and nd:
-        kw["phase"] = kw["phase"] * d.choice([0, 3, -1])
+        kw["phase"] = kw["phase"] + d.choice([2, -1, 5])
     elif what == "latitude":
         kw["latitude"] = kw["latitude"] + d.choice([60.0, -200.0])
     elif what == "empty":
@@ -677,7 +679,7 @@ POOL_CALLS = {
         "depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, 'P')\n"
         "_, vs = layer_nodes(DEFAULT_MODEL, 60000.0, 'S')\n"
         "keys = ('time latitude longitude depth station_latitude station_longitude '\n"
-        "        'station_elevation event1 event2 station phase dt rxcor').split()\n"
+        "        'station_elevation event_1 event_2 station phase dt cc').split()\n"
         "g.relocate(*(a[k] for k in keys), model_depth=depth, model_vp=vp, "
         "model_vs=vs, tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, "
         "tt_ddel=2000.0, nboot=4)"

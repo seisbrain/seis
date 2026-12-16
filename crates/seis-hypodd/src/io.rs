@@ -667,13 +667,25 @@ pub fn format_dt_ct(dt: CatalogDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -
     })
 }
 
-/// Write dt.cc. The OTC of a pair is that of its first observation;
-/// unknown (NaN) is written as -999.
+/// Write dt.cc. Consecutive observations of a pair with the same OTC
+/// share a pair line, so an OTC that changes within a pair starts a new
+/// one; unknown (NaN) is written as -999.
 pub fn format_dt_cc(dt: CrossDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -> Result<String> {
     const T: &str = "cross-correlation differential times";
     dt.validate(ids.len(), codes.len())?;
     let mut out = String::new();
-    for (a, b) in pair_runs(&dt.ev1, &dt.ev2) {
+    let runs = pair_runs(&dt.ev1, &dt.ev2).into_iter().flat_map(|(a, b)| {
+        let mut parts = Vec::new();
+        let mut start = a;
+        for k in a + 1..=b {
+            if k == b || dt.otc_at(k).to_bits() != dt.otc_at(start).to_bits() {
+                parts.push((start, k));
+                start = k;
+            }
+        }
+        parts
+    });
+    for (a, b) in runs {
         let (id1, id2) = (ids[dt.ev1[a] as usize], ids[dt.ev2[a] as usize]);
         let otc = dt.otc_at(a);
         if otc.is_nan() {
@@ -885,6 +897,13 @@ AAA       2.920   0.500   P
         assert_eq!(again.ev1, dt.ev1);
         assert_eq!(&again.otc[..3], &dt.otc[..3]);
         assert!(again.otc[3].is_nan());
+        // An OTC that changes within a pair starts a new pair line.
+        let mut split = dt.clone();
+        split.otc[1] = 0.5;
+        let text = format_dt_cc(split.view(), ids, &c).unwrap();
+        assert_eq!(text.matches('#').count(), 4);
+        let (again, _) = parse_dt_cc(&text, ids, &c).unwrap();
+        assert_eq!(&again.otc[..3], &[-0.015, 0.5, 0.0]);
         assert!(parse_dt_ct("AAA 1 1 1 P\n", ids, &c).is_err());
         assert!(parse_dt_ct("# 1\n", ids, &c).is_err());
         assert!(parse_dt_ct("# 1 2\nAAA 1 1 P\n", ids, &c).is_err());

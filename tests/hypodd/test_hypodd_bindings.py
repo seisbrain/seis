@@ -10,7 +10,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 import shared
-from hypodd_helpers import synthetic_arrays
+from hypodd_helpers import exact_dataset, synthetic_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hypodd as _hypodd
@@ -35,7 +35,7 @@ def arrays():
 
 def ph2dt_run(arrays, **kw):
     inputs, picks, _ = arrays
-    return hypodd.catalog_differential_times_arrays(
+    return hypodd.ph2dt_differential_times_arrays(
         inputs.events, inputs.stations, picks, **{**PH2DT, **kw}
     )
 
@@ -141,6 +141,34 @@ def _recording(monkeypatch, name: str) -> dict:
     return seen
 
 
+def test_array_depths_are_below_sea_level(arrays):
+    """The public arrays hold depths and elevations of sea level, whatever
+    the model's top: a model moved up by 1000 m with the events and stations
+    gives depths 1000 m shallower, in and out (before: depths below the
+    model's top, so the same depths relocated alike in both models)."""
+    inputs, _, _ = arrays
+    model = exact_dataset().model
+    up = layered_model(model["depth"] - 1000.0, model["vp"], model["vs"])
+    assert float(up["depth"][0]) == -1000.0
+    events = {**inputs.events, "depth": inputs.events["depth"] - 1000.0}
+    stations = {**inputs.stations, "elevation": inputs.stations["elevation"] + 1000.0}
+    kw = dict(catalog_dt=catalog_dt(arrays), min_obs_ct=4, solver="svd")
+    a = hypodd.relocate_arrays(inputs.events, inputs.stations, model, **kw)
+    b = hypodd.relocate_arrays(events, stations, up, **kw)
+    assert (a["events"]["status"] == 0).all()
+    np.testing.assert_allclose(
+        b["events"]["depth"], a["events"]["depth"] - 1000.0, rtol=0, atol=1e-6
+    )
+    np.testing.assert_allclose(
+        b["clusters"]["depth"], a["clusters"]["depth"] - 1000.0, rtol=0, atol=1e-6
+    )
+    for name in ("latitude", "longitude"):
+        np.testing.assert_allclose(b["events"][name], a["events"][name], atol=1e-9)
+    # The given arrays are not changed, and the results stay Rust's.
+    assert events["depth"][0] == inputs.events["depth"][0] - 1000.0
+    assert_moved(b["events"])
+
+
 def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
     """The model Dataset's own vp and vs buffers (and, for travel_times, its
     depth) are the arrays Rust reads; relocate's layer tops below the datum
@@ -234,11 +262,11 @@ def test_invalid_values_fail_single_events(arrays):
     inputs, picks, _ = arrays
     ev = {k: v.copy() for k, v in inputs.events.items()}
     ev["latitude"][3] = np.nan
-    out = hypodd.catalog_differential_times_arrays(ev, inputs.stations, picks, **PH2DT)
+    out = hypodd.ph2dt_differential_times_arrays(ev, inputs.stations, picks, **PH2DT)
     assert out["status"][3] == 2 and (np.delete(out["status"], 3) == 0).all()
     bad = {k: v.copy() for k, v in picks.items()}
     bad["time"][5] = np.inf
-    out = hypodd.catalog_differential_times_arrays(
+    out = hypodd.ph2dt_differential_times_arrays(
         inputs.events, inputs.stations, bad, **PH2DT
     )
     row = int(bad["event"][5])
@@ -337,9 +365,7 @@ def ph2dt_and_relocate(case) -> str:
     ValueError may be raised."""
     events, stations, picks, params = case
     try:
-        out = hypodd.catalog_differential_times_arrays(
-            events, stations, picks, **params
-        )
+        out = hypodd.ph2dt_differential_times_arrays(events, stations, picks, **params)
     except ValueError:
         return "ph2dt error"
     assert len(out["status"]) == len(events["id"])
@@ -572,6 +598,13 @@ def test_broadcast_tables_are_bounded():
             _hypodd.relocate(evs, stations, top, vp, vs, **data)
     with pytest.raises(ValueError, match="event_ids has"):
         _hypodd.relocate(events, stations, top, vp, vs, cross_dt=cc, event_ids=i)
+    # Also through relocate_arrays with a model top off sea level, whose
+    # depths and elevations it shifts (not before the limits are checked).
+    up = layered_model(MODEL["depth"] - 1000.0, MODEL["vp"], MODEL["vs"])
+    no_cc = {k: v[:0] for k, v in cc.items()}
+    for evs, sts in ((big_events, stations), (events, big_stations)):
+        with pytest.raises(ValueError, match=limit):
+            hypodd.relocate_arrays(evs, sts, up, cross_dt=no_cc)
     # The binding limits travel_times only when every input is broadcast
     # (stored inputs bound its outputs).
     broadcast = "rows of broadcast inputs is 4294967296, more than the limit"
@@ -770,9 +803,9 @@ from seis.locate.hypodd._catalog import catalog_picks, collect
 from seis.examples import make_synthetic
 import seis.locate.hypodd as hypodd
 d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
-inputs = collect(d.catalog, d.inventory, d.model)
+inputs = collect(d.catalog, d.inventory)
 picks, _ = catalog_picks(inputs)
-p = hypodd.catalog_differential_times_arrays(
+p = hypodd.ph2dt_differential_times_arrays(
     inputs.events, inputs.stations, picks, min_links=2, min_observations=4,
     max_distance=200000.0)
 ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
@@ -801,19 +834,18 @@ _POOL_SETUP = (
     "import seis.locate.hypodd as h\n"
     "from seis.locate.hypodd._catalog import catalog_picks, collect\n"
     "d = make_synthetic(n_events=12, pick_noise=0.01, seed=3)\n"
-    "i = collect(d.catalog, d.inventory, d.model)\n"
+    "i = collect(d.catalog, d.inventory)\n"
     "p, _ = catalog_picks(i)\n"
 )
 _POOL_DT = (
-    "dt = h.catalog_differential_times_arrays(i.events, i.stations, p,"
+    "dt = h.ph2dt_differential_times_arrays(i.events, i.stations, p,"
     " min_links=2, min_observations=4)['dt']\n"
     "ct = {k: v for k, v in dt.items() if k not in ('pick_1', 'pick_2')}\n"
 )
 
 #: One call of each binding entry point that runs rayon work.
 POOL_CODE = {
-    "ph2dt": _POOL_SETUP
-    + "h.catalog_differential_times_arrays(i.events, i.stations, p,"
+    "ph2dt": _POOL_SETUP + "h.ph2dt_differential_times_arrays(i.events, i.stations, p,"
     " min_links=2, min_observations=4)\n",
     "relocate_arrays": _POOL_SETUP
     + _POOL_DT
@@ -828,8 +860,7 @@ POOL_CODE = {
     + _POOL_DT
     + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
     # The catalog API: ph2dt and hypoDD.
-    "relocate": _POOL_SETUP
-    + "dt = h.catalog_differential_times(d.catalog, d.inventory, d.model,"
+    "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(d.catalog, d.inventory,"
     " min_links=2, min_observations=4, max_distance=200000.0)\n"
     "h.relocate(d.catalog, d.inventory, d.model, differential_times=dt,"
     " min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",

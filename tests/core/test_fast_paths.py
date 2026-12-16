@@ -129,6 +129,8 @@ def _dt_frame(n, phases=("P", "S", "Pg", "s")):
             "event_id_2": pd.array(ids[rng.integers(0, 50, n)], dtype="str"),
             "network": "XX",
             "station": "S1",
+            "location": "",
+            "channel": "HHZ",
             "phase": pd.array(
                 np.array(phases, dtype=object)[rng.integers(0, len(phases), n)],
                 dtype="str",
@@ -325,7 +327,8 @@ class TestDtEvents:
         dt_in = relative.check_differential_times(
             pd.DataFrame(
                 {"event_id_1": [1, 2], "event_id_2": [2, 3], "network": "XX"}
-                | {"station": "A", "phase": "P", "dt": 0.1, "weight": 1.0}
+                | {"station": "A", "location": "", "channel": ""}
+                | {"phase": "P", "dt": 0.1, "weight": 1.0}
             )
         )
         found = relative.dt_events(dt_in, np.array([1, 2]))
@@ -372,8 +375,11 @@ class TestDtTable:
         return pd.DataFrame(
             {
                 "event_id": ["a", "b", "c", "a"],
+                "resource_id": ["p1", "p2", "p3", "p4"],
                 "network": "XX",
                 "station": ["S1", "S1", "S1", "S2"],
+                "location": ["00", "00", "10", ""],
+                "channel": ["HHZ", "EHZ", "HHZ", "HHN"],
                 "phase": ["P", "P", "P", "S"],
                 "time_weight": [0.5, np.nan, 2.0, 1.0],
             }
@@ -383,8 +389,19 @@ class TestDtTable:
         picks = self._picks()
         travel = np.array([1.0, 1.5, 3.0, 4.0])
         out = relative.dt_table(picks, travel, [0, 0], [1, 2])
-        assert list(out.columns) == relative.DT_ALL_COLUMNS
+        assert list(out.columns) == [
+            *relative.DT_COLUMNS,
+            "cc",
+            "kind",
+            "pick_id_1",
+            "pick_id_2",
+        ]
         assert out["event_id_1"].tolist() == ["a", "a"]
+        # The picks' location and channel where both have the same, else "".
+        assert out["location"].tolist() == ["00", ""]
+        assert out["channel"].tolist() == ["", "HHZ"]
+        assert out["pick_id_1"].tolist() == ["p1", "p1"]
+        assert out["pick_id_2"].tolist() == ["p2", "p3"]
         assert out["event_id_2"].tolist() == ["b", "c"]
         assert out["dt"].tolist() == [-0.5, -2.0]
         assert out["weight"].tolist() == [0.75, 1.25]  # (NaN weighs 1.0)
@@ -426,7 +443,8 @@ class TestDtKinds:
         n = len(next(iter(extra.values()))) if extra else 3
         return pd.DataFrame(
             {"event_id_1": ["a"] * n, "event_id_2": ["b"] * n, "network": "XX"}
-            | {"station": "A", "phase": "P", "dt": 0.1, "weight": 1.0}
+            | {"station": "A", "location": "", "channel": ""}
+            | {"phase": "P", "dt": 0.1, "weight": 1.0}
             | extra
         )
 
@@ -437,16 +455,17 @@ class TestDtKinds:
         assert out["kind"].tolist() == ["cc", "ct", "cc"]
         assert out["kind"].dtype == "str"
         out = relative.check_differential_times(self._table())
-        assert list(out.columns) == relative.DT_ALL_COLUMNS
+        # No cc is made up: a table without one stays without one.
+        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
         assert out["kind"].tolist() == ["ct"] * 3
 
     def test_given_kinds_are_kept(self):
-        # A failed correlation stays a "cc" row, told apart from catalog ones.
+        # A cross-correlation time without a coefficient (a dt.cc row) stays a
+        # "cc" row, told apart from catalog ones.
         table = self._table(cc=[np.nan, np.nan, 0.5], kind=["cc", "ct", "cc"])
         out = relative.check_differential_times(table)
         assert out["kind"].tolist() == ["cc", "ct", "cc"]
-        failed = (out["kind"] == "cc") & out["cc"].isna()
-        assert failed.tolist() == [True, False, False]
+        assert out["cc"].isna().tolist() == [True, True, False]
 
     def test_old_and_new_tables_concatenated(self):
         old = self._table(cc=[0.7, np.nan, np.nan])
@@ -466,12 +485,26 @@ class TestDtKinds:
     def test_catalog_tables_are_ct(self, small_synthetic):
         dt = relative.catalog_differential_times(small_synthetic.catalog)
         assert len(dt) and set(dt["kind"]) == {"ct"}
-        assert list(dt.columns) == relative.DT_ALL_COLUMNS
+        columns = [*relative.DT_COLUMNS, "cc", "kind", "pick_id_1", "pick_id_2"]
+        assert list(dt.columns) == columns
         empty = relative.catalog_differential_times(small_synthetic.catalog[:1])
-        assert list(empty.columns) == relative.DT_ALL_COLUMNS and not len(empty)
+        assert list(empty.columns) == columns and not len(empty)
         assert relative.check_differential_times(dt)["kind"].tolist() == list(
             dt["kind"]
         )
+
+
+def test_phase_codes():
+    # One read-only mapping, 0 P and 1 S, for every public array.
+    assert dict(select.PHASE_CODES) == {"P": 0, "S": 1}
+    with pytest.raises(TypeError):
+        select.PHASE_CODES["P"] = 2  # type: ignore[index]
+    for phases in (["P", "s", "S"], np.array([b"P", b"s", b"S"]), ("p", "S", "s")):
+        assert select.phase_codes(phases).tolist() == [0, 1, 1]
+    assert select.phase_codes(pd.Series(["S"], dtype="str")).dtype == np.int64
+    for bad in (["P", "Pg"], [1, 0], ["P", None]):
+        with pytest.raises(ValueError, match="phases must be 'P' or 'S'"):
+            select.phase_codes(bad)
 
 
 def test_pick_weights():

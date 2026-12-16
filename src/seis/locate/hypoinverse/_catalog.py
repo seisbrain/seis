@@ -28,6 +28,7 @@ from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
+    PHASE_CODES,
     event_picks,
     join_stations,
     offsets,
@@ -75,8 +76,6 @@ Meaning of Hypoinverse's remark codes (``remark`` of
 `seis.locate.hypoinverse.origin_table()`; the program remark of the
 summary record, ``hyloc.for``).
 """
-
-PHASE_CODES = {"P": 0, "S": 1}
 
 
 #: The most weight thresholds: codes 0-3 (code 4 is unused).
@@ -755,7 +754,6 @@ def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:
 
 __all__ = [
     "NSLC",
-    "PHASE_CODES",
     "READING_COLUMNS",
     "REMARKS",
     "SOLUTION_COLUMNS",

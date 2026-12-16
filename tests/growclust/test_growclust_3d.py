@@ -28,6 +28,7 @@ from hypothesis import strategies as st
 from seis._seis import growclust as _gc
 
 import seis.io as aio
+from seis import locate
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
@@ -35,7 +36,6 @@ from seis.locate.growclust import (
     DEFAULTS,
     GridSourceWarning,
     MissingStationWarning,
-    events_table,
     relocate,
     relocate_arrays,
     relocate_tables,
@@ -239,7 +239,7 @@ def test_missing_grids_and_projection_checks(data):
             )
     with pytest.raises(ValueError, match=only):
         relocate_tables(
-            events_table(data["catalog"]),
+            locate.events_table(data["catalog"]),
             data["stations"],
             differential_times=data["dts"],
             grids=data["grids"],
@@ -626,7 +626,7 @@ def test_grid_inputs_are_not_copied():
     assert seen["grids[0]"] == g64.ctypes.data
     assert seen["grids[1]"] == g32.ctypes.data
     assert seen["time"] == args[0].ctypes.data
-    assert seen["rxcor"] == args[12].ctypes.data
+    assert seen["cc"] == args[12].ctypes.data
     # A DataArray's values through relocate_arrays, a 2D grid as a view
     # with a leading axis of one node, strided values included.
     v3 = np.ones((4, 3, 2), np.float32)[::-1]
@@ -681,7 +681,7 @@ def build_grid_case(d: Draws):
         d.integers(nd, 0, nq - 1),
         d.integers(nd, 0, nq - 1),
         d.integers(nd, 0, ns - 1),
-        d.integers(nd, 1, 2),
+        d.integers(nd, 0, 1),
         d.reals(nd, -0.5, 0.5),
         d.reals(nd, 0.0, 1.0),
     ]

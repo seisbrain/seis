@@ -123,11 +123,11 @@ GrowClust needs differential times: make them from the located picks, and add cr
 import aseis.growclust as grow
 
 dt = grow.catalog_differential_times(located)
-relocated = grow.relocate(located, stations, dt, model)
+relocated = grow.relocate(located, stations, model, differential_times=dt)
 check(relocated)
 ```
 
-Events that no cluster takes keep their Hypoinverse origin. HypoDD instead: `hdd.relocate(located, stations, model)` (`import aseis.hypodd as hdd`).
+Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import aseis.hypodd as hdd`): `dt = hdd.catalog_differential_times(located, stations, model)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
 
 ## 4. Focal mechanisms
 

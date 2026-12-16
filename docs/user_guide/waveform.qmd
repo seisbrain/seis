@@ -200,7 +200,9 @@ both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=
 print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
       f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
 
-relocated = grow.relocate(catalog, ex.inventory, pd.concat([ct, cc]), ex.model)
+relocated = grow.relocate(
+    catalog, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
+)
 ```
 
 | Choice | Default | Keywords |

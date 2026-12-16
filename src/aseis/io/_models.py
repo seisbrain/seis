@@ -6,9 +6,9 @@ The velocity model files of the programs, read as velocity models
   the 1D model needs ``vp_vs=`` (S = P / ``vp_vs``) or ``s_source=`` (a CRH
   file of the S layers; the model's layers are split at the tops of both).
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
-- ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read as
-  `aseis.growclust.io.read_velocity_model()` reads them (gradients cut
-  into layers of ``gradient_step`` m, depths from ``datum``).
+- ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read by
+  ``aseis.growclust.io.velocity_model_of`` (gradients cut into layers of
+  ``gradient_step`` m, depths from ``datum``).
 - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
   file (or of a file of them); velocity gradients need ``gradient_step=``
   (they are cut into layers of at most that many m) and are refused

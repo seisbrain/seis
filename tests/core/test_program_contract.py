@@ -100,6 +100,17 @@ def _growclust_data():
 
 
 @cache
+def _hypodd_data():
+    from aseis.hypodd import catalog_differential_times
+
+    data = _catalog_data(n_events=12, seed=3)
+    data.dts = catalog_differential_times(
+        data.input, data.inventory, data.model, **_PH2DT
+    )
+    return data
+
+
+@cache
 def _source_data():
     import aseis.source as asrc
     from aseis.testing import make_source_dataset
@@ -124,7 +135,8 @@ def _pyocto_data():
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
-_HYPODD = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200000.0)
+_PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
+_HYPODD = dict(min_obs_ct=4, max_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
@@ -155,8 +167,10 @@ PROGRAMS = {
     "hypodd": Program(
         package="aseis.hypodd",
         verb="relocate",
-        data=lambda: _catalog_data(n_events=12, seed=3),
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **_HYPODD, **kw),
+        data=_hypodd_data,
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, d.model, differential_times=d.dts, **_HYPODD, **kw
+        ),
         bad=(dict(solver="qr"), "solver"),
         summary=origins,
     ),
@@ -173,7 +187,7 @@ PROGRAMS = {
         verb="relocate",
         data=_growclust_data,
         call=lambda f, x, d, **kw: f(
-            x, d.inventory, d.dts, d.model, **_GROWCLUST, **kw
+            x, d.inventory, d.model, differential_times=d.dts, **_GROWCLUST, **kw
         ),
         bad=(dict(norm=7), "norm"),
         summary=origins,

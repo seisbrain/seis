@@ -242,9 +242,9 @@ def correlation_differential_times(
     the same station of events within ``max_separation`` of each other,
     pairs with at least ``min_links`` of them); each is measured on the
     traces of ``stream`` that hold both picks. The table goes to
-    `aseis.growclust.relocate()` as ``differential_times`` (with or
-    without the catalog's) and to `aseis.hypodd.relocate()` as
-    ``cross_dt``.
+    `aseis.growclust.relocate()` and `aseis.hypodd.relocate()` as
+    ``differential_times``, alone or joined with the catalog's
+    (``pd.concat``; ``kind`` tells the rows apart).
 
     Parameters
     ----------

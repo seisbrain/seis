@@ -216,14 +216,18 @@ pub struct PhaseFile {
     pub picks: Picks,
     /// Picks at stations missing from the station codes (skipped).
     pub unknown_station_picks: usize,
+    /// Those stations' codes, each once, in order of first appearance.
+    pub unknown_stations: Vec<String>,
 }
 
 /// Read phase.dat: event lines `# YR MO DY HR MN SC LAT LON DEP MAG EH EZ
 /// RMS ID` each followed by pick lines `STA TT WGHT PHA`. Picks at
-/// stations missing from `codes` are skipped and counted.
+/// stations missing from `codes` are skipped, counted and their stations
+/// named.
 pub fn parse_phase(text: &str, codes: &[String]) -> Result<PhaseFile> {
     const F: &str = "phase file";
     let index = code_index(codes);
+    let mut unknown = std::collections::HashSet::new();
     let mut out = PhaseFile::default();
     for (ln, f) in records(text) {
         if f[0] == "#" {
@@ -261,7 +265,12 @@ pub fn parse_phase(text: &str, codes: &[String]) -> Result<PhaseFile> {
             let phase = phase_field(F, ln, f[3])?;
             match index.get(f[0]) {
                 Some(&s) => out.picks.push(out.events.len() - 1, s, tt, w, phase),
-                None => out.unknown_station_picks += 1,
+                None => {
+                    out.unknown_station_picks += 1;
+                    if unknown.insert(f[0]) {
+                        out.unknown_stations.push(f[0].to_string());
+                    }
+                }
             }
         }
     }
@@ -744,6 +753,7 @@ AAA       2.920   0.500   P
         let p = parse_phase(PHA, &c).unwrap();
         assert_eq!(p.events.id, vec![38542, 238298]);
         assert_eq!(p.unknown_station_picks, 1);
+        assert_eq!(p.unknown_stations, vec!["ZZZ".to_string()]);
         assert_eq!(p.picks.len(), 3);
         assert_eq!(p.picks.phase, vec![0, 1, 0]);
         assert_eq!(p.picks.event, vec![0, 0, 1]);

@@ -138,9 +138,8 @@ def layered_model_from_profile(
     its middle (the mean over the layer); two points at different depths
     with the same velocities make one layer, and neighbouring layers with
     the same velocities are merged. This is how a GrowClust velocity model
-    file (`aseis.growclust.io.read_velocity_model()`) and a NonLinLoc
-    ``LAYER`` model with gradients (`aseis.io.read_velocity_model()`) become
-    constant layers.
+    file and a NonLinLoc ``LAYER`` model with gradients
+    (`aseis.io.read_velocity_model()`) become constant layers.
 
     Parameters
     ----------

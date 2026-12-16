@@ -550,11 +550,14 @@ from aseis.growclust import relocate, relocate_arrays
 a, _ = cluster_arrays(n_events=12, seed=3)
 out = []
 for samp in (1, 2):
-    r = relocate_arrays(**a, tables=small_tables(), nboot=6, samp_type=samp, seed=9)
+    r = relocate_arrays(
+        **a, tables=small_tables(), n_bootstrap=6, samp_type=samp, seed=9
+    )
     out.append((r["events"], r["merges"], r["bootstrap"]))
 d = heterogeneous_dataset(n_events=8, n_stations=6)
 _, r = with_arrays(
-    relocate, d["catalog"], d["stations"], d["dts"], grids=d["grids"],
+    relocate, d["catalog"], d["stations"], differential_times=d["dts"],
+    grids=d["grids"],
     n_bootstrap=5, seed=4,
 )
 out.append((r["events"], r["merges"], r["bootstrap"]))
@@ -663,20 +666,25 @@ POOL_CALLS = {
     "TravelTimeTables": "small_tables()",
     "relocate": (
         "a, _ = cluster_arrays(n_events=10, seed=3)\n"
-        "relocate_arrays(**a, tables=small_tables(), nboot=4)"
+        "relocate_arrays(**a, tables=small_tables(), n_bootstrap=4)"
     ),
     "relocate model": (
+        "from aseis._aseis import growclust as g\n"
         "from aseis.core.velocity import layer_nodes\n"
         "from aseis.testing import DEFAULT_MODEL\n"
         "a, _ = cluster_arrays(n_events=10, seed=3)\n"
         "depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, 'P')\n"
         "_, vs = layer_nodes(DEFAULT_MODEL, 60000.0, 'S')\n"
-        "relocate_arrays(**a, model_depth=depth, model_vp=vp, model_vs=vs, "
-        "tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, tt_ddel=2000.0, nboot=4)"
+        "keys = ('time latitude longitude depth station_latitude station_longitude '\n"
+        "        'station_elevation event1 event2 station phase dt rxcor').split()\n"
+        "g.relocate(*(a[k] for k in keys), model_depth=depth, model_vp=vp, "
+        "model_vs=vs, tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, "
+        "tt_ddel=2000.0, nboot=4)"
     ),
     "relocate_3d": (
         "d = heterogeneous_dataset(n_events=6, n_stations=5)\n"
-        "relocate(d['catalog'], d['stations'], d['dts'], grids=d['grids'], "
+        "relocate(d['catalog'], d['stations'], differential_times=d['dts'], "
+        "grids=d['grids'], "
         "n_bootstrap=3)"
     ),
 }

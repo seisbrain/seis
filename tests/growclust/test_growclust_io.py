@@ -11,9 +11,16 @@ from aseis._aseis import growclust as _growclust
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import aseis.io as aio
 from aseis.core.velocity import layer_nodes
 from aseis.growclust import io
 from aseis.testing import make_synthetic_dataset
+
+
+def read_vzmodel(path, **options):
+    """GrowClust's velocity model file, read by aseis.io."""
+    return aio.read_velocity_model(path, format="growclust.vzmodel", **options)
+
 
 EVLIST = """\
 2012 10 13 5 53 3.920 39.66333 -119.68800 7.500 0.01 0.000 0.000 0.000 956586
@@ -99,7 +106,7 @@ def test_read_differential_times(tmp_path):
 
 def test_read_velocity_model(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    model = io.read_velocity_model(path, gradient_step=500.0)
+    model = read_vzmodel(path, gradient_step=500.0)
     # The file's km and km/s in m and m/s: 0-1000 m constant, 1000-2000 m
     # a gradient in two layers of their mean velocities, then the
     # half-space; a Vs of 0 is Vp / vpvs_factor.
@@ -107,18 +114,18 @@ def test_read_velocity_model(tmp_path):
     np.testing.assert_allclose(model.vp, [3000.0, 4750.0, 5250.0, 6000.0])
     np.testing.assert_allclose(model.vs, [3000.0 / 1.732, 2625.0, 2875.0, 3500.0])
     # Depths below the datum (m) become depths below sea level.
-    shifted = io.read_velocity_model(path, datum=1250.0, vpvs_factor=2.0)
+    shifted = read_vzmodel(path, datum=1250.0, vpvs_factor=2.0)
     np.testing.assert_allclose(shifted.depth[:2], [-1250.0, -250.0])
     assert shifted.vs[0] == 1500.0
     # A factor below 0.01 is GrowClust's sqrt(3); one above is used as is.
     for factor in (0.0, 0.005):
-        model = io.read_velocity_model(path, vpvs_factor=factor)
+        model = read_vzmodel(path, vpvs_factor=factor)
         assert model.vs[0] == pytest.approx(3000.0 / np.sqrt(3.0))
     with pytest.raises(ValueError, match="point 1"):
-        io.read_velocity_model(path, vpvs_factor=0.5)  # Vs 6 > Vp 3
+        read_vzmodel(path, vpvs_factor=0.5)  # Vs 6 > Vp 3
     # The default step (250 m, GrowClust's 0.25 km) splits the 1000 m
     # gradient in four.
-    assert len(io.read_velocity_model(path).depth) == 6
+    assert len(read_vzmodel(path).depth) == 6
 
 
 def test_layered_velocity_model_reads_back_exactly(tmp_path):
@@ -135,7 +142,7 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
         for d, p, s in zip(depth, vp, vs, strict=True)
     ]
     path = write(tmp_path, "vzmodel.txt", "\n".join(lines) + "\n")
-    back = io.read_velocity_model(path)
+    back = read_vzmodel(path)
     for name in ("depth", "vp", "vs"):
         np.testing.assert_allclose(
             getattr(back, name), getattr(model, name), rtol=1e-15, atol=0
@@ -159,14 +166,14 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
 )
 def test_bad_velocity_models(tmp_path, text, match):
     with pytest.raises(ValueError, match=match):
-        io.read_velocity_model(write(tmp_path, "vzmodel.txt", text))
+        read_vzmodel(write(tmp_path, "vzmodel.txt", text))
 
 
 def test_bad_gradient_step(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
     for step in (0.0, -1.0, float("nan")):
         with pytest.raises(ValueError, match="gradient_step"):
-            io.read_velocity_model(path, gradient_step=step)
+            read_vzmodel(path, gradient_step=step)
 
 
 @pytest.mark.parametrize(

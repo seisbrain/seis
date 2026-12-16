@@ -3,7 +3,8 @@ Readers of GrowClust's input and output files.
 
 GrowClust's control file names an event list (``fin_evlist``), a station
 list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
-a velocity model (``fin_vzmdl``). The readers take the format codes the
+a velocity model (``fin_vzmdl``, read by `aseis.io.read_velocity_model()`
+with ``format="growclust.vzmodel"``). The readers take the format codes the
 control file gives (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``) and
 return the tables `aseis.growclust.relocate_tables()` accepts as they
 are: depths in m below sea level in the events table, elevations in m,
@@ -316,62 +317,27 @@ def read_clusters(
     )
 
 
-def read_velocity_model(
-    path: PathLike,
-    datum: float = 0.0,
-    vpvs_factor: float = 1.732,
-    gradient_step: float = 250.0,
-) -> xr.Dataset:
-    """
-    Read a GrowClust velocity model as a 1D aseis model
-    (`aseis.core.velocity.layered_model()`).
-
-    Parameters
-    ----------
-    path : str or PathLike
-        The velocity model file (``fin_vzmdl``): one ``depth vp vs`` line
-        per point (km, km/s in the file), with interfaces as repeated depths.
-    datum : float, default 0.0
-        GrowClust's datum (m above sea level), from which the file measures depths.
-    vpvs_factor : float, default 1.732
-        The control file's ``vpvs_factor``: a Vs of 0 is Vp / vpvs_factor.
-    gradient_step : float, default 250.0
-        Largest thickness (m) of the layers that replace a velocity gradient.
-
-    Returns
-    -------
-    xarray.Dataset
-        Constant-velocity layers, depths in m below sea level (the file's
-        depths minus ``datum``) and velocities in m/s; the last point's velocities
-        continue below it as the half-space.
-
-    Raises
-    ------
-    ValueError
-        For a file without points, a line that cannot be read, a point that
-        is not finite, depths that decrease, or a point whose velocities are
-        not 0 < Vs < Vp.
-
-    Notes
-    -----
-    The datum is 0 for station list formats 0 and 1, and the mean
-    elevation of the listed stations for format 2. A ``vpvs_factor`` below
-    0.01 means the square root of 3, as in GrowClust.
-
-    GrowClust interpolates velocities linearly between points at different
-    depths, while an aseis model is made of constant-velocity layers. A
-    gradient therefore becomes layers of at most ``gradient_step``, each
-    at the mean velocity of its depth range; points at different depths
-    with the same velocities make one layer.
-    """
-    return velocity_model_of(_text(path), str(path), datum, vpvs_factor, gradient_step)
-
-
 def velocity_model_of(
     text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
 ) -> xr.Dataset:
-    """`read_velocity_model()` of the file's ``text`` (``name`` names
-    it in error messages)."""
+    """
+    A GrowClust velocity model (``fin_vzmdl``) as a 1D aseis model
+    (`aseis.core.velocity.layered_model()`): the reader of
+    `aseis.io.read_velocity_model()`'s ``growclust.vzmodel`` format.
+
+    ``text`` holds one ``depth vp vs`` line per point (km, km/s), with
+    interfaces as repeated depths; ``name`` names it in error messages.
+    Depths are below ``datum`` (m above sea level: 0 for station list
+    formats 0 and 1, the mean elevation of the listed stations for format
+    2), and the model's depths are m below sea level. A Vs of 0 is Vp /
+    ``vpvs_factor`` (below 0.01: the square root of 3, as in GrowClust).
+    GrowClust interpolates velocities linearly between points at different
+    depths; a gradient becomes layers of at most ``gradient_step`` m, each
+    at the mean velocity of its depth range, and points at different
+    depths with the same velocities make one layer. ``ValueError`` for a
+    file without points, a line that cannot be read, a point that is not
+    finite, depths that decrease, or velocities that are not 0 < Vs < Vp.
+    """
     d = _growclust.parse_velocity_model(text, name)
     depth, vp, vs = d["depth"], d["vp"], d["vs"]
     if not gradient_step > 0:
@@ -400,5 +366,4 @@ __all__ = [
     "read_differential_times",
     "read_events",
     "read_stations",
-    "read_velocity_model",
 ]

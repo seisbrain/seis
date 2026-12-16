@@ -13,8 +13,11 @@ from aseis.core.velocity import layered_model
 from aseis.hypodd._catalog import catalog_picks, collect
 from aseis.testing import make_synthetic_dataset
 
-#: ph2dt and hypoDD parameters for the small synthetic catalogs.
-SMALL = dict(min_links=2, min_observations=4, min_obs_ct=4, max_distance=200000.0)
+#: ph2dt parameters for the small synthetic catalogs.
+PH = dict(min_links=2, min_observations=4, max_distance=200000.0)
+
+#: hypoDD parameters for the small synthetic catalogs.
+SMALL = dict(min_obs_ct=4, max_distance=200000.0)
 
 
 def relative(catalog, truth):
@@ -120,7 +123,7 @@ def write_hypodd_files(
 ) -> None:
     """
     hypoDD input files of :func:`exact_dataset` in ``directory``: station.dat,
-    event.dat, dt.ct (ph2dt's, of :data:`SMALL`), dt.cc (the same pairs and
+    event.dat, dt.ct (ph2dt's, of :data:`PH`), dt.cc (the same pairs and
     stations with ``dt`` = TT1 - TT2 + OTC, OTC from :data:`OTC` by pair,
     and weight 0.8) and hypoDD.inp with ``data`` and ``params``, its layer
     tops moved by ``top_shift`` m (the events and stations stay).
@@ -136,9 +139,8 @@ def write_hypodd_files(
     stations = pd.DataFrame({"code": codes, **inputs.stations})
     columns = ("id", "time", "latitude", "longitude", "depth")
     events = pd.DataFrame({k: inputs.events[k] for k in columns})
-    ph2dt = {k: SMALL[k] for k in ("min_links", "min_observations", "max_distance")}
     dt = hypodd.catalog_differential_times_arrays(
-        inputs.events, inputs.stations, picks, **ph2dt
+        inputs.events, inputs.stations, picks, **PH
     )["dt"]
     ct = pd.DataFrame(
         {

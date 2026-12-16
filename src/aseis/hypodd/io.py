@@ -22,7 +22,7 @@ import xarray as xr
 from aseis._aseis import hypodd as _hypodd
 from aseis.core import warnings as aw
 from aseis.core.velocity import layered_model
-from aseis.hypodd._warnings import DataDroppedWarning
+from aseis.hypodd._warnings import DataDroppedWarning, MissingStationWarning
 from aseis.io._ids import integer_ids
 
 PathLike = str | os.PathLike
@@ -195,9 +195,22 @@ def read_phase(
     tuple of pandas.DataFrame
         The events (as `read_events()`) and the picks: columns event_id, station
         (code), time (travel time, s), weight and phase.
+
+    Warns
+    -----
+    MissingStationWarning
+        Picks at stations not in ``stations``, dropped: one warning with
+        their number and the stations' codes.
     """
     codes = [str(c) for c in stations["code"]]
     d = _hypodd.parse_phase(_read(path), codes)
+    aw.warn_events(
+        MissingStationWarning,
+        "without coordinates, dropped",
+        d["unknown_stations"],
+        noun=f"pick(s) at {len(d['unknown_stations'])} station(s)",
+        count=d["unknown_station_picks"],
+    )
     e, p = d["events"], d["picks"]
     events = pd.DataFrame({k: e[k] for k in ("id", *EVENT_FLOATS)})
     picks = pd.DataFrame(
@@ -524,17 +537,18 @@ def read_inputs(path: PathLike) -> dict:
         ``catalog`` (``{"events": table}``: event_id, time (s since 1970),
         latitude, longitude, depth (m)), ``stations`` (network, empty;
         station, latitude, longitude, elevation (m)),
-        ``velocity_model``, ``use_catalog``, ``catalog_dt`` and
-        ``cross_dt`` (tables of `aseis.core.relative`, for the data
-        that IDAT selects) and the parameters of `INPUT_PARAMETERS`.
+        ``velocity_model``, ``differential_times`` (a table of
+        `aseis.core.relative` with the data that IDAT selects: dt.ct as rows
+        of ``kind`` "ct", with their travel_time_1 and travel_time_2, and
+        dt.cc as rows of ``kind`` "cc") and the parameters of
+        `INPUT_PARAMETERS`.
 
     Raises
     ------
     ValueError
         A cluster (CID) or event (ID) selection, which ``relocate_tables`` does
-        not take (`aseis.hypodd.relocate_arrays()` does), a missing file
-        name for the data selected, or a layer top other than the first at
-        or above depth 0.
+        not take (see Notes), a missing file name for the data selected, or a
+        layer top other than the first at or above depth 0.
 
     Warns
     -----
@@ -553,15 +567,40 @@ def read_inputs(path: PathLike) -> dict:
     elevations are those of the files (in m). A
     cross-correlation time becomes DT - OTC, as hypoDD uses it. Rows of
     events or stations not in event.dat or station.dat are dropped, as
-    `read_dt_ct()` does.
+    `read_dt_ct()` does. The kinds of rows in ``differential_times`` are the
+    data used; when IDAT selects both and one file gives no rows (dt.cc with
+    only unknown OTCs, say), the other kind's ``min_obs_cc`` or
+    ``min_obs_ct`` is the sum of the two, hypoDD's link threshold for both.
+    ``cc`` is NaN: dt.cc holds weights, not correlation coefficients, so
+    give the cross-correlation rows their ``cc`` before passing the table to
+    `aseis.growclust.relocate()`, which drops rows without one.
+
+    A cluster selection (CID k) is relocating every cluster and keeping
+    those rows of the result whose ``cluster`` is k: clusters are numbered
+    from the same data either way (largest first) and each is relocated on
+    its own, so cluster k comes out the same. An event selection (ID
+    lines) is relocating only those events: keep their rows of
+    ``catalog["events"]`` and the rows of ``differential_times`` whose two
+    events are among them. `aseis.hypodd.relocate_arrays()` takes both
+    selections (``cluster``, ``event_ids``).
     """
     path = Path(path)
     inp = read_hypodd_inp(path)
-    if inp["cluster"] != 0 or len(inp["event_ids"]):
+    if inp["cluster"] != 0:
+        k = inp["cluster"]
         raise ValueError(
-            f"{path} selects a cluster (CID) or events (ID), which relocate_tables "
-            "does not take: use relocate_arrays (cluster, event_ids), or CID 0 "
-            "and no ID lines"
+            f"{path} selects cluster {k} (CID), which relocate_tables does not "
+            "take: relocate every cluster (CID 0; each is relocated on its own, "
+            f"so cluster {k} is relocated the same) and keep the result's rows "
+            f"of cluster == {k}, or use relocate_arrays(..., cluster={k})"
+        )
+    if len(inp["event_ids"]):
+        raise ValueError(
+            f"{path} selects {len(inp['event_ids'])} event(s) (ID lines), which "
+            "relocate_tables does not take: without the ID lines, keep only "
+            "those events in catalog['events'] and their rows (event_id_1 and "
+            "event_id_2) in differential_times, or use "
+            "relocate_arrays(..., event_ids=...)"
         )
 
     def file(key: str) -> Path:
@@ -595,14 +634,16 @@ def read_inputs(path: PathLike) -> dict:
             }
         ),
         "velocity_model": model,
-        "use_catalog": inp["data"] != "cc",
         **{k: inp[k] for k in INPUT_PARAMETERS},
     }
+    tables = []
     if inp["data"] != "cc":
         ct = read_dt_ct(file("dt_ct"), events, stations)
         dt = ct["travel_time_1"] - ct["travel_time_2"]
-        out["catalog_dt"] = _relative_table(ct, dt).assign(
-            travel_time_1=ct["travel_time_1"], travel_time_2=ct["travel_time_2"]
+        tables.append(
+            _relative_table(ct, dt, "ct").assign(
+                travel_time_1=ct["travel_time_1"], travel_time_2=ct["travel_time_2"]
+            )
         )
     if inp["data"] != "ct":
         cc = read_dt_cc(file("dt_cc"), events, stations)
@@ -617,13 +658,20 @@ def read_inputs(path: PathLike) -> dict:
                 "correction (OTC -999) dropped, as hypoDD drops them",
             )
             cc, otc = cc[~unknown], otc[~unknown]
-        out["cross_dt"] = _relative_table(cc, cc["dt"] - otc)
+        tables.append(_relative_table(cc, cc["dt"] - otc, "cc"))
+    out["differential_times"] = pd.concat(tables, ignore_index=True)
+    if len(tables) == 2 and not all(len(t) for t in tables):
+        # The kinds in the table are the data used; with one kind left, its
+        # link threshold is hypoDD's for both kinds, their sum.
+        left = "min_obs_cc" if len(tables[1]) else "min_obs_ct"
+        out[left] = inp["min_obs_cc"] + inp["min_obs_ct"]
     return out
 
 
-def _relative_table(dt: pd.DataFrame, values: pd.Series) -> pd.DataFrame:
+def _relative_table(dt: pd.DataFrame, values: pd.Series, kind: str) -> pd.DataFrame:
     """A differential time table of `aseis.core.relative` (no
-    network) from a table of `read_dt_ct()` or `read_dt_cc()`."""
+    network, no correlation) of ``kind`` from a table of `read_dt_ct()`
+    or `read_dt_cc()`."""
     return pd.DataFrame(
         {
             "event_id_1": dt["id_1"].to_numpy(),
@@ -633,6 +681,8 @@ def _relative_table(dt: pd.DataFrame, values: pd.Series) -> pd.DataFrame:
             "phase": dt["phase"].to_numpy(),
             "dt": values.to_numpy(np.float64),
             "weight": dt["weight"].to_numpy(np.float64),
+            "cc": np.nan,
+            "kind": pd.array([kind] * len(dt), dtype="str"),
         }
     )
 

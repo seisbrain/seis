@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import aseis.io as aio
 from aseis.core import tables as T
 from aseis.core.params import reject_unknown
 from aseis.core.select import reference_origins
@@ -26,10 +25,8 @@ from aseis.growclust.core import (
     _REPLACED,
     DEFAULTS,
     PROGRAM,
-    _check_model,
     _check_sizes,
-    _config,
-    _is_3d,
+    _checked,
     relocate_tables,
 )
 
@@ -138,9 +135,9 @@ def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
 def relocate(
     catalog,
     stations: StationsLike,
-    differential_times: pd.DataFrame,
     velocity_model: xr.Dataset | str | os.PathLike | None = None,
     *,
+    differential_times: pd.DataFrame,
     grids=None,
     projection=None,
     min_cc: float | None = None,
@@ -183,9 +180,9 @@ def relocate(
     Relocate a catalog with GrowClust or GrowClust3D.
 
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
-    model, or GrowClust3D (Trugman et al., 2023) with a projection,
-    travel-time grids or a 3D velocity model, both rewritten in Rust. For a
-    plain events table use `aseis.growclust.relocate_tables()`.
+    model, or GrowClust3D (Trugman et al., 2023) with a projection or
+    travel-time grids, both rewritten in Rust. For a plain events table use
+    `aseis.growclust.relocate_tables()`.
 
     Parameters
     ----------
@@ -193,22 +190,22 @@ def relocate(
         An ObsPy or obsplus pydantic catalog or event, or event tables.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table (elevations in m).
-    differential_times : pandas.DataFrame
-        The differential times of `aseis.growclust.relocate_tables()`.
     velocity_model : xarray.Dataset, str or PathLike, optional
         1D model (`aseis.core.velocity.layered_model()`, depths in m
-        below sea level), or a 3D model
-        (`aseis.core.velocity.velocity_grid()`; selects GrowClust3D),
-        or the path of a model file, read with
-        `aseis.io.as_velocity_model()`; give this or ``grids``.
+        below sea level), or the path of a 1D model file, read with
+        `aseis.io.as_velocity_model()`; give this or ``grids``. A 3D
+        model goes in as its travel-time grids (see Examples).
+    differential_times : pandas.DataFrame
+        The differential times of `aseis.growclust.relocate_tables()`
+        (keyword only).
     grids : Mapping or iterable, optional
         Travel-time grids (`aseis.core.grid`) keyed by ``(station
         label, phase)``, labels ``NET_STA_LOC``, as
         `aseis.nonlinloc.travel_time_grids()` returns them; selects
         GrowClust3D.
     projection : Projection or str, optional
-        The GrowClust3D frame; selects GrowClust3D (with grids or a 3D
-        model it defaults to theirs).
+        The GrowClust3D frame; selects GrowClust3D (with grids it defaults
+        to theirs).
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
     max_station_distance : float, default 80000.0
@@ -349,8 +346,27 @@ def relocate(
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     dt = grow.catalog_differential_times(located)
-    relocated = grow.relocate(located, ex.inventory, dt, ex.model)
+    relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(relocated[0].preferred_origin().comments[0].text)  # GrowClust cluster 1 ...
+    ```
+
+    With a 3D velocity model, compute its travel-time grids with NonLinLoc
+    first (``labels`` limits them to the stations the differential times
+    use), then relocate on them with GrowClust3D:
+
+    ```python
+    import aseis.nonlinloc as nll
+    from aseis.core import channel_table, grid
+
+    ex3 = examples.load("synthetic3d")
+    dt3 = ex3.differential_times
+    stations = dt3[["network", "station"]].drop_duplicates()
+    used = channel_table(ex3.inventory).merge(stations)
+    labels = set(map(grid.station_label, used.network, used.station, used.location))
+    grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
+    relocated = grow.relocate(
+        ex3.catalog, ex3.inventory, differential_times=dt3, grids=grids
+    )
     ```
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
@@ -365,13 +381,8 @@ def relocate(
         )
     T.check_input(catalog, inplace=inplace)
     options = DEFAULTS.collect(locals(), _KEYWORDS + _GRID_KEYWORDS + _PYTHON_KEYWORDS)
-    if (velocity_model is None) == (grids is None):
-        raise ValueError("give either a velocity_model or grids")
-    velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")
     # Parameters and sizes are checked before anything is read or copied.
-    with_grids = grids is not None or _is_3d(velocity_model)
-    config = _config(options, with_grids or projection is not None, with_grids)
-    _check_model(velocity_model, projection, legacy_growclust)
+    velocity_model, config = _checked(options, velocity_model, grids, projection)
     _check_sizes(_n_events(catalog), None, len(differential_times), config)
 
     # GrowClust reads no picks, but the result of tables input is built from
@@ -380,8 +391,8 @@ def relocate(
     table = relocate_tables(
         _events(tables),
         channel_table(stations),
-        differential_times,
         velocity_model,
+        differential_times=differential_times,
         grids=grids,
         projection=projection,
         **options,

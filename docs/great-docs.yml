@@ -190,7 +190,6 @@ reference:
         - growclust.io.read_events
         - growclust.io.read_stations
         - growclust.io.read_differential_times
-        - growclust.io.read_velocity_model
         - growclust.io.read_catalog
         - growclust.io.read_clusters
     - title: HypoDD

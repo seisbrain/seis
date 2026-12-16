@@ -178,12 +178,13 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
     path.write_text(text)
     assert aio.detect_format(path, "velocity_model") == "growclust.vzmodel"
     xr.testing.assert_identical(
-        aio.read_velocity_model(path), gio.read_velocity_model(path)
+        aio.read_velocity_model(path),
+        gio.velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
     )
     options = dict(datum=0.5, vpvs_factor=1.8, gradient_step=1.0)
     xr.testing.assert_identical(
         aio.read_velocity_model(text=text, format="growclust.vzmodel", **options),
-        gio.read_velocity_model(path, **options),
+        gio.velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),
     )
     with pytest.raises(ValueError, match="no points"):
         aio.read_velocity_model(text="\n", format="growclust.vzmodel")

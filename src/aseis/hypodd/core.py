@@ -17,17 +17,17 @@ from aseis._aseis import hypodd as _hypodd
 from aseis.core import tables as T
 from aseis.core import warnings as aw
 from aseis.core.params import Defaults
-from aseis.core.relative import check_differential_times
 from aseis.core.stations import StationsLike
 from aseis.core.velocity import check_layered_model, layered_model, require_1d
 from aseis.hypodd import io
 from aseis.hypodd._catalog import (
     SKIPPED,
     THREE_D_ALTERNATIVE,
-    Dropped,
     Inputs,
     catalog_picks,
+    checked_differential_times,
     collect,
+    data_kinds,
     differential_time_columns,
     dt_frame,
     model_columns,
@@ -50,8 +50,6 @@ from aseis.hypodd._warnings import (
 DEFAULTS = Defaults(
     {
         **_hypodd.DEFAULTS,
-        # Catalog API: use catalog differential times.
-        "use_catalog": True,
         # Catalog API: solver=None takes SVD up to this many events, else
         # LSQR. SVD time grows with the cube of the number of events: on one
         # core, with the default 12 iterations, a synthetic catalog took 2.4
@@ -317,8 +315,14 @@ def relocate_arrays(
         selected (empty if relocated)), ``stations`` (residuals per station),
         ``residuals`` (per differential time of the last iteration, with ``input_row``
         the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
-        ``iterations`` (the iteration log) and ``selection`` (counts of the data kept
-        and dropped).
+        ``iterations`` (the iteration log) and ``selection``, counts of the data
+        selection: ``stations_used`` (stations within ``max_distance`` of the
+        centroid), ``ct_read``, ``cc_read`` (rows given), ``ct_kept``, ``cc_kept``
+        (observations used), and the observations dropped: ``station_distance``
+        (only for a station beyond ``max_distance``), ``bad_station`` (a station
+        without valid coordinates), ``cc_unknown_otc`` (an unknown origin time
+        correction), ``pair_station_distance`` (MINDS, MAXDS) and ``gap``
+        (MAXGAP).
 
     Notes
     -----
@@ -494,14 +498,6 @@ def travel_times(
     )
 
 
-#: Keywords of the ph2dt step.
-_PH2DT_KEYWORDS = tuple(_hypodd.DEFAULTS["ph2dt"])
-
-#: The ph2dt keywords that only ph2dt uses (``max_distance`` is also
-#: hypoDD's DIST).
-_PH2DT_ONLY = tuple(k for k in _PH2DT_KEYWORDS if k != "max_distance")
-
-
 def _empty_events() -> dict[str, np.ndarray]:
     empty = np.zeros(0)
     return {
@@ -602,6 +598,19 @@ def catalog_differential_times(
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
     |w|.
 
+    Order and orientation (the rule of aseis's own implementation): each event, in
+    catalog order, scans its neighbours nearest first, equal separations in
+    catalog order, until it has ``max_neighbors`` strong ones. A pair belongs to
+    the first event, in catalog order, whose scan reaches it, and that event is
+    ``event_id_1``, so ``event_id_1`` may come after ``event_id_2`` in the
+    catalog. Rows come by ``event_id_1`` in catalog order, then its pairs in scan
+    order, then each pair's observations: flagged picks first, then stations
+    nearest the pair's midpoint (equal distances in station order, S before P at
+    one station). Swapping ``event_id_1`` and ``event_id_2`` of a row negates
+    ``dt`` and swaps ``pick_id_1`` with ``pick_id_2`` and ``travel_time_1`` with
+    ``travel_time_2``; it is the same observation (its double-difference equation
+    is negated), so normalize the orientation before comparing two tables.
+
     Examples
     --------
     Choose the pairs once and reuse them:
@@ -614,7 +623,7 @@ def catalog_differential_times(
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     dt = hdd.catalog_differential_times(located, ex.inventory, max_separation=8000.0)
-    relocated = hdd.relocate(located, ex.inventory, ex.model, catalog_dt=dt)
+    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(len(dt), "differential times")  # 1440
     ```
 
@@ -672,16 +681,11 @@ ORIGIN_COLUMNS = (
     "rms_ct",
 )
 
-#: Keywords of :func:`relocate_tables` and :func:`relocate` (besides
-#: ``inplace``): the data, ph2dt
-#: (:func:`catalog_differential_times`), and hypoDD
-#: (:func:`relocate_arrays`). ``max_distance`` goes to both programs.
-_KEYWORDS = (
-    "catalog_dt",
-    "cross_dt",
-    "use_catalog",
-    *_PH2DT_KEYWORDS,
+#: The hypoDD keywords of :func:`relocate_tables` and :func:`relocate`,
+#: which :func:`relocate_arrays` takes too.
+_HYPODD_KEYWORDS = (
     "phases",
+    "max_distance",
     "min_obs_cc",
     "min_obs_ct",
     "min_pair_station_distance",
@@ -694,31 +698,26 @@ _KEYWORDS = (
     "lsqr_errors",
 )
 
+#: Keywords of :func:`relocate_tables` and :func:`relocate` (besides
+#: ``inplace``): the data and the hypoDD keywords.
+_KEYWORDS = ("differential_times", *_HYPODD_KEYWORDS)
 
-def _check(opt: dict, velocity_model: xr.Dataset) -> bool:
+
+def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
     """
-    Raise TypeError or ValueError for invalid parameters (calls of the
-    programs without data and checks of the tables given), before the
-    catalog is read. Returns ``use_catalog``.
+    Raise TypeError or ValueError for invalid parameters (a call of
+    hypoDD without data, and the check of the table given), before the
+    catalog is read. Returns the checked table
+    (`checked_differential_times()`).
     """
-    use_catalog = bool(DEFAULTS.value("use_catalog", opt["use_catalog"]))
-    if not use_catalog and opt["cross_dt"] is None:
-        raise ValueError("give cross_dt or use catalog differential times")
+    if not isinstance(opt["differential_times"], pd.DataFrame):
+        raise TypeError(
+            "differential_times must be a DataFrame: catalog differential times "
+            "(aseis.hypodd.catalog_differential_times), cross-correlation ones "
+            "(aseis.waveform.correlation_differential_times) or both in one table"
+        )
     model_columns(velocity_model)
-    for name in ("catalog_dt", "cross_dt"):
-        if opt[name] is not None:
-            check_differential_times(opt[name])
-    if use_catalog and opt["catalog_dt"] is None:
-        _hypodd.check_ph2dt_params(**{k: opt[k] for k in _PH2DT_KEYWORDS})
-    else:
-        unused = [k for k in _PH2DT_ONLY if opt[k] is not None]
-        if unused:
-            aw.warn(
-                HypoddWarning,
-                f"{', '.join(unused)} not used: the ph2dt parameters apply only "
-                "when the catalog differential times are made from the picks, "
-                + ("not to catalog_dt" if use_catalog else "and use_catalog=False"),
-            )
+    table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
         raise ValueError(f"solver must be 'svd' or 'lsqr', not {opt['solver']!r}")
     empty = np.zeros(0)
@@ -735,11 +734,10 @@ def _check(opt: dict, velocity_model: xr.Dataset) -> bool:
         _empty_stations(),
         velocity_model,
         cross_dt=no_dt,
-        **_hypodd_options(opt, opt["solver"]),
+        **{k: opt[k] for k in _HYPODD_KEYWORDS},
     )
-    kinds = ["cc"] * (opt["cross_dt"] is not None) + ["ct"] * use_catalog
-    _warn_type_weights(opt["iterations"], kinds)
-    return use_catalog
+    _warn_type_weights(opt["iterations"], data_kinds(table))
+    return table
 
 
 def _warn_type_weights(iterations, kinds: list[str]) -> None:
@@ -765,14 +763,6 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
         )
 
 
-def _hypodd_options(opt: dict, solver: str | None) -> dict:
-    keys = _KEYWORDS[_KEYWORDS.index("phases") :]
-    return {k: opt[k] for k in keys} | {
-        "max_distance": opt["max_distance"],
-        "solver": solver,
-    }
-
-
 def _run(
     catalog,
     stations: StationsLike,
@@ -781,15 +771,12 @@ def _run(
     keep_picks: bool = False,
 ):
     """Collect, relocate and tabulate; see `relocate_tables()`. Returns the
-    inputs and the table. The picks are read only for ph2dt, or when
-    ``keep_picks`` (an output built from the tables)."""
+    inputs and the table. The picks are read only when ``keep_picks`` (an
+    output built from the tables)."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
     velocity_model = model_path(velocity_model)
-    use_catalog = _check(opt, velocity_model)
-    ph2dt_picks = use_catalog and opt["catalog_dt"] is None
-    inputs = collect(
-        catalog, stations, velocity_model, read_picks=ph2dt_picks or keep_picks
-    )
+    table = _check(opt, velocity_model)
+    inputs = collect(catalog, stations, velocity_model, read_picks=keep_picks)
     n = len(inputs.event_ids)
     solver = opt["solver"]
     if solver is None:
@@ -800,36 +787,21 @@ def _run(
             f"(its time grows with the cube of the number of events); there "
             f"are {n}: use solver='lsqr'"
         )
-    dropped = Dropped()
-    catalog_dt = None
-    if ph2dt_picks:
-        cols, _ = catalog_picks(inputs)
-        out = catalog_differential_times_arrays(
-            inputs.events,
-            inputs.stations,
-            cols,
-            **{k: opt[k] for k in _PH2DT_KEYWORDS},
-        )
-        catalog_dt = {
-            k: v for k, v in out["dt"].items() if k not in ("pick_1", "pick_2")
-        }
-    elif use_catalog:
-        catalog_dt, d = differential_time_columns(opt["catalog_dt"], inputs, "ct")
-        dropped = dropped.add(d)
-    cross_dt = None
-    if opt["cross_dt"] is not None:
-        cross_dt, d = differential_time_columns(opt["cross_dt"], inputs, "cc")
-        dropped = dropped.add(d)
+    data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
+    hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
+    hypodd_options["solver"] = solver
     result = relocate_arrays(
         inputs.events,
         inputs.stations,
         velocity_model,
-        catalog_dt=catalog_dt,
-        cross_dt=cross_dt,
-        **_hypodd_options(opt, solver),
+        catalog_dt=data.get("ct"),
+        cross_dt=data.get("cc"),
+        **hypodd_options,
     )
-    return inputs, _origin_frame(inputs, result)
+    frame = _origin_frame(inputs, result)
+    frame.attrs["selection"] = {k: int(v) for k, v in result["selection"].items()}
+    return inputs, frame
 
 
 def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
@@ -918,17 +890,9 @@ def relocate_tables(
     stations: StationsLike,
     velocity_model: xr.Dataset | str | os.PathLike,
     *,
-    catalog_dt: pd.DataFrame | None = None,
-    cross_dt: pd.DataFrame | None = None,
-    use_catalog: bool | None = None,
-    min_weight: float | None = None,
-    max_distance: float | None = None,
-    max_separation: float | None = None,
-    max_neighbors: int | None = None,
-    min_links: int | None = None,
-    min_observations: int | None = None,
-    max_observations: int | None = None,
+    differential_times: pd.DataFrame,
     phases: str | None = None,
+    max_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     min_pair_station_distance: float | None = None,
@@ -953,32 +917,16 @@ def relocate_tables(
         1D model (`aseis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`aseis.io.as_velocity_model()`); its top is HypoDD's surface.
-    catalog_dt : DataFrame, optional
-        Catalog differential times (dt.ct), an `aseis.core.relative` table; by
-        default made from the picks by ph2dt.
-    cross_dt : DataFrame, optional
-        Cross-correlation differential times (dt.cc), in the same table format.
-    use_catalog : bool, default True
-        Use catalog times; False relocates with ``cross_dt`` alone (IDAT).
-    min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
-    max_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); negative is no
-        limit. When ph2dt runs, a value given also sets MAXDIST (default 500000).
-    max_separation : float, default 10000
-        Largest hypocentral separation (m) of a pair (MAXSEP).
-    max_neighbors : int, default 10
-        Strong neighbors linked to each event, nearest first (MAXNGH).
-    min_links : int, default 8
-        A neighbor is strong with at least ``max(min_links, min_observations)``
-        observations (MINLNK).
-    min_observations : int, default 8
-        Pairs with fewer observations are dropped (MINOBS).
-    max_observations : int, default 50
-        Observations kept per pair, nearest stations first, flagged picks in addition
-        (MAXOBS).
+    differential_times : DataFrame
+        The differential times, an `aseis.core.relative` table: catalog rows
+        (``kind`` "ct", dt.ct; `catalog_differential_times()`), cross-correlation
+        rows (``kind`` "cc", dt.cc; `aseis.waveform.correlation_differential_times()`)
+        or both (see Notes).
     phases : str, default "PS"
         Phases used: "P", "S" or "PS" (IPHA).
+    max_distance : float, default 150000
+        Largest station distance (m) from the events' centroid (DIST); negative is no
+        limit, and 0 keeps no station.
     min_obs_cc : int, default 0
         Cross-correlation observations that link a pair into a cluster (OBSCC).
     min_obs_ct : int, default 8
@@ -1030,40 +978,37 @@ def relocate_tables(
         numbers of P and S differential times used, all data (``n_dt_p``, ``n_dt_s``, as
         in `aseis.growclust`) and by kind (``n_cc_p``, ``n_cc_s``
         cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by
-        kind (s; ``rms_cc``, ``rms_ct``). `relocate_arrays()` gives the raw arrays.
+        kind (s; ``rms_cc``, ``rms_ct``). ``attrs["selection"]`` holds the counts
+        of the data selection (the ``selection`` of `relocate_arrays()`, as ints:
+        rows read, observations kept, and those dropped by ``max_distance`` and the
+        other limits). `relocate_arrays()` gives the raw arrays.
 
     Raises
     ------
     TypeError
-        A keyword that the function does not take, or a ``velocity_model`` that is not
-        an `xarray.Dataset`.
+        A keyword that the function does not take (the pair selection keywords of
+        `catalog_differential_times()` among them), ``differential_times`` that is not
+        a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read), such as a
-        negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
-        ``LIMITS["max_svd_events"]`` events; a 3D ``velocity_model`` (HypoDD supports
-        1D models only; `aseis.growclust.relocate()` takes travel-time grids
-        of 3D ones).
+        Invalid parameters or tables (checked before the catalog is read), such as
+        ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
+        ``velocity_model`` (HypoDD supports 1D models only;
+        `aseis.growclust.relocate()` takes travel-time grids of 3D ones).
 
     Warns
     -----
     EventSkippedWarning
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
-        Picks and differential times at stations without coordinates, dropped.
+        Differential times at stations without coordinates, dropped.
     DataDroppedWarning
-        Differential times of unknown events, dropped, and those of ``catalog_dt`` and
-        ``cross_dt`` with a negative weight (hypoDD uses no weight below 1e-5, as the
-        original does).
+        Differential times of unknown events, dropped, and those with a negative
+        weight (hypoDD uses no weight below 1e-5, as the original does).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
-    PickWeightChangeWarning
-        Once per session, when pick weights differ from the rule before (also a
-        ``FutureWarning``).
     HypoddWarning
         A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
         as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
-        Also ph2dt keywords given with ``catalog_dt`` or ``use_catalog=False``, which do
-        not use them.
 
     Notes
     -----
@@ -1075,8 +1020,8 @@ def relocate_tables(
     (`aseis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `aseis.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
-    origins (preferred, else last) are the starting locations, and the P and S picks
-    (`aseis.core.select.phase_picks()`) give the catalog differential times.
+    origins (preferred, else last) are the starting locations; the picks are not
+    read.
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
@@ -1084,24 +1029,26 @@ def relocate_tables(
     first channel. Events relocated above the top of ``velocity_model`` are air quakes,
     and stations below it are put on it.
 
-    ``catalog_dt`` is the table of `catalog_differential_times()` or
-    `aseis.core.relative.catalog_differential_times()` (event_id_1, event_id_2,
-    network, station, phase, dt, weight). ``dt`` and ``weight`` are used; optional
-    travel_time_1 and travel_time_2 columns must agree with dt; a ``kind`` column, where
-    given, must be "ct". Rows with a weight below 1e-5 are not used, negative ones with
-    a warning (the tables of aseis have none). In ``cross_dt`` dt is the travel time at
-    event 1 minus at event 2, the ``weight`` column is the data weight (it may be the
-    correlation coefficient), ``cc`` is not used and ``kind``, where given, must be
-    "cc".
+    ``differential_times`` is a table of `aseis.core.relative` (event_id_1,
+    event_id_2, network, station, phase, dt, weight, and optionally cc and kind):
+    `catalog_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
+    `aseis.core.relative.catalog_differential_times()` takes every pair within a
+    distance, and `aseis.waveform.correlation_differential_times()` measures pairs by
+    cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
+    rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
+    (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
+    The kinds present choose the data hypoDD uses (IDAT) and the default
+    ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
+    event 1 minus at event 2, and ``weight`` the data weight (it may be the
+    correlation coefficient); ``cc`` is not used. Catalog rows with both optional
+    travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
+    are not used, negative ones with a warning (the tables of aseis have none). A
+    station and phase may have a catalog and a cross-correlation row for the same pair:
+    hypoDD uses both, each with its own weight.
 
-    The ph2dt parameters (``min_weight``, ``max_separation``, ``max_neighbors``,
-    ``min_links``, ``min_observations``, ``max_observations``, and ``max_distance`` as
-    MAXDIST) apply when the catalog differential times are made here, as in
-    `catalog_differential_times()`; with ``catalog_dt`` or ``use_catalog=False``
-    they are not used, with a warning. A negative ``max_distance`` is a ValueError when
-    ph2dt runs (it would keep no station); otherwise it is no limit for hypoDD, as the
-    original reads DIST, and 0 keeps no station. The defaults, 500000 m and 150000 m,
-    are the user guide's; `aseis.reference.hypodd` uses the same.
+    ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
+    `catalog_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
     (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
@@ -1124,17 +1071,9 @@ def relocate(
     stations: StationsLike,
     velocity_model: xr.Dataset | str | os.PathLike,
     *,
-    catalog_dt: pd.DataFrame | None = None,
-    cross_dt: pd.DataFrame | None = None,
-    use_catalog: bool | None = None,
-    min_weight: float | None = None,
-    max_distance: float | None = None,
-    max_separation: float | None = None,
-    max_neighbors: int | None = None,
-    min_links: int | None = None,
-    min_observations: int | None = None,
-    max_observations: int | None = None,
+    differential_times: pd.DataFrame,
     phases: str | None = None,
+    max_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     min_pair_station_distance: float | None = None,
@@ -1160,32 +1099,16 @@ def relocate(
         1D model (`aseis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`aseis.io.as_velocity_model()`); its top is HypoDD's surface.
-    catalog_dt : DataFrame, optional
-        Catalog differential times (dt.ct), an `aseis.core.relative` table; by
-        default made from the picks by ph2dt.
-    cross_dt : DataFrame, optional
-        Cross-correlation differential times (dt.cc), in the same table format.
-    use_catalog : bool, default True
-        Use catalog times; False relocates with ``cross_dt`` alone (IDAT).
-    min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
-    max_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); negative is no
-        limit. When ph2dt runs, a value given also sets MAXDIST (default 500000).
-    max_separation : float, default 10000
-        Largest hypocentral separation (m) of a pair (MAXSEP).
-    max_neighbors : int, default 10
-        Strong neighbors linked to each event, nearest first (MAXNGH).
-    min_links : int, default 8
-        A neighbor is strong with at least ``max(min_links, min_observations)``
-        observations (MINLNK).
-    min_observations : int, default 8
-        Pairs with fewer observations are dropped (MINOBS).
-    max_observations : int, default 50
-        Observations kept per pair, nearest stations first, flagged picks in addition
-        (MAXOBS).
+    differential_times : DataFrame
+        The differential times, an `aseis.core.relative` table: catalog rows
+        (``kind`` "ct", dt.ct; `catalog_differential_times()`), cross-correlation
+        rows (``kind`` "cc", dt.cc; `aseis.waveform.correlation_differential_times()`)
+        or both (see Notes).
     phases : str, default "PS"
         Phases used: "P", "S" or "PS" (IPHA).
+    max_distance : float, default 150000
+        Largest station distance (m) from the events' centroid (DIST); negative is no
+        limit, and 0 keeps no station.
     min_obs_cc : int, default 0
         Cross-correlation observations that link a pair into a cluster (OBSCC).
     min_obs_ct : int, default 8
@@ -1235,35 +1158,29 @@ def relocate(
     Raises
     ------
     TypeError
-        A keyword that the function does not take, or a ``velocity_model`` that is not
-        an `xarray.Dataset`.
+        A keyword that the function does not take (the pair selection keywords of
+        `catalog_differential_times()` among them), ``differential_times`` that is not
+        a DataFrame, or a ``velocity_model`` that is not an `xarray.Dataset`.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read), such as a
-        negative ``max_distance`` when ph2dt runs, or ``solver="svd"`` with more than
-        ``LIMITS["max_svd_events"]`` events; a 3D ``velocity_model`` (HypoDD supports
-        1D models only; `aseis.growclust.relocate()` takes travel-time grids
-        of 3D ones).
+        Invalid parameters or tables (checked before the catalog is read), such as
+        ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
+        ``velocity_model`` (HypoDD supports 1D models only;
+        `aseis.growclust.relocate()` takes travel-time grids of 3D ones).
 
     Warns
     -----
     EventSkippedWarning
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
-        Picks and differential times at stations without coordinates, dropped.
+        Differential times at stations without coordinates, dropped.
     DataDroppedWarning
-        Differential times of unknown events, dropped, and those of ``catalog_dt`` and
-        ``cross_dt`` with a negative weight (hypoDD uses no weight below 1e-5, as the
-        original does).
+        Differential times of unknown events, dropped, and those with a negative
+        weight (hypoDD uses no weight below 1e-5, as the original does).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
-    PickWeightChangeWarning
-        Once per session, when pick weights differ from the rule before (also a
-        ``FutureWarning``).
     HypoddWarning
         A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
         as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
-        Also ph2dt keywords given with ``catalog_dt`` or ``use_catalog=False``, which do
-        not use them.
 
     Notes
     -----
@@ -1275,8 +1192,8 @@ def relocate(
     (`aseis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `aseis.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
-    origins (preferred, else last) are the starting locations, and the P and S picks
-    (`aseis.core.select.phase_picks()`) give the catalog differential times.
+    origins (preferred, else last) are the starting locations; the picks are not
+    read.
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
@@ -1284,24 +1201,26 @@ def relocate(
     first channel. Events relocated above the top of ``velocity_model`` are air quakes,
     and stations below it are put on it.
 
-    ``catalog_dt`` is the table of `catalog_differential_times()` or
-    `aseis.core.relative.catalog_differential_times()` (event_id_1, event_id_2,
-    network, station, phase, dt, weight). ``dt`` and ``weight`` are used; optional
-    travel_time_1 and travel_time_2 columns must agree with dt; a ``kind`` column, where
-    given, must be "ct". Rows with a weight below 1e-5 are not used, negative ones with
-    a warning (the tables of aseis have none). In ``cross_dt`` dt is the travel time at
-    event 1 minus at event 2, the ``weight`` column is the data weight (it may be the
-    correlation coefficient), ``cc`` is not used and ``kind``, where given, must be
-    "cc".
+    ``differential_times`` is a table of `aseis.core.relative` (event_id_1,
+    event_id_2, network, station, phase, dt, weight, and optionally cc and kind):
+    `catalog_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
+    `aseis.core.relative.catalog_differential_times()` takes every pair within a
+    distance, and `aseis.waveform.correlation_differential_times()` measures pairs by
+    cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
+    rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
+    (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
+    The kinds present choose the data hypoDD uses (IDAT) and the default
+    ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
+    event 1 minus at event 2, and ``weight`` the data weight (it may be the
+    correlation coefficient); ``cc`` is not used. Catalog rows with both optional
+    travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
+    are not used, negative ones with a warning (the tables of aseis have none). A
+    station and phase may have a catalog and a cross-correlation row for the same pair:
+    hypoDD uses both, each with its own weight.
 
-    The ph2dt parameters (``min_weight``, ``max_separation``, ``max_neighbors``,
-    ``min_links``, ``min_observations``, ``max_observations``, and ``max_distance`` as
-    MAXDIST) apply when the catalog differential times are made here, as in
-    `catalog_differential_times()`; with ``catalog_dt`` or ``use_catalog=False``
-    they are not used, with a warning. A negative ``max_distance`` is a ValueError when
-    ph2dt runs (it would keep no station); otherwise it is no limit for hypoDD, as the
-    original reads DIST, and 0 keeps no station. The defaults, 500000 m and 150000 m,
-    are the user guide's; `aseis.reference.hypodd` uses the same.
+    ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
+    `catalog_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
     (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
@@ -1329,7 +1248,8 @@ def relocate(
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    relocated = hdd.relocate(located, ex.inventory, ex.model)
+    dt = hdd.catalog_differential_times(located, ex.inventory, ex.model)
+    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(relocated[0].preferred_origin().comments[0].text)  # HypoDD cluster 1; ...
     ```
 

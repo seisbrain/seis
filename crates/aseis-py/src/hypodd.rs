@@ -485,7 +485,11 @@ fn check_params(
     .map(drop)
 }
 
-fn relocation<'py>(py: Python<'py>, mut r: Relocation) -> PyResult<Bound<'py, PyDict>> {
+fn relocation<'py>(
+    py: Python<'py>,
+    mut r: Relocation,
+    detail: aseis_hypodd::SelectionDetail,
+) -> PyResult<Bound<'py, PyDict>> {
     // The offsets, errors and adjustments are the crate's m already.
     to_m(&mut r.events.depth);
     to_m(&mut r.clusters.depth);
@@ -520,8 +524,10 @@ fn relocation<'py>(py: Python<'py>, mut r: Relocation) -> PyResult<Bound<'py, Py
     let selection = columns!(py, r.selection;
         scalar stations_used, scalar cc_read, scalar ct_read, scalar cc_kept, scalar ct_kept,
         scalar cc_unknown_otc, scalar bad_station, scalar pair_station_distance, scalar gap,
-    );
-    out.put_value("selection", selection.into_dict())?;
+    )
+    .into_dict();
+    selection.set_item("station_distance", detail.station_distance)?;
+    out.put_value("selection", selection)?;
     Ok(out.into_dict())
 }
 
@@ -595,9 +601,11 @@ fn relocate<'py>(
     {
         t.record(&mut a);
     }
-    let r =
-        detach(py, || aseis_hypodd::relocate(ev, st, ctv, ccv, &config))?.map_err(value_error)?;
-    let out = relocation(py, r)?;
+    let (r, detail) = detach(py, || {
+        aseis_hypodd::relocate_counted(ev, st, ctv, ccv, &config)
+    })?
+    .map_err(value_error)?;
+    let out = relocation(py, r, detail)?;
     a.attach(&out)?;
     Ok(out)
 }
@@ -761,7 +769,8 @@ fn parse_phase<'py>(
             "picks",
             columns!(py, p.picks; event, station, time, weight, phase).into_dict(),
         )?
-        .put_value("unknown_station_picks", p.unknown_station_picks)?;
+        .put_value("unknown_station_picks", p.unknown_station_picks)?
+        .put_value("unknown_stations", p.unknown_stations)?;
     Ok(out.into_dict())
 }
 

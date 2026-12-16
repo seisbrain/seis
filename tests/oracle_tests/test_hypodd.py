@@ -26,6 +26,7 @@ import pandas as pd
 import pytest
 from aseis._aseis import hypodd as _hypodd
 from hypodd_helpers import (
+    PH,
     SMALL,
     noisy_dataset,
     relocate_in_file_frame,
@@ -60,6 +61,22 @@ pytestmark = requires_reference("ph2dt", "hypoDD")
 #: a metre or two). An exception to the cap rule, which would give 3.95
 #: ms: 0.6 ms above the measurement, so that a 4 ms bias fails.
 TIME_SLACK = 3.5e-3
+
+#: ph2dt and hypoDD parameters of the small catalogs: the reference runs
+#: both programs.
+BOTH = PH | SMALL
+
+
+def relocated(catalog, inventory, model, function=hypodd.relocate, **kw):
+    """``function`` with the differential times that
+    ``hypodd.catalog_differential_times`` selects with the ph2dt keywords of
+    ``kw``, as the reference runs ph2dt, then hypoDD: ``max_distance`` is
+    both programs' (MAXDIST and DIST), as the reference reads it."""
+    names = set(hypodd.DEFAULTS["ph2dt"])
+    ph = {k: v for k, v in kw.items() if k in names}
+    rest = {k: v for k, v in kw.items() if k not in names or k == "max_distance"}
+    dt = hypodd.catalog_differential_times(catalog, inventory, model, **ph)
+    return function(catalog, inventory, model, differential_times=dt, **rest)
 
 
 def rounded(dataset):
@@ -106,8 +123,8 @@ def compare(a, b, h_max, z_max, err_max=None, t_slack=TIME_SLACK):
 
 @pytest.mark.parametrize("solver", ["svd", "lsqr"])
 def test_catalog_relocation_matches(noisy, solver, tmp_path):
-    kw = dict(SMALL, solver=solver)
-    ours = hypodd.relocate(noisy.catalog, noisy.inventory, noisy.model, **kw)
+    kw = dict(BOTH, solver=solver)
+    ours = relocated(noisy.catalog, noisy.inventory, noisy.model, **kw)
     theirs = reference.relocate(
         noisy.catalog, noisy.inventory, noisy.model, workdir=tmp_path, **kw
     )
@@ -179,8 +196,8 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     the same weights, and the relocations agree."""
     data = with_arrivals(noisy)
     args = (data.catalog, data.inventory, data.model)
-    kw = dict(SMALL, solver="lsqr")
-    ours = hypodd.relocate(*args, **kw)
+    kw = dict(BOTH, solver="lsqr")
+    ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
     # (Its tables are read without picks; the output keeps the catalog's.)
     assert [len(e.picks) for e in theirs] == [len(e.picks) for e in data.catalog]
@@ -275,7 +292,7 @@ def test_reference_reads_travel_time_columns(noisy, tmp_path):
     dt = hypodd.catalog_differential_times(
         *args, min_links=2, min_observations=4, max_distance=200000.0
     )
-    kw = dict(SMALL, solver="lsqr", catalog_dt=dt)
+    kw = dict(BOTH, solver="lsqr", catalog_dt=dt)
     reference.relocate(*args, workdir=tmp_path, **kw)
     merged = _ph2dt_rows(tmp_path, dt, noisy.catalog)
     assert dt["travel_time_2"].min() > 1.0
@@ -305,10 +322,24 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         max_distance=200000.0,
     )[DT_COLUMNS]
     cc = dt.assign(weight=0.8)
-    kw = dict(SMALL, solver="svd", catalog_dt=dt, cross_dt=cc, min_obs_cc=4)
-    ours = hypodd.relocate(noisy.catalog, noisy.inventory, model, **kw)
+    kw = dict(solver="svd", min_obs_cc=4)
+    ours = hypodd.relocate(
+        noisy.catalog,
+        noisy.inventory,
+        model,
+        differential_times=pd.concat([dt, cc.assign(kind="cc")]),
+        **SMALL,
+        **kw,
+    )
     theirs = reference.relocate(
-        noisy.catalog, noisy.inventory, model, workdir=tmp_path, **kw
+        noisy.catalog,
+        noisy.inventory,
+        model,
+        workdir=tmp_path,
+        catalog_dt=dt,
+        cross_dt=cc,
+        **BOTH,
+        **kw,
     )
     # Measured 1.43 m horizontally, 1.73 m in depth, errors within 0.49%.
     compare(ours, theirs, h_max=1.9, z_max=2.8, err_max=0.0064)
@@ -334,7 +365,7 @@ def test_defaults_match_the_reference(tmp_path):
         )
     )
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    ours = hypodd.relocate(*args)
+    ours = relocated(*args)
     theirs = reference.relocate(*args, workdir=tmp_path)
     compare(ours, theirs, h_max=7.4, z_max=4.12, err_max=0.0096, t_slack=5.6e-3)
     events = io.read_events(tmp_path / "event.dat")
@@ -368,7 +399,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     stations.loc[deep, "elevation"] = -6000.0
     # (the separation cutoffs WDCC and WDCT in m: -9000 is hypoDD's -9 km, off)
     it = [[1, -9, -9, -9, -9000, 1.0, 0.5, -9, -9000, 70]]
-    kw = dict(SMALL, solver="lsqr", iterations=it)
+    kw = dict(BOTH, solver="lsqr", iterations=it)
     reference.relocate(dataset.catalog, stations, model, workdir=tmp_path, **kw)
     assert "neg. elevation (set to 0) =    6" in (tmp_path / "hypoDD.log").read_text(
         errors="replace"
@@ -555,8 +586,8 @@ def test_500_events_match_the_reference(tmp_path):
     oracle = io.read_reloc(tmp_path / "hypoDD.reloc").set_index("id")
     oracle = oracle.loc[events["id"]]
     assert len(oracle) == n
-    own = hypodd.relocate_tables(*args)
-    same = hypodd.relocate_tables(*args, catalog_dt=oracle_dt)
+    own = relocated(*args, function=hypodd.relocate_tables)
+    same = hypodd.relocate_tables(*args, differential_times=oracle_dt)
     cos = np.cos(np.radians(oracle["latitude"].mean()))
 
     def apart(a, b):
@@ -606,7 +637,7 @@ class TestNumbering:
             cross_dt=dt,
             workdir=path,
             min_obs_cc=4,
-            **SMALL,
+            **BOTH,
         )
         numbers = event_numbers(cat)
         n = len(cat)

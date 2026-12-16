@@ -8,7 +8,7 @@ The location, relocation and focal-mechanism programs take events, then stations
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
-| Relocate | `grow.relocate(catalog, stations, dt, model)`: differential times third; `hdd.relocate(catalog, stations, model)` makes its own unless given `catalog_dt` |
+| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `grow.catalog_differential_times` or `hdd.catalog_differential_times` (pair selection) |
 | Mechanisms | `ahash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
 | Pick | `apick.filterpicker(st)` and the other pickers: a stream only |
 
@@ -62,22 +62,24 @@ Evenly sampled grids are xarray objects in a map projection (`aseis.core.proj.Pr
 | PyOcto | yes | no | no |
 | Hypoinverse | yes | no | no |
 | NonLinLoc | yes | yes | yes (`grids=`) |
-| GrowClust | yes | yes (GrowClust3D) | yes (`grids=`, GrowClust3D) |
+| GrowClust | yes | as its grids (`nll.travel_time_grids`) | yes (`grids=`, GrowClust3D) |
 | HypoDD | yes | no | no |
 | HASH | yes | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
-The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. The `synthetic3d` example holds a 3D model and picks computed in it:
+The programs without 3D support raise `ValueError` for a 3D model, naming the alternative. The `synthetic3d` example holds a 3D model and picks computed in it; GrowClust relocates them on the model's travel-time grids:
 
 ```{python}
 import aseis.growclust as grow
+import aseis.nonlinloc as nll
 from aseis import examples
 
 ex3 = examples.load("synthetic3d")
 print(dict(ex3.model.sizes), ex3.model.attrs["projection"])
+grids = nll.travel_time_grids(ex3.inventory, ex3.model)  # GrowClust3D's input
 relocated = grow.relocate(
-    ex3.catalog, ex3.inventory, ex3.differential_times, ex3.model
+    ex3.catalog, ex3.inventory, differential_times=ex3.differential_times, grids=grids
 )
 ```
 

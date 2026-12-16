@@ -420,9 +420,13 @@ def relocate(
         Optional catalog and cross-correlation differential times
         (`aseis.core.relative` tables). Catalog rows take their
         travel_time_1 and travel_time_2 columns when given, else dt and 0.
-    use_catalog, min_weight, max_distance, max_separation, max_neighbors,
-    min_links, min_observations, max_observations, min_obs_cc, min_obs_ct,
-    iterations, remove_airquakes
+    use_catalog
+        Use catalog differential times (default True); False relocates
+        with ``cross_dt`` alone (IDAT).
+    min_weight, max_separation, max_neighbors, min_links,
+    min_observations, max_observations
+        As in `aseis.hypodd.catalog_differential_times()` (lengths in m).
+    max_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
         As in `aseis.hypodd.relocate()` (lengths in m); ``max_distance``
         sets ph2dt's MAXDIST and hypoDD's DIST, by default 500000 and
         150000 m.
@@ -441,7 +445,7 @@ def relocate(
     kind) in which every relocated event has a new preferred origin; the
     other events are unchanged.
     """
-    use_catalog = DEFAULTS.value("use_catalog", use_catalog)
+    use_catalog = True if use_catalog is None else use_catalog
     if not use_catalog and cross_dt is None:
         raise ValueError("give cross_dt or use catalog picks")
     ph2dt_opt = {

@@ -48,10 +48,10 @@ def test_every_program_runs_on_the_synthetic_example():
     mechanisms = aseis.hash.focal_mechanisms(located, ex.inventory, ex.model)
     assert all(e.preferred_focal_mechanism() for e in mechanisms)
     assert aseis.growclust.relocate(
-        located, ex.inventory, ex.differential_times, ex.model
+        located, ex.inventory, ex.model, differential_times=ex.differential_times
     )
     assert aseis.hypodd.relocate(
-        located, ex.inventory, ex.model, catalog_dt=ex.differential_times
+        located, ex.inventory, ex.model, differential_times=ex.differential_times
     )
 
 

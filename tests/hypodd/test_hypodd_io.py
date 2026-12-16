@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
@@ -95,7 +96,12 @@ def test_read_files_of_the_published_formats(formats):
     np.testing.assert_array_equal(events["magnitude"], [1.5, 0.0, 2.0])
     # (the file's km in m: within a rounding of the product)
     np.testing.assert_allclose(events["depth_error"], [50.0, 0.0, 200.0], rtol=1e-15)
-    phase_events, picks = io.read_phase(formats / "phase.dat", stations)
+    # The pick at XYZ, which station.dat does not list, is dropped and named.
+    with pytest.warns(
+        hypodd.MissingStationWarning,
+        match=r"^1 pick\(s\) at 1 station\(s\) without coordinates, dropped: XYZ$",
+    ):
+        phase_events, picks = io.read_phase(formats / "phase.dat", stations)
     _frames_equal(phase_events, events.iloc[:2])
     expected = pd.DataFrame(
         {
@@ -324,9 +330,10 @@ def test_read_inputs_by_data_selection(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ct = io.read_inputs(tmp_path / "hypoDD.inp")
-    assert ct["use_catalog"] and "cross_dt" not in ct and ct["solver"] == "svd"
+    assert ct["solver"] == "svd"
     assert set(ct["stations"]["network"]) == {""}
-    catalog_dt = ct["catalog_dt"]
+    catalog_dt = ct["differential_times"]
+    assert set(catalog_dt["kind"]) == {"ct"} and catalog_dt["cc"].isna().all()
     np.testing.assert_allclose(
         catalog_dt["dt"],
         catalog_dt["travel_time_1"] - catalog_dt["travel_time_2"],
@@ -334,7 +341,8 @@ def test_read_inputs_by_data_selection(tmp_path):
     write_hypodd_files(tmp_path, data="cc", **INP)
     with pytest.warns(hypodd.DataDroppedWarning, match="time\\(s\\) of"):
         cc = io.read_inputs(tmp_path / "hypoDD.inp")
-    assert not cc["use_catalog"] and "catalog_dt" not in cc
+    assert set(cc["differential_times"]["kind"]) == {"cc"}
+    assert "travel_time_1" not in cc["differential_times"]
     events, stations = (
         io.read_events(tmp_path / "event.dat"),
         io.read_stations(tmp_path / "station.dat"),
@@ -343,7 +351,7 @@ def test_read_inputs_by_data_selection(tmp_path):
     known = raw["origin_time_correction"].notna().to_numpy()
     assert 0 < known.sum() < len(raw) and np.isnan(OTC).any()
     np.testing.assert_allclose(
-        cc["cross_dt"]["dt"],
+        cc["differential_times"]["dt"],
         (raw["dt"] - raw["origin_time_correction"])[known],
     )
     # The same as relocate_arrays on the files, unknown OTCs included.
@@ -360,10 +368,10 @@ def test_read_inputs_errors(tmp_path):
     """A cluster or event selection, which relocate_tables does not take, and a
     data file hypoDD.inp does not name are ValueErrors."""
     write_hypodd_files(tmp_path, data="ct", cluster=1, **INP)
-    with pytest.raises(ValueError, match=r"cluster \(CID\) or events \(ID\)"):
+    with pytest.raises(ValueError, match=r"cluster 1 \(CID\).*cluster == 1"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     write_hypodd_files(tmp_path, data="ct", event_ids=[1, 2], **INP)
-    with pytest.raises(ValueError, match="relocate_arrays"):
+    with pytest.raises(ValueError, match=r"2 event\(s\) \(ID lines\).*event_ids"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     io.write_hypodd_inp(
         tmp_path / "hypoDD.inp",
@@ -375,6 +383,46 @@ def test_read_inputs_errors(tmp_path):
     )
     with pytest.raises(ValueError, match="names no dt_cc file"):
         io.read_inputs(tmp_path / "hypoDD.inp")
+
+
+def test_both_kinds_selected_one_without_rows(tmp_path):
+    """IDAT selects both kinds, and every dt.cc time has an unknown OTC: the
+    table holds catalog rows only, so read_inputs gives min_obs_ct hypoDD's
+    threshold for both kinds, the sum, and relocates as relocate_arrays
+    with both."""
+    write_hypodd_files(tmp_path, min_obs_ct=4, min_obs_cc=3, solver="svd")
+    cc = tmp_path / "dt.cc"
+    cc.write_text(re.sub(r"(?m)^(#\s+\S+\s+\S+)\s+\S+", r"\1 -999", cc.read_text()))
+    with pytest.warns(hypodd.DataDroppedWarning, match="OTC -999"):
+        inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    assert set(inputs["differential_times"]["kind"]) == {"ct"}
+    assert (inputs["min_obs_ct"], inputs["min_obs_cc"]) == (7, 3)
+    out = hypodd.relocate_tables(**inputs)
+    expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
+    np.testing.assert_array_equal(out["status"], expected["status"])
+    np.testing.assert_allclose(out["latitude"], expected["latitude"], atol=1e-9)
+
+
+def test_the_alternative_to_an_event_selection(tmp_path):
+    """The documented alternative to ID lines (only those events and their
+    differential times, through read_inputs and relocate_tables) relocates
+    them as relocate_arrays does with the selection."""
+    write_hypodd_files(tmp_path, data="ct", **INP)
+    arrays = file_arrays(tmp_path)
+    del arrays["cross_dt"]  # (IDAT: catalog data)
+    ids = arrays["events"]["id"][::2]
+    expected = hypodd.relocate_arrays(**arrays, event_ids=ids)["events"]
+    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    events, dt = inputs["catalog"]["events"], inputs["differential_times"]
+    keep = events["event_id"].isin(ids)
+    inputs["catalog"] = {"events": events[keep]}
+    inputs["differential_times"] = dt[
+        dt["event_id_1"].isin(ids) & dt["event_id_2"].isin(ids)
+    ]
+    out = hypodd.relocate_tables(**inputs)
+    assert out["relocated"].all() and len(out) == len(ids)
+    for name in ("latitude", "longitude"):
+        np.testing.assert_array_equal(out[name], expected[name][keep.to_numpy()])
 
 
 @pytest.mark.parametrize("top_shift", [-1500.0, 1500.0])

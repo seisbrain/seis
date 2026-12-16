@@ -244,10 +244,12 @@ def read_velocity_model(
       both files); without either, ``ValueError``.
     - ``hypoinverse.crt`` (``.crt``): a travel-time table, not a velocity
       model: ``ValueError``.
-    - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, 1D, as
-      `aseis.growclust.io.read_velocity_model()` reads them (options
-      ``datum``, ``vpvs_factor`` and ``gradient_step``, its defaults:
-      gradients are cut into layers of 250 m).
+    - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points (km,
+      km/s), 1D. Options: ``datum`` (m above sea level from which the
+      file measures depths, default 0; GrowClust's is the mean elevation
+      of the listed stations with station list format 2), ``vpvs_factor``
+      (a Vs of 0 is Vp / factor, default 1.732) and ``gradient_step``
+      (gradients are cut into layers of at most this many m, default 250).
     - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
       file (or a file of them), 1D. Velocity gradients are refused unless
       ``gradient_step=`` (m) is given, which cuts them into layers that

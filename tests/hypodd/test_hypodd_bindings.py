@@ -822,8 +822,11 @@ POOL_CODE = {
     + _POOL_DT
     + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
     # The catalog API: ph2dt and hypoDD.
-    "relocate": _POOL_SETUP + "h.relocate(d.catalog, d.inventory, d.model, min_links=2,"
-    " min_observations=4, min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",
+    "relocate": _POOL_SETUP
+    + "dt = h.catalog_differential_times(d.catalog, d.inventory, d.model,"
+    " min_links=2, min_observations=4, max_distance=200000.0)\n"
+    "h.relocate(d.catalog, d.inventory, d.model, differential_times=dt,"
+    " min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",
 }
 
 

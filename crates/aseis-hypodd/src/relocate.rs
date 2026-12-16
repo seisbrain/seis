@@ -631,6 +631,19 @@ pub struct SelectionStats {
     pub gap: usize,
 }
 
+/// Selection counts beyond [`SelectionStats`], from [`relocate_counted`].
+/// They are kept out of [`Relocation`], whose `Debug` text the golden
+/// results pin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionDetail {
+    /// Observations dropped only because their station is farther than
+    /// DIST from the centroid: of usable event pairs (two different
+    /// events), a valid station, a phase that `phases` takes, a usable
+    /// weight and, for cross-correlation data, a known origin time
+    /// correction.
+    pub station_distance: usize,
+}
+
 /// Result of [`relocate`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Relocation {
@@ -747,6 +760,17 @@ pub fn relocate(
     cc: Option<CrossDtRef<'_>>,
     config: &HypoddConfig,
 ) -> Result<Relocation> {
+    relocate_counted(events, stations, ct, cc, config).map(|(r, _)| r)
+}
+
+/// [`relocate`], and the [`SelectionDetail`] counts of its data selection.
+pub fn relocate_counted(
+    events: EventsRef<'_>,
+    stations: StationsRef<'_>,
+    ct: Option<CatalogDtRef<'_>>,
+    cc: Option<CrossDtRef<'_>>,
+    config: &HypoddConfig,
+) -> Result<(Relocation, SelectionDetail)> {
     events.validate()?;
     stations.validate()?;
     config.validate()?;
@@ -813,16 +837,22 @@ pub fn relocate(
     // Gather observations.
     let mut obs: Vec<Obs> = Vec::new();
     let sel = &mut out.selection;
-    let mut keep = |e1: usize, e2: usize, s: usize, ph: Phase, w: f64| {
+    let mut detail = SelectionDetail::default();
+    // (`known`: the row could be used but for its station: false for an
+    // unknown origin time correction, which `relocate` drops after this)
+    let mut keep = |e1: usize, e2: usize, s: usize, ph: Phase, w: f64, known: bool| {
         if !stations.is_valid(s) && usable[e1] && usable[e2] {
             sel.bad_station += 1;
         }
-        usable[e1]
+        let other = usable[e1]
             && usable[e2]
             && e1 != e2
-            && sta_ok[s]
             && config.phases.accepts(ph)
-            && w >= MIN_DATA_WEIGHT
+            && w >= MIN_DATA_WEIGHT;
+        if other && known && stations.is_valid(s) && !sta_ok[s] {
+            detail.station_distance += 1;
+        }
+        other && sta_ok[s]
     };
     if let Some(cc) = &cc {
         sel.cc_read = cc.len();
@@ -833,12 +863,12 @@ pub fn relocate(
                 cc.ev2[k] as usize,
                 cc.station[k] as usize,
             );
-            if !keep(e1, e2, s, ph, cc.weight[k]) {
+            let otc = cc.otc_at(k);
+            if !keep(e1, e2, s, ph, cc.weight[k], !otc.is_nan()) {
                 continue;
             }
             // hypoDD drops an unknown OTC with any data selection (probed
             // with cross-correlation data only: see PORTING.md).
-            let otc = cc.otc_at(k);
             if otc.is_nan() {
                 sel.cc_unknown_otc += 1;
                 continue;
@@ -864,7 +894,7 @@ pub fn relocate(
                 ct.ev2[k] as usize,
                 ct.station[k] as usize,
             );
-            if !keep(e1, e2, s, ph, ct.weight[k]) {
+            if !keep(e1, e2, s, ph, ct.weight[k], true) {
                 continue;
             }
             obs.push(Obs {
@@ -1027,7 +1057,7 @@ pub fn relocate(
             }
         }
     }
-    Ok(out)
+    Ok((out, detail))
 }
 
 struct Context<'a, 'e, 's> {
@@ -2459,6 +2489,39 @@ mod tests {
         assert!(all > 0);
         cfg.max_dist = 1e9;
         assert_eq!(go(&cfg).selection.stations_used, all);
+        // The observations that DIST alone drops: all of them with DIST 0,
+        // none without a limit; the relocation is that of `relocate`.
+        let counted = |cfg: &HypoddConfig| {
+            relocate_counted(
+                s.catalog.view(),
+                s.stations.view(),
+                Some(ct.view()),
+                Some(cc.view()),
+                cfg,
+            )
+            .unwrap()
+        };
+        cfg.max_dist = 0.0;
+        let (r, detail) = counted(&cfg);
+        assert_eq!(format!("{r:?}"), format!("{:?}", go(&cfg)));
+        assert_eq!(detail.station_distance, ct.len() + cc.len());
+        assert_eq!(r.selection.ct_kept + r.selection.cc_kept, 0);
+        cfg.max_dist = -1.0;
+        assert_eq!(counted(&cfg).1, SelectionDetail::default());
+        // A row of unknown origin time correction is not counted: it is
+        // unusable at any distance.
+        let mut unknown = cc.clone();
+        unknown.otc[0] = f64::NAN;
+        cfg.max_dist = 0.0;
+        let (_, detail) = relocate_counted(
+            s.catalog.view(),
+            s.stations.view(),
+            Some(ct.view()),
+            Some(unknown.view()),
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(detail.station_distance, ct.len() + cc.len() - 1);
         // Phases.
         let mut cfg = base.clone();
         cfg.phases = PhaseSelection::S;

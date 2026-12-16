@@ -58,7 +58,13 @@ def run(cat, dataset, dts, **kw):
     """The new preferred origins (None for an event that keeps its own) as
     (time ns, latitude, longitude, depth) and the binding results."""
     out, res = with_arrays(
-        relocate, cat, dataset.inventory, dts, dataset.model, **SHIFTS, **kw
+        relocate,
+        cat,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        **SHIFTS,
+        **kw,
     )
     rows = []
     for e in out:
@@ -100,7 +106,9 @@ def test_events_without_ids_and_repeated_events(dataset):
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        out = relocate(cat, dataset.inventory, dts, dataset.model, **SHIFTS)
+        out = relocate(
+            cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
     assert all(len(e.origins) == 2 for e in out)
     # Id-less output events carry the tables' ids, a repeated event keeps its
     # own; the input is not changed.
@@ -119,7 +127,9 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     cat = dataset.catalog.copy()
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
-        out = relocate(cat, dataset.inventory, dts, dataset.model, **SHIFTS)
+        out = relocate(
+            cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
     assert len(out[1].origins) == 1 and out[1].origins[0].time.year == 1500
     assert all(len(e.origins) == 2 for k, e in enumerate(out) if k != 1)
     cat = dataset.catalog.copy()
@@ -129,7 +139,9 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
         rows, _ = run(cat, dataset, dts)
     assert rows == run(dataset.catalog, dataset, dts)[0]
     with pytest.warns(aw.TimeOutOfRangeWarning):
-        out = relocate(cat, dataset.inventory, dts, dataset.model, **SHIFTS)
+        out = relocate(
+            cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
     assert out[0].picks[0].time.year == 1500
 
 
@@ -143,7 +155,12 @@ def test_results_reach_their_events(dataset, dts, dropped):
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
-            relocate, cat, dataset.inventory, dts, dataset.model, **SHIFTS
+            relocate,
+            cat,
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **SHIFTS,
         )
     kept = [k for k in range(len(cat)) if k != dropped]
     assert len(res["events"]["latitude"]) == len(kept)
@@ -171,7 +188,12 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     ev.index = ev.index + 100  # (not the positions)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
-            relocate, {"events": ev}, dataset.inventory, dts, dataset.model, **SHIFTS
+            relocate,
+            {"events": ev},
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **SHIFTS,
         )
     kept = [k for k in range(len(ev)) if k != dropped]
     new = out.origins[out.origins["method_id"].str.endswith("growclust")]
@@ -182,7 +204,9 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events.drop(index=3), "origins": tables.origins}
     for given in (mapping, {"origins": tables.origins}):
-        out = relocate(given, dataset.inventory, dts, dataset.model, **SHIFTS)
+        out = relocate(
+            given, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
         assert out.origins["method_id"].str.endswith("growclust").sum() == 12
 
 
@@ -210,9 +234,9 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     )
     given = dict(tables.as_dict(), arrivals=arrivals, amplitudes=amplitudes)
     tables = to_tables(given)
-    args = (dataset.inventory, dts, dataset.model)
-    want = relocate(tables, *args, **SHIFTS)
-    got = relocate(tables.as_dict(), *args, **SHIFTS)
+    args = (dataset.inventory, dataset.model)
+    want = relocate(tables, *args, differential_times=dts, **SHIFTS)
+    got = relocate(tables.as_dict(), *args, differential_times=dts, **SHIFTS)
     for name in ("picks", "arrivals", "amplitudes"):
         assert len(getattr(tables, name)), name
         pd.testing.assert_frame_equal(getattr(got, name), getattr(tables, name))
@@ -319,8 +343,12 @@ def test_weight_column_is_optional(dataset, dts, clean):
         events = events_table(dataset.catalog)
         args = (events, dataset.inventory)
         np.testing.assert_array_equal(
-            relocate_tables(*args, bare, dataset.model, **SHIFTS)["depth"],
-            relocate_tables(*args, dts, dataset.model, **SHIFTS)["depth"],
+            relocate_tables(*args, dataset.model, differential_times=bare, **SHIFTS)[
+                "depth"
+            ],
+            relocate_tables(*args, dataset.model, differential_times=dts, **SHIFTS)[
+                "depth"
+            ],
         )
     assert "weight" not in bare.columns  # (not added to the caller's table)
     with pytest.raises(ValueError, match="phase"):
@@ -362,7 +390,13 @@ def test_events_table_keeps_nanoseconds(dataset):
 def test_new_origins(dataset, dts):
     """The origins come from :func:`aseis.core.tables.new_rows`: ids and
     method of the shared scheme, NaN uncertainties left unset."""
-    out = relocate(dataset.catalog, dataset.inventory, dts, dataset.model, **SHIFTS)
+    out = relocate(
+        dataset.catalog,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        **SHIFTS,
+    )
     o = out[0].preferred_origin()
     assert str(o.resource_id).startswith("smi:local/aseis/growclust/origin/")
     assert o.method_id == ResourceIdentifier("smi:local/aseis/method/growclust")
@@ -370,7 +404,12 @@ def test_new_origins(dataset, dts):
     assert o.origin_uncertainty is None and o.time_errors.uncertainty is None
     assert o.comments[0].text.startswith("GrowClust cluster 1 with 12 events")
     boot = relocate(
-        dataset.catalog, dataset.inventory, dts, dataset.model, n_bootstrap=4, **SHIFTS
+        dataset.catalog,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        n_bootstrap=4,
+        **SHIFTS,
     )
     o = boot[0].preferred_origin()
     assert o.origin_uncertainty.preferred_description == "horizontal uncertainty"
@@ -386,7 +425,9 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
 
     pydantic = to_pydantic(dataset.catalog)
     ev = events_table(dataset.catalog)
-    plain = relocate_tables(ev, dataset.inventory, dts, dataset.model, **SHIFTS)
+    plain = relocate_tables(
+        ev, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+    )
     rids = ev.assign(event_id=[e.resource_id for e in pydantic.events])
     assert not isinstance(rids["event_id"][0], str)
     with warnings.catch_warnings():
@@ -398,7 +439,9 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
             event_id_2=dts["event_id_2"].map(to_rid),
         )
         for d in (dts, objects):
-            got = relocate_tables(rids, dataset.inventory, d, dataset.model, **SHIFTS)
+            got = relocate_tables(
+                rids, dataset.inventory, dataset.model, differential_times=d, **SHIFTS
+            )
             pd.testing.assert_frame_equal(got, plain)
         # Text as results give it (pandas str) and as pyarrow large_string
         # (the binding text convention) reads back the same.
@@ -413,7 +456,9 @@ def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
             kind=dts["kind"].astype(large),
         )
         back = ev.assign(event_id=plain["event_id"].array)
-        got = relocate_tables(back, dataset.inventory, arrow, dataset.model, **SHIFTS)
+        got = relocate_tables(
+            back, dataset.inventory, dataset.model, differential_times=arrow, **SHIFTS
+        )
         pd.testing.assert_frame_equal(got, plain)
     assert got["relocated"].all()
 
@@ -456,7 +501,11 @@ def test_result_table_of_unusable_events(dataset, dts, form):
     make, bad_values = TIME_FORMS[form]
     times = make(ev["time"].to_numpy("datetime64[ns]").astype(np.int64))
     clean = relocate_tables(
-        ev.assign(time=times), dataset.inventory, dts, dataset.model, **SHIFTS
+        ev.assign(time=times),
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        **SHIFTS,
     )
     assert str(clean["event_id"].dtype) == "str"
     assert clean["event_id"].array.dtype.storage == "pyarrow"
@@ -467,7 +516,11 @@ def test_result_table_of_unusable_events(dataset, dts, form):
     )
     with pytest.warns(UnusableEventWarning, match="^4 event"):
         got = relocate_tables(
-            ev.assign(time=bad), dataset.inventory, dts, dataset.model, **SHIFTS
+            ev.assign(time=bad),
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **SHIFTS,
         )
     left = np.zeros(len(ev), dtype=bool)
     left[LEFT] = True
@@ -478,7 +531,9 @@ def test_result_table_of_unusable_events(dataset, dts, form):
     assert str(got["event_id"].dtype) == "str"
     pd.testing.assert_series_equal(got["event_id"], clean["event_id"])
     # Also without events (pandas infers str only from values).
-    none = relocate_tables(ev.iloc[:0], dataset.inventory, dts.iloc[:0], dataset.model)
+    none = relocate_tables(
+        ev.iloc[:0], dataset.inventory, dataset.model, differential_times=dts.iloc[:0]
+    )
     assert str(none["event_id"].dtype) == "str"
 
 
@@ -492,7 +547,12 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     alone = ev["event_id"][11]
     d = dts[(dts["event_id_1"] != alone) & (dts["event_id_2"] != alone)]
     table, res = with_arrays(
-        relocate_tables, ev, dataset.inventory, d, dataset.model, **SHIFTS
+        relocate_tables,
+        ev,
+        dataset.inventory,
+        dataset.model,
+        differential_times=d,
+        **SHIFTS,
     )
     assert not table["relocated"][11] and table["relocated"][:11].all()
     assert table["time"][11] == ev["time"][11]
@@ -514,7 +574,12 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     ev = events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
     table, res = with_arrays(
-        relocate_tables, at, dataset.inventory, dts, dataset.model, **SHIFTS
+        relocate_tables,
+        at,
+        dataset.inventory,
+        dataset.model,
+        differential_times=dts,
+        **SHIFTS,
     )
     offsets = res["events"]["time_offset"]
     assert (offsets > 0).any() and (offsets < 0).any()
@@ -524,7 +589,12 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     late = ev.assign(time=np.full(len(ev), np.datetime64(end, "ns")))
     with pytest.warns(TimeOutOfRangeWarning) as record:
         table, res = with_arrays(
-            relocate_tables, late, dataset.inventory, dts, dataset.model, **SHIFTS
+            relocate_tables,
+            late,
+            dataset.inventory,
+            dataset.model,
+            differential_times=dts,
+            **SHIFTS,
         )
     lost = res["events"]["time_offset"] * 1e9 > 50_000
     assert 0 < lost.sum() < len(ev)
@@ -540,7 +610,9 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
 
 def test_tables_need_a_dataframe(dataset, dts):
     with pytest.raises(TypeError, match="events must be a pandas DataFrame"):
-        relocate_tables(dataset.catalog, dataset.inventory, dts, dataset.model)
+        relocate_tables(
+            dataset.catalog, dataset.inventory, dataset.model, differential_times=dts
+        )
 
 
 # --- The reference wrapper's own inputs --------------------------------------
@@ -630,7 +702,7 @@ def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     monkeypatch.setattr(gc_core, "LIMITS", {**gc_core.LIMITS, "max_events": 5})
     for given in (tables, mapping):
         with pytest.raises(ValueError, match="events: 12 rows"):
-            relocate(given, dataset.inventory, dts, dataset.model)
+            relocate(given, dataset.inventory, dataset.model, differential_times=dts)
 
 
 def test_shared_result_columns(dataset, dts):
@@ -647,8 +719,8 @@ def test_shared_result_columns(dataset, dts):
         relocate_tables,
         ev,
         dataset.inventory,
-        dts.assign(cc=0.9),
         dataset.model,
+        differential_times=dts.assign(cc=0.9),
         n_bootstrap=4,
         **SHIFTS,
     )

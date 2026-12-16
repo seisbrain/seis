@@ -342,15 +342,6 @@ class Dropped:
     #: Rows of known events and stations with a negative weight.
     negative: int = 0
 
-    def add(self, other: Dropped) -> Dropped:
-        return Dropped(
-            self.events + other.events,
-            self.event_rows + other.event_rows,
-            self.stations + other.stations,
-            self.station_rows + other.station_rows,
-            self.negative + other.negative,
-        )
-
     def warn(self) -> None:
         """At most one warning per cause."""
         aw.warn_events(
@@ -388,48 +379,67 @@ def _station_rows_of(table: pd.DataFrame, keys: list) -> np.ndarray:
     pairs = table["network"].astype("str") + _SEP + table["station"].astype("str")
     codes, uniques = pd.factorize(pairs)
     known = pd.Index([f"{n}{_SEP}{c}" for n, c in keys], dtype=object)
-    return known.get_indexer(np.asarray(uniques, dtype=object))[codes].astype(np.int64)
+    rows = known.get_indexer(np.asarray(uniques, dtype=object))
+    # (a missing code, -1, is no station rather than the last one)
+    return np.where(codes < 0, -1, rows[codes] if len(rows) else -1).astype(np.int64)
 
 
-#: The keyword that takes each kind of differential time.
-_KIND_KEYWORDS = {"ct": "catalog_dt", "cc": "cross_dt"}
+def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
+    """
+    A differential time table checked and normalized
+    (`aseis.core.relative.check_differential_times()`: catalog rows of
+    ``kind`` "ct", cross-correlation rows "cc"), with ``travel_time_1`` and
+    ``travel_time_2`` for HypoDD's catalog data: those of the table where a
+    catalog row has both (they must agree with ``dt``: a ValueError
+    otherwise), else ``dt`` and 0, which hypoDD uses alike (only their
+    difference counts). Checked before the catalog is read.
+    """
+    table = check_differential_times(dt)
+    values = table["dt"].to_numpy(np.float64)
+    if {"travel_time_1", "travel_time_2"} <= set(dt.columns):
+        tt1 = pd.to_numeric(dt["travel_time_1"]).to_numpy(np.float64)
+        tt2 = pd.to_numeric(dt["travel_time_2"]).to_numpy(np.float64)
+        # (missing travel times are not given; infinite ones are checked)
+        given = (table["kind"] == "ct").to_numpy() & ~np.isnan(tt1) & ~np.isnan(tt2)
+        bad = np.flatnonzero(given & ~(np.abs(tt1 - tt2 - values) <= DT_TOLERANCE))
+        if len(bad):
+            raise ValueError(
+                f"catalog differential times: dt differs from travel_time_1 - "
+                f"travel_time_2 in {len(bad)} row(s) (first at position "
+                f"{bad[0]}); drop the travel_time columns after editing dt"
+            )
+    else:
+        given = np.zeros(len(table), dtype=bool)
+        tt1 = tt2 = values
+    return table.assign(
+        travel_time_1=np.where(given, tt1, values),
+        travel_time_2=np.where(given, tt2, 0.0),
+    )
 
 
-def _check_kind(dt: pd.DataFrame, table: pd.DataFrame, kind: str) -> None:
-    """ValueError if rows of ``dt`` say they are of the other kind (its
-    ``kind`` column, where given; a kind inferred from ``cc`` is not
-    checked, since a cross-correlation table without ``cc`` reads as
-    catalog times)."""
-    if "kind" not in dt.columns:
-        return
-    given = dt["kind"].fillna("").astype(str).to_numpy() != ""
-    wrong = given & (table["kind"].to_numpy(dtype=object) != kind)
-    if wrong.any():
-        other = "cc" if kind == "ct" else "ct"
-        raise ValueError(
-            f"{_KIND_KEYWORDS[kind]} holds {int(wrong.sum())} row(s) of kind "
-            f"{other!r}; pass them as {_KIND_KEYWORDS[other]} (e.g. "
-            f"dt[dt['kind'] == {other!r}])"
-        )
+def data_kinds(table: pd.DataFrame) -> list[str]:
+    """The kinds of data a checked table (`checked_differential_times()`)
+    gives hypoDD: "cc" with a cross-correlation row, "ct" with a catalog
+    row or none (an empty table is catalog data without rows). They choose
+    the default iteration sets (IDAT)."""
+    kind = table["kind"].to_numpy(dtype=object)
+    is_cc = kind == "cc"
+    return ["cc"] * bool(is_cc.any()) + ["ct"] * bool((~is_cc).any() or not len(kind))
 
 
 def differential_time_columns(
-    dt: pd.DataFrame, inputs: Inputs, kind: str
-) -> tuple[dict[str, np.ndarray], Dropped]:
+    table: pd.DataFrame, inputs: Inputs
+) -> tuple[dict[str, dict[str, np.ndarray]], Dropped]:
     """
-    Columns of a differential time table (`aseis.core.relative.DT_COLUMNS`;
-    `aseis.core.relative.check_differential_times()`) for
-    HypoDD, ``kind`` 'ct' (catalog) or 'cc' (cross-correlation, origin
-    time correction 0). ``dt`` and ``weight`` are used (``cc`` is not).
-    Catalog rows get travel_time_1 = dt and travel_time_2 = 0, or the
-    table's travel_time_1 and travel_time_2 columns when it has them and
-    they agree with ``dt`` (a ValueError otherwise). Rows of events or
-    stations not in ``inputs`` are dropped. Rows with a negative weight are
-    kept, and counted: hypoDD does not use them (no weight below 1e-5),
-    as the original does. Returns the columns and what was dropped.
+    The catalog ("ct") and cross-correlation ("cc") columns of hypoDD of a
+    checked table (`checked_differential_times()`), for each of its
+    `data_kinds()`. ``dt`` (with the catalog rows' travel times) and
+    ``weight`` are used (``cc`` is not); cross-correlation rows get an
+    origin time correction of 0. Rows of events or stations not in
+    ``inputs`` are dropped. Rows with a negative weight are kept, and
+    counted: hypoDD does not use them (no weight below 1e-5), as the
+    original does. Returns the columns by kind and what was dropped.
     """
-    table = check_differential_times(dt)
-    _check_kind(dt, table, kind)
     events = dt_events(table, inputs.event_ids)
     e1, e2, events_ok = events.event_1, events.event_2, events.known
     sta = _station_rows_of(table, inputs.station_keys)
@@ -445,33 +455,25 @@ def differential_time_columns(
         station_rows=int(no_station.sum()),
         negative=int((keep & (weight < 0)).sum()),
     )
-    values = table["dt"].to_numpy(np.float64)
-    out = {
-        "event_1": e1[keep],
-        "event_2": e2[keep],
-        "station": sta[keep],
-        "phase": (table["phase"] == "S").to_numpy(dtype=np.int64)[keep],
-        "weight": weight[keep],
-    }
-    if kind == "ct":
-        if {"travel_time_1", "travel_time_2"} <= set(dt.columns):
-            tt1 = pd.to_numeric(dt["travel_time_1"]).to_numpy(np.float64)
-            tt2 = pd.to_numeric(dt["travel_time_2"]).to_numpy(np.float64)
-            bad = np.flatnonzero(~(np.abs(tt1 - tt2 - values) <= DT_TOLERANCE))
-            if len(bad):
-                raise ValueError(
-                    f"catalog differential times: dt differs from travel_time_1 - "
-                    f"travel_time_2 in {len(bad)} row(s) (first at position "
-                    f"{bad[0]}); drop the travel_time columns after editing dt"
-                )
-            out["travel_time_1"] = tt1[keep]
-            out["travel_time_2"] = tt2[keep]
+    is_cc = (table["kind"] == "cc").to_numpy()
+    phase = (table["phase"] == "S").to_numpy(dtype=np.int64)
+    out = {}
+    for kind in data_kinds(table):
+        rows = keep & (is_cc == (kind == "cc"))
+        columns = {
+            "event_1": e1[rows],
+            "event_2": e2[rows],
+            "station": sta[rows],
+            "phase": phase[rows],
+            "weight": weight[rows],
+        }
+        if kind == "ct":
+            for name in ("travel_time_1", "travel_time_2"):
+                columns[name] = table[name].to_numpy(np.float64)[rows]
         else:
-            out["travel_time_1"] = values[keep]
-            out["travel_time_2"] = np.zeros(int(keep.sum()))
-    else:
-        out["dt"] = values[keep]
-        out["origin_time_correction"] = np.zeros(int(keep.sum()))
+            columns["dt"] = table["dt"].to_numpy(np.float64)[rows]
+            columns["origin_time_correction"] = np.zeros(int(rows.sum()))
+        out[kind] = columns
     return out, dropped
 
 
@@ -566,7 +568,9 @@ __all__ = [
     "Dropped",
     "Inputs",
     "catalog_picks",
+    "checked_differential_times",
     "collect",
+    "data_kinds",
     "differential_time_columns",
     "dt_frame",
     "model_columns",

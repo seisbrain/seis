@@ -1,6 +1,6 @@
 """GrowClust3D on travel-time grids of NonLinLoc (``aseis.nonlinloc``):
-grids computed in NonLinLoc's frames, and ``relocate`` with a 3D velocity
-model, against synthetic truth."""
+grids computed in NonLinLoc's frames and of a 3D velocity model, against
+synthetic truth."""
 
 from __future__ import annotations
 
@@ -8,14 +8,18 @@ import warnings
 
 import numpy as np
 import pytest
-import xarray as xr
 from growclust_helpers import VPVS, heterogeneous_dataset, relative_error, with_arrays
 
 from aseis import examples
 from aseis.core.grid import station_label, travel_time
 from aseis.core.proj import Projection
 from aseis.core.velocity import layered_model, layered_to_grid, velocity_grid
-from aseis.growclust import MissingStationWarning, relocate
+from aseis.growclust import (
+    MissingStationWarning,
+    events_table,
+    relocate,
+    relocate_tables,
+)
 from aseis.nonlinloc import (
     GridFailedWarning,
     travel_time_angle_grids,
@@ -101,7 +105,7 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
             relocate,
             data["catalog"],
             data["stations"],
-            dts,
+            differential_times=dts,
             grids=grids,
             vpvs_factor=VPVS,
         )
@@ -124,7 +128,7 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
         vp=5500.0 + 0.05 * DEPTH[2:],
         vs=(5500.0 + 0.05 * DEPTH[2:]) / VPVS,
     )
-    cat1 = relocate(data["catalog"], data["stations"], dts, one_d)
+    cat1 = relocate(data["catalog"], data["stations"], one_d, differential_times=dts)
     o = [e.preferred_origin() for e in cat1]
     x1, y1 = projection.to_xy(
         np.array([v.latitude for v in o]), np.array([v.longitude for v in o])
@@ -157,24 +161,30 @@ def cluster_error(cat, res, truth, projection):
     )
 
 
+def model_grids(inventory, model, **kw) -> dict:
+    """NonLinLoc's travel-time grids of a 3D model for the GrowClust3D
+    relocation."""
+    return travel_time_grids(inventory, model, **kw)
+
+
 def test_a_three_d_velocity_model():
-    """``velocity_model=<3D Dataset>`` (the ``synthetic3d`` example, picks
-    from NonLinLoc's grids of that model): travel-time grids of the model
-    by NonLinLoc, then GrowClust3D, recovers the truth at least as well as
-    the layered model it was made from, through the same solver on the
-    same nodes and GrowClust3D, and better than that model's 1D tables and
-    GrowClust. Measured RMS of the clustered events' centroid-relative
-    errors: 294 m (67 m horizontally; P residual RMS 33 ms), against
-    297 m (105 m; 38 ms) for the sampled layered model and 353 m
-    (107 m; 43 ms) for the 1D path."""
+    """The grids of a 3D model (the ``synthetic3d`` example, picks from
+    NonLinLoc's grids of that model) by NonLinLoc, then GrowClust3D,
+    recover the truth at least as well as the layered model it was made
+    from, through the same solver on the same nodes and GrowClust3D, and
+    better than that model's 1D tables and GrowClust. Measured RMS of the
+    clustered events' centroid-relative errors: 294 m (67 m horizontally;
+    P residual RMS 33 ms), against 297 m (105 m; 38 ms) for the sampled
+    layered model and 353 m (107 m; 43 ms) for the 1D path."""
     ex = examples.load("synthetic3d")
     one_d = examples.load("synthetic").model
     projection = Projection.from_string(ex.model.attrs["projection"])
-    args = (ex.catalog, ex.inventory, ex.differential_times)
+    args, dts = (ex.catalog, ex.inventory), ex.differential_times
+    grids = model_grids(ex.inventory, ex.model)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        cat3, res3 = with_arrays(relocate, *args, ex.model)
-    cat1, res1 = with_arrays(relocate, *args, one_d)
+        cat3, res3 = with_arrays(relocate, *args, differential_times=dts, grids=grids)
+    cat1, res1 = with_arrays(relocate, *args, one_d, differential_times=dts)
     m = ex.model
     sampled = layered_to_grid(
         one_d,
@@ -184,7 +194,12 @@ def test_a_three_d_velocity_model():
         projection,
         spacing=1000.0,
     )
-    cats, ress = with_arrays(relocate, *args, sampled)
+    cats, ress = with_arrays(
+        relocate,
+        *args,
+        differential_times=dts,
+        grids=model_grids(ex.inventory, sampled),
+    )
     assert res3["settings"]["datum"] == "zero"
     np.testing.assert_array_equal(
         res3["events"]["cluster_size"], res1["events"]["cluster_size"]
@@ -197,78 +212,97 @@ def test_a_three_d_velocity_model():
     assert res3["summary"]["rms_p"] < 0.95 * ress["summary"]["rms_p"]
     assert err3 < 0.9 * err1 and h3 < 0.75 * h1, (err3, err1, h3, h1)
     assert res3["summary"]["rms_p"] < 0.85 * res1["summary"]["rms_p"]
-    # The same as the model's grids given as grids (Datasets of time and
-    # angles, whose times are used).
-    grids = travel_time_angle_grids(ex.inventory, ex.model)
-    assert all(isinstance(g, xr.Dataset) for g in grids.values())
-    _, again = with_arrays(relocate, *args, grids=grids)
+    # The same with Datasets of time and angles, whose times are used.
+    again = travel_time_angle_grids(ex.inventory, ex.model)
+    _, res = with_arrays(relocate, *args, differential_times=dts, grids=again)
     for name in ("latitude", "longitude", "depth"):
-        np.testing.assert_array_equal(again["events"][name], res3["events"][name])
-    # A P-only model gives P grids alone (S from vpvs_factor).
-    p_only = ex.model.drop_vars("vs")
-    relocate(*args, p_only)
-    # The model fixes the frame; another projection is refused.
+        np.testing.assert_array_equal(res["events"][name], res3["events"][name])
+    # Without one station's data, the grids of the stations used only
+    # (labels=) give what all grids give.
+    fewer = dts[dts["station"] != dts["station"].iloc[0]]
+    used = set(fewer["station"])
+    labels = sorted({k[0] for k in grids if k[0].split("_")[1] in used})
+    assert len(labels) < len({k[0] for k in grids})
+    subset = model_grids(ex.inventory, ex.model, labels=labels)
+    _, want = with_arrays(relocate, *args, differential_times=fewer, grids=grids)
+    _, got = with_arrays(relocate, *args, differential_times=fewer, grids=subset)
+    for name in ("latitude", "longitude", "depth"):
+        np.testing.assert_array_equal(got["events"][name], want["events"][name])
+    # The grids fix the frame; another projection is refused, as are the
+    # options of 1D tables.
     other = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 10")
     with pytest.raises(ValueError, match="differs from the relocation projection"):
-        relocate(*args, ex.model, projection=other)
+        relocate(*args, differential_times=dts, grids=grids, projection=other)
     with pytest.raises(ValueError, match="min_ray_parameter"):
-        relocate(*args, ex.model, min_ray_parameter=0.1e-3)
+        relocate(*args, differential_times=dts, grids=grids, min_ray_parameter=0.1e-3)
     # A station outside the model: NonLinLoc's warning, then this module's.
     moved = ex.inventory.copy()
     north(moved[0][0], 1.0)
     name = f"{moved[0].code}.{moved[0][0].code}"
-    with (
-        pytest.warns(GridFailedWarning, match=station_label(*name.split("."))),
-        pytest.warns(MissingStationWarning, match=f": {name}$"),
-    ):
-        relocate(ex.catalog, moved, ex.differential_times, ex.model)
+    with pytest.warns(GridFailedWarning, match=station_label(*name.split("."))):
+        partial = model_grids(moved, ex.model)
+    with pytest.warns(MissingStationWarning, match=f": {name}$"):
+        relocate(ex.catalog, moved, differential_times=dts, grids=partial)
 
 
 def test_no_station_inside_a_three_d_model():
     """No station inside the model, or no differential times: nothing
-    relocated, in the model's frame."""
+    relocated, in the model's frame (given: no grid in use gives it)."""
     ex = examples.load("synthetic3d")
+    frame = ex.model.attrs["projection"]
     far = ex.inventory.copy()
     for s in far[0]:
         north(s, 2.0)
-    with (
-        pytest.warns(GridFailedWarning),
-        pytest.warns(MissingStationWarning, match="16 station"),
-    ):
-        _, res = with_arrays(relocate, ex.catalog, far, ex.differential_times, ex.model)
+    with pytest.warns(GridFailedWarning):
+        assert model_grids(far, ex.model) == {}
+    with pytest.raises(ValueError, match="no station has travel-time grids"):
+        relocate(ex.catalog, far, differential_times=ex.differential_times, grids={})
+    with pytest.warns(MissingStationWarning, match="16 station"):
+        _, res = with_arrays(
+            relocate,
+            ex.catalog,
+            far,
+            differential_times=ex.differential_times,
+            grids={},
+            projection=frame,
+        )
     assert (res["events"]["cluster_size"] == 1).all()
     empty = ex.differential_times.iloc[:0]
-    _, res = with_arrays(relocate, ex.catalog, ex.inventory, empty, ex.model)
+    grids = model_grids(ex.inventory, ex.model, phases=("P",))
+    _, res = with_arrays(
+        relocate,
+        ex.catalog,
+        ex.inventory,
+        differential_times=empty,
+        grids=grids,
+        projection=frame,
+    )
     assert (res["events"]["cluster_size"] == 1).all()
 
 
-def test_three_d_model_checks():
-    """The model and its frame are checked before any work, also without
-    differential times; stations the differential times do not use are not
-    computed (one far outside the model does not warn)."""
+def test_a_three_d_velocity_model_is_refused(tmp_path):
+    """A 3D velocity model, given or as a file, is refused before any work,
+    naming the grids that replace it; GrowClust3D's reading of the model's
+    frame works on its grids."""
     ex = examples.load("synthetic3d")
-    args = (ex.catalog, ex.inventory, ex.differential_times.iloc[:0])
-    other = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 10")
-    with pytest.raises(ValueError, match="differs from the relocation projection"):
-        relocate(*args, ex.model, projection=other)
-    for bad, match in (
-        (xr.Dataset(), "vp"),
-        (
-            ex.model.isel(depth=slice(0, None, 2)).assign_attrs(ex.model.attrs),
-            "cubic|spacing",
-        ),
-    ):
+    args, dts = (ex.catalog, ex.inventory), ex.differential_times
+    path = tmp_path / "model.nc"
+    ex.model.to_netcdf(path)
+    match = "GrowClust supports 1D velocity models only; .*travel_time_grids.*grids="
+    for model in (ex.model, path, str(path)):
         with pytest.raises(ValueError, match=match):
-            relocate(*args, bad)
-    # GrowClust3D's reading of the model's frame, given as the projection.
+            relocate(*args, model, differential_times=dts.iloc[:0])
+        with pytest.raises(ValueError, match=match):
+            relocate_tables(events_table(ex.catalog), ex.inventory, model,
+                            differential_times=dts)  # fmt: skip
     legacy = Projection.from_string(ex.model.attrs["projection"]).with_proj_ellipsoid()
-    relocate(*args, ex.model, projection=legacy, legacy_growclust=True)
-    far = ex.inventory.copy()
-    extra = far[0][0].copy()
-    extra.code = "FAR"
-    for c in (extra, *extra):
-        c.latitude = -60.0
-    far[0].stations.append(extra)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        relocate(ex.catalog, far, ex.differential_times, ex.model)
+    grids = model_grids(ex.inventory, ex.model, phases=("P",))
+    _, res = with_arrays(
+        relocate,
+        *args,
+        differential_times=dts,
+        grids=grids,
+        projection=legacy,
+        legacy_growclust=True,
+    )
+    assert (res["events"]["cluster_size"] > 1).any()

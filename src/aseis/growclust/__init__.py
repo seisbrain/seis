@@ -7,8 +7,8 @@ differential times) and returns a result table; `relocate()` wraps it
 for catalogs (ObsPy, obsplus pydantic, or the shared event tables of
 `aseis.core.tables`); `relocate_arrays()` takes numpy arrays.
 GrowClust3D takes travel-time grids of `aseis.core.grid` (e.g. from
-`aseis.nonlinloc.travel_time_grids()`, in the frame of their
-`aseis.core.proj.Projection`) or a 3D velocity model.
+`aseis.nonlinloc.travel_time_grids()` of a 3D velocity model, in the
+frame of their `aseis.core.proj.Projection`).
 `aseis.growclust.io` reads GrowClust's own input files into those
 tables. Lengths are in m and velocities in m/s throughout (tables,
 catalogs, arrays and keywords).

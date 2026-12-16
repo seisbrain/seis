@@ -63,6 +63,8 @@ The algorithm is ported routine by routine. This file lists every deliberate dif
 
 18. **Hand-made tables and models are validated.** `relocate_with_tables` and `parse_table` check that tables are regular grids of at least 2 x 2 nodes with finite non-negative times and that P and S share a grid. `travel_time` returns `None` on tables with fewer than 2 x 2 nodes or a wrong number of times; it does not recheck spacing or values, so an unvalidated irregular table is interpolated as if regular. `TravelTimeTable::build` validates its fine model (`FineModel::validate`) and grid. The original only reads tables and models it wrote. Tests: `src/velocity.rs::tests::hand_made_tables_are_validated`, `src/velocity.rs::tests::table_build_validates_its_inputs`.
 
+19. **Station elevation from an inventory.** The station list holds one elevation per station code. `seis.locate.growclust.relocate` and `relocate_tables` give it the elevation of the station's first listed channel less that channel's burial depth (the sensor's elevation, seis's receiver rule, `seis.core.stations.receiver_elevation`), which also sets the mean-elevation datum, and warn (`StationPositionWarning`) when the station's channels or epochs are at different positions; the crate is unchanged. Before, the burial depth was ignored. Test: `tests/core/test_program_contract.py::test_receivers_are_at_the_sensor`.
+
 ### Velocity models
 
 19. **Radius models.** `vzmodel_type = 2` (radius instead of depth) does not work in the original (`VZFILLIN` interpolates in depth on radius values). The port converts radius to depth (`depth = 6371 - radius`) before interpolating; type 3 is accepted as an alias of type 1, as in the original. Test: `src/velocity.rs::tests::radius_models_are_converted_to_depth`.

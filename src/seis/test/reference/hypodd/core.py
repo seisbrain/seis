@@ -25,7 +25,12 @@ import xarray as xr
 
 from seis.core import tables as T
 from seis.core._relative import check_differential_times, event_numbers, station_codes
-from seis.core.stations import StationsLike, station_table
+from seis.core.stations import (
+    StationsLike,
+    channel_table,
+    first_channels,
+    receiver_elevation,
+)
 from seis.locate.hypodd import DEFAULTS
 from seis.test.reference import km_model
 from seis.test.reference._programs import ProgramError, run_program
@@ -501,10 +506,11 @@ def relocate(
             f"the HypoDD build's SVD takes at most {MAX_SVD_EVENTS} events"
         )
     opt["solver"] = solver
-    stas = station_table(stations)
+    stas = first_channels(channel_table(stations))
     keys = list(zip(stas["network"], stas["station"], strict=True))
     codes = station_codes(keys, 7)
-    elevation = stas["elevation"].to_numpy(dtype=np.float64) + datum * 1000.0
+    # the receivers' elevations, as the port gives them
+    elevation = receiver_elevation(stas) + datum * 1000.0
     with working_directory(workdir) as wd:
         _write(
             wd,

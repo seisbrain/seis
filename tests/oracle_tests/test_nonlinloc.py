@@ -544,7 +544,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
-        port = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+        port, _ = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
     obs = nll.parse_obs(tmp_path / "seis.obs")
     event = np.repeat(np.arange(len(obs["offsets"]) - 1), np.diff(obs["offsets"]))
     reference = {
@@ -597,7 +597,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
         warnings.simplefilter("ignore")
         ref = reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
         out = nll.locate(cat, ds.inventory, ds.model)
-        port = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+        port, _ = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
     for located in (ref, out):
         assert located[0].preferred_origin_id != old.resource_id
         assert located[0].preferred_origin().time.year != 1500

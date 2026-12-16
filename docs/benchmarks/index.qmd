@@ -15,6 +15,12 @@ sys.path.insert(0, str(top))
 from benchmarks import plots as bp
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+print(bp.provisional_note())
+```
+
 How long seis takes against the programs it rewrites, on the same inputs and the same machine. Each program's page has the scaling with input size and threads, the numbers, and the raw timings as CSV. Speed is not the only difference: seis also fixes bugs of several originals, and each program's page links to the list in its About note.
 
 ## Summary

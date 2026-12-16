@@ -647,6 +647,23 @@ def _hardware(r: dict) -> str:
     return ", ".join(parts)
 
 
+def provisional_note() -> str:
+    """A callout saying the results are provisional, naming the commits
+    they come from (linked)."""
+    runs = machine()["programs"]
+    full = dict.fromkeys(r.get("commit") or "" for r in runs.values())
+    links = [f"[{c[:7]}]({REPOSITORY}/commit/{c})" for c in full if c]
+    which = ("commits " if len(links) > 1 else "commit ") + " and ".join(links)
+    return (
+        "::: {.callout-note}\n"
+        f"These are provisional results, measured on {which} (see "
+        "[Commit, hardware and software](#commit-hardware-and-software) for "
+        "which program ran on which). Final numbers will follow on the "
+        "release commit.\n"
+        ":::\n"
+    )
+
+
 def run_summary() -> str:
     """The commit (linked) and date of the measurements, and the hardware,
     as Markdown; per program where they differ."""

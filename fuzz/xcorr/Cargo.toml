@@ -32,3 +32,17 @@ path = "fuzz_targets/correlate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "align"
+path = "fuzz_targets/align.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linkage"
+path = "fuzz_targets/linkage.rs"
+test = false
+doc = false
+bench = false

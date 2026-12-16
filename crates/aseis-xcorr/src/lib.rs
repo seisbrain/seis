@@ -32,9 +32,21 @@
 //! Rows run in parallel on the current rayon pool; each depends only on its
 //! own inputs, so results do not depend on the number of threads. Bad data
 //! fails only its row, with a [`Status`].
+//!
+//! # Alignment by similarity
+//!
+//! [`align`] shifts traces to line up their waveforms, following the
+//! dendrogram of their pairwise correlations as Detex does (Derrick
+//! Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause), with
+//! the correlation and peak refinement above; [`linkage`] is the
+//! hierarchical clustering it uses, in SciPy's format. See the module
+//! [`align`] for the method and `PORTING.md` for the differences from
+//! Detex.
 
+pub mod align;
 pub mod correlate;
 pub mod error;
+pub mod linkage;
 pub mod measure;
 
 pub use error::{Result, XcorrError};

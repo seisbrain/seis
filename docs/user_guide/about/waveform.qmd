@@ -6,7 +6,7 @@ Background on `aseis.Trace`, `aseis.Stream` and `aseis.waveform`; to use them, s
 
 ## Based on
 
-ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995.
+ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995. Alignment by similarity follows Detex and @harris2006.
 
 ## How it was made
 
@@ -92,6 +92,78 @@ print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} 
       f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
 ```
 
+### Alignment by similarity
+
+`wf.align_similarity` follows Detex (Derrick Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause), which aligns the events of a cluster along the dendrogram of their correlations before building a subspace detector [@harris2006]. It was written from the method as Detex implements it, not translated.
+
+| Step | How |
+|---|---|
+| Pairs | every pair's correlation maximum and lag within `max_lag`, measured where the traces lie in time: the part of the shorter trace that stays inside the other at every lag, against each equally long piece of the other (the coefficient and the cosine refinement of the differential times above); a peak on the edge, or no positive peak, leaves the pair unmeasured |
+| Dendrogram | hierarchical clustering on `1 - cc` (2 for an unmeasured pair), SciPy's algorithm for each `linkage`; Detex uses single linkage, the default |
+| Clusters | the subtrees joined at `1 - cc` up to `1 - min_cc` (Detex's `ccReq`, 0.5) |
+| Walk | from the leaves, each merge within a cluster moves the cluster not holding the pair's first trace by the lag of the most correlated measured pair across the two, corrected for the shifts already made (Detex's `_updateLags`, after @harris2006, appendix B); the first pair in trace order on ties |
+| Shifts | subsample, applied to start times; each cluster's shifts average zero, and nothing is trimmed |
+| `stack_cc` | each trace's correlation with the mean of the other traces of its cluster, aligned, each demeaned, at unit root mean square and at its nearest whole sample |
+
+Detex rounds its lags to whole samples, breaks ties between equal coefficients at random, pads whole traces with zeros, aligns a station's channels together and trims the aligned waveforms; the full list of differences, with tests, is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-xcorr/PORTING.md). Detex itself was read, not run (it is Python 2-era code); the dendrogram is checked against SciPy and the pair lags against ObsPy (see Validation).
+
+On the synthetic example of the guide (P picks off by 40 ms), the picks leave the true arrivals scattered by tens of milliseconds, and the alignment by similarity by under one:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: twelve event windows at one station, with noisy P picks (as in the guide)"
+# Synthetic windows stand in for your own: two families of events (eight
+# and four) cut at random offsets from their P arrivals, and P picks off by
+# 40 ms (standard deviation).
+import aseis
+import aseis.waveform as wf
+import numpy as np
+import obspy
+import pandas as pd
+
+rng = np.random.default_rng(1)
+t = np.arange(2000) / 100.0
+
+
+def event(x, freq, sign):
+    pulse = sign * np.exp(-((x * freq / 0.8) ** 2)) * np.sin(2 * np.pi * freq * x)
+    coda = np.exp(-np.clip(x, 0, None) / 1.5) * (x > 0) * np.sin(1.4 * np.pi * freq * x)
+    return pulse + 0.4 * coda
+
+
+windows = aseis.Stream()
+rows, arrival_times = [], []
+for k in range(12):
+    start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
+    arrival = rng.uniform(4.0, 8.0)  # true P arrival, s after the window start
+    freq, sign = (4.0, 1.0) if k < 8 else (7.0, -1.0)
+    data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
+    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
+                  starttime=start)
+    windows += aseis.Trace(data, header=header)
+    arrival_times.append(start + arrival)
+    rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
+                     phase_hint="P",
+                     time=pd.Timestamp((start + arrival + rng.normal(0, 0.04)).datetime)))
+picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
+```
+
+```{python}
+by_picks = wf.align_picks(windows, picks)
+filtered = by_picks.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+aligned = wf.align_similarity(filtered, max_lag=0.2)
+offset = np.array([at - obspy.UTCDateTime(p.to_pydatetime())  # true arrival - pick
+                   for at, p in zip(arrival_times, picks.time)])
+shift = np.array([tr.stats.alignment.shift for tr in aligned])
+cluster = np.array([tr.stats.alignment.cluster for tr in aligned])
+for c in np.unique(cluster):
+    k = cluster == c
+    print(f"cluster {c}: arrivals spread {offset[k].std() * 1e3:.0f} ms on the picks, "
+          f"{(offset[k] + shift[k]).std() * 1e3:.1f} ms by similarity")
+```
+
+`wf.align_picks` needs no numerics beyond an exact subtraction of nanosecond times, and is pure Python.
+
 ## Validation
 
 There is no compiled oracle: the tests run ObsPy itself on a copy of the same data, in CI on Linux, macOS and Windows. Tolerances, relative to the largest reference sample:
@@ -107,6 +179,8 @@ There is no compiled oracle: the tests run ObsPy itself on a copy of the same da
 | float32 data | 8 float32 ulps of the largest input | ObsPy computes parts in float32 |
 
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
+
+Alignment by similarity: the dendrogram equals SciPy's `linkage` on the same distances for all four methods (merges and counts exactly, heights to 1e-12), and `fcluster` at `1 - min_cc` gives the same clusters; pair lags and coefficients equal ObsPy's `correlate_template` with the same cosine refinement to 1e-9, and `correlate` with `xcorr_max` gives the same whole-sample lag. Shifted noisy copies are aligned within 2 ms at 100 Hz, picks off by up to 50 ms are refined to under 2 ms, and `stack_cc` equals a stack computed independently with numpy to 1e-9.
 
 ## Differences from ObsPy
 
@@ -153,9 +227,11 @@ Where aseis is not faster:
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows. How the work is scheduled across threads is in [PORTING.md](https://github.com/seisbrain/aseis/blob/main/crates/aseis-waveform/PORTING.md#speed).
 
+Alignment by similarity: 500 traces of 2000 samples (124,750 pairs, `max_lag` 1 s at 100 Hz) take 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage`, which finds whole-sample lags only.
+
 ## Licence and attribution
 
-ObsPy is © The ObsPy Development Team, LGPL-3.0; SciPy and NumPy are © their developers, BSD-3-Clause. The Rust crate `aseis-waveform` names them in its `lib.rs` header and is distributed under aseis's GPL-3.0-only licence.
+ObsPy is © The ObsPy Development Team, LGPL-3.0; SciPy and NumPy are © their developers, BSD-3-Clause. The Rust crate `aseis-waveform` names them in its `lib.rs` header and is distributed under aseis's GPL-3.0-only licence. Detex is © Derrick Chambers, BSD-3-Clause; the crate `aseis-xcorr` credits it in its documentation and `PORTING.md`.
 
 ## Limits
 

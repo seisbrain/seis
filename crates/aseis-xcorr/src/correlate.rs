@@ -86,6 +86,20 @@ impl Plans {
         Self(plans)
     }
 
+    /// Adds the plan for segments of `len` samples if missing (for work
+    /// whose lengths are known only as it goes, with one `Plans` per
+    /// thread).
+    pub fn insert(&mut self, len: usize) {
+        let size = fft_len(len);
+        self.0.entry(size).or_insert_with(|| {
+            let mut planner = RealFftPlanner::<f64>::new();
+            Plan {
+                forward: planner.plan_fft_forward(size),
+                inverse: planner.plan_fft_inverse(size),
+            }
+        });
+    }
+
     fn get(&self, size: usize) -> &Plan {
         // Every length reaching the FFT was planned (an internal invariant).
         &self.0[&size]

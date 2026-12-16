@@ -1,6 +1,6 @@
 [package]
 name = "aseis-xcorr"
-description = "Waveform cross-correlation differential times"
+description = "Waveform cross-correlation: differential times and alignment by similarity"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -104,7 +104,7 @@ reference:
   package: aseis
   sections:
     - title: Waveforms
-      desc: ObsPy's Trace and Stream with their processing methods in Rust, and cross-correlation differential times.
+      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, and trace alignment.
       contents:
         - waveform.Trace
         - waveform.Stream
@@ -113,7 +113,11 @@ reference:
         - waveform.to_obspy
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
+        - waveform.align_picks
+        - waveform.align_similarity
+        - waveform.align_similarity_arrays
         - waveform.MissingWaveformWarning
+        - waveform.UnalignedTraceWarning
         - waveform.WaveformWarning
     - title: Inventories and instrument responses
       desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.

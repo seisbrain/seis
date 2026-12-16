@@ -17,4 +17,12 @@ class MissingWaveformWarning(WaveformWarning, aw.PickSkippedWarning):
     """
 
 
-__all__ = ["MissingWaveformWarning", "WaveformWarning"]
+class UnalignedTraceWarning(WaveformWarning):
+    """
+    Traces left out of `aseis.waveform.align_picks()`: without a pick of
+    the phase in their time span, or with picks of more than one event
+    in it.
+    """
+
+
+__all__ = ["MissingWaveformWarning", "UnalignedTraceWarning", "WaveformWarning"]

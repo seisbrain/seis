@@ -192,7 +192,7 @@ pub struct Measurements {
 
 /// Whole samples of `x` (rounded half away from zero), saturated far
 /// beyond any trace length so that sums of a few never overflow.
-fn samples(x: f64) -> i128 {
+pub(crate) fn samples(x: f64) -> i128 {
     const BIG: f64 = 4_611_686_018_427_387_904.0; // 2^62
     x.round().clamp(-BIG, BIG) as i128
 }
@@ -302,13 +302,13 @@ impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
 }
 
 /// A correlation function of one component of a row.
-struct Function {
-    component: usize,
-    rate: f64,
-    lag: i128,
+pub(crate) struct Function {
+    pub(crate) component: usize,
+    pub(crate) rate: f64,
+    pub(crate) lag: i128,
     /// `(index_1 - c_1) - (index_2 - c_2)`, samples.
-    offset: f64,
-    values: Vec<f64>,
+    pub(crate) offset: f64,
+    pub(crate) values: Vec<f64>,
 }
 
 /// Buffers of one thread.
@@ -343,7 +343,7 @@ impl RowResult {
 }
 
 /// The lag (s) and coefficient at the peak of `f`.
-fn pick(f: &Function, allow_negative: bool) -> std::result::Result<(f64, f64), Status> {
+pub(crate) fn pick(f: &Function, allow_negative: bool) -> std::result::Result<(f64, f64), Status> {
     let v = &f.values;
     let p = peak(v, allow_negative);
     let sign = if p.negative { -1.0 } else { 1.0 };

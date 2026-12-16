@@ -12,9 +12,18 @@
 //! checks them without data. Rows run in parallel on aseis's pool; results
 //! do not depend on the number of threads. Outputs are Rust vectors moved
 //! into numpy.
+//!
+//! ``align`` aligns traces by similarity (``aseis_xcorr::align``): the same
+//! traces and rates (one rate shared by all) and their start times
+//! (float64 s on any common origin), with its own parameters
+//! (``ALIGN_DEFAULTS``, ``check_align_params``).
 
+use std::borrow::Cow;
+
+use aseis_xcorr::align::{self as alignment, MAX_TRACES, PAIR_STATUS};
+use aseis_xcorr::linkage::Method as Linkage;
 use aseis_xcorr::{Combine, MAX_ROWS, Params, Rows, STATUS};
-use numpy::ndarray::{ArrayView2, Axis, Ix1, Ix2, IxDyn};
+use numpy::ndarray::{Array2, ArrayView1, ArrayView2, Axis, Ix1, Ix2, IxDyn};
 use numpy::{Element, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -152,8 +161,112 @@ fn measure<'py>(
     Ok(out)
 }
 
+/// [`Linkage`] by name.
+struct LinkageName(Linkage);
+
+impl From<Linkage> for LinkageName {
+    fn from(l: Linkage) -> Self {
+        Self(l)
+    }
+}
+
+impl From<LinkageName> for Linkage {
+    fn from(l: LinkageName) -> Self {
+        l.0
+    }
+}
+
+impl Setting for LinkageName {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        let text: String = value
+            .extract()
+            .map_err(|_| expected(name, "a str", value))?;
+        Linkage::from_name(&text)
+            .map(Self)
+            .map_err(|e| value_error(format!("{name}: {e}")))
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.name().to_string().put(py)
+    }
+}
+
+settings! { alignment::Params {
+    max_lag, linkage as LinkageName, min_cc,
+} }
+
+/// The parameters of ``align`` from the keywords of `function`, checked.
+fn align_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<alignment::Params> {
+    let mut p = alignment::Params::default();
+    apply(&mut p, params, function)?;
+    p.validate().map_err(value_error)?;
+    Ok(p)
+}
+
+/// Check the keyword parameters of ``align`` without data: ``TypeError``
+/// for an unknown name, ``ValueError`` for a bad value.
+#[pyfunction]
+#[pyo3(signature = (**params))]
+fn check_align_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    align_params(params, "check_align_params").map(drop)
+}
+
+/// A view as a slice, borrowed when contiguous.
+fn slice<'a>(v: ArrayView1<'a, f64>) -> Cow<'a, [f64]> {
+    match v.to_slice() {
+        Some(s) => Cow::Borrowed(s),
+        None => Cow::Owned(v.to_vec()),
+    }
+}
+
+/// Align traces by similarity (see ``aseis_xcorr::align``). Returns a dict
+/// of ``shift`` (s, added to each start time), ``cluster`` (int64),
+/// ``stack_cc``, one value per trace; ``cc``, ``lag`` (s, added to trace
+/// j to align it with trace i) and ``status`` (``ALIGN_STATUS``), one per
+/// pair in SciPy's condensed order; and ``linkage``, the (n - 1, 4) SciPy
+/// linkage matrix on ``1 - cc``. With ``_debug_input_addresses``, also
+/// ``_input_addresses``.
+#[pyfunction]
+#[pyo3(signature = (traces, sampling_rate, starttime, _debug_input_addresses=false, **params))]
+fn align<'py>(
+    py: Python<'py>,
+    traces: &Bound<'py, PyAny>,
+    sampling_rate: &Bound<'py, PyAny>,
+    starttime: &Bound<'py, PyAny>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = align_params(params, "align")?;
+    let mut a = Addresses::new(_debug_input_addresses);
+    let t = Traces::new(traces, sampling_rate, "data")?;
+    let data = t.data(&mut a, "data")?;
+    let start = array_arg::<f64, Ix1>(starttime, "starttime")?;
+    let start = a.view(&start, "starttime")?;
+    // (Checked before a strided array is copied: its length is bounded.)
+    if start.len() != data.len() {
+        return Err(value_error(format!(
+            "starttime has {} values but there are {} traces",
+            start.len(),
+            data.len()
+        )));
+    }
+    let (rates, start) = (slice(t.rates(&mut a)?), slice(start));
+    let out = detach(py, || alignment::align(&data, &rates, &start, &p))?.map_err(value_error)?;
+    let rows: Vec<f64> = out
+        .linkage
+        .iter()
+        .flat_map(|m| [m.a as f64, m.b as f64, m.distance, m.count as f64])
+        .collect();
+    let linkage = Array2::from_shape_vec((out.linkage.len(), 4), rows).map_err(value_error)?;
+    let c = columns!(py, out; shift, cluster, stack_cc);
+    columns!(into c, out.pairs; cc, lag, status);
+    c.put_array("linkage", linkage)?;
+    let dict = c.into_dict();
+    a.attach(&dict)?;
+    Ok(dict)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; measure, check_params);
+    functions!(m; measure, check_params, align, check_align_params);
     let py = m.py();
     m.add("DEFAULTS", dump(py, &Params::default())?)?;
     let status = PyDict::new(py);
@@ -164,5 +277,14 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let limits = PyDict::new(py);
     limits.set_item("max_rows", MAX_ROWS)?;
     m.add("LIMITS", limits)?;
+    m.add("ALIGN_DEFAULTS", dump(py, &alignment::Params::default())?)?;
+    let status = PyDict::new(py);
+    for (code, meaning) in PAIR_STATUS {
+        status.set_item(code as i64, meaning)?;
+    }
+    m.add("ALIGN_STATUS", status)?;
+    let limits = PyDict::new(py);
+    limits.set_item("max_traces", MAX_TRACES)?;
+    m.add("ALIGN_LIMITS", limits)?;
     Ok(())
 }

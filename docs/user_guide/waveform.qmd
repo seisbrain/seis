@@ -257,6 +257,125 @@ hdd.io.write_dt_cc("dt.cc", numbered)                                    # HypoD
 hdd.io.write_dt_cc("xcordata.txt", numbered.assign(weight=numbered.cc))  # GrowClust, tdif_fmt 12
 ```
 
+## Align traces
+
+`wf.align_picks` lines up a stream's traces on their picks, and `wf.align_similarity` on their waveforms. Both take a stream and return a new one: each trace is moved by its start time only, its samples untouched, and `stats.alignment` records the shift (s).
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: twelve event windows at one station, with noisy P picks"
+# Synthetic windows stand in for your own: two families of events (eight
+# and four) cut at random offsets from their P arrivals, and P picks off by
+# 40 ms (standard deviation).
+import aseis
+import numpy as np
+import obspy
+import pandas as pd
+
+rng = np.random.default_rng(1)
+t = np.arange(2000) / 100.0
+
+
+def event(x, freq, sign):
+    pulse = sign * np.exp(-((x * freq / 0.8) ** 2)) * np.sin(2 * np.pi * freq * x)
+    coda = np.exp(-np.clip(x, 0, None) / 1.5) * (x > 0) * np.sin(1.4 * np.pi * freq * x)
+    return pulse + 0.4 * coda
+
+
+windows = aseis.Stream()
+rows = []
+for k in range(12):
+    start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
+    arrival = rng.uniform(4.0, 8.0)  # true P arrival, s after the window start
+    freq, sign = (4.0, 1.0) if k < 8 else (7.0, -1.0)
+    data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
+    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
+                  starttime=start)
+    windows += aseis.Trace(data, header=header)
+    rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
+                     phase_hint="P",
+                     time=pd.Timestamp((start + arrival + rng.normal(0, 0.04)).datetime)))
+picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
+```
+
+### Align on picks
+
+Each trace's pick moves to `UTCDateTime(0)`, so its times become seconds from the pick (`tr.times("timestamp")`); `reference_time=` picks another time. Picks come from a catalog or a pick table, matched to the traces by station (and location and channel where the pick has them) and by the time span of the trace:
+
+```{python}
+import aseis.waveform as wf
+
+by_picks = wf.align_picks(windows, picks, phase="P")
+print(by_picks[0].stats.alignment)
+cut = by_picks.trim(obspy.UTCDateTime(0) - 2, obspy.UTCDateTime(0) + 6)  # 2 s before to 6 s after
+```
+
+Traces without a pick in their time span, or with picks of more than one event, are left out with one `UnalignedTraceWarning`.
+
+### Align by similarity
+
+Similar waveforms are lined up by cross-correlation, the most similar first. Filter before (zero phase keeps the arrivals in place), and put traces of different events on one time axis first, as `align_picks` does: lags are searched within `max_lag` of where the traces lie.
+
+```{python}
+filtered = by_picks.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+aligned = wf.align_similarity(filtered, max_lag=0.2)
+for tr in aligned[:3]:
+    a = tr.stats.alignment
+    print(f"shift {a.shift:+.3f} s  cluster {a.cluster}  stack cc {a.stack_cc:.2f}")
+```
+
+`cluster` numbers the groups of similar traces: groups whose correlation stays below `min_cc` (0.5) are not aligned to each other. `stack_cc` is a trace's correlation with the others of its group, aligned; a low one flags a trace that does not belong.
+
+To move the unfiltered traces by the same shifts:
+
+```{python}
+shifted = by_picks.copy()
+for tr, done in zip(shifted, aligned):
+    tr.stats.starttime += done.stats.alignment.shift
+```
+
+```{python}
+import matplotlib.pyplot as plt
+
+fig, axes = plt.subplots(1, 2, figsize=(7, 4), sharey=True, layout="constrained")
+for ax, stream, title in ((axes[0], filtered, "On picks"), (axes[1], aligned, "By similarity")):
+    for k, tr in enumerate(stream):
+        ax.plot(tr.times("timestamp"), tr.data / abs(tr.data).max() - k, lw=0.8,
+                color=f"C{tr.stats.alignment.get('cluster', 0)}")
+    ax.set(xlim=(-0.5, 1.5), title=title, xlabel="Time from the pick (s)")
+axes[0].set_yticks([])
+plt.show()
+```
+
+### Plot the dendrogram
+
+`wf.align_similarity_arrays` runs the same alignment on arrays and also returns each pair's correlation and lag and the dendrogram, as a SciPy linkage matrix:
+
+```{python}
+from scipy.cluster.hierarchy import dendrogram
+
+start = filtered[0].stats.starttime
+out = wf.align_similarity_arrays(
+    [tr.data for tr in filtered], 100.0,
+    [tr.stats.starttime - start for tr in filtered],  # start times, s
+    max_lag=0.2,
+)
+fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
+dendrogram(out["linkage"], labels=list(picks.event_id), color_threshold=1 - 0.5, ax=ax)
+ax.set_ylabel("1 - cc")
+plt.show()
+```
+
+| Keyword | Default | Use |
+|---|---|---|
+| `max_lag` | 1.0 s | Largest shift searched between two traces. Traces must overlap by more than twice it |
+| `min_cc` | 0.5 | Groups join, and are aligned, only above this correlation |
+| `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy |
+
+: `wf.align_similarity` keywords {tbl-colwidths="[16,16,68]"}
+
+All options: [`aseis.waveform.align_picks`](../reference/waveform.align_picks.qmd), [`aseis.waveform.align_similarity`](../reference/waveform.align_similarity.qmd). How the alignment follows the dendrogram, after Detex: [About waveform processing](about/waveform.qmd#alignment-by-similarity).
+
 ## Coming from ObsPy
 
 | ObsPy | aseis |

@@ -21,6 +21,7 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _objects as O
 from seis.core import _relative as relative
 from seis.core import select, times
 from seis.core import tables as T
@@ -532,3 +533,110 @@ class TestNaiveDatetimes:
                 assert n == np.iinfo(np.int64).min
             else:
                 assert n == i
+
+
+class TestObsPyMakers:
+    """seis makes ObsPy resource ids, errors and attribute dicts by giving
+    them their state directly (`seis.core._objects`), checked once against
+    ObsPy's own code, which is used otherwise."""
+
+    def test_new_ids_are_random_uuids(self):
+        import uuid
+
+        ids = O.new_ids("pick", 500)
+        assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
+        for s in ids:
+            head, text = s.rsplit("/", 1)
+            u = uuid.UUID(text)
+            assert head == "smi:local/seis/pick" and str(u) == text
+            assert u.version == 4 and u.variant == uuid.RFC_4122
+
+    def test_makers_agree_with_obspy_or_are_not_used(self):
+        assert O._agree()
+        assert O._makers(True)[0] is O.obspy_rid is O._obspy_rid
+        assert not O._agree(bind=lambda rid, obj: None)
+        assert not O._agree(error=lambda *a: ev.QuantityError(1.0))
+
+        def broken(_):
+            raise AttributeError("another ObsPy")
+
+        assert not O._agree(make=broken)
+        slow = O._makers(False)
+        assert slow[0] is ev.ResourceIdentifier and slow[3] is ev.QuantityError
+
+    def test_slow_makers_build_the_same_catalog(self, monkeypatch):
+        from seis.examples import make_synthetic
+
+        cat = make_synthetic(n_events=2, seed=1).catalog
+        tables = T.to_tables(cat)
+        fast = T.to_obspy(tables)
+        names = ("obspy_rid", "obspy_rids", "obspy_bind", "obspy_error")
+        for name, maker in zip(
+            (*names, "obspy_attribs"), O._makers(False), strict=True
+        ):
+            monkeypatch.setattr(O, name, maker)
+        slow = T.to_obspy(tables)
+        assert slow == fast == cat
+        for out in (slow, fast):
+            for event in out:
+                picks = {id(p) for p in event.picks}
+                for origin in event.origins:
+                    for a in origin.arrivals:
+                        assert id(a.pick_id.get_referred_object()) in picks
+
+    def test_bind_of_scoped_and_prefixed_ids_is_obspys(self):
+        class Thing:
+            pass
+
+        parent, obj, other = Thing(), Thing(), Thing()
+        scoped = ev.ResourceIdentifier("smi:local/seis/test/scoped", parent=parent)
+        prefixed = ev.ResourceIdentifier(prefix="smi:local/seis/test")
+        for rid in (scoped, prefixed):
+            O._obspy_bind(rid, obj)
+            assert rid.get_referred_object() is obj
+        plain = O._obspy_rid("smi:local/seis/test/plain")
+        O._obspy_bind(plain, other)
+        assert (
+            ev.ResourceIdentifier("smi:local/seis/test/plain").get_referred_object()
+            is other
+        )
+
+    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
+    def test_new_each_is_new_of_each_row(self, output):
+        k = O.kit(output)
+        rids = k.rids(["smi:local/a/1", "smi:local/a/2"])
+        columns = {
+            "resource_id": rids,
+            "pick_id": k.rids(["smi:local/p/1", None]),
+            "phase": ["P", "S"],
+            "takeoff_angle_errors": [None, k.new("QuantityError", uncertainty=2.0)],
+            "time_residual": [0.1, None],
+        }
+        rows = [
+            dict(zip(columns, r, strict=True))
+            for r in zip(*columns.values(), strict=True)
+        ]
+        got = k.new_each("Arrival", columns)
+        want = [k.new("Arrival", **row) for row in rows]
+        assert got == want
+        assert [a.resource_id.id for a in got] == ["smi:local/a/1", "smi:local/a/2"]
+        if output == "obspy":
+            assert [r.get_referred_object() for r in rids] == got
+            assert got[0].takeoff_angle_errors == ev.QuantityError()
+            assert got[1].takeoff_angle_errors.uncertainty == 2.0
+
+    def test_nothing_is_by_identity(self):
+        class Loud:
+            def __eq__(self, other):
+                raise AssertionError("compared")
+
+            __hash__ = object.__hash__
+
+        assert O._nothing([None, None]) and O._all_none([None], [])
+        assert not O._nothing([None, Loud()])
+        assert not O._all_none([None], [Loud()])
+        assert O._has_values([[None, Loud(), None], [None, None, 1.0]]) == [
+            False,
+            True,
+            True,
+        ]

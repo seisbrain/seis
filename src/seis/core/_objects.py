@@ -948,7 +948,7 @@ class PydanticKit:
 # lookups in its registry per id, and QuantityError and AttribDict a
 # setter per field: most of the time of building large catalogs. The
 # makers below give the objects the same state (``__dict__`` and registry
-# entries) directly. `_FAST` checks once, on probe objects, that they
+# entries) directly. `_agree()` checks once, on probe objects, that they
 # agree with ObsPy's own code; otherwise (another ObsPy) ObsPy's is used.
 
 _RID = _ev.ResourceIdentifier
@@ -1066,13 +1066,16 @@ def _slow_bind(rid, obj) -> None:
     rid.set_referred_object(obj, warn=False)
 
 
-_FAST = _agree()
+def _makers(fast: bool) -> tuple:
+    """The makers of resource ids, bindings, errors and attribute dicts:
+    ours if ``fast``, else ObsPy's own."""
+    if fast:
+        return _obspy_rid, _obspy_rids, _obspy_bind, _obspy_error, _obspy_attribs
+    return _RID, _slow_rids, _slow_bind, _QE, AttribDict
+
+
 #: The makers used: ours where they agree with ObsPy's, else ObsPy's.
-obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = (
-    (_obspy_rid, _obspy_rids, _obspy_bind, _obspy_error, _obspy_attribs)
-    if _FAST
-    else (_RID, _slow_rids, _slow_bind, _QE, AttribDict)
-)
+obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = _makers(_agree())
 
 
 class ObsPyKit:

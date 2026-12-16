@@ -273,8 +273,8 @@ def test_outputs_are_moved_not_copied():
     owns_nothing(_hyp.read_archive((TESTONE / "testone.arc").read_text()))
     assert out["quality"].type == pa.large_string()
     low = locate_arrays(**data, p_model=model)
-    # The binding's letters, wrapped as pandas str without a copy.
-    assert isinstance(low["quality"].dtype, pd.StringDtype)
+    # The binding's letters, passed on as its pyarrow strings.
+    assert low["quality"].type == pa.large_string()
     residual = low["pick_residual"]
     assert residual.flags.owndata is False and residual.base is not None
 

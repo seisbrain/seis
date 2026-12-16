@@ -324,7 +324,7 @@ def locate_arrays(
         computes them), n_weighted, n_s_weighted, n_valid, gap
         (degrees), min_distance (m), iterations, n_free, remark (``" "``,
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
-        (``"A"`` to ``"D"``, blank when not located) as pandas ``str`` arrays,
+        (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
         stopped_far (iterations stopped because the second closest station
         was beyond ``d2far``) and trial_depth (m, model depth). Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
@@ -368,6 +368,11 @@ def locate_arrays(
 
     Arrays of the right dtype (float64, int64) are used without copying,
     and the models are shared, not copied.
+
+    Text columns are pyarrow string arrays, as in every seis array result:
+    ``pd.array(a, dtype="str")`` gives pandas strings, ``a.to_pylist()`` a
+    list and ``a[i].as_py()`` one ``str``; a pyarrow scalar never equals a
+    ``str``.
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
     f, i = np.float64, np.int64
@@ -399,8 +404,6 @@ def locate_arrays(
         **{k: v for k, v in options.items() if v is not None},
         **settings,
     )
-    for key in ("remark", "quality"):
-        out[key] = pd.array(out[key], dtype="str")
     return out
 
 
@@ -771,8 +774,8 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
         "error_azimuth": out["error_axis_azimuth"][located],
         "error_dip": out["error_axis_dip"][located],
         "error_length": out["error_axis_length"][located],
-        "remark": out["remark"][located],
-        "quality": out["quality"][located],
+        "remark": pd.array(out["remark"], dtype="str")[located],
+        "quality": pd.array(out["quality"], dtype="str")[located],
     }
     readings = {
         "event": event[rows],

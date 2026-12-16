@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import obspy
 import pandas as pd
+import pyarrow as pa
 import pytest
 from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
@@ -238,7 +239,11 @@ def test_locate_arrays_with_trials_and_fixes():
         trial_fix=[1, 0, 2],
     )
     np.testing.assert_array_equal(out["status"], [0, 0, 0])
-    assert isinstance(out["remark"].dtype, pd.StringDtype)
+    # text as pyarrow strings, as in every array result (finding 29)
+    for key in ("remark", "quality"):
+        assert isinstance(out[key], pa.Array) and pa.types.is_large_string(
+            out[key].type
+        )
     assert out["remark"].tolist() == ["-", " ", "X"]
     assert out["quality"].tolist() == ["B", "A", "C"]
     assert out["model_depth"][0] == pytest.approx(8000.0)

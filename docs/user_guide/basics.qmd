@@ -100,7 +100,7 @@ import seis.locate.hypoinverse as hypo
 located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8000.0, min_stations=6)
 ```
 
-`None` takes the program's default from its `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
+`None` takes the program's default from its `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read. A `**extra` in a signature takes no other keywords: it only lets the original program's names fail with a hint naming the keyword to use.
 
 ## Names and units
 

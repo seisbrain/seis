@@ -244,6 +244,10 @@ def relocate(
     legacy_growclust : bool, default False
         GrowClust3D: read grid projections as GrowClust3D does (see
         `seis.locate.growclust.relocate_tables()`).
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------

@@ -544,6 +544,10 @@ def relocate_arrays(
         Elevation (m above sea level) of the top of the tables, or
         ``"zero"`` (the default, sea level) or ``"stations"`` (the mean
         elevation of the stations that the differential times use).
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------

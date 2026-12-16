@@ -1511,6 +1511,10 @@ def locate(
         Random seed of the pdf samples (see Notes).
     legacy_nonlinloc : bool, default False
         Reproduce the original's defects, as in `locate_arrays()`.
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------

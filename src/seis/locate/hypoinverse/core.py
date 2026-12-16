@@ -645,6 +645,10 @@ def locate(
         Lowest station elevation used for the depth datum (m) [GEO].
     legacy_hypoinverse141 : bool, default False
         Reproduce Hypoinverse 1.41's precision accidents and bugs.
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------

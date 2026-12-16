@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 import warnings
@@ -717,15 +718,14 @@ def test_table_and_type_errors(dataset):
         hypodd.relocate_tables(tables, stations, 1, **kw)
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
         hypodd.travel_times(1, "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
-    with pytest.raises(ValueError, match="inplace=True modifies the input"):
-        hypodd.relocate(tables.as_dict(), stations, m, inplace=True, **kw)
+    with pytest.raises(TypeError, match="inplace"):
+        hypodd.relocate(tables, stations, m, inplace=True, **kw)
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate(
             tables, stations, m, differential_times=pd.DataFrame({"event_id_1": []})
         )
 
 
-@pytest.mark.parametrize("inplace", [False, True])
 @pytest.mark.parametrize(
     ("kw", "error", "match"),
     [
@@ -743,16 +743,12 @@ def test_table_and_type_errors(dataset):
         (dict(use_catalog=False), TypeError, "unexpected keyword"),
     ],
 )
-def test_parameters_are_checked_before_the_catalog_is_read(
-    dataset, inplace, kw, error, match
-):
+def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, match):
     """Every parameter error is raised before the catalog is read (the
     sentinel fails on any read of ``.events``)."""
     kw = dict(differential_times=NO_DT) | kw
     with pytest.raises(error, match=match):
-        hypodd.relocate(
-            Unreadable(), dataset.inventory, dataset.model, inplace=inplace, **kw
-        )
+        hypodd.relocate(Unreadable(), dataset.inventory, dataset.model, **kw)
     with pytest.raises(error, match=match):
         hypodd.relocate_tables(Unreadable(), dataset.inventory, dataset.model, **kw)
 
@@ -779,16 +775,16 @@ def _list_lengths(catalog):
 
 
 @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_inplace_and_shallow_copies(dataset, kind):
+def test_unchanged_input_and_shallow_copies(dataset, kind):
     """Results share unchanged objects with the input; deepcopy to edit
-    them. Without ``inplace`` the input is unchanged; with it, the input
-    itself gets the origins."""
+    them. The input equals a deep copy taken before the call."""
     from seis.core.tables import to_pydantic
 
     catalog = dataset.catalog.copy()
     if kind == "pydantic":
         catalog = to_pydantic(catalog)
     inputs = list(catalog.events)
+    deep = copy.deepcopy(catalog)
     before = [len(e.origins) for e in inputs]
     lengths = _list_lengths(catalog)
     preferred = [str(e.preferred_origin_id) for e in inputs]
@@ -799,7 +795,7 @@ def test_inplace_and_shallow_copies(dataset, kind):
         a is not b and a.origins is not b.origins and a.picks is not b.picks
         for a, b in zip(out.events, inputs, strict=True)
     )
-    assert _list_lengths(catalog) == lengths
+    assert _list_lengths(catalog) == lengths and catalog == deep
     assert [str(e.preferred_origin_id) for e in inputs] == preferred
     assert all(len(e.origins) == n + 1 for e, n in zip(out.events, before, strict=True))
     assert all(
@@ -814,42 +810,20 @@ def test_inplace_and_shallow_copies(dataset, kind):
         for value in vars(obj).values():
             if isinstance(value, list):
                 value.append(None)
-    assert _list_lengths(catalog) == lengths
-    # In place: the same catalog gets the origins.
-    same = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model, inplace=True)
-    assert same is catalog
-    assert all(len(e.origins) == n + 1 for e, n in zip(inputs, before, strict=True))
-    assert all(
-        str(e.preferred_origin_id) == str(e.origins[-1].resource_id) for e in inputs
-    )
-    # Parameter errors come before any change.
-    with pytest.raises(ValueError, match="solver"):
-        hypodd.relocate(
-            catalog,
-            dataset.inventory,
-            dataset.model,
-            differential_times=NO_DT,
-            inplace=True,
-            solver="qr",
-        )
-    assert all(len(e.origins) == n + 1 for e, n in zip(inputs, before, strict=True))
+    assert _list_lengths(catalog) == lengths and catalog == deep
 
 
-def test_inplace_tables(dataset):
-    """Event tables in place: the tables themselves get the rows."""
+def test_tables_are_unchanged(dataset):
+    """Event tables in: new tables out, the input's as they were."""
     from seis.core.tables import to_tables
 
     tables = to_tables(dataset.catalog)
+    frames = copy.deepcopy(tables.as_dict())
     n = len(tables.origins)
-    copy = dd(hypodd.relocate, tables, dataset.inventory, dataset.model)
-    assert copy is not tables and len(tables.origins) == n
-    assert len(copy.origins) == 2 * n
-    same = dd(hypodd.relocate, tables, dataset.inventory, dataset.model, inplace=True)
-    assert same is tables and len(tables.origins) == 2 * n
-    pd.testing.assert_frame_equal(
-        same.origins.drop(columns=["resource_id", "creation_time"]),
-        copy.origins.drop(columns=["resource_id", "creation_time"]),
-    )
+    out = dd(hypodd.relocate, tables, dataset.inventory, dataset.model)
+    assert out is not tables and len(out.origins) == 2 * n
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
 
 
 # Migration onto the shared core (see "Migration onto the shared core" in
@@ -1200,7 +1174,7 @@ def test_relocate_docstrings_share_their_sections():
     they must stay identical, and name every parameter of the signature."""
     df, obj = _doc_parameters(hypodd.relocate_tables), _doc_parameters(hypodd.relocate)
     # (relocate_tables takes an events table too, as GrowClust's does.)
-    own = ("inplace", "catalog")
+    own = ("catalog",)
     assert {k: v for k, v in obj.items() if k.split(" : ")[0] not in own} == {
         k: v for k, v in df.items() if k.split(" : ")[0] != "catalog"
     }
@@ -1211,7 +1185,7 @@ def test_relocate_docstrings_share_their_sections():
     a, b = _doc_sections(hypodd.relocate_tables), _doc_sections(hypodd.relocate)
     for title in ("Raises", "Warns"):
         assert a[title] == b[title], title
-    # relocate adds a paragraph on inplace, and an example.
+    # relocate adds a paragraph on its results, and an example.
     assert b["Notes"].startswith(a["Notes"] + "\n\n")
     sections = ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
     assert list(a) == sections

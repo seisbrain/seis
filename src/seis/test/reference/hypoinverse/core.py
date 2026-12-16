@@ -196,7 +196,6 @@ def locate(
     commands: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
-    inplace: bool = False,
 ):
     """
     Locate the events of a catalog with Hypoinverse.
@@ -247,8 +246,6 @@ def locate(
         and deleted when None.
     timeout
         Seconds after which the run is aborted.
-    inplace
-        As in `seis.locate.hypoinverse.locate()`.
 
     Returns
     -------
@@ -256,7 +253,7 @@ def locate(
     with arrivals linked to the picks. Events Hypoinverse could not locate
     are unchanged, listed in one ``LocationFailedWarning``.
     """
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     trial_depth = float(DEFAULTS.value("trial_depth", trial_depth))
     fix_depth = bool(DEFAULTS.value("fix_depth", fix_depth))
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
@@ -315,7 +312,7 @@ def locate(
         {e: "not located by Hypoinverse" for e in range(n_events) if e not in located},
     )
     results = _results(inputs, located, pick_rows)
-    return T.output_results(catalog, inputs.tables, results, inplace=inplace)
+    return T.output_results(catalog, inputs.tables, results)
 
 
 def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:

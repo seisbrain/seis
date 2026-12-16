@@ -335,16 +335,15 @@ def generated_id(parent: str, kind: str, i: int) -> str:
     return f"{parent}/{kind}/{i}"
 
 
-def child_ids(objs, parent: str, kind: str, given=frozenset()) -> list[str]:
+def child_ids(objs, parent: str, kind: str) -> list[str]:
     """
     The resource id of each of a list of sibling objects (an event's picks,
     an origin's arrivals, ...): its own, else `generated_id()`, or,
     when a sibling already has that id, the generated id with ``#2``
     (``#3``, ...) appended. The reader, the converter and the output all
-    use this, so they give the same ids. Objects whose ``id()`` is in
-    ``given`` count as without an id (see `with_ids()`).
+    use this, so they give the same ids.
     """
-    ids = ["" if id(o) in given else _rid(o.__dict__.get("resource_id")) for o in objs]
+    ids = [_rid(o.__dict__.get("resource_id")) for o in objs]
     if all(ids):
         return ids
     used = set(ids)
@@ -1399,30 +1398,24 @@ def catalog_attributes(catalog, k) -> dict:
     }
 
 
-def updated(obj, updates: dict, inplace: bool):
+def updated(obj, updates: dict):
     """
-    ``obj`` (ObsPy or pydantic) with the attributes ``updates``: the object
-    itself with ``inplace``, else a shallow copy (sharing every other
-    attribute). An ObsPy copy gets its own resource id object, bound to it,
-    and a new resource id is bound to its object.
+    A shallow copy of ``obj`` (ObsPy or pydantic) with the attributes
+    ``updates``, sharing every other attribute; ``obj`` is not changed. An
+    ObsPy copy gets its own resource id object, bound to it, and a new
+    resource id is bound to its object.
     """
     if hasattr(type(obj), "model_fields"):  # pydantic
-        if inplace:
-            obj.__dict__.update(updates)
-            obj.__pydantic_fields_set__.update(updates)
-            return obj
         return _model(
             type(obj),
             {**obj.__dict__, **updates},
             obj.__pydantic_fields_set__ | updates.keys(),
         )
-    target = obj
-    if not inplace:
-        target = type(obj).__new__(type(obj))
-        target.__dict__.update(obj.__dict__)
-        rid = obj.__dict__.get("resource_id")
-        if rid is not None and "resource_id" not in updates:
-            updates = {"resource_id": obspy_rid(rid.id), **updates}
+    target = type(obj).__new__(type(obj))
+    target.__dict__.update(obj.__dict__)
+    rid = obj.__dict__.get("resource_id")
+    if rid is not None and "resource_id" not in updates:
+        updates = {"resource_id": obspy_rid(rid.id), **updates}
     target.__dict__.update(updates)
     rid = updates.get("resource_id")
     if rid is not None:
@@ -1443,32 +1436,19 @@ def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
     return out
 
 
-def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dict:
+def with_ids(event, key: str, k) -> dict:
     """
     The child lists of an event that hold objects without a resource id
     (or origins with arrivals without one), with those objects replaced by
-    copies (the objects themselves with ``inplace``) that carry the ids the
-    tables gave them, so that outputs can refer to them; an event without
-    an id also takes its id of the tables (``resource_id``).
-
-    ``given`` (one set for all the events of a call) collects the ``id()``
-    of the objects given an id in place. An object shared by events gets
-    an id of the tables of each (``.../e/pick/0``, ``.../f/pick/0``): the
-    first event's id is written onto the object, and a later event that
-    gives it another id gets a copy carrying that id, so every event's
-    objects carry the ids its tables (and new arrivals) name.
+    copies that carry the ids the tables gave them, so that outputs can
+    refer to them; an event without an id also takes its id of the tables
+    (``resource_id``). The event and its objects are not changed. An
+    object shared by events gets a copy in each, carrying the id of that
+    event's tables (``.../e/pick/0``, ``.../f/pick/0``).
     """
-    given = set() if given is None else given
 
     def has_id(o) -> bool:
-        return bool(_rid(o.resource_id)) and id(o) not in given
-
-    def with_id(o, changes):
-        if inplace and id(o) not in given:
-            if "resource_id" in changes:
-                given.add(id(o))
-            return updated(o, changes, True)
-        return updated(o, changes, False)  # (another event's id is on it)
+        return bool(_rid(o.resource_id))
 
     out = {} if _rid(event.resource_id) else {"resource_id": k.rid(key)}
     for attr, kind in KINDS.items():
@@ -1481,12 +1461,12 @@ def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dic
         ):
             continue
         new = []
-        for o, rid in zip(objs, child_ids(objs, key, kind, given), strict=True):
+        for o, rid in zip(objs, child_ids(objs, key, kind), strict=True):
             changes = {}
             if _rid(o.resource_id) != rid:
                 changes["resource_id"] = k.rid(rid)
             if attr == "origins":
-                arrival_ids = child_ids(o.arrivals, rid, "arrival", given)
+                arrival_ids = child_ids(o.arrivals, rid, "arrival")
                 if any(
                     _rid(a.resource_id) != i
                     for a, i in zip(o.arrivals, arrival_ids, strict=True)
@@ -1494,10 +1474,10 @@ def with_ids(event, key: str, k, inplace: bool, given: set | None = None) -> dic
                     changes["arrivals"] = [
                         a
                         if _rid(a.resource_id) == i
-                        else with_id(a, {"resource_id": k.rid(i)})
+                        else updated(a, {"resource_id": k.rid(i)})
                         for a, i in zip(o.arrivals, arrival_ids, strict=True)
                     ]
-            new.append(with_id(o, changes) if changes else o)
+            new.append(updated(o, changes) if changes else o)
         out[attr] = new
     return out
 

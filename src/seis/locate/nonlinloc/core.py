@@ -1374,7 +1374,6 @@ def locate(
     exclude=None,
     seed: int | None = None,
     legacy_nonlinloc: bool | None = None,
-    inplace: bool = False,
     **extra,
 ):
     """
@@ -1485,9 +1484,6 @@ def locate(
         Random seed of the pdf samples (see Notes).
     legacy_nonlinloc : bool, default False
         Reproduce the original's defects, as in `locate_arrays()`.
-    inplace : bool, default False
-        Add the origins to the events of ``catalog`` instead of to copies
-        (not for a mapping of tables).
 
     Returns
     -------
@@ -1502,6 +1498,8 @@ def locate(
         summary and the rectangular coordinates. Events not located keep
         their origins. `locate_arrays()` gives the raw arrays (the pdf
         samples of ``keep_scatter`` and the pdf of ``keep_pdf`` included).
+        ``catalog`` is not changed; an object result shares its unchanged
+        objects (deepcopy the result to edit them).
         Results share unchanged objects with the input; deepcopy to edit
         them (every result event has its own lists, but picks, unchanged
         origins and other children are the input's objects).
@@ -1566,7 +1564,7 @@ def locate(
     # parameters first, so errors come before any work on the catalog
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
     _check_octree(octree)
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
     velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
     grids = None if grids is None else _grid_list(grids)
@@ -1620,7 +1618,7 @@ def locate(
         count=len(skipped),
     )
     if not len(order):
-        return T.output_results(catalog, tables, {}, inplace=inplace)
+        return T.output_results(catalog, tables, {})
 
     # The projection, search grid and depths come from the stations and
     # the parameters only, so an event's location does not depend on the
@@ -1753,7 +1751,7 @@ def locate(
     )
     located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
     results = result_rows(tables, picks, order, result, projection, located)
-    return T.output_results(catalog, tables, results, inplace=inplace)
+    return T.output_results(catalog, tables, results)
 
 
 def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:

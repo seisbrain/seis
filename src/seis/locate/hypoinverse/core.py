@@ -490,7 +490,6 @@ def locate(
     code_weights: Sequence[float] | None = None,
     min_datum_elevation: float | None = None,
     legacy_hypoinverse141: bool | None = None,
-    inplace: bool = False,
     **extra,
 ):
     """
@@ -611,12 +610,6 @@ def locate(
         Lowest station elevation used for the depth datum (m) [GEO].
     legacy_hypoinverse141 : bool, default False
         Reproduce Hypoinverse 1.41's precision accidents and bugs.
-    inplace : bool, default False
-        Add the origins to the events of ``catalog`` and return it.
-        Otherwise ``catalog`` is not changed; an object result shares every
-        unchanged object with ``catalog`` (events that were not located,
-        and the picks and other origins of the others), so deepcopy the
-        result to edit those. Every result event has its own lists.
 
     Returns
     -------
@@ -629,7 +622,11 @@ def locate(
         quality, uncertainties and comments with the model depth, depth
         datum, principal errors, remark and quality letter, which
         `origin_table()` gives as columns. Other events are unchanged.
-        `locate_arrays()` gives the raw arrays.
+        `locate_arrays()` gives the raw arrays. ``catalog`` is not changed;
+        an object result shares every unchanged object with it (events that
+        were not located, and the picks and other origins of the others), so
+        deepcopy the result to edit those. Every result event has its own
+        lists.
 
     Warns
     -----
@@ -693,7 +690,7 @@ def locate(
     More in the [Hypoinverse guide](../user-guide/hypoinverse.qmd).
     """
     reject_unknown("locate", extra, _REPLACED)
-    T.check_input(catalog, inplace=inplace)
+    T.check_input(catalog)
     settings = DEFAULTS.collect(locals(), _SETTINGS)
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
@@ -725,9 +722,7 @@ def locate(
         **settings,
     )
     fixed = bool(DEFAULTS.value("fix_depth", fix_depth))
-    return T.output_results(
-        catalog, inputs.tables, _results(inputs, out, fixed), inplace=inplace
-    )
+    return T.output_results(catalog, inputs.tables, _results(inputs, out, fixed))
 
 
 def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:

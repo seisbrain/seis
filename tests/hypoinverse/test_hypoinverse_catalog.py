@@ -1,6 +1,6 @@
 """
 The catalog API on the shared event tables: input kinds,
-``inplace``, checks before the catalog is read, and the deliberate changes
+inputs left unchanged, checks before the catalog is read, and the deliberate changes
 of the migration onto the shared core (PORTING.md, "Migration onto the
 shared core").
 """
@@ -14,6 +14,7 @@ import pickle
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import (
@@ -227,20 +228,21 @@ def test_arrivals_keep_the_catalog_order(dataset):
         assert len(arrivals) > 2
 
 
-def test_inplace(dataset):
+def test_input_is_unchanged(dataset):
     cat = dataset.catalog.copy()
     before = pickle.dumps(cat)
+    deep = cat.copy()
     out = run(cat, dataset)
-    assert pickle.dumps(cat) == before
+    assert pickle.dumps(cat) == before and cat == deep
     # Unchanged objects are shared, new origins are not in the input.
     assert out[0].picks[0] is cat[0].picks[0]
     assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
-    same = run(cat, dataset, inplace=True)
-    assert same is cat and len(cat[0].origins) == 2
-    np.testing.assert_array_equal(located(same), located(out))
     tables = T.to_tables(dataset.catalog)
-    assert run(tables, dataset, inplace=True) is tables
-    assert len(tables.origins) == 6
+    frames = copy.deepcopy(tables.as_dict())
+    out = run(tables, dataset)
+    assert len(out.origins) == 6 and len(tables.origins) == 3
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
 
 
 def test_checks_come_before_the_catalog_is_read(dataset):
@@ -249,7 +251,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
 
     with pytest.raises(AssertionError, match="was read"):
         call()  # the sentinel works
-    with pytest.raises(ValueError, match="inplace=True"):
+    with pytest.raises(TypeError, match="inplace"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
         call(trial_depth=-1000.0)
@@ -259,7 +261,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
         call(vp_vs=1.7)
     with pytest.raises(TypeError, match="velocity_model must be"):
         locate(Unreadable(), dataset.inventory, 1)
-    with pytest.raises(ValueError, match="inplace=True"):
+    with pytest.raises(TypeError, match="inplace"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
 
 
@@ -477,7 +479,7 @@ def test_reference_takes_the_ports_defaults():
         "weight_thresholds",
     ):
         assert name in DEFAULTS and params[name].default is None
-    assert "output" not in params and params["inplace"].default is False
+    assert "output" not in params and "inplace" not in params
 
 
 def test_crust_model_catalog(dataset):

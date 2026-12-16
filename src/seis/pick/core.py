@@ -1176,7 +1176,6 @@ def polarity(
     noise_window: float | None = None,
     window: float | None = None,
     overwrite: bool | None = None,
-    inplace: bool = False,
 ):
     """
     Find the first-motion polarities of picks from their waveforms.
@@ -1231,8 +1230,6 @@ def polarity(
     overwrite : bool, optional
         Replace polarities the picks already have (default False: keep
         them; their probabilities are still added).
-    inplace : bool, default False
-        Change the input itself (a catalog, `EventTables` or pick table).
 
     Returns
     -------
@@ -1245,7 +1242,7 @@ def polarity(
         pick, which replaces an earlier one: `POLARITY_COMMENT`, as in
         ``"seis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``
         (a ``"sign"`` polarity written over one removes it). Picks not
-        measured are unchanged.
+        measured are unchanged. ``picks`` itself is not changed.
 
     Warns
     -----
@@ -1290,7 +1287,7 @@ def polarity(
     overwrite = DEFAULTS["polarity"]["overwrite"] if overwrite is None else overwrite
     if not isinstance(overwrite, (bool, np.bool_)):
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
-    rows = C.read_picks(picks, inplace)
+    rows = C.read_picks(picks)
     p = C.plan(split_traces(stream), rows)
     r = _pick.polarity(
         [_data(tr) for tr in p.traces],
@@ -1303,8 +1300,8 @@ def polarity(
     method = params.get("method", DEFAULTS["polarity"]["method"])
     res = C.results(rows.picks, p, r, POLARITY_STATUS, bool(overwrite), method)
     if rows.kind == "frame":
-        return C.write_frame(picks, res, inplace)
+        return C.write_frame(picks, res)
     if rows.kind == "tables":
         assert rows.tables is not None
-        return C.write_tables(rows.tables, res, inplace)
-    return C.write_objects(picks, rows, res, inplace)
+        return C.write_tables(rows.tables, res)
+    return C.write_objects(picks, rows, res)

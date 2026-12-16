@@ -165,7 +165,7 @@ def stretching_arrays(
     freqmax: float | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     dv/v by stretching, on arrays. See `stretching()` for the method and
     the keywords.
 
@@ -205,6 +205,13 @@ def stretching_arrays(
         Invalid parameters or inputs (lengths, a lag window outside the
         traces, a non-finite or constant reference). Bad data in a current
         trace fails that trace only (``status``).
+
+    Notes
+    -----
+    ``dvv`` is the stretch $\varepsilon$ whose resampled current trace
+    $u(t / (1 + \varepsilon))$ best correlates with the reference, so that
+    $u(t) \approx u_{\mathrm{ref}}(t (1 + \mathrm{d}v/v))$; see
+    `stretching()`.
     """
     params = DVV_DEFAULTS["stretching"].collect(locals(), _NAMES["stretching"])
     return _arrays(
@@ -230,7 +237,7 @@ def stretching(
     freqmin: float | None = None,
     freqmax: float | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Relative velocity change (dv/v) of current waveforms by stretching.
 
     A homogeneous velocity change ``dv/v`` scales every lag of the coda:
@@ -281,7 +288,7 @@ def stretching(
         One row per current trace: ``seed_id``, ``starttime``
         (``datetime64[ns]``), ``dvv`` (a fraction, positive for faster
         waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
-        18, from ``cc``, the band and the lag window), ``cc`` (the
+        20, from ``cc``, the band and the lag window), ``cc`` (the
         correlation coefficient at the best stretch) and ``status``
         (`DVV_STATUS`); NaN where ``status`` is not 0.
 
@@ -298,6 +305,25 @@ def stretching(
     traces are measured as given: filter, and for noise, correlate and
     stack, before. Current traces run in parallel in Rust; the results do
     not depend on the number of threads.
+
+    With $r_i$ the reference at the lags $t_i$ (s) of the lag window and
+    $v_i(\varepsilon) = u_{\mathrm{cur}}(t_i / (1 + \varepsilon))$ the
+    current trace, dv/v is the $\varepsilon$ that maximizes Pearson's
+    coefficient $C(\varepsilon)$ of $r_i$ and $v_i(\varepsilon)$, and its
+    error is
+
+    $$
+    \sigma = \frac{\sqrt{1 - X^2}}{2X}
+      \sqrt{\frac{6\sqrt{\pi/2}\;T}{\omega_c^2\,(t_2^3 - t_1^3)}},
+    $$
+
+    where $X$ is ``cc``, $T = 1/(f_{\max} - f_{\min})$ (s),
+    $\omega_c = \pi (f_{\max} + f_{\min})$ (rad/s), and $t_1$, $t_2$ the
+    smallest and largest lags (s) of the window (summed over the sides for
+    ``side="both"``). Mikesell et al. (2015) stretch the current trace as
+    $u_{\mathrm{cur}}(t(1 + \epsilon))$ with $\epsilon = -\mathrm{d}v/v$,
+    the same to first order. See
+    [About waveform processing](../about/waveform.qmd#method).
 
     Examples
     --------
@@ -336,7 +362,7 @@ def mwcs_arrays(
     fit_intercept: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     dv/v by the moving-window cross-spectrum (MWCS), on arrays. See `mwcs()`
     for the method and the keywords.
 
@@ -380,6 +406,13 @@ def mwcs_arrays(
     ValueError
         Invalid parameters or inputs. Bad data in a current trace fails that
         trace only (``status``).
+
+    Notes
+    -----
+    ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through each
+    window's ``delay`` $y$ (s) at its ``window_lag`` $t$ (s), weighted by
+    ``1 / delay_error**2`` (the error at least ``1e-9 / sampling_rate``),
+    and ``intercept`` is $a$; see `mwcs()`.
     """
     params = DVV_DEFAULTS["mwcs"].collect(locals(), _NAMES["mwcs"])
     return _arrays(
@@ -410,7 +443,7 @@ def mwcs(
     max_dvv: float | None = None,
     fit_intercept: bool | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Relative velocity change (dv/v) by the moving-window cross-spectrum (MWCS).
 
     The lag window is cut into windows of ``window_length``,
@@ -476,6 +509,32 @@ def mwcs(
     (a Hann taper over 85 % of it), zero-padded to four times the next
     power of two of its length.
 
+    In a window, with $\phi_j$ the unwrapped phase of the smoothed
+    cross-spectrum $F_{\mathrm{ref}} F^{*}_{\mathrm{cur}}$ at the angular
+    frequencies $\omega_j = 2\pi f_j$ (rad/s) of the band, $C_j$ the
+    coherence (at most 0.99 here) and $|X_j|$ the smoothed cross-spectral
+    amplitude (Clarke et al., 2011, eqs. A1-A8),
+
+    $$
+    w_j = \sqrt{\frac{C_j^2}{1 - C_j^2}\sqrt{|X_j|}}, \qquad
+    \delta t = \frac{\sum_j w_j \omega_j \phi_j}{\sum_j w_j \omega_j^2},
+    \qquad
+    e_{\delta t}^2 = \sum_j \left(\frac{w_j \omega_j}
+      {\sum_i w_i \omega_i^2}\right)^2
+      \frac{\sum_j (\phi_j - \delta t\,\omega_j)^2}{N - 1},
+    $$
+
+    where $N$ is the number of frequencies in the band. The selected
+    windows' delays $\delta t_k$ (s) at their central lags $t_k$ (s) are
+    fitted as $\delta t_k = a + b\,t_k$ with weights $1/e_{\delta t,k}^2$
+    (eqs. A10-A11; $e_{\delta t,k}$ at least $10^{-9}/f_s$ for the sampling
+    rate $f_s$), and $\mathrm{d}v/v = -b$. ``dvv_error`` scales the
+    covariance of $b$ by the weighted residual variance
+    $\sum_k p_k r_k^2 / (N_w - 2)$ (weights $p_k$, residuals
+    $r_k = \delta t_k - a - b\,t_k$, $N_w$ windows; $N_w - 1$ without the
+    intercept), as MSNoise, which Clarke et al.'s eq. A12 leaves out. See
+    [About waveform processing](../about/waveform.qmd#method).
+
     Examples
     --------
     ```python
@@ -505,7 +564,7 @@ def wcc_arrays(
     fit_intercept: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     dv/v by windowed cross-correlation (WCC), on arrays. See `wcc()` for the
     method and the keywords.
 
@@ -544,6 +603,12 @@ def wcc_arrays(
     ValueError
         Invalid parameters or inputs. Bad data in a current trace fails that
         trace only (``status``).
+
+    Notes
+    -----
+    ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through each
+    window's ``delay`` $y$ (s) at its ``window_lag`` $t$ (s), and
+    ``intercept`` is $a$; see `wcc()`.
     """
     params = DVV_DEFAULTS["wcc"].collect(locals(), _NAMES["wcc"])
     return _arrays(
@@ -568,7 +633,7 @@ def wcc(
     window_step: float | None = None,
     fit_intercept: bool | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Relative velocity change (dv/v) by windowed cross-correlation (WCC).
 
     The lag window is cut into windows of ``window_length``,
@@ -616,6 +681,22 @@ def wcc(
     period (cycle skipping), so WCC, like MWCS, suits delays smaller than
     that across the lag window.
 
+    With $\tilde r$ and $\tilde u$ the tapered windows $k$ of the reference
+    and the current trace,
+
+    $$
+    R_k(\tau) = \sum_i \tilde r(t_i)\,\tilde u(t_i + \tau), \qquad
+    \delta t_k = \arg\max_\tau R_k(\tau), \qquad
+    \delta t_k = a + b\,t_k, \qquad \frac{\mathrm{d}v}{v} = -b,
+    $$
+
+    where $\tau$ (s) runs over whole samples before the refinement, $t_k$
+    is the window's central lag (s) and the line is fitted by least
+    squares; ``window_cc`` is
+    $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$, clamped to
+    $[-1, 1]$. See
+    [About waveform processing](../about/waveform.qmd#method).
+
     Examples
     --------
     ```python
@@ -644,7 +725,7 @@ def dtw_arrays(
     fit_intercept: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
-    """
+    r"""
     dv/v by dynamic time warping (DTW), on arrays. See `dtw()` for the method
     and the keywords.
 
@@ -687,6 +768,12 @@ def dtw_arrays(
         the lag window, or more than ``DVV_LIMITS["max_dtw_cells"]``
         samples times shifts). Bad data in a current trace fails that trace
         only (``status``).
+
+    Notes
+    -----
+    ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through each
+    sample's ``shift`` $y$ (s) at its ``lag`` $t$ (s), and
+    ``intercept`` is $a$; see `dtw()`.
     """
     params = DVV_DEFAULTS["dtw"].collect(locals(), _NAMES["dtw"])
     return _arrays(
@@ -711,7 +798,7 @@ def dtw(
     b: int | None = None,
     fit_intercept: bool | None = None,
 ) -> pd.DataFrame:
-    """
+    r"""
     Relative velocity change (dv/v) by dynamic time warping (DTW).
 
     The warping path is the shift of each sample of the current waveform
@@ -764,6 +851,30 @@ def dtw(
     large or lag-dependent changes. Shifts the trace cannot provide (at the
     window's ends) take the error of the nearest sample that can, as in
     SeisDvv.jl. Memory grows as the window's samples times ``2 L + 1``.
+
+    With $r_i$ and $u_i$ the reference and current samples at the lags
+    $t_i$ (s) of the window, $b$ the strain limit (samples) and
+    $|\ell| \le L = \max(1, \lceil \varepsilon_{\max} f_s \max_i |t_i| \rceil)$
+    ($\varepsilon_{\max}$ = ``max_dvv``, $f_s$ the sampling rate), the error
+    of a shift of $\ell$ samples and the accumulated distance are (Mikesell et
+    al., 2015, eqs. 7 and 10, with the traces' roles exchanged so that a
+    positive shift is a later current arrival)
+
+    $$
+    e(i, \ell) = (r_i - u_{i + \ell})^2, \qquad
+    d(i, \ell) = e(i, \ell) + \min\begin{cases}
+      d(i - b, \ell - 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell - 1), \\
+      d(i - 1, \ell), \\
+      d(i - b, \ell + 1) + \sum_{k = i - b + 1}^{i - 1} e(k, \ell + 1),
+    \end{cases}
+    $$
+
+    with $d(0, \ell) = e(0, \ell)$; the path is backtracked from the
+    smallest $d$ at the last sample, its shifts $s_i$ (s) are fitted as
+    $s_i = a + b' t_i$ by least squares and $\mathrm{d}v/v = -b'$. With
+    ``side="both"`` each side has its own path, and both are fitted
+    together. See
+    [About waveform processing](../about/waveform.qmd#method).
 
     Examples
     --------

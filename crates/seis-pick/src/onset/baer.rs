@@ -44,8 +44,10 @@ pub struct BaerPick {
     pub polarity: i8,
     /// Quality class 0 (best) to 4 from `amplitude_ratio`.
     pub quality: u8,
-    /// Maximum amplitude over `amplitude_window` after the trigger divided
-    /// by the maximum before it (infinite or NaN when the latter is 0).
+    /// Largest amplitude from the start of the trace to `amplitude_window`
+    /// after the pick, divided by the largest up to and including the first
+    /// sample above the trigger threshold (amplitudes rounded as
+    /// pk_mbaer.c's; infinite or NaN when the latter is 0).
     pub amplitude_ratio: f64,
 }
 

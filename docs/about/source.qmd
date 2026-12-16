@@ -10,23 +10,125 @@ Background on `seis.source`: its method, validation and licences. To use it, see
 - **Wood-Anderson simulation and local magnitude:** ObsPy 1.5.2 (`obspy.signal.invsim`: the Wood-Anderson poles and zeros, `simulate_seismometer`, `estimate_magnitude`).
 - **Horizontal peaks:** the definitions of gmprocess (USGS): larger, geometric mean, vector sum, RotD50 and RotD100 (Boore et al., 2006; Boore, 2010).
 
+## Method
+
+The spectra, the fit and the derived parameters follow SourceSpec; the local magnitude follows ObsPy. Every quantity is in SI units except in the ML formulas, which keep their published units (amplitudes in mm or nm, distances in km); seis takes amplitudes and distances in m and converts at its boundary.
+
+**Spectra.** Each signal and noise window is tapered (cosine, by default 5% at each end, `taper_halfwidth=`) and gives a displacement amplitude spectrum
+
+$$
+U(f) = \frac{\Delta t}{(2\pi f)^{m}} \left| \sum_{j=0}^{N-1} u_j \, e^{-2\pi i f j \Delta t} \right|, \qquad f = \frac{l}{N \Delta t}, \quad 1 \le l < \frac{N}{2},
+$$
+
+where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freq_min, freq_max]`, smoothed over `smooth_width` decades in log frequency (default 0.2) and sampled on a log grid with steps of `smooth_width / 5` decades; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
+
+**Source spectrum.** The moment spectrum of the source with whole-path attenuation is (source term: Prieto et al., 2004, eq. 5)
+
+$$
+M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}} \, e^{-\pi f t^*},
+$$
+
+where $M_0$ is the seismic moment (N·m, the low-frequency plateau), $f_c$ the corner frequency (Hz), $n$ the high-frequency fall-off, $\gamma$ the sharpness of the corner (both dimensionless and fixed by the user, `n=` and `gamma=`) and $t^*$ the attenuation time of the path (s). The default $n = 2$, $\gamma = 1$ is the Brune (1970) model, $M_0 / [1 + (f/f_c)^2]$, computed as before the shapes were added, so its results are bit for bit those of the Brune-only version; $n = 2$, $\gamma = 2$ is Boatwright's (1980).
+
+**From displacement to moment.** A displacement spectrum becomes a moment spectrum $M(f) = C \, G(R, f) \, U(f)$ (N·m) with the moment coefficient (Aki & Richards, 2002; SourceSpec)
+
+$$
+C = \frac{4\pi \sqrt{\rho_s \rho_r} \; v_s^{5/2} \, v_r^{1/2}}{F \, \mathcal{R}},
+$$
+
+where $\rho_s$, $\rho_r$ are the densities at the source and the receiver (kg/m³; one value, `density`), $v_s$, $v_r$ the velocities of the phase at the source and below the receiver (m/s, from the velocity model), $F$ the free-surface factor (default 2) and $\mathcal{R}$ the radiation coefficient of the spectrum. `fit_spectra` uses the phase's average $\bar{\mathcal{R}}$ (`radiation_p=`, `radiation_s=`): 0.52 for P and 0.62 for S, SourceSpec's values (Boore & Boatwright, 1984, give 0.52 and 0.63 as the rms over the focal sphere). The geometric spreading $G$ (m) at hypocentral distance $R$ (m) is either $G = R^{p}$ with $R$ in m (`"r_power_n"`, default $p = 1$; $G$ is in m only for $p = 1$) or (`"boatwright"`, after Boatwright et al., 2002)
+
+$$
+G(R, f) = \begin{cases} R, & R \le r_0, \\ r_0 \, (R / r_0)^{\eta(f)}, & R > r_0, \end{cases} \qquad \eta(f) = \begin{cases} 0.5, & f \le 0.2\ \mathrm{Hz}, \\ 0.5 + 2 \log_{10}(5 f), & 0.2 < f < 0.25\ \mathrm{Hz}, \\ 0.7, & f \ge 0.25\ \mathrm{Hz}, \end{cases}
+$$
+
+with the hinge distance $r_0$ = `spreading_cutoff` (default 50 km, SourceSpec's; Boatwright et al. use 27.5 km) and SourceSpec's transition between 0.2 and 0.25 Hz.
+
+**The fit.** The spectrum is fitted in moment-magnitude units, $Y(f) = \tfrac{2}{3}\left[\log_{10} M(f) - 9.1\right]$, by the model
+
+$$
+\hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
+$$
+
+minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $(M_w, f_c, t^*)$ within their bounds, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - 3)$, with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt rather than SourceSpec's TNC ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
+
+**Moment and moment magnitude** (IASPEI, 2013, eq. 7a):
+
+$$
+M_w = \tfrac{2}{3} \left( \log_{10} M_0 - 9.1 \right), \qquad M_0 = 10^{1.5 M_w + 9.1},
+$$
+
+with $M_0$ in N·m. Hanks & Kanamori (1979, eq. 7) define $M_w = \tfrac{2}{3} \log_{10} M_0 - 10.7$ with $M_0$ in dyn·cm, which is 9.05 in place of 9.1 in N·m: the IASPEI form gives an $M_w$ 0.033 lower for the same moment.
+
+**Source radius and stress drop.** For a circular source (Kaneko & Shearer, 2014, eqs. 1 and 2)
+
+$$
+a = \frac{k \beta}{f_c}, \qquad \Delta\sigma = \frac{7 M_0}{16 \, a^3},
+$$
+
+where $a$ is the source radius (m), $\beta$ the S velocity at the source (m/s, also for P waves) and $\Delta\sigma$ the static stress drop (Pa) of Eshelby (1957). The constant $k$ is $2.34 / 2\pi = 0.3724$ for S (Brune, 1970) and 0.38 for P (Kaneko & Shearer, 2014, eq. 15, at a rupture speed of $0.9\beta$) by default; Madariaga (1976) gives 0.21 for S and 0.32 for P (`radius_constant=`). The quality factor is $Q = T / t^*$, with $T$ the travel time (s).
+
+**Radiated energy**, adapted from the S-wave energy flux of Lancieri et al. (2012, eq. 3; after Boatwright et al., 2002) with $G$ in place of $R$, the noise subtracted, the P/S partition and the finite-bandwidth correction:
+
+$$
+E_R = \frac{8\pi \, C_E^2 \, \rho_r v_r \, (1 + q_\phi)}{\Phi} \int_{f_1}^{f_2} (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right] e^{2\pi f t^*} \, \mathrm{d}f,
+$$
+
+where $E_R$ is in J, $U_N$ is the noise spectrum, $C_E = \bar{\mathcal{R}} / (\mathcal{R} F)$ ($1/F$ in `fit_spectra`, where $\mathcal{R} = \bar{\mathcal{R}}$), $f_1$ and $f_2$ are the lowest and highest fitted frequencies in `[energy_freq_min, energy_freq_max]` (integrated by the trapezoid rule on the log grid), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy (Boatwright & Fletcher, 1984; Boatwright & Choy, 1986), as in the total from P waves alone, $E_R = (1 + q) E_R^P$ (Choy & Boatwright, 2012, eq. 7). $\Phi$ is the share of the spectrum's energy below $f_2$ (Di Bona & Rovelli, 1988; Ide & Beroza, 2001); for the Brune shape (Lancieri et al., 2012, eq. 4)
+
+$$
+\Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c},
+$$
+
+and for another shape, the share below $f_2$ of $\int_0^\infty \left[ f \, M_0(f) \, e^{\pi f t^*} \right]^2 \mathrm{d}f$ (the source term's squared velocity spectrum),
+
+$$
+\Phi = I_z\!\left( \frac{3}{\gamma n}, \frac{2n - 3}{\gamma n} \right), \qquad z = \frac{s}{1 + s}, \quad s = \left( \frac{f_2}{f_c} \right)^{\gamma n},
+$$
+
+with $I_z$ the regularized incomplete beta function (DLMF, eq. 8.17.2). With $n \le 1.5$ the integral diverges and the energy is NaN with `energy_status` 5; an energy not positive after the noise is subtracted is NaN with `energy_status` 3 (see [Check the fits](../user-guide/source.qmd#quality-control)).
+
+**Apparent stress and energy magnitude** (Wyss & Brune, 1968; Lancieri et al., 2012, eq. 5; Choy & Boatwright, 2012, eqs. 9–11; Di Giacomo et al., 2010, eq. 3):
+
+$$
+\sigma_a = \frac{\mu E_R}{M_0}, \quad \mu = \rho_s \beta^2, \qquad M_e = \tfrac{2}{3} \left( \log_{10} E_R - 4.4 \right),
+$$
+
+with $\sigma_a$ and $\mu$ in Pa and $E_R$ in J. $M_e$ is Choy & Boatwright's (1995) regression $\log_{10} E_R = 4.4 + 1.5 M_s$ with $M_e$ in place of $M_s$, the form the GFZ and the NEIC use; the NEIC's earlier $\tfrac{2}{3} \log_{10} E_R - 2.9$ (Di Giacomo et al., 2010, eq. 2) rounds the constant 2.933 to 2.9 and so gives an $M_e$ 0.033 higher.
+
+**Event averages** (SourceSpec). For each parameter, the station values $x_i$ of the fits with status 0, with their intervals $[x_i - \ell_i, x_i + u_i]$, are averaged as
+
+$$
+\bar{x} = \frac{\sum_i w_i x_i}{\sum_i w_i}, \qquad w_i = \frac{1}{W_i^2}, \qquad \sigma_{\bar{x}} = \sqrt{\frac{\sum_i w_i (x_i - \bar{x})^2}{\sum_i w_i}},
+$$
+
+where $W_i = \ell_i + u_i$ is the full width of the interval; a zero width takes the smallest positive width (1 if there is none), a fit without an interval is left out when others have one, and the weights are equal when no fit has an interval. $M_w$, $t^*$ and $Q$ are averaged linearly. $M_0$, $f_c$, $a$, $\Delta\sigma$, $E_R$ and $\sigma_a$ are averaged in $\log_{10}$: $x_i$ becomes $\log_{10} x_i$, $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or below 0 taken as $x_i / 10$), and the result is $10^{\bar{x}}$ with the interval $[10^{\bar{x} - \sigma_{\bar{x}}}, 10^{\bar{x} + \sigma_{\bar{x}}}]$. Before averaging, values outside $[Q_1 - k \, \mathrm{IQR}, \, Q_3 + k \, \mathrm{IQR}]$ are left out, with $Q_1$, $Q_3$ the quartiles of the values themselves (linear interpolation), $\mathrm{IQR} = Q_3 - Q_1$ and $k$ = `n_iqr` (default 1.5); there is no test when the values agree within 0.01% of their mean. The event $M_e$ is that of the average $E_R$, so it, like the event $M_w$, is the weighted mean of the station magnitudes with the normalized weights $w_i / \sum_j w_j$.
+
+**Local magnitude.** The Wood-Anderson response to a record of displacement, velocity or acceleration ($m$ = 0, 1, 2) is ObsPy's,
+
+$$
+H(f) = \frac{2080 \, (2\pi i f)^{2 - m}}{(2\pi i f - p_1)(2\pi i f - p_2)}, \qquad p_{1,2} = -6.283 \pm 4.7124 i \ \mathrm{rad/s},
+$$
+
+a period of 0.8 s, damping 0.8 and the static magnification 2080 measured by Uhrhammer & Collins (1990), the value IASPEI (2013) assumes. A channel's magnitude is (Hutton & Boore, 1987, eqs. 1 and 3, without station corrections)
+
+$$
+M_L = \log_{10} A + a \log_{10}\!\left( \frac{r}{100} \right) + b \, (r - 100) + c,
+$$
+
+where $A$ is the zero-to-peak Wood-Anderson amplitude (mm) and $r$ the hypocentral distance (km), as the formula is published; Hutton & Boore (1987): $a = 1.110$, $b = 0.00189\ \mathrm{km^{-1}}$, $c = 3.0$ (default); Bakun & Joyner (1984): $a = 1.0$, $b = 0.00301\ \mathrm{km^{-1}}$, $c = 3.0$. The IASPEI (2013, eq. 1) standard is
+
+$$
+M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09,
+$$
+
+with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the simulated amplitude divided by 2080). A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty.
+
+**Horizontal peaks** (Boore et al., 2006; Boore, 2010): RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
+
 ## How it was made
 
 The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
-
-## Method
-
-- **Moment magnitude** (IASPEI, 2013): `Mw = (2/3)(log10 M0 − 9.1)`, M0 in N·m.
-- **Energy magnitude** (Choy & Boatwright, 1995): `Me = (2/3)(log10 Er − 4.4)`, Er in J: their regression of radiated energy on surface-wave magnitude, `log10 Er = 4.4 + 1.5 Ms`, with Me in place of Ms (Choy & Boatwright, 2012, eqs. 9–11). The GFZ and the NEIC use this form (Di Giacomo et al., 2010, eq. 3); the NEIC's earlier `(2/3) log10 Er − 2.9` rounds the constant 2.933 (0.033 lower).
-- **Spectra** (SourceSpec): each window tapered (cosine, 5% at each end), its amplitude spectrum `|DFT|·Δt` divided by `2πf` (velocity) to displacement, cut to `[freq_min, freq_max]`, smoothed over 0.2 decades in log frequency and sampled on a log grid with steps of 0.04 decades. The weight is the normalized, smoothed log10 signal-to-noise ratio. As in SourceSpec, it is set to 1e-9 at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between 1e-9 and 0.2.
-- **Source spectrum**: `M0(f) = M0 / (1 + (f/fc)^(γn))^(1/γ) · exp(−π f t*)` (Prieto et al., 2004, eq. 5), with fall-off `n` and corner sharpness `γ` fixed by the user. The default n = 2, γ = 1 is the Brune (1970) model, `M0 / (1 + (f/fc)²)`, computed as before the shapes were added, so its results are bit for bit those of the Brune-only version; n = 2, γ = 2 is Boatwright's (1980). The model is fitted in magnitude units to `(2/3)(log10(C·G(r)·U(f)) − 9.1)` with the moment coefficient `C = 4π (ρs ρr)^½ vs^(5/2) vr^(1/2) / (F R)` (Aki & Richards, 2002), free-surface factor F = 2, average radiation pattern R = 0.62 for S and 0.52 for P (Boore & Boatwright, 1984), and geometric spreading `G = r` (or Boatwright et al., 2002).
-- **Source radius**: `a = k β / fc`, k = 0.3724 for S (Brune, 1970), 0.38 for P (Kaneko & Shearer, 2014); Madariaga (1976) gives 0.21 and 0.32 (`radius_constant=`).
-- **Static stress drop** (Eshelby, 1957): `Δσ = 7 M0 / (16 a³)`, in Pa.
-- **Radiated energy** (Boatwright et al., 2002; Lancieri et al., 2012): `Er = 8π C² ρ β ∫ (2π f r U(f) exp(π f t*))² df`, the noise's integral subtracted, `C = R̄ / (R F)`, times `1 + 1/15.6` for S (or `1 + 15.6` for P; Boatwright & Choy, 1986), divided by the finite-bandwidth ratio `(2/π)(atan(fmax/fc) − (fmax/fc)/(1 + (fmax/fc)²))` (Di Bona & Rovelli, 1988; Ide & Beroza, 2001). For another shape the ratio is that shape's share of `∫ (f M0(f))² df` below fmax, the regularized incomplete beta function `I_z(3/(γn), (2n − 3)/(γn))` at `z = t/(1 + t)`, `t = (fmax/fc)^(γn)`; with n ≤ 1.5 the integral diverges and the energy is NaN with `energy_status` 5. Not positive after the noise is subtracted, it is NaN with `energy_status` 3 (see [Check the fits](../user-guide/source.qmd#quality-control)).
-- **Apparent stress** (Wyss & Brune, 1968): `σa = μ Er / M0`, `μ = ρ β²`.
-- **Event averages** (SourceSpec): weighted means with weights `1/w²` (`w` the one-sigma width, in log10 for log-averaged parameters), outliers beyond `n_iqr` interquartile ranges from the quartiles left out.
-- **Local magnitude**: `ML = log10 A + a log10(r/100) + b (r − 100) + c`, A the zero-to-peak Wood-Anderson amplitude in mm and r the hypocentral distance in km, as the formula is published (`distance` is given in m, like every length); Hutton & Boore (1987): a = 1.110, b = 0.00189, c = 3.0; Bakun & Joyner (1984): a = 1.0, b = 0.00301, c = 3.0. IASPEI (2013): `ML = log10 A + 1.11 log10 R + 0.00189 R − 2.09`, A in nm at a magnification of 1 (the simulated amplitude divided by 2080). The Wood-Anderson response is ObsPy's: poles −6.283 ± 4.7124j (period 0.8 s, damping 0.8) and static magnification 2080 (Uhrhammer & Collins, 1990).
-- **Horizontal peaks** (Boore et al., 2006; Boore, 2010): RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 
 ## ML between agencies {#ml-between-agencies}
 
@@ -97,6 +199,7 @@ Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), t
 - Boatwright, J. (1980). A spectral theory for circular seismic sources; simple estimates of source dimension, dynamic stress drop, and radiated seismic energy. *BSSA*, 70(1), 1–27.
 - Boatwright, J., & Choy, G. L. (1986). Teleseismic estimates of the energy radiated by shallow earthquakes. *JGR*, 91(B2), 2095–2112.
 - Boatwright, J., Choy, G. L., & Seekins, L. C. (2002). Regional estimates of radiated seismic energy. *BSSA*, 92(4), 1241–1255.
+- Boatwright, J., & Fletcher, J. B. (1984). The partition of radiated energy between P and S waves. *BSSA*, 74(2), 361–376. doi:10.1785/BSSA0740020361
 - Boore, D. M. (2010). Orientation-independent, nongeometric-mean measures of seismic intensity from two horizontal components of motion. *BSSA*, 100(4), 1830–1835.
 - Boore, D. M., & Boatwright, J. (1984). Average body-wave radiation coefficients. *BSSA*, 74(5), 1615–1621.
 - Boore, D. M., Watson-Lamprey, J., & Abrahamson, N. A. (2006). Orientation-independent measures of ground motion. *BSSA*, 96(4A), 1502–1511.
@@ -105,9 +208,11 @@ Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), t
 - Choy, G. L., & Boatwright, J. L. (2012). Radiated seismic energy and energy magnitude. In P. Bormann (Ed.), *New Manual of Seismological Observatory Practice 2 (NMSOP-2)*, Information Sheet 3.6. IASPEI, GFZ Potsdam. doi:10.2312/GFZ.NMSOP-2_IS_3.6
 - Di Bona, M., & Rovelli, A. (1988). Effects of the bandwidth limitation on stress drops estimated from integrals of the ground motion. *BSSA*, 78(5), 1818–1825.
 - Di Giacomo, D., Parolai, S., Bormann, P., Grosser, H., Saul, J., Wang, R., & Zschau, J. (2010). Suitability of rapid energy magnitude determinations for emergency response purposes. *GJI*, 180(1), 361–374. doi:10.1111/j.1365-246X.2009.04416.x
+- DLMF: *NIST Digital Library of Mathematical Functions*, §8.17, Incomplete beta functions. <https://dlmf.nist.gov/8.17>
 - Eshelby, J. D. (1957). The determination of the elastic field of an ellipsoidal inclusion. *Proc. R. Soc. Lond. A*, 241, 376–396.
+- Hanks, T. C., & Kanamori, H. (1979). A moment magnitude scale. *JGR*, 84(B5), 2348–2350. doi:10.1029/JB084iB05p02348
 - Hutton, L. K., & Boore, D. M. (1987). The ML scale in southern California. *BSSA*, 77(6), 2074–2094.
-- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://www.isc.ac.uk/docs/papers/download/Summary_WG_recommendations_20130327.pdf>
+- IASPEI (2013). Summary of magnitude working group recommendations on standard procedures for determining earthquake magnitudes from digital data (revision of 27 March 2013). <http://download.iaspei.org/commissions/CSOI/Summary_WG_recommendations_20130327.pdf>
 - Ide, S., & Beroza, G. C. (2001). Does apparent stress vary with earthquake size? *GRL*, 28(17), 3349–3352.
 - Kaneko, Y., & Shearer, P. M. (2014). Seismic source spectra and estimated stress drop derived from cohesive-zone models of circular subshear rupture. *GJI*, 197(2), 1002–1015.
 - Lancieri, M., Madariaga, R., & Bonilla, F. (2012). Spectral scaling of the aftershocks of the Tocopilla 2007 earthquake in northern Chile. *GJI*, 189(1), 469–480.

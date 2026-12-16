@@ -10,7 +10,7 @@
 //! then refines between the grid's neighbours (SeisDvv.jl refines a
 //! cubic spline of the grid instead). By default the grid is fine enough
 //! to sample the coefficient's central peak ([`grid_points`]). The error
-//! is that of Weaver et al. (2011, eq. 18).
+//! is that of Weaver et al. (2011, eq. 20).
 
 use ndarray::ArrayView1;
 
@@ -214,9 +214,9 @@ fn measure_row(
     })
 }
 
-/// The error of a stretching dv/v (Weaver et al., 2011, eq. 18): the rms
+/// The error of a stretching dv/v (Weaver et al., 2011, eq. 20): the rms
 /// of `e` for a coefficient `cc` over lag intervals `t1..t2` (s, their
-/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 18 integrates `t^2`
+/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 17 integrates `t^2`
 /// over the window; for both sides of a correlation function the integral
 /// runs over each side's interval.
 #[must_use]
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn weaver_error_formula() {
-        // Weaver et al. (2011) eq. 18 by hand.
+        // Weaver et al. (2011) eq. 20 by hand.
         let (x, t1, t2, f1, f2) = (0.9f64, 10.0f64, 40.0f64, 0.5, 2.0);
         let t = 1.0 / (f2 - f1);
         let wc = std::f64::consts::PI * (f1 + f2);

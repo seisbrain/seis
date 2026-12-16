@@ -296,13 +296,13 @@ def test_inplace_padded_trim_lets_old_data_go_batch_by_batch(monkeypatch, thread
     old = [weakref.ref(tr.data) for tr in st]
     monkeypatch.setattr(core._rs, "threads", lambda: threads)
     monkeypatch.setattr(core, "_BATCH_BYTES", 2 * 400 * 8)  # two traces a thread
-    alive, trim = [], core._trim
+    alive, assemble = [], core._rs.assemble_arrays
 
-    def spy(batch, *args):
-        alive.append((len(batch), [r() is not None for r in old]))
-        return trim(batch, *args)
+    def spy(words, *args, **kwargs):
+        alive.append((len(words), [r() is not None for r in old]))
+        return assemble(words, *args, **kwargs)
 
-    monkeypatch.setattr(core, "_trim", spy)
+    monkeypatch.setattr(core._rs, "assemble_arrays", spy)
     out = st.trim(T0 - 1, T0 + 5, pad=True, fill_value=0.0, inplace=True)
     assert out is st
     assert_same(out, want)
@@ -314,8 +314,32 @@ def test_inplace_padded_trim_lets_old_data_go_batch_by_batch(monkeypatch, thread
         assert flags == [False] * done + [True] * (10 - done)
     # Not in place: one batch, the input untouched.
     alive.clear()
-    st.trim(T0, T0 + 2)
+    st.trim(T0 - 1, T0 + 2, pad=True, fill_value=0.0)
     assert [n for n, _ in alive] == [10]
+
+
+def test_inplace_trim_in_batches_checks_every_trace_first(monkeypatch):
+    """A fill value that does not suit a later batch's dtype raises before
+    any trace is trimmed, as when the stream was trimmed in one call."""
+    st = from_obspy(stream(6, 400))
+    st += from_obspy(stream(2, 400))
+    for tr in st[6:]:
+        tr.data = tr.data.astype(np.int16)
+    before = st.copy()
+    monkeypatch.setattr(core._rs, "threads", lambda: 1)
+    monkeypatch.setattr(core, "_BATCH_BYTES", 400 * 8)  # one trace a batch
+    assert core._batch_sizes(st.traces, True) == [1] * 6 + [2]
+    with pytest.raises(TypeError, match="cast"):
+        st.trim(T0 - 1, T0 + 5, pad=True, fill_value=1.5, inplace=True)
+    assert_same(st, before)
+    # So is a fill that the numpy assembly (of padded non-native data,
+    # which Rust does not take) would make later.
+    for tr in st[6:]:
+        tr.data = tr.data.astype(">i2")
+    before = st.copy()
+    with pytest.raises(TypeError, match="cast"):
+        st.trim(T0 - 1, T0 + 5, pad=True, fill_value=1.5, inplace=True)
+    assert_same(st, before)
 
 
 def test_merge_and_padded_trim_outputs_are_moved_from_rust():

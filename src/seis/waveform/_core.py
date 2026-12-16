@@ -8,7 +8,7 @@ import inspect
 import math
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -564,6 +564,27 @@ def _trim(
     """New start times and data of the trimmed traces (``Trace.trim``
     without the bookkeeping). ``copy_data`` copies every output; otherwise
     data that is one run of input samples is a view, as in ObsPy."""
+    args = (starttime, endtime, pad, nearest_sample, fill_value, copy_data)
+    return next(_trim_batches(traces, *args, sizes=[len(traces)]))
+
+
+def _trim_batches(
+    traces: Sequence[obspy.Trace],
+    starttime,
+    endtime,
+    pad,
+    nearest_sample,
+    fill_value,
+    copy_data: bool,
+    *,
+    sizes: list[int],
+) -> Iterator[list[tuple[UTCDateTime, np.ndarray]]]:
+    """
+    `_trim()` of consecutive batches of ``sizes`` traces, one list per
+    batch, each made when asked for. Every check runs before the first
+    batch is made, so an error leaves an in-place trim undone, never half
+    done.
+    """
     if (
         isinstance(starttime, UTCDateTime)
         and isinstance(endtime, UTCDateTime)
@@ -597,8 +618,11 @@ def _trim(
     filled = pad is True and fill_value is not None
     # A two-value fill interpolates across each gap (create_empty_data_chunk).
     repeat = not (isinstance(fill_value, list | tuple) and len(fill_value) == 2)
+    # How each trace is made: its data now (none or a view), its pieces
+    # for numpy, or its gap sample for Rust (None for numpy).
     out: list = [None] * n
-    rust: list[int] = []
+    pieces_of: dict[int, list] = {}
+    gap_of: dict[int, int | None] = {}
     for i, tr in enumerate(traces):
         lo, hi = off[i], off[i + 1]
         pieces = list(
@@ -610,81 +634,99 @@ def _trim(
             if plan["masked"][i]:
                 data = tr.data[0:0]
             out[i] = data
-        elif len(pieces) == 1 and pieces[0][0] == 0 and not copy_data:
+            continue
+        if len(pieces) == 1 and pieces[0][0] == 0 and not copy_data:
             out[i] = tr.data[pieces[0][1] : pieces[0][2]]
-        elif (
+            continue
+        pieces_of[i] = pieces
+        rust = (
             dtype.kind in "biuf"
             and dtype.itemsize in _WORDS
             and (all(p[0] == 0 for p in pieces) or (dtype.isnative and repeat))
-        ):
-            rust.append(i)
-        else:
-            data = _assemble_numpy(tr, pieces, fill_value)
-            out[i] = data if plan["masked"][i] else np.ma.getdata(data)
-    if rust:
-        words, masks, wants, gaps, offs, kinds, aa, bb = [], [], [], [], [0], [], [], []
-        for i in rust:
-            tr = traces[i]
-            base, mask, _ = _split(tr.data)
-            words.append(np.ascontiguousarray(base).view(_WORDS[base.dtype.itemsize]))
-            masks.append(mask)
-            # Filled output with nothing masked is the plain data (ObsPy's
-            # filled() of an array without a mask): no mask to build.
-            wants.append(bool(plan["masked"][i]) and not (filled and mask is None))
-            has_gap = bool((kind[off[i] : off[i + 1]] == 1).any())
-            gaps.append(_gap_word(base.dtype, fill_value) if has_gap else 0)
-            lo, hi = off[i], off[i + 1]
-            kinds.append(kind[lo:hi])
-            aa.append(a[lo:hi])
-            bb.append(b[lo:hi])
-            offs.append(offs[-1] + hi - lo)
-        datas, mks = _rs.assemble_arrays(
-            words,
-            np.array(offs, dtype=np.int64),
-            np.concatenate(kinds),
-            np.concatenate(aa),
-            np.concatenate(bb),
-            gaps,
-            wants,
-            masks=masks,
-            gap_masked=fill_value is None,
         )
-        for i, d, m in zip(rust, datas, mks, strict=True):
-            data = d.view(traces[i].data.dtype)
-            out[i] = np.ma.MaskedArray(data, mask=m) if m is not None else data
-    result = []
-    for i, data in enumerate(out):
-        if filled and isinstance(data, np.ma.MaskedArray):
-            data = data.filled()
-        result.append((UTCDateTime(ns=int(plan["start"][i])), data))
-    return result
+        has_gap = any(p[0] == 1 for p in pieces)
+        if rust:
+            gap_of[i] = _gap_word(dtype, fill_value) if has_gap else 0
+        elif has_gap:
+            # (The fill must suit the dtype: checked now, made later.)
+            create_empty_data_chunk(1, dtype, fill_value)
+    first = 0
+    for size in sizes:
+        batch = range(first, first + size)
+        first += size
+        rust = [i for i in batch if i in gap_of]
+        for i in batch:
+            if i in pieces_of and i not in gap_of:
+                data = _assemble_numpy(traces[i], pieces_of[i], fill_value)
+                out[i] = data if plan["masked"][i] else np.ma.getdata(data)
+        if rust:
+            words, masks, wants, gaps, offs = [], [], [], [], [0]
+            kinds, aa, bb = [], [], []
+            for i in rust:
+                base, mask, _ = _split(traces[i].data)
+                words.append(
+                    np.ascontiguousarray(base).view(_WORDS[base.dtype.itemsize])
+                )
+                masks.append(mask)
+                # Filled output with nothing masked is the plain data (ObsPy's
+                # filled() of an array without a mask): no mask to build.
+                wants.append(bool(plan["masked"][i]) and not (filled and mask is None))
+                gaps.append(gap_of[i])
+                lo, hi = off[i], off[i + 1]
+                kinds.append(kind[lo:hi])
+                aa.append(a[lo:hi])
+                bb.append(b[lo:hi])
+                offs.append(offs[-1] + hi - lo)
+            datas, mks = _rs.assemble_arrays(
+                words,
+                np.array(offs, dtype=np.int64),
+                np.concatenate(kinds),
+                np.concatenate(aa),
+                np.concatenate(bb),
+                gaps,
+                wants,
+                masks=masks,
+                gap_masked=fill_value is None,
+            )
+            del words, masks
+            for i, d, m in zip(rust, datas, mks, strict=True):
+                data = d.view(traces[i].data.dtype)
+                out[i] = np.ma.MaskedArray(data, mask=m) if m is not None else data
+        result = []
+        for i in batch:
+            data = out[i]
+            out[i] = None  # (let the batch go once it is applied)
+            if filled and isinstance(data, np.ma.MaskedArray):
+                data = data.filled()
+            result.append((UTCDateTime(ns=int(plan["start"][i])), data))
+        yield result
 
 
 #: Bytes of data per thread of seis's pool in a batch of an in-place trim
-#: (see `_batches()`).
+#: (see `_batch_sizes()`).
 _BATCH_BYTES = 1 << 22
 
 
-def _batches(traces: list, inplace: bool) -> list[list]:
+def _batch_sizes(traces: list, inplace: bool) -> list[int]:
     """
-    The traces in batches for an in-place trim, each of at least as many
-    traces as seis's pool has threads and `_BATCH_BYTES` per thread: a
-    batch's new data is made after the old data of the batches before it
-    is let go, so that memory is used again (fresh memory costs a page
-    fault per page) and the stream never holds twice its data, as with
-    ObsPy's trace-by-trace trim. One batch otherwise.
+    The numbers of traces of the batches of an in-place trim, each of at
+    least as many traces as seis's pool has threads and `_BATCH_BYTES` per
+    thread: a batch's new data is made after the old data of the batches
+    before it is let go, so that memory is used again (fresh memory costs
+    a page fault per page) and the stream never holds twice its data, as
+    with ObsPy's trace-by-trace trim. One batch otherwise.
     """
     if not inplace:
-        return [traces]
+        return [len(traces)]
     threads = _rs.threads()
-    out, batch, size = [], [], 0
+    out, count, size = [], 0, 0
     for tr in traces:
-        batch.append(tr)
+        count += 1
         size += tr.data.nbytes
-        if len(batch) >= threads and size >= threads * _BATCH_BYTES:
-            out.append(batch)
-            batch, size = [], 0
-    return [*out, batch] if batch else out
+        if count >= threads and size >= threads * _BATCH_BYTES:
+            out.append(count)
+            count, size = 0, 0
+    return [*out, count] if count else out
 
 
 def _apply_trim(traces, inplace, results, info):
@@ -1838,11 +1880,12 @@ class Stream(obspy.Stream):
             nearest_sample=nearest_sample,
             fill_value=fill_value,
         )
-        outs = []
-        for batch in _batches(self.traces, inplace):
-            res = _trim(
-                batch, starttime, endtime, pad, nearest_sample, fill_value, not inplace
-            )
+        traces, outs, first = self.traces, [], 0
+        sizes = _batch_sizes(traces, inplace)
+        args = (starttime, endtime, pad, nearest_sample, fill_value, not inplace)
+        for res in _trim_batches(traces, *args, sizes=sizes):
+            batch = traces[first : first + len(res)]
+            first += len(res)
             outs += _apply_trim(batch, inplace, res, info)
         if not keep_empty_traces:
             outs = [tr for tr in outs if tr.stats.npts]

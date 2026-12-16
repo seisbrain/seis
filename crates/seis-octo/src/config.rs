@@ -111,9 +111,9 @@ impl Config {
         }
     }
 
-    /// The settings, if they are valid.
-    /// Messages about lengths give no values: seis's API passes them in m,
-    /// the compatibility layer in PyOcto's km.
+    /// The settings, if they are valid. Messages about lengths give no
+    /// values: seis's API passes them in m, the compatibility layer in
+    /// PyOcto's km.
     pub fn checked(self) -> Result<Self> {
         let err = |m: String| Err(PyOctoError::Config(m));
         for (name, (lo, hi)) in [

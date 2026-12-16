@@ -186,7 +186,7 @@ reference:
         - inventory.read_inventory
         - inventory.Inventory
         - inventory.response_spectrum
-        - inventory.fft_frequencies
+        - inventory.evalresp_frequencies
         - inventory.ResponseWarning
     - title: Files
       desc: One reader and writer per kind of data (seis.io), whatever the file format.

@@ -21,30 +21,33 @@ import numpy as np
 from obspy.core.inventory import Response
 
 from seis._seis import response as _rs
-from seis.inventory._compile import (
-    ResponseWarning,
-    compile_responses,
-    warn_diagnostics,
-)
+from seis.inventory import _compile
+from seis.inventory._compile import ResponseWarning
 from seis.inventory._inventory import Inventory, read_inventory
 
 __all__ = [
     "Inventory",
     "ResponseWarning",
-    "fft_frequencies",
+    "evalresp_frequencies",
     "read_inventory",
     "response_spectrum",
 ]
 
 
-def fft_frequencies(t_samp: float, nfft: int) -> np.ndarray:
+def evalresp_frequencies(t_samp: float, nfft: int) -> np.ndarray:
     """
-    The frequencies of a real FFT, as ObsPy's evalresp responses use them.
+    The frequencies at which ObsPy's ``Response.get_evalresp_response``
+    evaluates a response: ``nfft // 2 + 1`` points from 0 to the Nyquist
+    frequency.
 
-    They are exactly those ObsPy's ``Response.get_evalresp_response``
-    computes (``np.linspace(0, 1 / (2 * t_samp), nfft // 2 + 1)``).
-    `response_spectrum()` recognises this grid and evaluates long FIR
-    filters on it with a chirp-z transform.
+    They are exactly ObsPy's grid
+    (``np.linspace(0, 1 / (2 * t_samp), nfft // 2 + 1)``), which ends at
+    the Nyquist frequency ``1 / (2 * t_samp)`` for any ``nfft``. For an
+    even ``nfft`` they are the bins of a real FFT of ``nfft`` points
+    (``np.fft.rfftfreq``); for an odd ``nfft`` they are not: a real FFT
+    of 5 points at 100 Hz has bins at 0, 20 and 40 Hz, this grid 0, 25 and
+    50 Hz. `response_spectrum()` recognises this grid and evaluates long
+    FIR filters on it with a chirp-z transform.
 
     Parameters
     ----------
@@ -140,13 +143,15 @@ def response_spectrum(
         raise ValueError(f"output must be a str, not {type(output).__name__}")
     names = [f"response {i}" for i in range(len(responses))]
     res = _rs.response_spectra(
-        compile_responses(responses, names, start_stage, end_stage),
+        _compile.compile_responses(responses, names, start_stage, end_stage),
         freqs,
         output=output,
         start_stage=start_stage,
         end_stage=end_stage,
         names=names,
     )
-    warn_diagnostics(res, names, hide_sensitivity_mismatch_warning, stacklevel=2)
+    _compile.warn_diagnostics(
+        res, names, hide_sensitivity_mismatch_warning, stacklevel=2
+    )
     spectra = res["spectra"]
     return spectra[0] if single else spectra

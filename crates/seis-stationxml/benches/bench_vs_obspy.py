@@ -44,61 +44,8 @@ from pathlib import Path
 import numpy as np
 import obspy
 
-TEMPLATES = (
-    "signal/tests/data/RESP.NZ.CRLZ.10.HHZ",
-    "io/xseed/tests/data/RESP.XX.NR008..HHZ.130.1.100",
-)
-
-
-def make_inventory(stations: int, path: str) -> None:
-    from obspy.core.inventory import Channel, Inventory, Network, Site, Station
-
-    base = Path(obspy.__file__).parent
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        templates = [
-            obspy.read_inventory(str(base / p))[0][0][0].response for p in TEMPLATES
-        ]
-    rng = np.random.default_rng(42)
-    networks: dict[str, Network] = {}
-    epochs = [
-        (obspy.UTCDateTime(2010, 1, 1), obspy.UTCDateTime(2019, 12, 31, 23, 59, 59)),
-        (obspy.UTCDateTime(2020, 1, 1), None),
-    ]
-    for i in range(stations):
-        code = f"X{i // 100}"
-        net = networks.setdefault(code, Network(code=code))
-        sta = Station(
-            code=f"S{i:04d}",
-            latitude=rng.uniform(-60, 60),
-            longitude=rng.uniform(-180, 180),
-            elevation=100.0,
-            site=Site(name=f"site {i}"),
-        )
-        for start, end in epochs:
-            for comp, az, dip in (("Z", 0, -90), ("N", 0, 0), ("E", 90, 0)):
-                r = copy.deepcopy(templates[i % 2])
-                factor = rng.uniform(0.95, 1.05)
-                r.response_stages[0].stage_gain *= factor
-                r.instrument_sensitivity.value *= factor
-                cha = Channel(
-                    code="HH" + comp,
-                    location_code="00",
-                    latitude=sta.latitude,
-                    longitude=sta.longitude,
-                    elevation=100.0,
-                    depth=0.0,
-                    azimuth=az,
-                    dip=dip,
-                    sample_rate=100.0,
-                    start_date=start,
-                    end_date=end,
-                    response=r,
-                )
-                sta.channels.append(cha)
-        net.stations.append(sta)
-    inv = Inventory(networks=list(networks.values()), source="seis synthetic")
-    inv.write(path, format="STATIONXML")
+# The network of `seis benchmark --program inventory`.
+from seis.benchmark._programs.inventory import write_stationxml as make_inventory
 
 
 def best(f, repeat: int) -> float:

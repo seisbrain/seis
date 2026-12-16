@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import seis.locate.hypodd as hdd
 import seis.test.reference.hypodd.core as reference
-from benchmarks.harness import Case, timed
-from benchmarks.programs import _data
+from seis.benchmark._harness import Case, timed
+from seis.benchmark._programs import _data
 
 TITLE = "HypoDD"
 SHORT = "HypoDD"

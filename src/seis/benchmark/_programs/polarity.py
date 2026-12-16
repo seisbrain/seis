@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 
 import seis.pick as apick
-from benchmarks.harness import Case
+from seis.benchmark._harness import Case
 
 TITLE = "Polarity"
 ORIGINAL = None

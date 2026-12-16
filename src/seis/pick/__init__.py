@@ -15,6 +15,7 @@ first-motion polarity to picks you already have (Pugh et al., 2016). Traces
 and picks run in parallel; results do not depend on the number of threads.
 """
 
+from seis import _lazy
 from seis.pick._warnings import (
     PickSkippedWarning,
     PickWarning,
@@ -44,6 +45,9 @@ from seis.pick.core import (
     trigger_arrays,
     trigger_onset_arrays,
 )
+
+# The program subpackages, imported on first access (``seis.pick.seisbench``).
+__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("seisbench",))
 
 __all__ = [
     "DEFAULTS",

@@ -295,6 +295,22 @@ def test_bad_fit_inputs(spec, kw, match):
     assert xr_empty is None
 
 
+def test_fit_spectra_read_the_dims_by_name():
+    """Transposed spectra fit as the originals; spectra without a
+    coordinate the fit reads, or with other dims, raise a ValueError
+    naming it."""
+    d = dataset()
+    spec = s_spectra()
+    flipped = spec.transpose("frequency", "spectrum")
+    fits = asrc.fit_spectra(d.catalog, d.inventory, d.model, flipped)
+    pd.testing.assert_frame_equal(fits, s_fits())
+    with pytest.raises(ValueError, match="no 'network'"):
+        asrc.fit_spectra(d.catalog, d.inventory, d.model, spec.drop_vars("network"))
+    renamed = spec.rename_dims(frequency="f")
+    with pytest.raises(ValueError, match=r"spectra\['signal'\] must have the dims"):
+        asrc.fit_spectra(d.catalog, d.inventory, d.model, renamed)
+
+
 def test_spectral_magnitudes():
     d = dataset()
     par = asrc.source_parameters(s_fits())
@@ -355,6 +371,28 @@ def test_spectral_magnitudes_warn_for_events_without_one():
     mixed = pd.concat([par, asrc.source_parameters(fits, n_iqr=1.0)])
     with pytest.raises(ValueError, match="one source_parameters"):
         asrc.spectral_magnitudes(d.catalog, fits, mixed)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["energy", "me_upper", "mw_stations", "fc", "drop_event", "twin_event"],
+)
+def test_spectral_magnitudes_check_every_parameter_they_use(change):
+    """Parameters with the right Mw but another value used (the energy,
+    an uncertainty, a count, a comment's value) or other events are
+    refused, naming what differs."""
+    d = dataset()
+    fits = s_fits()
+    par = asrc.source_parameters(fits)
+    if change == "drop_event":
+        par, name = par.iloc[1:], "event_id"
+    elif change == "twin_event":
+        par, name = pd.concat([par, par.iloc[:1]]), "event_id"
+    else:
+        par, name = par.copy(), change
+        par.loc[0, change] *= 2
+    with pytest.raises(ValueError, match=f"{name} differs"):
+        asrc.spectral_magnitudes(d.catalog, fits, par)
 
 
 def test_geometry_uses_the_instrument_and_its_burial_depth():

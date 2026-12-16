@@ -220,6 +220,34 @@ def test_refine_without_trace_or_minimum(stream):
     pd.testing.assert_series_equal(same["time"], picks["time"])
 
 
+def test_refine_finds_traces_as_polarity_does():
+    """Picks without a channel (SeisBench's) are refined on the components
+    of their phase (P on Z, S on N first), as those with one; numeric
+    times are seconds since 1970; missing columns raise ValueError."""
+    st = station_stream(3)
+    base = pd.DataFrame(
+        {
+            "network": ["XX"] * 3,
+            "station": ["A"] * 3,
+            "location": [""] * 3,
+            "phase_hint": ["P", "S", "PKP"],
+            "time": [T0.ns + int(x * 1e9) for x in (25.05, 40.05, 25.05)],
+        }
+    ).astype({"time": "datetime64[ns]"})
+    named = ap.refine(st, base.iloc[:2].assign(channel=["HHZ", "HHN"]))
+    with pytest.warns(ap.PickSkippedWarning, match=r"1 pick\(s\).*XX\.A\.\."):
+        blank = ap.refine(st, base.assign(channel=""))
+    np.testing.assert_allclose(seconds(blank.iloc[:2]), [25.0, 40.0], atol=0.02)
+    pd.testing.assert_series_equal(blank["time"].iloc[:2], named["time"])
+    assert blank["time"].iat[2] == base["time"].iat[2]
+    no_channel = ap.refine(st, base.iloc[:2].drop(columns="location"))
+    pd.testing.assert_series_equal(no_channel["time"], named["time"])
+    numeric = base.iloc[:2].assign(time=lambda d: d["time"].astype("int64") / 1e9)
+    pd.testing.assert_series_equal(ap.refine(st, numeric)["time"], named["time"])
+    with pytest.raises(ValueError, match=r"missing columns \['time'\]"):
+        ap.refine(st, base.drop(columns="time"))
+
+
 def test_refine_arrays():
     x = onset_signal(4)
     # The wavelet is 0 at sample 3000 (a sine), so it starts at 3001.
@@ -253,6 +281,21 @@ def test_characteristic_kinds():
     # the function of an array chains into trigger_onset_arrays
     r = ap.trigger_onset_arrays(arr, RATE, on=3.0, off=1.0)
     assert len(r["index"]) and np.all(r["index"] >= 1400)
+
+
+def test_characteristic_returns_seis_waveforms():
+    """ObsPy input gives seis traces, whose methods return new objects."""
+    import seis
+
+    x = onset_signal(5, n=2000, at=1500)
+    st = Stream([trace("HHZ", x)])
+    cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
+    one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
+    assert type(cf) is seis.Stream and type(cf[0]) is seis.Trace
+    assert type(one) is seis.Trace
+    before = cf[0].data.copy()
+    assert cf.detrend("constant") is not cf
+    np.testing.assert_array_equal(cf[0].data, before)
 
 
 def test_characteristic_errors():

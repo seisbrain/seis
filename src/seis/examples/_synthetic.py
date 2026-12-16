@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Catalog, Inventory, Stream, Trace, UTCDateTime
+from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import (
     Event,
     Origin,
@@ -24,6 +24,7 @@ from seis.core._keys import id_string
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
+from seis.waveform import Stream, Trace
 
 #: A simple crustal model used by default (each dataset gets its own copy):
 #: layer tops in m, velocities in m/s, Vp/Vs 1.75.
@@ -288,7 +289,7 @@ class SourceExample:
         The stations, with HHZ, HHN and HHE channels.
     model : xarray.Dataset
         The 1D velocity model.
-    stream : obspy.Stream
+    stream : seis.Stream
         Velocity records (m/s) of every event at every station.
     truth : pandas.DataFrame
         One row per event: ``event_id``, ``mw``, ``m0`` (N·m), ``fc`` (Hz)
@@ -482,13 +483,10 @@ def make_dvv_pair(
 
     Returns
     -------
-    tuple of obspy.Trace and obspy.Stream
+    tuple of seis.Trace and seis.Stream
         The reference (``XX.DVV..HHZ``, starting 2020-01-01) and one current
         trace per value of ``dvv`` (the same id, starting a day apart).
     """
-    from seis.waveform import Stream as SeisStream
-    from seis.waveform import Trace as SeisTrace
-
     rng = np.random.default_rng(seed)
     values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
     n = round(duration * sampling_rate)
@@ -520,10 +518,10 @@ def make_dvv_pair(
             extra = _coda(lag, f, a, p, np.inf)
             data = data + noise * rms * extra / np.sqrt(np.mean(extra**2))
         current.append(
-            SeisTrace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
+            Trace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
         )
-    ref_trace = SeisTrace(reference, header={**header, "starttime": start})
-    return ref_trace, SeisStream(current)
+    ref_trace = Trace(reference, header={**header, "starttime": start})
+    return ref_trace, Stream(current)
 
 
 __all__ = [

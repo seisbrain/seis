@@ -13,14 +13,18 @@ from obspy import Stream, Trace
 from seis._seis import pick as _pick
 from seis.core import tables as T
 from seis.core import warnings as aw
+from seis.core._checks import require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core._traces import array_rows, split_traces
 from seis.core._traces import rates as _rates
+from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.pick._warnings import (
     PickSkippedWarning,
     StationSkippedWarning,
 )
+from seis.waveform import Stream as SeisStream
+from seis.waveform import Trace as SeisTrace
 
 #: Defaults of the parameters left ``None``, from the Rust binding, by
 #: method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
@@ -246,8 +250,9 @@ def characteristic(stream, method: str = "recursive", **params):
 
     Returns
     -------
-    obspy.Stream or obspy.Trace
-        Of the kind of ``stream``: a copy of each trace whose data are its
+    seis.Stream or seis.Trace
+        Of the kind of ``stream`` (an seis one for any ObsPy input): a new
+        trace for each trace, with a copy of its stats, whose data are its
         function (float64), with the gaps of a trace with gaps kept as
         masked samples, which hold NaN, so that `trigger_onset_arrays()`
         of the data ends triggers there (a fully masked trace gives a fully
@@ -275,10 +280,10 @@ def characteristic(stream, method: str = "recursive", **params):
     kw = _method_params(method, params, "characteristic")
     traces = [stream] if isinstance(stream, Trace) else list(stream)
     out = [
-        Trace(data=cf, header=tr.stats.copy())
+        SeisTrace(data=cf, header=tr.stats.copy())
         for tr, cf in zip(traces, _functions(traces, method, kw), strict=True)
     ]
-    return out[0] if isinstance(stream, Trace) else Stream(out)
+    return out[0] if isinstance(stream, Trace) else SeisStream(out)
 
 
 def characteristic_arrays(data, sampling_rate, method: str = "recursive", **params):
@@ -984,20 +989,21 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     """
     Refine pick times with the AIC onset (Maeda, 1985) of their traces.
 
-    For each pick, the trace of the same network, station, location and
-    channel that holds its time is cut to ``window = (before, after)``
-    seconds around it (``DEFAULTS["refine"]``: 1 s before, 0.5 s after),
-    and the pick moves to the first sample after the minimum of the AIC
-    function, which splits the window into a quieter and a louder part.
-    Useful after any trigger, whose onset comes late.
+    For each pick, its trace (see Notes) is cut to ``window = (before,
+    after)`` seconds around it (``DEFAULTS["refine"]``: 1 s before, 0.5 s
+    after), and the pick moves to the first sample after the minimum of
+    the AIC function, which splits the window into a quieter and a louder
+    part. Useful after any trigger, whose onset comes late.
 
     Parameters
     ----------
     stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
         The traces of the picks.
     picks : pandas.DataFrame
-        A pick table with ``network``, ``station``, ``location``, ``channel``
-        and ``time`` columns.
+        A pick table with ``network``, ``station`` and ``time`` columns
+        (anything `seis.core.times.to_datetime64()` reads, numbers as
+        seconds since 1970), and optionally ``location``, ``channel`` and
+        ``phase_hint`` (SeisBench's pick tables have no channel).
     window : sequence of float, optional
         ``(before, after)`` seconds around each pick (default
         ``DEFAULTS["refine"]``: 1 s before, 0.5 s after).
@@ -1005,60 +1011,54 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     Returns
     -------
     pandas.DataFrame
-        A copy of ``picks`` with the new times. Picks where the AIC has no
-        minimum (a constant window) are kept unchanged.
+        A copy of ``picks`` with the new times, its ``time`` column as
+        ``datetime64[ns]`` (UTC). Picks where the AIC has no minimum (a
+        constant window) are kept unchanged.
+
+    Raises
+    ------
+    ValueError
+        If ``picks`` lacks a required column.
 
     Warns
     -----
     PickSkippedWarning
         Picks without a trace are kept unchanged with a warning.
+
+    Notes
+    -----
+    A pick's trace is a trace of its station whose location and band and
+    instrument codes are the pick's (where the pick has them) and that
+    holds the pick's time (of overlapping traces, the one in which the
+    pick is farthest from the ends), as `polarity()` finds it. Its
+    component is the pick's own (the last letter of a three-letter
+    channel code); a pick without one is refined on the first component
+    holding it of those of its phase hint in `seis.waveform.CHANNELS`
+    (P on Z; S on N, E, 1, then 2).
     """
+    require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
     traces = split_traces(stream)
-    by_id: dict[tuple, list[int]] = {}
-    for i, tr in enumerate(traces):
-        s = tr.stats
-        by_id.setdefault((s.network, s.station, s.location, s.channel), []).append(i)
-    times = out["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-    rows, trace, index, missing = [], [], [], []
-    for row, key in enumerate(
-        zip(
-            out["network"], out["station"], out["location"], out["channel"], strict=True
-        )
-    ):
-        found = None
-        for i in by_id.get(tuple(key), []):
-            s = traces[i].stats
-            k = round((times[row] - s.starttime.ns) * s.sampling_rate / 1e9)
-            if 0 <= k < s.npts:
-                found = (i, k)
-                break
-        if found is None:
-            missing.append(".".join(key))
-            continue
-        rows.append(row)
-        trace.append(found[0])
-        index.append(found[1])
+    rows, trace, index, missing = C.find_traces(
+        traces, out, range(len(out)), C.components(out)
+    )
     aw.warn_events(
         PickSkippedWarning,
         "kept unchanged: no trace holds them",
-        missing,
+        C.pick_labels(out.iloc[missing]),
         noun="pick(s)",
     )
     new = _pick.refine(
         [_data(tr) for tr in traces],
         np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
-        np.array(trace, dtype=np.int64),
-        np.array(index, dtype=np.int64),
+        trace,
+        np.round(index).astype(np.int64),
         **_window(window),
     )
     ok = new >= 0
-    if ok.any():
-        rows_ok = np.asarray(rows, dtype=np.int64)[ok]
-        refined = _times(traces, np.asarray(trace)[ok], new[ok])
-        col = out["time"].to_numpy(dtype="datetime64[ns]").copy()
-        col[rows_ok] = refined
-        out["time"] = col
+    times = np.atleast_1d(to_datetime64(out["time"])).copy()
+    times[rows[ok]] = _times(traces, trace[ok], new[ok])
+    out["time"] = times
     return out
 
 
@@ -1181,8 +1181,10 @@ def polarity(
     Find the first-motion polarities of picks from their waveforms.
 
     The picks are not moved: pick first (any picker, or analyst picks),
-    then measure their polarity. P picks only; each is measured on the
-    vertical (``Z``) trace of its station that holds it.
+    then measure their polarity. P picks only (by phase hint; in a
+    catalog, a pick without one takes the phase of the arrival of its
+    event's reference origin that uses it, as for the locators); each is
+    measured on the vertical (``Z``) trace of its station that holds it.
 
     Parameters
     ----------
@@ -1288,7 +1290,7 @@ def polarity(
     if not isinstance(overwrite, (bool, np.bool_)):
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks, inplace)
-    p = C.plan(split_traces(stream), rows.picks)
+    p = C.plan(split_traces(stream), rows)
     r = _pick.polarity(
         [_data(tr) for tr in p.traces],
         np.array([tr.stats.sampling_rate for tr in p.traces], dtype=np.float64),

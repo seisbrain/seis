@@ -24,9 +24,10 @@ Required columns (`DT_COLUMNS`):
 Optional columns (`DT_OPTIONAL`):
 
 - ``cc``: the correlation coefficient, in [-1, 1]. NaN means no
-  correlation was measured (a catalog time), never a failed correlation:
-  a failed correlation is not a measurement, and its row is dropped where
-  it is made. GrowClust reads ``cc`` (NaN as 1.0) and needs the column.
+  correlation was measured (a catalog time, or a dt.cc time, whose file
+  holds no coefficient), never a failed correlation: a failed correlation
+  is not a measurement, and its row is dropped where it is made. GrowClust
+  reads ``cc`` (NaN as 1.0) and needs the column.
 - ``kind``: ``"ct"`` for a catalog time (HypoDD's dt.ct) or ``"cc"`` for a
   cross-correlation time (dt.cc); where missing, ``"cc"`` where ``cc`` is
   finite, else ``"ct"``.

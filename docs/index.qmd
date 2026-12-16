@@ -76,7 +76,7 @@ cat, inv, model = ex.catalog, ex.inventory, ex.model
 probabilistic = nll.locate(cat, inv, model)
 dt = locate.catalog_differential_times(located)
 clustered = grow.relocate(located, inv, model, differential_times=dt)
-pairs = hdd.ph2dt_differential_times(located, inv, model)  # ph2dt
+pairs = hdd.ph2dt_differential_times(located, inv)  # ph2dt
 relocated = hdd.relocate(located, inv, model, differential_times=pairs)
 mechanisms = ahash.focal_mechanisms(located, inv, model)
 ```

@@ -431,13 +431,13 @@ def relocate(
     differential_times
         Table with columns event_id_1, event_id_2 (event ids as
         `seis.core._relative.event_numbers()` names them), network,
-        station, phase (P/S), dt (travel time 1 minus travel time 2, s),
-        weight (not read), and optionally cc, the cross-correlation
-        coefficient that GrowClust reads as rxcor (as given; 1.0 where NaN
-        or the column is missing, which also warns), and kind ("ct" or
-        "cc", inferred from cc where missing): a "cc" row with cc NaN is a
-        failed correlation and is not written. Unlike the rewrite, no
-        ``cc`` value is refused: the original reads what it is given. See
+        station, location, channel, phase (P/S), dt (travel time 1 minus
+        travel time 2, s), weight (not read), and optionally cc, the
+        cross-correlation coefficient that GrowClust reads as rxcor (as
+        given; 1.0 where NaN, none measured, or the column is missing,
+        which also warns), and origin_time_correction (s, subtracted from
+        dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
+        original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
     velocity_model
         Layered model used to compute travel-time tables, depths in m

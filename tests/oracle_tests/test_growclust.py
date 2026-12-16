@@ -120,10 +120,11 @@ def varied_cc_dts(dataset, seed=6):
     """
     Differential times whose correlations vary by pair (a pair's level
     from 0.2 to 1, each row within about 0.3 of it, clipped to [-1, 1]),
-    with every seventh a catalog time (kind "ct", cc NaN, which both read
-    as 1.0) and every eleventh a failed correlation (kind "cc", cc NaN,
-    which both leave out), so that ``min_cc_keep`` (rmincut) and
-    ``min_pair_cc`` (rpsavgmin) cut some rows and pairs.
+    with every seventh a catalog time (kind "ct", cc NaN) and every
+    eleventh a cross-correlation time without a coefficient (kind "cc", cc
+    NaN, as read from a dt.cc file), which both read as 1.0, so that
+    ``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut some rows
+    and pairs.
     """
     dts = noisy_dts(dataset, 0.003, seed=seed)
     rng = np.random.default_rng(seed + 100)
@@ -132,9 +133,9 @@ def varied_cc_dts(dataset, seed=6):
     cc = np.clip(level + rng.normal(0, 0.3, len(dts)), -1.0, 1.0).round(4)
     cc[::7] = np.nan
     kind = np.where(np.isnan(cc), "ct", "cc")
-    failed = np.arange(len(dts)) % 11 == 5
-    cc[failed] = np.nan
-    kind[failed] = "cc"
+    unmeasured = np.arange(len(dts)) % 11 == 5
+    cc[unmeasured] = np.nan
+    kind[unmeasured] = "cc"
     return dts.assign(cc=cc, kind=kind)
 
 
@@ -234,18 +235,17 @@ def test_bootstrap_matches_reference_statistically(dataset):
 def test_correlation_cuts_match_reference(dataset):
     """``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut rows
     and pairs in both programs alike, on correlations from -1 to 1 with
-    some not measured (catalog times, NaN; both read 1.0) and some failed
-    (left out by both), mapped independently. Each cut removes data here
-    and changes the result, so the comparison checks that both reach the
-    original."""
+    some not measured (catalog times and cross-correlation times without a
+    coefficient, NaN; both read 1.0), mapped independently. Each cut
+    removes data here and changes the result, so the comparison checks that
+    both reach the original."""
     dts = varied_cc_dts(dataset)
     kw = dict(min_cc_keep=0.1, min_pair_cc=0.45, hshiftmax=10000.0, vshiftmax=10000.0)
-    failed = (dts["kind"] == "cc") & dts["cc"].isna()
-    used = dts[~failed]
-    rxcor = used["cc"].fillna(1.0)
-    assert 0.05 < failed.mean() < 0.1 and 0.1 < used["cc"].isna().mean() < 0.2
+    unmeasured = (dts["kind"] == "cc") & dts["cc"].isna()
+    rxcor = dts["cc"].fillna(1.0)
+    assert 0.05 < unmeasured.mean() < 0.1 and 0.15 < dts["cc"].isna().mean() < 0.3
     assert (rxcor < 0).any() and 0.05 < (rxcor < kw["min_cc_keep"]).mean() < 0.3
-    means = rxcor.groupby([used["event_id_1"], used["event_id_2"]]).mean()
+    means = rxcor.groupby([dts["event_id_1"], dts["event_id_2"]]).mean()
     assert 0.05 < (means < kw["min_pair_cc"]).mean() < 0.3
     ref, new = run_both(dataset, dts, kw)
     assert assert_same(ref, new, TIGHT) >= 8

@@ -260,6 +260,7 @@ reference:
       contents:
         - locate.catalog_differential_times
         - locate.check_differential_times
+        - locate.events_table
     - subtitle: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:

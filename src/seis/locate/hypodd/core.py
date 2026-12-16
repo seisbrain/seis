@@ -1253,7 +1253,7 @@ def relocate(
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    dt = hdd.ph2dt_differential_times(located, ex.inventory, ex.model)
+    dt = hdd.ph2dt_differential_times(located, ex.inventory)
     relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
     print(relocated[0].preferred_origin().comments[0].text)  # HypoDD cluster 1; ...
     ```

@@ -148,6 +148,32 @@ tables = aio.read_events(folder / "catalog.xml")
 print(tables)
 ```
 
+## Differential times {#differential-times}
+
+GrowClust and HypoDD take one differential-time table, whoever made it: `locate.catalog_differential_times` (catalog picks), `hdd.ph2dt_differential_times` (pairs selected as HypoDD's ph2dt does), `wf.correlation_differential_times` (waveform cross-correlation), `read_differential_times`, and the readers of the programs' own files (`grow.io.read_differential_times`, `hdd.io.read_inputs`). One row per observation:
+
+| Column | | Meaning |
+|---|---|---|
+| `event_id_1`, `event_id_2` | required | the two events (text ids) |
+| `network`, `station`, `location`, `channel` | required | the station; `location` and `channel` may be `""`, and are `""` where the two picks differ |
+| `phase` | required | `"P"` or `"S"` |
+| `dt` | required | travel time at event 1 minus travel time at event 2 (s), as measured |
+| `weight` | required | a-priori weight (HypoDD's; GrowClust does not read it) |
+| `cc` | optional | correlation coefficient in [-1, 1]; NaN: none measured (catalog times, dt.cc files). A failed correlation is not a row |
+| `kind` | optional | `"ct"` (catalog) or `"cc"` (cross-correlation); inferred from `cc` where missing |
+| `origin_time_correction` | optional | correction (s) to the catalog's origin times, as in HypoDD's dt.cc (OTC); NaN: none |
+| `pick_id_1`, `pick_id_2`, `travel_time_1`, `travel_time_2`, `lag`, `n_components` | provenance | the picks paired, their travel times (s), and a correlation's lag (s) and component count; kept, not used |
+
+Both relocators use `dt - origin_time_correction`, once; `dt` itself always stays as measured. GrowClust reads `cc` as its correlation (NaN as 1.0), so its tables need the column. CSV and Parquet keep every column of the table:
+
+```{python}
+from seis import locate
+
+dt = locate.catalog_differential_times(catalog, max_separation=50000.0)
+aio.write_differential_times(dt, folder / "dt.parquet")
+print(aio.read_differential_times(folder / "dt.parquet").equals(dt))
+```
+
 ## Number events for integer-id formats
 
 HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events and returns the mapping back:

@@ -4,15 +4,15 @@ title: "Pickers"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
 The arrays functions of `seis.pick` against ObsPy's characteristic functions and pickers (`obspy.signal.trigger`, C) and FilterPicker 1.1.0 (PyPI `filterpicker`, Python), through the wrappers the differential tests use (`seis.test.reference.pick`: the same parameters, in each one's units). Each trace is an hour of noise at 100 Hz with an onset every ten minutes; AR-AIC takes three such traces per station. seis takes all traces in one call and runs them in parallel; the originals take one trace at a time, in a Python loop.

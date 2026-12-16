@@ -13,7 +13,7 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
 import seis.waveform as wf
-from benchmarks.harness import Case
+from seis.benchmark._harness import Case
 
 TITLE = "Waveform clustering"
 SHORT = "ObsPy + SciPy"

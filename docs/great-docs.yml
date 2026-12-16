@@ -95,6 +95,7 @@ user_guide:
   - section: Reference
     contents:
       - basics.qmd
+      - cli.qmd
 
 # The about-notes (background, validation, licences) and the developer pages
 # (tests, building, contributing): top-level navbar sections with their own

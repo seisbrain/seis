@@ -4,15 +4,15 @@ title: "Polarity"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
 `seis.pick.polarity_arrays` on one 10 s trace per pick, an onset of random sign at the pick. No other implementation of these methods exists, so this is throughput only.

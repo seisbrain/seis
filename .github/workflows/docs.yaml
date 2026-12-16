@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "benchmarks/**"
+      - "src/seis/benchmark/**"
       - "src/**"
       - "crates/**"
       - "README.md"
@@ -16,7 +16,7 @@ on:
   pull_request:
     paths:
       - "docs/**"
-      - "benchmarks/**"
+      - "src/seis/benchmark/**"
       - ".github/workflows/docs.yaml"
   workflow_dispatch:
 

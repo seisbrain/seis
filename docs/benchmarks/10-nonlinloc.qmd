@@ -4,15 +4,15 @@ title: "NonLinLoc"
 
 ```{python}
 #| echo: false
-# Build plumbing: the plotting helpers live in the repository's benchmark
-# harness (benchmarks/plots.py), found from the page's directory.
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
 import sys
 from pathlib import Path
 
 here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
-sys.path.insert(0, str(top))
-from benchmarks import plots as bp
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
 ```
 
 `seis.locate.nonlinloc.locate` against NonLinLoc's `Vel2Grid`, `Grid2Time` and `NLLoc` on the same synthetic catalog (16 stations, P and S picks with 0.01 s of noise, a four-layer model). Both compute the travel-time grids for the picked stations, then run the oct-tree search; seis is given the projection and search grid of the original's control file, so both search the same volume. Grid computation is part of each timing.

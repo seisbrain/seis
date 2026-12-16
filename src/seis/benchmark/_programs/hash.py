@@ -7,8 +7,8 @@ from unittest import mock
 
 import seis.source.hash as ahash
 import seis.test.reference.hash.core as reference
-from benchmarks.harness import Case, timed
-from benchmarks.programs import _data
+from seis.benchmark._harness import Case, timed
+from seis.benchmark._programs import _data
 
 TITLE = "HASH"
 SHORT = "HASH"

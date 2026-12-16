@@ -26,23 +26,11 @@ import numpy as np
 import seis.test.reference.dvv as ref
 from seis import examples
 
+# The parameters of `seis benchmark --program dvv`.
+from seis.benchmark._programs.dvv import PARAMS as CASES
+
 N = 1000
 FS = 20.0
-
-CASES = {
-    "stretching": dict(freqmin=0.5, freqmax=2.0, max_dvv=0.02, n_stretch=101),
-    "mwcs": dict(
-        window_length=10.0,
-        window_step=5.0,
-        freqmin=0.5,
-        freqmax=2.0,
-        min_coherence=0.0,
-        max_delay_error=np.inf,
-        max_dvv=np.inf,
-    ),
-    "wcc": dict(window_length=10.0, window_step=5.0),
-    "dtw": dict(max_dvv=0.02),
-}
 
 TIMER = """
 import json, sys, time
@@ -108,9 +96,7 @@ def main():
     for (method, params), theirs in zip(CASES.items(), julia, strict=True):
         one = seis_time(method, params, 1)
         every = seis_time(method, params, None)
-        print(
-            f"| {method} | {theirs['elapsed']:.2f} | {one:.3f} | {every:.3f} |"
-        )
+        print(f"| {method} | {theirs['elapsed']:.2f} | {one:.3f} | {every:.3f} |")
 
 
 if __name__ == "__main__":

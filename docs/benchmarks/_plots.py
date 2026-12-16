@@ -1,7 +1,9 @@
 """
 Figures and tables of the benchmark pages, drawn from the committed CSVs
-(``docs/benchmarks/data``) when the docs build: rebuilding the docs never
-reruns a benchmark.
+(``docs/benchmarks/data``, written by
+``seis benchmark --out docs/benchmarks/data``) when the docs build:
+rebuilding the docs never reruns a benchmark. The programs' titles and
+cases come from the installed seis (``seis.benchmark._programs``).
 
 Every figure is drawn twice, for the site's light and dark themes (the
 page cell sets ``renderings: [light, dark]``). Colours are the first
@@ -25,7 +27,7 @@ import matplotlib.ticker
 import numpy as np
 import pandas as pd
 
-from benchmarks import harness
+from seis.benchmark import _harness as harness
 
 #: Per theme: text, secondary text, grid, and the series colours.
 THEMES = {
@@ -94,7 +96,7 @@ def show(draw: Callable[..., mpl.figure.Figure], *args, **kwargs) -> None:
 
 
 def data_dir() -> Path:
-    return harness.DATA
+    return Path(__file__).resolve().parent / "data"
 
 
 def machine() -> dict:
@@ -125,7 +127,7 @@ def summary(program: str) -> pd.DataFrame:
 def _program(program: str):
     import importlib
 
-    return importlib.import_module(f"benchmarks.programs.{program}")
+    return importlib.import_module(f"seis.benchmark._programs.{program}")
 
 
 def _ncpu(s: pd.DataFrame) -> int:
@@ -160,7 +162,7 @@ def speedups() -> pd.DataFrame:
     """For every program and case with an original: the original's time
     (own run where measured, else call) over seis's call, at the
     realistic size, on one thread and on all threads."""
-    from benchmarks.programs import PROGRAMS
+    from seis.benchmark import PROGRAMS
 
     rows = []
     for program in PROGRAMS:
@@ -598,9 +600,15 @@ REPOSITORY = "https://github.com/seisbrain/seis"
 
 
 def _commit(r: dict) -> str:
-    """The commit of a run, linked, with its date."""
+    """The commit of a run, linked (else the installed version), with its
+    date."""
     full = r.get("commit") or ""
-    label = f"[{full[:7]}]({REPOSITORY}/commit/{full})" if full else "unknown commit"
+    if full:
+        label = f"[{full[:7]}]({REPOSITORY}/commit/{full})"
+    elif r.get("version"):
+        label = f"seis {r['version']}"
+    else:
+        label = "unknown commit"
     if r.get("dirty"):
         label += " with uncommitted changes"
     if r.get("package", "seis") != "seis":
@@ -676,7 +684,7 @@ def run_summary() -> str:
     )
 
 
-#: Rows of the software table: label and the `benchmarks.versions` names.
+#: Rows of the software table: label and the `seis.benchmark._versions` names.
 SOFTWARE = (
     ("seis", ("seis",)),
     ("Python and libraries", ("Python", "NumPy", "SciPy", "ObsPy", "pandas", "xarray")),

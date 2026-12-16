@@ -2,8 +2,9 @@
 The hardware and software of a benchmark run, recorded when it starts.
 
 Versions come from installed package metadata, the programs' own banners
-or ``--version`` output, the vendored sources (``vendor/README.md``,
-NonLinLoc's ``GridLib.h``) and the reference build's CMake records.
+or ``--version`` output, the vendored sources the reference programs were
+built from (``vendor/README.md``, NonLinLoc's ``GridLib.h``) and the
+reference build's CMake records.
 Nothing that identifies the machine or its user is kept: no host or user
 names, no paths, no kernel build strings.
 """
@@ -17,8 +18,6 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-
-from benchmarks import harness
 
 #: Python packages: the seis stack, then the PyPI originals.
 PACKAGES = {
@@ -68,12 +67,48 @@ def _bin(name: str) -> str:
     return str(Path(os.environ.get("SEIS_BIN_DIR", "")) / name)
 
 
+def checkout() -> Path | None:
+    """The root of the source checkout seis runs from (an editable
+    install), else None."""
+    root = Path(__file__).resolve().parents[3]
+    if (root / ".git").exists() and (root / "src" / "seis").is_dir():
+        return root
+    return None
+
+
+def _cmake() -> Path | None:
+    """The CMake folder of the reference build next to ``SEIS_BIN_DIR``
+    (``scripts/build_reference.sh``), else None."""
+    bin_dir = os.environ.get("SEIS_BIN_DIR")
+    if not bin_dir:
+        return None
+    return Path(bin_dir).resolve().parent.parent / "cmake"
+
+
+def sources() -> Path | None:
+    """The source tree with ``vendor/``: the one the reference build was
+    made from, else the checkout seis runs from, else None."""
+    cmake = _cmake()
+    if cmake is not None:
+        try:
+            text = (cmake / "CMakeCache.txt").read_text()
+        except OSError:
+            text = ""
+        root = _search(r"CMAKE_HOME_DIRECTORY:INTERNAL=(.+)", text)
+        if root and (Path(root) / "vendor").is_dir():
+            return Path(root)
+    return checkout()
+
+
 def _vendored() -> dict[str, str]:
     """Program to version from the table of ``vendor/README.md``: a
     version, or the upstream commit (shortened)."""
     out = {}
+    root = sources()
+    if root is None:
+        return out
     try:
-        text = (harness.ROOT / "vendor" / "README.md").read_text()
+        text = (root / "vendor" / "README.md").read_text()
     except OSError:
         return out
     for line in text.splitlines():
@@ -86,7 +121,10 @@ def _vendored() -> dict[str, str]:
 
 
 def _nonlinloc_version() -> str | None:
-    path = harness.ROOT / "vendor" / "nonlinloc" / "src" / "include" / "GridLib.h"
+    root = sources()
+    if root is None:
+        return None
+    path = root / "vendor" / "nonlinloc" / "src" / "include" / "GridLib.h"
     try:
         return _search(r'#define\s+PVER\s+"([^"]+)"', path.read_text())
     except OSError:
@@ -97,9 +135,9 @@ def _compilers() -> dict[str, str | None]:
     """The C and Fortran compilers of the reference build (its CMake
     records next to ``SEIS_BIN_DIR``), else those on the PATH."""
     out: dict[str, str | None] = {"C": None, "Fortran": None}
-    bin_dir = os.environ.get("SEIS_BIN_DIR")
-    if bin_dir:
-        root = Path(bin_dir).resolve().parent.parent / "cmake" / "CMakeFiles"
+    cmake = _cmake()
+    if cmake is not None:
+        root = cmake / "CMakeFiles"
         for lang in out:
             for f in sorted(root.glob(f"*/CMake{lang}Compiler.cmake")):
                 text = f.read_text()
@@ -157,13 +195,20 @@ def software() -> dict[str, str | None]:
     return out
 
 
-def _physical_cores() -> int | None:
+#: Where Linux describes the CPUs.
+CPUINFO = Path("/proc/cpuinfo")
+
+
+def _cpuinfo() -> str:
     try:
-        text = Path("/proc/cpuinfo").read_text()
+        return CPUINFO.read_text()
     except OSError:
-        return None
+        return ""
+
+
+def _physical_cores() -> int | None:
     cores = set()
-    for block in text.split("\n\n"):
+    for block in _cpuinfo().split("\n\n"):
         package = _search(r"physical id\s*:\s*(\d+)", block)
         core = _search(r"core id\s*:\s*(\d+)", block)
         if package is not None and core is not None:
@@ -172,13 +217,8 @@ def _physical_cores() -> int | None:
 
 
 def _cpu_model() -> str:
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return platform.processor() or platform.machine()
+    model = _search(r"(?m)^model name\s*:\s*(.+)$", _cpuinfo())
+    return model.strip() if model else (platform.processor() or platform.machine())
 
 
 def _memory_gb() -> int | None:

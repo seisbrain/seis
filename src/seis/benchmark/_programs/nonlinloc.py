@@ -4,19 +4,19 @@ projection."""
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import seis.locate.nonlinloc as nll
 import seis.test.reference.nonlinloc.core as reference
-from benchmarks.harness import Case, timed
-from benchmarks.programs import _data
+from seis.benchmark._harness import Case, timed
+from seis.benchmark._programs import _data
 
 TITLE = "NonLinLoc"
 SHORT = "NonLinLoc"
 ORIGINAL = "NonLinLoc 7.1.07 (C): Vel2Grid, Grid2Time, NLLoc"
-#: The search grid comes from the original's control file (`setup`).
-NEEDS_ORIGINAL = True
 CASES = {
     "locate": Case("events", (10, 30, 100, 300), quick=(10, 30), realistic=100),
 }
@@ -29,12 +29,26 @@ def missing() -> str | None:
     return _data.missing_programs("Vel2Grid", "Grid2Time", "NLLoc")
 
 
+class _Written(Exception):
+    """The control files are written; the original is not run."""
+
+
+def _stop(*args, **kwargs):
+    raise _Written
+
+
 def _search(size):
     """The projection and search grid of the original's control file for
-    this catalog, so that both search the same volume."""
+    this catalog, so that both search the same volume. The reference
+    wrapper writes the file and is stopped before it would run the
+    original, so this needs no original."""
     ds = _data.events(size)
-    with tempfile.TemporaryDirectory() as wd:
-        reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
+    with (
+        tempfile.TemporaryDirectory() as wd,
+        mock.patch.object(reference, "run_program", _stop),
+    ):
+        with contextlib.suppress(_Written):
+            reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
         inputs = nll.control_inputs(Path(wd) / "nll_P.in")
     return inputs["projection"], inputs["locate"]["search_grid"]
 

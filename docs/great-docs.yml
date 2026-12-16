@@ -133,9 +133,14 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+  # Benchmarks: timings against the originals, next to About; its pages in
+  # docs/benchmarks (numeric prefixes set the sidebar order).
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: About
   - title: Developers
     dir: developers
-    navbar_after: About
+    navbar_after: Benchmarks
     sidebar_groups:
       - section: Developers
         contents:

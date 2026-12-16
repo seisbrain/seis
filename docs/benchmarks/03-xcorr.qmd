@@ -1,0 +1,48 @@
+---
+title: "Cross-correlation differential times"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers live in the repository's benchmark
+# harness (benchmarks/plots.py), found from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "benchmarks" / "plots.py").exists())
+sys.path.insert(0, str(top))
+from benchmarks import plots as bp
+```
+
+`seis.waveform.correlation_differential_times_arrays` against ObsPy's `xcorr_pick_correction`, called once per pick pair, on 400 traces of a shifted wavelet with noise (60 s at 100 Hz) and random pairs of them: 0.5 s before and 0.8 s after the pick, lags up to 0.2 s. The work per pair is alike, not identical: ObsPy correlates zero-padded windows and fits a parabola to the peak; seis correlates over the lag range and refines with a cosine fit. ObsPy gets `cc_maxlag` = 0.4 s, twice seis's `max_lag`, as in the differential test: ObsPy widens its windows by half of `cc_maxlag` on each side, so this is what makes it read the samples seis's lags reach, and it then searches ±0.4 s. The correlation is about a tenth of ObsPy's time (below), so the wider search cannot explain more than that share of the gap.
+
+Original: ObsPy 1.5.2 xcorr_pick_correction.
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("xcorr"))
+print(bp.problems("xcorr"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "xcorr", "pairs")
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.case_table("xcorr", "pairs"))
+```
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("xcorr", "pairs", "Most of the gain is batching. ObsPy's `xcorr_pick_correction` is one Python call per pair, about {original_per}. A profile puts about 60% of that in `Trace.slice` (a new `Trace` with a copy of the header and its processing history, around a view of the data), about 10% in the correlation and 8% in `polyfit`. seis computes all pairs in one call, about {seis_per} per pair on one thread ({one}), then spreads them across cores ({all} on {threads} threads). A vectorised NumPy version of the ObsPy loop would narrow the single-thread gap."))
+```
+
+Raw data: [xcorr.csv](data/xcorr.csv) (one row per timed repetition).

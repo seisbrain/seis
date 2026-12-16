@@ -73,8 +73,8 @@ jobs:
         if: env.USE_CACHE == 'true'
       - name: ruff
         run: |
-          uvx "ruff@${RUFF_VERSION}" check src tests
-          uvx "ruff@${RUFF_VERSION}" format --check src tests
+          uvx "ruff@${RUFF_VERSION}" check src tests benchmarks
+          uvx "ruff@${RUFF_VERSION}" format --check src tests benchmarks
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy

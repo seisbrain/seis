@@ -789,7 +789,9 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
     # A fixed depth that stayed at its trial (with max_iterations=0 the
     # first step solves for depth too, as in the original).
     held = fix_depth & (out["model_depth"][located] == out["trial_depth"][located])
-    return _catalog.results(inputs, solutions, readings, held_depth=held)
+    return _catalog.results(
+        inputs, solutions, readings, held_depth=held, pick_rows=np.flatnonzero(rows)
+    )
 
 
 def origin_table(catalog) -> pd.DataFrame:

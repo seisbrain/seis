@@ -13,7 +13,7 @@
 //! Fortran original for very strong values are commented out in
 //! ``pk_mbaer.c``, and left out here too). Only the first pick of a trace is returned.
 
-use crate::error::{PickError, check_finite, positive};
+use crate::error::{PickError, positive};
 
 /// Parameters in samples, as ObsPy's ``pk_baer`` takes them.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,10 +76,9 @@ pub fn baer(
     p: &BaerParams,
     cf: Option<&mut [f64]>,
 ) -> Result<Option<BaerPick>, PickError> {
-    check_finite("data", x)?;
     // The picker does not depend on the scale of the data, but the fourth
     // powers in its envelope overflow or underflow far from unit scale.
-    let x = &*crate::util::safely_scaled(x);
+    let x = &*crate::util::finite_safely_scaled("data", x)?;
     let sps = positive("sampling_rate", sampling_rate)?;
     let thr1 = crate::error::finite("trigger_threshold", p.trigger_threshold)?;
     let thr2 = crate::error::finite("update_threshold", p.update_threshold)?;

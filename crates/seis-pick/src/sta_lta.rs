@@ -23,9 +23,10 @@
 //! of two (exact), so that their squares neither overflow nor underflow.
 
 use crate::error::{PickError, check_finite};
-use crate::util::{safely_scaled, window_sums};
+use crate::util::{finite_safely_scaled, scan, unscaled, window_sums};
+use std::borrow::Cow;
 
-fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
+fn check_length(x: &[f64], out: &[f64]) -> Result<(), PickError> {
     if out.len() != x.len() {
         return Err(PickError::LengthMismatch {
             name: "out",
@@ -33,7 +34,19 @@ fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
             expected: x.len(),
         });
     }
+    Ok(())
+}
+
+fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
+    check_length(x, out)?;
     check_finite("data", x)
+}
+
+/// `x` checked as by [`check`], and safely scaled
+/// ([`crate::util::finite_safely_scaled`]), in one pass over the data.
+fn checked<'a>(x: &'a [f64], out: &[f64]) -> Result<Cow<'a, [f64]>, PickError> {
+    check_length(x, out)?;
+    finite_safely_scaled("data", x)
 }
 
 fn window(name: &'static str, n: usize) -> Result<usize, PickError> {
@@ -65,43 +78,85 @@ fn ratio(num: f64, den: f64) -> f64 {
 /// ending at `i` divided by its mean over the `nlta` samples ending at `i`,
 /// for `i >= nlta - 1`, and 0 before. Running sums, as ObsPy's C code (same
 /// operations in the same order). Data shorter than `nlta` give zeros
-/// (ObsPy raises).
+/// (ObsPy raises). On an error about the data, `out` may have been
+/// written (the data are checked as the ratios are computed).
 pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    check(x, out)?;
-    let x = &*safely_scaled(x);
-    short_long(nsta, nlta)?;
-    let n = x.len();
-    out.fill(0.0);
-    if n < nlta {
-        return Ok(());
+    check_length(x, out)?;
+    if let Err(e) = short_long(nsta, nlta) {
+        check_finite("data", x)?; // (bad data are reported first)
+        return Err(e);
     }
+    // One pass over data that need no scaling, nearly all: the range of
+    // the data is found as the ratios are computed, which are computed
+    // again from the checked and scaled data otherwise.
+    if !classic_unscaled(x, nsta, nlta, out) {
+        let x = &*finite_safely_scaled("data", x)?;
+        let unscaled = classic_unscaled(x, nsta, nlta, out);
+        debug_assert!(unscaled, "scaled data need no scaling");
+    }
+    Ok(())
+}
+
+/// [`classic`] of `x` (windows checked) into `out`, and whether `x` is
+/// finite and needs no scaling ([`crate::util::safe_scale`] 1); otherwise
+/// `out` is to be computed again. The range of the data is found block by
+/// block just before the block is used, so the data are read from memory
+/// once.
+fn classic_unscaled(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> bool {
+    const BLOCK: usize = 4096;
+    let n = x.len();
+    if n < nlta {
+        out.fill(0.0);
+        return unscaled(scan(x));
+    }
+    let (mut max, mut finite) = scan(&x[..nlta]);
+    out[..nlta - 1].fill(0.0);
     let frac = nlta as f64 / nsta as f64;
     let mut sta = 0.0;
     for v in &x[..nsta] {
         sta += v * v;
     }
     let mut lta = sta;
-    for i in nsta..nlta {
-        let b = x[i] * x[i];
+    for (v, old) in x[nsta..nlta].iter().zip(&x[..nlta - nsta]) {
+        let b = v * v;
         lta += b;
-        sta += b - x[i - nsta] * x[i - nsta];
+        sta += b - old * old;
     }
     out[nlta - 1] = ratio(sta, lta) * frac;
-    for i in nlta..n {
-        let b = x[i] * x[i];
-        sta += b - x[i - nsta] * x[i - nsta];
-        lta += b - x[i - nlta] * x[i - nlta];
-        out[i] = ratio(sta, lta) * frac;
+    let mut start = nlta;
+    while start < n {
+        let end = (start + BLOCK).min(n);
+        // (Zipped slices: no bounds checks in the loop.)
+        let new = x[start..end].iter();
+        let leaving_sta = x[start - nsta..end - nsta].iter();
+        let leaving_lta = x[start - nlta..end - nlta].iter();
+        for (((o, v), s), l) in out[start..end]
+            .iter_mut()
+            .zip(new)
+            .zip(leaving_sta)
+            .zip(leaving_lta)
+        {
+            let b = v * v;
+            sta += b - s * s;
+            lta += b - l * l;
+            *o = ratio(sta, lta) * frac;
+        }
+        // The block's range, read again from the cache: the loop above,
+        // bound by its chain of additions, has time to wait for memory,
+        // and this scan does not.
+        let (m, f) = scan(&x[start..end]);
+        max = max.max(m);
+        finite &= f;
+        start = end;
     }
-    Ok(())
+    unscaled((max, finite))
 }
 
 /// Recursive STA/LTA: `sta = x²/nsta + (1 - 1/nsta) sta` and likewise
 /// `lta`, from sample 1 on (as ObsPy), `out[i] = sta / lta`; the first
 /// `nlta` samples (all, for shorter data) are 0.
 pub fn recursive(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    check(x, out)?;
-    let x = &*safely_scaled(x);
+    let x = &*checked(x, out)?;
     window("nsta", nsta)?;
     window("nlta", nlta)?;
     let csta = 1.0 / nsta as f64;
@@ -122,8 +177,7 @@ pub fn recursive(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result
 /// ending at `i` divided by its mean over the `nlta` samples ending at
 /// `i - nsta - 1`; the first `nsta + nlta + 50` samples are 0 (as ObsPy).
 pub fn delayed(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    check(x, out)?;
-    let x = &*safely_scaled(x);
+    let x = &*checked(x, out)?;
     window("nsta", nsta)?;
     window("nlta", nlta)?;
     let sq = |i: usize, back: usize| match i.checked_sub(back) {
@@ -206,8 +260,7 @@ pub fn carl(
 /// standard deviation over the whole trace; all 0 when that deviation is 0
 /// (ObsPy divides by it).
 pub fn z_detect(x: &[f64], nsta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    check(x, out)?;
-    let x = &*safely_scaled(x);
+    let x = &*checked(x, out)?;
     window("nsta", nsta)?;
     let n = x.len();
     if n == 0 {
@@ -415,6 +468,96 @@ mod tests {
                 assert_eq!(got, want, "{k}");
             }
         }
+    }
+
+    /// The classic STA/LTA as plain indexed running sums (the operations
+    /// of ObsPy's C code), for data that need no scaling.
+    fn classic_indexed(x: &[f64], nsta: usize, nlta: usize) -> Vec<f64> {
+        let n = x.len();
+        let mut out = vec![0.0; n];
+        if n < nlta {
+            return out;
+        }
+        let frac = nlta as f64 / nsta as f64;
+        let mut sta = 0.0;
+        for v in &x[..nsta] {
+            sta += v * v;
+        }
+        let mut lta = sta;
+        for i in nsta..nlta {
+            let b = x[i] * x[i];
+            lta += b;
+            sta += b - x[i - nsta] * x[i - nsta];
+        }
+        out[nlta - 1] = ratio(sta, lta) * frac;
+        for i in nlta..n {
+            let b = x[i] * x[i];
+            sta += b - x[i - nsta] * x[i - nsta];
+            lta += b - x[i - nlta] * x[i - nlta];
+            out[i] = ratio(sta, lta) * frac;
+        }
+        out
+    }
+
+    #[test]
+    fn classic_is_the_indexed_running_sums_across_blocks() {
+        // Lengths around the blocks in which the data's range is found.
+        for n in [0, 1, 49, 50, 51, 4095, 4096, 4097, 4146, 8192 + 51, 20_000] {
+            let x = noise(n, n as u64);
+            for (nsta, nlta) in [(1, 1), (5, 50), (50, 50), (100, 1000)] {
+                let got = run(|x, o| classic(x, nsta, nlta, o), &x);
+                let want = classic_indexed(&x, nsta, nlta);
+                let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&got), bits(&want), "{n} {nsta} {nlta}");
+            }
+        }
+    }
+
+    #[test]
+    fn classic_finds_bad_data_anywhere() {
+        for n in [3, 60, 5000, 9000] {
+            for at in [0, 10.min(n - 1), n / 2, n - 1] {
+                for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                    let mut x = noise(n, 3);
+                    x[at] = bad;
+                    let mut o = vec![0.0; n];
+                    assert_eq!(
+                        classic(&x, 5, 50, &mut o),
+                        Err(PickError::NonFinite {
+                            name: "data",
+                            index: at
+                        })
+                    );
+                    // (bad data are reported before bad windows)
+                    assert_eq!(
+                        classic(&x, 0, 50, &mut o),
+                        Err(PickError::NonFinite {
+                            name: "data",
+                            index: at
+                        })
+                    );
+                }
+            }
+        }
+        // Data in range except in one late block: computed again, scaled.
+        let mut x = noise(9000, 4);
+        let want = run(|x, o| classic(x, 5, 50, o), &x);
+        x[8500] *= 2f64.powi(70);
+        let scaled: Vec<f64> = x.iter().map(|v| v * 2f64.powi(-70)).collect();
+        assert_ne!(run(|x, o| classic(x, 5, 50, o), &x), want);
+        assert_eq!(
+            run(|x, o| classic(x, 5, 50, o), &x),
+            classic_indexed(&scaled, 5, 50)
+        );
+        // A late value whose square overflows unscaled: finite ratios.
+        let mut x = noise(9000, 5);
+        x[8500] = 1e200;
+        assert!(classic_indexed(&x, 5, 50)[8500].is_nan());
+        let k = 2f64.powi(-(1e200f64.log2().floor() as i32));
+        let scaled: Vec<f64> = x.iter().map(|v| v * k).collect();
+        let got = run(|x, o| classic(x, 5, 50, o), &x);
+        assert!(got.iter().all(|v| v.is_finite()) && got[8500] > 1.0);
+        assert_eq!(got, classic_indexed(&scaled, 5, 50));
     }
 
     #[test]

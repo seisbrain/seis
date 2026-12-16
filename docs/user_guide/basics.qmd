@@ -95,7 +95,7 @@ Every program uses the same names:
 |---|---|---|
 | Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above | `relocate`, `relocate_tables`, `relocate_arrays` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
-| Results | the kind of the input, and `inplace=`; convert with `core.to_obspy`, `core.to_pydantic`, `core.to_tables` | `core.to_obspy(hypo.locate(tables, ...))` |
+| Results | the kind of the input, which is never changed; convert with `core.to_obspy`, `core.to_pydantic`, `core.to_tables` | `core.to_obspy(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.source.hash.STATUS` |
 | Limits | `LIMITS` holds the largest inputs a call takes | `seis.locate.hypodd.LIMITS["max_events"]` |
 | Warnings | `<Program>Warning` and one class per kind | `seis.source.hash.EventSkippedWarning` |
@@ -111,9 +111,9 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `aio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
 
-## Results and inplace
+## Results
 
-Every program returns the kind it was given, whatever its options. The input catalog is not changed. The result shares unchanged objects (picks, earlier origins) with it, so deep-copy before editing those. `inplace=True` adds the results to the input and returns it.
+Every program returns the kind it was given, whatever its options, and never changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were. The result is a new object that shares unchanged objects (picks, earlier origins) with the input, so deep-copy before editing those.
 
 ## Event tables
 

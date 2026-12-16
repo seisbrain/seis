@@ -72,7 +72,7 @@ print(
     f" = model depth {out['model_depth'][0]:.0f} m"
     f" - depth datum {out['depth_datum'][0]:.0f} m"
 )
-print(f"quality {out['quality'][0]}, remark {out['remark'][0]!r}")
+print(f"quality {out['quality'][0].as_py()}, remark {out['remark'][0].as_py()!r}")
 ```
 
 Hypoinverse 1.41 (the version that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run) gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and in `testone.arc` the same model depth to the file's 10 m precision (2.45 km), with a 710 m datum and 1.74 km below sea level. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level).

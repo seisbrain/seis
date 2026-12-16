@@ -41,9 +41,11 @@ METHODS = tuple(_pick.METHODS)
 #: Methods of `polarity()`: ``"pugh"`` and ``"sign"``.
 POLARITY_METHODS = tuple(_pick.POLARITY_METHODS)
 
-#: Codes of the ``status`` of `polarity_arrays()` (0: measured) and their
-#: meanings.
 POLARITY_STATUS = MappingProxyType(dict(_pick.POLARITY_STATUS))
+"""
+Codes of the ``status`` of `polarity_arrays()` (0: measured) and their
+meanings.
+"""
 
 #: Start of the pick comment in which `polarity()` stores the
 #: probabilities of a catalog's picks:

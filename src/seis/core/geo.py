@@ -41,15 +41,27 @@ def distance(lat1, lon1, lat2, lon2) -> np.ndarray:
 
 def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
     """
-    Distance (m), azimuth and back azimuth (degrees) between points 1 and 2
-    (latitude and longitude in degrees, arrays that broadcast) on the WGS84
-    ellipsoid: ``obspy.geodetics.gps2dist_azimuth`` for every pair (with
+    Return the distance, azimuth and back azimuth between points on the WGS84 ellipsoid.
+
+    ``obspy.geodetics.gps2dist_azimuth`` for every pair of points (with
     GeographicLib; Karney's algorithm, in Rust, on seis's thread pool), so
-    nearly antipodal pairs are solved too. The azimuth is clockwise from
-    north from point 1 to point 2, in [0, 360); the back azimuth is the
-    azimuth at point 2 plus 180, in [0, 360]. NaN where a coordinate is NaN
-    or infinite or a latitude lies outside [-90, 90]. Returns three float64
-    arrays of the broadcast shape (0-d for scalars).
+    nearly antipodal pairs are solved too.
+
+    Parameters
+    ----------
+    lat1, lon1 : array_like of float
+        Latitude and longitude of point 1 (degrees).
+    lat2, lon2 : array_like of float
+        Latitude and longitude of point 2 (degrees); all four broadcast.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        Distance (m), azimuth from point 1 to point 2 (degrees clockwise
+        from north, in [0, 360)) and back azimuth (the azimuth at point 2
+        plus 180, in [0, 360]): float64 arrays of the broadcast shape (0-d
+        for scalars), NaN where a coordinate is NaN or infinite or a
+        latitude lies outside [-90, 90].
     """
     from seis._seis import common
 

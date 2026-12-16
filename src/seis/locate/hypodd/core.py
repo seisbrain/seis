@@ -78,10 +78,12 @@ STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
 #: `ph2dt_differential_times_arrays()` (0: linked).
 PH2DT_STATUS = dict(_hypodd.PH2DT_STATUS)
 
-#: Meaning of the ``status`` codes of the ``clusters`` table of
-#: `relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
-#: 2: failed, with the reason in its ``message``).
 CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
+"""
+Meaning of the ``status`` codes of the ``clusters`` table of
+`relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
+2: failed, with the reason in its ``message``).
+"""
 
 #: Columns of the iteration sets holding the type weights of
 #: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.

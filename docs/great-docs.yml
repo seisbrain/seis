@@ -178,6 +178,14 @@ reference:
         - waveform.wcc_arrays
         - waveform.dtw
         - waveform.dtw_arrays
+        - waveform.CLUSTER_DEFAULTS
+        - waveform.CLUSTER_LIMITS
+        - waveform.CLUSTER_STATUS
+        - waveform.CORRELATION_LIMITS
+        - waveform.CORRELATION_STATUS
+        - waveform.DVV_DEFAULTS
+        - waveform.DVV_LIMITS
+        - waveform.DVV_STATUS
         - waveform.DvvWarning
         - waveform.MissingWaveformWarning
         - waveform.MissingWindowWarning
@@ -240,6 +248,10 @@ reference:
         - pick.polarity
         - pick.polarity_arrays
         - pick.empty_picks
+        - pick.POLARITY_STATUS
+        - pick.PickSkippedWarning
+        - pick.PickWarning
+        - pick.StationSkippedWarning
     - subtitle: SeisBench
       desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
       contents:
@@ -261,6 +273,10 @@ reference:
         - associate.octo.travel_time_table
         - associate.octo.station_tables
         - associate.octo.StationTables
+        - associate.octo.TravelTimeTable
+        - associate.octo.MissingStationWarning
+        - associate.octo.OctoWarning
+        - associate.octo.PickSkippedWarning
         - associate.octo.compat.OctoAssociator
         - associate.octo.compat.VelocityModel0D
         - associate.octo.compat.VelocityModel1D
@@ -279,6 +295,12 @@ reference:
         - locate.hypoinverse.origin_table
         - locate.hypoinverse.CrustModel
         - locate.hypoinverse.layered_model
+        - locate.hypoinverse.HYPOINVERSE_DEFAULTS
+        - locate.hypoinverse.DuplicatePickWarning
+        - locate.hypoinverse.HypoinverseWarning
+        - locate.hypoinverse.LocationFailedWarning
+        - locate.hypoinverse.MissingStationWarning
+        - locate.hypoinverse.PickSkippedWarning
     - subtitle: Hypoinverse files
       desc: read_inputs gives the arguments of locate_arrays; the other readers give one file as written.
       contents:
@@ -301,6 +323,15 @@ reference:
         - locate.nonlinloc.travel_time_grids
         - locate.nonlinloc.travel_time_angle_grids
         - locate.nonlinloc.pdf_grid
+        - locate.nonlinloc.DROP_REASONS
+        - locate.nonlinloc.IGNORE_REASONS
+        - locate.nonlinloc.DuplicatePickWarning
+        - locate.nonlinloc.EventSkippedWarning
+        - locate.nonlinloc.GridFailedWarning
+        - locate.nonlinloc.LocationFailedWarning
+        - locate.nonlinloc.MissingStationWarning
+        - locate.nonlinloc.NonLinLocWarning
+        - locate.nonlinloc.PickSkippedWarning
     - subtitle: NonLinLoc files
       desc: The *_inputs readers give the arguments of locate_arrays; the other readers give one file as written.
       contents:
@@ -323,6 +354,15 @@ reference:
         - locate.growclust.travel_time_tables
         - locate.growclust.table_grid
         - locate.growclust.TravelTimeTables
+        - locate.growclust.DifferentialTimeWarning
+        - locate.growclust.GridSourceWarning
+        - locate.growclust.GrowClustWarning
+        - locate.growclust.MissingCorrelationWarning
+        - locate.growclust.MissingStationWarning
+        - locate.growclust.TimeOutOfRangeWarning
+        - locate.growclust.TravelTimeWarning
+        - locate.growclust.UnknownEventWarning
+        - locate.growclust.UnusableEventWarning
     - subtitle: GrowClust files
       desc: The *_inputs readers give the tables of relocate_tables; read_catalog and read_clusters give the output files as written.
       contents:
@@ -340,6 +380,13 @@ reference:
         - locate.hypodd.ph2dt_differential_times
         - locate.hypodd.ph2dt_differential_times_arrays
         - locate.hypodd.travel_times
+        - locate.hypodd.CLUSTER_STATUS
+        - locate.hypodd.DataDroppedWarning
+        - locate.hypodd.EventSkippedWarning
+        - locate.hypodd.HypoddWarning
+        - locate.hypodd.MissingStationWarning
+        - locate.hypodd.NotRelocatedWarning
+        - locate.hypodd.PickWeightChangeWarning
     - subtitle: HypoDD files
       desc: read_inputs gives the keywords of relocate_tables; the other readers give one file as written.
       contents:
@@ -387,6 +434,16 @@ reference:
         - source.energy_magnitude
         - source.source_spectrum
         - source.radiation_pattern
+        - source.ENERGY_STATUS
+        - source.LOCAL_STATUS
+        - source.SPECTRUM_STATUS
+        - source.EnergyFailedWarning
+        - source.EventSkippedWarning
+        - source.FitFailedWarning
+        - source.MagnitudeFailedWarning
+        - source.MissingStationWarning
+        - source.MissingWaveformWarning
+        - source.SpectrumSkippedWarning
         - source.SourceWarning
     - subtitle: HASH
       desc: First-motion and S/P amplitude ratio focal mechanisms.
@@ -396,6 +453,13 @@ reference:
         - source.hash.focal_mechanisms_arrays
         - source.hash.takeoff_table
         - source.hash.TakeoffTable
+        - source.hash.DepthClampedWarning
+        - source.hash.EventSkippedWarning
+        - source.hash.HashWarning
+        - source.hash.MechanismFailedWarning
+        - source.hash.MissingRayWarning
+        - source.hash.MissingStationWarning
+        - source.hash.RatioSkippedWarning
     - subtitle: HASH files
       desc: The input files of HASH's sample drivers, each read as written; seis.io's readers give the tables focal_mechanisms takes.
       contents:
@@ -429,11 +493,33 @@ reference:
         - core.stations.StationLookup
         - core.stations.receiver_elevation
         - core.select.phase_picks
+        - core.select.phase_kind
+        - core.select.missing_stations
+        - core.select.seed_ids
+        - core.tables.stream_ids
+        - core.times.epoch_seconds
+        - core.geo.gps2dist_azimuth
+        - core.traveltime.first_arrival
+    - subtitle: Shared warnings
+      desc: The kinds of problem every program warns about; each program's warnings subclass SeisWarning and these.
+      contents:
+        - core.warnings.SeisWarning
+        - core.warnings.DepthClampedWarning
+        - core.warnings.DuplicatePickWarning
+        - core.warnings.DuplicateWarning
+        - core.warnings.EventSkippedWarning
+        - core.warnings.LocationFailedWarning
+        - core.warnings.MissingCorrelationWarning
+        - core.warnings.MissingStationWarning
+        - core.warnings.PickSkippedWarning
+        - core.warnings.StationPositionWarning
+        - core.warnings.TimeOutOfRangeWarning
     - title: Grids, projections and 3D models
       desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.
       contents:
         - core.velocity.velocity_grid
         - core.velocity.check_velocity_grid
+        - core.proj.Projection
         - core.proj.as_projection
         - core.grid.make_grid
         - core.grid.check_grid

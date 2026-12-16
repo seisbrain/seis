@@ -27,12 +27,14 @@ CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
 #: `correlation_differential_times_arrays()`, and ``channels``.
 DEFAULTS = Defaults({**_xcorr.DEFAULTS, "channels": dict(CHANNELS)})
 
-#: Meaning of the ``status`` codes of
-#: `correlation_differential_times_arrays()` (0: measured).
 CORRELATION_STATUS = MappingProxyType(dict(_xcorr.STATUS))
+"""
+Meaning of the ``status`` codes of
+`correlation_differential_times_arrays()` (0: measured).
+"""
 
-#: Largest inputs of a call: ``max_rows``, rows times components.
 CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
+"""Largest inputs of a call: ``max_rows``, rows times components."""
 
 #: The keywords passed to the binding.
 _KEYWORDS = tuple(_xcorr.DEFAULTS)

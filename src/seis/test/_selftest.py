@@ -589,7 +589,11 @@ def _check_magnitudes(data: _Data) -> str:
     peaks = asrc.peak_ground_motion(src.stream)["peak"].to_numpy()
     true = np.array([np.abs(tr.data).max() for tr in src.stream])
     _expect(np.array_equal(peaks, true), "PGV is not the largest sample")
-    return f"ML within {off:.2f} of Mw (2.5, 3.5), {len(peaks)} PGV exact"
+    d = ml - mw
+    return (
+        f"ML {d.min():+.2f} to {d.max():+.2f} from Mw 2.5 and 3.5 (different "
+        f"scales), {len(peaks)} PGV exact"
+    )
 
 
 #: The checks in the order of the documentation's tasks.

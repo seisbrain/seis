@@ -92,9 +92,30 @@ FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
 
 def phase_kind(hints) -> np.ndarray:
     """
-    ``"P"``, ``"S"`` or ``""`` for each phase hint: its kind in
-    `FIRST_ARRIVALS` once stripped of surrounding whitespace, else
-    "" (``pP``, ``PKP``, empty or missing hints...).
+    Return the kind of each phase hint: ``"P"``, ``"S"`` or ``""``.
+
+    The kind is the hint's in `FIRST_ARRIVALS` once stripped of
+    surrounding whitespace (``Pg``, ``Pn``, ``P*`` ... are ``"P"``), else
+    ``""``: a phase no program uses (``pP``, ``PKP``, ``?``, empty or
+    missing hints).
+
+    Parameters
+    ----------
+    hints : array_like of str
+        Phase hints, e.g. the ``phase_hint`` column of a pick table.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``"P"``, ``"S"`` or ``""`` for each hint (object array).
+
+    Examples
+    --------
+    ```python
+    from seis.core import select
+
+    select.phase_kind(["P", "Sg", "pP", ""])  # ['P', 'S', '', '']
+    ```
     """
     codes, kinds = _phase_kind_codes(hints)
     return kinds[codes]
@@ -401,7 +422,20 @@ NSLC = ("network", "station", "location", "channel")
 
 
 def seed_ids(rows: pd.DataFrame) -> pd.Series:
-    """``NET.STA.LOC.CHA`` of each row (with `NSLC` columns)."""
+    """
+    Return the SEED id ``NET.STA.LOC.CHA`` of each row.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        Rows with ``network``, ``station``, ``location`` and ``channel``
+        columns (text, ``""`` where unknown), e.g. a pick table.
+
+    Returns
+    -------
+    pandas.Series
+        The SEED id of each row, with the index of ``rows``.
+    """
     net, sta, loc, cha = (rows[c] for c in NSLC)
     return net + "." + sta + "." + loc + "." + cha
 
@@ -437,7 +471,27 @@ def join_stations(
 
 
 def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
-    """``NET.STA`` codes of ``rows`` without coordinates in ``stations``."""
+    """
+    Return the stations of ``rows`` that ``stations`` has no coordinates for.
+
+    Receivers are found as every program finds them
+    (`seis.core.stations.StationLookup`); programs leave the picks of
+    these stations out with a `seis.core.warnings.MissingStationWarning`.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        Rows with ``network``, ``station``, ``location`` and ``channel``
+        columns, and optionally ``time``, e.g. a pick table.
+    stations : obspy.Inventory or pandas.DataFrame
+        Anything `seis.core.stations` reads: an inventory, or a station or
+        channel table (`seis.core.channel_table()`).
+
+    Returns
+    -------
+    list of str
+        The ``NET.STA`` codes, each once, in the order of ``rows``.
+    """
     joined = join_stations(rows, stations, how="left")
     lost = joined[joined["latitude"].isna()]
     return list(dict.fromkeys(lost["network"] + "." + lost["station"]))

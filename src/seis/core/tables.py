@@ -1800,6 +1800,19 @@ def stream_ids(tables: EventTables) -> np.ndarray:
     event and its copy share one. Pass it as ``stream=`` to a program's
     ``_arrays`` function to draw as the program does from event tables.
 
+    Parameters
+    ----------
+    tables : seis.core.EventTables
+        Event tables (`seis.core.to_tables()`); each event's picks are the
+        rows of ``tables.picks`` with its ``event_id``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The stream of each event (int64), in the order of
+        ``tables.events``; events without picks share the stream of no
+        picks.
+
     Examples
     --------
     ```python

@@ -52,15 +52,17 @@ DEFAULTS = Defaults({k: v for k, v in _src.DEFAULTS.items() if k != "phase"})
 #: The phase of `spectra()` by default.
 PHASE = "S"
 
-#: Status codes of `spectra()` windows (0 is success).
 SPECTRUM_STATUS = MappingProxyType(dict(_src.SPECTRUM_STATUS))
+"""Status codes of `spectra()` windows (0 is success)."""
 #: Status codes of `fit_spectra()` (0 is success).
 STATUS = MappingProxyType(dict(_src.FIT_STATUS))
-#: Status codes of the radiated energy of `fit_spectra()` (its
-#: ``energy_status`` column; 0 is success).
 ENERGY_STATUS = MappingProxyType(dict(_src.ENERGY_STATUS))
-#: Status codes of `local_magnitudes()` amplitudes (0 is success).
+"""
+Status codes of the radiated energy of `fit_spectra()` (its
+``energy_status`` column; 0 is success).
+"""
 LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
+"""Status codes of `local_magnitudes()` amplitudes (0 is success)."""
 #: Size limits of the inputs.
 LIMITS = MappingProxyType(dict(_src.LIMITS))
 

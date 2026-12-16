@@ -74,6 +74,32 @@ def first_arrival(
     QuakeML: degrees from the downward vertical, so upgoing rays have
     angles above 90.
 
+    Parameters
+    ----------
+    model : xarray.Dataset
+        A 1D velocity model (`seis.core.velocity.layered_model()`).
+    source_depth : float
+        Source depth (m below sea level).
+    distance : float
+        Epicentral distance (m).
+    wave : str, default "P"
+        ``"P"`` (``vp``) or ``"S"`` (``vs``).
+    receiver_depth : float, default 0.0
+        Receiver depth (m below sea level; minus its elevation), not below
+        the source.
+
+    Returns
+    -------
+    tuple of float
+        Travel time (s) and takeoff angle (degrees from the downward
+        vertical).
+
+    Raises
+    ------
+    ValueError
+        If the source or receiver is above the model, or the source above
+        the receiver.
+
     Notes
     -----
     Depths are on the model's depth axis (m below sea level); a receiver

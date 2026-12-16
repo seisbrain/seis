@@ -17,22 +17,26 @@ from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.waveform._warnings import DvvWarning
 
-#: Defaults of the keywords of each method (``"stretching"``, ``"mwcs"``,
-#: ``"wcc"``, ``"dtw"``), for its trace and array functions. ``None``
-#: marks a keyword the caller must give (``lag_window`` and, where the
-#: method takes them, ``window_length``, ``freqmin`` and ``freqmax``),
-#: except ``window_step``, which defaults to half ``window_length``.
 DVV_DEFAULTS = Defaults(_dvv.DEFAULTS)
+"""
+Defaults of the keywords of each method (``"stretching"``, ``"mwcs"``,
+``"wcc"``, ``"dtw"``), for its trace and array functions. ``None``
+marks a keyword the caller must give (``lag_window`` and, where the
+method takes them, ``window_length``, ``freqmin`` and ``freqmax``),
+except ``window_step``, which defaults to half ``window_length``.
+"""
 
-#: Meaning of the ``status`` codes of the dv/v functions (0: measured).
 DVV_STATUS = MappingProxyType(dict(_dvv.STATUS))
+"""Meaning of the ``status`` codes of the dv/v functions (0: measured)."""
 
-#: Largest inputs of a call: ``max_dtw_cells``, the samples of a side of
-#: the lag window times the shifts DTW searches (``2 L + 1``);
-#: ``max_spectrum_values``, the reference windows of MWCS and WCC times
-#: the values of each one's spectrum; ``max_stretch``, the points of the
-#: stretching grid.
 DVV_LIMITS = MappingProxyType(dict(_dvv.LIMITS))
+"""
+Largest inputs of a call: ``max_dtw_cells``, the samples of a side of
+the lag window times the shifts DTW searches (``2 L + 1``);
+``max_spectrum_values``, the reference windows of MWCS and WCC times
+the values of each one's spectrum; ``max_stretch``, the points of the
+stretching grid.
+"""
 
 #: The status `seis.waveform` gives a trace that does not match the
 #: reference (sampling rate or number of samples).

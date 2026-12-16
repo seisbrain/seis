@@ -283,10 +283,22 @@ def _seconds(ns: np.ndarray) -> np.ndarray:
 
 def epoch_seconds(times):
     """
-    Float seconds since 1970 (float64 array; NaN for NaT); a scalar time
-    gives a numpy float. The nearest float64 to the exact value (see the
-    module docstring); about 0.24 microsecond resolution for present-day
-    dates.
+    Return times as float seconds since 1970, as the ``_arrays`` functions take them.
+
+    The nearest float64 to the exact value (see the module docstring):
+    about 0.24 microsecond resolution for present-day dates.
+
+    Parameters
+    ----------
+    times : array_like or scalar
+        Times as `seis.core.times.to_datetime64()` accepts them:
+        ``datetime64``, ``UTCDateTime``, ``datetime`` or a pandas column.
+
+    Returns
+    -------
+    numpy.ndarray or numpy.float64
+        Seconds since 1970 (float64; NaN for a missing time); a scalar
+        time gives a numpy float.
     """
     ns = epoch_ns(times)
     out = np.where(ns == _NAT, np.nan, _seconds(np.where(ns == _NAT, 0, ns)))

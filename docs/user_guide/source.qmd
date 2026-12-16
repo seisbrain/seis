@@ -134,7 +134,9 @@ fixed = asrc.fit_spectra(
     data.catalog, data.inventory, data.model, spec, t_star_min=t_fixed, t_star_max=t_fixed
 )
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
-``` The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations):
+```
+
+The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations):
 
 ```{python}
 params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")

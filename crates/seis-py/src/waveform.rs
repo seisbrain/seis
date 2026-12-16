@@ -257,12 +257,6 @@ pub(crate) fn pool_threads(py: Python<'_>) -> PyResult<usize> {
     Ok(n)
 }
 
-/// The number of threads of seis's pool (see [`pool_threads`]).
-#[pyfunction]
-fn threads(py: Python<'_>) -> PyResult<usize> {
-    pool_threads(py)
-}
-
 /// Runs `f` with the GIL released: in seis's pool when `parallel`, else
 /// on this thread (where [`par`] does not split and `f` must not use
 /// rayon otherwise).
@@ -1014,18 +1008,19 @@ fn pieces_len(pieces: &[Piece]) -> usize {
 }
 
 /// The trimmed data in one pass into an output of the exact length.
-/// Fills `out` (empty, with room for the pieces) from the pieces.
-fn assemble_words<T: Copy>(out: &mut Vec<T>, src: &[T], pieces: &[Piece], gap: T) {
+fn assemble_words<T: Copy>(src: &[T], pieces: &[Piece], gap: T) -> Vec<T> {
+    let mut out = Vec::with_capacity(pieces_len(pieces));
     for p in pieces {
         match p {
             Piece::Src(r) => out.extend_from_slice(&src[r.clone()]),
             Piece::Gap(n) => out.extend(std::iter::repeat_n(gap, *n)),
         }
     }
+    out
 }
 
-/// Fills `out` (empty, with room for the pieces) with the mask of the pieces.
-fn assemble_mask(out: &mut Vec<bool>, mask: Option<&[bool]>, pieces: &[Piece], gap_masked: bool) {
+fn assemble_mask(mask: Option<&[bool]>, pieces: &[Piece], gap_masked: bool) -> Vec<bool> {
+    let mut out = Vec::with_capacity(pieces_len(pieces));
     for p in pieces {
         match p {
             Piece::Src(r) => match mask {
@@ -1035,6 +1030,7 @@ fn assemble_mask(out: &mut Vec<bool>, mask: Option<&[bool]>, pieces: &[Piece], g
             Piece::Gap(n) => out.extend(std::iter::repeat_n(gap_masked, *n)),
         }
     }
+    out
 }
 
 /// Builds each trimmed trace from its pieces (as [`trim_plans`] returns
@@ -1157,43 +1153,22 @@ fn assemble_arrays<'py>(
     }
     let total = pieces.iter().map(|p| pieces_len(p)).sum();
     let in_pool = n > 1 && parallel(py, total)?;
-    // The outputs are allocated here, on the calling thread, and filled in
-    // the pool: memory the caller frees then returns to the caller's heap,
-    // where the next call finds it, not to a pool thread's, which gives
-    // it back to the system (a page fault per page when used again).
-    let mut outs: Vec<(WordsOut, Option<Vec<bool>>)> = views
-        .iter()
-        .zip(&pieces)
-        .zip(&want_mask)
-        .map(|((v, ps), &want)| {
-            let len = pieces_len(ps);
-            let data = match v {
-                WordsView::U8(_) => WordsOut::U8(Vec::with_capacity(len)),
-                WordsView::U16(_) => WordsOut::U16(Vec::with_capacity(len)),
-                WordsView::U32(_) => WordsOut::U32(Vec::with_capacity(len)),
-                WordsView::U64(_) => WordsOut::U64(Vec::with_capacity(len)),
-            };
-            (data, want.then(|| Vec::with_capacity(len)))
-        })
-        .collect();
-    detach_if(py, in_pool, || {
-        let one = |(i, (data, mask)): (usize, &mut (WordsOut, Option<Vec<bool>>))| {
+    let outs: Vec<(WordsOut, Option<Vec<bool>>)> = detach_if(py, in_pool, || {
+        let one = |i: usize| {
             let (ps, g) = (&pieces[i], gaps[i]);
-            match (views[i], data) {
-                (WordsView::U8(s), WordsOut::U8(o)) => assemble_words(o, s, ps, g as u8),
-                (WordsView::U16(s), WordsOut::U16(o)) => assemble_words(o, s, ps, g as u16),
-                (WordsView::U32(s), WordsOut::U32(o)) => assemble_words(o, s, ps, g as u32),
-                (WordsView::U64(s), WordsOut::U64(o)) => assemble_words(o, s, ps, g),
-                _ => unreachable!("outputs are made of the inputs' word size"),
-            }
-            if let Some(m) = mask {
-                assemble_mask(m, mviews[i], ps, gap_masked);
-            }
+            let data = match views[i] {
+                WordsView::U8(s) => WordsOut::U8(assemble_words(s, ps, g as u8)),
+                WordsView::U16(s) => WordsOut::U16(assemble_words(s, ps, g as u16)),
+                WordsView::U32(s) => WordsOut::U32(assemble_words(s, ps, g as u32)),
+                WordsView::U64(s) => WordsOut::U64(assemble_words(s, ps, g)),
+            };
+            let mask = want_mask[i].then(|| assemble_mask(mviews[i], ps, gap_masked));
+            (data, mask)
         };
         if in_pool {
-            outs.par_iter_mut().enumerate().for_each(one);
+            (0..n).into_par_iter().map(one).collect()
         } else {
-            outs.iter_mut().enumerate().for_each(one);
+            (0..n).map(one).collect()
         }
     })?;
     let (data, mask) = (PyList::empty(py), PyList::empty(py));
@@ -1409,7 +1384,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(max_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(trim_plans, m)?)?;
     m.add_function(wrap_pyfunction!(assemble_arrays, m)?)?;
-    m.add_function(wrap_pyfunction!(threads, m)?)?;
     m.add_function(wrap_pyfunction!(merge_arrays, m)?)?;
     Ok(())
 }

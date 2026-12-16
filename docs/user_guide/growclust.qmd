@@ -90,9 +90,9 @@ The settings of a control file such as GrowClust's `ssprings.inp` become reader 
 ```{python}
 import seis.io as aio
 
-stations = grow.io.read_stations("stlist.txt", 2)  # stlist_fmt 2, elevation in m
+stations = grow.io.read_stlist_inputs("stlist.txt", fmt=2)  # stlist_fmt 2, elevation in m
 table = grow.relocate_tables(
-    grow.io.read_events("evlist.txt", 1),  # evlist_fmt 1
+    grow.io.read_evlist_inputs("evlist.txt", fmt=1),  # evlist_fmt 1
     stations,
     aio.read_velocity_model(
         "vzmodel.txt",
@@ -100,7 +100,7 @@ table = grow.relocate_tables(
         datum=stations["elevation"].mean(),
         vpvs_factor=1.732,
     ),
-    differential_times=grow.io.read_differential_times("xcordata.txt", 12),  # tdif_fmt 12: t1 - t2
+    differential_times=grow.io.read_xcordat_inputs("xcordata.txt", tdif_fmt=12),  # tdif_fmt 12: t1 - t2
     vpvs_factor=1.732,
     min_ray_parameter=0.0,
     tt_dep0=0.0, tt_dep1=26000.0, tt_ddep=1000.0,  # the file's km in m
@@ -121,9 +121,9 @@ os.chdir("../..")
 
 | Control file | seis |
 |---|---|
-| `evlist_fmt`, `fin_evlist` | `grow.io.read_events(path, evlist_fmt)` |
-| `stlist_fmt`, `fin_stlist` | `grow.io.read_stations(path, stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
-| `xcordat_fmt`, `tdif_fmt`, `fin_xcordat` | `grow.io.read_differential_times(path, tdif_fmt)` (text only) |
+| `evlist_fmt`, `fin_evlist` | `grow.io.read_evlist_inputs(path, fmt=evlist_fmt)` |
+| `stlist_fmt`, `fin_stlist` | `grow.io.read_stlist_inputs(path, fmt=stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
+| `xcordat_fmt`, `tdif_fmt`, `fin_xcordat` | `grow.io.read_xcordat_inputs(path, tdif_fmt=tdif_fmt)` (text only) |
 | `fin_vzmdl` | `aio.read_velocity_model(path, format="growclust.vzmodel", datum=..., vpvs_factor=...)` |
 | `vpvs_factor`, `rayparam_min` | `vpvs_factor=`, `min_ray_parameter=` (s/m: s/km / 1000) |
 | `tt_dep0 tt_dep1 tt_ddep` | `tt_dep0=`, `tt_dep1=`, `tt_ddep=` (m below the datum) |

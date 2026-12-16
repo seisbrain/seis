@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from nll_helpers import epicentral_m, is_mapped
-from shared import requires_reference
+from shared import requires_reference, written
 
 from seis.core import grid as G
 from seis.examples import make_synthetic
@@ -126,7 +126,7 @@ def located(run, request):
     file, so both sample the same volume from the same initial cells."""
     ds, _, wd = run
     solver = request.param
-    inputs = nll.control_inputs(wd / "nll_P.in")
+    inputs = nll.io.read_control_inputs(wd / "nll_P.in")
     same = dict(
         projection=inputs["projection"],
         search_grid=inputs["locate"]["search_grid"],
@@ -163,7 +163,7 @@ def test_control_file_matches_the_original_run_on_it(run):
     loss), locates within the same caps as the model it was written from."""
     ds, ref, wd = run
     control = wd / "nll_P.in"
-    inputs = nll.control_inputs(control)
+    inputs = nll.io.read_control_inputs(control)
     model = nll.locate(
         ds.catalog,
         ds.inventory,
@@ -297,8 +297,8 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
     maximum-likelihood hypocenter and origin time (same grids, same oct-tree
     subdivision), and its statistics within the scatter sampling error."""
     _, _, wd = run
-    inputs = nll.control_inputs(wd / "nll_P.in")
-    obs = nll.parse_obs(
+    inputs = nll.io.read_control_inputs(wd / "nll_P.in")
+    obs = nll.io.read_obs(
         wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
     grids = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
@@ -321,7 +321,7 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
         assert addresses[f"grid_times[{i}]"] == t.ctypes.data  # float32
     assert list(res["status"]) == [0] * 6
     for row, path in enumerate(hyp_files(wd)):
-        (h,) = nll.parse_hyp(path)
+        (h,) = nll.io.read_hyp(path)
         v = h["values"]
         assert h["status"] == "LOCATED"
         hypo = res["hypocenter"][row]
@@ -429,7 +429,7 @@ def test_grid_files_round_trip(run, tmp_path):
         )
         g = g["time"] if isinstance(g, xr.Dataset) else g
         assert is_mapped(g.values)
-        h = nll.parse_grid_header(path.with_name(path.name + ".hdr"))
+        h = nll.io.read_grid_header(path.with_name(path.name + ".hdr"))
         assert G.nll_arrays(g)[0].shape == tuple(h["shape"])
         out = G._write_grid(g, tmp_path / path.name)
         written = out.with_name(out.name + ".buf").read_bytes()
@@ -462,19 +462,22 @@ def test_grid_files_round_trip(run, tmp_path):
 def test_control_file_round_trip(run):
     _, _, wd = run
     text = (wd / "nll_P.in").read_text()
-    statements = nll.parse_control(text=text)
+    statements = nll.io.read_control(text=text)
     keywords = [k for k, _ in statements]
     assert keywords.count("LAYER") == 4 and keywords.count("GTSRCE") == 16
-    assert nll.parse_control(text=nll.format_control(statements)) == statements
+    assert (
+        nll.io.read_control(text=written(nll.io.write_control, statements))
+        == statements
+    )
     assert dict(statements)["LOCGRID"]["save"] == "SAVE"
-    inputs = nll.control_inputs(str(wd / "nll_P.in"))
+    inputs = nll.io.read_control_inputs(str(wd / "nll_P.in"))
     assert inputs["mode"] == "2D" and inputs["angles"] is True
     assert inputs["station_xyz"].shape == (16, 3)
 
 
 def test_observations_match_the_catalog(run):
     ds, _, wd = run
-    obs = nll.parse_obs(wd / "seis.obs")
+    obs = nll.io.read_obs(wd / "seis.obs")
     assert list(np.diff(obs["offsets"])) == [32] * 6
     assert obs["public_id"] == [str(i) for i in range(1, 7)]
     picks = sorted(
@@ -490,7 +493,7 @@ def test_hyp_and_scatter_files(run, tmp_path):
     whose mean is the hyp expectation; both are written back exactly."""
     _, ref, wd = run
     for event, path in zip(ref, hyp_files(wd), strict=True):
-        (h,) = nll.parse_hyp(text=path.read_text())
+        (h,) = nll.io.read_hyp(text=path.read_text())
         o = event.preferred_origin()
         assert h["values"]["GEOGRAPHIC.Lat"] == pytest.approx(o.latitude, abs=1e-6)
         assert h["values"]["HYPOCENTER.z"] == pytest.approx(o.depth, abs=1.0)
@@ -499,16 +502,16 @@ def test_hyp_and_scatter_files(run, tmp_path):
         ph = h["phases"]
         assert len(ph["station"]) == 32 and np.all(np.isfinite(ph["residual"]))
         scat = path.with_suffix(".scat")
-        prob_max, samples = nll.read_scatter(scat)
+        prob_max, samples = nll.io.read_scatter(scat)
         # LOCSEARCH asks for 1000 samples; the oct-tree draws about that many
         assert 900 < len(samples) <= 1000 and np.all(np.isfinite(samples))
         v = h["values"]
         sd = math.sqrt(v["STATISTICS.ZZ"])
         assert samples[:, 2].mean() == pytest.approx(v["STATISTICS.Z"], abs=0.2 * sd)
-        nll.write_scatter(tmp_path / "x.scat", samples, prob_max)
+        nll.io.write_scatter(samples, tmp_path / "x.scat", prob_max=prob_max)
         assert (tmp_path / "x.scat").read_bytes() == scat.read_bytes()
     # The summary file holds every event.
-    events = nll.parse_hyp(wd / "loc" / "seis.sum.grid0.loc.hyp")
+    events = nll.io.read_hyp(wd / "loc" / "seis.sum.grid0.loc.hyp")
     assert len(events) == 6 and all(e["status"] == "LOCATED" for e in events)
 
 
@@ -545,7 +548,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
         warnings.simplefilter("ignore")
         reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
         port, _ = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
-    obs = nll.parse_obs(tmp_path / "seis.obs")
+    obs = nll.io.read_obs(tmp_path / "seis.obs")
     event = np.repeat(np.arange(len(obs["offsets"]) - 1), np.diff(obs["offsets"]))
     reference = {
         (int(e), s, p): err
@@ -601,7 +604,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
     for located in (ref, out):
         assert located[0].preferred_origin_id != old.resource_id
         assert located[0].preferred_origin().time.year != 1500
-    obs = nll.parse_obs(tmp_path / "seis.obs")
+    obs = nll.io.read_obs(tmp_path / "seis.obs")
     assert len(obs["offsets"]) - 1 == len(cat)
     event = np.repeat(np.arange(len(cat)), np.diff(obs["offsets"]))
     reference = set(zip(event.tolist(), obs["station"], obs["phase"], strict=True))
@@ -657,12 +660,12 @@ def test_nlloc_on_3d_grids(tmp_path):
     hyps = {}
     for path in (wd / "loc").glob("seis.*.grid0.loc.hyp"):
         if ".sum." not in path.name:
-            (h,) = nll.parse_hyp(path)
+            (h,) = nll.io.read_hyp(path)
             hyps[int(h["text"]["PUBLIC_ID"])] = h
     assert sorted(hyps) == list(range(1, 13))
     assert all(h["status"] == "LOCATED" for h in hyps.values())
-    inputs = nll.control_inputs(wd / "nll.in")
-    obs = nll.parse_obs(
+    inputs = nll.io.read_control_inputs(wd / "nll.in")
+    obs = nll.io.read_obs(
         wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
     files = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
@@ -722,7 +725,7 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
     for path in (wd / "time").glob("layer.*"):
         if path.name.split(".")[1] in phases:
             (tmp_path / "time" / path.name).symlink_to(path)
-    obs = nll.parse_obs(wd / "seis.obs")
+    obs = nll.io.read_obs(wd / "seis.obs")
     event = np.repeat(np.arange(len(obs["public_id"])), np.diff(obs["offsets"]))
     keep = ~(
         (np.array(obs["station"]) == "XX_S000_--") & (np.array(obs["phase"]) == "P")
@@ -735,8 +738,11 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
         if k not in ("offsets", "public_id")
     }
     offsets = np.searchsorted(event[keep], np.arange(len(obs["public_id"]) + 1))
-    nll.write_obs(
-        tmp_path / "seis.obs", **columns, offsets=offsets, public_id=obs["public_id"]
+    nll.io.write_obs(
+        **columns,
+        offsets=offsets,
+        path=tmp_path / "seis.obs",
+        public_id=obs["public_id"],
     )
     text = "\n".join(
         f"LOCMETH EDT_OT_WT 9999.0 4 -1 -1 {ratio} 6 -1.0 1  # S from P"
@@ -750,12 +756,12 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
     hyps = {}
     for path in (tmp_path / "loc").glob("seis.*.grid0.loc.hyp"):
         if ".sum." not in path.name:
-            (h,) = nll.parse_hyp(path)
+            (h,) = nll.io.read_hyp(path)
             hyps[h["text"]["PUBLIC_ID"]] = h
     assert sorted(hyps) == sorted(obs["public_id"])
-    inputs = nll.control_inputs(tmp_path / "nll.in")
+    inputs = nll.io.read_control_inputs(tmp_path / "nll.in")
     assert inputs["locate"]["vp_vs_ratio"] == ratio
-    picks = nll.obs_inputs(
+    picks = nll.io.read_obs_inputs(
         tmp_path / "seis.obs",
         qual2err=inputs["qual2err"],
         phase_ids=inputs["phase_ids"],

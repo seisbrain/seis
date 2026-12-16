@@ -41,18 +41,14 @@ A few events per case take another branch of a discrete decision (a ray branch a
 #| code-fold: true
 #| code-summary: "Setup: locate testone"
 import os
-from pathlib import Path
 
 import numpy as np
 
 import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
-read = lambda name: Path(name).read_text()
-data, lines = hypo.read_dataset(
-    read("testone.sta"), read("testone.phs"), delays=read("testone.del")
-)
-_, crh = hypo.read_crh(read("gey.crh"))
+data, lines = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
+_, crh = hypo.io.read_crh("gey.crh")
 out = hypo.locate_arrays(
     **data,
     p_model=crh,

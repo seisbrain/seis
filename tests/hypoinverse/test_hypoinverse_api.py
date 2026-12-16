@@ -14,7 +14,7 @@ from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
-from shared import doc_sections, parameter_entries
+from shared import doc_sections, parameter_entries, written
 
 import seis.locate.hypoinverse as hp
 from seis.core import tables as T
@@ -32,12 +32,11 @@ from seis.locate.hypoinverse import (
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    io,
     layered_model,
     locate,
     locate_arrays,
-    read_crh,
     weight_code,
-    write_crh,
 )
 
 
@@ -518,7 +517,7 @@ def test_crust_models(dataset):
     cat = dataset.catalog[:1]
     base = locate(cat, dataset.inventory, dataset.model)[0].preferred_origin()
     p, s = layered_model(dataset.model, "P"), layered_model(dataset.model, "S")
-    crh = read_crh(write_crh("P", p))
+    crh = io.read_crh(text=written(io.write_crh, "P", p))
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),

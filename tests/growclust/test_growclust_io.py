@@ -55,7 +55,7 @@ def write(tmp_path, name, text):
 
 
 def test_read_events(tmp_path):
-    events = io.read_events(write(tmp_path, "evlist.txt", EVLIST), 1)
+    events = io.read_evlist_inputs(write(tmp_path, "evlist.txt", EVLIST), fmt=1)
     assert list(events.columns) == [
         "event_id",
         "time",
@@ -74,20 +74,20 @@ def test_read_events(tmp_path):
 
 
 def test_read_stations(tmp_path):
-    stations = io.read_stations(write(tmp_path, "stlist.txt", STLIST), 2)
+    stations = io.read_stlist_inputs(write(tmp_path, "stlist.txt", STLIST), fmt=2)
     # A repeated name keeps its first entry; the network code is not kept,
     # as GrowClust matches stations by name.
     assert list(stations["station"]) == ["PAH", "SRV2"]
     assert list(stations["network"]) == ["", ""]
     np.testing.assert_array_equal(stations["elevation"], [1250.0, -12.5])
     np.testing.assert_array_equal(stations["longitude"], [-119.3854, -120.3432])
-    flat = io.read_stations(write(tmp_path, "stlist1.txt", STLIST), 1)
+    flat = io.read_stlist_inputs(write(tmp_path, "stlist1.txt", STLIST), fmt=1)
     np.testing.assert_array_equal(flat["elevation"], [0.0, 0.0])
 
 
-def test_read_differential_times(tmp_path):
+def test_read_xcordat_inputs(tmp_path):
     path = write(tmp_path, "xcordata.txt", XCOR)
-    dts = io.read_differential_times(path, 12)
+    dts = io.read_xcordat_inputs(path, tdif_fmt=12)
     assert list(dts["event_id_1"]) == ["956586", "956586", "17"]
     assert list(dts["event_id_2"]) == ["17", "17", "956586"]
     assert list(dts["station"]) == ["PAH", "SRV2", "PAH"]
@@ -105,13 +105,13 @@ def test_read_differential_times(tmp_path):
     pd.testing.assert_frame_equal(check_differential_times(dts), dts)
     # tdif_fmt 21: the file holds travel time 2 minus travel time 1.
     np.testing.assert_array_equal(
-        io.read_differential_times(path, 21)["dt"], [0.056, -0.25, -1.5]
+        io.read_xcordat_inputs(path, tdif_fmt=21)["dt"], [0.056, -0.25, -1.5]
     )
     with pytest.raises(ValueError, match="tdif_fmt must be 12 or 21"):
-        io.read_differential_times(path, 1)
+        io.read_xcordat_inputs(path, tdif_fmt=1)
 
 
-def test_read_differential_times_keeps_the_otc(tmp_path):
+def test_read_xcordat_inputs_keeps_the_otc(tmp_path):
     """The pair lines' origin time correction is kept (negated with
     tdif_fmt 21), so that dt - origin_time_correction is the corrected
     travel time 1 minus travel time 2 for every reader; an unknown one
@@ -122,12 +122,12 @@ def test_read_differential_times_keeps_the_otc(tmp_path):
     text += "# 17 956586 -999\n SRV2 0.5 0.7 P\n"
     path = write(tmp_path, "xcordata.txt", text)
     with pytest.warns(DifferentialTimeWarning, match="1 differential time.*-999"):
-        dts = io.read_differential_times(path, 12)
+        dts = io.read_xcordat_inputs(path, tdif_fmt=12)
     np.testing.assert_array_equal(dts["dt"], [0.3, 0.1])
     np.testing.assert_array_equal(dts["origin_time_correction"], [0.02, 0.0])
     np.testing.assert_allclose(travel_time_differences(dts), [0.28, 0.1])
     with pytest.warns(DifferentialTimeWarning):
-        reverse = io.read_differential_times(path, 21)
+        reverse = io.read_xcordat_inputs(path, tdif_fmt=21)
     np.testing.assert_allclose(travel_time_differences(reverse), [-0.28, -0.1])
 
 
@@ -206,17 +206,17 @@ def test_bad_gradient_step(tmp_path):
 @pytest.mark.parametrize(
     ("reader", "text", "match"),
     [
-        (lambda p: io.read_events(p, 4), EVLIST, "evlist_fmt"),
-        (lambda p: io.read_events(p, 1), "2012 10 13\n", "evlist.txt"),
-        (lambda p: io.read_stations(p, 3), STLIST, "stlist_fmt"),
+        (lambda p: io.read_evlist_inputs(p, fmt=4), EVLIST, "evlist_fmt"),
+        (lambda p: io.read_evlist_inputs(p, fmt=1), "2012 10 13\n", "evlist.txt"),
+        (lambda p: io.read_stlist_inputs(p, fmt=3), STLIST, "stlist_fmt"),
         (
-            lambda p: io.read_stations(p, 2),
+            lambda p: io.read_stlist_inputs(p, fmt=2),
             "PAH 1.0 2.0\n",
             r":1: format 2 expects name, latitude, longitude, elevation; got 3 "
             r"fields \(use format 1 for files without elevation\)",
         ),
-        (lambda p: io.read_differential_times(p, 12), "PAH 1 1 P\n", "first pair"),
-        (lambda p: io.read_differential_times(p, 12), "# 1\n", "two event ids"),
+        (lambda p: io.read_xcordat_inputs(p, tdif_fmt=12), "PAH 1 1 P\n", "first pair"),
+        (lambda p: io.read_xcordat_inputs(p, tdif_fmt=12), "# 1\n", "two event ids"),
     ],
 )
 def test_parse_errors_name_the_file(tmp_path, reader, text, match):
@@ -296,7 +296,7 @@ def test_read_catalog(tmp_path):
     np.testing.assert_allclose(cat["catalog_latitude"], [39.65383, 39.65167, 39.6748])
     np.testing.assert_allclose(cat["catalog_depth"], [6720.0, 9380.0, 9730.0])
     # The same file read as an event list (evlist_fmt 2) has the same events.
-    events = io.read_events(tmp_path / "out.growclust_cat", 2)
+    events = io.read_evlist_inputs(tmp_path / "out.growclust_cat", fmt=2)
     pd.testing.assert_frame_equal(
         events[["event_id", "time", "latitude", "longitude", "depth"]],
         cat[["event_id", "time", "latitude", "longitude", "depth"]],
@@ -319,9 +319,9 @@ def test_read_clusters(tmp_path):
 
 
 def test_output_reader_errors(tmp_path):
-    with pytest.raises(TypeError, match="either path or text"):
+    with pytest.raises(ValueError, match="give a file"):
         io.read_catalog()
-    with pytest.raises(TypeError, match="either path or text"):
+    with pytest.raises(ValueError, match="not both"):
         io.read_clusters(tmp_path / "x", text=CLUSTERS)
     with pytest.raises(
         ValueError, match=r"out\.growclust_cat:1: line ends at column 10"

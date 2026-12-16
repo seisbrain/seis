@@ -33,7 +33,8 @@ A Hypoinverse P or S velocity model.
 
 Built with ``CrustModel.layered`` (CRH), ``CrustModel.table`` (CRT),
 ``CrustModel.linear_gradient`` (CRL) or ``CrustModel.gradient_over_halfspace``
-(CRV); `read_crh()` and `read_crt()` also return them.
+(CRV); `seis.locate.hypoinverse.io.read_crh()` and
+`seis.locate.hypoinverse.io.read_crt()` also return them.
 ``CrustModel.ray`` computes travel times and takeoff angles.
 """
 
@@ -424,7 +425,7 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
         raise ValueError(
             "s_velocity_model is a path (an S CRH file) only with a path "
             "velocity_model (the P CRH file); with a CrustModel, give a "
-            "CrustModel (seis.locate.hypoinverse.formats.read_crh)"
+            "CrustModel (seis.locate.hypoinverse.io.read_crh)"
         )
     if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
         velocity_model = velocity_model[1]  # (name, model) from read_crh

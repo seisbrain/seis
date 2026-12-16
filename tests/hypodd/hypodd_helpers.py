@@ -160,10 +160,10 @@ def write_hypodd_files(
         weight=0.8,
         origin_time_correction=otc,
     )
-    io.write_stations(directory / "station.dat", stations)
-    io.write_events(directory / "event.dat", events)
-    io.write_dt_ct(directory / "dt.ct", ct)
-    io.write_dt_cc(directory / "dt.cc", cc)
+    io.write_stations(stations, directory / "station.dat")
+    io.write_events(events, directory / "event.dat")
+    io.write_dt_ct(ct, directory / "dt.ct")
+    io.write_dt_cc(cc, directory / "dt.cc")
     files = {
         "dt_ct": "dt.ct",
         "dt_cc": "dt.cc",
@@ -173,11 +173,11 @@ def write_hypodd_files(
         "reloc": "hypoDD.reloc",
     }
     io.write_hypodd_inp(
-        directory / "hypoDD.inp",
         files,
         model.depth.values + top_shift,
         model.vp.values,
         model.vs.values,
+        directory / "hypoDD.inp",
         data=data,
         **params,
     )
@@ -205,8 +205,8 @@ def file_arrays(directory) -> dict:
             "phase": (dt["phase"] == "S").to_numpy(np.int64),
         }
 
-    ct = io.read_dt_ct(directory / "dt.ct", events, stations)
-    cc = io.read_dt_cc(directory / "dt.cc", events, stations)
+    ct = io.read_dt_ct(directory / "dt.ct", events=events, stations=stations)
+    cc = io.read_dt_cc(directory / "dt.cc", events=events, stations=stations)
     columns = ("id", "time", "latitude", "longitude", "depth")
     return dict(
         events={k: events[k].to_numpy() for k in columns},

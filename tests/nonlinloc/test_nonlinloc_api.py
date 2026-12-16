@@ -21,7 +21,13 @@ from nll_helpers import (
     with_arrays,
 )
 from obspy import Catalog, UTCDateTime
-from obspy.core.event import Event, Pick, QuantityError, WaveformStreamID
+from obspy.core.event import (
+    Event,
+    Pick,
+    QuantityError,
+    ResourceIdentifier,
+    WaveformStreamID,
+)
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import nonlinloc as _nll
 from shared import Unreadable
@@ -157,24 +163,31 @@ def test_arrivals_keep_the_ray_azimuth(located):
     assert t.arrivals["takeoff_azimuth"].notna().any()
 
 
-def test_stream_ids():
-    """Streams are a stable hash of the resource id (BLAKE2b, 8 bytes)."""
-    assert T.stream_id("smi:x") == T.stream_id("smi:x") != T.stream_id("smi:y")
-    assert T.stream_id("smi:x") == int.from_bytes(
-        __import__("hashlib").blake2b(b"smi:x", digest_size=8).digest(),
-        "little",
-        signed=True,
-    )
+def test_stream_does_not_depend_on_ids(synthetic):
+    """Random event ids (as ObsPy and associators make) leave the random
+    stream, and so the scatter-based errors, as they were."""
+    cat = synthetic.catalog[:2]
+    renamed = cat.copy()
+    for event in renamed:
+        event.resource_id = ResourceIdentifier()
+    args = (synthetic.inventory, synthetic.model)
+    kw = dict(num_scatter=40)
+    a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
+    for x, y in zip(a, b, strict=True):
+        assert x.resource_id != y.resource_id
+        ox, oy = x.preferred_origin(), y.preferred_origin()
+        assert ox.origin_uncertainty == oy.origin_uncertainty
+        assert ox.depth_errors.uncertainty == oy.depth_errors.uncertainty
 
 
 def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
     """Locating an event alone or with others (same search grid) gives the
-    same scatter samples: its stream is its id, not its position."""
+    same scatter samples: its stream is its own, not its position."""
     grids = small_grids()
     arrays = pick_arrays(
         grids, [(1000.0, 2000.0, 6000.0), (-3000.0, 1000.0, 9000.0)], [100.0, 300.0]
     )
-    stream = np.array([T.stream_id("a"), T.stream_id("b")])
+    stream = np.array([12345, -678])
     kw = dict(num_scatter=40, keep_scatter=True, octree=(6, 6, 3, 50.0, 2000, True))
     both = nll.locate_arrays(
         **arrays, grids=grids, search_grid=SEARCH, stream=stream, **kw

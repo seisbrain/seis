@@ -477,8 +477,9 @@ def focal_mechanism_inputs(
         `azimuth`, `distance`, `polarity`, `impulsive`, `offsets`,
         `log_sp_ratio` (log10 of the `sp_ratio` column of `sp_ratios`, 0
         for polarities), `stream` (each event's random stream, from its
-        resource id), `event_id` (the events' ids) and `use_sp_ratios`
-        (whether `sp_ratios` were given), and the rays: `tables`, `depth`
+        picks: `seis.core.tables.stream_ids()`), `event_id` (the events'
+        ids) and `use_sp_ratios` (whether `sp_ratios` were given), and the
+        rays: `tables`, `depth`
         and `depth_sigma` with velocity models, else `takeoff`,
         `azimuth_sigma` and `takeoff_sigma`.
 

@@ -859,7 +859,9 @@ def associate(
         time, latitude, longitude, depth in m below sea level; method
         ``smi:local/seis/method/octo``, automatic), the event's picks and
         their arrivals (time residual, epicentral distance in degrees and
-        azimuth). Events are ordered by time. It is what
+        azimuth). Events are ordered by time; each event's id,
+        ``smi:local/seis/octo/event/<digest>``, comes from its picks, so
+        the same picks give the same ids on every run. It is what
         `seis.locate.hypoinverse.locate()`, `seis.locate.nonlinloc.locate()`,
         `seis.locate.growclust.relocate()` and `seis.locate.hypodd.relocate()` take,
         and `seis.core.to_obspy()` and `seis.core.to_pydantic()` convert.

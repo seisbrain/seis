@@ -100,7 +100,7 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 ## Differences from the original
 
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, or 1.4% with `"fmm"` (see above).
-- **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
+- **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits**; sizes are capped in `seis.locate.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.

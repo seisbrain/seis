@@ -183,7 +183,7 @@ Weights 2 to 4 are skipped, as HASH does. The other readers: `read_scedc_phase` 
 |---|---|
 | Takeoff angles from the upward vertical | From the downward vertical (QuakeML); depths and distances in m. |
 | `maxout` | `max_output` (arrays layer only); `nmax0` is `max_mechanisms`. |
-| One random stream for the run | One per event, from `seed` and its resource id: results do not depend on the other events or threads. |
+| One random stream for the run | One per event, from `seed` and the event's picks: results do not depend on the run, the other events or threads. |
 | Wrong-plane misfits, whole-degree gaps, a truncated rotation (v1.2 bugs) | Fixed, so grades are better on average; `legacy_hash_v12=True` restores them ([differences](../about/hash.qmd#differences-from-the-original)). |
 
 ## References

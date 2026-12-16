@@ -1071,11 +1071,27 @@ class TestResults:
             cat[1].preferred_origin().arrivals[2].pick_id.id
             == (out.picks["resource_id"].iloc[4])
         )
-        # an origin without an id gets one; no picks give pickless events
+        # The event ids come from the picks' times, codes and phases, not
+        # from their ids: the same picks give the same ids on every run.
+        assert all(
+            re.fullmatch(r"smi:local/seis/assoc/event/[0-9a-f]{16}", e) for e in events
+        )
+        again = T.new_events(
+            "assoc",
+            origins,
+            picks.assign(resource_id=["a", "b", "c", "d"]),
+            arrival_origin=[0, 0, 1, 1, 1],
+            arrival_pick=[0, 1, 1, 2, 3],
+        )
+        assert again.events["event_id"].tolist() == events
+        # an origin without an id gets one; no picks give pickless events,
+        # which share the digest of no picks
         bare = origins.assign(resource_id="")
         alone = T.new_events("assoc", bare)
         assert alone.origins["resource_id"].str.contains("assoc/origin").all()
         assert len(alone.picks) == len(alone.arrivals) == 0
+        first, second = alone.events["event_id"]
+        assert second == first + "#2"
 
     def test_new_events_rejects(self, full_tables):
         picks = full_tables.picks.iloc[:2]
@@ -1271,40 +1287,55 @@ class TestResults:
 
 
 class TestStreamIds:
-    def test_stream_id_stable(self):
-        a = T.stream_id("smi:local/event/1")
-        assert a == T.stream_id(ev.ResourceIdentifier("smi:local/event/1"))
-        assert a == T.stream_id(sc.ResourceIdentifier(id="smi:local/event/1"))
-        assert a != T.stream_id("smi:local/event/2")
-        assert -(2**63) <= a < 2**63
+    """Random streams come from an event's picks, never from resource ids."""
 
-    def test_stream_id_golden_values(self):
-        # The canonical definition, fixed: BLAKE2b with digest_size=8 of
-        # the UTF-8 id, little-endian signed (not a prefix of the 64-byte
-        # digest).
-        golden = {
-            "smi:local/event/1": -6219268093283710151,
-            "quakeml:eu.emsc/event/20120404_0000041": -1424972278207402321,
-            "": -5426141060434712860,
-            "\u00e9": 3394012004367669963,
-        }
-        for rid, value in golden.items():
-            assert T.stream_id(rid) == value
-        prefix = hashlib.blake2b(b"smi:local/event/1").digest()[:8]
-        assert (
-            int.from_bytes(prefix, "little", signed=True) != golden["smi:local/event/1"]
-        )
-        events = [
-            ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1")),
-            sc.Event(resource_id=sc.ResourceIdentifier(id="smi:local/event/1")),
+    @staticmethod
+    def _event(rid=None, order=(0, 1), shift=0.0):
+        picks = [
+            ev.Pick(time=T0 + 1, waveform_id=_wid("A"), phase_hint="P"),
+            ev.Pick(time=T0 + 2 + shift, waveform_id=_wid("B"), phase_hint="S"),
         ]
-        ids = [T.stream_ids(T.to_tables(e).events["event_id"])[0] for e in events]
-        assert ids == [golden["smi:local/event/1"]] * 2
+        e = ev.Event(
+            picks=[picks[i] for i in order], origins=[ev.Origin(time=T0, latitude=1.0)]
+        )
+        if rid is not None:
+            e.resource_id = ev.ResourceIdentifier(rid)
+        return e
 
-    def test_stream_ids(self):
-        ids = T.stream_ids(["a", "b", "a"])
-        assert ids.dtype == np.int64 and ids[0] == ids[2] == T.stream_id("a")
-        assert len(T.stream_ids([])) == 0
+    def test_golden_value(self):
+        # The rule is fixed: changing it changes seeded results. BLAKE2b
+        # (digest_size=8) of the sorted pick keys, little-endian signed.
+        e = self._event("smi:local/event/1")
+        keys = sorted(
+            f"{round((T0 + k)._ns / 1000)}\x1fXX\x1f{s}\x1f\x1fHHZ\x1f{ph}"
+            for k, s, ph in ((1, "A", "P"), (2, "B", "S"))
+        )
+        digest = hashlib.blake2b("\x1e".join(keys).encode(), digest_size=8).digest()
+        want = int.from_bytes(digest, "little", signed=True)
+        assert T.stream_ids(T.to_tables(e)).tolist() == [want]
+        assert want == -5827953866857596963
+
+    def test_independent_of_ids_order_kind_and_position(self):
+        base = T.stream_ids(T.to_tables(self._event("smi:a")))[0]
+        # Random event and pick ids (ObsPy's own), another pick order, the
+        # pydantic kind, and the event among others all keep the stream.
+        for e in (self._event(), self._event("smi:b", order=(1, 0))):
+            assert T.stream_ids(T.to_tables(e)).tolist() == [base]
+        pyd = T.to_pydantic(self._event("smi:a"))
+        assert T.stream_ids(T.to_tables(pyd)).tolist() == [base]
+        other = self._event("smi:c", shift=0.5)
+        cat = ev.Catalog(events=[other, self._event("smi:a")])
+        streams = T.stream_ids(T.to_tables(cat))
+        assert streams[1] == base != streams[0]
+
+    def test_copies_share_a_stream_and_no_picks_is_one_stream(self):
+        e = self._event("smi:a")
+        t = T.to_tables(ev.Catalog(events=[e, e.copy(), ev.Event(), ev.Event()]))
+        streams = T.stream_ids(t)
+        assert t.events["event_id"].iloc[1].endswith("#2")
+        assert streams[0] == streams[1] != streams[2] == streams[3]
+        assert streams.dtype == np.int64
+        assert len(T.stream_ids(T.EventTables())) == 0
 
 
 class TestKits:
@@ -2430,34 +2461,7 @@ class TestRepeatedObjects:
 
 
 class TestEventStreams:
-    """Stream ids on the events-table path: fixed for ids, from content
-    (not position) without one."""
-
-    GOLDEN: typing.ClassVar = {
-        "smi:local/event/1": -6219268093283710151,
-        "quakeml:eu.emsc/event/20120404_0000041": -1424972278207402321,
-    }
-
-    def test_golden_values_of_tables(self):
-        cat = ev.Catalog(
-            events=[ev.Event(resource_id=ev.ResourceIdentifier(i)) for i in self.GOLDEN]
-        )
-        doubled = cat + cat.copy()
-        streams = T.stream_ids(T.to_tables(doubled).events)
-        assert streams.tolist() == list(self.GOLDEN.values()) * 2
-        pyd = sc.Catalog.model_validate(cat)
-        assert T.stream_ids(T.to_tables(pyd).events).tolist() == list(
-            self.GOLDEN.values()
-        )
-
-    def test_mapping_input_takes_event_id(self):
-        events = pd.DataFrame({"event_id": [*self.GOLDEN, "b"]})
-        t = T.to_tables({"events": events})
-        assert (t.events["source_id"] == "").all()
-        assert T.stream_ids(t.events).tolist() == [
-            *self.GOLDEN.values(),
-            T.stream_id("b"),
-        ]
+    """Content ids of events without a resource id (not their position)."""
 
     @staticmethod
     def _anonymous(k):
@@ -2485,43 +2489,27 @@ class TestEventStreams:
         e.resource_id = None
         return e
 
+    def test_mapping_input_takes_event_id(self):
+        events = pd.DataFrame({"event_id": ["a", "b"]})
+        t = T.to_tables({"events": events})
+        assert (t.events["source_id"] == "").all()
+        assert t.events["event_id"].tolist() == ["a", "b"]
+
     def test_position_free_without_an_id(self):
         named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
         a, b = self._anonymous(0), self._anonymous(1)
-        first = T.stream_ids(T.to_tables(ev.Catalog(events=[a, named, b])).events)
-        swapped = T.stream_ids(T.to_tables(ev.Catalog(events=[b, a, named])).events)
-        alone = T.stream_ids(T.to_tables(ev.Catalog(events=[b])).events)
-        assert first.tolist() == [
-            swapped[1],
-            self.GOLDEN["smi:local/event/1"],
-            swapped[0],
-        ]
-        assert alone[0] == swapped[0] != swapped[1]
-        # A copy shares its stream, and the pydantic kind gives the same.
+        first = T.to_tables(ev.Catalog(events=[a, named, b])).events["event_id"]
+        swapped = T.to_tables(ev.Catalog(events=[b, a, named])).events["event_id"]
+        assert first.tolist() == [swapped[1], "smi:local/event/1", swapped[0]]
         doubled = T.to_tables(ev.Catalog(events=[a, copy.deepcopy(a)]))
-        assert doubled.events["event_id"].iloc[1].endswith("#2")
-        streams = T.stream_ids(doubled.events)
-        assert streams[0] == streams[1] == first[0]
-        # Also once the output gave the copy its key as its resource id.
-        for output in ("pydantic", "obspy"):
-            back = T.to_tables(as_kind(doubled, output))
-            assert back.events["source_id"].iloc[1].endswith("#2")
-            assert T.stream_ids(back.events).tolist() == [first[0]] * 2
-        named_a = a.copy()
-        named_a.resource_id = ev.ResourceIdentifier("smi:tmp")
-        pyd = T.to_pydantic(named_a)
-        pyd.__dict__["resource_id"] = None  # (obsplus requires one)
-        assert T.stream_ids(T.to_tables(pyd).events)[0] == first[0]
+        assert doubled.events["event_id"].tolist() == [first[0], first[0] + "#2"]
 
     def test_content_digest_golden(self):
-        # The rule is fixed: changing it changes seeded results.
         key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
         assert key == "smi:local/seis/event/" + _objects.content_digest(
             self._anonymous(0)
         )
         assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"
-        t = T.to_tables(ev.Catalog(events=[self._anonymous(0)]))
-        assert T.stream_ids(t.events).tolist() == [465652030417972177]
 
 
 def _idless(obj):

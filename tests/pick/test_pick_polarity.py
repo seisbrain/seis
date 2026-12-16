@@ -4,6 +4,7 @@ HASH chain, zero copy, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
 
+import copy
 import itertools
 import os
 import warnings
@@ -139,8 +140,8 @@ def test_pick_table_in_and_out():
     assert kept["p_up"].iloc[0] > 0.9
     replaced = apick.polarity(st_, given, overwrite=True)
     assert replaced["polarity"].tolist() == ["positive", "negative"]
-    same = apick.polarity(st_, given, overwrite=True, inplace=True)
-    assert same is given and given["polarity"].tolist() == ["positive", "negative"]
+    assert given["polarity"].tolist() == ["negative", "negative"]
+    assert "p_up" not in given
     # Other polarity dtypes take the labels; skipped rows keep their values.
     two = pd.concat([picks, picks_table([T0 + 20.0], phase="S")], ignore_index=True)
     for col in (
@@ -218,7 +219,7 @@ def test_catalogs(kind):
     assert [len(c) for c in kept["comments"]] == [2, 2]
 
 
-def test_catalog_inplace_and_references():
+def test_catalog_unchanged_and_references():
     st_ = stream_of(1.0, -1.0)
     cat = catalog_of(st_)
     event = cat[0]
@@ -237,15 +238,21 @@ def test_catalog_inplace_and_references():
     for arrival, pick in zip(origin.arrivals, event.picks, strict=True):
         assert arrival.pick_id.get_referred_object() is pick
     assert event.picks[0].polarity is None
-    # In place: the caller's picks themselves.
-    same = apick.polarity(st_, cat, inplace=True)
-    assert same is cat and event.picks[0].polarity == "positive"
-    # Events without measured picks are copied, or kept in place.
+    # The input equals a deep copy taken before the call.
+    before = copy.deepcopy(cat)
+    apick.polarity(st_, cat, overwrite=True)
+    assert cat == before
+    tables = T.to_tables(cat)
+    frames = copy.deepcopy(tables.as_dict())
+    out = apick.polarity(st_, tables, overwrite=True)
+    assert out.picks["polarity"].tolist() == ["positive", "negative"]
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
+    # Events without measured picks are copied.
     two = catalog_of(st_)
     two.events.append(obspy.core.event.Event())
     measured = apick.polarity(st_, two)
     assert measured[1] is not two[1] and measured[1] == two[1]
-    assert apick.polarity(st_, two, inplace=True)[1] is two[1]
     # Picks sharing an id: the tables hold the first, which alone changes.
     dup = catalog_of(st_)
     twin = dup[0].picks[0].copy()

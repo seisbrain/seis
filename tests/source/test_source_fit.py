@@ -3,6 +3,7 @@ synthetic truth."""
 
 from __future__ import annotations
 
+import copy
 import warnings
 
 import numpy as np
@@ -343,10 +344,18 @@ def test_spectral_magnitudes():
     # An event with a preferred magnitude keeps it.
     again = asrc.spectral_magnitudes(cat, s_fits(), par)
     assert again[0].preferred_magnitude().resource_id == cat[0].preferred_magnitude_id
-    # Tables give tables, and inplace returns the input.
+    # Tables give tables; the input is not changed.
     tables = T.to_tables(d.catalog)
-    out = asrc.spectral_magnitudes(tables, s_fits(), par, inplace=True)
-    assert out is tables and len(tables.magnitudes) == 4
+    frames = copy.deepcopy(tables.as_dict())
+    before = d.catalog.copy()
+    out = asrc.spectral_magnitudes(tables, s_fits(), par)
+    assert out is not tables and len(out.magnitudes) == 4
+    for name, df in tables.as_dict().items():
+        pd.testing.assert_frame_equal(df, frames[name])
+    asrc.spectral_magnitudes(d.catalog, s_fits(), par)
+    assert d.catalog == before
+    with pytest.raises(TypeError, match="inplace"):
+        asrc.spectral_magnitudes(tables, s_fits(), par, inplace=True)
 
 
 def test_spectral_magnitudes_warn_for_events_without_one():

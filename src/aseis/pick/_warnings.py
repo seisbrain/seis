@@ -14,7 +14,11 @@ class PickWarning(aw.AseisWarning):
 
 
 class PickSkippedWarning(PickWarning, aw.PickSkippedWarning):
-    """Picks `refine()` leaves unchanged: no trace holds them."""
+    """
+    Picks `refine()` leaves unchanged (no trace holds them), and picks
+    `polarity()` leaves unchanged (not P picks, no vertical trace holds
+    them, or a `POLARITY_STATUS` other than measured).
+    """
 
 
 class StationSkippedWarning(PickWarning):

@@ -2,7 +2,7 @@
 title: "Phase picking"
 ---
 
-`aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. Background, validation and licences: [About the pickers](about/pick.qmd).
+`aseis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. It also finds the first-motion polarities of picks you already have [@pugh2016]. Background, validation and licences: [About the pickers](about/pick.qmd).
 
 ## Pick a stream
 
@@ -154,6 +154,74 @@ By default only vertical components (the last letter of the channel code) are pi
 generic = apick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
+
+## Find first-motion polarities {#polarities}
+
+`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity`, with the probabilities in a pick comment.
+
+```{python}
+picks = apick.polarity(st, picks, overwrite=True)
+picks[["time", "polarity", "p_up", "p_down"]]
+```
+
+Only P picks are measured, on the vertical trace of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed. A polarity that a pick already has is kept unless `overwrite=True`.
+
+| Option | Default | Use |
+|---|---|---|
+| `method` | `"pugh"` | `"sign"`: FilterPicker's sign rule over `window` after the pick, no probabilities |
+| `min_probability` | 0.7 | raise it for fewer, surer polarities; below it a pick is `"undecidable"` |
+| `pick_uncertainty` | 0.01 s | for picks without a time uncertainty of their own |
+| `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; 0 for picks on the first peak |
+
+The rest is in the [API reference](../reference/index.qmd#phase-picking).
+
+### From a located catalog to focal mechanisms
+
+HASH reads the polarities directly. Here the example catalog's P polarities are removed and synthetic vertical traces with the true first motions are made for its picks:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example catalog and synthetic P waveforms"
+from aseis import examples, testing
+from aseis.core import geo, traveltime
+
+ex = examples.load()
+tensor = testing.double_couple_tensor(30.0, 60.0, 90.0)  # the true mechanism
+stations = {s.code: s for net in ex.inventory for s in net}
+rng = np.random.default_rng(1)
+traces = []
+for event, origin in zip(ex.catalog, ex.truth.itertuples()):
+    for p in event.picks:
+        if p.phase_hint != "P":
+            continue
+        sta = stations[p.waveform_id.station_code]
+        dist, az, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude,
+                                           sta.latitude, sta.longitude)
+        _, takeoff = traveltime.first_arrival(ex.model, origin.depth, dist, "P")
+        amp, _ = testing.radiation(tensor, az, takeoff)  # signed P radiation
+        after = np.clip(np.arange(2000) / 100.0 - 10.0, 0, None)
+        x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
+        header = dict(network="XX", station=sta.code, channel="HHZ",
+                      sampling_rate=100.0, starttime=p.time - 10.0)
+        traces.append(aseis.Trace(x + rng.normal(size=2000), header=header))
+        p.polarity = None
+waveforms = aseis.Stream(traces)
+```
+
+```{python}
+#| warning: false
+import aseis.hash as ahash
+import aseis.hypoinverse as hypo
+from aseis import core
+
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+with_polarities = apick.polarity(waveforms, located)  # S picks: left unchanged
+mechanisms = ahash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+fm = core.to_tables(mechanisms).focal_mechanisms
+fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
+```
+
+The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## Trigger a function you already computed
 

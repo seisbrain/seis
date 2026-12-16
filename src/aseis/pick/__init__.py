@@ -10,8 +10,9 @@ the pick schema (`aseis.core.schema`) without ``event_id``, plus
 ``*_arrays`` form, numpy arrays in and a dict of arrays out
 (`characteristic_arrays` returns the functions as arrays and
 `refine_arrays` one sample per pick); `trigger_onset_arrays` triggers on
-a characteristic function already computed. Traces run in parallel;
-results do not depend on the number of threads.
+a characteristic function already computed. `polarity` adds the
+first-motion polarity to picks you already have (Pugh et al., 2016). Traces
+and picks run in parallel; results do not depend on the number of threads.
 """
 
 from aseis.pick._warnings import (
@@ -23,6 +24,9 @@ from aseis.pick.core import (
     DEFAULTS,
     EXTRA_COLUMNS,
     METHODS,
+    POLARITY_COMMENT,
+    POLARITY_METHODS,
+    POLARITY_STATUS,
     ar_aic,
     ar_aic_arrays,
     baer,
@@ -32,6 +36,8 @@ from aseis.pick.core import (
     empty_picks,
     filterpicker,
     filterpicker_arrays,
+    polarity,
+    polarity_arrays,
     refine,
     refine_arrays,
     trigger,
@@ -43,6 +49,9 @@ __all__ = [
     "DEFAULTS",
     "EXTRA_COLUMNS",
     "METHODS",
+    "POLARITY_COMMENT",
+    "POLARITY_METHODS",
+    "POLARITY_STATUS",
     "PickSkippedWarning",
     "PickWarning",
     "StationSkippedWarning",
@@ -55,6 +64,8 @@ __all__ = [
     "empty_picks",
     "filterpicker",
     "filterpicker_arrays",
+    "polarity",
+    "polarity_arrays",
     "refine",
     "refine_arrays",
     "trigger",

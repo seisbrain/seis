@@ -56,3 +56,40 @@ def station_stream(seed: int, station: str = "A", **kw) -> Stream:
             trace("HHE", east, station=station),
         ]
     )
+
+
+def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
+    """
+    The ``"synthetic"`` example catalog (P polarities cleared) with a
+    vertical trace per P pick: a decaying sinusoid at the pick of amplitude
+    ``snr`` times the P radiation of the true mechanism (signed: the first
+    motion) plus unit noise. Returns ``(example, stream, truth)``, where
+    ``truth`` maps (event position, station) to the true first motion
+    (+1 or -1).
+    """
+    from aseis import examples
+    from aseis.core.geo import gps2dist_azimuth
+    from aseis.core.traveltime import first_arrival
+    from aseis.testing import double_couple_tensor, radiation
+
+    ex = examples.load()
+    tensor = double_couple_tensor(30.0, 60.0, 90.0)
+    stations = {s.code: s for net in ex.inventory for s in net}
+    rng = np.random.default_rng(seed)
+    traces, truth = [], {}
+    for e, event in enumerate(ex.catalog):
+        origin = ex.truth.iloc[e]
+        for pick in event.picks:
+            if pick.phase_hint != "P":
+                continue
+            sta = stations[pick.waveform_id.station_code]
+            dist, az, _ = gps2dist_azimuth(
+                origin.latitude, origin.longitude, sta.latitude, sta.longitude
+            )
+            _, takeoff = first_arrival(ex.model, origin.depth, dist, "P")
+            amp, _ = radiation(tensor, az, takeoff)
+            truth[(e, sta.code)] = 1 if amp > 0 else -1
+            x = snr * amp * wavelet(2000, 1000, 1.0, freq) + rng.normal(size=2000)
+            traces.append(trace("HHZ", x, station=sta.code, start=pick.time - 10.0))
+            pick.polarity = None
+    return ex, Stream(traces), truth

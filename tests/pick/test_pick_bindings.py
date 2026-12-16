@@ -345,7 +345,8 @@ def test_runs_on_the_aseis_pool():
         "ap.ar_aic_arrays(x, x[::-1], x * 2, 100.0)\n"
         "ap.trigger_arrays(x, 100.0)\n"
         "ap.trigger_onset_arrays(x, 100.0, on=1.0, off=0.5)\n"
-        "ap.refine_arrays(x, 100.0, [100] * 8, trace=list(range(8)))\n",
+        "ap.refine_arrays(x, 100.0, [100] * 8, trace=list(range(8)))\n"
+        "ap.polarity_arrays(x, 100.0, [2000.0] * 8, trace=list(range(8)))\n",
         threads=3,
     )
 

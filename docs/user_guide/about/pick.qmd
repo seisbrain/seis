@@ -9,6 +9,7 @@ Background on `aseis.pick`; to use it, see [Phase picking](../pick.qmd).
 - **FilterPicker** [@lomax2012], from M. Bagagli's NumPy implementation, PyPI `filterpicker` 1.1.0 (MIT), checked against the paper, its erratum to eq. 5 and Earthworm's `pick_FP` documentation. Lomax's own C and Java code was not used.
 - **ObsPy's `obspy.signal.trigger`** 1.5.2 [@beyreuther2010] (LGPL-3.0), its Python functions and C sources: the classic [@allen1978], recursive [@withers1998] and delayed STA/LTA, Earthworm's carlSTAtrig, the Z-detector, the trigger on/off logic, the Baer–Kradolfer picker [@baer1987] and the AR-AIC picker [@leonard1999; @akazawa2004].
 - **AIC onset refinement** [@maeda1985], which has no ObsPy counterpart: it cuts a window around a pick and moves the pick to the first sample after the AIC minimum.
+- **First-motion polarity** [@pugh2016], the Bayesian method of Pugh, White and Christie, written from the paper's equations; no code of any implementation was used, and there is no oracle. The Bayesian method of Pugh et al. (2016) is the subject of US patent 11,035,967. `method="sign"` uses FilterPicker's polarity rule instead.
 
 ## How it was made
 
@@ -19,6 +20,28 @@ The Rust crate `aseis-pick` translates both originals into double precision; tra
 The originals are the differential oracles. The comparison with ObsPy runs in every test run; the comparison with filterpicker 1.1.0 runs with `pytest --oracle`, since it needs that package. Tolerances are stated at the top of each test file. With `legacy_filterpicker110=True`, picks, uncertainties and bands equal 1.1.0's on random synthetics and on its own test data, and the characteristic function agrees to 1e-12 relative. The Baer function agrees with ObsPy's single-precision one to 1e-4 relative with equal picks; legacy AR-AIC picks equal ObsPy's on 20 of 20 synthetics.
 
 On a long trace, `trigger_onset_arrays` costs about as much as ObsPy's `trigger_onset` and a small fraction of `trigger`.
+
+## First-motion polarity
+
+The probability of an up first motion is, for an onset at time $t$, $\tfrac12\big(1+\operatorname{erf}(\mathrm{pol}(t)\,\Delta(t)/(2\sigma))\big)$ (eq. 8 of @pugh2016): $\Delta(t)$ is the absolute amplitude change between the turning points of the trace before and after $t$, $\mathrm{pol}(t)$ is $+1$ if the next turning point is a maximum and $-1$ if a minimum, and $\sigma$ is the standard deviation of the noise. Marginalizing over a normal onset time with the pick's uncertainty as its standard deviation (eqs. 9–14), out to ten standard deviations, gives `p_up`, and `p_down = 1 - p_up` (eqs. 15–16). The pick is `"positive"` if `p_up` is at least `min_probability` and greater than `p_down`, `"negative"` likewise, and `"undecidable"` otherwise (eq. 17). Choices where the paper leaves room:
+
+- The trace is linear between samples, so $\mathrm{pol}\,\Delta$ is constant from one sample to the next, and the integral over the onset time is an exact sum of normal masses over those steps. Flat steps take the direction of the next change. The sum is normalized by the mass within the ten standard deviations.
+- $\sigma$ is the standard deviation (ddof 0) of the `noise_window` of samples before the window over the onset time. A constant noise window gives $\sigma = 0$: certainty wherever the trace changes.
+- The onset time is centred `pick_offset` pick uncertainties after the pick (the paper's eq. 18 shift, default 1). Pickers and analysts pick the onset itself, so a time centred on the pick puts half its weight on the noise before the onset, and a clear onset then reaches only about 0.75. The default offset raises it: the clear onsets of the tests, picked on their first sample, score 0.85 to 1.
+- `min_probability` defaults to 0.7; the paper leaves the threshold open.
+- `method="sign"` is FilterPicker's rule: the sign of the sum $S$ of the first differences $d_i$ over `window` after the pick if $|S| > 0.66 \sum_i |d_i|$, otherwise undecidable.
+
+**Validation.** There is no oracle, so the Rust tests check closed forms: eq. 8 on one step, eqs. 9–14 over two steps, the spreading of the probability with the pick uncertainty, 0.5 without signal and a rise with the signal-to-noise ratio, and that flipping the trace swaps `p_up` and `p_down` exactly. On synthetic traces with the first motions of a known mechanism at the example catalog's 192 P picks, with defaults, the decided polarities agree with the truth:
+
+| Signal-to-noise ratio | Decided | Agree |
+|---|---|---|
+| 5 | 37 | 37 |
+| 20 | 108 | 107 |
+| 100 | 159 | 159 |
+
+The sign method decides more picks and is wrong more often at low signal-to-noise ratios: 94 decided with 88 right at 5, 142 with 141 at 20, and 176 with 176 at 100. On clear onsets where FilterPicker and Baer agree on the polarity, the Bayesian method never contradicts them. HASH reads the polarities, which the test suite checks from a located catalog to focal mechanisms.
+
+On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method takes about 3 ms on numpy arrays and the sign method about 1.5 ms. `polarity` takes about 0.1 s on a 10,000-row pick table and 0.5 s on an ObsPy catalog of 10,000 picks, mostly in matching picks to traces and building the output.
 
 ## Differences from the originals
 

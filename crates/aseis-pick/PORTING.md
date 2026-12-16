@@ -83,6 +83,19 @@ In legacy mode the picks, uncertainties and bands equal the original's on random
 
 AIC refinement (`onset::refine`, Maeda 1985) has no ObsPy counterpart. It cuts a window around a pick and moves the pick to the first sample after the AIC minimum, searching only finite values in `k ∈ [1, len-3]`.
 
+## First-motion polarity
+
+`polarity` implements the Bayesian first-motion method of Pugh, White & Christie (2016), GJI 206(1), 275–291, doi:10.1093/gji/ggw146, from the paper's equations. No code of any implementation was used and there is no oracle; the tests check closed forms and properties instead. The method is the subject of US patent 11,035,967.
+
+| # | Paper location | Choice | Reason | Test |
+|---|---|---|---|---|
+| 1 | eqs. 10–14 (integral over the onset time) | The trace is linear between samples, so `pol · Δ` is constant on each step and the integral is an exact sum of normal masses (via `erfc`) over steps, out to ±10 σ_τ. Flat steps take the direction of the next change. The sum is normalized by the mass within ±10 σ_τ. | Exact rather than a quadrature; normalizing makes `p_up + p_down = 1` (eqs. 15–16) exactly. | `polarity::tests::eq_8_in_one_run`, `eqs_9_14_over_two_runs`, `flat_stretches_take_the_next_turning_point` |
+| 2 | eq. 8, σ_mes | The noise standard deviation (ddof 0) of the `noise_window` of samples before the onset-time window (before the pick itself when its uncertainty is 0). A constant noise window gives `σ = 0` (certainty wherever the trace changes); one that does not fit before the pick gives a `NoNoise` status. | The paper takes σ_mes from the noise before the pick. | `polarity::tests::statuses_and_errors`, `flat_stretches_take_the_next_turning_point` |
+| 3 | eq. 18 (shifted pick-time pdf) | The onset time is centred `pick_offset` σ_τ after the pick, default 1. | A pdf centred on an onset pick puts half its weight on the noise before the onset, capping clear onsets near 0.75. With 1, 108 of 192 picks are decided at SNR 20 (107 right) against 77 with 0 and 13 with 2. | `polarity::tests::statuses_and_errors` (offset), `tests/pick/test_pick_polarity.py::test_true_first_motions_of_a_known_mechanism` |
+| 4 | eq. 17 | `min_probability` defaults to 0.7; a pick is decided when its probability is at least that and greater than the other. | The paper leaves the threshold open; 0.7 decides most clear picks with no wrong ones above SNR 20 on the synthetic tests. | `tests/pick/test_pick_polarity.py::test_true_first_motions_of_a_known_mechanism` |
+| 5 | (none) | Data are scaled by a power of two before measuring. | `Δ / σ` is scale-invariant; scaling keeps huge and tiny data finite. | `polarity::tests::huge_and_tiny_data_are_scaled` |
+| 6 | (none) | `method="sign"`: FilterPicker's rule (difference 6 above) on the raw trace over `window` after the pick. | A cheap alternative without probabilities; `first_motion` is shared with FilterPicker. | `polarity::tests::sign_of_clear_onsets`, `first_motion_rule` |
+
 ## Not ported
 
 - ObsPy's `energy_ratio` and `modified_energy_ratio`.

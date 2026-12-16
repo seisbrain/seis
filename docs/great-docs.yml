@@ -143,6 +143,8 @@ reference:
         - pick.ar_aic_arrays
         - pick.refine
         - pick.refine_arrays
+        - pick.polarity
+        - pick.polarity_arrays
         - pick.empty_picks
     - title: PyOcto
       desc: Phase association by octree space-time partitioning.

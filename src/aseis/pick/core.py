@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -15,6 +16,7 @@ from aseis.core import warnings as aw
 from aseis.core._traces import array_rows, split_traces
 from aseis.core._traces import rates as _rates
 from aseis.core.params import Defaults, reject_unknown
+from aseis.pick import _catalog as C
 from aseis.pick._warnings import (
     PickSkippedWarning,
     StationSkippedWarning,
@@ -25,11 +27,24 @@ from aseis.pick._warnings import (
 #: ``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
 #: ``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
 #: ``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
-#: ``delete_long``) and ``"phases"``, the phase hint by component.
+#: ``delete_long``), ``"phases"``, the phase hint by component, and
+#: ``"polarity"`` (the keywords of `polarity()`).
 DEFAULTS = Defaults(_pick.DEFAULTS)
 
 #: Methods of `characteristic()` and `trigger()`.
 METHODS = tuple(_pick.METHODS)
+
+#: Methods of `polarity()`: ``"pugh"`` and ``"sign"``.
+POLARITY_METHODS = tuple(_pick.POLARITY_METHODS)
+
+#: Codes of the ``status`` of `polarity_arrays()` (0: measured) and their
+#: meanings.
+POLARITY_STATUS = MappingProxyType(dict(_pick.POLARITY_STATUS))
+
+#: Start of the pick comment in which `polarity()` stores the
+#: probabilities of a catalog's picks:
+#: ``"aseis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``.
+POLARITY_COMMENT = C.COMMENT_PREFIX
 
 #: Columns of the pick tables after the pick schema of
 #: `aseis.core.schema` (``event_id`` left out): ``strength`` (the
@@ -1045,3 +1060,248 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
         col[rows_ok] = refined
         out["time"] = col
     return out
+
+
+# ---------------------------------------------------------------- polarity
+
+#: The keywords of `polarity()` passed to the binding.
+_POLARITY_KEYWORDS = (
+    "method",
+    "min_probability",
+    "pick_uncertainty",
+    "pick_offset",
+    "noise_window",
+    "window",
+)
+
+
+def polarity_arrays(
+    data,
+    sampling_rate,
+    pick_index,
+    pick_uncertainty=None,
+    *,
+    trace=None,
+    method: str | None = None,
+    min_probability: float | None = None,
+    pick_offset: float | None = None,
+    noise_window: float | None = None,
+    window: float | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict[str, np.ndarray]:
+    """
+    First-motion polarities of picks on arrays (see `polarity()`).
+
+    Parameters
+    ----------
+    data : numpy.ndarray or sequence of numpy.ndarray
+        A numpy array (1-D, or 2-D with one trace per row) or a sequence of
+        1-D arrays.
+    sampling_rate : float or array_like
+        Samples per second, one, or one per trace.
+    pick_index : array_like of float
+        The picks' sample positions (fractional) from each trace's first
+        sample.
+    pick_uncertainty : float or array_like of float, optional
+        Standard deviation of each pick time (s), one for all or one per
+        pick; NaN or ``None`` takes ``DEFAULTS["polarity"]["pick_uncertainty"]``.
+        Used by ``"pugh"`` only.
+    trace : array_like of int, optional
+        Each pick's trace (default 0).
+    method : str, optional
+        As for `polarity()`.
+    min_probability, pick_offset, noise_window, window : float, optional
+        As for `polarity()`.
+
+    Returns
+    -------
+    dict of numpy.ndarray
+        One entry per pick: ``polarity`` (1 up, -1 down, 0 undecidable or
+        not measured), ``p_up`` and ``p_down`` (the probabilities of an up
+        and a down first motion; NaN for ``"sign"`` and for picks not
+        measured) and ``status`` (`POLARITY_STATUS`, 0: measured), int64
+        and float64.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+
+    import aseis.pick as apick
+
+    rng = np.random.default_rng(0)
+    t = np.arange(1000) / 100.0
+    x = np.where(t >= 5.0, -np.sin(2 * np.pi * 5 * (t - 5.0)), 0.0)
+    x += 0.05 * rng.standard_normal(1000)
+    r = apick.polarity_arrays(x, 100.0, [500.0], 0.01)
+    r["polarity"], r["p_down"]  # (array([-1]), array([0.848...]))
+    ```
+    """
+    params = DEFAULTS["polarity"].collect(
+        locals(),
+        ("method", "min_probability", "pick_offset", "noise_window", "window"),
+    )
+    arrays = _array_traces(data)
+    index = np.ascontiguousarray(pick_index, dtype=np.float64)
+    trace = (
+        np.zeros(len(index), dtype=np.int64)
+        if trace is None
+        else np.ascontiguousarray(trace, dtype=np.int64)
+    )
+    uncertainty = None
+    if pick_uncertainty is not None:
+        u = np.asarray(pick_uncertainty, dtype=np.float64)
+        uncertainty = np.full(len(index), float(u)) if u.ndim == 0 else u
+    r = _pick.polarity(
+        arrays,
+        _rates(sampling_rate, len(arrays)),
+        trace,
+        index,
+        uncertainty,
+        _debug_input_addresses=_debug_input_addresses,
+        **params,
+    )
+    return dict(r)
+
+
+def polarity(
+    stream,
+    picks,
+    *,
+    method: str | None = None,
+    min_probability: float | None = None,
+    pick_uncertainty: float | None = None,
+    pick_offset: float | None = None,
+    noise_window: float | None = None,
+    window: float | None = None,
+    overwrite: bool | None = None,
+    inplace: bool = False,
+):
+    """
+    Find the first-motion polarities of picks from their waveforms.
+
+    The picks are not moved: pick first (any picker, or analyst picks),
+    then measure their polarity. P picks only; each is measured on the
+    vertical (``Z``) trace of its station that holds it.
+
+    Parameters
+    ----------
+    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
+        The waveforms, measured as given (filter them first if needed;
+        traces with gaps are split at them).
+    picks : Catalog, EventTables or pandas.DataFrame
+        The picks: a catalog (anything `aseis.core.tables.to_tables()`
+        reads: ObsPy, obsplus pydantic, `EventTables`) or a pick table (the
+        columns of the pick schema, as `filterpicker()` returns; at least
+        ``network``, ``station``, ``time`` and ``phase_hint``). A table's
+        polarity column of another dtype (categorical, float) takes the
+        labels too.
+    method : str, optional
+        ``"pugh"`` (default): the probabilities of an up and a down first
+        motion from the amplitude change to the next turning point after
+        the pick, the noise before it and the pick-time uncertainty (Pugh
+        et al., 2016). ``"sign"``: the sign of the sum of the first
+        differences over ``window`` after the pick, undecidable unless its
+        magnitude exceeds 0.66 times the sum of their magnitudes
+        (FilterPicker's rule); no probabilities.
+    min_probability : float, optional
+        ``"pugh"``: the probability (0.5 to 1) at or above which a polarity
+        is positive or negative; below it, undecidable (default
+        ``DEFAULTS["polarity"]["min_probability"]``, 0.7).
+    pick_uncertainty : float, optional
+        ``"pugh"``: the standard deviation (s) of the time of a pick that
+        has no time uncertainty (default 0.01 s). A pick's own is its
+        ``time_errors`` uncertainty, else the mean of its lower and upper
+        uncertainties.
+    pick_offset : float, optional
+        ``"pugh"``: the mean of the onset time after the pick, in pick-time
+        standard deviations (default 1): pickers and analysts pick the
+        onset, so the first motion follows the pick. 0 centres the onset
+        time on the pick; negative values suit pickers that pick late.
+    noise_window : float, optional
+        ``"pugh"``: length (s) of the noise window, which ends where the
+        onset-time window starts, 10 pick-time standard deviations before
+        its mean (default 1 s).
+    window : float, optional
+        ``"sign"``: length (s) of the window after the pick (default
+        0.03 s).
+    overwrite : bool, optional
+        Replace polarities the picks already have (default False: keep
+        them; their probabilities are still added).
+    inplace : bool, default False
+        Change the input itself (a catalog, `EventTables` or pick table).
+
+    Returns
+    -------
+    Catalog, EventTables or pandas.DataFrame
+        The kind of ``picks``, with the polarities measured:
+        ``"positive"``, ``"negative"`` or ``"undecidable"``. A pick table
+        gets the columns ``p_up`` and ``p_down`` (the probabilities of an
+        up and a down first motion; NaN where not measured and for
+        ``"sign"``). In a catalog the probabilities go in a comment of each
+        pick, which replaces an earlier one: `POLARITY_COMMENT`, as in
+        ``"aseis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``
+        (a ``"sign"`` polarity written over one removes it). Picks not
+        measured are unchanged.
+
+    Warns
+    -----
+    PickSkippedWarning
+        One per reason for the picks left unchanged: not P picks, no
+        vertical trace of their station holding them, or a
+        `POLARITY_STATUS` (a window outside the trace, non-finite samples,
+        a negative or infinite pick uncertainty).
+
+    Notes
+    -----
+    A pick's trace is the vertical trace of its station whose location
+    and band and instrument codes are the pick's (where the pick has
+    them) and that holds the pick's time (of overlapping traces, the one
+    in which the pick is farthest from the ends), as in
+    `aseis.waveform.correlation_differential_times()`. The method and its
+    validation are in the [About the pickers](../user-guide/about/pick.qmd)
+    note. Picks run in parallel in Rust; the results do not depend on the
+    number of threads.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+
+    import aseis
+    import aseis.pick as apick
+
+    rng = np.random.default_rng(0)
+    t = np.arange(3000) / 100.0
+    x = np.where(t >= 10.0, np.sin(2 * np.pi * 4 * (t - 10.0)), 0.0)
+    x += 0.05 * rng.standard_normal(3000)
+    st = aseis.Stream([aseis.Trace(x, header={"station": "A", "channel": "HHZ",
+                                              "sampling_rate": 100.0})])
+    picks = apick.filterpicker(st)
+    picks = apick.polarity(st, picks, overwrite=True)
+    picks[["time", "polarity", "p_up", "p_down"]]
+    ```
+    """
+    params = DEFAULTS["polarity"].collect(locals(), _POLARITY_KEYWORDS)
+    _pick.check_params("polarity", **params)
+    overwrite = DEFAULTS["polarity"]["overwrite"] if overwrite is None else overwrite
+    if not isinstance(overwrite, (bool, np.bool_)):
+        raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
+    rows = C.read_picks(picks, inplace)
+    p = C.plan(split_traces(stream), rows.picks)
+    r = _pick.polarity(
+        [_data(tr) for tr in p.traces],
+        np.array([tr.stats.sampling_rate for tr in p.traces], dtype=np.float64),
+        p.trace,
+        p.index,
+        p.uncertainty,
+        **params,
+    )
+    method = params.get("method", DEFAULTS["polarity"]["method"])
+    res = C.results(rows.picks, p, r, POLARITY_STATUS, bool(overwrite), method)
+    if rows.kind == "frame":
+        return C.write_frame(picks, res, inplace)
+    if rows.kind == "tables":
+        assert rows.tables is not None
+        return C.write_tables(rows.tables, res, inplace)
+    return C.write_objects(picks, rows, res, inplace)

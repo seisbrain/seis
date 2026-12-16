@@ -408,11 +408,7 @@ fn declare(s: &Setup, fns: &[f64], candidates: &[Candidate]) -> Vec<FilterPick> 
         } else {
             back as f64 * s.delta
         };
-        let polarity = if c.sum.abs() > 0.66 * c.abs_sum {
-            c.sum.signum() as i8
-        } else {
-            0
-        };
+        let polarity = crate::polarity::first_motion(c.sum, c.abs_sum);
         picks.push(FilterPick {
             index,
             trigger: t,

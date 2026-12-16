@@ -1,6 +1,6 @@
 //! Phase detectors and pickers on waveforms: FilterPicker, the STA/LTA
 //! family, trigger on/off logic, AIC onsets, and the Baer-Kradolfer and
-//! AR-AIC pickers.
+//! AR-AIC pickers; and the first-motion polarity of given picks.
 //!
 //! # Sources and licences
 //!
@@ -52,6 +52,13 @@
 //! 77(4), 1437-1445; Akazawa (2004), 13th WCEE, and Leonard & Kennett
 //! (1999), *PEPI* 113, 247-256 (AR-AIC).
 //!
+//! **First-motion polarity** ([`polarity`]) is written from the
+//! equations of Pugh, D. J., White, R. S. & Christie, P. A. F. (2016),
+//! Automatic Bayesian polarity determination, *Geophysical Journal
+//! International* 206(1), 275-291, doi:10.1093/gji/ggw146 (no code of any
+//! implementation was used), with a sign-of-first-motion method on
+//! FilterPicker's rule.
+//!
 //! Deliberate differences from the originals are listed in ``PORTING.md``.
 //!
 //! # Layout
@@ -65,6 +72,7 @@
 pub mod error;
 pub mod filterpicker;
 pub mod onset;
+pub mod polarity;
 pub mod sta_lta;
 mod util;
 
@@ -75,6 +83,7 @@ pub use filterpicker::{FilterPick, FilterPickerParams, filterpicker};
 pub use onset::ar::{ArParams, ArPicks, ar_aic};
 pub use onset::baer::{BaerParams, BaerPick, baer};
 pub use onset::{Trigger, aic, refine, trigger_onset};
+pub use polarity::{FirstMotion, Method, PolarityParams, polarities, polarity};
 
 use error::samples;
 

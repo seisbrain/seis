@@ -59,3 +59,10 @@ path = "fuzz_targets/aic_refine.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "polarity"
+path = "fuzz_targets/polarity.rs"
+test = false
+doc = false
+bench = false

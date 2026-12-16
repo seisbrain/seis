@@ -10,9 +10,12 @@
 //! number of threads. Outputs are Rust vectors moved into numpy. Unknown
 //! parameters raise ``TypeError``, other invalid input ``ValueError``.
 
+use std::borrow::Cow;
+
 use aseis_pick::error::samples;
 use aseis_pick::{
-    ArParams, BaerParams, Characteristic, FilterPickerParams, PickError, defaults, par_traces,
+    ArParams, BaerParams, Characteristic, FilterPickerParams, Method, PickError, PolarityParams,
+    defaults, par_traces,
 };
 use numpy::IntoPyArray;
 use numpy::ndarray::{Array2, Ix1};
@@ -21,7 +24,7 @@ use pyo3::types::{PyDict, PyList};
 use rayon::prelude::*;
 
 use crate::common::settings::{
-    Setting, Settings, apply, apply_with, dump, skip_none, unexpected_keyword,
+    Setting, Settings, apply, apply_with, dump, expected, skip_none, unexpected_keyword,
 };
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
@@ -92,6 +95,44 @@ settings! { ArParams {
     legacy_obspy,
 } }
 settings! { Refine { before, after } }
+settings! { PolarityParams {
+    method as MethodName, min_probability, pick_uncertainty, pick_offset, noise_window, window,
+} }
+
+/// The polarity [`Method`] by name.
+struct MethodName(Method);
+
+impl From<Method> for MethodName {
+    fn from(m: Method) -> Self {
+        Self(m)
+    }
+}
+
+impl From<MethodName> for Method {
+    fn from(m: MethodName) -> Self {
+        m.0
+    }
+}
+
+impl Setting for MethodName {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        let text: String = value
+            .extract()
+            .map_err(|_| expected(name, "a str", value))?;
+        Method::from_name(&text).map(Self).map_err(value_error)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.name().to_string().put(py)
+    }
+}
+
+/// The polarity parameters from the keywords of `function`, checked.
+fn polarity_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<PolarityParams> {
+    let mut p = PolarityParams::default();
+    apply(&mut p, params, function)?;
+    p.validate().map_err(value_error)?;
+    Ok(p)
+}
 
 /// FilterPicker's ``period_ratio`` (the ratio of successive band periods).
 struct PeriodRatio(u32);
@@ -258,7 +299,8 @@ fn refine_defaults() -> Refine {
 /// Check the parameters (keyword arguments) of the section ``section`` of
 /// ``DEFAULTS`` without any data: a characteristic method (its parameters
 /// and the trigger thresholds ``on`` and ``off``, as :func:`trigger`
-/// takes them), ``"trigger"``, ``"baer"``, ``"ar_aic"`` or ``"refine"``.
+/// takes them), ``"trigger"``, ``"baer"``, ``"ar_aic"``, ``"refine"`` or
+/// ``"polarity"``.
 /// ``TypeError`` for an unknown name (``ValueError`` for the parameter of
 /// another method or an unknown section), ``ValueError`` for a value of
 /// the wrong type or out of its type's range. Windows are checked against
@@ -273,6 +315,7 @@ fn check_params(section: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<(
         "baer" => apply(&mut baer_defaults(), params, function),
         "ar_aic" => apply(&mut ArParams::default(), params, function),
         "refine" => apply(&mut refine_defaults(), params, function),
+        "polarity" => polarity_params(params, function).map(drop),
         _ if METHODS.contains(&section) => {
             let mut t = thresholds(section);
             let names = |n: &str| Thresholds::NAMES.contains(&n);
@@ -280,7 +323,7 @@ fn check_params(section: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<(
         }
         _ => Err(value_error(format!(
             "unknown section {section:?}; use one of {METHODS:?}, \"trigger\", \"baer\", \
-             \"ar_aic\" or \"refine\""
+             \"ar_aic\", \"refine\" or \"polarity\""
         ))),
     }
 }
@@ -794,6 +837,83 @@ fn refine<'py>(
     Ok(out.into_pyarray(py))
 }
 
+/// A 1-D view as a slice (borrowed when contiguous).
+fn slice_of<'a, T: Clone>(v: &'a numpy::ndarray::ArrayView1<'_, T>) -> Cow<'a, [T]> {
+    v.as_slice()
+        .map_or_else(|| Cow::Owned(v.to_vec()), Cow::Borrowed)
+}
+
+/// First-motion polarities (``aseis_pick::polarities``) of the picks at
+/// sample positions ``index`` (float64, fractional) of the traces
+/// ``trace`` (int64), with pick-time standard deviations ``uncertainty``
+/// (s, float64; NaN or ``None``: ``pick_uncertainty``). The parameters
+/// (``**params``) are those of ``DEFAULTS["polarity"]`` but
+/// ``overwrite``. Returns a dict of columns per pick: ``polarity`` (1, -1,
+/// 0), ``p_up``, ``p_down`` (NaN for ``"sign"`` and picks not measured)
+/// and ``status`` (``POLARITY_STATUS``); with
+/// ``_debug_input_addresses`` also ``_input_addresses``.
+#[pyfunction]
+#[pyo3(signature = (
+    traces, sampling_rate, trace, index, uncertainty=None, *, _debug_input_addresses=false,
+    **params
+))]
+#[allow(clippy::too_many_arguments)]
+fn polarity<'py>(
+    py: Python<'py>,
+    traces: &Bound<'py, PyAny>,
+    sampling_rate: &Bound<'py, PyAny>,
+    trace: &Bound<'py, PyAny>,
+    index: &Bound<'py, PyAny>,
+    uncertainty: Option<&Bound<'py, PyAny>>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = polarity_params(params, "polarity")?;
+    let t = Traces::new(traces, sampling_rate, "traces")?;
+    let mut a = Addresses::new(_debug_input_addresses);
+    let data = t.data(&mut a, "traces")?;
+    let rates = t.rates(&mut a)?;
+    let (tr, ix) = (
+        array_arg::<i64, Ix1>(trace, "trace")?,
+        array_arg::<f64, Ix1>(index, "index")?,
+    );
+    let un = uncertainty
+        .filter(|u| !u.is_none())
+        .map(|u| array_arg::<f64, Ix1>(u, "uncertainty"))
+        .transpose()?;
+    let (tr, ix, un) = (
+        a.view(&tr, "trace")?,
+        a.view(&ix, "index")?,
+        a.view_opt(&un, "uncertainty")?,
+    );
+    let mut lens = vec![("trace", tr.len()), ("index", ix.len())];
+    if let Some(u) = &un {
+        lens.push(("uncertainty", u.len()));
+    }
+    crate::common::same_len(&lens, MAX_ROWS)?;
+    let (tr, ix) = (slice_of(&tr), slice_of(&ix));
+    let un = un.as_ref().map(slice_of);
+    let rates = slice_of(&rates);
+    let m = detach(py, || {
+        aseis_pick::polarities(&data, &rates, &tr, &ix, un.as_deref(), &p)
+    })?
+    .map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put(
+        "polarity",
+        m.iter().map(|r| r.polarity as i64).collect::<Vec<_>>(),
+    )?
+    .put("p_up", m.iter().map(|r| r.p_up).collect::<Vec<_>>())?
+    .put("p_down", m.iter().map(|r| r.p_down).collect::<Vec<_>>())?
+    .put(
+        "status",
+        m.iter().map(|r| r.status as i64).collect::<Vec<_>>(),
+    )?;
+    let out = out.into_dict();
+    a.attach(&out)?;
+    Ok(out)
+}
+
 /// The section of a characteristic method in ``DEFAULTS``: its parameters
 /// and trigger thresholds.
 fn method_defaults<'py, S: Settings>(
@@ -829,6 +949,10 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("ar_aic", dump(py, &ArParams::default())?)?;
     d.set_item("refine", dump(py, &refine_defaults())?)?;
     d.set_item("trigger", dump(py, &trigger_length())?)?;
+    let pol = dump(py, &PolarityParams::default())?;
+    // Keep polarities picks already have (Python API).
+    pol.set_item("overwrite", false)?;
+    d.set_item("polarity", pol)?;
     // Phase hint by the last letter of the channel code; other components
     // are not picked (Python API).
     let m = PyDict::new(py);
@@ -839,9 +963,16 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m;
-        characteristic, trigger, trigger_onset, filterpicker, baer, ar_aic, aic, refine, check_params,
+        characteristic, trigger, trigger_onset, filterpicker, baer, ar_aic, aic, refine, polarity,
+        check_params,
     );
     m.add("METHODS", METHODS.to_vec())?;
+    m.add("POLARITY_METHODS", aseis_pick::polarity::METHODS.to_vec())?;
+    let status = PyDict::new(m.py());
+    for (code, meaning) in aseis_pick::polarity::STATUS {
+        status.set_item(code as i64, meaning)?;
+    }
+    m.add("POLARITY_STATUS", status)?;
     m.add("DEFAULTS", defaults(m.py())?)?;
     Ok(())
 }

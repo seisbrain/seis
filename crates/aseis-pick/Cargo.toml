@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+libm = "0.2"
 rayon.workspace = true
 thiserror.workspace = true
 

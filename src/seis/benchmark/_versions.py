@@ -63,8 +63,22 @@ def _package(name: str) -> str | None:
         return None
 
 
-def _bin(name: str) -> str:
-    return str(Path(os.environ.get("SEIS_BIN_DIR", "")) / name)
+def _bin(name: str) -> str | None:
+    """The path of a reference program, found as `seis.test.reference`
+    finds it, else None."""
+    from seis.test.reference import _programs
+
+    try:
+        return str(_programs.program_path(name))
+    except _programs.ProgramNotFoundError:
+        return None
+
+
+def _banner(name: str, pattern: str, stdin: str = "") -> str | None:
+    """``pattern``'s group in what reference program ``name`` prints, None
+    where it is missing."""
+    path = _bin(name)
+    return None if path is None else _search(pattern, _output([path], stdin))
 
 
 def checkout() -> Path | None:
@@ -77,12 +91,14 @@ def checkout() -> Path | None:
 
 
 def _cmake() -> Path | None:
-    """The CMake folder of the reference build next to ``SEIS_BIN_DIR``
-    (``scripts/build_reference.sh``), else None."""
-    bin_dir = os.environ.get("SEIS_BIN_DIR")
-    if not bin_dir:
+    """The CMake folder of the reference build the reference programs come
+    from (``scripts/build_reference.sh``), else None."""
+    from seis.test.reference import _programs
+
+    found = _programs.available_programs()
+    if not found:
         return None
-    return Path(bin_dir).resolve().parent.parent / "cmake"
+    return next(iter(found.values())).resolve().parents[2] / "cmake"
 
 
 def sources() -> Path | None:
@@ -165,28 +181,43 @@ def _seisdvv() -> str | None:
     return f"commit {core.SEISDVV_COMMIT[:10]}"
 
 
-def software() -> dict[str, str | None]:
-    """Name to version of everything a run uses, None where absent."""
+#: The originals' entries of `software`, besides `PACKAGES`.
+ORIGINALS = (
+    "Hypoinverse",
+    "HASH",
+    "GrowClust",
+    "NonLinLoc",
+    "hypoDD",
+    "ph2dt",
+    "SeisDvv.jl",
+    "Julia",
+    "C compiler",
+    "Fortran compiler",
+)
+
+
+def software(originals: bool = True) -> dict[str, str | None]:
+    """Name to version of everything a run uses, None where absent; without
+    ``originals`` the original programs are not looked for (None)."""
     out: dict[str, str | None] = {"Python": platform.python_version()}
     out |= {label: _package(name) for label, name in PACKAGES.items()}
     out["Rust"] = _search(r"rustc (\S+)", _output(["rustc", "--version"]))
+    if not originals:
+        return out | dict.fromkeys(ORIGINALS)
     vendored = _vendored()
-    banner = _output([_bin("hyp2000")], stdin="stop\n")
-    out["Hypoinverse"] = _search(r"VERSION (\S+)", banner)
-    out["HASH"] = vendored.get("HASH")
-    out["GrowClust"] = (
-        vendored.get("GrowClust") if Path(_bin("growclust")).exists() else None
-    )
+    out["Hypoinverse"] = _banner("hyp2000", r"VERSION (\S+)", stdin="stop\n")
+    out["HASH"] = vendored.get("HASH") if _bin("hash_seis") else None
+    out["GrowClust"] = vendored.get("GrowClust") if _bin("growclust") else None
     nll = _nonlinloc_version()
-    if Path(_bin("NLLoc")).exists() and nll:
+    if _bin("NLLoc") and nll:
         commit = vendored.get("NonLinLoc")
         out["NonLinLoc"] = f"{nll} ({commit})" if commit else nll
     else:
         out["NonLinLoc"] = None
-    hypodd = _search(r"hypoDD \(v([^)]+)\)", _output([_bin("hypoDD")]))
+    hypodd = _banner("hypoDD", r"hypoDD \(v([^)]+)\)")
     commit = vendored.get("HypoDD")
     out["hypoDD"] = f"{hypodd} ({commit})" if hypodd and commit else hypodd
-    out["ph2dt"] = _search(r"ph2dt \(v([^)]+)\)", _output([_bin("ph2dt")]))
+    out["ph2dt"] = _banner("ph2dt", r"ph2dt \(v([^)]+)\)")
     out["SeisDvv.jl"] = _seisdvv()
     julia = _output([os.environ.get("SEIS_JULIA", "julia"), "--version"])
     out["Julia"] = _search(r"julia version (\S+)", julia)

@@ -63,10 +63,12 @@ def measure(mod, case, size, impl, threads=1, reps=1):
     return _harness.measure(mod, case, size, impl, threads, reps, 60.0, 1)
 
 
-def check_rows(got, reps=1, scopes=("call",)):
+def check_rows(got, reps=1, scopes=("call",), untimed=()):
+    """Every repetition has every scope, all timed but ``untimed`` (a stub
+    original reports no time of its own)."""
     assert {r["repeat"] for r in got} == set(range(reps))
     assert {r["scope"] for r in got} == set(scopes)
-    assert all(r["seconds"] >= 0 for r in got)
+    assert all(r["seconds"] > 0 for r in got if r["scope"] not in untimed)
 
 
 def test_every_program_has_a_small_size():
@@ -125,7 +127,7 @@ def test_original_side_of_the_reference_programs(monkeypatch, cache, name, entry
     record = Recorder()
     monkeypatch.setattr(mod.reference, entry, record)
     got = measure(mod, case, size, "original")
-    check_rows(got, scopes=("call", "native"))
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
     # the warm-up and one repetition, on the inputs seis gets
     assert len(record.calls) == 2
     args, kwargs = record.calls[0]
@@ -300,8 +302,9 @@ def test_inputs_are_shared_through_the_cache(monkeypatch, cache):
     assert _data.cached("k", lambda: [3]) == [3]
 
 
-def test_the_crate_scripts_share_the_generators():
-    """The waveform generators give what the crate benchmark scripts time."""
+def test_the_waveform_generators():
+    """The streams, pieces and methods the waveform cases (and the crate's
+    benchmark script) time."""
     mod = program("waveform")
     st = mod.make_stream(2, 3000)
     pieces = mod.pieces(st)

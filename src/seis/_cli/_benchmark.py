@@ -30,6 +30,7 @@ def add(commands) -> None:
     sub.add_argument(
         "--program",
         nargs="+",
+        action="extend",
         choices=PROGRAMS,
         metavar="NAME",
         help=f"programs to run (default: all): {', '.join(PROGRAMS)}",

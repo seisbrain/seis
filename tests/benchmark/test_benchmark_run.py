@@ -153,6 +153,25 @@ def test_run_refuses_unknown_programs(programs):
         seis.benchmark.run(programs)
 
 
+@pytest.mark.parametrize(
+    "kwargs", [{"sizes": [1.5]}, {"threads": [True]}, {"reps": 2.0}]
+)
+def test_run_refuses_what_is_not_an_integer(kwargs, tmp_path):
+    with pytest.raises(ValueError, match="positive integers needed"):
+        seis.benchmark.run(["polarity"], out=tmp_path / "out", **kwargs)
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_program_named_twice_runs_once(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(
+        _run, "run_program", lambda name, *args: ran.append(name) or ([], {})
+    )
+    argv = ["benchmark", "--program", "polarity", "--program", "polarity", "xcorr"]
+    assert _cli.main([*argv, "--seis-only", "--out", str(tmp_path)]) == 0
+    assert ran == ["polarity", "xcorr"]
+
+
 def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     first = seis.benchmark.run(["polarity"], sizes=[10], threads=[1], reps=1)
@@ -190,6 +209,12 @@ def test_a_failed_worker_becomes_a_row(tmp_path, capsys):
     assert len(got) == 1
     assert got[0]["status"].startswith("failed (exit 1): KeyError: 'nope'")
     assert "KeyError" in capsys.readouterr().err
+
+
+def test_a_worker_without_timings_becomes_a_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(_run, "WORKER", "print('no json')")
+    got = _run.run_one("polarity", "polarity", 10, "seis", 1, 1, 20.0, 1, tmp_path)
+    assert got == [{"status": "failed: no timings from the worker"}]
 
 
 def test_a_worker_over_time_becomes_a_row(tmp_path, monkeypatch):
@@ -324,19 +349,32 @@ def test_the_code_measured(tmp_path, monkeypatch):
     monkeypatch.setattr(_versions, "checkout", lambda: root)
     found = _run.code_version(root / "results")
     assert len(found["commit"]) == 40 and found["dirty"] is False
-    # The run's own output does not count as a change of the code.
+    # The run's own output does not count as a change of the code...
     (root / "results").mkdir()
     (root / "results" / "x.csv").write_text("1\n")
+    (root / "results" / "machine.json").write_text("{}\n")
     assert _run.code_version(root / "results")["dirty"] is False
+    assert _run.code_version(root)["dirty"] is True  # not its output
     assert _run.code_version(tmp_path / "elsewhere")["dirty"] is True
     (root / "results" / "x.csv").unlink()
+    (root / "results" / "machine.json").unlink()
+    (root / "x.csv").write_text("1\n")
+    assert _run.code_version(root)["dirty"] is False
+    (root / "x.csv").unlink()
+    # ...but other files there do, even with the output in the checkout.
     (root / "code.py").write_text("x = 2\n")
     assert _run.code_version(tmp_path / "elsewhere")["dirty"] is True
+    assert _run.code_version(root)["dirty"] is True
+    # Where git fails, nothing is recorded (its errors name paths).
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))
+    found = _run.code_version(root)
+    assert (found["commit"], found["dirty"]) == (None, None)
 
 
-def test_a_command_that_cannot_run_has_no_first_line(tmp_path):
-    assert _run._first_line([str(tmp_path / "no-such-program")]) is None
-    assert _run._first_line([sys.executable, "-c", "pass"]) is None
+def test_a_command_that_cannot_run_prints_nothing(tmp_path):
+    assert _run._stdout([str(tmp_path / "no-such-program")]) is None
+    assert _run._stdout([sys.executable, "-c", "raise SystemExit(1)"]) is None
+    assert _run._stdout([sys.executable, "-c", "print(1)"]) == "1\n"
 
 
 def test_every_program_is_listed():

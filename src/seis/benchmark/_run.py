@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import glob
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -121,7 +123,9 @@ def run_one(
         **dict.fromkeys(THREAD_VARIABLES, str(threads)),
     )
     arguments = (name, case, size, impl, threads, reps, budget, min_reps)
-    command = [sys.executable, "-I", "-c", WORKER, *map(str, arguments)]
+    # -P: not the current folder (a checkout's src/ would shadow the
+    # installed seis), but the same site-packages as this process.
+    command = [sys.executable, "-P", "-c", WORKER, *map(str, arguments)]
     try:
         done = subprocess.run(
             command, env=env, capture_output=True, text=True, timeout=TIMEOUT
@@ -132,7 +136,10 @@ def run_one(
         tail = (done.stderr.strip().splitlines() or ["no output"])[-1]
         print(done.stderr[-3000:], file=sys.stderr)
         return [{"status": f"failed (exit {done.returncode}): {tail[:200]}"}]
-    rows = json.loads(done.stdout.strip().splitlines()[-1])
+    try:
+        rows = json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return [{"status": "failed: no timings from the worker"}]
     return [dict(r, status="ok") for r in rows]
 
 
@@ -226,13 +233,14 @@ def _load_text(value: float | None) -> str:
     return "" if value is None else f"{value:.2f}"
 
 
-def _first_line(command: list[str]) -> str | None:
+def _stdout(command: list[str]) -> str | None:
+    """What ``command`` prints, None where it fails (its errors can name
+    private paths)."""
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    lines = (done.stdout or done.stderr).strip().splitlines()
-    return lines[0] if lines else None
+    return done.stdout if done.returncode == 0 else None
 
 
 def code_version(out: Path) -> dict:
@@ -246,11 +254,17 @@ def code_version(out: Path) -> dict:
     if root is None:
         return found
     git = ["git", "-C", str(root)]
-    found["commit"] = _first_line([*git, "rev-parse", "HEAD"])
-    status = [*git, "status", "--porcelain", "--", "."]
-    if Path(out).resolve().is_relative_to(root):
-        status.append(f":!{Path(out).resolve().relative_to(root).as_posix()}")
-    found["dirty"] = bool(_first_line(status))
+    commit = (_stdout([*git, "rev-parse", "HEAD"]) or "").strip()
+    found["commit"] = commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+    status = [*git, "status", "--porcelain", "--untracked-files=all", "--", "."]
+    out = Path(out).resolve()
+    if out.is_relative_to(root):
+        # The files a run writes, not the folder (it may hold the code).
+        folder = out.relative_to(root).as_posix()
+        prefix = "" if folder == "." else f"{glob.escape(folder)}/"
+        status += [f":(exclude,glob){prefix}{f}" for f in ("*.csv", "machine.json")]
+    changes = _stdout(status)
+    found["dirty"] = None if changes is None else bool(changes.strip())
     return found
 
 
@@ -332,16 +346,24 @@ def summary_table(rows: list[dict]) -> str:
 
 
 def _new_folder(base: Path) -> Path:
-    """``base``, or ``base-2``, ``base-3``... where it exists."""
+    """Make and return ``base``, or ``base-2``, ``base-3``... where it
+    exists (also when another run makes it at the same time)."""
     path, k = base, 1
-    while path.exists():
-        k += 1
-        path = base.with_name(f"{base.name}-{k}")
-    return path
+    while True:
+        try:
+            path.mkdir(parents=True)
+            return path
+        except FileExistsError:
+            k += 1
+            path = base.with_name(f"{base.name}-{k}")
 
 
 def _positive(name: str, values) -> None:
-    if values is not None and (not values or min(values) < 1):
+    if values is not None and (
+        not values
+        or not all(isinstance(v, int) and not isinstance(v, bool) for v in values)
+        or min(values) < 1
+    ):
         raise ValueError(f"{name}: positive integers needed, not {values!r}")
 
 
@@ -389,17 +411,17 @@ def run(
     pathlib.Path
         The output folder.
     """
-    programs = list(PROGRAMS if programs is None else programs)
+    programs = list(dict.fromkeys(PROGRAMS if programs is None else programs))
     unknown = [p for p in programs if p not in PROGRAMS]
     if unknown or not programs:
         raise ValueError(
             f"programs: {unknown or programs} not among {', '.join(PROGRAMS)}"
         )
-    sizes = None if sizes is None else sorted(set(sizes))
-    threads = None if threads is None else sorted(set(threads))
     _positive("sizes", sizes)
     _positive("threads", threads)
     _positive("reps", None if reps is None else [reps])
+    sizes = None if sizes is None else sorted(set(sizes))
+    threads = None if threads is None else sorted(set(threads))
     if out is None:
         out = _new_folder(Path(f"seis-benchmark-{dt.date.today().isoformat()}"))
     out = Path(out)
@@ -414,7 +436,7 @@ def run(
         out=out,
         under_load=under_load,
         # Recorded once, when the run starts.
-        software=_versions.software(),
+        software=_versions.software(originals=not seis_only),
     )
     ncpu = _harness.cpu_count()
     meta_path = out / "machine.json"

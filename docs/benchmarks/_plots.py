@@ -697,9 +697,14 @@ def provisional_note() -> str:
     """A callout saying the results are provisional, naming the commits
     they come from (linked)."""
     runs = machine()["programs"]
-    full = dict.fromkeys(r.get("commit") or "" for r in runs.values())
-    links = [f"[{c[:7]}]({REPOSITORY}/commit/{c})" for c in full if c]
-    which = ("commits " if len(links) > 1 else "commit ") + " and ".join(links)
+    # A run from an installed wheel has no commit, only a version.
+    which = dict.fromkeys(
+        f"commit [{r['commit'][:7]}]({REPOSITORY}/commit/{r['commit']})"
+        if r.get("commit")
+        else f"seis {r.get('version')}"
+        for r in runs.values()
+    )
+    which = " and ".join(which)
     return (
         "::: {.callout-note}\n"
         f"Provisional results from {which}. "

@@ -60,7 +60,7 @@ The programs:
 - Parallelize with rayon where it pays (independent events, grid searches, bootstrap). Results must be identical for any thread count: derive random streams from `seis_core::rng::Rng::for_stream(seed, stream_id)` per independent unit, never from a shared generator. Test `RAYON_NUM_THREADS=1` against the default.
 - Prefer pure-Rust dependencies (e.g. `faer` or `nalgebra` for linear algebra) so wheels need no system libraries.
 - No coverage exclusions (`# pragma: no cover`, `#[coverage(off)]`). Use `assert!`/`debug_assert!` for internal invariants that cannot be reached.
-- Every command-line tool is a subcommand of `seis`; no `python -m` entry points and no other console scripts.
+- Every command-line tool is a subcommand of `seis`; no other console scripts and no `python -m` entry points besides `python -m seis` (the same command line).
 - Docstrings are numpydoc with Markdown: a one-line summary, then `Parameters`, `Returns` and the other numpydoc sections, code in backticks and examples in ```` ```python ```` fences. No reST field lists (`:param x:`), Sphinx roles (`:func:`), directives or `::` blocks: great-docs prints them as raw text. A code span naming a documented object (`` `seis.core.velocity.layered_model()` ``) links to it. `tests/core/test_docstrings.py` checks the API reference.
 
 ## Program API conventions

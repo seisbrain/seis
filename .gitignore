@@ -124,3 +124,6 @@ src/seis/*.so
 /docs/.cache/
 /.great-docs-build/
 /.great-docs/
+
+# seis benchmark's default output folders
+/seis-benchmark-*/

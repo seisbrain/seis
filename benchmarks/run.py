@@ -233,7 +233,19 @@ def machine(ncpu: int) -> dict:
         except importlib.metadata.PackageNotFoundError:
             versions[p] = None
     commit = _first_line(["git", "-C", str(harness.ROOT), "rev-parse", "HEAD"])
-    dirty = _first_line(["git", "-C", str(harness.ROOT), "status", "--porcelain"])
+    # The data this run writes do not count as a change of the code.
+    dirty = _first_line(
+        [
+            "git",
+            "-C",
+            str(harness.ROOT),
+            "status",
+            "--porcelain",
+            "--",
+            ".",
+            ":!docs/benchmarks/data",
+        ]
+    )
     return {
         "cpu": _cpu_model(),
         "logical_cpus": ncpu,

@@ -54,6 +54,8 @@ pub struct Table {
     /// The regular grid of the rows: first distance, distance spacing,
     /// distances per depth, first depth, depth spacing, depths.
     grid: Grid,
+    /// Whether the rows form that grid (only REAL's lookup reads others).
+    regular: bool,
 }
 
 /// The rows as a regular grid (when they are one).
@@ -99,6 +101,7 @@ impl Table {
             }
         }
         let grid = Grid::of(&rows);
+        let regular = grid.is_ok();
         let grid = match (grid, irregular_ok) {
             (Ok(g), _) => g,
             (Err(e), false) => return Err(e),
@@ -134,7 +137,13 @@ impl Table {
             tdx,
             tdh,
             grid,
+            regular,
         })
+    }
+
+    /// Whether the rows form a regular grid (see [`Table::new`]).
+    pub fn is_regular(&self) -> bool {
+        self.regular
     }
 
     /// The rows, in file order.
@@ -165,14 +174,27 @@ impl Table {
     /// `ih · rint(trx/tdx) + rint(Δ/tdx)` with `ih = rint(z/tdh)`, or
     /// `round(z/tdh)` when `round` (REAL's initiating station). That
     /// assumes rows from distance 0; tables written by REAL's own script
-    /// start one step out, so the node one step farther is read. `None`
-    /// beyond the rows (REAL reads past its array there).
+    /// start one step out, so the node one step farther is read. Past the
+    /// rows REAL reads its unfilled table allocation, which holds zeros:
+    /// a row of zeros. `None` for a NaN position or a negative row.
     fn legacy_row(&self, distance: f64, depth: f64, round: bool) -> Option<&Row> {
+        const ZERO: Row = Row {
+            distance: 0.0,
+            depth: 0.0,
+            p_time: 0.0,
+            s_time: 0.0,
+            p_ray_parameter: 0.0,
+            s_ray_parameter: 0.0,
+            p_vertical_slowness: 0.0,
+            s_vertical_slowness: 0.0,
+        };
         let q = depth / self.tdh;
-        let ih = if round { q.round() } else { q.round_ties_even() } as i64;
-        let ig = (ih as f64 * (self.trx / self.tdx).round_ties_even()
-            + (distance / self.tdx).round_ties_even()) as i64;
-        usize::try_from(ig).ok().and_then(|i| self.rows.get(i))
+        let ih = if round { q.round() } else { q.round_ties_even() };
+        let ig = ih * (self.trx / self.tdx).round_ties_even() + (distance / self.tdx).round_ties_even();
+        if !(ig >= 0.0) {
+            return None;
+        }
+        Some(self.rows.get(ig as usize).unwrap_or(&ZERO))
     }
 
     /// The nearest node of the grid to `distance` and `depth` (clamped to
@@ -353,9 +375,10 @@ mod tests {
             let b = h.time(Phase::S, x, z, false, false);
             assert!((a - b).abs() < 0.02, "{a} {b}");
         }
-        // beyond the table: REAL's lookup reads no row (NaN), the nearest
+        // beyond the table: REAL's lookup reads a row of zeros, the nearest
         // node clamps
-        assert!(m.time(Phase::P, 5.0, 10.0, true, false).is_nan());
+        assert_eq!(m.time(Phase::P, 5.0, 10.0, true, false), 0.0);
+        assert!(m.time(Phase::P, f64::NAN, 10.0, true, false).is_nan());
         assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_finite());
         assert!(m.time(Phase::P, -5.0, -10.0, false, false).is_finite());
         assert_eq!(m.extent(), t.extent());
@@ -377,6 +400,7 @@ mod tests {
         assert_eq!(t.legacy_row(0.1, 2.5, false).unwrap().depth, 2.0);
         assert_eq!(t.legacy_row(0.1, 2.5, true).unwrap().depth, 3.0);
         assert!(t.legacy_row(-1.0, 0.0, false).is_none());
+        assert!(t.is_regular());
     }
 
     #[test]
@@ -386,6 +410,7 @@ mod tests {
         assert!(Table::new(rows.clone(), None, false).is_err());
         let t = Table::new(rows.clone(), Some([0.04, 2.0, 0.01, 1.0]), true).unwrap();
         assert!(t.legacy_row(0.02, 1.0, false).is_some());
+        assert!(!t.is_regular());
         rows.pop();
         assert!(Table::new(rows, None, false).is_err());
         assert!(Table::new(vec![], None, false).is_err());

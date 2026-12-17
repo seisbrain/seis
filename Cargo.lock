@@ -1120,6 +1120,7 @@ dependencies = [
  "seis-octo",
  "seis-pick",
  "seis-quakeml",
+ "seis-real",
  "seis-response",
  "seis-source",
  "seis-stationxml",

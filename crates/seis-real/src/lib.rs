@@ -402,6 +402,13 @@ pub fn associate(
                 Some((*vp, *vs)),
             )
         }
+        Model::Table(t) if !(legacy || t.is_regular()) => {
+            return Err(RealError::Table(
+                "the travel-time table is not a regular grid; only legacy_real reads such \
+                 tables (as REAL does)"
+                    .into(),
+            ));
+        }
         Model::Table(_) => match (config.vp0, config.vs0) {
             (Some(vp0), Some(vs0)) => (vp0, vs0, None),
             _ => {

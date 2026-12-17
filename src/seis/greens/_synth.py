@@ -5,6 +5,7 @@ Synthetic seismograms from a layered store: `seismograms()`,
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import numpy as np
@@ -26,7 +27,6 @@ from seis.greens._source import (
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
 from seis.greens._warnings import CoarseStoreWarning, ShortSourceWarning
 
-#: The defaults of the keywords left None.
 DEFAULTS = Defaults(
     {
         "quantity": "displacement",
@@ -35,6 +35,7 @@ DEFAULTS = Defaults(
         "channel_prefix": "XX",
     }
 )
+"""The defaults of `seismograms` and `seismograms_arrays` keywords left None."""
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
 _QUANTITIES = ("displacement", "velocity", "acceleration")
@@ -1019,7 +1020,9 @@ def basis_seismograms(
         lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
     table, rdepth = _stations(stations, receiver_depth)
     probe = _row_source(np.zeros(6), None, None, None, None)
-    dist, az, baz = _geometry([probe._replace(latitude=lat, longitude=lon)], table)
+    dist, az, baz = _geometry(
+        [dataclasses.replace(probe, latitude=lat, longitude=lon)], table
+    )
     out = basis_seismograms_arrays(
         store,
         source_depth=depth,

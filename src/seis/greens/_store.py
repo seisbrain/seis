@@ -18,13 +18,12 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-#: The conventions a store follows (`Store.manifest`).
 CONVENTIONS = "seis-greens-1"
+"""The conventions a store follows (`Store.manifest`)."""
 
-#: The dims of a layered block, in order.
 LAYERED_DIMS = ("source_depth", "receiver_depth", "distance", "component", "time")
+"""The dims of a layered block, in order."""
 
-#: The dims of a 3D block, in order.
 DIMS_3D = (
     "receiver_component",
     "source_component",
@@ -33,8 +32,8 @@ DIMS_3D = (
     "source_x",
     "time",
 )
+"""The dims of a 3D block, in order."""
 
-#: The basis components of moment tensors in a layered block.
 MOMENT_COMPONENTS = (
     "ZSS",
     "RSS",
@@ -47,21 +46,22 @@ MOMENT_COMPONENTS = (
     "ZEX",
     "REX",
 )
+"""The basis components of moment tensors in a layered block."""
 
-#: The basis components of forces in a layered block.
 FORCE_COMPONENTS = ("ZVF", "RVF", "ZHF", "RHF", "THF")
+"""The basis components of forces in a layered block."""
 
-#: The receiver components of a 3D block (x east, y north, z up).
 RECEIVER_COMPONENTS_3D = ("E", "N", "Z")
+"""The receiver components of a 3D block (x east, y north, z up)."""
 
-#: The source components of a 3D block (x east, y north, z up).
 SOURCE_COMPONENTS_3D = ("Mxx", "Myy", "Mzz", "Mxy", "Mxz", "Myz", "Fx", "Fy", "Fz")
+"""The source components of a 3D block (x east, y north, z up)."""
 
-#: The columns of a store's model (`Store.model`): m, m/s, kg/m³.
 MODEL_COLUMNS = ("top", "vp", "vs", "density", "qp", "qs")
+"""The columns of a store's model (`Store.model`): m, m/s, kg/m³."""
 
-#: The block attributes every block has.
 BLOCK_ATTRS = ("geometry", "max_frequency", "quantity", "source")
+"""The block attributes every block has."""
 
 _SPATIAL = {
     "layered": ("source_depth", "receiver_depth", "distance"),

@@ -6,7 +6,7 @@ ObsPy events.
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+from dataclasses import dataclass
 
 import numpy as np
 import obspy
@@ -23,11 +23,12 @@ TENSOR_ELEMENTS = ("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp")
 FORCE_ELEMENTS = ("Fe", "Fn", "Fz")
 
 
-class Source(NamedTuple):
+@dataclass(frozen=True)
+class Source:
     """
     A point source (built by `source()`).
 
-    Attributes
+    Parameters
     ----------
     latitude, longitude : float
         Position (degrees).

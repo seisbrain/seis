@@ -115,7 +115,7 @@ def check(result):
 check(located)
 ```
 
-`depth` is in m below sea level (lengths are in metres; only QuakeML's station distances are in degrees) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+`depth` is in m below sea level (lengths are in metres; only QuakeML's station distances are in degrees) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)). Large residuals of one sign at a station (often the closest, in a basin) mean the 1D model misses structure under it and can bias depths by kilometres: [check station residuals](hypoinverse.qmd#station-residuals) and pass calibrated `delays`.
 
 ## 3. Relocate
 

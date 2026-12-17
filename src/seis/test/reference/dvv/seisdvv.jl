@@ -93,10 +93,11 @@ end
 const METHODS = Dict("stretching" => stretching_job, "mwcs" => mwcs_job,
     "wcc" => wcc_job, "dtw" => dtw_job)
 
-# Every current trace of a job: outputs stacked by row.
+# Every current trace of a job: outputs stacked by row (hcat makes a matrix
+# of one trace's scalar too, where reduce(hcat, ...) would return the scalar).
 function run_job(f, ref, cur, lag, seg, p)
     outs = [f(ref, cur[k, :], lag, seg, p) for k in 1:size(cur, 1)]
-    return Dict(k => reduce(hcat, [o[k] for o in outs])' for k in keys(outs[1]))
+    return Dict(k => permutedims(hcat([o[k] for o in outs]...)) for k in keys(outs[1]))
 end
 
 function main()

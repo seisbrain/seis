@@ -47,6 +47,7 @@ KEYS = {
         "window_lag",
     ],
     "wcc": [
+        "at_bound",
         "cc",
         "delay",
         "dvv",
@@ -54,6 +55,7 @@ KEYS = {
         "intercept",
         "n_windows",
         "status",
+        "used",
         "window_cc",
         "window_lag",
     ],
@@ -118,6 +120,9 @@ def test_binding_errors():
         _dvv.check_params("stretching", lag_window=(1.0, 2.0))
     with pytest.raises(ValueError, match="window_length is required"):
         _dvv.check_params("mwcs", lag_window=(1.0, 2.0), freqmin=1.0, freqmax=2.0)
+    for bad in (0.0, -0.1, np.nan):
+        with pytest.raises(ValueError, match="max_dvv must be positive"):
+            _dvv.check_params("wcc", **{**PARAMS["wcc"], "max_dvv": bad})
     for method, params in PARAMS.items():
         _dvv.check_params(method, **params)
     with pytest.raises(ValueError, match="current must have 2 dimension"):

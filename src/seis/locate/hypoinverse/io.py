@@ -169,6 +169,9 @@ def write_crh(name: str, model: CrustModel, path) -> None:
     """
     Write a layered model as a Hypoinverse CRH file.
 
+    Any number of layers is written; the original Hypoinverse 1.41 reads
+    only the first 20 and ignores the rest without a word.
+
     Parameters
     ----------
     name : str

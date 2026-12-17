@@ -200,6 +200,46 @@ def test_mwcs_selection_and_intercept():
     assert origin["dvv"][0] == pytest.approx(0.003, abs=5e-4)
 
 
+def test_wcc_bound_stops_cycle_skipping():
+    # Noisy 1-7 Hz correlation functions, 4 s windows: without a bound the
+    # window at -8 s jumps to a peak 0.6 s away and the sign of dv/v flips;
+    # max_dvv=0.02 keeps every window on the true delay.
+    reference, current = examples.make_dvv_pair(
+        dvv=[-0.005],
+        freqmin=1.0,
+        freqmax=7.0,
+        duration=20.0,
+        noise=0.6,
+        correlation=True,
+        seed=7,
+    )
+    kw = dict(start_lag=-20.0, lag_window=(2.0, 10.0), side="both", window_length=4.0)
+    data = current[0].data
+    free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
+    assert free["status"][0] == 0 and free["dvv"][0] > 0.01
+    assert np.abs(free["delay"][0]).max() > 0.5
+    bounded = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.02, **kw)
+    assert bounded["status"][0] == 0
+    assert bounded["dvv"][0] == pytest.approx(-0.005, abs=5e-4)
+    assert bounded["used"].all() and not bounded["at_bound"].any()
+
+
+def test_wcc_windows_at_the_bound_are_not_fitted():
+    reference, current = examples.make_dvv_pair(dvv=[0.004], seed=3)
+    kw = dict(lag_window=(10.0, 60.0), window_length=10.0)
+    data = current[0].data
+    out = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.006, **kw)
+    assert out["status"][0] == 0 and out["used"].all() and not out["at_bound"].any()
+    # A bound below the change: the delays sit at their bounds, too few
+    # windows remain and none is reported as fitted.
+    low = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.002, **kw)
+    assert low["at_bound"].all() and not low["used"].any()
+    assert low["status"].tolist() == [3]
+    with pytest.warns(wf.DvvWarning, match="too few usable windows"):
+        table = wf.wcc(reference, current, max_dvv=0.002, **kw)
+    assert table["n_windows"].tolist() == [0]
+
+
 def test_testing_pair():
     reference, current = examples.make_dvv_pair(dvv=[0.01], noise=0.5, correlation=True)
     assert reference.stats.npts == 3201 and len(current) == 1

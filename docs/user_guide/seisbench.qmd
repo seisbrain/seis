@@ -14,7 +14,7 @@ The extra installs SeisBench and PyTorch. For a CPU-only PyTorch, install it fir
 
 ## Pick, associate and locate
 
-`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to Octo and a locator. Pass the raw stream: each model filters and resamples it itself. Keywords go to SeisBench unchanged (here its pick thresholds).
+`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to Octo and a locator. Keywords go to SeisBench unchanged (here its pick thresholds). SeisBench resamples the stream to the model's `sampling_rate` and filters it only where the weights define a filter (`model.filter_args` and `model.filter_kwargs`, `None` for none), so check those before you decide whether to filter it yourself ([Instruments and missing components](#instruments)).
 
 The examples on this page need SeisBench and a model download, so the docs show the output of a run rather than run them.
 
@@ -64,6 +64,21 @@ The table has the columns of the shared pick schema, as `seis.pick`'s tables do,
 | `strength` | `peak_value` |
 | `start_time`, `end_time` | `start_time`, `end_time` |
 | `polarity` | `polarity` (`U`, `D`, `N`: positive, negative, undecidable) |
+
+## Instruments and missing components {#instruments}
+
+SeisBench picks per instrument, the traces of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
+
+```python
+from collections import defaultdict
+
+components = defaultdict(set)
+for tr in st:
+    components[tr.stats.network, tr.stats.station, tr.stats.location].add(tr.stats.channel[-1])
+partial = {key for key, found in components.items() if len(found) < 3}
+
+picks = asb.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
+```
 
 ## Plot the characteristic functions
 

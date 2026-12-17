@@ -30,7 +30,8 @@ pub struct Summary {
     pub lower: f64,
     /// Upper end of its interval minus the value.
     pub upper: f64,
-    /// Values averaged (finite, not outliers).
+    /// Values averaged: finite, not outliers, and with an interval where
+    /// any value has one (those with a weight).
     pub n: i64,
 }
 
@@ -83,11 +84,11 @@ fn average(x: &[f64], w: Option<&[f64]>) -> (f64, f64) {
         sx += w * v;
     }
     let mean = sx / sw;
+    // (Each weight divided by the sum first: no overflow of the sum.)
     let var = pairs
         .iter()
-        .map(|&(v, w)| w * (v - mean).powi(2))
-        .sum::<f64>()
-        / sw;
+        .map(|&(v, w)| w / sw * (v - mean).powi(2))
+        .sum::<f64>();
     (mean, var.sqrt())
 }
 
@@ -119,14 +120,13 @@ pub fn summarize(
             hi[j] = f64::NAN;
         }
     }
-    let n = v.iter().filter(|x| !x.is_nan()).count();
-    let nan = Summary {
-        value: f64::NAN,
-        lower: f64::NAN,
-        upper: f64::NAN,
-        n: n as i64,
-    };
-    if n == 0 || (logarithmic && v.iter().any(|&x| x <= 0.0)) {
+    if v.iter().all(|x| x.is_nan()) || (logarithmic && v.iter().any(|&x| x <= 0.0)) {
+        let nan = Summary {
+            value: f64::NAN,
+            lower: f64::NAN,
+            upper: f64::NAN,
+            n: 0,
+        };
         return (nan, out, vec![0.0; values.len()]);
     }
     let weights = if lo.iter().chain(&hi).all(|e| e.is_nan()) {
@@ -139,7 +139,8 @@ pub fn summarize(
                     let minus = if minus <= 0.0 { v[j] / 10.0 } else { minus };
                     plus.log10() - minus.log10()
                 } else {
-                    plus - minus
+                    // (Not plus - minus: that cancels for narrow intervals.)
+                    lo[j] + hi[j]
                 }
             })
             .collect();
@@ -148,12 +149,20 @@ pub fn summarize(
             .copied()
             .filter(|w| *w > 0.0)
             .fold(f64::INFINITY, f64::min);
+        let scale = if smallest.is_finite() { smallest } else { 1.0 };
         for w in &mut width {
             if *w == 0.0 {
-                *w = if smallest.is_finite() { smallest } else { 1.0 };
+                *w = scale;
             }
         }
-        Some(width.iter().map(|w| 1.0 / (w * w)).collect::<Vec<f64>>())
+        // 1/W² relative to the narrowest interval's: the same average, and
+        // no overflow for tiny widths.
+        Some(
+            width
+                .iter()
+                .map(|w| (scale / w).powi(2))
+                .collect::<Vec<f64>>(),
+        )
     };
     let x: Vec<f64> = if logarithmic {
         v.iter().map(|x| x.log10()).collect()
@@ -169,10 +178,22 @@ pub fn summarize(
         })
         .collect();
     let total: f64 = used.iter().sum();
+    if !(total.is_finite() && total > 0.0) {
+        let nan = Summary {
+            value: f64::NAN,
+            lower: f64::NAN,
+            upper: f64::NAN,
+            n: 0,
+        };
+        return (nan, out, vec![0.0; values.len()]);
+    }
     let mut share = vec![0.0; values.len()];
     for (j, &i) in keep.iter().enumerate() {
         share[i] = used[j] / total;
     }
+    // The values averaged: those with a share (a weight far below the
+    // others' can round to none).
+    let n = share.iter().filter(|&&w| w > 0.0).count();
     let s = if logarithmic {
         let m = 10f64.powf(mean);
         Summary {
@@ -317,16 +338,69 @@ mod tests {
         );
         assert_eq!(s.n, 2);
         assert!(s.value > 10.0 && s.value < 20.0);
+        // A value without an interval among values with one has no weight
+        // and is not counted.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0, 3.0],
+            &[0.1, f64::NAN, 0.1],
+            &[0.1, f64::NAN, 0.1],
+            false,
+            None,
+        );
+        assert_eq!(s.n, 2);
+        assert_relative_eq!(s.value, 2.0, max_relative = 1e-12);
+        assert_eq!(share[1], 0.0);
+        assert_relative_eq!(share[0] + share[2], 1.0, max_relative = 1e-12);
         let (s, ..) = summarize(&[1.0, 2.0], &[0.0, 0.0], &[0.0, 0.0], false, None);
         assert_relative_eq!(s.value, 1.5);
         // Nothing to average, or a logarithmic value at or below 0.
         assert!(summarize(&[], &[], &[], false, Some(1.5)).0.value.is_nan());
-        assert!(
-            summarize(&[-1.0], &[0.1], &[0.1], true, None)
-                .0
-                .value
-                .is_nan()
+        let (s, ..) = summarize(&[-1.0], &[0.1], &[0.1], true, None);
+        assert!(s.value.is_nan());
+        assert_eq!(s.n, 0);
+        // Intervals given only in part leave no weight: nothing averaged.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0],
+            &[0.1, f64::NAN],
+            &[f64::NAN, f64::NAN],
+            false,
+            None,
         );
+        assert!(s.value.is_nan());
+        assert_eq!((s.n, share), (0, vec![0.0, 0.0]));
+        // Widths so small that 1/W² overflows weigh as their ratios say.
+        let (s, _, share) = summarize(
+            &[1e-200, 2e-200],
+            &[1e-210, 3e-210],
+            &[1e-210, 3e-210],
+            false,
+            None,
+        );
+        assert_relative_eq!(s.value, 1.1e-200, epsilon = 0.0, max_relative = 1e-9);
+        assert_eq!(s.n, 2);
+        assert_relative_eq!(share[0], 0.9, max_relative = 1e-12);
+        // Narrow intervals around ordinary values keep their ratio.
+        let (s, ..) = summarize(
+            &[1.0, 2.0],
+            &[1e-210, 3e-210],
+            &[1e-210, 3e-210],
+            false,
+            None,
+        );
+        assert_relative_eq!(s.value, 1.1, max_relative = 1e-12);
+        // A weight that rounds to no share is not counted.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0, 3.0, 4.0],
+            &[0.5, 0.5, 0.5, 2.25e161],
+            &[0.5, 0.5, 0.5, 2.25e161],
+            false,
+            None,
+        );
+        assert_eq!(share[3], 0.0);
+        assert_eq!(s.n, 3);
+        // Values far apart: the spread does not overflow.
+        let (s, ..) = summarize(&[-1e154, 1e154], &[1e142; 2], &[1e142; 2], false, None);
+        assert_relative_eq!(s.lower, 1e154, max_relative = 1e-12);
     }
 
     #[test]

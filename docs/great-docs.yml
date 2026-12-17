@@ -452,6 +452,7 @@ reference:
         - source.fit_spectra
         - source.fit_spectra_arrays
         - source.source_parameters
+        - source.averaged_fits
         - source.spectral_magnitudes
         - source.wood_anderson
         - source.local_magnitudes

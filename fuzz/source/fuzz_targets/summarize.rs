@@ -26,5 +26,10 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(sums.len() + 1, offsets.len());
         assert_eq!(flags.len(), n);
         assert_eq!(weights.len(), n);
+        // Each count is of the values with a weight.
+        for (g, s) in sums.iter().enumerate() {
+            let (a, z) = (offsets[g] as usize, offsets[g + 1] as usize);
+            assert_eq!(s.n as usize, weights[a..z].iter().filter(|&&w| w > 0.0).count());
+        }
     }
 });

@@ -158,9 +158,9 @@ Each entry gives the original location, the reason and the test that demonstrate
 
 ### No fixed array limits
 
-- Original: fixed limits on stations, readings per event, layers, table nodes (`ND<=42`, `NZ<=28`, INTEGER*2 table times) and others (`common.inc`).
+- Original: fixed limits on stations, readings per event, layers (`NLYR=20`: `hycrh.for` reads the first 20 layers of a CRH file and ignores the rest without a word), table nodes (`ND<=42`, `NZ<=28`, INTEGER*2 table times) and others (`common.inc`).
 - Reason: AGENTS.md. All storage is `Vec`; inputs are validated and errors returned as `HypoError`. Allocations sized by input are checked against documented limits before allocating, also for broadcast (zero-stride) inputs that take no memory: at most `MAX_STATIONS` (1 000 000) stations, `MAX_PICKS` (10 000 000) picks and `MAX_EVENTS` (1 000 000) events per call, `MAX_TABLE_POINTS` (100 000) CRH layers, CRT velocity points, distances and depths, `MAX_TABLE_ELEMENTS` (10 000 000) CRT times (distances times depths, checked before the table is allocated); table times must fit `i32`; `LET` letter counts must lie within the archive field widths. The Python bindings apply `common.MAX_ROWS` (2^25) to the element-wise functions (rays, distances) only when an input is broadcast (see "Migration onto the shared core"), and the limits to the writers' columns.
-- Tests: `input::tests::*_validation`, `model::tests::*`, `formats::files::tests::crt_table`, `formats::dataset::tests::matching_trials_and_skips` (letters), `tests/locate.rs::invalid_inputs_are_errors` (broadcast views beyond each limit), `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`.
+- Tests: `tests/oracle_tests/test_hypoinverse.py::test_reference_refuses_what_the_original_cannot_run` (the reference wrapper refuses more than 20 layers rather than let the original drop them), `input::tests::*_validation`, `model::tests::*`, `formats::files::tests::crt_table`, `formats::dataset::tests::matching_trials_and_skips` (letters), `tests/locate.rs::invalid_inputs_are_errors` (broadcast views beyond each limit), `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`.
 
 ### Times relative to the earliest pick
 

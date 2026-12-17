@@ -80,6 +80,13 @@ params = asrc.source_parameters(fits)
 params[["event_id", "mw", "mw_lower", "fc", "t_star", "stress_drop", "energy", "me"]]
 ```
 
+Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `averaged_fits` marks the fits of each average (`<name>_used`); count them by station, channel or phase:
+
+```{python}
+used = asrc.averaged_fits(fits)
+used.groupby("event_id")[["mw_used", "fc_used", "stress_drop_used"]].sum()
+```
+
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average:
 
 ```{python}

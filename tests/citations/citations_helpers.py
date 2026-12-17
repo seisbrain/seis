@@ -183,6 +183,18 @@ def loops():
 def walrus():
     [y := p for _ in range(1)]
     return y.baer(9)
+
+
+source = None
+
+
+def setup():
+    global source
+    from seis import source
+
+
+def run_it():
+    return source.kagan_angle(1)
 """,
     "imports.py": """\
 # Every form of import of seis (see test_scan.py for the expected uses).
@@ -381,6 +393,40 @@ NOTEBOOK = [
         "execution_count": None,
         "outputs": [],
         "source": "import seis.locate.growclust as grow\n",
+    },
+    {
+        "cell_type": "code",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": [
+            "files = !ls\n",
+            "t = %timeit -o octo.associate\n",
+            "octo.associate?\n",
+            "%prun -s cumulative octo.station_tables(1)\n",
+            "import seis.source as src\n",
+        ],
+    },
+    {
+        "cell_type": "code",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": [
+            "ml = (  # a ( in a comment\n",
+            "    '%s (' 'it\\'s'\n",
+            "    % src.local_magnitudes(1)\n",
+            ")\n",
+            "if (\n",
+            "    1\n",
+            "    != src.kagan_angle(1)\n",
+            "):\n",
+            '    doc = """(\n',
+            "%not a magic\n",
+            '"""\n',
+            "total = 1 + \\\n",
+            "    2\n",
+        ],
     },
 ]
 

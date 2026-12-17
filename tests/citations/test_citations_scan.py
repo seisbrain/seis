@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import types
 
 import citations_helpers as _project
 import pytest
@@ -123,6 +125,8 @@ def test_flow(project):
         (74, f"{pick}.baer"),  # bound before the continue
         (78, pick),
         (79, f"{pick}.baer"),  # := in a comprehension binds in the function
+        (87, "seis.source"),
+        (91, "seis.source.kagan_angle"),  # imported by another function, global
     }
 
 
@@ -184,6 +188,10 @@ def test_scan_table(project):
         (7, 2, "seis.associate.octo.resolve_model"),  # after %timeit -n 10 ...
         (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
         (8, 1, "seis.locate.growclust"),
+        (9, 4, "seis.associate.octo.station_tables"),  # %prun -s cumulative
+        (9, 5, "seis.source"),  # after `files = !ls` and `octo.associate?`
+        (10, 3, "seis.source.local_magnitudes"),  # % and != continuing a line
+        (10, 7, "seis.source.kagan_angle"),
     }
     assert "munchmeyer2024pyocto" in set(nb["key"])
     assert set(table.loc[table["name"] == "obspy.read", "key"]) == set(_bib.OBSPY)
@@ -248,6 +256,35 @@ def test_unreadable_files_are_reported(tmp_path):
     assert found == [] and errors[0][0] == str(tmp_path / "gone.py")
 
 
+def test_notebooks_without_ipython(project, monkeypatch):
+    with_ipython = _scan.scan_file(project / "notebook.ipynb")
+    monkeypatch.setattr(_scan, "_ipython", lambda: None)
+    assert _scan.scan_file(project / "notebook.ipynb") == with_ipython
+    assert _scan._python_lines("x = %timeit -o f()\nhelp?\n?help\n!ls") == (
+        "x = None\n\n\n"
+    )
+
+
+def test_ipython_transforms_cells(monkeypatch):
+    """IPython's transformer where IPython is installed (a stand-in here,
+    so that both paths run with or without it)."""
+    seen = []
+
+    class TransformerManager:
+        def transform_cell(self, text):
+            seen.append(text)
+            return text.replace("!ls", "None")
+
+    for name in ("IPython", "IPython.core", "IPython.core.inputtransformer2"):
+        module = types.ModuleType(name)
+        module.TransformerManager = TransformerManager  # ty: ignore[unresolved-attribute]
+        monkeypatch.setitem(sys.modules, name, module)
+    assert _scan._python_lines("\n\nfiles = !ls\n%time f()") == "\n\nfiles = None\nf()"
+    assert seen == ["files = !ls\nf()"]  # without the leading blank lines
+    monkeypatch.setitem(sys.modules, "IPython.core.inputtransformer2", None)
+    assert _scan._ipython() is None
+
+
 def test_main_is_never_imported():
     # importing seis.__main__ would run the command line
     assert _scan.star_names("seis.__main__") == []
@@ -281,10 +318,10 @@ def test_cli_text(project, capsys):
 
 def test_cli_formats(project, capsys, tmp_path):
     nb = project / "notebook.ipynb"
-    octo = [r.key for r in citations.of("seis.associate.octo.associate")]
+    with pytest.warns(citations.ScanWarning):
+        found = citations.scan(nb)["key"].unique().tolist()
+    octo = sorted(found, key=lambda key: key != "seis")  # seis, then by first use
     assert octo[:2] == ["seis", "munchmeyer2024pyocto"]
-    grow = [r.key for r in citations.of("seis.locate.growclust.relocate")]
-    octo = list(dict.fromkeys(octo + grow))  # in the order of first use
     status, out = run(capsys, nb, "--format", "markdown")
     assert status == 0 and "- Münchmeyer, J. (2024)." in out
     assert f"    - `seis.associate.octo.associate`: {nb}[cell 4]:1" in out

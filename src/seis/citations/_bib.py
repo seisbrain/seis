@@ -248,13 +248,14 @@ def _text(ref: Reference) -> str:
 
 
 def bibtex(ref: Reference) -> str:
-    """The reference as a BibTeX entry."""
+    """The reference as a BibTeX entry, after its remark as a comment."""
     width = max(len(k) for k in ref.fields)
     lines = [
         f"  {k:<{width}} = {v if v in MONTHS else f'{{{v}}}'}"
         for k, v in ref.fields.items()
     ]
-    return f"@{ref.kind}{{{ref.key},\n" + ",\n".join(lines) + "\n}"
+    remark = f"% {REMARKS[ref.key]}\n" if ref.key in REMARKS else ""
+    return f"{remark}@{ref.kind}{{{ref.key},\n" + ",\n".join(lines) + "\n}"
 
 
 def markdown(ref: Reference) -> str:

@@ -47,7 +47,7 @@ PROGRAMS = {
     "seis.pick": {"lomax2012", "allen1978", "withers1998", "baer1987"},
     "seis.pick.seisbench": {"woollam2022seisbench"},
     "seis.associate.octo": {"munchmeyer2024pyocto"},
-    "seis.waveform": set(_bib.OBSPY),
+    "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
 }
 #: For packages of several methods: the functions that carry the papers.
@@ -239,13 +239,13 @@ def test_of_a_program_function():
     assert io_keys == ["seis", "lomax2000", "lomax2014"]
 
 
-def test_of_a_method_cites_its_class_and_itself():
-    assert keys(citations.of(seis.Stream.filter)) == [
-        "seis",
-        *_bib.OBSPY,
-        "virtanen2020",
-    ]
-    assert keys(citations.of(seis.read)) == ["seis", *_bib.OBSPY]
+def test_of_a_method_cites_its_class_and_package():
+    # SciPy is on seis.waveform: a scan sees seis.read and seis.Stream,
+    # never the methods called on what they return
+    expected = ["seis", "virtanen2020", *_bib.OBSPY]
+    assert keys(citations.of(seis.Stream.filter)) == expected
+    assert keys(citations.of(seis.read)) == expected
+    assert set(keys(citations.of("seis.read"))) == set(expected)
 
 
 def test_of_plumbing_cites_seis_only():
@@ -262,6 +262,7 @@ def test_of_plumbing_cites_seis_only():
     assert keys(citations.of("seis.Stream.nope")) == ["seis", *_bib.OBSPY]
     assert keys(citations.of("seis.waveform._core.AttribDict")) == [
         "seis",
+        "virtanen2020",
         *_bib.OBSPY,
     ]
     assert citations.of("numpy.zeros") == ()
@@ -292,6 +293,7 @@ def test_format_styles():
     assert md.startswith("- Chambers, D. (")
     assert "<https://doi.org/10.1785/0220210324>" in md
     bib = citations.format(refs, style="bibtex")
+    assert "% Also cite the paper of each SeisBench model used" in bib
     assert _bib.parse(bib).keys() == {"seis", "woollam2022seisbench"}
     data = json.loads(citations.format(refs, style="json"))
     assert [d["key"] for d in data] == ["seis", "woollam2022seisbench"]

@@ -181,6 +181,7 @@ class Analyzer:
         self.record = True
         self.cells: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, int | None]] = []
         self.globals: Env = {}  # the module's aliases, for `global` names
+        self.global_writes: Env = {}  # aliases functions bind to `global` names
         self._returns: list[list[Env]] = []  # per function being run
         self._loops: list[tuple[list[Env], list[Env]]] = []  # breaks, continues
         self._enclosing: Env | None = None  # in a class body: the scope around
@@ -287,9 +288,29 @@ class Analyzer:
         final = _merge(*(e for e in [out, *returned] if e is not None))
         if top:
             self.globals = final
-        for item in deferred:
-            self.function(item, final)
+            self._functions(deferred, final)
+        else:
+            for item in deferred:
+                self.function(item, final)
         return final
+
+    def _functions(self, deferred: list, env: Env) -> None:
+        """Run a module's functions. Where they bind aliases to ``global``
+        names (``global x; from seis import x``), first run them unrecorded
+        until those aliases stop changing, as any of them may run first."""
+        if any(
+            isinstance(n, ast.Global) for item in deferred for n in ast.walk(item[0])
+        ):
+            record, self.record = self.record, False
+            for _ in deferred:
+                before = dict(self.global_writes)
+                for item in deferred:
+                    self.function(item, _merge(env, self.global_writes))
+                if self.global_writes == before:
+                    break
+            self.record = record
+        for item in deferred:
+            self.function(item, _merge(env, self.global_writes))
 
     def _bind(self, env: Env, names, targets: frozenset[str] = frozenset()) -> None:
         for name in names:
@@ -494,12 +515,17 @@ class Analyzer:
         scope = _scope(node.body, node.args)
         hidden = scope.names | _type_params(node)
         env = {k: v for k, v in outer.items() if k not in hidden}
+        known = _merge(self.globals, self.global_writes)
         for name in scope.globals:
             env.pop(name, None)
-            if name in self.globals:
-                env[name] = self.globals[name]
+            if name in known:
+                env[name] = known[name]
         env.update(params or {})
         out = self.scope(node.body, env)
+        for name in scope.globals & out.keys():
+            self.global_writes[name] = (
+                self.global_writes.get(name, frozenset()) | out[name]
+            )
         self.cell, self._loops, self._enclosing = saved
         return out
 
@@ -540,8 +566,7 @@ class Analyzer:
             out = self.run(tree.body, env, deferred)
             env = env if out is None else out
         self.globals = env
-        for item in deferred:
-            self.function(item, env)
+        self._functions(deferred, env)
 
 
 def _join(*envs: Env | None) -> Env | None:
@@ -598,14 +623,100 @@ def _is_marimo(tree: ast.Module) -> bool:
 
 #: Cell magics whose cell is Python (the rest, like ``%%bash``, are not).
 PYTHON_CELL_MAGICS = ("time", "timeit", "capture", "prun")
-#: Line magics followed by Python (``%time x = f()``, ``%timeit -n 10 f()``).
-LINE_MAGIC = re.compile(r"(\s*)%(?:time|timeit|prun)((?:\s+-[A-Za-z]\s*\d*)*)\s+")
+#: Line magics followed by Python, with their options that take a value.
+TIMING_MAGICS = {"time": "", "timeit": "nrp", "prun": "slTD"}
+TIMING = re.compile(r"(\s*)%(time|timeit|prun)\b")
+OPTION = re.compile(r"\s+-([A-Za-z]+)")
+VALUE = re.compile(r"\s*\S*")  # always matches
+#: ``files = !ls``, ``t = %timeit -o f()``: the value of a shell or magic.
+ESCAPED_VALUE = re.compile(r"(\s*[\w.,\[\]()* ]+=\s*)[!%]")
+
+
+def _timed_code(line: str) -> str | None:
+    """The Python after ``%time``, ``%timeit`` or ``%prun`` and their
+    options, indented as the line; None for other lines."""
+    timed = TIMING.match(line)
+    if timed is None:
+        return None
+    rest, takes = line[timed.end() :], TIMING_MAGICS[timed.group(2)]
+    while (option := OPTION.match(rest)) is not None:
+        rest = rest[option.end() :]
+        if option.group(1)[-1] in takes:
+            value = VALUE.match(rest)
+            assert value is not None
+            rest = rest[value.end() :]
+    return timed.group(1) + rest.lstrip()
+
+
+def _escaped(line: str) -> str:
+    """A line of IPython syntax as Python, without IPython: the value of a
+    shell or magic assignment None, magics, shell lines and help blank."""
+    stripped = line.strip()
+    value = ESCAPED_VALUE.match(line)
+    if value is not None:
+        return value.group(1) + "None"
+    if stripped.startswith(("%", "!", "?")) or stripped.endswith("?"):
+        return ""
+    return line
+
+
+class _Lines:
+    """Where a cell's lines start logical lines: not inside brackets or a
+    triple-quoted string, nor after a backslash (IPython's escapes only
+    count there; ``% f(x)`` inside brackets is Python)."""
+
+    def __init__(self):
+        self.depth = 0
+        self.quote: str | None = None  # an open triple quote
+        self.joined = False
+
+    @property
+    def starting(self) -> bool:
+        return self.depth == 0 and self.quote is None and not self.joined
+
+    def feed(self, line: str) -> None:
+        i, n = 0, len(line)
+        while i < n:
+            if self.quote is not None:
+                end = line.find(self.quote, i)
+                if end < 0:
+                    break
+                i, self.quote = end + 3, None
+                continue
+            c = line[i]
+            if c == "#":
+                n = i  # the backslash test below ignores the comment
+                break
+            if c in "\"'":
+                if line.startswith(c * 3, i):
+                    self.quote, i = c * 3, i + 3
+                    continue
+                i += 1
+                while i < n and line[i] != c:
+                    i += 2 if line[i] == "\\" else 1
+            elif c in "([{":
+                self.depth += 1
+            elif c in ")]}":
+                self.depth = max(self.depth - 1, 0)
+            i += 1
+        self.joined = self.quote is None and line[:n].rstrip().endswith("\\")
+
+
+def _ipython():
+    """IPython's transformer of cells to Python, or None without IPython."""
+    try:
+        from IPython.core.inputtransformer2 import TransformerManager
+    except ImportError:
+        return None
+    return TransformerManager().transform_cell
 
 
 def _python_lines(source: str) -> str | None:
-    """A cell's source as Python, line for line: IPython magics and shell
-    lines blanked, the code after ``%time`` and its kind kept; None for a
-    cell of another language (``%%bash``)."""
+    """A cell's source as Python, line for line; None for a cell of another
+    language (``%%bash``). The code under ``%%time`` and after ``%time``,
+    ``%timeit`` and ``%prun`` is kept; the rest of IPython's syntax is
+    rewritten by IPython where it is installed, else blanked (``x = !ls``
+    becomes ``x = None``)."""
     lines = source.splitlines()
     first = next((i for i, line in enumerate(lines) if line.strip()), None)
     if first is not None and lines[first].lstrip().startswith("%%"):
@@ -613,15 +724,21 @@ def _python_lines(source: str) -> str | None:
         if not magic or magic[0] not in PYTHON_CELL_MAGICS:
             return None
         lines[first] = ""
-    out = []
+    transform = _ipython()
+    state, out = _Lines(), []
     for line in lines:
-        timed = LINE_MAGIC.match(line)
-        if timed is not None:
-            line = timed.group(1) + line[timed.end() :]
-        elif line.lstrip().startswith(("%", "!")):
-            line = ""
+        if state.starting:
+            code = _timed_code(line)
+            if code is not None:
+                line = code
+            elif transform is None:
+                line = _escaped(line)
+        state.feed(line)
         out.append(line)
-    return "\n".join(out)
+    if transform is None:
+        return "\n".join(out)
+    blank = next((i for i, line in enumerate(out) if line.strip()), len(out))
+    return "\n" * blank + transform("\n".join(out[blank:]))  # it drops them
 
 
 def _code_cells(path: Path) -> list[tuple[int, str]]:

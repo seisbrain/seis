@@ -1168,7 +1168,6 @@ class Trace(obspy.Trace):
     from_obspy : A seis trace from an ObsPy one, without copying data.
     """
 
-    @cite("virtanen2020")
     def detrend(self, type="simple", *, legacy_obspy=False, **options):
         """Remove a trend from the data.
 
@@ -1205,7 +1204,6 @@ class Trace(obspy.Trace):
             return _returned(self, _fallback(self, "detrend", (type,), options))
         return _returned(self, out[0])
 
-    @cite("virtanen2020")
     def taper(
         self,
         max_percentage,
@@ -1267,7 +1265,6 @@ class Trace(obspy.Trace):
             return _returned(self, _fallback(self, "taper", args, kwargs))
         return _returned(self, out[0])
 
-    @cite("virtanen2020")
     def filter(self, type, *args, legacy_obspy=False, **options):
         r"""Filter the data.
 
@@ -1363,7 +1360,6 @@ class Trace(obspy.Trace):
             return _returned(self, _fallback(self, "differentiate", (method,), options))
         return _returned(self, out[0])
 
-    @cite("virtanen2020")
     def integrate(self, method="cumtrapz", *, legacy_obspy=False, **options):
         """Integrate the data with respect to time (cumulative trapezoid).
 
@@ -2094,7 +2090,6 @@ class Stream(obspy.Stream):
         new.traces = list(traces)
         return new
 
-    @cite("virtanen2020")
     def detrend(self, type="simple", *, legacy_obspy=False, **options):
         """Remove a trend from every trace.
 
@@ -2132,7 +2127,6 @@ class Stream(obspy.Stream):
             return _returned(self, _fallback(self, "detrend", (type,), options))
         return _returned(self, self._new(out))
 
-    @cite("virtanen2020")
     def taper(
         self,
         max_percentage,
@@ -2195,7 +2189,6 @@ class Stream(obspy.Stream):
             return _returned(self, _fallback(self, "taper", args, kwargs))
         return _returned(self, self._new(out))
 
-    @cite("virtanen2020")
     def filter(self, type, *args, legacy_obspy=False, **options):
         """Filter every trace.
 
@@ -2267,7 +2260,6 @@ class Stream(obspy.Stream):
             return _returned(self, _fallback(self, "differentiate", (method,)))
         return _returned(self, self._new(out))
 
-    @cite("virtanen2020")
     def integrate(self, method="cumtrapz", *, legacy_obspy=False, **options):
         """Integrate every trace with respect to time (cumulative trapezoid).
 

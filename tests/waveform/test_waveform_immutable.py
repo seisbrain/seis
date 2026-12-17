@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import io
 import pickle
 import types
 import warnings
@@ -223,7 +224,9 @@ def test_list_edits_raise_like_a_tuple():
 def test_split_masked_and_views_keep_attributes():
     data = np.ma.masked_array(np.arange(10.0), mask=np.arange(10) % 4 == 3)
     tr = Trace(data, header={"sampling_rate": 1.0})
+    before = snapshot(tr)
     for out in (tr.split(), Stream([tr]).split()):
+        assert snapshot(tr) == before  # (ObsPy's split adds to its input's stats)
         assert type(out) is Stream and [t.stats.npts for t in out] == [3, 3, 2]
         assert all(type(t) is Trace and not t.data.flags.writeable for t in out)
         assert all(np.shares_memory(t.data, tr.data) for t in out)
@@ -380,12 +383,15 @@ def test_every_way_of_assigning_stats_raises():
         ("tr.stats", lambda: setattr(tr, "stats", Stats())),
         ("tr.meta", lambda: setattr(tr, "meta", Stats())),
         ("tr.id", lambda: setattr(tr, "id", "A.B.C.D")),
+        ("del tr.stats", lambda: delattr(tr, "stats")),
+        ("del tr.data", lambda: delattr(tr, "data")),
         ("setting 'station'", lambda: setattr(st[0].stats, "station", "X")),
     ]
     for what, edit in edits:
-        with pytest.raises(TypeError, match="seis trace stats are immutable") as e:
+        with pytest.raises(TypeError, match=r"seis trace.* immutable") as e:
             edit()
-        assert what in str(e.value) and "replace_stats(" in str(e.value)
+        assert what in str(e.value)
+        assert "replace_stats(" in str(e.value) or "del " in what
     with pytest.raises(TypeError, match=r"replace_stats\(station=\.\.\.\)"):
         stats["station"] = "X"
     with pytest.raises(TypeError, match=r"replace_stats\(\.\.\.\)"):
@@ -428,10 +434,18 @@ def test_replace_stats_checks_like_obspy():
     assert tr.replace_stats(npts=10).stats.npts == 10
     with pytest.warns(UserWarning, match="must be of type"):
         assert tr.replace_stats(station=12).stats.station == "12"
+    assert tr.replace_stats(npts="10").stats.npts == 10  # (cast, as in ObsPy)
+    still = tr.replace_stats(delta=0, sampling_rate=0)  # ObsPy's zero rate
+    assert still.stats.delta == still.stats.sampling_rate == 0
     with pytest.raises(ValueError, match="npts: 11 is not the length of the data"):
         tr.replace_stats(npts=11)
     with pytest.raises(ValueError, match="disagree"):
         tr.replace_stats(delta=0.5, sampling_rate=4.0)
+    # A trace whose npts already disagrees with its data cannot keep it.
+    odd = wf.from_obspy(obspy.Trace(np.arange(4.0), header={"npts": 8}))
+    assert odd.stats.npts == 8
+    with pytest.raises(ValueError, match="npts: 8 is not the length"):
+        odd.replace_stats(npts=8)
     with pytest.raises(AttributeError, match="read only"):
         tr.replace_stats(endtime=tr.stats.endtime + 1)
     with pytest.raises(ValueError, match="Component must be set"):
@@ -571,3 +585,74 @@ def test_conversions_keep_shared_values_shared():
     tr = Trace(np.arange(3.0), header={"sac": {"inner": s.sac, "p": s.processing}})
     assert frozen(tr.stats) and tr.stats.sac.inner is s.sac
     assert tr.stats.sac.p is s.processing
+
+
+def test_nested_containers_are_frozen_copies():
+    # Dicts in lists, tuples of lists, nested stats: frozen copies, the
+    # caller's own left editable; to_obspy gives plain ones back.
+    entry = {"label": "original", "picks": [1]}
+    plain = Stats({"station": "P"})
+    header = {"events": [entry], "pair": ([1], {"a": 1}), "other": plain}
+    for tr in (Trace(np.arange(3.0), header=header), nested().replace_stats(**header)):
+        s = tr.stats
+        assert frozen(s) and s.events == [entry] and s.pair == ([1], {"a": 1})
+        for edit in (
+            lambda s=s: s.events[0].__setitem__("label", "changed"),
+            lambda s=s: s.events[0]["picks"].append(2),
+            lambda s=s: s.pair[0].append(2),
+            lambda s=s: s.pair[1].update(a=2),
+            lambda s=s: s.events[0].__ior__({"b": 1}),
+        ):
+            with pytest.raises(TypeError, match="immutable"):
+                edit()
+        assert frozen(s.other) and s.other.station == "P"
+        back = wf.to_obspy(tr).stats
+        assert type(back.events[0]) is dict and type(back.pair[0]) is list
+        assert type(back.other) is Stats
+        back.events[0]["label"] = "changed"
+        assert s.events[0]["label"] == "original"
+    entry["label"] = "mine"  # the caller's own stay editable
+    plain.station = "Q"
+    assert tr.stats.events[0]["label"] == "original" and tr.stats.other.station == "P"
+
+
+def test_self_references_copy_pickle_and_convert():
+    cycle = []
+    cycle.append(cycle)
+    loop = {}
+    loop["self"] = loop
+    tr = Trace(np.arange(3.0), header={"cycle": cycle, "box": [loop]})
+    for out in (
+        tr.copy(),
+        copy.deepcopy(tr),
+        pickle.loads(pickle.dumps(tr)),
+        tr.replace_stats(station="C"),
+        tr.detrend(),
+    ):
+        c, b = out.stats.cycle, out.stats.box[0]
+        assert c[0] is c and b["self"] is b and frozen(out.stats)
+    back = wf.to_obspy(tr).stats
+    assert type(back.cycle) is list and back.cycle[0] is back.cycle
+    # A header that refers to itself refers to the new stats.
+    header = Stats({"station": "R"})
+    header.sac = AttribDict({"root": header})
+    s = Trace(np.arange(3.0), header=header).stats
+    assert frozen(s.sac.root) and s.sac.root is not header
+    ns = {"__name__": "obspy.fake", "Stats": Stats, "header": header}
+    exec("from seis.waveform._core import _frozen_copy\nout = _frozen_copy(header)", ns)
+    assert ns["out"].sac.root is ns["out"]
+
+
+def test_obspy_code_cannot_leave_editable_containers():
+    from obspy.io.sac.sacpz import attach_paz
+
+    tr = nested()
+    paz = io.StringIO("ZEROS 1\n0 0\nPOLES 1\n-1 0\nCONSTANT 2\n")
+    attach_paz(tr, paz)  # ObsPy's code sets tr.stats.paz in place
+    assert tr.stats.paz.gain == 2.0 and tr.stats.paz.poles == [-1 + 0j]
+    for s in (tr.stats, tr.copy().stats):
+        assert frozen(s)
+        with pytest.raises(TypeError, match="immutable"):
+            s.paz.gain = 3
+        with pytest.raises(TypeError, match="immutable"):
+            s.paz.poles.append(0j)

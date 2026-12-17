@@ -220,13 +220,16 @@ def _refuse(name: str, args: tuple, keyed: bool) -> None:
 
 
 def _gated(base: type, name: str):
-    """``base``'s method ``name``, refused outside ObsPy's code."""
+    """``base``'s method ``name``, refused outside ObsPy's code; after
+    ObsPy's code, new dicts and lists in the object are frozen too."""
     func = getattr(base, name)
     keyed = base is Stats
 
     def method(self, *args, **kwargs):
         _refuse(name, args, keyed)
-        return func(self, *args, **kwargs)
+        out = func(self, *args, **kwargs)
+        _refreeze(self)
+        return out
 
     method.__name__ = method.__qualname__ = name
     return method
@@ -234,11 +237,21 @@ def _gated(base: type, name: str):
 
 # The module of MutableMapping's mixin methods ("collections.abc").
 _MIXINS = MutableMapping.setdefault.__globals__["__name__"]
-_DICT_EDITS = (
+_ATTRIB_EDITS = (
     "__setitem__",
     "__setattr__",
     "__delitem__",
     "__delattr__",
+    "update",
+    "setdefault",
+    "pop",
+    "popitem",
+    "clear",
+)
+_DICT_EDITS = (
+    "__setitem__",
+    "__delitem__",
+    "__ior__",
     "update",
     "setdefault",
     "pop",
@@ -263,12 +276,26 @@ _LIST_EDITS = (
 
 class _FrozenStats(Stats):
     """The stats of a seis trace: ObsPy's `Stats`, every change refused
-    (``TypeError``) outside ObsPy's own code. Its dicts and lists are
-    frozen too (`_FrozenAttribDict`, `_FrozenList`)."""
+    (``TypeError``) outside ObsPy's own code. The dicts and lists in it
+    are frozen too (`_FrozenAttribDict`, `_FrozenDict`, `_FrozenList`)."""
 
 
 class _FrozenAttribDict(AttribDict):
     """An `AttribDict` in frozen stats (``stats.mseed``, ``stats.sac``)."""
+
+
+class _FrozenDict(dict):
+    """A dict in frozen stats (inside a list or tuple)."""
+
+    __slots__ = ()
+
+    def __reduce__(self):
+        # Pickle and copy without the refused methods, the dict itself
+        # first (so that it may hold itself).
+        return _FrozenDict, (), dict(self)
+
+    def __setstate__(self, state):
+        dict.update(self, state)
 
 
 class _FrozenList(list):
@@ -277,83 +304,112 @@ class _FrozenList(list):
     __slots__ = ()
 
     def __reduce__(self):
-        # Pickle and copy without list.extend (refused).
-        return _FrozenList, (list(self),)
+        return _FrozenList, (), list(self)
+
+    def __setstate__(self, state):
+        list.extend(self, state)
 
 
 for _cls, _base, _names in (
-    (_FrozenStats, Stats, _DICT_EDITS),
-    (_FrozenAttribDict, AttribDict, _DICT_EDITS),
+    (_FrozenStats, Stats, _ATTRIB_EDITS),
+    (_FrozenAttribDict, AttribDict, _ATTRIB_EDITS),
+    (_FrozenDict, dict, _DICT_EDITS),
     (_FrozenList, list, _LIST_EDITS),
 ):
     for _name in _names:
         setattr(_cls, _name, _gated(_base, _name))
 
-
-_PLAIN = frozenset((AttribDict, list))
-_CONTAINERS = _PLAIN | {_FrozenAttribDict, _FrozenList}
+# The frozen class of each plain container, and back.
+_FROZEN = {
+    Stats: _FrozenStats,
+    AttribDict: _FrozenAttribDict,
+    dict: _FrozenDict,
+    list: _FrozenList,
+}
+_THAWED = {v: k for k, v in _FROZEN.items()}
+_PLAIN = frozenset((*_FROZEN, tuple))
+_CONTAINERS = _PLAIN | frozenset(_THAWED)
 
 
 def _freeze_stats(stats: Stats) -> Stats:
     """``stats``, a new object seis owns, frozen: its class, and frozen
-    copies of the dicts and lists in it (the input's are left as they
-    are, as they may be the caller's)."""
+    copies of the containers in it (the input's are left as they are, as
+    they may be the caller's)."""
     return _convert_stats(stats, frozen=True)
 
 
 def _thaw_stats(stats: Stats) -> Stats:
     """``stats``, a new object seis owns, made plain ObsPy `Stats` with
-    plain copies of the dicts and lists in it."""
+    plain copies of the containers in it."""
     return _convert_stats(stats, frozen=False)
 
 
-def _convert_stats(stats: Stats, frozen: bool) -> Stats:
+def _convert_stats(stats: Stats, frozen: bool, root: Any = None) -> Stats:
+    """``stats`` frozen or plain, in place (``root``, the stats it was
+    copied from, stands for it in its values)."""
     object.__setattr__(stats, "__class__", _FrozenStats if frozen else Stats)
-    # Only plain containers need freezing (frozen ones are frozen all the
-    # way down); thawing converts every container.
-    kinds = _PLAIN if frozen else _CONTAINERS
-    memo: dict[int, Any] = {id(stats): stats}
-    d = stats.__dict__
-    for k, v in d.items():
-        if type(v) in kinds:
-            d[k] = _convert(v, frozen, memo)
+    memo: dict[int, Any] = {id(stats): stats, id(root): stats}
+    _convert_values(stats.__dict__, frozen, memo)
     return stats
 
 
+def _refreeze(obj: Any) -> None:
+    """Freeze the plain containers ObsPy's code put into the frozen
+    ``obj`` (``tr.stats.paz = AttribDict()`` and its fields)."""
+    memo = {id(obj): obj}
+    if isinstance(obj, list):
+        for i, x in enumerate(obj):
+            if type(x) in _PLAIN:
+                list.__setitem__(obj, i, _convert(x, True, memo))
+    else:
+        _convert_values(obj if isinstance(obj, dict) else obj.__dict__, True, memo)
+
+
+def _convert_values(d: dict, frozen: bool, memo: dict[int, Any]) -> None:
+    # Only plain containers need freezing (frozen ones are frozen all the
+    # way down); thawing converts every container.
+    kinds = _PLAIN if frozen else _CONTAINERS
+    for k, v in list(d.items()):
+        if type(v) in kinds:
+            dict.__setitem__(d, k, _convert(v, frozen, memo))
+
+
 def _convert(v: Any, frozen: bool, memo: dict[int, Any]) -> Any:
-    """``v`` with its dicts and lists frozen or plain: new containers
-    (``memo`` keeps shared ones shared), frozen ones kept when freezing
-    (they are frozen all the way down)."""
+    """``v`` with its containers (stats, dicts, lists, tuples) frozen or
+    plain: new containers (``memo`` keeps shared ones shared), frozen ones
+    kept when freezing (they are frozen all the way down)."""
     t = type(v)
-    if t in _ATOMIC:
+    if t not in _CONTAINERS:
         return v
     if id(v) in memo:
         return memo[id(v)]
-    if t is AttribDict or t is _FrozenAttribDict:
-        if frozen and t is _FrozenAttribDict:
-            return v
-        new = object.__new__(_FrozenAttribDict if frozen else AttribDict)
-        memo[id(v)] = new
-        d = v.__dict__
-        new.__dict__.update({k: _convert(x, frozen, memo) for k, x in d.items()})
-        return new
-    if t is list or t is _FrozenList:
-        if frozen and t is _FrozenList:
-            return v
-        out = _FrozenList() if frozen else []
+    if frozen and t in _THAWED:
+        return v
+    if t is tuple:
+        out = tuple(_convert(x, frozen, memo) for x in v)
         memo[id(v)] = out
-        list.extend(out, [_convert(x, frozen, memo) for x in v])
         return out
-    return v
+    cls = _FROZEN.get(t, t) if frozen else _THAWED.get(t, t)
+    if issubclass(cls, list):
+        memo[id(v)] = out = cls()
+        list.extend(out, [_convert(x, frozen, memo) for x in v])
+    elif issubclass(cls, dict):
+        memo[id(v)] = out = cls()
+        dict.update(out, {k: _convert(x, frozen, memo) for k, x in v.items()})
+    else:  # Stats or AttribDict
+        memo[id(v)] = out = object.__new__(cls)
+        out.__dict__.update(v.__dict__)
+        _convert_values(out.__dict__, frozen, memo)
+    return out
 
 
 def _frozen_copy(stats: Stats) -> Stats:
-    """A frozen copy of ``stats`` (a shallow one: its dicts and lists are
+    """A frozen copy of ``stats`` (a shallow one: its containers are
     copied as they are frozen; other values are shared, as ObsPy's
     ``Stats(header)`` shares them)."""
     new = object.__new__(Stats)
     new.__dict__.update(stats.__dict__)
-    return _freeze_stats(new)
+    return _convert_stats(new, frozen=True, root=stats)
 
 
 def _wrap(arr: np.ndarray, mask: np.ndarray | None, masked: bool) -> np.ndarray:
@@ -1654,6 +1710,13 @@ class Trace(obspy.Trace):
                 object.__setattr__(self, "stats", stats)
         object.__setattr__(self, key, value)
 
+    def __delattr__(self, key):
+        if key in ("stats", "meta", "id", "data") and not _obspy_caller():
+            raise TypeError(
+                f"seis traces are immutable: 'del tr.{key}' would change the trace"
+            )
+        return super().__delattr__(key)
+
     def __setstate__(self, state):
         # Unpickling and deepcopy: the data is read-only again, the stats
         # frozen (pickles of plain stats too).
@@ -1684,7 +1747,10 @@ class Trace(obspy.Trace):
         ``sampling_rate`` and ``delta`` update ``endtime`` (and each
         other), ``component`` sets the last letter of ``channel``, and
         keys ObsPy does not know are added. The new stats are immutable
-        too.
+        too. A new ``sampling_rate`` or ``delta`` relabels the samples: it
+        does not resample them (see `resample()`), and ``starttime`` stays.
+        ``npts`` follows the data: it may only be given as the data's
+        length (or, for a header-only trace, its own ``npts``).
 
         Parameters
         ----------
@@ -1715,21 +1781,24 @@ class Trace(obspy.Trace):
         tr = tr.replace_stats(station="ABC", sampling_rate=50.0)
         ```
         """
-        npts = changes.get("npts", self.stats.npts)
-        if npts not in (len(self.data), self.stats.npts):
+        data, stats = self.data, self.stats  # (one pair, read once)
+        new = _replaced(stats, changes)
+        # A header-only trace (no data) keeps its own npts.
+        n = len(data)
+        if "npts" in changes and new.npts != n and (n or new.npts != stats.npts):
             raise ValueError(
-                f"npts: {npts} is not the length of the data ({len(self.data)}); "
+                f"npts: {changes['npts']!r} is not the length of the data ({n}); "
                 "npts follows the data"
             )
-        stats = _replaced(self.stats, changes)
         if "delta" in changes and "sampling_rate" in changes:
-            product = float(changes["delta"]) * float(changes["sampling_rate"])
-            if not math.isclose(product, 1.0, rel_tol=1e-9):
+            delta = float(changes["delta"])
+            rate = 1.0 / delta if delta else 0.0  # (ObsPy's zero rate)
+            if not math.isclose(rate, float(changes["sampling_rate"]), rel_tol=1e-9):
                 raise ValueError(
                     f"delta ({changes['delta']}) and sampling_rate "
                     f"({changes['sampling_rate']}) disagree; give one of them"
                 )
-        return _new_trace(self, self.data, stats)
+        return _new_trace(self, data, new)
 
     def copy(self):
         """Return a copy of the trace.
@@ -1926,7 +1995,8 @@ class Trace(obspy.Trace):
         """
         if not np.ma.is_masked(self.data):
             return Stream([_derive(self, np.ma.getdata(self.data))])
-        return _as_seis(obspy.Trace.split(self))
+        # (On a copy: ObsPy's split adds its processing entry to its input.)
+        return _as_seis(obspy.Trace.split(self.copy()))
 
     def __mul__(self, num):
         return _as_seis(super().__mul__(num))

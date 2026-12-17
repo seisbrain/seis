@@ -13,11 +13,9 @@ Every function and method returns a new object and leaves its input as it was; t
 st = seis.read()
 st = st.filter("bandpass", freqmin=1, freqmax=10)
 st = st.replace_stats(network="XX")  # every trace
-tr = st[0].replace_stats(station="ABC", sampling_rate=50.0)
+tr = st[0].replace_stats(station="ABC", location="00")
 tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
 ```
-
-Other attributes are not locked: a result shares its unchanged parts (picks, earlier origins) with the input. Copy before editing those (`copy.deepcopy(catalog)`).
 
 Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
 :::

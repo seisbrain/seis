@@ -38,11 +38,11 @@ import numpy as np
 from obspy.imaging.beachball import beach
 
 event = cat[0]
-picks = {p.resource_id: p for p in event.picks}
+picks = {pk.resource_id: pk for pk in event.picks}
 x, y, up = [], [], []
 for arrival in event.preferred_origin().arrivals:
-    p = picks[arrival.pick_id]
-    if arrival.phase != "P" or p.polarity not in ("positive", "negative"):
+    pk = picks[arrival.pick_id]
+    if arrival.phase != "P" or pk.polarity not in ("positive", "negative"):
         continue
     azimuth, takeoff = arrival.azimuth, arrival.takeoff_angle
     if takeoff > 90:  # upgoing ray: plot its lower-hemisphere antipode
@@ -50,7 +50,7 @@ for arrival in event.preferred_origin().arrivals:
     r = np.sqrt(2) * np.sin(np.radians(takeoff) / 2)  # equal-area radius
     x.append(r * np.sin(np.radians(azimuth)))
     y.append(r * np.cos(np.radians(azimuth)))
-    up.append(p.polarity == "positive")
+    up.append(pk.polarity == "positive")
 x, y, up = np.array(x), np.array(y), np.array(up)
 
 fig, axes = plt.subplots(1, 2, figsize=(6, 3.2), layout="constrained")

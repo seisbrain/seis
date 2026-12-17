@@ -232,6 +232,38 @@ def test_missing_and_partial_waveforms():
     assert len(empty) == 0
 
 
+def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
+    """A pair of traces at 100 and 40 Hz is measured with the faster one
+    resampled to 40 Hz, not skipped (Green River: 114 pairs of 100 and
+    40 Hz records); the input stream is unchanged."""
+    # Each event's records sampled from the wavelets at its own rate, for
+    # 40.02 s: 4002 samples at 100 Hz are 1600.8 at 40 Hz, which Fourier
+    # resampling to 1600 samples (ObsPy's) would stretch by 18 ms.
+    noisy, mixed, exact, _ = dataset_with_waveforms(
+        noise=0.0, pick_noise=0.03, seconds=40.02, rates={0: 40.0}
+    )
+    first = str(noisy[0].resource_id)
+    assert {tr.stats.sampling_rate for tr in mixed} == {40.0, 100.0}
+    before = [tr.copy() for tr in mixed]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", wf.MissingWaveformWarning)
+        out = wf.correlation_differential_times(noisy, mixed)
+    assert [tr.stats.sampling_rate for tr in mixed] == [
+        tr.stats.sampling_rate for tr in before
+    ]
+    assert all(
+        np.array_equal(a.data, b.data) for a, b in zip(mixed, before, strict=True)
+    )
+    truth = catalog_differential_times(exact)
+    assert len(out) == len(truth)
+    m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
+    mixed_rows = (m["event_id_1"] == first) | (m["event_id_2"] == first)
+    assert mixed_rows.sum() > 10
+    # within a twentieth of a 40 Hz sample
+    assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.00125
+    assert (m.loc[mixed_rows, "cc"] > 0.9).all()
+
+
 def test_missing_stations_are_counted_apart_from_missing_event_traces():
     """A station with no trace in the stream (not downloaded) and a station
     without the traces of one event: two counts in one warning, the first
@@ -509,3 +541,21 @@ def test_dt_cc_round_trip(measured, tmp_path):
     gc = grow.io.read_xcordat_inputs(path, tdif_fmt=12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
     np.testing.assert_allclose(travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6)
+
+
+def test_picks_without_a_phase_hint_take_their_arrival_phase():
+    """A pick without a phase hint is measured as the phase of the arrival
+    that uses it (Green River case study: UUSS picks carry none)."""
+    noisy, st, _, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
+    from obspy.core.event import Arrival
+
+    bare = noisy.copy()
+    for event in bare:
+        event.preferred_origin().arrivals = [
+            Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks
+        ]
+        for p in event.picks:
+            p.phase_hint = ""
+    out = wf.correlation_differential_times(bare, st)
+    assert len(out) > 50
+    pd.testing.assert_frame_equal(out, wf.correlation_differential_times(noisy, st))

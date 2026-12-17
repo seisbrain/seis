@@ -39,6 +39,8 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 
 Every option, with its unit, is in [`seis.locate.hypoinverse.locate`](../reference/locate.hypoinverse.locate.qmd).
 
+The default `distance_weighting`, `(4, 50000.0, 1.0, 3.0)`, is for a dense local network: from the fourth iteration, a station has full weight out to 1 times a scale distance (50 km, or the second closest station's distance where larger) and none beyond 3 times it. In a sparse regional network most stations lie beyond it, so an event keeps only a few phases and its epicentre can move tens of kilometres. Widen it to take every station, for stations up to about 250 km away `distance_weighting=(4, 250000.0, 1.0, 3.0)`, and check each event's number of weighted phases (`used_phase_count` of the origin quality).
+
 ## Read the results
 
 Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH, the horizontal error, in `origin_uncertainty.horizontal_uncertainty`, ERZ, the depth error, in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle. `hypo.origin_table` adds Hypoinverse's own values as columns:
@@ -173,7 +175,20 @@ corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays)
 print(f"largest depth error {depth_error(corrected):.0f} m")
 ```
 
-Each arrival's `time_correction` is its delay (none where 0). Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
+The locations shift a little once the delays are in, so the residuals change: repeat until the delays settle, adding each round's median residual (over enough picks) to the delays:
+
+```{python}
+terms = {}
+for step in range(4):
+    delays = [(station, phase, d) for (station, phase), d in terms.items()]
+    held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True, delays=delays)
+    by_station = station_residuals(held).groupby(["station", "phase"])["time_residual"]
+    change = by_station.median()[by_station.size() >= 5]
+    terms = {k: terms.get(k, 0.0) + change.get(k, 0.0) for k in {*terms, *change.index}}
+    print(f"round {step}: largest change {change.abs().max():.3f} s")
+```
+
+Each arrival's `time_correction` is its delay (none where 0). A station is named by its code, or as `NET.STA` where two networks share the code (the code alone then raises `ValueError`); `nll.locate` takes the same `delays`. Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
 
 ## Locate sources near or above the stations {#depth-datum}
 

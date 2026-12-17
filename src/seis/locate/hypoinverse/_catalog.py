@@ -37,6 +37,7 @@ from seis.core.select import (
 from seis.core.stations import StationLookup, StationsLike, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
+from seis.locate import _delays
 from seis.locate.hypoinverse._warnings import (
     DuplicatePickWarning,
     LocationFailedWarning,
@@ -110,39 +111,11 @@ MAX_DELAY = 3600.0
 
 def check_delays(delays) -> dict[tuple[str, str], float]:
     """
-    ``delays``, a sequence of ``(station, phase, delay s)``, as a mapping
-    from ``(station, phase)`` to the delay, checked (``ValueError``): a
-    station code, phase ``"P"`` or ``"S"``, a finite delay at most
-    `MAX_DELAY` in size, and each station and phase once.
+    ``delays``, a sequence of ``(station, phase, delay s)``, checked as
+    `seis.locate._delays.check_delays()` does, with phase ``"P"`` or
+    ``"S"`` and delays at most `MAX_DELAY` in size.
     """
-    if isinstance(delays, str) or not isinstance(delays, Sequence):
-        raise ValueError(
-            f"delays must be a sequence of (station, phase, delay s), not {delays!r}"
-        )
-    out: dict[tuple[str, str], float] = {}
-    for entry in delays:
-        try:
-            if isinstance(entry, str):
-                raise TypeError
-            station, phase, value = entry
-            value = float(value)
-        except (TypeError, ValueError, OverflowError):
-            raise ValueError(
-                f"delays: each entry is (station, phase, delay s), not {entry!r}"
-            ) from None
-        if not isinstance(station, str) or not station:
-            raise ValueError(f"delays: the station must be a code, not {station!r}")
-        if not isinstance(phase, str) or phase not in PHASE_CODES:
-            raise ValueError(f"delays: the phase must be 'P' or 'S', not {phase!r}")
-        if not (np.isfinite(value) and abs(value) <= MAX_DELAY):
-            raise ValueError(
-                f"delays: the delay of {station} {phase} must be finite and at most "
-                f"{MAX_DELAY:g} s in size, not {value!r}"
-            )
-        if (station, phase) in out:
-            raise ValueError(f"delays: {station} {phase} is given twice")
-        out[station, phase] = value
-    return out
+    return _delays.check_delays(delays, phases=tuple(PHASE_CODES), max_delay=MAX_DELAY)
 
 
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
@@ -299,7 +272,9 @@ class Inputs:
     in m (the receiver's, `seis.core.stations.receiver_elevation()`; a
     channel with receivers in several epochs has a row for each), and
     ``site``, shared by the channels of one network, station and location
-    at one position), in order of their first pick.
+    at one position), in order of their first pick. ``known`` has the
+    ``network`` and ``station`` of every channel of the call's stations,
+    picked or not.
     """
 
     tables: T.EventTables
@@ -307,6 +282,7 @@ class Inputs:
     picks: pd.DataFrame
     offsets: np.ndarray
     stations: pd.DataFrame
+    known: pd.DataFrame
 
     def arrays(self) -> Arrays:
         """Station and pick arrays for ``locate_arrays``."""
@@ -360,25 +336,21 @@ class Inputs:
         """
         The station delays of `check_delays()`'s mapping for
         ``locate_arrays``: ``station_p_delay`` and ``station_s_delay`` of
-        every station row by its station code (0 where not given); none
+        every station row, by its network and station
+        (`seis.locate._delays.station_delays()`, which checks the keys
+        against every station of the call), 0 where not given; none
         without delays, which leaves Hypoinverse's own S delays.
-        ``ValueError`` for a delayed station code that several networks
-        use: a delay belongs to one place.
         """
         if not delays:
             return {}
+        known = self.known
+        by_station = _delays.station_delays(delays, known["network"], known["station"])
         st = self.stations
-        networks = st.groupby("station")["network"].unique()
-        for code in sorted({code for code, _ in delays} & set(networks.index)):
-            if len(networks[code]) > 1:
-                raise ValueError(
-                    f"delays: station {code} is in networks "
-                    f"{', '.join(sorted(networks[code]))}; a delay names one station"
-                )
-        codes = st["station"].to_numpy(dtype=object)
+        pairs = list(zip(st["network"], st["station"], strict=True))
         return {
             f"station_{phase.lower()}_delay": np.array(
-                [delays.get((code, phase), 0.0) for code in codes], dtype=np.float64
+                [by_station.get((net, sta, phase), 0.0) for net, sta in pairs],
+                dtype=np.float64,
             )
             for phase in PHASE_CODES
         }
@@ -416,7 +388,7 @@ def _channels(picks: pd.DataFrame, stations: StationsLike):
     )[0]
     station_row = np.full(len(picks), -1, dtype=np.int64)
     station_row[found] = rows
-    return found, station_row, table
+    return found, station_row, table, lookup.channels[["network", "station"]]
 
 
 _POSITION = ("latitude", "longitude", "elevation")
@@ -478,7 +450,7 @@ def collect(
     # Each event's picks in catalog order (table row order); tables may
     # interleave the picks of several events, which does not matter.
     picks = _event_picks(tables)
-    found, station_row, channels = _channels(picks, stations)
+    found, station_row, channels, known = _channels(picks, stations)
     timed = picks["time"].notna().to_numpy()
     # The shared rule (seis.core.select.derived_uncertainty): NaN (not
     # given) is full weight; an infinite or negative value is an error of
@@ -560,7 +532,7 @@ def collect(
         )
     )
     events = pd.concat([events, trial], axis=1).assign(model_depth=np.nan)
-    return Inputs(tables, events, out, event_offsets, channels)
+    return Inputs(tables, events, out, event_offsets, channels, known)
 
 
 def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:

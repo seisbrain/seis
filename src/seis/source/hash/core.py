@@ -30,6 +30,7 @@ from seis.source.hash._warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
     MechanismFailedWarning,
+    PolarityCoverageWarning,
 )
 
 #: A 1D velocity model or a file of one.
@@ -483,7 +484,12 @@ def focal_mechanism_inputs(
         ids) and `use_sp_ratios` (whether `sp_ratios` were given), and the
         rays: `tables`, `depth`
         and `depth_sigma` with velocity models, else `takeoff`,
-        `azimuth_sigma` and `takeoff_sigma`.
+        `azimuth_sigma` and `takeoff_sigma`. With velocity models the
+        takeoff angles are traced in every trial; those at each event's
+        depth are the result's `used_takeoff` (observation
+        `used_observation`), or
+        `tables[0].takeoff(distance, np.repeat(depth, np.diff(offsets)))`.
+        The tables pickle.
 
     Raises
     ------
@@ -842,6 +848,12 @@ def focal_mechanisms(
     `focal_mechanisms_arrays()` on `focal_mechanism_inputs()`, which gives
     each as a named array with the event ids.
 
+    A mechanism whose polarities are almost all of one sign (at least 90%),
+    or whose rays span less than 15 degrees of takeoff, is kept with a
+    `PolarityCoverageWarning`: one-sided polarities (a mine collapse is
+    all down) bound the P or T axis, not the planes, and a narrow ring
+    samples one cone of the focal sphere.
+
     Examples
     --------
     ```python
@@ -883,6 +895,7 @@ def focal_mechanisms(
             "without a mechanism",
             [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
+        _warn_coverage(out, arrays["polarity"])
         aw.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
@@ -893,6 +906,55 @@ def focal_mechanisms(
             ],
         )
     return T.output_results(catalog, inputs.tables, results)
+
+
+#: Polarities of one sign at or above this share of an event's make it
+#: one-sided (`PolarityCoverageWarning`).
+ONE_SIGN_SHARE = 0.9
+#: Takeoff angles spanning less than this (degrees) are a narrow ring
+#: (`PolarityCoverageWarning`).
+NARROW_RING = 15.0
+
+
+def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
+    """
+    `PolarityCoverageWarning`s for the events with a mechanism whose used
+    polarities are almost all of one sign (`ONE_SIGN_SHARE`), or whose
+    rays (unperturbed) span less than `NARROW_RING` degrees of takeoff.
+    """
+    order = np.argsort(out["used_event"], kind="stable")
+    event = out["used_event"][order]
+    takeoff = out["used_takeoff"][order]
+    sign = polarity[out["used_observation"][order]]
+    one_sign, ring = [], []
+    for i in np.flatnonzero(out["status"] == 0):
+        rows = slice(*np.searchsorted(event, [i, i + 1]))
+        p = sign[rows][sign[rows] != 0]
+        down = int((p < 0).sum())
+        if len(p) and max(down, len(p) - down) >= ONE_SIGN_SHARE * len(p):
+            word = "down" if 2 * down > len(p) else "up"
+            one_sign.append(
+                f"{out['event_id'][i]} ({max(down, len(p) - down)} of {len(p)} {word})"
+            )
+        angles = takeoff[rows]
+        if len(angles) and np.ptp(angles) < NARROW_RING:
+            ring.append(
+                f"{out['event_id'][i]} ({angles.min():.0f}-{angles.max():.0f} deg)"
+            )
+    aw.warn_events(
+        PolarityCoverageWarning,
+        "with polarities almost all of one sign: they bound the region of "
+        "the P axis (all down) or the T axis (all up), not the nodal planes, "
+        "and a collapse or explosion is not a double couple",
+        one_sign,
+    )
+    aw.warn_events(
+        PolarityCoverageWarning,
+        f"with takeoff angles in a ring narrower than {NARROW_RING:g} deg: the "
+        "rays sample one cone of the focal sphere, which constrains the "
+        "planes only where they cross it",
+        ring,
+    )
 
 
 def _solutions(out: dict) -> pd.DataFrame:

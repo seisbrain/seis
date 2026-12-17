@@ -11,6 +11,7 @@ import copy
 import math
 import warnings
 
+import numpy as np
 import pandas as pd
 import pytest
 from nll_helpers import with_arrays
@@ -514,3 +515,115 @@ def test_shared_pick_without_id(synthetic, two):
         ids = {str(p.resource_id) for p in event.picks}
         arrivals = event.preferred_origin().arrivals
         assert all(str(a.pick_id) in ids for a in arrivals)
+
+
+def _corrections(cat) -> pd.DataFrame:
+    """Network, station, phase and time correction of the preferred
+    origins' arrivals."""
+    tb = T.to_tables(cat)
+    preferred = tb.origins.loc[tb.origins["preferred"], "resource_id"]
+    arrivals = tb.arrivals[tb.arrivals["origin_id"].isin(preferred)]
+    picks = tb.picks[["resource_id", "network", "station"]]
+    return arrivals.merge(picks.rename(columns={"resource_id": "pick_id"}))[
+        ["network", "station", "phase", "time_correction"]
+    ]
+
+
+def test_delays_by_station_code_as_hypoinverse(synthetic, two):
+    """Delays named by station code or NET.STA reach every label of the
+    station, as Hypoinverse's do; a grid label or an unknown station
+    raises rather than being ignored (Green River B1)."""
+    ds = synthetic
+    code = two[0].picks[0].waveform_id.station_code
+    net = two[0].picks[0].waveform_id.network_code
+    by_code = quiet_locate(two, ds, delays=[(code, "P", 0.3)])
+    rows = _corrections(by_code)
+    delayed = rows[rows["time_correction"].notna()]
+    assert len(delayed) > 0
+    assert set(zip(delayed["station"], delayed["phase"], strict=True)) == {(code, "P")}
+    assert (delayed["time_correction"] == 0.3).all()
+    by_name = quiet_locate(two, ds, delays=[(f"{net}.{code}", "P", 0.3)])
+    pd.testing.assert_frame_equal(_corrections(by_name), rows)
+    plain = quiet_locate(two, ds)
+    assert plain[0].preferred_origin().time != by_code[0].preferred_origin().time
+    for key in (f"{net}_{code}_--", "NOPE", f"ZZ.{code}"):
+        with pytest.raises(ValueError, match=f"not among the stations: {key}"):
+            nll.locate(two, ds.inventory, ds.model, delays=[(key, "P", 0.3)], **KW)
+
+
+def test_delays_are_checked_before_the_catalog_is_read(synthetic):
+    ds = synthetic
+    for delays, match in (
+        ([("S000", "P")], "each entry is"),
+        ([("S000", "", 0.1)], "phase must be a code"),
+        ([("S000", "P", math.inf)], "must be finite in size"),
+        ([("S000", "P", 0.1), ("S000", "P", 0.2)], "given twice"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            nll.locate(Unreadable(), ds.inventory, ds.model, delays=delays)
+
+
+def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
+    """A maximum likelihood pinned by the search grid warns, naming the
+    edge (Green River case study: without station terms it went to the
+    grid top, 0.55 km above the ground, silently)."""
+    with pytest.warns(nll.SearchEdgeWarning, match="edge of the search grid") as got:
+        out = nll.locate(
+            two,
+            synthetic.inventory,
+            synthetic.model,
+            max_depth=4000.0,
+            search="grid",
+            **KW,
+        )
+    depths = [e.preferred_origin().depth for e in out]
+    bottom = [
+        str(e.resource_id)
+        for e, d in zip(two, depths, strict=True)
+        if d == max(depths) == 4000.0
+    ]
+    assert len(got) == 1 and bottom
+    assert str(got[0].message).endswith(", ".join(f"{e} (bottom)" for e in bottom))
+
+
+def test_maximum_likelihood_at_the_search_grid_top_warns():
+    from seis.locate.nonlinloc.core import _warn_edges
+
+    grid = ([5, 5, 5], [0.0, 0.0, -1000.0], [1000.0, 1000.0, 1000.0])
+    result = {
+        "status": np.array([0, 0, 0, 1]),
+        "hypocenter": np.array(
+            [
+                [2000.0, 4000.0, -900.0],  # top and north
+                [100.0, 3900.0, 1000.0],  # west and north
+                [2000.0, 2000.0, 1000.0],  # inside
+                [2000.0, 2000.0, -1000.0],  # not located
+            ]
+        ),
+    }
+    ids = np.array(["a", "b", "c", "d"], dtype=object)
+    with pytest.warns(nll.SearchEdgeWarning) as got:
+        _warn_edges(ids, result, grid)
+    messages = [str(w.message) for w in got]
+    assert len(messages) == 2
+    assert "top of the search grid (-1000 m below sea level)" in messages[0]
+    assert messages[0].endswith(": a")
+    assert messages[1].endswith(": a (north), b (west, north)")
+
+
+def test_label_delays_cover_the_picked_labels_only():
+    from seis.locate.nonlinloc._catalog import label_delays
+
+    channels = pd.DataFrame(
+        {
+            "network": ["XX", "XX", "XX"],
+            "station": ["A", "A", "B"],
+            "location": ["", "00", ""],
+        }
+    )
+    delays = {("A", "P"): 0.2, ("B", "S"): 0.4}
+    # B has no picks; both labels of A do
+    assert label_delays(delays, channels, ["XX_A_--", "XX_A_00", "XX_A_--"]) == [
+        ("XX_A_--", "P", 0.2),
+        ("XX_A_00", "P", 0.2),
+    ]

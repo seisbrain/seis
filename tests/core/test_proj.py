@@ -203,6 +203,22 @@ def test_errors(call):
         call()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "TRANS AZIMUTHAL_EQUIDIST WGS-84 41.5 -109.5 0",
+        "AZIMUTHAL_EQUIDIST WGS-84 41.5 -109.5 0",
+        "NONE",
+    ],
+)
+def test_from_string_names_from_trans_for_trans_text(text):
+    """NonLinLoc TRANS text in from_string points to from_trans (Green
+    River case study), which reads it."""
+    with pytest.raises(ValueError, match=r"NonLinLoc TRANS text.*from_trans\(\)"):
+        Projection.from_string(text)
+    Projection.from_trans(text)
+
+
 def test_arrays_broadcast_and_scalars():
     p = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 0")
     x, y = p.to_xy(40.1, -120.0)

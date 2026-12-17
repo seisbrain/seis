@@ -760,13 +760,12 @@ def test_station_delays_cancel_late_picks(dataset):
 
 
 def test_station_delays_only_where_listed(dataset):
-    # A P delay leaves the station's S undelayed, and unknown stations are
-    # ignored.
+    # A P delay leaves the station's S undelayed.
     cat = locate(
         dataset.catalog,
         dataset.inventory,
         dataset.model,
-        delays=[("S000", "P", 0.2), ("NOPE", "S", 1.0)],
+        delays=[("S000", "P", 0.2)],
     )
     tables = T.to_tables(cat)
     arrivals = tables.arrivals.merge(
@@ -799,6 +798,11 @@ def test_station_delays_only_where_listed(dataset):
         (["AP1"], "each entry is"),
         ([("S000", "P", 10**400)], "each entry is"),
         ([("S000", ["P"], 0.1)], "phase must be 'P' or 'S'"),
+        # a station not among the stations, a grid label (Green River B1)
+        ([("NOPE", "S", 1.0)], "1 station.* not among the stations: NOPE"),
+        ([("XX_S000_--", "P", 0.1)], "not among the stations: XX_S000_--"),
+        ([("YY.S000", "P", 0.1)], "not among the stations: YY.S000"),
+        ([("S000", "P", 0.1), ("XX.S000", "P", 0.2)], "XX.S000 P is given twice"),
     ],
 )
 def test_bad_station_delays(dataset, delays, match):
@@ -818,7 +822,28 @@ def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
     net.code = "XY"
     net.stations = [s for s in net.stations if s.code == "S001"]
     inv.networks.append(net)
-    with pytest.raises(ValueError, match="station S001 is in networks XX, XY"):
+    with pytest.raises(
+        ValueError, match=r"station S001 is in networks XX, XY.*XX\.S001"
+    ):
         locate(cat, inv, dataset.model, delays=[("S001", "P", 0.1)])
-    # Other stations' delays are fine.
+    # Other stations' delays are fine, and NET.STA names one of the two
+    # (Green River: O20A of TA and N4).
     locate(cat, inv, dataset.model, delays=[("S002", "P", 0.1)])
+    out = T.to_tables(
+        locate(cat[:1], inv, dataset.model, delays=[("XY.S001", "P", 0.25)])
+    )
+    arrivals = out.arrivals.merge(
+        out.picks[["resource_id", "network", "station"]].rename(
+            columns={"resource_id": "pick_id"}
+        )
+    )
+    delayed = arrivals[arrivals["time_correction"].notna()]
+    assert set(delayed["network"] + "." + delayed["station"]) == {"XY.S001"}
+    assert (delayed["time_correction"] == 0.25).all()
+
+
+def test_station_delays_of_unpicked_stations_are_fine(dataset):
+    # The keys are checked against every station given, picked or not.
+    cat = dataset.catalog.copy()
+    cat[0].picks = [p for p in cat[0].picks if p.waveform_id.station_code != "S000"]
+    locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])

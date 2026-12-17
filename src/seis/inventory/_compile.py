@@ -366,9 +366,9 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
     """Each trace's response as ObsPy's ``Trace._get_response`` finds it:
     the distinct ``Response`` objects, the index of each trace's, and the
     ids of traces with several matches (the first wins). ``ValueError``
-    names a trace without one; ``TypeError`` for an attached
-    ``stats.response`` of another type; `Unrecognised` for an
-    inventory argument seis does not handle."""
+    names every channel without one (at its first trace's start);
+    ``TypeError`` for an attached ``stats.response`` of another type;
+    `Unrecognised` for an inventory argument seis does not handle."""
     responses: list = []
     seen: dict[int, int] = {}
     which: list[int] = []
@@ -382,12 +382,14 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
         which.append(k)
 
     if inventory is None:
+        missing = [tr.id for tr in traces if "response" not in tr.stats]
+        if missing:
+            raise ValueError(
+                f"{_every(missing)}: No response information found. Use "
+                "`inventory` parameter to specify an inventory with response "
+                "information."
+            )
         for tr in traces:
-            if "response" not in tr.stats:
-                raise ValueError(
-                    f"{tr.id}: No response information found. Use `inventory` "
-                    "parameter to specify an inventory with response information."
-                )
             r = tr.stats.response
             if not isinstance(r, Response):
                 raise TypeError(
@@ -400,17 +402,39 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
     keys = [tuple(tr.id.split(".")) for tr in traces]
     wanted = {k for k in keys if len(k) == 4}
     finders = [_finder(inv, wanted, traces) for inv in _inventories(inventory)]
+    missing: dict[str, Any] = {}
     for i, (tr, key) in enumerate(zip(traces, keys, strict=True)):
         t = tr.stats.starttime
         matches = [r for find in finders for r in find(i, key, t)]
         if not matches:
-            raise ValueError(
-                f"No matching response information found for {tr.id} at {t}."
-            )
+            missing.setdefault(tr.id, t)
+            continue
         if len(matches) > 1:
             several.append(tr.id)
         add(matches[0])
+    if missing:
+        raise ValueError(
+            "No matching response information found for "
+            + _every([f"{k} at {t}" for k, t in missing.items()])
+            + "."
+            + (
+                ""
+                if len(missing) == 1
+                else " Leave out the traces without one first: keep those "
+                "whose channel inventory.select(...) finds at their start "
+                "with a response."
+            )
+        )
     return responses, which, several
+
+
+def _every(ids: Sequence[str]) -> str:
+    """``ids`` (in order, each once), as one name or a count and every name:
+    an error names every trace that lacks a response."""
+    ids = list(dict.fromkeys(ids))
+    if len(ids) == 1:
+        return ids[0]
+    return f"{len(ids)} channels ({', '.join(ids)})"
 
 
 def _listing(ids: Sequence[str]) -> str:

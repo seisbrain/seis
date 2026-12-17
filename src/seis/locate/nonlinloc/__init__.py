@@ -16,6 +16,7 @@ from seis.locate.nonlinloc._warnings import (
     MissingStationWarning,
     NonLinLocWarning,
     PickSkippedWarning,
+    SearchEdgeWarning,
 )
 from seis.locate.nonlinloc.core import (
     DEFAULTS,
@@ -45,6 +46,7 @@ __all__ = [
     "MissingStationWarning",
     "NonLinLocWarning",
     "PickSkippedWarning",
+    "SearchEdgeWarning",
     "io",
     "locate",
     "locate_arrays",

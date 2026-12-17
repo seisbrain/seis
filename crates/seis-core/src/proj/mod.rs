@@ -1,6 +1,6 @@
 //! Map projections between geographic coordinates (degrees) and a local
-//! rectangular frame in km (x east, y north, after a clockwise rotation of
-//! the axes), shared by the program rewrites.
+//! rectangular frame in km (x east, y north, unless rotated: north lies the
+//! rotation clockwise from y), shared by the program rewrites.
 //!
 //! Two families, each moved verbatim from the program that ported it, so
 //! that every program keeps its results bit for bit:
@@ -153,9 +153,10 @@ impl ProjectionKind {
 }
 
 /// A projection from latitude and longitude (degrees) to x (east) and y
-/// (north) in km, followed by a clockwise rotation of the axes by
-/// `rotation` degrees (x' = x cos r + y sin r, y' = -x sin r + y cos r:
-/// GrowClust3D's `rotANG`, NonLinLoc's `RotCW`).
+/// (north) in km, followed by a rotation of the axes by `rotation` degrees
+/// counter-clockwise, so that north lies `rotation` clockwise from y
+/// (x' = x cos r + y sin r, y' = -x sin r + y cos r: GrowClust3D's
+/// `rotANG`, NonLinLoc's `RotCW`; with r = 30, y points to azimuth 330).
 ///
 /// Equality compares every defining parameter exactly (kind, ellipsoid and
 /// its table, origin, rotation, scale and false easting).
@@ -484,19 +485,20 @@ impl Projection {
 
     /// Rectangular azimuth (degrees) to geographic azimuth
     /// (`rect2latlonAngle`): the angle minus the rotation, moved by one
-    /// turn into [0, 360]; unchanged for the identity.
+    /// turn into [0, 360) (the original keeps 360); unchanged for the
+    /// identity.
     pub fn rect_to_geog_azimuth(&self, angle: f64) -> f64 {
         if self.kind == ProjectionKind::Identity {
             return angle;
         }
-        let a = angle - self.rotation;
+        let mut a = angle - self.rotation;
         if a < 0.0 {
-            a + 360.0
-        } else if a > 360.0 {
-            a - 360.0
-        } else {
-            a
+            a += 360.0;
         }
+        if a >= 360.0 {
+            a -= 360.0;
+        }
+        a
     }
 
     fn ell(&self) -> Ellipsoid {

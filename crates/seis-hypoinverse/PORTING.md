@@ -53,6 +53,12 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Reason: a guard against `ATAN2(0, 0)` that also catches real directions. Rust computes the azimuth in both modes (180 degrees for a station due south).
 - Effect and tests: that reading's azimuth, and the gap, differ. `utm::tests::north_and_east`; the cause `DueSouth` of `tests/differential.rs` (see "Large cases"), for example event 1993 of `catalog_trial_layered_large` (a station 3.4 km due south: the original's azimuth is 0 instead of 180, and its gap 75 instead of 149 degrees).
 
+### Error-axis azimuths in [0, 360) (`hysol.for`)
+
+- Original: `hysol.for` turns an upward error-ellipsoid axis down by adding 180 degrees to its azimuth, so an axis pointing due south and up gets 360.
+- Reason: seis's azimuths are in [0, 360) (`docs/about/conventions.qmd`, Angles); the port gives 0 for that axis.
+- Effect and tests: only an axis with an east component of exactly 0. `solve::tests::axis_directions`.
+
 ### CRL source depths are below sea level (`hylin.for`; legacy: below the reference elevation)
 
 - Original: `hylin.for` passes `LINV` the source depth below sea level `Z1`, but `LINV` expects the depth below the reference elevation, `Z1+ELEVMX`, as the other model types and the manual's CRL description use.

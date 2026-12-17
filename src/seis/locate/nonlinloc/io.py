@@ -219,8 +219,9 @@ def read_obs(
     dict
         ``station``, ``instrument``, ``component``, ``onset``, ``phase``,
         ``first_motion``, ``error_type`` (lists of str), ``time`` (s since
-        1970), ``error`` (s), ``coda_duration``, ``amplitude``, ``period``,
-        ``weight`` (prior weight; float64 arrays), ``offsets`` (int64; event
+        1970), ``error`` (s), ``coda_duration`` (s), ``amplitude`` (as
+        written), ``period`` (s), ``weight`` (prior weight; float64
+        arrays), ``offsets`` (int64; event
         ``i`` is ``offsets[i]:offsets[i + 1]``) and ``public_id`` (per
         event, None if absent).
     """
@@ -318,11 +319,11 @@ def write_obs(
     error_type : sequence of str, optional
         Error type (``"GAU"`` if not given).
     coda_duration : array_like of float, optional
-        Coda duration (-1 if not given).
+        Coda duration (s; -1 if not given).
     amplitude : array_like of float, optional
-        Amplitude (-1 if not given).
+        Amplitude (written as given; -1 if not given).
     period : array_like of float, optional
-        Period (-1 if not given).
+        Period (s; -1 if not given).
     weight : array_like of float, optional
         Prior weight (1 if not given).
     public_id : sequence of str or None, optional
@@ -399,10 +400,12 @@ def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
         -> rest of the line: ``SIGNATURE``, ``TRANSFORM``...),
         ``origin_time`` (s since 1970) and ``phases``: the columns of
         `read_obs()` plus
-        ``travel_time``, ``residual``, ``weight`` (posterior),
-        ``station_x``/``_y``/``_z`` and ``distance`` (m), ``azimuth``,
-        ``ray_azimuth``, ``takeoff_angle``, ``ray_quality``, ``delay`` and
-        ``travel_time_error``; ``prior_weight`` is the pick weight.
+        ``travel_time`` and ``residual`` (s, observed minus predicted),
+        ``weight`` (posterior), ``station_x``/``_y``/``_z`` and ``distance``
+        (m), ``azimuth`` and ``ray_azimuth`` (degrees clockwise from north),
+        ``takeoff_angle`` (degrees from the downward vertical),
+        ``ray_quality``, ``delay`` and ``travel_time_error`` (s);
+        ``prior_weight`` is the pick weight.
     """
     return _nll.parse_hyp(source_text(path, text=text))
 

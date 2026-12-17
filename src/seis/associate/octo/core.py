@@ -57,7 +57,8 @@ DEFAULTS = Defaults(
 Settings of the association, from the Rust binding, and of the catalog
 interface `associate()` (read-only; ``dict(DEFAULTS)`` is a mutable
 copy), in SI units (``min_node_size`` and ``min_node_size_location`` m,
-a second counting as 5000 m). ``tolerance`` (s),
+a second counting as 5000 m; ``time_slicing``, ``pick_match_tolerance``,
+``min_interevent_time`` and ``edt_pick_std`` s). ``tolerance`` (s),
 ``association_cutoff_distance`` and ``location_cutoff_distance`` (m,
 None for none) configure models given as velocities, tables or files;
 ``table_spacing`` (m) and ``solver`` the tables built from 1D velocity
@@ -130,7 +131,7 @@ def associate_arrays(
         default 0).
     **params
         The association settings (``None`` takes the value of `DEFAULTS`;
-        PyOcto's names and meanings, lengths in m): ``time_slicing``,
+        PyOcto's names and meanings, lengths in m and times in s): ``time_slicing``,
         ``min_node_size``, ``min_node_size_location``, ``pick_match_tolerance``,
         ``min_interevent_time``, ``exponential_edt``, ``edt_pick_std``,
         ``max_pick_overlap``, ``n_picks``, ``n_p_picks``, ``n_s_picks``,
@@ -143,8 +144,10 @@ def associate_arrays(
     Returns
     -------
     dict of numpy.ndarray
-        Columns per event (in time order): ``time`` (s), ``x``, ``y``, ``z``
-        (m) and ``n_picks``; per assignment (grouped by event):
+        Columns per event (in time order): ``time`` (s, on the scale of
+        ``pick_time``), ``x``, ``y`` (m, as ``station_x`` and ``station_y``),
+        ``z`` (m below the datum, as ``station_z``) and ``n_picks``; per
+        assignment (grouped by event):
         ``assignment_event``, ``assignment_pick`` (pick row) and
         ``assignment_residual`` (s, observed minus predicted). A pick belongs
         to at most a few events (``max_pick_overlap``), usually one.

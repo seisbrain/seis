@@ -163,7 +163,9 @@ class EventTables:
     links every table to its event, ``resource_id`` is a row's own id, and
     ``origin_id`` and ``pick_id`` link an arrival to its origin and pick.
     Times are ``datetime64[ns]`` (UTC); depths are in m and epicentral
-    distances in degrees, as in QuakeML (uncertainties of a position, such
+    distances in degrees, as in QuakeML, as are a pick's
+    ``horizontal_slowness`` (s/degree) and an arrival's
+    ``horizontal_slowness_residual`` (uncertainties of a position, such
     as ``horizontal_uncertainty``, in m); missing text is ``""``, a missing number NaN.
     An uncertainty's confidence level (``depth_confidence_level``,
     ``confidence_level`` of the horizontal one, in %) says what it is; seis's

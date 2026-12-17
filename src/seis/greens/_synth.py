@@ -761,8 +761,9 @@ def seismograms_arrays(
     group : array_like of int, optional
         The output of each row; each row its own if None.
     source_time_function, duration, stf_sampling_rate : optional
-        The source time function of every row, as `seis.greens.source()`
-        takes it (``stf_sampling_rate`` is its ``sampling_rate``).
+        The source time function of every row, as for
+        `seis.greens.source()`: ``duration`` in s, ``stf_sampling_rate``
+        (its ``sampling_rate``) in Hz.
     quantity, components, sampling_rate, interpolation : optional
         As `seismograms()` (``components="ZRT"`` rotates each group for
         the back azimuth of its first row).
@@ -930,8 +931,9 @@ def basis_seismograms_arrays(
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
         for if None.
     source_time_function, duration, stf_sampling_rate : optional
-        The elements' source time function, as `seismograms_arrays()`: a
-        step at the origin time by default.
+        The elements' source time function, as for `seismograms_arrays()`
+        (``duration`` in s, ``stf_sampling_rate`` in Hz): a step at the
+        origin time by default.
     quantity, components, sampling_rate, interpolation : optional
         As `seismograms()`.
 
@@ -1037,11 +1039,13 @@ def basis_seismograms(
         ``"brune"`` with a `duration` (s), or a moment-rate array of unit
         area sampled at `stf_sampling_rate` (Hz), as `seis.greens.source()`.
     duration, stf_sampling_rate : float, optional
-        See `source_time_function`.
+        Duration of a named shape (s) and sampling rate of an array (Hz);
+        see `source_time_function`.
     quantity, components, sampling_rate, interpolation : optional
         As `seismograms()`.
     receiver_depth, datum : float, optional
-        As `seismograms()`.
+        Receiver depth below the model's top and the top's elevation (m),
+        as for `seismograms()`.
 
     Returns
     -------

@@ -645,8 +645,7 @@ def travel_time_grids(
     Raises
     ------
     ValueError
-        As `travel_time_table()`, or for no stations or stations outside the
-        projection's domain.
+        As `travel_time_table()`, or for no stations.
     """
     tm = _model(velocity_model)
     labels = _grid_phases(phases)
@@ -662,12 +661,6 @@ def travel_time_grids(
     projection = as_projection(projection)
     assert projection is not None  # (not None in, not None out)
     x, y = projection.to_xy(lat, lon)
-    outside = [k for k, a, b in zip(rows, x, y, strict=True) if not np.isfinite(a + b)]
-    if outside:
-        raise ValueError(
-            f"stations outside the domain of projection {projection.to_string()!r}: "
-            f"{outside}"
-        )
     tables = {
         rd: _table(tm, labels, distance, depth, rd)["time"] for rd in sorted(set(z))
     }

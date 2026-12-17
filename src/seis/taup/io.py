@@ -29,10 +29,10 @@ _UNITS = {"depth": "m", "vp": "m/s", "vs": "m/s", "density": "kg/m3"}
 
 
 def _name(source) -> str:
-    """The model's name: the file's name up to its first dot."""
-    if source.path is not None:
-        return Path(source.path).name.split(".")[0] or "seis"
-    return "seis"
+    """The model's name: the file's name up to its first dot, else "seis"."""
+    if source.name.startswith("<"):
+        return "seis"
+    return Path(source.name).name.split(".")[0] or "seis"
 
 
 def _profile(points: dict, name: str) -> xr.Dataset:

@@ -421,9 +421,10 @@ def _taup_reader(parse):
                 "hold: give gradient_step= (m) to cut them into layers that thin"
             )
         step = np.inf if gradient_step is None else float(gradient_step)
-        name = Path(src.path).name.split(".")[0] if src.path is not None else "seis"
+        from seis.taup.io import _name
+
         return layered_model_from_profile(
-            depth, vp, vs, gradient_step=step, name=name or "seis"
+            depth, vp, vs, gradient_step=step, name=_name(src)
         )
 
     return read

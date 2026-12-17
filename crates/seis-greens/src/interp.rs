@@ -79,6 +79,9 @@ fn axis(values: &[f64], x: f64, method: Method, name: &str) -> Result<[(usize, f
 /// The corners of `point` (source depth, receiver depth, distance) on
 /// `axes`, with zero-weight corners left out.
 pub fn corners(axes: [&[f64]; 3], point: [f64; 3], method: Method) -> Result<Corners> {
+    for (a, name) in axes.iter().zip(AXES) {
+        check_axis(a, name)?;
+    }
     let w: Vec<[(usize, f64); 2]> = (0..3)
         .map(|a| axis(axes[a], point[a], method, AXES[a]))
         .collect::<Result<_>>()?;
@@ -165,5 +168,8 @@ mod tests {
         assert!(check_axis(&[1.0, 1.0], "x").is_err());
         assert!(check_axis(&[f64::NAN], "x").is_err());
         assert!(check_axis(&[0.0, 1.0], "x").is_ok());
+        let p = [0.0, 0.0, 0.0];
+        assert!(corners([&[], &[0.0], &[0.0]], p, Method::Linear).is_err());
+        assert!(corners([&[0.0], &[1.0, 0.0], &[0.0]], p, Method::Linear).is_err());
     }
 }

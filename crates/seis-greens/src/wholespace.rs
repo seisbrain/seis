@@ -36,6 +36,7 @@ use rayon::prelude::*;
 
 use crate::basis::{N_SLOTS, Tensor};
 use crate::error::{Result, finite, invalid};
+use crate::synth::MAX_SAMPLES;
 
 /// A homogeneous medium: P and S velocities (m/s) and density (kg/m³).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -218,9 +219,11 @@ pub fn displacement(terms: &Terms, ray: &Ray, t0: f64, dt: f64, n: usize) -> [Ve
 pub const LEAD: f64 = 2.0;
 
 /// The smallest number of samples that reaches the static displacement
-/// (the last sample after `ts + dt`) for a ray.
+/// (the last sample after `ts + dt`) for a ray; at most
+/// [`MAX_SAMPLES`]` + 1`.
 pub fn samples_needed(ray: &Ray, dt: f64) -> usize {
-    ((ray.ts - ray.tp) / dt + LEAD + 1.0).ceil() as usize + 1
+    let n = ((ray.ts - ray.tp) / dt + LEAD + 1.0).ceil() + 1.0;
+    n.min((MAX_SAMPLES + 1) as f64) as usize
 }
 
 /// The grid of a whole-space store.
@@ -339,6 +342,14 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
         .max()
         .unwrap_or(1);
     let n = grid.n.unwrap_or(needed);
+    let values = [ns, nr, nd, grid.slots.len(), n]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b));
+    if values.is_none_or(|v| v > MAX_SAMPLES) {
+        return Err(invalid(format!(
+            "the store would hold more than {MAX_SAMPLES} samples"
+        )));
+    }
     if n < needed {
         return Err(invalid(format!(
             "{n} samples do not reach the static displacement: the longest trace \
@@ -531,6 +542,40 @@ mod tests {
     }
 
     #[test]
+    fn basis_combines_to_any_source() {
+        use crate::basis::{force_weights, moment_weights, ne_to_rt};
+        let grid = Grid {
+            source_depths: &[1000.0],
+            receiver_depths: &[0.0],
+            distances: &[700.0],
+            slots: &(0..N_SLOTS).collect::<Vec<_>>(),
+            dt: 0.01,
+            n: None,
+        };
+        let out = compute(&MEDIUM, &grid).unwrap();
+        let az: f64 = 37.0;
+        let (n, e) = (700.0 * az.to_radians().cos(), 700.0 * az.to_radians().sin());
+        let r = ray([n, e, -1000.0]);
+        let m: Tensor = [1.0, -2.0, 0.5, 0.3, -0.7, 1.1];
+        let f = [0.4, -0.9, 1.3]; // east, north, up
+        let direct = [
+            static_displacement(&moment_terms(&MEDIUM, &m, &r), &r),
+            static_displacement(&force_terms(&MEDIUM, &[f[1], f[0], -f[2]], &r), &r),
+        ];
+        let weights = [moment_weights(&m, az), force_weights(&f, az)];
+        for (w, u) in weights.iter().zip(&direct) {
+            let (radial, transverse) = ne_to_rt(u[0], u[1], az);
+            let want = [-u[2], radial, transverse];
+            for (c, want) in want.iter().enumerate() {
+                let got: f64 = (0..N_SLOTS)
+                    .map(|s| w[c][s] * out.statics[[0, 0, 0, s]])
+                    .sum();
+                assert_relative_eq!(got, *want, epsilon = 1e-9 * want.abs().max(1e-20));
+            }
+        }
+    }
+
+    #[test]
     fn compute_layout_and_errors() {
         let grid = Grid {
             source_depths: &[1000.0, 2000.0],
@@ -553,6 +598,14 @@ mod tests {
         };
         assert!(compute(&MEDIUM, &short).is_err());
         let bad = |g: Grid<'_>| compute(&MEDIUM, &g).is_err();
+        assert!(bad(Grid {
+            n: Some(MAX_SAMPLES),
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            dt: 1e-300,
+            ..grid.clone()
+        }));
         assert!(bad(Grid {
             slots: &[],
             ..grid.clone()

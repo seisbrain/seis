@@ -721,12 +721,16 @@ def _elements(plan_components: set[str], elements) -> list[str]:
     return out
 
 
-def _unit(element: str) -> Source:
+def _unit(element: str, stf, duration, sampling_rate) -> Source:
     i = _ELEMENTS.index(element)
     vector = np.zeros(6 if i < 6 else 3)
     vector[i if i < 6 else i - 6] = 1.0
     return _row_source(
-        vector if i < 6 else None, vector if i >= 6 else None, None, None, None
+        vector if i < 6 else None,
+        vector if i >= 6 else None,
+        stf,
+        duration,
+        sampling_rate,
     )
 
 
@@ -739,6 +743,9 @@ def basis_seismograms_arrays(
     azimuth,
     back_azimuth=None,
     elements=None,
+    source_time_function=None,
+    duration: float | None = None,
+    stf_sampling_rate: float | None = None,
     quantity: str | None = None,
     components: str | None = None,
     sampling_rate: float | None = None,
@@ -763,9 +770,11 @@ def basis_seismograms_arrays(
         Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
         for if None.
+    source_time_function, duration, stf_sampling_rate : optional
+        The elements' source time function, as `seismograms_arrays()`: a
+        step at the origin time by default.
     quantity, components, sampling_rate, interpolation : optional
-        As `seismograms()`; the source time function is a step at the
-        origin time.
+        As `seismograms()`.
 
     Returns
     -------
@@ -791,7 +800,7 @@ def basis_seismograms_arrays(
     names = _elements(plan.components(used), elements)
     if not names:
         raise ValueError("the store has neither moment-tensor nor force components")
-    sources = [_unit(e) for e in names]
+    sources = [_unit(e, source_time_function, duration, stf_sampling_rate) for e in names]
     ne = len(sources)
     # Pair (receiver r, element e) is row r * ne + e, its own group.
     rows = {
@@ -831,6 +840,9 @@ def basis_seismograms(
     stations,
     *,
     elements=None,
+    source_time_function=None,
+    duration: float | None = None,
+    stf_sampling_rate: float | None = None,
     quantity: str | None = None,
     components: str | None = None,
     sampling_rate: float | None = None,
@@ -855,8 +867,14 @@ def basis_seismograms(
         Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
         for if None.
+    source_time_function : str or array_like, optional
+        ``"step"`` (the default), ``"triangle"``, ``"boxcar"`` or
+        ``"brune"`` with a `duration` (s), or a moment-rate array of unit
+        area sampled at `stf_sampling_rate` (Hz), as `seis.greens.source()`.
+    duration, stf_sampling_rate : float, optional
+        See `source_time_function`.
     quantity, components, sampling_rate, interpolation, receiver_depth : optional
-        As `seismograms()`; the source time function is a step.
+        As `seismograms()`.
 
     Returns
     -------
@@ -890,6 +908,9 @@ def basis_seismograms(
         azimuth=az[:, 0],
         back_azimuth=baz[:, 0],
         elements=elements,
+        source_time_function=source_time_function,
+        duration=duration,
+        stf_sampling_rate=stf_sampling_rate,
         quantity=quantity,
         components=components,
         sampling_rate=sampling_rate,

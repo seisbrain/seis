@@ -101,13 +101,11 @@ impl Stf {
         }
     }
 
-    /// The cumulative function at `t` (s after the origin time);
+    /// The cumulative function at `t` (s after the origin time, > 0);
     /// `prefix` holds the running sums of a [`Stf::Rate`] (`prefix[i]`
     /// the sum of its first `i` values).
     fn cumulative(&self, t: f64, prefix: &[f64]) -> f64 {
-        if t <= 0.0 {
-            return 0.0;
-        }
+        debug_assert!(t > 0.0);
         match self {
             Self::Step => 1.0,
             Self::Boxcar(d) => (t / d).min(1.0),
@@ -152,10 +150,11 @@ impl Stf {
     pub fn weights(&self, dt: f64) -> Result<Vec<f64>> {
         self.validate()?;
         positive(dt, "dt")?;
-        if let Self::Step = self {
-            return Ok(vec![1.0]);
+        if !dt.is_normal() {
+            return Err(invalid(format!("dt {dt} is too small")));
         }
-        let n = (self.duration() / dt + 0.5).ceil() + 1.0;
+        // The last edge, (n - 1/2) dt, reaches the duration.
+        let n = (self.duration() / dt + 0.5).ceil();
         if n > MAX_WEIGHTS as f64 {
             return Err(invalid(format!(
                 "the source time function lasts more than {MAX_WEIGHTS} samples"
@@ -214,12 +213,13 @@ mod tests {
     fn triangle_is_symmetric() {
         let w = Stf::Triangle(1.0).weights(0.1).unwrap();
         // Lags 0..=10; the first and last intervals hold half a sample.
-        assert_eq!(w.len(), 12);
+        assert_eq!(w.len(), 11);
         for j in 0..=10 {
             assert_relative_eq!(w[j], w[10 - j], epsilon = 1e-15);
         }
         assert_relative_eq!(w[5], 0.19, max_relative = 1e-12);
-        assert_eq!(w[11], 0.0);
+        assert_eq!(Stf::Step.weights(0.1).unwrap(), vec![1.0]);
+        assert_eq!(Stf::Step.duration(), 0.0);
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
             values: vec![-3.0],
             dt: 1.0,
         };
-        assert_eq!(one.weights(0.5).unwrap(), vec![-3.0, 0.0]);
+        assert_eq!(one.weights(0.5).unwrap(), vec![-3.0]);
     }
 
     #[test]
@@ -266,6 +266,7 @@ mod tests {
 
     #[test]
     fn invalid_functions() {
+        assert!(Stf::Step.weights(f64::from_bits(1)).is_err());
         let bad = |s: Stf| s.weights(0.1).is_err();
         assert!(bad(Stf::Triangle(0.0)));
         assert!(bad(Stf::Boxcar(f64::NAN)));

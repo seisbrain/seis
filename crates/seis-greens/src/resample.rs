@@ -10,6 +10,7 @@
 use seis_waveform::filter::{Band, Butterworth, apply, design};
 
 use crate::error::{Result, invalid};
+use crate::synth::MAX_SAMPLES;
 
 /// The half width of the Lanczos kernel, in samples.
 pub const LANCZOS_A: usize = 20;
@@ -25,6 +26,9 @@ pub const ORDER: usize = 8;
 /// after its last: the anti-alias filter and the interpolation spread an
 /// onset (and the last arrivals) to both sides.
 pub const LEAD: usize = 10;
+
+/// The largest ratio of two sampling intervals resampled between.
+pub const MAX_RATIO: f64 = 1e5;
 
 /// Offsets closer than this (in samples) to a whole number of samples are
 /// taken as whole: no interpolation.
@@ -90,11 +94,22 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
     if !(dt_in.is_finite() && dt_in > 0.0 && dt_out.is_finite() && dt_out > 0.0) {
         return Err(invalid("sampling intervals must be positive and finite"));
     }
+    let ratio = dt_out / dt_in;
+    if !(1.0 / MAX_RATIO..=MAX_RATIO).contains(&ratio) {
+        return Err(invalid(format!(
+            "sampling intervals {dt_in} and {dt_out} differ by more than {MAX_RATIO} times"
+        )));
+    }
     if data.is_empty() {
         return Ok(Vec::new());
     }
-    let ratio = dt_out / dt_in;
-    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() as usize + 1 + LEAD;
+    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() + 1.0 + LEAD as f64;
+    if n > MAX_SAMPLES as f64 {
+        return Err(invalid(format!(
+            "a resampled trace would have more than {MAX_SAMPLES} samples"
+        )));
+    }
+    let n = n as usize;
     let at = |m: usize| (m as f64 - LEAD as f64) * ratio;
     if (ratio - 1.0).abs() < 1e-12 {
         let mut out = vec![0.0; LEAD];
@@ -182,6 +197,14 @@ mod tests {
         assert_eq!((x.at(-1), x.at(1), x.at(7)), (0.0, 2.0, 5.0));
         assert_eq!(x.interpolate(1.0 + 1e-9), 2.0);
         assert_eq!(x.interpolate(1.0 - 1e-9), 2.0);
+    }
+
+    #[test]
+    fn extreme_ratios() {
+        assert!(resample(&[1.0], 1.0, 1.0, 1e6).is_err());
+        assert!(resample(&[1.0], 1.0, 1e6, 1.0).is_err());
+        assert!(resample(&[1.0; 4000], 1.0, 1.0, 1e-5).is_err());
+        assert_eq!(resample(&[], 1.0, 1.0, 2.0).unwrap(), Vec::<f64>::new());
     }
 
     #[test]

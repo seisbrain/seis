@@ -105,7 +105,36 @@ The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) 
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, all subclasses of `seis.source.hash.HashWarning` ([Warnings](basics.qmd#warnings)).
+- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, all subclasses of `seis.source.hash.HashWarning` ([Warnings](basics.qmd#warnings)).
+
+## Check what the polarities constrain {#coverage}
+
+A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data. Two cases give graded mechanisms that constrain little, each named by a `PolarityCoverageWarning` (the mechanisms are kept):
+
+| Case | What the polarities constrain |
+|---|---|
+| almost all of one sign (90% or more), as a mine collapse (all down) or an explosion (all up) | only the region of the P (or T) axis; a collapse is not a double couple, so the planes mean nothing |
+| takeoff angles in a ring narrower than 15° (shallow sources recorded at similar distances) | the planes only where they cross that cone of the focal sphere |
+
+```{python}
+import warnings
+
+from seis import core
+
+implosion = located.copy()
+for event in implosion:
+    for p in event.picks:
+        if p.phase_hint == "P":
+            p.polarity = "negative"
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always", hash.PolarityCoverageWarning)
+    graded = hash.focal_mechanisms(implosion, ex.inventory, ex.model)
+print(core.to_tables(graded).focal_mechanisms.query("preferred")["quality"].value_counts().to_dict())
+coverage = [w for w in caught if w.category is hash.PolarityCoverageWarning]
+print(str(coverage[0].message)[:120], "...")
+```
+
+For a mining district, check the polarities' signs before trusting a mechanism, and compare with a moment tensor where one exists.
 
 ## Compare mechanisms
 
@@ -130,7 +159,7 @@ print(out["event_id"][0], out["quality"][0],  # text: pyarrow strings
       f"probability {out['probability'][0]:.2f}, takeoff gap {out['takeoff_gap'][0]:.1f} deg")
 ```
 
-Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`. Per solution (`solution_event`): the planes, `probability`, plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio`, `solution_quality`.
+Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`. Per solution (`solution_event`): the planes, `probability`, plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio`, `solution_quality`. Per observation used (`used_event`, `used_observation`): `used_azimuth` and `used_takeoff`, the rays at each event's depth, to plot the coverage. The inputs pickle, takeoff tables included.
 
 ## Add S/P ratios {#sp-ratios}
 

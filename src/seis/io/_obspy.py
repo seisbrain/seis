@@ -179,26 +179,3 @@ def detected(src: Source, kind: str):
     if kind == "stations":
         return stationxml._read_stations(src)
     return read_events(src)
-
-
-def _read_quakeml(src: Source, kind: str):
-    return read_events(src, "QUAKEML")
-
-
-def _write_quakeml(data, dest, kind: str) -> None:
-    write_events(data, dest, "QUAKEML")
-
-
-FORMATS = (
-    Format(
-        name="quakeml",
-        module="obspy",
-        description="QuakeML 1.2 event files (read and written by ObsPy)",
-        reads=("events",),
-        writes=("events",),
-        read=_read_quakeml,
-        write=_write_quakeml,
-        sniff=lambda src, kind: xml_root(src) == "quakeml",
-        extensions=(".xml", ".qml", ".quakeml"),
-    ),
-)

@@ -70,6 +70,7 @@ mod hypoinverse;
 mod nonlinloc;
 mod octo;
 mod pick;
+mod quakeml;
 mod response;
 mod source;
 mod stationxml;
@@ -106,6 +107,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "nonlinloc", nonlinloc::register)?;
     add_submodule(m, "pick", pick::register)?;
     add_submodule(m, "octo", octo::register)?;
+    add_submodule(m, "quakeml", quakeml::register)?;
     add_submodule(m, "response", response::register)?;
     add_submodule(m, "source", source::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;

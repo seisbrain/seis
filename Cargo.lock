@@ -1092,11 +1092,24 @@ dependencies = [
  "seis-nonlinloc",
  "seis-octo",
  "seis-pick",
+ "seis-quakeml",
  "seis-response",
  "seis-source",
  "seis-stationxml",
  "seis-waveform",
  "seis-xcorr",
+]
+
+[[package]]
+name = "seis-quakeml"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "quick-xml",
+ "rayon",
+ "seis-core",
+ "seis-stationxml",
+ "thiserror",
 ]
 
 [[package]]

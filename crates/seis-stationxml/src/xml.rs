@@ -66,6 +66,24 @@ impl<'a> Elem<'a> {
         Ok(None)
     }
 
+    /// Every attribute as written (qualified name, normalized value), in
+    /// document order, namespace declarations excluded (``element.attrib``
+    /// in lxml, before prefixes are resolved with [`Xml::resolve_prefix`]).
+    pub fn attributes(&self) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        for a in self.tag.attributes() {
+            let a = a.map_err(|e| malformed(self.start, e))?;
+            if a.key.as_namespace_binding().is_none() {
+                // (Every attribute was checked when the tag was read.)
+                let v = a
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .expect("a checked attribute");
+                out.push((a.key.0.to_owned(), v.into_owned()));
+            }
+        }
+        Ok(out)
+    }
+
     /// The number of attributes, namespace declarations excluded (``len(
     /// element.attrib)`` in lxml).
     pub fn attr_count(&self) -> Result<usize> {
@@ -291,6 +309,12 @@ impl<'a> Xml<'a> {
         self.base + self.reader.buffer_position() as usize
     }
 
+    /// Every namespace binding in scope at the element just returned by
+    /// [`Xml::token`], its own declarations last.
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
     /// The namespace bindings in scope around the element just returned by
     /// [`Xml::token`] (without its own declarations).
     pub fn outer_bindings(&self) -> &[Binding] {
@@ -303,6 +327,14 @@ impl<'a> Xml<'a> {
     pub fn namespace(&self, elem: &Elem<'_>) -> Result<String> {
         let prefix = elem.qname.split_once(':').map_or("", |(p, _)| p);
         self.resolve(prefix, elem.start).map(str::to_owned)
+    }
+
+    /// The namespace URI bound to `prefix` (`""`: the default namespace,
+    /// `""` if none is in scope) around the element just returned by
+    /// [`Xml::token`], its own declarations included; an error for an
+    /// undeclared prefix (`at`: the offset to report).
+    pub fn resolve_prefix(&self, prefix: &str, at: usize) -> Result<&str> {
+        self.resolve(prefix, at)
     }
 
     fn resolve(&self, prefix: &str, at: usize) -> Result<&str> {

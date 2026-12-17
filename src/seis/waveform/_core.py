@@ -20,6 +20,8 @@ from obspy.core.util import AttribDict
 from obspy.core.util.base import create_empty_data_chunk
 
 from seis._seis import waveform as _rs
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 
 __all__ = ["Stream", "Trace", "from_obspy", "read", "to_obspy"]
 
@@ -1111,6 +1113,7 @@ def _merge(st: obspy.Stream, method, fill_value, interpolation_samples, kwargs):
 # --------------------------------------------------------------------------
 
 
+@cite(*OBSPY)
 class Trace(obspy.Trace):
     """An immutable ObsPy `~~obspy.core.trace.Trace` whose processing runs in Rust.
 
@@ -2035,6 +2038,7 @@ class Trace(obspy.Trace):
         return _as_seis(super().__mod__(num))
 
 
+@cite(*OBSPY)
 class Stream(obspy.Stream):
     """An immutable ObsPy `~~obspy.core.stream.Stream` whose processing runs in Rust.
 
@@ -3203,6 +3207,7 @@ class Stream(obspy.Stream):
         return self._new(t for tr in self.traces for t in Trace.split(_as_trace(tr)))
 
 
+@cite(*OBSPY)
 def from_obspy(obj):
     """Convert an ObsPy trace or stream to a seis one without copying data.
 
@@ -3235,6 +3240,7 @@ def from_obspy(obj):
     raise TypeError(f"expected an obspy Trace or Stream, not {type(obj).__name__}")
 
 
+@cite(*OBSPY)
 def to_obspy(obj):
     """Convert a seis trace or stream to a plain ObsPy one, with writable data.
 
@@ -3305,6 +3311,7 @@ def _as_trace(tr):
     return tr
 
 
+@cite(*OBSPY)
 def read(*args, **kwargs) -> Stream:
     """Read waveform files with `obspy.read()` into a seis `Stream`.
 

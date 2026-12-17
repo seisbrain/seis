@@ -11,6 +11,8 @@ import pandas as pd
 from obspy import Stream, Trace
 
 from seis._seis import pick as _pick
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
@@ -238,6 +240,7 @@ def _functions(traces: list[Trace], method: str, kw: dict) -> list[np.ndarray]:
     return out
 
 
+@cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def characteristic(stream, method: str = "recursive", **params):
     r"""
     Characteristic functions of a stream or trace.
@@ -315,6 +318,7 @@ def characteristic(stream, method: str = "recursive", **params):
     return out[0] if isinstance(stream, Trace) else SeisStream(out)
 
 
+@cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def characteristic_arrays(data, sampling_rate, method: str = "recursive", **params):
     """
     Characteristic functions of arrays (see `characteristic()`).
@@ -363,6 +367,7 @@ def characteristic_arrays(data, sampling_rate, method: str = "recursive", **para
 # ----------------------------------------------------------------- trigger
 
 
+@cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def trigger_arrays(
     data,
     sampling_rate,
@@ -436,6 +441,7 @@ def _trigger_dict(r) -> dict[str, np.ndarray]:
     }
 
 
+@cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def trigger(
     stream,
     method: str = "recursive",
@@ -519,6 +525,7 @@ def trigger(
     )
 
 
+@cite(*OBSPY)
 def trigger_onset_arrays(
     cf,
     sampling_rate,
@@ -603,6 +610,7 @@ def trigger_onset_arrays(
 # ------------------------------------------------------------ filterpicker
 
 
+@cite("lomax2012")
 def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     FilterPicker on arrays (see `filterpicker()`).
@@ -636,6 +644,7 @@ def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     return dict(r)
 
 
+@cite("lomax2012")
 def filterpicker(
     stream, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
@@ -726,6 +735,7 @@ def filterpicker(
 # -------------------------------------------------------------------- baer
 
 
+@cite("baer1987", *OBSPY)
 def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     Baer-Kradolfer picks of arrays (see `baer()`).
@@ -757,6 +767,7 @@ def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
     return dict(r)
 
 
+@cite("baer1987", *OBSPY)
 def baer(
     stream, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
@@ -833,6 +844,7 @@ def baer(
 # ------------------------------------------------------------------ ar_aic
 
 
+@cite("leonard1999", "akazawa2004", *OBSPY)
 def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
     """
     AR-AIC picks of three-component arrays (see `ar_aic()`).
@@ -928,6 +940,7 @@ def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
     return [_derive(tr, tr.data[:npts]) for tr in st]
 
 
+@cite("leonard1999", "akazawa2004", *OBSPY)
 def ar_aic(stream, **params) -> pd.DataFrame:
     r"""
     P and S onsets of three-component stations by the AR-AIC picker.
@@ -1034,6 +1047,7 @@ def _window(window) -> dict[str, float]:
     return {"before": float(before), "after": float(after)}
 
 
+@cite("maeda1985")
 def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.ndarray:
     """
     AIC onsets (Maeda, 1985) near given samples of arrays.
@@ -1073,6 +1087,7 @@ def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.
     )
 
 
+@cite("maeda1985")
 def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None):
     r"""
     Refine pick times with the AIC onset (Maeda, 1985) of their traces.
@@ -1175,6 +1190,7 @@ _POLARITY_KEYWORDS = (
 )
 
 
+@cite("pugh2016", "lomax2012")
 def polarity_arrays(
     data,
     sampling_rate,
@@ -1296,6 +1312,7 @@ def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
         )
 
 
+@cite("pugh2016", "lomax2012")
 def polarity(
     stream,
     picks,

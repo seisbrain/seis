@@ -22,6 +22,7 @@ import pandas as pd
 import xarray as xr
 
 from seis._seis import hspec96 as _hspec96
+from seis.citations import cite
 from seis.core._params import Defaults
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
@@ -109,6 +110,10 @@ def _default_duration(model: pd.DataFrame, sd, rd, distances) -> float:
     return DURATION_FACTOR * r / (0.9 * vs)
 
 
+_CITE = ("herrmann2013cps", "bouchon1981", "wang1980")
+
+
+@cite(*_CITE)
 def compute_arrays(
     velocity_model,
     *,
@@ -216,6 +221,7 @@ def compute_arrays(
     }
 
 
+@cite(*_CITE)
 def compute(
     velocity_model,
     *,

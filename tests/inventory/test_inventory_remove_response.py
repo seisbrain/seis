@@ -351,8 +351,7 @@ def test_fallbacks_do_not_modify_the_inventory():
     inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
     before = pickle.dumps(inv)
     st = aw.from_obspy(polynomial_stream())
-    masked = st.copy()
-    masked[0].data = np.ma.masked_array(masked[0].data)
+    masked = aw.Stream([aw.Trace(np.ma.masked_array(st[0].data), st[0].stats), *st[1:]])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for kw, s in (({}, masked), ({"legacy_obspy": True}, st)):

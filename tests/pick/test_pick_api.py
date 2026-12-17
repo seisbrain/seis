@@ -10,6 +10,7 @@ import pytest
 from obspy import Stream, Trace
 from pick_helpers import RATE, T0, onset_signal, station_stream, trace
 
+import seis
 import seis.pick as ap
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
@@ -177,6 +178,23 @@ def test_ar_aic_groups_and_skips():
     for bad in (rates, grid):
         with pytest.warns(ap.StationSkippedWarning, match="sampling rates or sample"):
             assert ap.ar_aic(bad).empty
+
+
+def test_ar_aic_trace_subclasses():
+    """Traces of a seis Trace subclass whose constructor takes more
+    arguments are cut to the common length without calling it."""
+
+    class Tagged(seis.Trace):
+        def __init__(self, data=None, header=None, *, tag):
+            super().__init__(data, header)
+            self.tag = tag
+
+    st = station_stream(2)
+    st[1].stats.starttime += 0.5  # trimmed to the common span
+    tagged = seis.Stream([Tagged(tr.data, tr.stats, tag="t") for tr in st])
+    df = ap.ar_aic(tagged, s_pick=False)
+    assert df["phase_hint"].tolist() == ["P"]
+    assert seconds(df)[0] == pytest.approx(ap.ar_aic(st, s_pick=False).pipe(seconds)[0])
 
 
 def test_ar_aic_keeps_every_recording():

@@ -103,8 +103,11 @@ def test_converters_share_data_and_copy_stats():
     for a, b in zip(st, st0, strict=True):
         assert np.shares_memory(a.data, b.data) and not a.data.flags.writeable
         assert b.data.flags.writeable  # the caller's array keeps its flag
-    st[0].stats.station = "CHANGED"
-    assert st0[0].stats.station != "CHANGED"
+    with pytest.raises(TypeError, match="stats are immutable"):
+        st[0].stats.station = "CHANGED"
+    back = to_obspy(st)
+    back[0].stats.station = "CHANGED"  # plain ObsPy stats, copies
+    assert st[0].stats.station == st0[0].stats.station != "CHANGED"
     back = to_obspy(st)
     assert type(back) is obspy.Stream and all(type(tr) is obspy.Trace for tr in back)
     for a, b in zip(back, st0, strict=True):
@@ -146,9 +149,7 @@ def test_subclass_of_trace_is_kept():
 @pytest.mark.parametrize(("name", "args", "kwargs"), METHODS)
 @pytest.mark.parametrize("container", ["trace", "stream"])
 def test_input_unchanged(name, args, kwargs, container):
-    st = from_obspy(stream(3, 400))
-    for tr in st:
-        tr.stats.processing = ["earlier"]
+    st = from_obspy(stream(3, 400)).replace_stats(processing=["earlier"])
     obj = st if container == "stream" else st[0]
     before = snapshot(obj)
     out = getattr(obj, name)(*args, **kwargs)

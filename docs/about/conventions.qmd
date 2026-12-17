@@ -117,9 +117,9 @@ seis-defined interfaces that take or return a moment tensor (the `_arrays` layer
 | Travel-time residual | observed − predicted: $r_k = t_k - t_0 - T_k(\mathbf{x})$; positive for a late arrival | arrivals' `time_residual`, every `pick_residual` and `residual` column | every locator |
 | Differential time | event 1 − event 2: $\mathrm{dt} = (t^1_k - t^1_0) - (t^2_k - t^2_0)$, HypoDD's `DT = T1 - T2` | differential time tables (`dt`), GrowClust, HypoDD | `seis.locate.catalog_differential_times` |
 | Origin-time correction | subtracted from `dt` once | the `origin_time_correction` column | `seis.locate.check_differential_times` |
-| Cross-correlation lag | CROSS_CORRELATION_LAG | | `seis.waveform.correlation_differential_times` |
-| dv/v | DVV_SIGN | | `seis.waveform.stretching` |
-| Station delay | added to the predicted travel time (the same as subtracted from the pick time); an arrival's `time_correction` is its delay | `delays=` of `hypo.locate` and `nll.locate` | `seis.locate.hypoinverse.locate` |
+| Cross-correlation lag | the delay of waveform 2 behind waveform 1 at the correlation peak, positive when the second arrives later: the time to add to pick 2 to align it with pick 1, so that $\mathrm{dt} = T_1 - T_2 - \mathrm{lag}$ | `lag` of the correlation functions | `seis.waveform.correlation_differential_times` |
+| dv/v | positive for a velocity increase, the current waves arriving earlier: a current trace $u(t) = u_\mathrm{ref}(t\,(1 + \varepsilon))$ has dv/v $= \varepsilon$; a time shift (MWCS's and WCC's `delay`, DTW's `shift`) is positive when the current waveform arrives later, and dv/v $= -$ its slope | `dvv` of every dv/v method | `seis.waveform.stretching`, `seis.waveform.mwcs`, `seis.waveform.wcc`, `seis.waveform.dtw` |
+| Station delay | added to the predicted travel time (the same as subtracted from the pick time); an arrival's `time_correction` is its delay | `delays=` of `hypo.locate` and `nll.locate`; Octo's station residuals | `seis.locate.hypoinverse.locate` |
 | Moment magnitude | $M_w = \tfrac{2}{3}(\log_{10} M_0 - 9.1)$, $M_0$ in N·m (IASPEI 2013's form of Hanks & Kanamori, 1979) | every Mw | `seis.source.moment_magnitude`, `seis.source.seismic_moment` |
 
 ## Uncertainties
@@ -138,7 +138,7 @@ seis-defined interfaces that take or return a moment tensor (the `_arrays` layer
 | Seed id | `NET.STA.LOC.CHA`; columns `network`, `station`, `location`, `channel`, `""` for an empty location | `"UW.SEP..HHZ"` | `seis.core.select.seed_ids`, `seis.core.select.NSLC` |
 | Station key | the station code, or `NET.STA` where several networks of the stations use the code (a bare code is then refused) | `delays=[("SEP", "P", 0.1), ("CC.SEP", "S", 0.2)]` | `seis.locate.hypoinverse.locate` |
 | Phase | as picked (`Pg`, `Sn`); the first arrivals that programs use are `seis.core.select.FIRST_ARRIVALS`, each P or S | `"Pg"` is a P | `seis.core.select.phase_kind` |
-| Resource id | `smi:local/seis/<program>/<kind>/<uuid>` for objects a program makes; `smi:local/seis/method/<program>` for its method; ids the user gave are kept | `smi:local/seis/hypoinverse/origin/...` | `seis.core.tables.EventTables` |
+| Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id), `smi:local/seis/method/<program>` for a program's method; ids the user gave are kept | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
 | Columns of the shared tables | obsplus's names (`picks_to_df`, `arrivals_to_df`, `events_to_df`) in event tables; `network`, `station`, `location`, `channel`, `latitude`, `longitude`, `elevation`, `depth` in station tables; `event_id_1`, `event_id_2`, ..., `dt`, `weight` in differential time tables | | `seis.core.EventTables`, `seis.core.channel_table`, `seis.locate.check_differential_times` |
 | Original names | a keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse's `dxfix` | |
 

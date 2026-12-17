@@ -1,14 +1,32 @@
 """Third-party licence notices ship with every distribution."""
 
-from importlib.metadata import metadata
+from importlib.metadata import distribution
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Notices of code ported into the extension; listed explicitly so that a
+# deleted or renamed file fails here instead of silently leaving the glob.
+REQUIRED = [
+    "LICENSE",
+    "crates/seis-octo/LICENSE-PYOCTO",
+    "crates/seis-pick/LICENSE-FILTERPICKER",
+    "crates/seis-waveform/LICENSE-NUMPY",
+    "crates/seis-waveform/LICENSE-SCIPY",
+]
+NOTICES = sorted(
+    {
+        *REQUIRED,
+        *(p.relative_to(ROOT).as_posix() for p in ROOT.glob("crates/*/LICENSE-*")),
+    }
+)
 
-def test_every_ported_programs_licence_is_in_the_package_metadata():
-    shipped = set(metadata("seis").get_all("License-File"))
-    notices = {p.relative_to(ROOT).as_posix() for p in ROOT.glob("crates/*/LICENSE-*")}
 
-    assert notices, "no third-party licence files found under crates/"
-    assert notices | {"LICENSE"} <= shipped
+@pytest.mark.parametrize("path", NOTICES)
+def test_notice_is_shipped_unchanged(path):
+    dist = distribution("seis")
+
+    assert path in dist.metadata.get_all("License-File")
+    assert dist.read_text(f"licenses/{path}") == (ROOT / path).read_text()

@@ -193,9 +193,7 @@ def source(
         if stf != "step" and (dur is None or dur <= 0):
             raise ValueError(f"a {stf} needs a positive duration")
     else:
-        stf = _frozen_array(
-            stf, lambda s: len(s) == 1 and s[0] > 0, "source_time_function"
-        )
+        stf = _frozen_array(stf, lambda s: len(s) == 1 and s[0] > 0, "source_time_function")
         if sr is None:
             raise ValueError("an array source_time_function needs a sampling_rate")
         if dur is not None:
@@ -227,24 +225,11 @@ def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.
     Richards, 2002, box 4.4).
     """
     s, d, r = np.radians([strike, dip, rake])
-    xx = -m0 * (
-        np.sin(d) * np.cos(r) * np.sin(2 * s)
-        + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2
-    )
-    xy = m0 * (
-        np.sin(d) * np.cos(r) * np.cos(2 * s)
-        + 0.5 * np.sin(2 * d) * np.sin(r) * np.sin(2 * s)
-    )
-    xz = -m0 * (
-        np.cos(d) * np.cos(r) * np.cos(s) + np.cos(2 * d) * np.sin(r) * np.sin(s)
-    )
-    yy = m0 * (
-        np.sin(d) * np.cos(r) * np.sin(2 * s)
-        - np.sin(2 * d) * np.sin(r) * np.cos(s) ** 2
-    )
-    yz = -m0 * (
-        np.cos(d) * np.cos(r) * np.sin(s) - np.cos(2 * d) * np.sin(r) * np.cos(s)
-    )
+    xx = -m0 * (np.sin(d) * np.cos(r) * np.sin(2 * s) + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2)
+    xy = m0 * (np.sin(d) * np.cos(r) * np.cos(2 * s) + 0.5 * np.sin(2 * d) * np.sin(r) * np.sin(2 * s))
+    xz = -m0 * (np.cos(d) * np.cos(r) * np.cos(s) + np.cos(2 * d) * np.sin(r) * np.sin(s))
+    yy = m0 * (np.sin(d) * np.cos(r) * np.sin(2 * s) - np.sin(2 * d) * np.sin(r) * np.cos(s) ** 2)
+    yz = -m0 * (np.cos(d) * np.cos(r) * np.sin(s) - np.cos(2 * d) * np.sin(r) * np.cos(s))
     zz = m0 * np.sin(2 * d) * np.sin(r)
     # x north, y east, z down -> r up, t south, p east
     return np.array([zz, xx, yy, xz, -yz, -xy])

@@ -86,12 +86,8 @@ class _Plan:
             inside = ~done & _inside(self.axes[b], points)
             if not inside.any():
                 continue
-            c = _greens().corners(
-                *self.axes[b], np.ascontiguousarray(points[inside]), method
-            )
-            self._fill(
-                np.flatnonzero(inside), c, lambda idx, b=b: (np.full(len(idx), b), idx)
-            )
+            c = _greens().corners(*self.axes[b], np.ascontiguousarray(points[inside]), method)
+            self._fill(np.flatnonzero(inside), c, lambda idx, b=b: (np.full(len(idx), b), idx))
             done |= inside
         if not done.all():
             self._lattice(points, ~done, method)
@@ -152,9 +148,7 @@ class _Plan:
             keys = self.local[used]
             nodes, inverse = np.unique(keys, axis=0, return_inverse=True)
             block = self.blocks[b]
-            sel = {
-                d: xr.DataArray(nodes[:, j], dims="node") for j, d in enumerate(_AXES)
-            }
+            sel = {d: xr.DataArray(nodes[:, j], dims="node") for j, d in enumerate(_AXES)}
             part = block.isel(sel).transpose("node", "component", "time")
             set_of_block[b] = len(sets)
             corner_set[used] = len(sets)
@@ -178,9 +172,7 @@ class _Plan:
         steps = [s[4] for s in sets if math.isfinite(s[4])]
         if dt_out is None:
             if not steps:
-                raise ValueError(
-                    "give a sampling_rate: every trace used has one sample"
-                )
+                raise ValueError("give a sampling_rate: every trace used has one sample")
             dt_out = max(steps)
         sets = [s if math.isfinite(s[4]) else (*s[:4], dt_out) for s in sets]
         return sets, corner_set, corner_node, dt_out, used
@@ -316,10 +308,9 @@ def _terms(sources: list[Source], dt: float):
 
 def _check_components(plan: _Plan, used, sources: list[Source]) -> None:
     have = plan.components(used)
-    if (
-        any(s.moment_tensor is not None for s in sources)
-        and not set(MOMENT_COMPONENTS) <= have
-    ):
+    if any(s.moment_tensor is not None for s in sources) and not set(
+        MOMENT_COMPONENTS
+    ) <= have:
         raise ValueError("the store lacks moment-tensor components for these points")
     if any(s.force is not None for s in sources) and not set(FORCE_COMPONENTS) <= have:
         raise ValueError("the store lacks force components for these points")
@@ -637,30 +628,23 @@ def seismograms_arrays(
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
     lengths = {
-        len(np.atleast_1d(v)) for v in (source_depth, receiver_depth, distance, azimuth)
+        len(np.atleast_1d(v))
+        for v in (source_depth, receiver_depth, distance, azimuth)
     }
     n = max(lengths)
     sd = _array(source_depth, "source_depth", n)
     rd = _array(receiver_depth, "receiver_depth", n)
     dist = _array(distance, "distance", n)
     az = _array(azimuth, "azimuth", n)
-    baz = (
-        az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
-    )
-    origin = (
-        np.zeros(n) if origin_time is None else _array(origin_time, "origin_time", n)
-    )
+    baz = az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
+    origin = np.zeros(n) if origin_time is None else _array(origin_time, "origin_time", n)
     if moment_tensor is None and force is None:
         raise ValueError("give a moment_tensor, a force or both")
-    mt = (
-        None
-        if moment_tensor is None
-        else np.broadcast_to(np.asarray(moment_tensor, dtype=np.float64), (n, 6))
+    mt = None if moment_tensor is None else np.broadcast_to(
+        np.asarray(moment_tensor, dtype=np.float64), (n, 6)
     )
-    f = (
-        None
-        if force is None
-        else np.broadcast_to(np.asarray(force, dtype=np.float64), (n, 3))
+    f = None if force is None else np.broadcast_to(
+        np.asarray(force, dtype=np.float64), (n, 3)
     )
     labels = np.zeros(n, dtype=np.int64) if group is None else np.asarray(group)
     if group is None:
@@ -690,11 +674,7 @@ def seismograms_arrays(
     }
     counts = np.bincount(inverse, minlength=len(unique))
     offsets = np.concatenate([[0], np.cumsum(counts)])
-    rotate = (
-        baz[order][offsets[:-1]]
-        if components == "ZRT"
-        else np.full(len(unique), np.nan)
-    )
+    rotate = baz[order][offsets[:-1]] if components == "ZRT" else np.full(len(unique), np.nan)
     out = _run(
         store,
         sources,
@@ -804,9 +784,7 @@ def basis_seismograms_arrays(
     rd = _array(receiver_depth, "receiver_depth", n)
     dist = _array(distance, "distance", n)
     az = _array(azimuth, "azimuth", n)
-    baz = (
-        az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
-    )
+    baz = az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
     points = np.column_stack([np.full(n, sd), rd, dist])
     plan = _Plan(store, points, interpolation)
     used = np.unique(plan.block[plan.block >= 0])
@@ -955,9 +933,7 @@ def point_traces(
     if receiver_depth is None:
         depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
         if len(depths) != 1:
-            raise ValueError(
-                "the store has several receiver depths: give receiver_depth"
-            )
+            raise ValueError("the store has several receiver depths: give receiver_depth")
         receiver_depth = float(depths[0])
     point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
     plan = _Plan(store, point, method)

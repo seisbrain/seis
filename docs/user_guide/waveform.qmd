@@ -7,14 +7,14 @@ title: "Process waveforms"
 ::: {.callout-important}
 ## Methods return new objects
 
-Every function and method returns a new object and leaves its input as it was; trace data is read-only and stats are immutable. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one. Writing into `tr.data` raises `ValueError`, and setting a stats field (`tr.stats.station = "X"`) raises `TypeError`: `replace_stats` returns a new trace or stream with the changes, sharing the data. Keep the result, since a call whose result is discarded does nothing:
+Every function and method returns a new object and leaves its input as it was; trace data is read-only and stats are immutable. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one. Writing into `tr.data` raises `ValueError`; assigning `tr.data` or setting a stats field (`tr.stats.station = "X"`) raises `TypeError`. `replace_stats` returns a new trace or stream with the changes, sharing the data, and new data makes a new trace: `seis.Trace(data=x, header=tr.stats)` (`npts` follows `x`). Keep the result, since a call whose result is discarded does nothing:
 
 ```python
 st = seis.read()
 st = st.filter("bandpass", freqmin=1, freqmax=10)
 st = st.replace_stats(network="XX")  # every trace
 tr = st[0].replace_stats(station="ABC", location="00")
-tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
+tr = seis.Trace(data=tr.data * 2.0, header=tr.stats)  # not tr.data *= 2.0
 ```
 
 Catalogs are immutable too: [Key concepts](basics.qmd#results).

@@ -13,6 +13,7 @@ from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.source import core
+from seis.waveform import Trace
 
 
 def brune_displacement(f, m0_over_c, fc, t_star):
@@ -99,10 +100,14 @@ def test_windows():
 
 def test_missing_and_short_traces_warn():
     d = dataset()
-    st = Stream([tr.copy() for tr in d.stream if tr.stats.station != "S000"])
-    cut = st.select(station="S001")
-    for tr in cut:
-        tr.data = tr.data[:2000]  # ends before the S window
+    st = Stream(
+        [
+            # S001 ends before the S window
+            Trace(tr.data[:2000], tr.stats) if tr.stats.station == "S001" else tr
+            for tr in d.stream
+            if tr.stats.station != "S000"
+        ]
+    )
     with (
         pytest.warns(source.MissingWaveformWarning, match="S000"),
         pytest.warns(source.SpectrumSkippedWarning, match="S001"),
@@ -192,10 +197,9 @@ def _clipped(
     digitizer does."""
     out = []
     for tr in stream:
-        tr = tr.copy()
         if tr.stats.station == station and tr.stats.channel[-1] in channels:
             limit = fraction * np.abs(tr.data).max()
-            tr.data = np.clip(tr.data, -limit, limit)
+            tr = Trace(np.clip(tr.data, -limit, limit), tr.stats)
         out.append(tr)
     return Stream(out)
 
@@ -221,17 +225,15 @@ def test_clipped_traces():
         _clipped(d.stream, "S001"), clip_samples=0
     ).clipped.any()
     # a dead (constant) record and one without finite samples are not clipped
-    dead = d.stream[0].copy()
-    dead.data = np.zeros(100)
-    nan = d.stream[0].copy()
-    nan.data = np.full(100, np.nan)
+    dead = Trace(np.zeros(100), d.stream[0].stats)
+    nan = Trace(np.full(100, np.nan), d.stream[0].stats)
     table = source.clipped_traces(Stream([dead, nan]))
     assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
     # one row per trace, in order, a gappy trace's samples outside its gaps
-    gappy = _clipped(d.stream, "S001")[3:4].copy()[0]
+    gappy = _clipped(d.stream, "S001")[3]
     mask = np.zeros(len(gappy.data), dtype=bool)
     mask[:5] = True
-    gappy.data = np.ma.masked_array(gappy.data, mask=mask)
+    gappy = Trace(np.ma.masked_array(gappy.data, mask=mask), gappy.stats)
     table = source.clipped_traces(Stream([gappy, d.stream[0]]))
     assert table.station.tolist() == ["S001", d.stream[0].stats.station]
     assert table.clipped.tolist() == [True, False]

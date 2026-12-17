@@ -92,6 +92,12 @@ def _split(data: np.ndarray) -> tuple[np.ndarray, np.ndarray | None, bool]:
     return data, None, False
 
 
+_NEW_DATA = (
+    "seis traces are immutable: {} would change the trace; for new data "
+    "make a new trace, seis.Trace(data=x, header=tr.stats)"
+)
+
+
 def _trace_class(tr: obspy.Trace) -> type[Trace]:
     return type(tr) if isinstance(tr, Trace) else Trace
 
@@ -1113,9 +1119,10 @@ class Trace(obspy.Trace):
     method returns a new trace (or stream) and leaves this one unchanged,
     ``tr.data`` is read-only (writing to it raises ``ValueError``) and
     ``tr.stats`` is immutable (setting a field raises ``TypeError``; use
-    `replace_stats()`). Assigning ``tr.data = x`` stores a read-only view
-    of ``x`` (``x`` itself stays writable) and gives the trace new stats
-    with ``npts`` its length. ``detrend``, ``taper``, ``filter``,
+    `replace_stats()`). ``tr.data`` cannot be assigned: for new data make
+    a new trace, ``Trace(data=x, header=tr.stats)``, which holds a
+    read-only view of ``x`` (``x`` itself stays writable) and sets
+    ``npts`` to its length. ``detrend``, ``taper``, ``filter``,
     ``differentiate``, ``integrate``, ``normalize``, ``trim``,
     ``remove_response`` and ``remove_sensitivity`` run in Rust and take
     ``legacy_obspy=False``: ``True`` runs ObsPy's own code, reproducing
@@ -1135,10 +1142,17 @@ class Trace(obspy.Trace):
         float64 array), held as a read-only view: no samples are copied and
         ``data`` itself stays writable.
     header : dict or obspy.core.trace.Stats, optional
-        The header fields, as in ObsPy.
+        The header fields, as in ObsPy, e.g. another trace's ``tr.stats``.
+        ``npts`` is set to the length of ``data`` (0 for an empty
+        array); without ``data``, the header's ``npts`` is kept (a
+        header-only trace).
 
     Notes
     -----
+    The data is read-only, not locked: code that deliberately re-enables
+    writing (``tr.data.flags.writeable = True``) is responsible for what
+    it changes.
+
     Calls from ObsPy's own code (``Stream`` methods seis does not
     override, ObsPy's signal processing helpers, plotting) still change
     the trace in place, as ObsPy expects, so that ObsPy keeps working on
@@ -1684,8 +1698,20 @@ class Trace(obspy.Trace):
     # read-only data, copies
 
     def __init__(self, data=None, header=None):
+        if header is not None:
+            # ObsPy keeps the header's npts: it is the data's length (a
+            # header-only trace, without data, keeps it), so that
+            # Trace(data=x, header=tr.stats) is consistent. Another trace's
+            # stats give their sampling rate, not 1 / delta (49 Hz would
+            # become 49.00000000000001).
+            fields = dict(header)
+            if isinstance(header, Stats):
+                del fields["delta"]
+            if isinstance(data, np.ndarray):
+                fields["npts"] = data.size
+            header = fields
         super().__init__(np.array([]) if data is None else data, header)
-        # (ObsPy stores the data without __setattr__, keeping stats.npts.)
+        # (ObsPy stores the data without __setattr__.)
         object.__setattr__(self, "data", _read_only(self.data))
 
     def __setattr__(self, key, value):
@@ -1701,17 +1727,18 @@ class Trace(obspy.Trace):
             return super().__setattr__(key, value)
         if key != "data":
             return super().__setattr__(key, value)
+        if not _obspy_caller():
+            raise TypeError(_NEW_DATA.format("setting tr.data"))
+        # ObsPy's code, which expects its change in place.
         value = _stored(self, value)
         if len(value) != self.stats.npts:
-            if _obspy_caller():  # ObsPy's code expects its change in place
-                Stats.__setitem__(self.stats, "npts", len(value))
-            else:
-                stats = _replaced(self.stats, {"npts": len(value)})
-                object.__setattr__(self, "stats", stats)
+            Stats.__setitem__(self.stats, "npts", len(value))
         object.__setattr__(self, key, value)
 
     def __delattr__(self, key):
-        if key in ("stats", "meta", "id", "data") and not _obspy_caller():
+        if key == "data" and not _obspy_caller():
+            raise TypeError(_NEW_DATA.format("'del tr.data'"))
+        if key in ("stats", "meta", "id") and not _obspy_caller():
             raise TypeError(
                 f"seis traces are immutable: 'del tr.{key}' would change the trace"
             )

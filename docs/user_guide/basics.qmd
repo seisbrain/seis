@@ -131,7 +131,7 @@ Every program returns the kind it was given, whatever its options, and never cha
 
 What is guaranteed, and what is not:
 
-- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change. ObsPy catalogs seis returns are immutable too (below).
+- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and cannot be assigned, and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change, `seis.Trace(data=x, header=tr.stats)` one with new data. ObsPy catalogs seis returns are immutable too (below).
 - **Not locked:** pydantic catalogs (obsplus) and event tables. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow); event tables are DataFrames that functions never change but you can.
 
 ::: {.callout-important}

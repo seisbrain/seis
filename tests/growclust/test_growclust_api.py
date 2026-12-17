@@ -16,6 +16,7 @@ from seis._seis import growclust as _growclust
 from shared import Unreadable
 
 from seis import locate
+from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
@@ -243,14 +244,11 @@ def test_parameters(dataset, dts):
         )
     assert " 0 S differential" in p_only[0].preferred_origin().comments[0].text
     assert " 0 S differential" not in base[0].preferred_origin().comments[0].text
-    # One keyword surface: the binding's and the original's names, and the
-    # former params= dict, are TypeErrors that name the replacement.
+    # One keyword surface: the binding's and the original's names are
+    # TypeErrors that name the replacement; params= is a plain unknown keyword.
     for bad, match in [
         ({"rmsmax": 1.0}, "argument 'rmsmax': use max_rms"),
-        (
-            {"params": {"distmax": 1.0}},
-            "argument 'params': use flat keywords",
-        ),
+        ({"params": {"distmax": 1.0}}, "argument 'params'$"),
         ({"irelonorm": 2}, "argument 'irelonorm': use norm"),
         ({"iseed": 2}, "argument 'iseed': use seed"),
         (
@@ -393,11 +391,11 @@ def test_lower_level_functions():
     assert big["tt_ddep"] == 1600.0 and big["tt_ddel"] == 2100.0
     # Up to the next whole km, as the reference wrapper's control file.
     assert table_grid(10001.0, 50001.0)["tt_dep1"] == 26000.0
-    # The former weight= names its replacement, also next to cc; cc is
+    # weight= (HypoDD's column) names cc, also next to cc; cc is
     # required (no correlation coefficient is made up).
     cc = arrays.pop("cc")
     for kw, match in (
-        ({"weight": cc, "cc": cc}, "'weight': use cc"),
+        ({"weight": cc, "cc": cc}, "'weight': GrowClust reads cc"),
         ({}, "missing 1 required positional argument: 'cc'"),
     ):
         with pytest.raises(TypeError, match=match):
@@ -493,8 +491,11 @@ def test_model_nodes_are_below_the_datum():
 def test_events_above_the_model_warn(dataset, dts):
     cat = dataset.catalog.copy()
     cat[0].preferred_origin().depth = -300.0
+    # in m, one clause naming both the table and the model
     with pytest.warns(
-        TravelTimeWarning, match="GrowClust: minimum event depth -0.3 km"
+        TravelTimeWarning,
+        match=r"^GrowClust: minimum event depth -300 m \(below the datum\) is above "
+        r"the travel-time table's minimum depth 0 m and the velocity model's top 0 m$",
     ):
         relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
@@ -564,6 +565,12 @@ def test_relocate_tables_matches_the_catalog_api(dataset, dts):
         assert o.depth == pytest.approx(table["depth"][k])
         assert o.time.ns == table["time"][k].value
         assert o.quality.standard_error == table["standard_error"][k]
+    # One relocate call gives the cluster and counts too: on the origins
+    # (seis's own fields), as relocate_tables gives them.
+    own = ["cluster", "cluster_size", "n_dt_p", "n_dt_s"]
+    origins = T.to_tables(cat).origins.query("preferred")
+    np.testing.assert_array_equal(origins[own].to_numpy(), table[own].to_numpy())
+    assert cat[0].preferred_origin().extra.cluster_size.value == 12.0
     # A plain events table goes to relocate_tables, not relocate.
     with pytest.raises(
         TypeError, match=r"use seis\.locate\.growclust\.relocate_tables"

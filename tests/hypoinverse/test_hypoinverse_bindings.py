@@ -378,6 +378,38 @@ def test_rays():
         _hyp.distance_azimuth(np.ones(1), np.ones(2), np.ones(1), np.ones(1))
 
 
+def test_model_errors_state_si_units():
+    """Model and trial-depth errors give the limits in m and m/s (and the
+    files' km where a file can hold the value)."""
+    for make, match in (
+        (
+            lambda: CrustModel.layered(np.array([0.5]), np.array([0.0])),
+            r"at least 1 m/s \(0.001 km/s in a CRH file\)",
+        ),
+        (
+            lambda: CrustModel.linear_gradient(0.5, 0.1),
+            "CRL model needs finite values, velocity >= 1 m/s, gradient > 0",
+        ),
+        (
+            lambda: CrustModel.gradient_over_halfspace(5000.0, 0.05, 20000.0, 5500.0),
+            "reference elevation of at least 1 m/s, positive",
+        ),
+        (
+            lambda: table_model(redv=2.0),
+            r"at most 1 s/m in size \(1000 s/km in a CRT file\)",
+        ),
+    ):
+        with pytest.raises(ValueError, match=match):
+            make()
+    model = layered()
+    for depths, match in (
+        ([2.0e6], "trial depths must be finite and at most 1000000 m"),
+        ([-1500.0], r"trial depths must not be above the model top \(0 m\)"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _hyp.check_params(p_model=model, trial_depths=depths)
+
+
 # Configuration.
 
 

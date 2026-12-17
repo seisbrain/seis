@@ -21,6 +21,14 @@ class PickSkippedWarning(PickWarning, aw.PickSkippedWarning):
     """
 
 
+class PickUncertaintyWarning(PickWarning):
+    """
+    `polarity()`: most picks are undecidable because of their own time
+    uncertainties, which the default would decide (set
+    ``pick_uncertainty=``).
+    """
+
+
 class StationSkippedWarning(PickWarning):
     """
     Stations `ar_aic()` leaves out: no vertical and two horizontals at
@@ -31,6 +39,7 @@ class StationSkippedWarning(PickWarning):
 
 __all__ = [
     "PickSkippedWarning",
+    "PickUncertaintyWarning",
     "PickWarning",
     "StationSkippedWarning",
 ]

@@ -325,7 +325,11 @@ fn input_checks() {
         grids: vec![distance(&narrow)],
         ..ok.clone()
     };
-    assert!(fails(&too_short, &cfg, &opts).contains("maximum distance"));
+    assert_eq!(
+        fails(&too_short, &cfg, &opts),
+        "inconsistent input: station distance 13686.247 m exceeds the maximum distance 1000 m \
+         of the grid of station 0"
+    );
     let tdif = Config {
         tdifmax: 1e-4,
         ..cfg.clone()
@@ -566,7 +570,11 @@ fn transverse_mercator_domain() {
         &GrowClust3DOptions::default(),
     )
     .unwrap_err();
-    assert!(err.to_string().contains("NONE"), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "invalid parameter projection: NONE (x and y are longitude and latitude in degrees) is \
+         not a map projection"
+    );
 }
 
 #[test]

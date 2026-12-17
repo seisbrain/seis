@@ -318,9 +318,12 @@ pub enum Spreading {
         /// The exponent `n`.
         exponent: f64,
     },
-    /// Boatwright et al. (2002, eq. 8), square-rooted for amplitudes: `r`
-    /// up to `cutoff` (m), beyond it `r0 (r / r0)^γ(f)` with `γ = 0.5` up to
-    /// 0.2 Hz, `0.5 + 2 log10(5 f)` up to 0.25 Hz and `0.7` from 0.25 Hz.
+    /// Boatwright et al. (2002, eq. 8), the amplitude spreading `r^-γ` of
+    /// their regional wavefield, as the factor that multiplies the
+    /// spectrum (as SourceSpec's code; its docstring's "square root of
+    /// eq. 8" is not applied): `r` up to `cutoff` (m), beyond it
+    /// `r0 (r / r0)^γ(f)` with `γ = 0.5` up to 0.2 Hz, `0.5 + 2 log10(5 f)`
+    /// up to 0.25 Hz and `0.7` from 0.25 Hz.
     Boatwright {
         /// The cutoff distance `r0` (m).
         cutoff: f64,

@@ -52,7 +52,6 @@ from seis.locate.hypodd._warnings import (
     DataDroppedWarning,
     EventSkippedWarning,
     MissingStationWarning,
-    PickWeightChangeWarning,
 )
 
 PROGRAM = "hypodd"
@@ -67,41 +66,6 @@ SKIPPED = -1
 #: travel_time_2`` in a differential time table (the core table rounds
 #: travel times to microseconds).
 DT_TOLERANCE = 2e-6
-
-
-#: Whether `PickWeightChangeWarning` was shown.
-_weight_change_shown = False
-
-
-def _warn_weight_change(picks: pd.DataFrame, weight: np.ndarray) -> None:
-    """One `PickWeightChangeWarning` per session, when a pick of
-    ``picks`` (`seis.core.select.phase_picks()` rows) weighs
-    ``weight`` but weighed otherwise under the rule before."""
-    global _weight_change_shown
-    if _weight_change_shown or not len(picks):
-        return
-    unc = picks["uncertainty"].to_numpy(dtype=np.float64)
-    bounds = 0.5 * (
-        picks["lower_uncertainty"].to_numpy(dtype=np.float64)
-        + picks["upper_uncertainty"].to_numpy(dtype=np.float64)
-    )
-    unc = np.where(np.isfinite(unc), unc, bounds)
-    known = np.isfinite(unc) & (unc > 0)
-    unc = np.where(known, unc, 0.05)
-    before = np.minimum(1.0, (0.05 / unc) ** 2)
-    changed = int((before != weight).sum())
-    if changed:
-        _weight_change_shown = True
-        aw.warn(
-            PickWeightChangeWarning,
-            f"{changed} of {len(weight)} picks weigh differently than before "
-            "the shared catalog rule: a pick now weighs the time_weight of its "
-            "arrival at the reference origin (a negative one is ph2dt's flag "
-            "of a pick to use always), else 1, and no longer 1 up to 0.05 s of "
-            "pick uncertainty, then (0.05 / uncertainty)**2 (the removed "
-            "reference_uncertainty keyword). Set the arrivals' time_weight to "
-            "choose the weights. Shown once per session.",
-        )
 
 
 #: What to do instead of giving HypoDD a 3D velocity model.
@@ -289,8 +253,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     weight: `seis.core.select.pick_weights()`), and their rows of
     `seis.core.select.phase_picks()`. Picks without a
     time are left out, and picks at stations without coordinates with one
-    `MissingStationWarning`. A `PickWeightChangeWarning` is
-    shown once per session when weights differ from the rule before.
+    `MissingStationWarning`.
     """
     picks = phase_picks(inputs.tables, ("P", "S"))
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])
@@ -320,7 +283,6 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     pos = table.index.to_numpy()
     rows = picks.iloc[pos]
     weight = pick_weights(rows["time_weight"])
-    _warn_weight_change(rows, weight)
     out = {
         "event": table["event"].to_numpy(np.int64),
         "station": table["station"].to_numpy(np.int64),
@@ -518,7 +480,8 @@ def results(
     `seis.locate.hypodd.relocate_tables()` table: an origin (depth in m below
     sea level; the errors, 1.96 sigma, as uncertainties at the 95%
     confidence level) that becomes the preferred origin of each relocated
-    event, with a comment on its cluster and data and the arrivals of the
+    event, with seis's own ``cluster``, ``cluster_size``, ``n_dt_p`` and
+    ``n_dt_s``, a comment on its cluster and data and the arrivals of the
     origin it started from (`seis.locate._relocated.carried_arrivals()`:
     the picks, phases and weights in ``tables``, with distances and
     azimuths from the new epicentre to ``stations``), and a comment on each
@@ -559,6 +522,10 @@ def results(
         depth_confidence_level=at_95(z),
         time_uncertainty=t,
         time_confidence_level=at_95(t),
+        **{
+            k: moved[k].to_numpy(dtype=np.float64)
+            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
+        },
         comments=[(_comment(r),) for r in moved.itertuples(index=False)],
     )
     failed = frame[~frame["relocated"].to_numpy() & (frame["status"] != SKIPPED)]

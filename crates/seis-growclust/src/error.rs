@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use seis_core::units::in_m;
+
 /// Everything that can go wrong in GrowClust. The original program printed a
 /// message and stopped; the rewrite returns one of these instead.
 #[derive(Debug, thiserror::Error)]
@@ -42,8 +44,10 @@ pub enum GrowClustError {
     InvalidVelocityModel(String),
     /// A travel time was requested outside the travel-time table.
     #[error(
-        "position outside the travel-time table (distance {distance_km} km, depth {depth_km} km); \
-         extend tt_del1 or tt_dep1"
+        "position outside the travel-time table (distance {} m, depth {} m below the datum); \
+         extend tt_del1 or tt_dep1",
+        in_m(*.distance_km),
+        in_m(*.depth_km)
     )]
     OutsideTable {
         /// Source-station distance (km).
@@ -54,8 +58,11 @@ pub enum GrowClustError {
     /// A travel time was requested above a travel-time grid with
     /// [`crate::ShallowMode::Error`], or at a non-finite position.
     #[error(
-        "no travel time for station {station} at x {x_km} km, y {y_km} km, depth {depth_km} km \
-         (above the grid with shallow mode 'throw', or outside the table)"
+        "no travel time for station {station} at x {} m, y {} m, depth {} m (above the grid \
+         with shallow mode 'throw', or outside the table)",
+        in_m(*.x_km),
+        in_m(*.y_km),
+        in_m(*.depth_km)
     )]
     OutsideGrid {
         /// Station index.

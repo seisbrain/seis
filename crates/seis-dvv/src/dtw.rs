@@ -5,10 +5,11 @@
 //! `e(i, l) = (reference[i] - current[i + l])^2` for every sample `i` and
 //! integer shift `l` within `+-L` samples, `L = ceil(max_dvv * t_max *
 //! sampling_rate)` (`t_max` the largest lag in the window), is accumulated
-//! forward in time (Hale, 2013, eq. 6, or eq. 10 with the strain limit
-//! `b`: the shift changes by at most one sample every `b` samples), and
-//! the warping path is backtracked from the smallest accumulated distance
-//! at the window's end (Hale, 2013, eq. 2). Shifts the trace's samples
+//! forward in time (Hale, 2013, eq. 6; with the strain limit `b`, the
+//! shift changing by at most one sample every `b` samples, his eq. 10 for
+//! `b = 2`, general in his Appendix A and in Mikesell et al., 2015,
+//! eq. 10), and the warping path is backtracked from the smallest
+//! accumulated distance at the window's end (Hale, 2013, eq. 8). Shifts the trace's samples
 //! cannot reach are the error of the nearest sample that can (constant
 //! extrapolation, as SeisDvv.jl). dv/v is minus the slope of the shifts
 //! (s) against lag (least squares).

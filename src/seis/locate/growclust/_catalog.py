@@ -71,7 +71,8 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         confidence level 50 (a MAD is the half-width of the central half of
         the bootstrap locations; a Gaussian's is 0.6745 sigma), horizontal
         without one (the quadrature sum of the east and north MADs, which
-        is no percentile of the horizontal offsets), and a comment with the
+        is no percentile of the horizontal offsets), seis's own ``cluster``,
+        ``cluster_size``, ``n_dt_p`` and ``n_dt_s``, and a comment with the
         cluster number and size and the pair and differential-time counts
         and residuals. Each becomes its event's preferred origin.
     """
@@ -103,6 +104,10 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
         depth_confidence_level=at_mad(z),
         time_uncertainty=t,
         time_confidence_level=at_mad(t),
+        **{
+            k: rows[k].to_numpy(dtype=np.float64)
+            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
+        },
         comments=[_comment(r) for r in rows.itertuples(index=False)],
     )
 
@@ -251,7 +256,10 @@ def relocate(
         The catalog, of the kind of ``catalog``, in which every relocated event
         (part of a cluster of two or more) has a new preferred origin
         (depth in m below sea level) with the cluster number, size, data
-        counts and residuals in a comment, the RMS residual as
+        counts and residuals in a comment, the cluster, its size and the
+        P and S differential times used as seis's own fields (``cluster``,
+        ``cluster_size``, ``n_dt_p``, ``n_dt_s``: origin-table columns, see
+        `seis.core.tables.EventTables`), the RMS residual as
         ``quality.standard_error``, with enough bootstrap resamples the MAD
         uncertainties (horizontal in ``origin_uncertainty``, depth and time
         errors; depth and time at confidence level 50), and the arrivals of
@@ -265,8 +273,8 @@ def relocate(
     Raises
     ------
     TypeError
-        For a former keyword name (``rmin``, ``nboot``, ...), which the
-        message replaces, and for a DataFrame as ``catalog``.
+        For a keyword name of the original (``rmin``, ``nboot``, ...),
+        which the message replaces, and for a DataFrame as ``catalog``.
     ValueError
         As `seis.locate.growclust.relocate_tables()`.
 

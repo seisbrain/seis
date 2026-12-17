@@ -1,6 +1,6 @@
 """Responses straight from the StationXML document: the compiled columns
 equal those compiled from ObsPy's objects, and ``remove_response`` and
-``remove_sensitivity`` with an seis inventory equal, bit for bit, the
+``remove_sensitivity`` with a seis inventory equal, bit for bit, the
 same calls with ObsPy's inventory of the same file."""
 
 from __future__ import annotations

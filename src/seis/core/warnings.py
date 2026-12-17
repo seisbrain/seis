@@ -57,9 +57,11 @@ from pathlib import Path
 #: The seis package directory, whose frames warnings skip.
 _PACKAGE = str(Path(__file__).resolve().parents[1])
 
-#: Items (event ids, stations, ...) listed in one warning; the count
-#: covers all of them.
 MAX_LISTED = 20
+"""
+Items (event ids, stations, ...) listed in one warning; the count covers
+all of them.
+"""
 
 
 class SeisWarning(UserWarning):

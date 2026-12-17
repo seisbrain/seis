@@ -21,7 +21,7 @@ makes new ones, as ObsPy's ``select`` makes shallow copies).
 
 Documents the reader does not read exactly as ObsPy would (other formats,
 encodings, values ObsPy warns about, see ``crates/seis-stationxml``) are
-read by ObsPy, whose result is returned as an seis `Inventory`.
+read by ObsPy, whose result is returned as a seis `Inventory`.
 """
 
 from __future__ import annotations
@@ -689,7 +689,7 @@ class Inventory(obspy.Inventory):
 
 
 def wrap(inv: obspy.Inventory) -> Inventory:
-    """``inv`` as an seis `Inventory` (sharing its networks)."""
+    """``inv`` as a seis `Inventory` (sharing its networks)."""
     if isinstance(inv, Inventory):
         return inv
     new = Inventory.__new__(Inventory)
@@ -768,7 +768,7 @@ def read_inventory(
     path_or_file_object=None, format=None, level="response", *args, **kwargs
 ) -> Inventory:
     """
-    Read an inventory as ``obspy.read_inventory`` does, as an seis `Inventory`.
+    Read an inventory as ``obspy.read_inventory`` does, as a seis `Inventory`.
 
     FDSN StationXML (1.0 to 1.2, at the default ``level="response"``)
     from a file name, path, ``bytes`` or binary file object is read by

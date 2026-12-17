@@ -58,7 +58,7 @@ def test_pick(phasenet, data):
     picks = asb.pick(phasenet, plain, **THRESHOLDS)
     direct = asb.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
-    # An seis Stream (as make_source gives) gives the same picks.
+    # A seis Stream (as make_source gives) gives the same picks.
     seis_picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
     pd.testing.assert_frame_equal(
         seis_picks.drop(columns=NEW), direct.drop(columns=NEW)

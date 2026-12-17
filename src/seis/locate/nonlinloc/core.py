@@ -957,7 +957,7 @@ def locate_arrays(
         absolute timing.
     stream : array_like of int, optional
         Random stream of each event (by default its position); see
-        `seis.core.tables.stream_id()`.
+        `seis.core.tables.stream_ids()`.
     search : str, default "octree"
         ``"octree"`` or ``"grid"`` (``LOCSEARCH``).
     octree : tuple, default (10, 10, 5, 10.0, 20000, True)
@@ -1509,6 +1509,10 @@ def locate(
         Random seed of the pdf samples (see Notes).
     legacy_nonlinloc : bool, default False
         Reproduce the original's defects, as in `locate_arrays()`.
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------
@@ -1562,9 +1566,9 @@ def locate(
     `GridFailedWarning` and a `PickSkippedWarning`), as are
     S picks when the model has no ``vs``.
 
-    The random stream of each event is `seis.core.tables.stream_ids()`
-    of its row of the event tables: of its resource id (a repeat shares
-    the stream of the first), or of its content when it has none.
+    The random stream of each event is `seis.core.tables.stream_ids()`:
+    from its picks (times, codes and phase hints), never from resource
+    ids, so the same picks and ``seed`` give the same result on every run.
 
     All warnings subclass `NonLinLocWarning` and, where one exists,
     the shared kind of `seis.core.warnings`. Events that the event
@@ -1742,7 +1746,7 @@ def locate(
     )
     event = picks["event"].to_numpy(dtype=np.int64)
     offsets = np.append(np.searchsorted(event, order), len(picks))
-    stream = T.stream_ids(ev)[order]
+    stream = T.stream_ids(tables)[order]
     result = _locate(
         picks["label"].tolist(),
         phase.tolist(),

@@ -71,8 +71,7 @@ def _errors(prefix: str) -> dict:
 #: event's content (`seis.core._objects.content_digest()`), never from
 #: its position.
 #: ``source_id`` is the event's own resource id (``""`` without one), which
-#: may repeat; random streams (`seis.core.tables.stream_ids()`) and
-#: events built from the tables take it. ``preferred_*_id`` are the source
+#: may repeat; events built from the tables take it. ``preferred_*_id`` are the source
 #: of truth for the preferred objects; the ``preferred`` flags of the other
 #: tables mirror them.
 EVENT_SCHEMA = MappingProxyType(

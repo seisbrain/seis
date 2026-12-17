@@ -36,6 +36,25 @@ bp.show(bp.speedup_figure)
 print(bp.speedup_table())
 ```
 
+In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
+
+Where seis is slower:
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.why("hypoinverse", "locate", (
+    "- **Hypoinverse** ({one} on one thread): hyp2000 takes {original_per} per "
+    "event in its own run. seis's location itself takes a few percent of its "
+    "call; reading the ObsPy catalog and building the located one take the "
+    "rest, and dominate at this size."
+)))
+```
+
+- **Trim with padding** (on one thread): seis writes every result into new memory, where ObsPy writes into the trace it already holds, and touching fresh memory costs page faults ([About waveform processing](../about/waveform.qmd#performance)); with all threads seis is faster.
+- **Classic STA/LTA**: ObsPy's C function makes one pass over each trace; seis is slower on one thread and on all, for a reason not yet profiled.
+- **Waveform clustering** (on one thread): seis does more than the original, refining every lag between samples and lining up the traces of each cluster; with all threads it is faster.
+
 ## Method
 
 - Both implementations use the same synthetic inputs.

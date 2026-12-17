@@ -648,9 +648,9 @@ def _commit(r: dict) -> str:
     else:
         label = "unknown commit"
     if r.get("dirty"):
-        label += " with uncommitted changes"
+        label += " plus local changes"
     if r.get("package", "seis") != "seis":
-        label += f" (package name {r['package']})"
+        label += f" (before the package was renamed from {r['package']})"
     return f"{label}, {r['date'][:10]}"
 
 
@@ -694,22 +694,18 @@ def _hardware(r: dict) -> str:
 
 
 def provisional_note() -> str:
-    """A callout saying the results are provisional, naming the commits
-    they come from (linked)."""
+    """A callout saying the results are provisional: measured during
+    development, program by program, on the commits the run details name;
+    the final run measures every program on one commit."""
     runs = machine()["programs"]
     # A run from an installed wheel has no commit, only a version.
-    which = dict.fromkeys(
-        f"commit [{r['commit'][:7]}]({REPOSITORY}/commit/{r['commit']})"
-        if r.get("commit")
-        else f"seis {r.get('version')}"
-        for r in runs.values()
-    )
-    which = " and ".join(which)
+    n = len({r.get("commit") or r.get("version") for r in runs.values()})
+    when = "on one development commit" if n == 1 else f"on {n} development commits"
     return (
         "::: {.callout-note}\n"
-        f"Provisional results from {which}. "
-        "See [run details](#commit-hardware-and-software). "
-        "Final timings will follow on the release commit.\n"
+        f"Provisional results, measured program by program {when} "
+        "([run details](#commit-hardware-and-software)). Before the first "
+        "release, every program will be measured again on one commit.\n"
         ":::\n"
     )
 

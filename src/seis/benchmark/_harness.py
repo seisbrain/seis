@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from types import ModuleType
 
 #: The scopes of a timing: ``call``, the end-to-end Python call (inputs in
-#: memory to results in memory); ``engine``, the part of an seis call spent
+#: memory to results in memory); ``engine``, the part of a seis call spent
 #: in its arrays-level functions (the Rust work, without building tables or
 #: catalogs); ``native``, an original's own run: its processes on its
 #: native input files (process start and its own file reading and writing
@@ -60,7 +60,7 @@ def timed(*targets: tuple[object, str]) -> Generator[list[float]]:
     yielded. The functions must not call each other.
 
     With a reference wrapper's ``run_program`` this is the time of the
-    original's processes (scope ``native``); with an seis program's
+    original's processes (scope ``native``); with a seis program's
     ``<verb>_arrays`` (or its binding's functions) that of the work in
     Rust behind the Python API (scope ``engine``).
     """

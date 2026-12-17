@@ -284,7 +284,7 @@ def _as_seis(obj: Any) -> Any:
 
 
 def _own(tr: obspy.Trace) -> None:
-    """Make ``tr`` an seis `Trace` with read-only data, keeping its stats
+    """Make ``tr`` a seis `Trace` with read-only data, keeping its stats
     (``npts`` of a header-only trace too)."""
     if not isinstance(tr, Trace):
         tr.__class__ = Trace
@@ -895,7 +895,7 @@ class Trace(obspy.Trace):
     See Also
     --------
     Stream : The stream of these traces.
-    from_obspy : An seis trace from an ObsPy one, without copying data.
+    from_obspy : A seis trace from an ObsPy one, without copying data.
     """
 
     def detrend(self, type="simple", *, legacy_obspy=False, **options):
@@ -2802,7 +2802,7 @@ class Stream(obspy.Stream):
 
 
 def from_obspy(obj):
-    """Convert an ObsPy trace or stream to an seis one without copying data.
+    """Convert an ObsPy trace or stream to a seis one without copying data.
 
     Parameters
     ----------
@@ -2812,7 +2812,7 @@ def from_obspy(obj):
     Returns
     -------
     Trace or Stream
-        An seis `Trace` or `Stream` whose data are read-only views of the
+        A seis `Trace` or `Stream` whose data are read-only views of the
         data arrays of ``obj`` (no samples are copied; stats are copied).
         Changes made later to ``obj``'s arrays show through them.
 
@@ -2833,7 +2833,7 @@ def from_obspy(obj):
 
 
 def to_obspy(obj):
-    """Convert an seis trace or stream to a plain ObsPy one, with writable data.
+    """Convert a seis trace or stream to a plain ObsPy one, with writable data.
 
     For code that changes traces in place, as ObsPy's own methods do (e.g.
     SeisBench). The cost is one copy of every sample.
@@ -2889,14 +2889,14 @@ def _copies(traces) -> list:
 
 
 def _as_trace(tr):
-    """``tr`` as an seis `Trace`: itself, or a view of a plain ObsPy trace."""
+    """``tr`` as a seis `Trace`: itself, or a view of a plain ObsPy trace."""
     if isinstance(tr, obspy.Trace) and not isinstance(tr, Trace):
         return from_obspy(tr)
     return tr
 
 
 def read(*args, **kwargs) -> Stream:
-    """Read waveform files with `obspy.read()` into an seis `Stream`.
+    """Read waveform files with `obspy.read()` into a seis `Stream`.
 
     The traces ObsPy read are kept as seis `Trace`, their data arrays
     read-only; no samples are copied.
@@ -2914,7 +2914,7 @@ def read(*args, **kwargs) -> Stream:
     Returns
     -------
     Stream
-        The traces read, as an seis `Stream` of `Trace`.
+        The traces read, as a seis `Stream` of `Trace`.
 
     Examples
     --------

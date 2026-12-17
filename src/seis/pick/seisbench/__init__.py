@@ -5,7 +5,7 @@ SeisBench (Woollam et al., 2022) runs pretrained pickers and detectors
 such as PhaseNet and EQTransformer. This module converts what they return:
 `picks_table()` makes a pick table of their picks, ready for
 `seis.associate.octo.associate()`, `detections_table()` a table of their event
-detections, and `annotations()` an seis Stream of their characteristic
+detections, and `annotations()` a seis Stream of their characteristic
 functions.
 `pick()` and `characteristic()` call the model and convert in one step.
 SeisBench is an optional dependency (``pip install 'seis[seisbench]'``),

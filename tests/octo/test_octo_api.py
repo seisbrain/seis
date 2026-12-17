@@ -34,7 +34,7 @@ from seis.core import velocity
 from seis.core.proj import Projection
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
+from seis.examples import load, make_synthetic
 
 
 @pytest.fixture(scope="module")
@@ -1498,3 +1498,29 @@ def test_negative_counts_are_value_errors():
     OverflowError), before the picks are read."""
     with pytest.raises(ValueError, match="n_picks must not be negative"):
         po.associate(pd.DataFrame(), None, (VP_M, VS_M), n_picks=-1)
+
+
+def test_event_ids_come_from_the_picks():
+    """The same picks give the same event ids on every run, whatever the
+    picks' own ids."""
+    ex = load()
+    picks = T.to_tables(ex.catalog).picks.drop(columns="event_id")
+    out = po.associate(picks, ex.inventory, ex.model)
+    first = out.events["event_id"]
+    assert len(first) == 12
+    assert first.str.fullmatch(r"smi:local/seis/octo/event/[0-9a-f]{16}").all()
+    # Each id is the digest of the event's own picks (its random stream).
+    streams = T.stream_ids(out)
+    digests = [int(x).to_bytes(8, "little", signed=True).hex() for x in streams]
+    assert [e.rsplit("/", 1)[1] for e in first] == digests
+    renamed = picks.assign(resource_id=[f"smi:x/{i}" for i in range(len(picks))])
+    again = po.associate(renamed, ex.inventory, ex.model).events["event_id"]
+    assert again.tolist() == first.tolist()
+    # Moving one pick by 1 ms renames its event only.
+    pick_id = out.picks["resource_id"].iloc[0]
+    row = picks.index[picks["resource_id"] == pick_id][0]
+    moved = picks.copy()
+    moved.loc[row, "time"] += np.timedelta64(1, "ms")
+    shifted = po.associate(moved, ex.inventory, ex.model).events["event_id"]
+    changed = set(shifted) ^ set(first)
+    assert out.picks["event_id"].iloc[0] in changed and len(changed) == 2

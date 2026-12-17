@@ -13,7 +13,7 @@ The conventions a contribution follows, in short. [AGENTS.md](https://github.com
 - **Keywords.** Flat and keyword-only, default `None` (the program's default, published read-only as `DEFAULTS`), with no `config=` dictionaries. A keyword with no shared concept keeps the original program's name, lower-case.
 - **Units.** SI base units everywhere in the API (m, s, m/s, kg/m³, N·m, J, Pa, Hz), angles in degrees, times as `UTCDateTime` or `datetime64` in catalogs and tables and float seconds in arrays. No unit suffixes in names. Each docstring states its units.
 - **Errors.** A bad value raises `ValueError("<name>: ...")`, an unknown keyword `TypeError`, before any work. Rust code returns typed errors and never panics on user input.
-- **Threads.** Parallel work runs on seis's thread pool and gives the same result for any number of threads: random streams come from `Rng::for_stream(seed, stream_id)` per independent unit.
+- **Threads.** Parallel work runs on seis's thread pool and gives the same result for any number of threads: random streams come from `Rng::for_stream(seed, stream_id)` per independent unit, with the stream derived from the unit's data (an event's picks), never from random resource ids.
 
 ## Tests
 
@@ -26,7 +26,7 @@ The conventions a contribution follows, in short. [AGENTS.md](https://github.com
 
 The documentation follows [Diátaxis](https://diataxis.fr): the tutorial teaches one path through the example data; each guide (`docs/user_guide`) shows how to do tasks with short runnable examples; the API reference comes from the numpydoc docstrings (Markdown, no reST roles); the About pages (`docs/about`) explain what each program is based on, how it was rewritten and validated, its differences from the original and its licence. Porting details, tolerances and licences never go in a guide.
 
-Examples import each module with one alias everywhere (`import seis.locate.hypoinverse as hypo`, `import seis.waveform as wf`); the table is in AGENTS.md.
+Examples import each module with one alias everywhere (`import seis.locate.hypoinverse as hypo`, `import seis.waveform as wf`); the table is in [Key concepts](../user-guide/basics.qmd#import-aliases).
 
 ## Licensing
 

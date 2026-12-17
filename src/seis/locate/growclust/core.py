@@ -134,10 +134,12 @@ The grid keywords ``tt_dep0`` ... ``tt_ddel`` default to None: the grid of
 `table_grid()` for the events and stations of the call.
 """
 
-#: Largest inputs of a call (more are a ValueError, checked before any
-#: preprocessing): rows of events, stations and differential times, and
-#: bootstrap values (``n_bootstrap`` x number of events).
 LIMITS = MappingProxyType(dict(_growclust.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError, checked before any
+preprocessing): rows of events, stations and differential times, and
+bootstrap values (``n_bootstrap`` x number of events).
+"""
 
 #: Original parameter names and the keyword that replaces each.
 _REPLACED = {
@@ -546,6 +548,10 @@ def relocate_arrays(
         Elevation (m above sea level) of the top of the tables, or
         ``"zero"`` (the default, sea level) or ``"stations"`` (the mean
         elevation of the stations that the differential times use).
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
 
     Returns
     -------

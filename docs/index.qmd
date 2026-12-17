@@ -10,6 +10,12 @@ Every step from waveforms and picks to locations, mechanisms and magnitudes, on 
 pip install "seis>=0.1"
 ```
 
+<!-- Pre-release note: remove at the v0.1.0 release. -->
+::: {.callout-note}
+Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
+:::
+<!-- End of pre-release note. -->
+
 Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 
 ## Quickstart
@@ -62,7 +68,7 @@ print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 
 ## Quick tour
 
-Five programs on the same example. Relocation starts from the Hypoinverse locations, with differential times made from them.
+Locate, relocate and find mechanisms on the same example. Relocation starts from the Hypoinverse locations of the [Quickstart](#quickstart), with differential times made from them.
 
 ```{python}
 import seis.locate.growclust as grow

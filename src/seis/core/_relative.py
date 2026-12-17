@@ -225,7 +225,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     $\mathrm{dt}_k - \delta t_\mathrm{OTC}$, where $\delta t_\mathrm{OTC}$
     is ``origin_time_correction`` (0 where missing or NaN), applied once
     when it relocates; this function leaves ``dt`` as given. See
-    [About shared conventions](../about/conventions.qmd).
+    [About the shared methods](../about/conventions.qmd).
     """
     require_columns(dt, DT_COLUMNS, "differential times")
     given = dt["kind"] if "kind" in dt.columns else None
@@ -624,7 +624,7 @@ def catalog_differential_times(
     T_k(\mathbf{x}_2) - \delta t_0^{2})$, with $T_k$ the predicted travel
     times (s) from the two hypocentres and $\delta t_0$ the changes (s) of
     the origin times from the catalog's. See
-    [About shared conventions](../about/conventions.qmd).
+    [About the shared methods](../about/conventions.qmd).
 
     The table has one row per pick shared by a pair: about the number of
     pairs within ``max_separation`` times the stations and phases they

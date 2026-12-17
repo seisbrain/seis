@@ -10,7 +10,7 @@ HASH v1.2 by Jeanne Hardebeck and Peter Shearer (U.S. Geological Survey and Scri
 
 ## Method
 
-The symbols follow [About shared conventions](conventions.qmd). A mechanism $m$ is a unit fault normal $\mathbf{n}$ and slip vector $\mathbf{s}$ (with the null axis $\mathbf{b} = \mathbf{n} \times \mathbf{s}$), taken from a grid whose spacing is `grid_spacing`. The ray of observation $k$ leaves the source at azimuth $\phi_k$ and takeoff angle $i_k$, as the unit vector $\mathbf{a}_k = (\sin i_k \cos\phi_k,\ \sin i_k \sin\phi_k,\ \cos i_k)$ in (north, east, down). The predicted first motion is the sign of the P radiation pattern [@hardebeck2002]:
+The symbols follow [About the shared methods](conventions.qmd). A mechanism $m$ is a unit fault normal $\mathbf{n}$ and slip vector $\mathbf{s}$ (with the null axis $\mathbf{b} = \mathbf{n} \times \mathbf{s}$), taken from a grid whose spacing is `grid_spacing`. The ray of observation $k$ leaves the source at azimuth $\phi_k$ and takeoff angle $i_k$, as the unit vector $\mathbf{a}_k = (\sin i_k \cos\phi_k,\ \sin i_k \sin\phi_k,\ \cos i_k)$ in (north, east, down). The predicted first motion is the sign of the P radiation pattern [@hardebeck2002]:
 
 $$
 \hat{p}_k(m) = \operatorname{sign}\big[(\mathbf{a}_k \cdot \mathbf{n})(\mathbf{a}_k \cdot \mathbf{s})\big],
@@ -149,7 +149,7 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 ## Differences from the original
 
 - **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
-- **Random streams:** per event, from `seed` and its resource id, so independent of other events and threads; equal to the original within Monte-Carlo noise.
+- **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
 - **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.

@@ -12,6 +12,7 @@ classes, and fail on any of those.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import importlib
 import inspect
 import logging
@@ -89,14 +90,39 @@ def documented_objects() -> list[tuple[str, object]]:
 OBJECTS = documented_objects()
 
 
-def doc_of(obj) -> str:
-    doc = obj.__doc__
+def is_data(obj) -> bool:
+    """A constant (``DEFAULTS``, ``STATUS``): documented by the docstring
+    under its assignment, which only static analysis sees."""
+    return not (callable(obj) or inspect.ismodule(obj))
+
+
+@functools.cache
+def griffe_package():
+    return griffe.load(
+        "seis",
+        docstring_parser=griffe.Parser.numpy,
+        allow_inspection=False,
+        resolve_aliases=False,
+    )
+
+
+def griffe_target(name: str):
+    obj = griffe_package()[name]
+    return obj.final_target if obj.is_alias else obj
+
+
+def doc_of(obj, name: str | None = None) -> str:
+    if name is not None and is_data(obj):
+        docstring = griffe_target(name).docstring
+        doc = None if docstring is None else docstring.value
+    else:
+        doc = obj.__doc__
     return "" if doc is None else inspect.cleandoc(doc)
 
 
 def parameters_of(obj) -> list[str]:
     """Parameters a Parameters section must cover (not self/cls, not private)."""
-    if isinstance(obj, property):
+    if isinstance(obj, property) or is_data(obj):
         return []
     if inspect.isclass(obj):
         own_init = "__init__" in vars(obj) or dataclasses.is_dataclass(obj)
@@ -113,7 +139,7 @@ def test_reference_is_not_empty():
 
 @pytest.mark.parametrize(("name", "obj"), OBJECTS, ids=[n for n, _ in OBJECTS])
 def test_docstring_is_numpydoc_markdown(name, obj):
-    doc = doc_of(obj)
+    doc = doc_of(obj, name)
     assert doc, f"seis.{name} has no docstring"
     bad = [
         line
@@ -139,16 +165,9 @@ def test_docstring_is_numpydoc_markdown(name, obj):
 def parsed_docstrings():
     """``(name, griffe object, sections)`` of every documented object with a
     docstring, parsed by griffe's numpy parser as great-docs parses them."""
-    package = griffe.load(
-        "seis",
-        docstring_parser=griffe.Parser.numpy,
-        allow_inspection=False,
-        resolve_aliases=False,
-    )
     out = []
     for name, _ in OBJECTS:
-        obj = package[name]
-        target = obj.final_target if obj.is_alias else obj
+        target = griffe_target(name)
         if target.docstring is not None:
             out.append((name, target, target.docstring.parse(griffe.Parser.numpy)))
     return out
@@ -276,7 +295,7 @@ def test_examples_keep_the_new_stream():
     reference, the guides and the README assign it, never call them for an
     effect in place."""
     root = GREAT_DOCS.parents[1]
-    texts = [(name, doc_of(obj)) for name, obj in OBJECTS]
+    texts = [(name, doc_of(obj, name)) for name, obj in OBJECTS]
     pages = [root / "README.md", *sorted((root / "docs").rglob("*.qmd"))]
     texts += [(str(p.relative_to(root)), p.read_text()) for p in pages]
     bad = [(name, line) for name, text in texts for line in discarded_calls(text)]

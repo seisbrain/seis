@@ -19,7 +19,9 @@ const TOLERANCE: f64 = 0.03;
 
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).
-fn source(c: Component) -> (Option<[[f64; 3]; 3]>, Option<[f64; 3]>, usize) {
+type Source = (Option<[[f64; 3]; 3]>, Option<[f64; 3]>, usize);
+
+fn source(c: Component) -> Source {
     let z = [[0.0; 3]; 3];
     let m = |entries: &[(usize, usize, f64)]| {
         let mut m = z;
@@ -112,8 +114,8 @@ fn check(hs: f64, hr: f64, dist: f64) {
     let comps = Component::ALL;
     let (dt, n) = (0.01, 1024);
     let params = Params {
-        top: Boundary::Halfspace,
-        bottom: Boundary::Halfspace,
+        top_boundary: Boundary::Halfspace,
+        bottom_boundary: Boundary::Halfspace,
         reduction_velocity: Some(f64::INFINITY),
         time_shift: Some(0.2),
         ..Params::default()

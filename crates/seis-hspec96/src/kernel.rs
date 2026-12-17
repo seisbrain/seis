@@ -27,6 +27,24 @@ pub enum Boundary {
     Rigid,
 }
 
+impl Boundary {
+    /// The name: `"free"`, `"halfspace"` or `"rigid"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Boundary::Free => "free",
+            Boundary::Halfspace => "halfspace",
+            Boundary::Rigid => "rigid",
+        }
+    }
+
+    /// The boundary of a name (see [`Boundary::name`]).
+    pub fn from_name(name: &str) -> Option<Boundary> {
+        [Boundary::Free, Boundary::Halfspace, Boundary::Rigid]
+            .into_iter()
+            .find(|b| b.name() == name)
+    }
+}
+
 /// How attenuation enters the complex velocities (`aten`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Attenuation {
@@ -701,10 +719,10 @@ mod tests {
         let mut mats = Vec::new();
         evlmat(&[layer(0.0)], 0.7, C::new(3.0, -0.05), &att, &mut mats);
         let m = &mats[0];
-        for i in 0..4 {
-            for j in 0..4 {
+        for (i, row) in m.aa.iter().enumerate() {
+            for (j, v) in row.iter().enumerate() {
                 let want = if i == j { 1.0 } else { 0.0 };
-                assert!((m.aa[i][j] - want).norm() < 1e-12, "{i} {j}");
+                assert!((v - want).norm() < 1e-12, "{i} {j}");
             }
         }
         assert!((m.hl[0][0] - ONE).norm() < 1e-12 && m.hl[0][1].norm() < 1e-12);

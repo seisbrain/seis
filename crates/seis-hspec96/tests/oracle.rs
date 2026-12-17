@@ -189,7 +189,7 @@ fn check(case: &Case, name: &str) {
         // relative change of 1e-4 in L moves them by up to 3e-3 of their
         // peak (the periodic images of the source move)
         xleng: Some(case.xleng.unwrap_or(xleng_original)),
-        top: case.top,
+        top_boundary: case.top,
         legacy_hspec96: true,
         reduction_velocity: Some(case.vred),
         time_shift: Some(case.tshift),

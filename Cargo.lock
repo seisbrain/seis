@@ -1099,6 +1099,7 @@ dependencies = [
  "seis-dvv",
  "seis-growclust",
  "seis-hash",
+ "seis-hspec96",
  "seis-hypodd",
  "seis-hypoinverse",
  "seis-nonlinloc",

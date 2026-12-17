@@ -133,14 +133,11 @@ pub(crate) fn insert(layers: &mut Vec<Layer>, dph: f64) {
     let mut dep = 0.0;
     let mut dphh = -1.0;
     let mut ls = 0;
-    for m in 0..mmax {
-        if m + 1 == mmax {
-            let above: f64 = dep;
-            if layers[m].d <= 0.0 || above + layers[m].d - dph < 0.0 {
-                layers[m].d = dph - above;
-            }
+    for (m, layer) in layers.iter_mut().enumerate() {
+        if m + 1 == mmax && (layer.d <= 0.0 || dep + layer.d - dph < 0.0) {
+            layer.d = dph - dep;
         }
-        dep += layers[m].d;
+        dep += layer.d;
         dphh = dep - dph;
         ls = m;
         if dphh >= -tol {
@@ -254,7 +251,8 @@ mod tests {
         assert_eq!(layers[0].qa, 0.0);
         assert_eq!(layers[1].qb, 1.0 / 250.0);
         assert_eq!(slowest(&layers), 2.9);
-        let cases: Vec<Box<dyn Fn(&mut Model)>> = vec![
+        type Edit = Box<dyn Fn(&mut Model)>;
+        let cases: Vec<Edit> = vec![
             Box::new(|m| m.top.clear()),
             Box::new(|m| m.vp.pop().map(|_| ()).unwrap()),
             Box::new(|m| m.top[0] = f64::NAN),

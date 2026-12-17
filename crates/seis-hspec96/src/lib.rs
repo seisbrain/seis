@@ -143,7 +143,7 @@ impl Component {
     /// 1e20 dyne-cm or 1e15 dyne, with a model in km, km/s and g/cm³) and
     /// signs (a downward vertical force; T for a force along +T is -THF) to
     /// seis's.
-    fn from_cps(self) -> (usize, f64) {
+    fn cps_index(self) -> (usize, f64) {
         const M: f64 = 1.0e-15;
         const F: f64 = 1.0e-12;
         match self {
@@ -195,9 +195,9 @@ pub struct Params {
     pub reference_frequency: f64,
     /// The boundary condition at the top of the model (hprep96 `-TF`,
     /// `-TH`, `-TR`).
-    pub top: Boundary,
+    pub top_boundary: Boundary,
     /// The boundary condition at the bottom (hprep96 `-BH`, `-BF`, `-BR`).
-    pub bottom: Boundary,
+    pub bottom_boundary: Boundary,
     /// The start of each trace (s), relative to the first P arrival, or to
     /// distance / `reduction_velocity` when that is set; `None` for -5 % of
     /// the window.
@@ -223,8 +223,8 @@ impl Default for Params {
             max_frequency: None,
             causal_q: true,
             reference_frequency: 1.0,
-            top: Boundary::Free,
-            bottom: Boundary::Halfspace,
+            top_boundary: Boundary::Free,
+            bottom_boundary: Boundary::Halfspace,
             time_shift: None,
             reduction_velocity: None,
             legacy_hspec96: false,
@@ -252,7 +252,7 @@ impl Params {
             positive(v, "max_frequency")?;
         }
         if let Some(v) = self.reduction_velocity
-            && !(v > 0.0)
+            && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         {
             return Err(Error::Input(
                 "reduction_velocity must be positive (infinity: t0 = time_shift)".into(),
@@ -466,14 +466,14 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             reference_frequency: params.reference_frequency,
             alpha,
         },
-        bounds: (params.top, params.bottom),
+        bounds: (params.top_boundary, params.bottom_boundary),
         cap_wavenumbers: !params.legacy_hspec96,
     };
     let spectra: Vec<Vec<[C; 15]>> = (1..=n2)
         .into_par_iter()
         .map(|ii| integrate::frequency(&plan, ii))
         .collect();
-    let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.from_cps()).collect();
+    let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.cps_index()).collect();
     let q = (-alpha * window).exp();
     let legacy = params.legacy_hspec96;
     // a half-cosine taper over the top TAPER of the band (hpulse96 cuts it
@@ -565,6 +565,10 @@ mod tests {
             assert_eq!(Component::from_name(c.name()), Some(c));
         }
         assert_eq!(Component::from_name("ZZZ"), None);
+        for b in [Boundary::Free, Boundary::Halfspace, Boundary::Rigid] {
+            assert_eq!(Boundary::from_name(b.name()), Some(b));
+        }
+        assert_eq!(Boundary::from_name("open"), None);
     }
 
     #[test]

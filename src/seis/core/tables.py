@@ -519,10 +519,12 @@ def _fill_arrival_events(arrivals: pd.DataFrame, origin_frames: list) -> pd.Data
     return arrivals
 
 
-#: Time columns without which a row cannot be used: a pick or origin with
-#: one outside the ``datetime64[ns]`` range is left out of the tables (and
-#: an event whose reference origin it is).
 ESSENTIAL_TIMES = {"origins": "time", "picks": "time"}
+"""
+Time columns without which a row cannot be used: a pick or origin with
+one outside the ``datetime64[ns]`` range is left out of the tables (and
+an event whose reference origin it is).
+"""
 
 #: Tables whose resource ids other rows refer to; an id must name one row
 #: per event (the first is kept).
@@ -842,8 +844,8 @@ def events_of(obj) -> list:
     return [obj] if single else list(obj.events)
 
 
-#: The tables that ``to_tables(..., read_picks=False)`` leaves empty.
 PICK_TABLES = ("picks", "arrivals", "amplitudes")
+"""The tables that ``to_tables(..., read_picks=False)`` leaves empty."""
 
 
 def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> EventTables:
@@ -1223,9 +1225,14 @@ def new_events(
         raise ValueError(
             "arrival_origin and arrival_pick must be rows of origins and picks"
         )
+    pick_ids = _ids_of(picks, program, "pick")
     linked = pd.DataFrame({"o": o, "p": p}).drop_duplicates()
     rows = picks.iloc[linked["p"].to_numpy()].reset_index(drop=True)
-    digests = _pick_digests(rows, linked["o"].to_numpy(), n)
+    # The digest of the picks each event keeps: EventTables keeps the first
+    # of picks with one resource id in an event (and warns).
+    first = pd.DataFrame({"o": linked["o"], "id": pick_ids[linked["p"].to_numpy()]})
+    kept = ~first.duplicated().to_numpy()
+    digests = _pick_digests(rows[kept], linked["o"].to_numpy()[kept], n)
     event_ids = _unique([f"smi:local/seis/{program}/event/{d.hex()}" for d in digests])
     origins = conform(origins.assign(event_id=event_ids), "origins")
     origins["resource_id"] = _ids_of(origins, program, "origin")
@@ -1235,7 +1242,6 @@ def new_events(
         "preferred_origin_id": origins["resource_id"].to_numpy(),
     }
     _stamp(events, program, n)
-    pick_ids = _ids_of(picks, program, "pick")
     rows = rows.assign(
         event_id=np.asarray(event_ids, dtype=object)[linked["o"].to_numpy()],
         resource_id=pick_ids[linked["p"].to_numpy()],
@@ -1760,11 +1766,11 @@ def _pick_digests(picks: pd.DataFrame, groups, n: int) -> list[bytes]:
     An 8-byte BLAKE2b digest of each group ``0 .. n - 1`` of ``picks`` (a
     picks table; ``groups`` holds the group of each row, -1 for none): of
     the sorted keys of its picks, each the pick's time in microseconds
-    since 1970 (rounded half up, so an ObsPy event and its pydantic copy
-    agree; empty for a missing time), network, station, location and
-    channel codes and phase hint. Resource ids, the order of the picks
-    and the other groups do not enter it; a group without picks gets the
-    digest of no picks.
+    since 1970 (rounded half up, as `to_pydantic()` rounds, so an ObsPy
+    event and the pydantic copy it makes agree; empty for a missing
+    time), network, station, location and channel codes and phase hint.
+    Resource ids, the order of the picks and the other groups do not
+    enter it; a group without picks gets the digest of no picks.
     """
     groups = np.asarray(groups, dtype=np.int64)
     ns = checked_ns(picks["time"])[0]
@@ -1792,10 +1798,12 @@ def stream_ids(tables: EventTables) -> np.ndarray:
 
     Programs with random steps (`seis.source.hash.focal_mechanisms()`,
     `seis.locate.nonlinloc.locate()`) draw each event's random numbers
-    from their ``seed`` and this stream, so an event's result depends
-    only on its own data and ``seed``: not on resource ids (ObsPy and
+    from their ``seed`` and this stream, so an event's random draws
+    depend only on its picks and ``seed``: not on resource ids (ObsPy and
     associators make random ones), the event's position, the other
-    events or the thread count. An event keeps its stream through
+    events or the thread count. Its result also depends on what the call
+    resolves from the whole input, such as the stations (NonLinLoc places
+    a station at the receiver of its first pick). An event keeps its stream through
     location and relocation, which leave its picks as they are, and an
     event and its copy share one. Pass it as ``stream=`` to a program's
     ``_arrays`` function to draw as the program does from event tables.
@@ -1817,9 +1825,10 @@ def stream_ids(tables: EventTables) -> np.ndarray:
     --------
     ```python
     from seis import core, examples
+    from seis.core import tables
 
     t = core.to_tables(examples.load().catalog)
-    core.tables.stream_ids(t)[:2]
+    tables.stream_ids(t)[:2]
     ```
     """
     events, picks = tables.events, tables.picks

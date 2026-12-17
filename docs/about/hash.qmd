@@ -149,7 +149,7 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 ## Differences from the original
 
 - **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
-- **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy and Octo make at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
+- **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
 - **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.

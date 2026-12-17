@@ -2,7 +2,7 @@
 title: "Octo"
 ---
 
-Octo groups the P and S picks of a continuous pick stream into events: it searches space and time for the origins that explain the most picks, splitting the search volume into ever smaller boxes (an octree), as PyOcto does [@munchmeyer2024pyocto], whose Rust port it is. Background, validation and licence: [About Octo](../about/octo.qmd).
+Octo groups the P and S picks of a continuous pick stream into events: it searches space and time for the origins that explain the most picks, splitting the search volume into ever smaller boxes (an octree), as PyOcto does [@munchmeyer2024pyocto]. Background, validation and licence: [About Octo](../about/octo.qmd).
 
 ## Associate a pick table
 

@@ -227,7 +227,7 @@ fm = core.to_tables(mechanisms).focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
 
-The two warnings (shortened here) are expected: `polarity` measures P picks only and says so for the 192 S picks it leaves unchanged, and event 10 gets no mechanism because its stations leave an azimuthal gap over 90° (HASH's grade E), so the table has 11 rows for 12 events. The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 12 to 15 polarities per event, expect the dip and rake to differ by up to HASH's fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
+The two warnings (shortened here) are expected: `polarity` measures P picks only and says so for the 192 S picks it leaves unchanged, and event 10 gets no mechanism because its stations leave an azimuthal gap over 90° (HASH's grade E), so the table has 11 rows for 12 events. The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 12 to 15 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## Trigger a function you already computed
 

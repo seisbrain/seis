@@ -38,16 +38,6 @@ from seis.core.stations import (
 from seis.core.times import from_seconds, seconds_since, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d, velocity_at
 
-#: Settings of the association, from the Rust binding, and of the
-#: catalog interface `associate()` (read-only; ``dict(DEFAULTS)`` is a
-#: mutable copy), in SI units (``min_node_size`` and
-#: ``min_node_size_location`` m, a second counting as 5000 m).
-#: ``tolerance`` (s), ``association_cutoff_distance`` and
-#: ``location_cutoff_distance`` (m, None for none) configure models given
-#: as velocities, tables or files; ``table_spacing`` (m) and ``solver``
-#: the tables built from 1D velocity models; ``zlim`` (m below sea level)
-#: and ``padding`` (m around the stations) the search volume of
-#: `associate()`; ``time_before`` None is computed from the model.
 DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
     | {
@@ -61,6 +51,18 @@ DEFAULTS = Defaults(
         "time_before": None,
     }
 )
+"""
+Settings of the association, from the Rust binding, and of the catalog
+interface `associate()` (read-only; ``dict(DEFAULTS)`` is a mutable
+copy), in SI units (``min_node_size`` and ``min_node_size_location`` m,
+a second counting as 5000 m). ``tolerance`` (s),
+``association_cutoff_distance`` and ``location_cutoff_distance`` (m,
+None for none) configure models given as velocities, tables or files;
+``table_spacing`` (m) and ``solver`` the tables built from 1D velocity
+models; ``zlim`` (m below sea level) and ``padding`` (m around the
+stations) the search volume of `associate()`; ``time_before`` None is
+computed from the model.
+"""
 
 #: Settings passed to the binding (the association settings).
 _SETTINGS = frozenset(_po.DEFAULTS)

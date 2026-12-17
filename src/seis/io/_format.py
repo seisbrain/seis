@@ -6,8 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-#: The kinds of data, each read as one type by ``seis.io.read_<kind>``.
 KINDS = ("stations", "events", "differential_times", "velocity_model", "grid")
+"""
+The kinds of data, each read as one type by ``seis.io.read_<kind>``.
+"""
 
 
 class FormatError(ValueError):

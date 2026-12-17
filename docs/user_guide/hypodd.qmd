@@ -22,7 +22,7 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(o.comments[0].text)
 ```
 
-Here HypoDD starts from the example's perturbed starting catalog on purpose, so the cluster keeps its 300 m offset: relative positions are recovered, absolute ones are not. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)), as the [tutorial](workflow.qmd) does.
+Here HypoDD starts from the example's perturbed starting catalog on purpose, so the cluster keeps its offset from the truth (its centre about 440 m away, 400 m of it in depth): relative positions are recovered, absolute ones are not. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)), as the [tutorial](workflow.qmd) does.
 
 ```{python}
 #| code-fold: true
@@ -112,14 +112,14 @@ One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}
 
-The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them:
+The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them (`filtered`: the events' waveforms, filtered as in [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times)):
 
 ```python
 import pandas as pd
 
 import seis.waveform as wf
 
-cc = wf.correlation_differential_times(catalog, filtered)  # see Cross-correlate and cluster
+cc = wf.correlation_differential_times(ex.catalog, filtered)
 schedule = hdd.DEFAULTS["iterations_both"]
 args = (ex.catalog, ex.inventory, ex.model)
 catalog_only = hdd.relocate(*args, differential_times=dt, iterations=schedule)

@@ -4,7 +4,7 @@ title: "Key concepts"
 
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
-- **Results:** every function returns a new object and leaves its input as it was; [Results](#results).
+- **Results:** no function changes its input; [Results](#results).
 - **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.read`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
@@ -134,8 +134,8 @@ Every program returns the kind it was given, whatever its options, and never cha
 
 What is guaranteed, and what is not:
 
-- **Guaranteed:** every function and method returns a new object and leaves its input as it was; trace data (`tr.data`) and the arrays of results are read-only.
-- **Not locked:** other attributes can still be assigned. `tr.stats` stays editable (as in ObsPy), and a catalog result shares its unchanged parts (picks, earlier origins) with the input, so editing a pick of the result edits the input's. Copy before editing those: `tr.copy()`, `catalog.copy()`.
+- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only.
+- **Not locked:** other attributes can still be assigned. `tr.stats` stays editable (as in ObsPy), and a catalog result shares its unchanged parts (picks, earlier origins) with the input, so editing a pick of the result edits the input's. Copy before editing those: `tr.copy()`, `copy.deepcopy(catalog)` (for ObsPy and pydantic catalogs alike; a pydantic catalog's `copy()` is shallow).
 
 ## Event tables
 
@@ -161,7 +161,7 @@ Problems with single events or picks never stop a run: each kind gives one warni
 
 ## Threads and reproducibility
 
-Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count, and programs with random steps take a `seed`.
+Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count. Programs with random steps (HASH, NonLinLoc) take a `seed` and draw each event's random numbers from it and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
 
 ## Import aliases
 

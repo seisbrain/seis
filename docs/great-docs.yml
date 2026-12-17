@@ -186,6 +186,8 @@ reference:
         - waveform.wcc_arrays
         - waveform.dtw
         - waveform.dtw_arrays
+        - waveform.CHANNELS
+        - waveform.DEFAULTS
         - waveform.CLUSTER_DEFAULTS
         - waveform.CLUSTER_LIMITS
         - waveform.CLUSTER_STATUS
@@ -224,6 +226,7 @@ reference:
         - io.formats
         - io.detect_format
         - io.FormatError
+        - io.KINDS
     - subtitle: Format modules
       contents:
         - io.table.read_csv
@@ -256,6 +259,11 @@ reference:
         - pick.polarity
         - pick.polarity_arrays
         - pick.empty_picks
+        - pick.DEFAULTS
+        - pick.EXTRA_COLUMNS
+        - pick.METHODS
+        - pick.POLARITY_COMMENT
+        - pick.POLARITY_METHODS
         - pick.POLARITY_STATUS
         - pick.PickSkippedWarning
         - pick.PickWarning
@@ -268,6 +276,7 @@ reference:
         - pick.seisbench.picks_table
         - pick.seisbench.detections_table
         - pick.seisbench.annotations
+        - pick.seisbench.EXTRA_COLUMNS
     - title: Association
       desc: Phase association, grouping picks into events.
 
@@ -281,6 +290,7 @@ reference:
         - associate.octo.travel_time_table
         - associate.octo.station_tables
         - associate.octo.StationTables
+        - associate.octo.DEFAULTS
         - associate.octo.MissingStationWarning
         - associate.octo.OctoWarning
         - associate.octo.PickSkippedWarning
@@ -302,6 +312,9 @@ reference:
         - locate.hypoinverse.origin_table
         - locate.hypoinverse.CrustModel
         - locate.hypoinverse.layered_model
+        - locate.hypoinverse.DEFAULTS
+        - locate.hypoinverse.REMARKS
+        - locate.hypoinverse.STATUS
         - locate.hypoinverse.HYPOINVERSE_DEFAULTS
         - locate.hypoinverse.DuplicatePickWarning
         - locate.hypoinverse.HypoinverseWarning
@@ -330,6 +343,10 @@ reference:
         - locate.nonlinloc.travel_time_grids
         - locate.nonlinloc.travel_time_angle_grids
         - locate.nonlinloc.pdf_grid
+        - locate.nonlinloc.DEFAULTS
+        - locate.nonlinloc.LIMITS
+        - locate.nonlinloc.REASONS
+        - locate.nonlinloc.STATUS
         - locate.nonlinloc.DROP_REASONS
         - locate.nonlinloc.IGNORE_REASONS
         - locate.nonlinloc.DuplicatePickWarning
@@ -361,6 +378,9 @@ reference:
         - locate.growclust.travel_time_tables
         - locate.growclust.table_grid
         - locate.growclust.TravelTimeTables
+        - locate.growclust.DEFAULTS
+        - locate.growclust.LIMITS
+        - locate.growclust.RESULT_COLUMNS
         - locate.growclust.DifferentialTimeWarning
         - locate.growclust.GridSourceWarning
         - locate.growclust.GrowClustWarning
@@ -387,6 +407,12 @@ reference:
         - locate.hypodd.ph2dt_differential_times
         - locate.hypodd.ph2dt_differential_times_arrays
         - locate.hypodd.travel_times
+        - locate.hypodd.DEFAULTS
+        - locate.hypodd.EVENT_RESULT_COLUMNS
+        - locate.hypodd.LIMITS
+        - locate.hypodd.ORIGIN_COLUMNS
+        - locate.hypodd.PH2DT_STATUS
+        - locate.hypodd.STATUS
         - locate.hypodd.CLUSTER_STATUS
         - locate.hypodd.DataDroppedWarning
         - locate.hypodd.EventSkippedWarning
@@ -441,6 +467,10 @@ reference:
         - source.energy_magnitude
         - source.source_spectrum
         - source.radiation_pattern
+        - source.DEFAULTS
+        - source.LIMITS
+        - source.PHASE
+        - source.STATUS
         - source.ENERGY_STATUS
         - source.LOCAL_STATUS
         - source.SPECTRUM_STATUS
@@ -460,6 +490,9 @@ reference:
         - source.hash.focal_mechanisms_arrays
         - source.hash.takeoff_table
         - source.hash.TakeoffTable
+        - source.hash.DEFAULTS
+        - source.hash.LIMITS
+        - source.hash.STATUS
         - source.hash.DepthClampedWarning
         - source.hash.EventSkippedWarning
         - source.hash.HashWarning
@@ -503,13 +536,20 @@ reference:
         - core.select.phase_kind
         - core.select.missing_stations
         - core.select.seed_ids
+        - core.select.FIRST_ARRIVALS
+        - core.select.NSLC
+        - core.select.PHASE_CODES
+        - core.select.POLARITY_CODES
         - core.tables.stream_ids
+        - core.tables.ESSENTIAL_TIMES
+        - core.tables.PICK_TABLES
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
         - core.traveltime.first_arrival
     - subtitle: Shared warnings
       desc: The kinds of problem every program warns about; each program's warnings subclass SeisWarning and these.
       contents:
+        - core.warnings.MAX_LISTED
         - core.warnings.SeisWarning
         - core.warnings.DepthClampedWarning
         - core.warnings.DuplicatePickWarning

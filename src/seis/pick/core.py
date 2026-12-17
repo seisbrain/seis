@@ -26,20 +26,22 @@ from seis.pick._warnings import (
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
 
-#: Defaults of the parameters left ``None``, from the Rust binding, by
-#: method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
-#: ``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
-#: ``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
-#: ``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
-#: ``delete_long``), ``"phases"``, the phase hint by component, and
-#: ``"polarity"`` (the keywords of `polarity()`).
 DEFAULTS = Defaults(_pick.DEFAULTS)
+"""
+Defaults of the parameters left ``None``, from the Rust binding, by
+method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
+``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
+``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
+``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
+``delete_long``), ``"phases"``, the phase hint by component, and
+``"polarity"`` (the keywords of `polarity()`).
+"""
 
-#: Methods of `characteristic()` and `trigger()`.
 METHODS = tuple(_pick.METHODS)
+"""Methods of `characteristic()` and `trigger()`."""
 
-#: Methods of `polarity()`: ``"pugh"`` and ``"sign"``.
 POLARITY_METHODS = tuple(_pick.POLARITY_METHODS)
+"""Methods of `polarity()`: ``"pugh"`` and ``"sign"``."""
 
 POLARITY_STATUS = MappingProxyType(dict(_pick.POLARITY_STATUS))
 """
@@ -47,17 +49,20 @@ Codes of the ``status`` of `polarity_arrays()` (0: measured) and their
 meanings.
 """
 
-#: Start of the pick comment in which `polarity()` stores the
-#: probabilities of a catalog's picks:
-#: ``"seis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``.
 POLARITY_COMMENT = C.COMMENT_PREFIX
+"""
+Start of the pick comment in which `polarity()` stores the probabilities
+of a catalog's picks: ``"seis.pick.polarity pugh: p_up=0.981234
+p_down=0.018766"``.
+"""
 
-#: Columns of the pick tables after the pick schema of
-#: `seis.core._schema` (``event_id`` left out): ``strength`` (the
-#: method's measure of the pick, see each function), ``end_time`` (the
-#: trigger's end; NaT for pickers) and ``period`` (s, FilterPicker's trigger
-#: band; NaN otherwise).
 EXTRA_COLUMNS = ("strength", "end_time", "period")
+"""
+Columns of the pick tables after the pick schema of `seis.core._schema`
+(``event_id`` left out): ``strength`` (the method's measure of the pick,
+see each function), ``end_time`` (the trigger's end; NaT for pickers)
+and ``period`` (s, FilterPicker's trigger band; NaN otherwise).
+"""
 
 _POLARITY = {1: "positive", -1: "negative", 0: "undecidable"}
 

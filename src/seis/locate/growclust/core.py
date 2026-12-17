@@ -134,10 +134,12 @@ The grid keywords ``tt_dep0`` ... ``tt_ddel`` default to None: the grid of
 `table_grid()` for the events and stations of the call.
 """
 
-#: Largest inputs of a call (more are a ValueError, checked before any
-#: preprocessing): rows of events, stations and differential times, and
-#: bootstrap values (``n_bootstrap`` x number of events).
 LIMITS = MappingProxyType(dict(_growclust.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError, checked before any
+preprocessing): rows of events, stations and differential times, and
+bootstrap values (``n_bootstrap`` x number of events).
+"""
 
 #: Former or original parameter names and the keyword that replaces each.
 _REPLACED = {

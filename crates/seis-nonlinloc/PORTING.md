@@ -211,7 +211,7 @@ Each item gives the original location, the reason, and the test that shows it. `
 
 13. **Random streams.**
     - Original: the global `rand` across all events (`GenEventScatterOcttree`, `GenEventScatterGrid`).
-    - Reason: each event draws from `seis_core::rng::Rng::for_stream(seed, stream)`; Python sets `stream` to a BLAKE2b hash of the event's picks (times, codes and phase hints; `seis.core.tables.stream_ids`), never of resource ids, which ObsPy and associators make at random. Results do not depend on thread count, event order or the rest of the batch. Scatter samples, and sample statistics, differ from the original in their random realization only.
+    - Reason: each event draws from `seis_core::rng::Rng::for_stream(seed, stream)`; Python sets `stream` to a BLAKE2b hash of the event's picks (times, codes and phase hints; `seis.core.tables.stream_ids`), never of resource ids, which ObsPy makes at random. The random draws do not depend on thread count, event order or the rest of the batch (the receiver of a station label, its first pick's, can: `tests/nonlinloc/test_nonlinloc_api.py::test_label_with_receivers_at_two_positions_warns`). Scatter samples, and sample statistics, differ from the original in their random realization only.
     - Tests: `locate::tests::deterministic_across_thread_counts_and_batches`; `tests/nonlinloc/test_nonlinloc_bindings.py::test_thread_count_does_not_change_results`, `tests/nonlinloc/test_nonlinloc_api.py::test_same_event_alone_or_in_a_catalog_gives_the_same_scatter`.
 14. **Stable sorts.** `SortArrivalsTime`, `SortArrivalsIgnore`, `SortArrivalsDist` use `qsort`, which orders ties differently per platform; the port uses stable sorts. Test: `locate::tests::station_counts_and_distances`.
 15. **Epoch times.**

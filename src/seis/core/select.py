@@ -76,18 +76,20 @@ def reference_origins(tables) -> pd.DataFrame:
     return out
 
 
-#: The phase hints (stripped of surrounding whitespace) that count as a
-#: first arrival, and their kind: the bare letter in either case (``P``,
-#: ``p``, ``S``, ``s``), and the capital letter with a crustal-path suffix
-#: ``g``, ``n``, ``b`` or ``*`` in either case (``Pg``, ``Pn``, ``Pb``,
-#: ``P*``, ``PG``...). Every other hint is no first arrival: depth phases
-#: (lowercase-first, ``pP``, ``sP``, ``sS``, also ``pg``), reflected,
-#: multiple and core phases (``PP``, ``PcP``, ``ScS``, ``PKP``), and any
-#: other text (``P1``, ``Lg``). All five programs locate or relate events
-#: from local and regional first arrivals, so those picks are left out.
 FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
     f"{kind}{suffix}": kind for kind in "PS" for suffix in "gnbGNB*"
 }
+"""
+The phase hints (stripped of surrounding whitespace) that count as a
+first arrival, and their kind: the bare letter in either case (``P``,
+``p``, ``S``, ``s``), and the capital letter with a crustal-path suffix
+``g``, ``n``, ``b`` or ``*`` in either case (``Pg``, ``Pn``, ``Pb``,
+``P*``, ``PG``...). Every other hint is no first arrival: depth phases
+(lowercase-first, ``pP``, ``sP``, ``sS``, also ``pg``), reflected,
+multiple and core phases (``PP``, ``PcP``, ``ScS``, ``PKP``), and any
+other text (``P1``, ``Lg``). All five programs locate or relate events
+from local and regional first arrivals, so those picks are left out.
+"""
 
 
 def phase_kind(hints) -> np.ndarray:
@@ -224,10 +226,12 @@ def pick_weights(time_weight) -> np.ndarray:
     return np.where(np.isfinite(w), w, 1.0)
 
 
-#: Integer codes of the phases in every array interface of seis
-#: (``*_arrays`` functions): 0 for P, 1 for S. A program whose original
-#: numbers them otherwise (GrowClust's 1 and 2) converts internally.
 PHASE_CODES = MappingProxyType({"P": 0, "S": 1})
+"""
+Integer codes of the phases in every array interface of seis
+(``*_arrays`` functions): 0 for P, 1 for S. A program whose original
+numbers them otherwise (GrowClust's 1 and 2) converts internally.
+"""
 
 
 def phase_codes(phases) -> np.ndarray:
@@ -243,8 +247,8 @@ def phase_codes(phases) -> np.ndarray:
     return codes.to_numpy(dtype=np.int64)
 
 
-#: Integer codes of pick polarities.
 POLARITY_CODES = {"positive": 1, "negative": -1, "undecidable": 0, "": 0}
+"""Integer codes of pick polarities."""
 
 
 def polarity_codes(polarity) -> np.ndarray:
@@ -417,8 +421,8 @@ def relative_seconds(rows: pd.DataFrame, reference, column: str = "time") -> np.
     return seconds_since(rows[column].to_numpy(), ref_times)
 
 
-#: The channel columns of picks and stations.
 NSLC = ("network", "station", "location", "channel")
+"""The channel columns of picks and stations."""
 
 
 def seed_ids(rows: pd.DataFrame) -> pd.Series:

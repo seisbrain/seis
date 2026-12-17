@@ -53,14 +53,15 @@ A 3D model goes in as travel-time grids, which `seis.locate.nonlinloc.travel_tim
 
 ```{python}
 import seis.locate.nonlinloc as nll
-from seis.core import channel_table, grid
+from seis import core
+from seis.core import grid
 
 ex3 = examples.load("synthetic3d")
 dt3 = ex3.differential_times
 
 # Grids of the stations the differential times use (labels NET_STA_LOC).
 stations = dt3[["network", "station"]].drop_duplicates()
-used = channel_table(ex3.inventory).merge(stations)
+used = core.channel_table(ex3.inventory).merge(stations)
 labels = set(map(grid.station_label, used.network, used.station, used.location))
 grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
 
@@ -178,10 +179,11 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 import numpy as np
 import pandas as pd
 
-from seis.core import channel_table, times
+from seis import core
+from seis.core import times
 
 events = locate.events_table(located)
-stations = channel_table(ex.inventory).drop_duplicates(["network", "station"])
+stations = core.channel_table(ex.inventory).drop_duplicates(["network", "station"])
 event = pd.Index(events["event_id"])
 station = pd.MultiIndex.from_frame(stations[["network", "station"]])
 arrays = dict(

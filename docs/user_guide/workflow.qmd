@@ -142,6 +142,6 @@ mechanisms = result.focal_mechanisms.query("preferred")
 mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```
 
-The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect the dip and rake to differ from the truth by up to the event's fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
+The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
 `core.to_obspy(result)` gives an ObsPy catalog, for example to write QuakeML.

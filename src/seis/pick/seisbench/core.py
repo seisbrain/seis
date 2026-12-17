@@ -13,13 +13,15 @@ from seis.core import tables as T
 from seis.core.times import to_datetime64
 from seis.waveform import Stream, from_obspy, to_obspy
 
-#: Columns of `picks_table()` and `detections_table()` after the pick
-#: schema of `seis.core._schema` (``event_id`` left out): ``strength``
-#: (SeisBench's ``peak_value``, the model's probability), ``start_time``
-#: and ``end_time`` (where the probability rose above and fell below the
-#: trigger thresholds; NaT where SeisBench gives none). ``strength`` and
-#: ``end_time`` mean what they mean in `seis.pick.EXTRA_COLUMNS`.
 EXTRA_COLUMNS = ("strength", "start_time", "end_time")
+"""
+Columns of `picks_table()` and `detections_table()` after the pick
+schema of `seis.core._schema` (``event_id`` left out): ``strength``
+(SeisBench's ``peak_value``, the model's probability), ``start_time``
+and ``end_time`` (where the probability rose above and fell below the
+trigger thresholds; NaT where SeisBench gives none). ``strength`` and
+``end_time`` mean what they mean in `seis.pick.EXTRA_COLUMNS`.
+"""
 
 #: The oldest SeisBench whose ``classify`` returns a ``ClassifyOutput``.
 _MIN_VERSION = (0, 5)

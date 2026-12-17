@@ -1084,6 +1084,21 @@ class TestResults:
             arrival_pick=[0, 1, 1, 2, 3],
         )
         assert again.events["event_id"].tolist() == events
+        assert _digests(out) == [e.rsplit("/", 1)[1] for e in events]
+        # A repeated pick id in an event: EventTables keeps the first (and
+        # warns), and the id is the digest of the picks kept.
+        twice = picks.assign(resource_id=["a", "b", "b", "d"])
+        with pytest.warns(aw.DuplicateWarning):
+            out = T.new_events(
+                "assoc",
+                origins,
+                twice,
+                arrival_origin=[0, 0, 1, 1, 1],
+                arrival_pick=[0, 1, 1, 2, 3],
+            )
+        assert len(out.picks) == 4
+        assert _digests(out) == [e.rsplit("/", 1)[1] for e in out.events["event_id"]]
+        assert out.events["event_id"].iloc[1] != events[1]
         # an origin without an id gets one; no picks give pickless events,
         # which share the digest of no picks
         bare = origins.assign(resource_id="")
@@ -1288,6 +1303,18 @@ class TestResults:
 
 class TestStreamIds:
     """Random streams come from an event's picks, never from resource ids."""
+
+    @pytest.mark.parametrize(
+        "ns", [499, 500, 501, -499, -500, -501, -1500, 2500, 1_700_000_000_000_000_500]
+    )
+    def test_obspy_and_its_pydantic_copy_agree(self, ns):
+        """Pick times in ns (ObsPy) and in us (pydantic, rounded by
+        `to_pydantic`) give one stream, at and around half microseconds."""
+        wid = ev.WaveformStreamID("XX", "S1", "", "HHZ")
+        pick = ev.Pick(time=UTCDateTime(ns=ns), waveform_id=wid, phase_hint="P")
+        cat = obspy.Catalog([ev.Event(picks=[pick])])
+        copy = T.to_pydantic(cat)
+        assert T.stream_ids(T.to_tables(copy)) == T.stream_ids(T.to_tables(cat))
 
     @staticmethod
     def _event(rid=None, order=(0, 1), shift=0.0):
@@ -2510,6 +2537,13 @@ class TestEventStreams:
             self._anonymous(0)
         )
         assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"
+
+
+def _digests(tables) -> list[str]:
+    """The 16 hex digits of each event's stream (the digest of its picks)."""
+    return [
+        int(x).to_bytes(8, "little", signed=True).hex() for x in T.stream_ids(tables)
+    ]
 
 
 def _idless(obj):

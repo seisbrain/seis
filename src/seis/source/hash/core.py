@@ -72,9 +72,11 @@ of `focal_mechanisms()` and `focal_mechanism_inputs()`; the
 ``table_*`` keys of `takeoff_table()`.
 """
 
-#: Largest inputs of a call (more are a ValueError): ``max_events`` events
-#: and ``max_output_rows`` rows of a result table.
 LIMITS = MappingProxyType(dict(_hash.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError): ``max_events`` events
+and ``max_output_rows`` rows of a result table.
+"""
 
 STATUS = {
     0: "mechanism found",
@@ -768,9 +770,11 @@ def focal_mechanisms(
     are checked before the catalog is read. ``catalog`` is not changed; an
     object result shares its unchanged objects (deepcopy it to edit them).
 
-    Each event draws its random numbers from a stream derived from its
-    resource id, so its result does not depend on the other events in the
-    catalog or their order.
+    Each event draws its random numbers from ``seed`` and a stream derived
+    from its picks (`seis.core.tables.stream_ids()`), not from resource
+    ids, so its result does not depend on the other events in the catalog,
+    their order or their ids. (`focal_mechanisms_arrays()` uses each
+    event's position unless given ``stream``.)
 
     ``sp_ratios`` has columns event_id (the event's resource id), network,
     station and sp_ratio (linear, corrected for site effects). With it,

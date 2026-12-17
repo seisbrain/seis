@@ -34,28 +34,29 @@ from seis.source._warnings import (
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
 
-#: Defaults of the parameters left ``None``, from the Rust binding: the
-#: windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
-#: the spectra (``taper_halfwidth``, ``smooth_width`` in decades,
-#: ``freq_min``, ``freq_max`` in Hz, ``motion``), the fits (``density`` in
-#: kg/m³, ``free_surface``, ``radiation_p``, ``radiation_s``,
-#: ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff``
-#: in m, ``weighting``, ``radius_constant``, ``t_star_min``,
-#: ``t_star_max`` in s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and
-#: ``gamma``, ``mw_variability``,
-#: ``max_misfit``, ``energy_freq_min``, ``energy_freq_max`` in Hz), the
-#: averages (``n_iqr``) and local magnitudes (``distance_correction``,
-#: ``ml_window_length`` in s). ``phase`` is the default phase of
-#: `spectra()`.
 DEFAULTS = Defaults({k: v for k, v in _src.DEFAULTS.items() if k != "phase"})
+"""
+Defaults of the parameters left ``None``, from the Rust binding: the
+windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
+the spectra (``taper_halfwidth``, ``smooth_width`` in decades,
+``freq_min``, ``freq_max`` in Hz, ``motion``), the fits (``density`` in
+kg/m³, ``free_surface``, ``radiation_p``, ``radiation_s``,
+``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff`` in
+m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
+s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
+``mw_variability``, ``max_misfit``, ``energy_freq_min``,
+``energy_freq_max`` in Hz), the averages (``n_iqr``) and local
+magnitudes (``distance_correction``, ``ml_window_length`` in s).
+``phase`` is the default phase of `spectra()`.
+"""
 
-#: The phase of `spectra()` by default.
 PHASE = "S"
+"""The phase of `spectra()` by default."""
 
 SPECTRUM_STATUS = MappingProxyType(dict(_src.SPECTRUM_STATUS))
 """Status codes of `spectra()` windows (0 is success)."""
-#: Status codes of `fit_spectra()` (0 is success).
 STATUS = MappingProxyType(dict(_src.FIT_STATUS))
+"""Status codes of `fit_spectra()` (0 is success)."""
 ENERGY_STATUS = MappingProxyType(dict(_src.ENERGY_STATUS))
 """
 Status codes of the radiated energy of `fit_spectra()` (its
@@ -63,8 +64,8 @@ Status codes of the radiated energy of `fit_spectra()` (its
 """
 LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 """Status codes of `local_magnitudes()` amplitudes (0 is success)."""
-#: Size limits of the inputs.
 LIMITS = MappingProxyType(dict(_src.LIMITS))
+"""Size limits of the inputs."""
 
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freq_min", "freq_max", "motion")
 _FIT = (

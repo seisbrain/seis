@@ -19,13 +19,17 @@ from seis.core._relative import dt_table, pick_pairs
 from seis.core._traces import array_rows, rates, split_traces
 from seis.waveform._warnings import MissingWaveformWarning
 
-#: The trace components (last letter of the channel code) correlated for
-#: each phase by default: the vertical for P, the horizontals for S.
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
+"""
+The trace components (last letter of the channel code) correlated for
+each phase by default: the vertical for P, the horizontals for S.
+"""
 
-#: Defaults of the keywords of `correlation_differential_times()` and
-#: `correlation_differential_times_arrays()`, and ``channels``.
 DEFAULTS = Defaults({**_xcorr.DEFAULTS, "channels": dict(CHANNELS)})
+"""
+Defaults of the keywords of `correlation_differential_times()` and
+`correlation_differential_times_arrays()`, and ``channels``.
+"""
 
 CORRELATION_STATUS = MappingProxyType(dict(_xcorr.STATUS))
 """

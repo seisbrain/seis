@@ -120,6 +120,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.inventory` | `from seis import inventory` |
 | `seis.io` | `import seis.io as sio` |
 | `seis.source` | `from seis import source` |
+| `seis.greens` | `from seis import greens` |
 | `seis.pick.seisbench` | `from seis.pick import seisbench` |
 | `seis.core`, `seis.examples`, `seis.locate`, `seis.test` | `from seis import core, examples, locate, test`, then `core.to_tables(...)`, `examples.load()`, `locate.catalog_differential_times(...)` |
 | `seis.core` submodules | by module name: `from seis.core import grid, proj, velocity`, then `proj.Projection(...)` |

@@ -1,0 +1,79 @@
+---
+title: "About Green's-function stores"
+---
+
+Background on `seis.greens`: the store format, its conventions, how seismograms are made from it, and how it is validated. To use it, see [Synthetic seismograms from Green's functions](../user-guide/greens.qmd).
+
+## Based on
+
+- **Store layout:** after the Green's-function databases of Pyrocko's `fomosto` (Heimann et al., 2019) and Instaseis (van Driel et al., 2015): precomputed traces on a grid, read lazily. The format is seis's own (`seis-greens-1`), not compatible with either.
+- **Basis:** the ten moment-tensor and five force traces of a layered medium (the names of Herrmann's Computer Programs in Seismology, Herrmann, 2013), with seis's own signs, below.
+- **Whole space:** the exact solution for a point force and a moment tensor in a homogeneous, isotropic, unbounded medium (Aki and Richards, 2002, eqs. 4.23 and 4.29–4.33), written from the equations.
+
+## Store format
+
+A store is a list of blocks, an index of the blocks, a manifest and a velocity model. A block is a read-only float32 `xarray.DataArray`; in a layered store its dims are `(source_depth, receiver_depth, distance, component, time)`, each axis increasing. Every trace starts at its own time `t0` (a coordinate on the first three dims, s after the origin time); the `time` coordinate is the lag from `t0`, the same for the whole block. Before `t0` the trace is 0; after its last sample it keeps its `static` value (a coordinate on the first four dims), so a trace can stop once the waves have passed.
+
+| Part | Holds |
+|---|---|
+| block attrs | `geometry` (`"layered"` or `"3d"`), `max_frequency` (Hz: the highest frequency the traces are valid to), `quantity` (`"displacement"`), `source` (`"step"`) |
+| `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (NaN where the axis is missing or has one value), the attrs, `components`, `grid_id` (a digest of the block's coordinates, which the ends and steps do not fix for an uneven axis), `shape`, and `location` (where a stored block is) |
+| `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version`, `projection`, `conventions` (`"seis-greens-1"`) and `store_id` |
+| `store.model` | the velocity model: `top` (m, positive down; the first is `-inf` for a whole space), `vp`, `vs` (m/s), `density` (kg/m³), `qp`, `qs` (`inf` without attenuation) |
+
+: Parts of a store {tbl-colwidths="[22,78]"}
+
+The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), so a block is a DASCore `Patch` and a store a `Spool`: `Store.select` takes the same forms (a `(min, max)` range per dim with None or NaN open, an `(n, 2)` array of ranges, and patterns or lists for text attributes). Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
+
+`store_id` is a BLAKE2b digest (16 bytes) of the index (each block's `grid_id` included, `location` not), the model, and the engine, its version, its parameters and the projection: two stores with the same id were made by the same engine with the same parameters on the same grids. It does not hash the trace values.
+
+On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) as xarray writes it, chunked by one source depth and 16 distances. `seis.io.read_greens` opens only the index; a block is read when a selection or a seismogram needs it.
+
+A 3D store has blocks with dims `(receiver_component, source_component, source_z, source_y, source_x, time)` for one station each (attrs `station`, `receiver_x`, `receiver_y`, `receiver_z`), in a projection named in the manifest: the reciprocal layout of 3D strain Green's tensors. seis validates 3D stores (`greens.check`) and stores them, but does not yet make seismograms from them.
+
+## Conventions
+
+All values are SI: m, s, m/s, kg/m³, N·m and N; angles are degrees. Depths are positive down; 3D axes are x east, y north, z up (ENU).
+
+Every trace is the displacement for a **step** source at the origin time: a moment tensor or force that switches on at t = 0 and stays. Other source time functions, and velocity or acceleration, are made from it at retrieval.
+
+The components are Z (up), R (horizontal, away from the source) and T (90° clockwise from R seen from above, ObsPy's `NE->RT`). With the moment tensor $M$ in north, east, down axes ($x$, $y$, $z$; from ObsPy's order $M_{xx} = M_{\theta\theta}$, $M_{yy} = M_{\phi\phi}$, $M_{zz} = M_{rr}$, $M_{xy} = -M_{\theta\phi}$, $M_{xz} = M_{r\theta}$, $M_{yz} = -M_{r\phi}$) and $\phi$ the azimuth from the source to the station,
+
+$$
+\begin{aligned}
+Z &= Z_{SS}\left[\tfrac{1}{2}(M_{xx}-M_{yy})\cos 2\phi + M_{xy}\sin 2\phi\right] + Z_{DS}\left[M_{xz}\cos\phi + M_{yz}\sin\phi\right] \\
+&\quad + Z_{DD}\,\tfrac{1}{6}(2M_{zz}-M_{xx}-M_{yy}) + Z_{EX}\,\tfrac{1}{3}(M_{xx}+M_{yy}+M_{zz}), \\
+T &= T_{SS}\left[\tfrac{1}{2}(M_{xx}-M_{yy})\sin 2\phi - M_{xy}\cos 2\phi\right] + T_{DS}\left[M_{xz}\sin\phi - M_{yz}\cos\phi\right],
+\end{aligned}
+$$
+
+and R as Z with the R traces. So $Z_{SS}$ is the response at $\phi = 0$ to $M_{xx} = -M_{yy} = 1$ N·m, $Z_{DS}$ to $M_{xz} = 1$, $Z_{DD}$ to $M = \mathrm{diag}(-1, -1, 2)$ and $Z_{EX}$ to $M = I$; $T_{SS}$ is the response at $\phi = 0$ to $M_{xy} = -1$ and $T_{DS}$ to $M_{yz} = -1$. For a force $(f_E, f_N, f_U)$ in N, with $F_R = f_N\cos\phi + f_E\sin\phi$ and $F_T = -f_N\sin\phi + f_E\cos\phi$,
+
+$$
+Z = Z_{VF} f_U + Z_{HF} F_R, \qquad R = R_{VF} f_U + R_{HF} F_R, \qquad T = T_{HF} F_T.
+$$
+
+Each sample is the mean of the displacement over its interval, $[t - \Delta t/2,\ t + \Delta t/2]$, rather than its value at $t$: a far-field impulse then keeps its exact area at any sampling, wherever it falls (an arrival on an interval's edge is split between two samples). The mean is a mild low-pass, not an anti-alias filter, so content above `max_frequency` remains in the traces. A store's `max_frequency` is the frequency up to which its traces are valid; the whole-space engine sets it to a tenth of the sampling rate by default.
+
+## Method
+
+`seismograms` finds the grid nodes around each source-station pair (in source depth, receiver depth and distance) in the block that holds them, the highest-rate one where blocks overlap; a point between blocks takes the nearest nodes from both. The whole-space engine's blocks never overlap: each covers one run of consecutive distances at one rate. Traces at other rates than the output are resampled first: low-passed at 0.45 times the new rate (Butterworth, order 8, zero phase) and interpolated with a Lanczos kernel (a = 20), with samples kept before the first and after the last to cover the filter's and the kernel's spread. Interpolation is linear in the three coordinates, with each node's trace aligned on its own `t0` and the result starting at the weighted `t0`. Alignment on `t0` follows the arrivals only when every block starts its traces the same time before them: the whole-space engine starts each trace two samples of the store's lowest rate before its P arrival, and an engine with blocks at several rates should do the same. it is exact at nodes, and close between them when the nodes are less than a quarter of the shortest S wavelength apart (`CoarseStoreWarning` otherwise).
+
+The interpolated basis traces are combined for the moment tensor and force at the pair's azimuth, convolved with the source time function and rotated to ZNE or ZRT. The source time function is integrated over each output interval, as the samples are, so a triangle, boxcar or Brune pulse keeps its exact area; a Brune moment function is $1 - (1 + t/\tau)e^{-t/\tau}$ with $\tau$ = duration/2π, taken as complete after $31\tau$. Velocity and acceleration are central differences of the displacement (`numpy.gradient`). Contributions of several sources are shifted to their origin times (by a Lanczos fractional shift) and summed.
+
+## Validation
+
+- **Whole space against the closed form:** seismograms from a whole-space store at its nodes (`interpolation="nearest"`) match an independent implementation of Aki and Richards (2002, eqs. 4.23 and 4.29) to 1e-6 relative, for arbitrary moment tensors, forces and their sum, at arbitrary azimuths.
+- **Statics:** the static displacement of a force matches Kelvin's solution, and that of a moment tensor the spatial derivative of the force solution.
+- **Polarity:** first motions match ObsPy's far-field radiation pattern (`obspy.imaging.source.farfield`) for moment tensors in ObsPy's order.
+- **Rotation:** ZRT output matches ObsPy's `rotate_ne_rt` of the ZNE output.
+- **Resampling:** for a 1 s triangle source at nodes 1 km and 3 km from it, seismograms from a store at 100 Hz and 50 Hz, resampled to 50 Hz, match those of a 50 Hz store within 0.5 % of the peak; between nodes 2 m apart at 100 Hz and 10 Hz, the P arrival stays at its time. Other source durations and grids are not tested.
+- **Store round trip:** a store written and read back has the same `store_id` and gives identical seismograms.
+- **Thread counts:** results are bit-identical for any number of threads.
+
+## References
+
+- Aki, K., and Richards, P. G. (2002). *Quantitative Seismology*, 2nd ed. University Science Books.
+- Heimann, S., et al. (2019). A Python framework for efficient use of pre-computed Green's functions in seismological and other physical forward and inverse source problems. *Solid Earth*, 10, 1921–1935.
+- Herrmann, R. B. (2013). Computer Programs in Seismology: an evolving tool for instruction and research. *Seismological Research Letters*, 84(6), 1081–1088.
+- van Driel, M., Krischer, L., Stähler, S. C., Hosseini, K., and Nissen-Meyer, T. (2015). Instaseis: instant global seismograms based on a broadband waveform database. *Solid Earth*, 6, 701–717.

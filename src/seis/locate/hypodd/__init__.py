@@ -32,6 +32,9 @@ from seis.locate.hypodd.core import (
     travel_times,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("waldhauser2000", "waldhauser2001")
+
 __all__ = [
     "CLUSTER_STATUS",
     "DEFAULTS",

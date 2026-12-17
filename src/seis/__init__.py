@@ -51,6 +51,7 @@ __getattr__, __dir__ = _lazy.attributes(
     globals(),
     modules=(
         "associate",
+        "citations",
         "core",
         "examples",
         "inventory",
@@ -69,6 +70,9 @@ __getattr__, __dir__ = _lazy.attributes(
         "read_inventory": "seis.inventory",
     },
 )
+
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("seis",)
 
 __all__ = [
     "Inventory",

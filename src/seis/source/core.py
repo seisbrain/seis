@@ -3,7 +3,7 @@ Earthquake source parameters and magnitudes: displacement spectra, Brune
 fits, event averages, peak ground motion and local magnitudes.
 
 Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz;
-angles in degrees). The methods follow SourceSpec (Satriano, 2025);
+angles in degrees). The methods follow SourceSpec (Satriano, 2024);
 `seis.source` documents each formula and difference.
 """
 
@@ -20,6 +20,8 @@ from obspy import Trace
 
 from seis._seis import common
 from seis._seis import source as _src
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
@@ -280,6 +282,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 # -------------------------------------------------------------- conversions
 
 
+@cite("hanks1979", "iaspei2013")
 def moment_magnitude(m0):
     r"""
     Moment magnitude of seismic moments (IASPEI, 2013).
@@ -315,6 +318,7 @@ def moment_magnitude(m0):
     return _elementwise(_src.moment_magnitude, m0)
 
 
+@cite("hanks1979", "iaspei2013")
 def seismic_moment(mw):
     """
     Seismic moment of moment magnitudes, the inverse of
@@ -341,6 +345,7 @@ def seismic_moment(mw):
     return _elementwise(_src.seismic_moment, mw)
 
 
+@cite("choy1995", "choy2012")
 def energy_magnitude(energy):
     r"""
     Energy magnitude of radiated energies (Choy & Boatwright, 1995).
@@ -371,6 +376,7 @@ def energy_magnitude(energy):
     return _elementwise(_src.energy_magnitude, energy)
 
 
+@cite("brune1970", "boatwright1980")
 def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
     r"""
     The source spectrum with whole-path attenuation, in moment-magnitude
@@ -436,6 +442,7 @@ def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
     )
 
 
+@cite("aki2002")
 def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     """
     Absolute far-field radiation pattern coefficients of a double couple
@@ -465,6 +472,7 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     return pd.DataFrame(_src.radiation_pattern(*flat))
 
 
+@cite("kagan1991")
 def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     """
     Kagan angles between double-couple focal mechanisms: the smallest
@@ -506,6 +514,7 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     )
 
 
+@cite("hutton1987", "bakun1984", "iaspei2013")
 def local_magnitude(amplitude, distance, *, distance_correction=None):
     r"""
     Local magnitude of peak Wood-Anderson amplitudes.
@@ -640,6 +649,7 @@ def _spectra_rows(tables, traces, phase, window_length, pre, noise_pre):
     return rows
 
 
+@cite("satriano2024sourcespec")
 def spectra_arrays(
     traces,
     sampling_rate,
@@ -711,6 +721,7 @@ def spectra_arrays(
     )
 
 
+@cite("satriano2024sourcespec")
 def spectra(
     catalog,
     stream,
@@ -966,6 +977,22 @@ def _fit_rows(spec: xr.Dataset) -> pd.DataFrame:
     return table[np.asarray(spec["combined"], dtype=bool)].reset_index(drop=True)
 
 
+@cite(
+    "satriano2024sourcespec",
+    "brune1970",
+    "boatwright1980",
+    "prieto2004",
+    "boore1984",
+    "boatwright2002",
+    "hanks1979",
+    "iaspei2013",
+    "kaneko2014",
+    "madariaga1976",
+    "eshelby1957",
+    "lancieri2012",
+    "boatwright1984",
+    "dibona1988",
+)
 def fit_spectra_arrays(
     frequency,
     signal,
@@ -1062,6 +1089,22 @@ def fit_spectra_arrays(
     return _src.fit_spectra(*f64, **params)
 
 
+@cite(
+    "satriano2024sourcespec",
+    "brune1970",
+    "boatwright1980",
+    "prieto2004",
+    "boore1984",
+    "boatwright2002",
+    "hanks1979",
+    "iaspei2013",
+    "kaneko2014",
+    "madariaga1976",
+    "eshelby1957",
+    "lancieri2012",
+    "boatwright1984",
+    "dibona1988",
+)
 def fit_spectra(
     catalog,
     stations,
@@ -1326,6 +1369,7 @@ def fit_spectra(
 # ----------------------------------------------------------------- averages
 
 
+@cite("satriano2024sourcespec")
 def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     r"""
     Event source parameters: the averages of the station fits, as
@@ -1391,6 +1435,7 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     return out
 
 
+@cite("satriano2024sourcespec")
 def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     """
     Which fits `source_parameters()` averages, parameter by parameter.
@@ -1548,6 +1593,7 @@ def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
             raise ValueError(differ.format(name))
 
 
+@cite("satriano2024sourcespec", "hanks1979", "iaspei2013", "choy1995", "choy2012")
 def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
@@ -1753,6 +1799,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     )
 
 
+@cite("boore2006", "boore2010")
 def horizontal_peaks_arrays(first, second) -> dict[str, np.ndarray]:
     """
     Horizontal combinations of the peaks of pairs of components, as
@@ -1793,6 +1840,7 @@ def _common_span(x: Trace, y: Trace) -> tuple[np.ndarray, np.ndarray] | None:
     return C.data(x)[:n], C.data(y)[:n]
 
 
+@cite("boore2006", "boore2010")
 def horizontal_peaks(stream) -> pd.DataFrame:
     """
     Horizontal peak ground motion of each instrument, as gmprocess
@@ -1850,6 +1898,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 # --------------------------------------------------------- local magnitude
 
 
+@cite("uhrhammer1990", *OBSPY)
 def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
@@ -1905,6 +1954,7 @@ def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
     )
 
 
+@cite("hutton1987", "bakun1984", "iaspei2013", "uhrhammer1990", *OBSPY)
 def local_magnitudes_arrays(
     traces, sampling_rate, trace, start, end, distance, *, distance_correction=None
 ) -> dict[str, np.ndarray]:
@@ -1945,6 +1995,7 @@ def local_magnitudes_arrays(
     )
 
 
+@cite("hutton1987", "bakun1984", "iaspei2013", "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
     stations,

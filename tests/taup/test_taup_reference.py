@@ -180,6 +180,30 @@ def test_obspy_user_models(tmp_path, model):
             _assert_same(a, b, (model, s, d))
 
 
+def test_obspy_fluid_inner_core(tmp_path):
+    """PREM with a fluid inner core: S slowness 0/0 at the centre, where
+    ObsPy's `create_from_vlayer` moves the bottom depth (PORTING.md); the
+    S layers of fluids are not used, so the arrivals agree."""
+    lines, inner = [], False
+    for line in (
+        (Path(obspy.taup.__file__).parent / "data" / "prem.nd").read_text().splitlines()
+    ):
+        inner = inner or line.strip() == "inner-core"
+        fields = line.split()
+        if inner and len(fields) >= 3:
+            fields[2] = "0.0"
+        lines.append(" ".join(fields))
+    path = tmp_path / "fluidcore.nd"
+    path.write_text("\n".join(lines) + "\n")
+    _quiet(build_taup_model, str(path), output_folder=str(tmp_path))
+    ours = TauPyModel(str(path))
+    theirs = obspy.taup.TauPyModel(str(tmp_path / "fluidcore.npz"))
+    for d in (30.0, 100.0, 170.0):
+        a = _quiet(ours.get_travel_times, 100.0, d, ["ttall"])
+        b = _quiet(theirs.get_travel_times, 100.0, d, ["ttall"])
+        _assert_same(a, b, ("fluid core", d))
+
+
 # ----------------------------------------------------------- published tables
 
 

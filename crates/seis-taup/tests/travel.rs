@@ -21,7 +21,7 @@ fn one(model: &Model, s: f64, r: f64, d: f64, phase: &str) -> Vec<seis_taup::Row
         .rows
 }
 
-/// ObsPy 1.4's values (time s, ray parameter s/rad, takeoff and incidence
+/// ObsPy 1.5.2's values (time s, ray parameter s/rad, takeoff and incidence
 /// degrees) for a model, source and receiver depth (km), distance
 /// (degrees) and phase.
 const GOLDEN: &[(&str, f64, f64, f64, &str, f64, f64, f64, f64)] = &[
@@ -503,4 +503,42 @@ fn every_short_phase_name() {
             assert!(tt.rows.iter().all(|row| row.time.is_finite()));
         }
     }
+}
+
+/// Cases where ObsPy 1.5.2 raises (PORTING.md, deviations): a receiver or a
+/// source a nanometre below the surface (`SlownessModelError`: the moved
+/// sample of `split_layer` at layer 0), a receiver a metre above the
+/// centre (`UnboundLocalError` in `evaluate_at_bullen`), and a speed of
+/// 0 km/s (`ZeroDivisionError`).
+#[test]
+fn obspy_failures_are_handled() {
+    let m = builtin("iasp91").unwrap();
+    let near = one(&m, 10.0, 1e-9, 40.0, "P");
+    let at_1e6 = one(&m, 10.0, 1e-6, 40.0, "P");
+    assert!((near[0].time - at_1e6[0].time).abs() < 1e-6);
+    assert!(!one(&m, 1e-9, 0.0, 40.0, "P").is_empty());
+    assert!(travel_times(&m, &[10.0], &[6370.999], &[40.0], &names(&["PKIKP"])).is_ok());
+    for zero in ["0kmps", "0.0kmps"] {
+        let tt = travel_times(&m, &[10.0], &[0.0], &[40.0], &names(&[zero])).unwrap();
+        assert!(tt.rows.is_empty() && tt.skipped[0].1.contains("positive"));
+    }
+}
+
+/// `find_branch` at the centre gives the last branch (ObsPy's gives 1).
+#[test]
+fn the_branch_at_the_centre_is_the_last() {
+    let m = builtin("iasp91").unwrap();
+    let n = m.tau.n_branches();
+    assert_eq!(m.tau.find_branch(m.radius()).unwrap(), n - 1);
+    assert_eq!(m.tau.find_branch(0.0).unwrap(), 0);
+}
+
+/// More than the 100 arrivals of one phase that ObsPy's `calc_time`
+/// buffers hold (PORTING.md).
+#[test]
+fn a_phase_has_any_number_of_arrivals() {
+    let m = builtin("iasp91").unwrap();
+    let rows = one(&m, 0.0, 0.0, 30.0, &"P".repeat(120));
+    assert!(rows.len() > 100, "{}", rows.len());
+    assert!(rows.iter().all(|r| r.time.is_finite()));
 }

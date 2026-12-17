@@ -100,6 +100,9 @@ user_guide:
     contents:
       - hash.qmd
       - source.qmd
+  - section: Synthetics
+    contents:
+      - greens.qmd
   - section: Reference
     contents:
       - cli.qmd
@@ -144,6 +147,9 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+      - section: Synthetics
+        contents:
+          - greens.qmd
   # Benchmarks: timings against the originals, next to About; its pages in
   # docs/benchmarks (numeric prefixes set the sidebar order).
   - title: Benchmarks
@@ -228,11 +234,13 @@ reference:
         - io.read_differential_times
         - io.read_velocity_model
         - io.read_grid
+        - io.read_greens
         - io.write_stations
         - io.write_events
         - io.write_differential_times
         - io.write_velocity_model
         - io.write_grid
+        - io.write_greens
         - io.as_velocity_model
         - io.number_events
         - io.formats
@@ -527,6 +535,32 @@ reference:
         - source.hash.io.read_stations
         - source.hash.io.read_stations_5char
         - source.hash.io.read_velocity
+    - title: Green's functions
+      desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
+      contents:
+        - greens.Store
+        - greens.seismograms
+        - greens.seismograms_arrays
+        - greens.basis_seismograms
+        - greens.basis_seismograms_arrays
+        - greens.source
+        - greens.Source
+        - greens.concat
+        - greens.check
+        - greens.layered_block
+        - greens.rate_groups
+        - greens.wholespace.compute
+        - greens.wholespace.compute_arrays
+        - greens.CONVENTIONS
+        - greens.DEFAULTS
+        - greens.DIMS_3D
+        - greens.FORCE_COMPONENTS
+        - greens.LAYERED_DIMS
+        - greens.MODEL_COLUMNS
+        - greens.MOMENT_COMPONENTS
+        - greens.GreensWarning
+        - greens.CoarseStoreWarning
+        - greens.ShortSourceWarning
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

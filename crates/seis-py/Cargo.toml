@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 seis-core = { path = "../seis-core" }
 seis-dvv = { path = "../seis-dvv" }
+seis-greens = { path = "../seis-greens" }
 seis-growclust = { path = "../seis-growclust" }
 seis-hash = { path = "../seis-hash" }
 seis-hypodd = { path = "../seis-hypodd" }

@@ -50,16 +50,16 @@ KEYS = {
         "at_bound",
         "cc",
         "delay",
-        "dominant_frequency",
+        "default_max_dvv",
         "dvv",
         "dvv_error",
         "intercept",
         "max_dvv",
         "n_windows",
-        "safe_max_dvv",
         "status",
         "used",
         "window_cc",
+        "window_frequency",
         "window_lag",
     ],
     "dtw": ["distance", "dvv", "dvv_error", "intercept", "lag", "shift", "status"],
@@ -68,7 +68,7 @@ KEYS = {
 METHODS = list(PARAMS)
 
 #: The outputs that are one float per call, not arrays.
-SCALARS = {"dominant_frequency", "max_dvv", "safe_max_dvv"}
+SCALARS = {"default_max_dvv", "max_dvv"}
 
 
 def _call(method, reference=R, current=C, **extra):
@@ -234,8 +234,8 @@ def test_fuzz_never_crashes(call):
     assert np.isnan(out["dvv"][~ok]).all()
     assert set(out["status"].tolist()) <= set(wf.DVV_STATUS)
     if method == "wcc":
-        assert out["max_dvv"] == kw.get("max_dvv", out["safe_max_dvv"])
-        assert out["safe_max_dvv"] > 0
+        assert out["max_dvv"] == kw.get("max_dvv", out["default_max_dvv"])
+        assert out["default_max_dvv"] > 0
 
 
 SCRIPT = """

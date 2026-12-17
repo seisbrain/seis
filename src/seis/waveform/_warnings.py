@@ -30,10 +30,10 @@ class DvvWarning(WaveformWarning):
 class CycleSkippingWarning(WaveformWarning):
     """
     A WCC search bound wide enough to reach a correlation peak a whole
-    period away (cycle skipping): ``max_dvv`` times the largest central lag
-    of the windows exceeds half a period at the reference's dominant
-    frequency (see `seis.waveform.wcc()`). The measurement is made as
-    asked; a lower ``max_dvv``, or the default, avoids the risk.
+    period away (cycle skipping): in some window, ``max_dvv`` times its
+    central lag exceeds half a period of the reference's dominant
+    frequency there (see `seis.waveform.wcc()`). The measurement is made as
+    asked; the default ``max_dvv`` lowers the risk.
     """
 
 

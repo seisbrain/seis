@@ -261,7 +261,7 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
     assert bounded["dvv"][0] == pytest.approx(truth, abs=5e-4)
     del params["max_dvv"]
     default = wf.wcc_arrays(reference, current, FS, start_lag=start, **params)
-    assert 0.015 < default["max_dvv"] < 0.02
+    assert default["max_dvv"] < 0.02
     assert default["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 

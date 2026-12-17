@@ -9,7 +9,7 @@
 //! ``check_params(method, **params)`` checks them without data. Current
 //! traces run in parallel on seis's pool; results do not depend on the
 //! number of threads. Outputs are Rust vectors and arrays moved into
-//! numpy.
+//! numpy, and WCC's two per-call bounds as floats.
 
 use numpy::{Ix1, Ix2};
 use pyo3::prelude::*;
@@ -175,10 +175,9 @@ fn mwcs_py<'py>(
 
 /// dv/v by WCC. Returns a dict of ``dvv``, ``dvv_error``, ``intercept``,
 /// ``cc``, ``n_windows`` and ``status`` (one per current trace),
-/// ``window_lag`` (one per window), ``delay``, ``window_cc``,
-/// ``at_bound`` and ``used`` (traces x windows), and the floats
-/// ``max_dvv`` (searched), ``safe_max_dvv`` and ``dominant_frequency``
-/// (Hz).
+/// ``window_lag`` and ``window_frequency`` (one per window), ``delay``,
+/// ``window_cc``, ``at_bound`` and ``used`` (traces x windows), and the
+/// floats ``max_dvv`` (searched) and ``default_max_dvv``.
 #[pyfunction(name = "wcc")]
 #[pyo3(signature = (reference, current, sampling_rate, start_lag, _debug_input_addresses=false, **params))]
 fn wcc_py<'py>(
@@ -196,8 +195,8 @@ fn wcc_py<'py>(
     let input = w.input(&mut a, sampling_rate, start_lag)?;
     let m = detach(py, || wcc(&input, &p))?.map_err(value_error)?;
     let out = columns!(py, m; dvv, dvv_error, intercept, cc, n_windows, status,
-        window_lag, array delay, array window_cc, array at_bound, array used,
-        scalar max_dvv, scalar safe_max_dvv, scalar dominant_frequency)
+        window_lag, window_frequency, array delay, array window_cc, array at_bound, array used,
+        scalar max_dvv, scalar default_max_dvv)
     .into_dict();
     a.attach(&out)?;
     Ok(out)

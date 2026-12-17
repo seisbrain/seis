@@ -364,6 +364,9 @@ def p_times(
 
         vp = vp * _EARTH_RADIUS / (_EARTH_RADIUS - bottom)
         top, sd, rd = flat(top), flat(sd), flat(rd)
+    # TODO(first-p): use the shared Rust `seis_greens::traveltime::first_p`
+    # (head waves above and below, fast lids included) once hspec96's PR
+    # #29 lands, so every engine starts its windows from the same arrival.
     # vs is not used for P; layered_model needs it positive.
     model = layered_model(top, vp, 0.5 * vp)
     out = np.empty((len(sd), len(rd), len(d)))

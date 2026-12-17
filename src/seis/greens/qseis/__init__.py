@@ -20,6 +20,9 @@ from seis.greens.qseis.core import (
     p_times,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("wang1999",)
+
 __all__ = [
     "COMPONENTS",
     "DEFAULTS",

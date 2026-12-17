@@ -556,6 +556,11 @@ fn run(
     )?;
     // The traces are integrated from the start of the window, so an
     // arrival before it would be lost and offset every sample.
+    // TODO(first-p): check against the first P arrival of the shared
+    // `seis_greens::traveltime::first_p` (direct ray and head waves above
+    // and below, fast lids included) once hspec96's PR #29 moves it into
+    // `crates/seis-greens`; the straight path only catches starts that
+    // are certainly late.
     for (r, t) in distances.iter().zip(&t0) {
         let latest = structure.straight_p_time(*r);
         if *t > latest {

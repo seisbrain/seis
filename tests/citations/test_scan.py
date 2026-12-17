@@ -113,6 +113,9 @@ def test_every_statement_kind(project):
         (49, f"{hypo}.locate_arrays"),
         (59, f"{hypo}.REMARKS"),  # a default value
         (73, f"{hypo}.origin_table"),  # declared global in a nested function
+        (82, f"{hypo}.CrustModel"),  # annotations
+        (82, f"{hypo}.REMARKS"),
+        (84, f"{hypo}.locate"),  # the comprehension's own hypo hides nothing here
     }
     assert found == expected
 

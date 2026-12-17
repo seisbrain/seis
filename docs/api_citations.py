@@ -21,8 +21,6 @@ def references(path: str) -> str | None:
     if len(objs) != path.count(".") + 1:
         return None
     obj = objs[-1]
-    if not (inspect.isfunction(obj) or inspect.isclass(obj) or callable(obj)):
-        return None
     if inspect.isclass(obj) and issubclass(obj, (Warning, Exception)):
         return None
     refs = [r for r in citations.of(path) if r.key != _bib.SEIS]

@@ -98,6 +98,8 @@ class _Bound(ast.NodeVisitor):
     def visit_Lambda(self, node):
         pass
 
+    visit_ListComp = visit_SetComp = visit_GeneratorExp = visit_DictComp = visit_Lambda
+
     def visit_ExceptHandler(self, node):
         if node.name:
             self.names.add(node.name)
@@ -282,8 +284,12 @@ class Analyzer:
             for dec in node.decorator_list:
                 self.expr(dec, env)
             args = node.args
-            for default in [*args.defaults, *args.kw_defaults]:
-                self.expr(default, env)
+            every = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+            every += [a for a in (args.vararg, args.kwarg) if a is not None]
+            for part in [*args.defaults, *args.kw_defaults, node.returns]:
+                self.expr(part, env)
+            for arg in every:
+                self.expr(arg.annotation, env)
             if self.marimo and _is_marimo_cell(node):
                 self.cells.append((node, self.cell))
             else:

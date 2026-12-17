@@ -89,6 +89,11 @@ def outer(flag=hypo.REMARKS):
         return missing
 
     return inner, declared, undeclared
+
+
+def comprehension_only(model: hypo.CrustModel, *rest: int) -> hypo.REMARKS:
+    names = [hypo for hypo in range(2)]
+    return hypo.locate, names
 """,
     "imports.py": """\
 # Every form of import of seis (see test_scan.py for the expected uses).

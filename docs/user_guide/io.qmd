@@ -68,6 +68,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
 | `hypodd.inp` | 1D velocity models | only with `format="hypodd.inp"` |
+| `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; gradients need `gradient_step=` (m); for travel times give the path to [`seis.taup`](taup.qmd), which keeps the file's profile and core |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs=` |

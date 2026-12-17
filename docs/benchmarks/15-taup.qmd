@@ -1,0 +1,59 @@
+---
+title: "TauP"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
+```
+
+seis against ObsPy 1.5.2's `obspy.taup` on iasp91, ak135 and PREM: getting the models ready, building them from their model files, and a table of first P and S times over distances up to 100 degrees and 100 source depths.
+
+ObsPy loads the tau models it ships prebuilt; seis builds them from the model files on first use. ObsPy computes the table one distance and depth at a time with `get_travel_times`; seis computes the whole grid in one call.
+
+seis also fixes 6 failures of ObsPy's TauP; see [Differences from ObsPy](../about/taup.qmd#differences-from-obspy).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("taup"))
+print(bp.slower("taup"))
+print(bp.problems("taup"))
+```
+
+## Load models
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "taup", "load")
+```
+
+## Build models
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "taup", "build")
+```
+
+## Travel-time table
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "taup", "table")
+```
+
+[Raw timings (taup.csv)](data/taup.csv)

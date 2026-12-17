@@ -1,0 +1,91 @@
+---
+title: "TauP"
+---
+
+`seis.taup` computes the travel times, ray parameters, takeoff and incidence angles of any seismic phase in a spherical 1D model, as ObsPy's TauP does [@crotwell1999; @krischer2015], and the tables and grids of first arrivals that other programs take. Background, validation and licence: [About TauP](../about/taup.qmd).
+
+## Travel times of a catalog
+
+```{python}
+from seis import examples, taup
+
+ds = examples.make_synthetic()
+tt = taup.travel_times(ds.catalog, ds.inventory, "iasp91", phases=["p", "P", "s", "S"])
+print(tt[["station", "distance", "phase", "travel_time", "takeoff_angle"]].head(4))
+```
+
+- **Result:** one row per event, station and arrival, by time: `distance` (m along the model's surface), `phase`, `time` (the arrival as a datetime), `travel_time` (s), `ray_parameter` (s/m), `takeoff_angle` (degrees from the downward vertical), `incidence_angle` (degrees from the vertical at the receiver), `purist_distance` and `purist_name`.
+- **Phases:** any TauP name (`P`, `pP`, `PcP`, `PKiKP`, `Pdiff`, `P'P'`, `4kmps`, `Pv410p`, ...) or group (`ttp`, `tts`, `ttbasic`, `ttall`, the default). A phase the model cannot have is left out with a `PhaseSkippedWarning`.
+- **Positions:** sources at their reference origin (depths above sea level at the surface, with a `DepthClampedWarning`), receivers at their elevation less burial depth, below the surface only when below sea level.
+
+## Arrays of depths and distances
+
+```{python}
+import numpy as np
+
+distance = np.radians([30.0, 60.0, 90.0]) * 6371000.0  # degrees to m on iasp91
+r = taup.travel_times_arrays(10000.0, distance, phases=["P", "S"])
+print(r["index"], r["phase"].to_pylist(), r["time"].round(2))
+```
+
+Inputs broadcast together; the result has one entry per arrival, with `index` the query it belongs to.
+
+## Tables and grids for other programs
+
+`travel_time_table` holds the first arrival of each label's phases on a grid of distance by source depth, with its ray parameter and angles:
+
+```{python}
+table = taup.travel_time_table(
+    ds.model,
+    phases={"P": ["p", "P", "Pn"], "S": ["s", "S", "Sn"]},  # first of these
+    grid_spacing=1000.0, max_distance=150000.0, max_depth=30000.0,
+)
+print(table.time.sel(phase="P", distance=50000.0, depth=10000.0).item())
+```
+
+| Program | Use |
+|---|---|
+| Octo | `octo.TravelTimeTable.from_times(table.time.sel(phase="P").values, table.time.sel(phase="S").values, 1000.0)` as the velocity model |
+| NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
+
+`travel_time_grids` gives one `TIME2D` grid per station and phase, the table's times at the station's depth. NonLinLoc needs grids that reach the far corners of its search from every station: keep `max_distance` (default 300 km) beyond them.
+
+## Choose a model
+
+| `velocity_model` | Model |
+|---|---|
+| `"iasp91"`, `"ak135"`, `"prem"` (the default is iasp91) | bundled, built on first use |
+| path of a `.nd` or `.tvel` file | TauP's model files, read as written (`taup.io.read_nd`, `taup.io.read_tvel`) |
+| path of another 1D model file, or a layered model (`velocity.layered_model`) | constant layers on a planet of 6371 km, the last layer down to the centre |
+
+A layered model has no core, so core phases do not arrive in it; use a TauP model file for them.
+
+## Run ObsPy code
+
+ObsPy scripts run with their import changed:
+
+```{python}
+from seis.taup.compat import TauPyModel  # in place of: from obspy.taup import TauPyModel
+
+model = TauPyModel(model="ak135")
+arrivals = model.get_travel_times(source_depth_in_km=55.0, distance_in_degree=67.0,
+                                  phase_list=["P", "pP", "S"])
+print(arrivals)
+```
+
+`TauPyModel`, `Arrivals` and `Arrival` keep ObsPy's arguments and units (km, degrees, s/rad).
+
+## Coming from ObsPy
+
+| ObsPy 1.5.2 | `seis.taup` |
+|---|---|
+| km, degrees, s/rad | m, m along the surface, s/m; `seis.taup.compat` keeps ObsPy's |
+| one call per distance and depth | arrays and whole tables in one call, in parallel |
+| `P'P'` refused | read as `PKPPKP` |
+| prints "Error with this phase, skipping it" | `PhaseSkippedWarning` |
+| `get_ray_paths`, `get_pierce_points`, planet flattening | not yet: use `obspy.taup` |
+| built-in models jb, 1066a, herrin, sp6, ... | iasp91, ak135 and PREM; others from their `.nd`/`.tvel` files |
+
+Details: [About TauP](../about/taup.qmd).
+
+## References

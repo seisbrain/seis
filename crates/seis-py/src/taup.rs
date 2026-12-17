@@ -76,7 +76,11 @@ impl PyModel {
         iocb: Option<f64>,
     ) -> PyResult<Self> {
         let mut a = Addresses::new(false);
-        let (d, p, s) = (a.view(&depth, "depth")?, a.view(&vp, "vp")?, a.view(&vs, "vs")?);
+        let (d, p, s) = (
+            a.view(&depth, "depth")?,
+            a.view(&vp, "vp")?,
+            a.view(&vs, "vs")?,
+        );
         let profile = Profile {
             depth: d.iter().map(|&x| km(x)).collect(),
             vp: p.iter().map(|&x| km(x)).collect(),
@@ -240,15 +244,35 @@ fn columns<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let rows = &tt.rows;
     let c = Columns::new(py);
-    c.put("index", rows.iter().map(|r| r.index as i64).collect::<Vec<_>>())?;
+    c.put(
+        "index",
+        rows.iter().map(|r| r.index as i64).collect::<Vec<_>>(),
+    )?;
     let phase: Vec<&str> = rows.iter().map(|r| tt.names[r.phase].as_str()).collect();
     c.put_str("phase", &phase)?;
     c.put("time", rows.iter().map(|r| r.time).collect::<Vec<_>>())?;
-    c.put("ray_parameter", rows.iter().map(|r| ray_param(r.ray_param)).collect::<Vec<_>>())?;
-    c.put("takeoff_angle", rows.iter().map(|r| r.takeoff_angle).collect::<Vec<_>>())?;
-    c.put("incidence_angle", rows.iter().map(|r| r.incident_angle).collect::<Vec<_>>())?;
-    c.put("purist_distance", rows.iter().map(|r| dist(r.purist_dist)).collect::<Vec<_>>())?;
-    let purist: Vec<&str> = rows.iter().map(|r| tt.purist_names[r.purist_name].as_str()).collect();
+    c.put(
+        "ray_parameter",
+        rows.iter()
+            .map(|r| ray_param(r.ray_param))
+            .collect::<Vec<_>>(),
+    )?;
+    c.put(
+        "takeoff_angle",
+        rows.iter().map(|r| r.takeoff_angle).collect::<Vec<_>>(),
+    )?;
+    c.put(
+        "incidence_angle",
+        rows.iter().map(|r| r.incident_angle).collect::<Vec<_>>(),
+    )?;
+    c.put(
+        "purist_distance",
+        rows.iter().map(|r| dist(r.purist_dist)).collect::<Vec<_>>(),
+    )?;
+    let purist: Vec<&str> = rows
+        .iter()
+        .map(|r| tt.purist_names[r.purist_name].as_str())
+        .collect();
     c.put_str("purist_name", &purist)?;
     let out = c.into_dict();
     let skipped = PyList::empty(py);

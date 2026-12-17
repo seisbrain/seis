@@ -22,6 +22,7 @@ bibliography:
   - bib/pyocto.bib
   - bib/waveform.bib
   - bib/seisbench.bib
+  - bib/hspec96.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -101,6 +102,9 @@ user_guide:
     contents:
       - hash.qmd
       - source.qmd
+  - section: Green's functions
+    contents:
+      - hspec96.qmd
   - section: Reference
     contents:
       - cli.qmd
@@ -143,6 +147,9 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+      - section: Green's functions
+        contents:
+          - hspec96.qmd
   # Benchmarks: timings against the originals, next to About; its pages in
   # docs/benchmarks (numeric prefixes set the sidebar order).
   - title: Benchmarks
@@ -514,6 +521,12 @@ reference:
         - source.hash.io.read_stations
         - source.hash.io.read_stations_5char
         - source.hash.io.read_velocity
+    - title: Green's functions
+      desc: Stores of basis traces for synthetic seismograms, computed by wavenumber integration in layered models (hspec96).
+      contents:
+        - greens.hspec96.compute
+        - greens.hspec96.compute_arrays
+        - greens.hspec96.DEFAULTS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

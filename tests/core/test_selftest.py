@@ -39,6 +39,7 @@ REQUIRED = {
     "FilterPicker",
     "polarity",
     "SeisBench conversions",
+    "TauP travel times",
     "Octo association",
     "Hypoinverse location",
     "NonLinLoc location",

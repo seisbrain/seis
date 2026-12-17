@@ -1,95 +1,203 @@
 ---
-title: "About the shared methods"
+title: "Conventions"
 ---
 
-The rules every program in seis shares: the notation of the equations in these notes, where receivers are, how catalog uncertainties become standard deviations, the 1D first-arrival travel time, and the differential time table of the relocation programs. The units, names and inputs every program shares are in [Key concepts](../user-guide/basics.qmd), its units in [Names and units](../user-guide/basics.qmd#names-and-units).
+The conventions every public interface of seis follows: units, positions, angles, components, signs, times, uncertainties, names and the data model. This page is the rule; a docstring, a guide or an about note that disagrees with it is a bug. Two kinds of interface follow another program's conventions instead ([below](#compat)): modules named `compat`, and `seis.test.reference`, which runs the original programs. [Key concepts](../user-guide/basics.qmd) has the short version; [About the shared methods](shared_methods.qmd) the methods behind some of these rules (the receiver position, uncertainty conversion, differential times).
 
-## Notation
+Each rule says what it applies to, gives an example and names the code that implements it, where one function does.
 
-Every about note writes its equations with these symbols and defines each again where it uses it.
+## Units
 
-| Symbol | Meaning | Unit |
-|----|------------|----|
-| $\mathbf{x}$ | hypocentre $(x, y, z)$: east, north, depth below sea level | m |
-| $t_0$ | origin time | s |
-| $t_k$ | observed arrival time of pick $k$ | s |
-| $T_k(\mathbf{x})$ | predicted travel time to the receiver of pick $k$ | s |
-| $r_k$ | travel-time residual, $t_k - t_0 - T_k(\mathbf{x})$ | s |
-| $\mathrm{dt}_k^{12}$ | differential travel time at the receiver of pick $k$, event 1 minus event 2 (`dt`) | s |
-| $w_k$ | weight (dimensionless unless the note says otherwise) | |
-| $\sigma$ | standard deviation | unit of its quantity |
-| $v$, $v_P$, $v_S$ | velocity | m/s |
-| $\Delta$ | epicentral distance | m |
-| $R$ | hypocentral distance | m |
-| $f$, $\omega = 2\pi f$ | frequency | Hz, rad/s |
-| $\Delta t$ | sample interval | s |
-| $u(t)$, $U(f)$ | a trace and its Fourier transform | |
-| $M_0$ | seismic moment | N·m |
-| $f_c$ | corner frequency | Hz |
-| $t^*$ | attenuation time | s |
-| $\rho$, $\beta$ | density, S velocity at the source | kg/m³, m/s |
-| $\phi$, $i$ | azimuth (clockwise from north), takeoff angle (from the downward vertical) | degrees |
+| Quantity | Unit | Applies to | Example | Code |
+|---|---|---|---|---|
+| Length: distance, depth, elevation, x, y, location error | m | keywords and `DEFAULTS`, catalogs and event tables, `_tables` and `_arrays` inputs and outputs, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_distance=120000.0)` | |
+| Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(st, "classic", sta=0.5, lta=10.0)` | |
+| Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
+| Slowness | s/m | keywords and arrays | | |
+| Density | kg/m³ | keywords | `source.fit_spectra(..., density=2700.0)` | |
+| Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
+| Energy | J | radiated energy | | `seis.source.energy_magnitude` |
+| Stress | Pa | stress drop | | `seis.source.source_parameters` |
+| Frequency | Hz | keywords and arrays | `freq_min=0.5` | |
+| Force | N | point forces | | |
+| Ground motion | m, m/s, m/s² | instrument-corrected traces and peak ground motion | `st = st.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
+| Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
+| Magnitude, ratio, weight, correlation coefficient | dimensionless | | | |
 
-Vectors and matrices are bold; $\log_{10}$ and $\ln$ are the decimal and natural logarithms.
+: {tbl-colwidths="[18,10,30,24,18]"}
 
-## Receiver elevation
+- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
+- **Docstrings state the unit** of every physical quantity they take or return: `max_distance : float` "(m)".
+- **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` and an origin quality's `minimum_distance`, `maximum_distance` and `median_distance` are in degrees, a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
+- **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
 
-A receiver is placed at the elevation of its channel less the channel's burial depth (`seis.core.stations.receiver_elevation`):
+## Geography and position
 
-$$
-e_r = e - d,
-$$
+| Quantity | Rule | Applies to | Example | Code |
+|---|---|---|---|---|
+| Latitude, longitude | degrees on WGS84; longitude in [-180, 180) where seis wraps it | catalogs, station tables, keywords, arrays | `latitude=40.1` | `seis.core.geo.gps2dist_azimuth` |
+| Elevation | m above sea level | stations and channels (`elevation`), `depth_datum` | `elevation=1520.0` | |
+| Depth of a source or a model point | m below sea level, positive down | origins, velocity models and grids (`depth`), keywords | `depth=8000.0` is 8 km below sea level; `-500.0` is 500 m above it | |
+| Channel `depth` | m below the ground surface (burial), as StationXML | channel tables | a borehole sensor at `depth=150.0` | `seis.core.stations.channel_table` |
+| Receiver position | the channel's elevation less its burial depth, $e_r = e - d$; its depth below sea level is $-e_r$ | every program that uses receiver elevations | `elevation=1520.0, depth=150.0` puts the receiver at 1370 m | `seis.core.stations.receiver_elevation` |
+| Epicentral and hypocentral distance | m, whatever the geometry: seis's own on the WGS84 ellipsoid (or the 6371 km sphere where the docstring says so); a program's as the original computes it (Hypoinverse's map projection, NonLinLoc's rectangular frame), as its about note says | keywords, arrays, tables (not QuakeML's degrees, above) | | `seis.core.geo.gps2dist_azimuth` |
 
-where $e$ is the channel's `elevation` (m above sea level) and $d$ its `depth` below the surface (m; missing counts as 0, while a missing elevation gives NaN). The receiver's depth below sea level, on the depth axis of velocity models and grids, is $z_r = -e_r = d - e$. This is the receiver coordinate that seis passes to Hypoinverse, NonLinLoc, GrowClust, HypoDD and PyOcto (programs with one position per station take that of the station's first channel); how each solver uses it differs, as its note says: Hypoinverse's layered and table models ignore it, GrowClust with a velocity model puts the stations at a common datum, HypoDD raises receivers below its model top to that top, and PyOcto's 1D tables correct the travel time for it. `seis.source` takes the hypocentral distance from the receiver, with a missing elevation counted as sea level there:
+### Local Cartesian coordinates
 
-$$
-R = \sqrt{\Delta^2 + (z + e_r)^2},
-$$
+| Axis | Rule | Example | Code |
+|---|---|---|---|
+| x | m east of the projection origin, for a projection without a rotation | | `seis.core.proj.Projection.to_xy` |
+| y | m north of the projection origin, for a projection without a rotation; a rotation r turns both axes r counter-clockwise, so north lies r clockwise from y (NonLinLoc's and GrowClust's convention) | `SIMPLE 0 0 30`: y points to azimuth 330, x to 60 | `seis.core.proj.Projection.to_xy` |
+| z | m up, where an interface names a vertical axis; a depth is named `depth` (m below sea level, positive down), as on the depth axis of seis's grids and velocity models | a 3D model on dims `(x, y, depth)` | `seis.core.velocity.velocity_grid`, `seis.core.grid.make_grid` |
 
-where $z$ is the source depth below sea level (m) and $\Delta$ the epicentral distance (m). HASH's takeoff tables end at the velocity model's first depth instead, where the rays arrive.
+A grid or 3D model names its projection in its `projection` attribute when it has one (`seis.core.grid.projection_of`; `seis.core.proj.as_projection` reads one); a grid without one is in an unnamed local frame. NonLinLoc's `TRANS NONE` is the identity: it takes degrees as its km, so x is 1000 times the longitude, not a distance east. The equations of the about notes write a hypocentre as $(x, y, z)$ with $z$ its depth ([notation](shared_methods.qmd#notation)).
 
-## Uncertainties as standard deviations
+### Datum
 
-seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (Hypoinverse, NonLinLoc, magnitudes), 95 % for HypoDD's errors (1.96 standard deviations) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
+A `depth` is measured from sea level in every catalog, table, model and grid. Where a program measures from somewhere else, the quantity says so in its name or docstring, and the event's `depth` stays below sea level:
 
-$$
-\sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
-$$
+| Program | Its datum | What seis takes and returns |
+|---|---|---|
+| Hypoinverse, layered and table models | the model top hangs at each event's depth datum, the mean elevation of its closest stations; gradient models are below sea level | `depth` below sea level, with `model_depth` (below the model top) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depth`, `trial_model_depth`), a layered model's own depths and the archive's `header_depth` are below the model top; [Depth datum](../user-guide/hypoinverse.qmd#depth-datum) |
+| GrowClust with a velocity model | stations at a common datum, `datum` (m above sea level) | `depth` below sea level; the depth axis of its travel-time tables is below `datum` |
+| HypoDD | receivers below the model top are raised to it | `depth` below sea level |
+| `seis.greens` (once its store lands, PR #28) | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
 
-where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty.
+## Angles
 
-## First-arrival travel time in a 1D model
+| Angle | Rule | Applies to | Example | Code |
+|---|---|---|---|---|
+| Azimuth | degrees clockwise from north, from the source (or point 1) toward the receiver (or point 2); in [0, 360) where seis computes it, as given where the user gave it; `gps2dist_azimuth`'s back azimuth is in [0, 360], as ObsPy's | arrivals' `azimuth`, keywords, arrays | a station due east is at 90 | `seis.core.geo.gps2dist_azimuth` |
+| Back azimuth | the azimuth from the receiver toward the source | `rotate("NE->RT", back_azimuth=...)`, picks' `backazimuth` | | `seis.core.geo.gps2dist_azimuth` |
+| Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
+| Takeoff azimuth | the azimuth in which the ray leaves the source, where it differs from the geographic one (3D models) | arrivals' `takeoff_azimuth` | | `seis.locate.nonlinloc.locate` |
+| Incidence angle | degrees from the vertical at the receiver: 0 for a ray arriving straight up from below, as TauP's | no seis function returns one yet | | |
+| Strike, dip, rake | Aki & Richards: strike clockwise from north in [0, 360), the fault dipping to the right of the strike direction (right-hand rule), dip in [0, 90] from the horizontal, rake in (-180, 180] from the strike direction in the fault plane, positive for the hanging wall moving up | focal mechanisms' nodal planes (`strike_1`, `dip_1`, `rake_1`, ...), keywords | strike 30, dip 60, rake 90: a thrust | `seis.examples.double_couple_tensor` |
+| Principal axes | azimuth (as above) and plunge (degrees down from the horizontal) of each axis, in the order T, P, N, as QuakeML's `PrincipalAxes` | focal mechanisms' `t_azimuth`, `t_plunge`, `t_length`, `p_...`, `n_...` | | |
+| Error ellipse axes | azimuth and dip (degrees down from the horizontal) of each axis | locators' `error_axis_azimuth`, `error_axis_dip` | | `seis.locate.hypoinverse.locate_arrays` |
 
-`seis.core.traveltime.first_arrival` gives the travel time and takeoff angle of the first arrival through the constant-velocity layers of a 1D model (flat earth), from a source at depth $z_s$ to a receiver at depth $z_r \le z_s$, both on the model's depth axis (m below sea level; give $z_r = -e_r$ for a receiver at elevation $e_r$, 0 by default). The source must not be above the model's first depth; for a receiver above it, the first layer reaches up to the receiver, as in NonLinLoc's travel-time grids. The layers between them, cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$ (m/s). The direct wave has the ray parameter $p$ (s/m) that reaches the epicentral distance $\Delta$,
+## Components and polarity
 
-$$
-\Delta = \sum_j \frac{h_j\, p\, v_j}{\sqrt{1 - p^2 v_j^2}}, \qquad T_\mathrm{direct} = p\,\Delta + \sum_j h_j \frac{\sqrt{1 - p^2 v_j^2}}{v_j},
-$$
+| Rule | Applies to | Example | Code |
+|---|---|---|---|
+| ZNE: Z up, N north, E east; channel codes end in their component letter (`HHZ`) | traces and `channel` codes | `st.select(component="Z")` | |
+| ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated traces | a source due north: R points south, T west | `seis.Stream.rotate` (ObsPy's code) |
+| First-motion polarity: up on a Z trace is compression and `"positive"`, down `"negative"`, neither `"undecidable"` | picks' `polarity` (QuakeML), polarity pickers | `pick.polarity(st, picks)` writes `"positive"` for a first motion up | `seis.core.select.POLARITY_CODES` (`"positive"` 1, `"negative"` -1, `"undecidable"` and `""` 0) |
 
-found by 200 bisections of $[0, (1 - 10^{-12})/v_\mathrm{max}]$, or $p = 1/v_\mathrm{max}$ if the rays of that interval do not reach $\Delta$; it leaves the source upward at $i = 180^\circ - \arcsin(p\,v_s)$, with $v_s$ the velocity of the layer at the source. At $\Delta = 0$ it is $T = \sum_j h_j / v_j$ and $i = 180^\circ$; with source and receiver at one depth, $T = \Delta / v$ along the faster of the two layers there and $i = 90^\circ$.
+## Moment tensors and forces
 
-The head wave along a layer $n$ of velocity $v_n$, along its top at or below the source, or along its bottom at or above a buried receiver, counts when every layer its two legs cross is slower than $v_n$ and $\Delta$ is at least the critical distance $\sum_j h_j \tan i_j$ over both legs, $\sin i_j = v_j / v_n$:
+| Quantity | Rule | Applies to | Example |
+|---|---|---|---|
+| Moment tensor in catalogs | QuakeML's `Tensor`: `m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m, with r up, t south, p east | `MomentTensor.tensor` of ObsPy catalogs (kept as given in event tables) | an explosion of 1e15 N·m is `m_rr = m_tt = m_pp = 1e15`, the rest 0 |
+| Moment tensor in seis's own interfaces | **not decided yet**: see the open decision below | | |
+| Force | N, in the components east, north, up (E, N, Z) | the coming `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
 
-$$
-T_n = \frac{\Delta}{v_n} + \sum_{j \in \mathcal{S}} h_j \sqrt{v_j^{-2} - v_n^{-2}} + \sum_{j \in \mathcal{R}} h_j \sqrt{v_j^{-2} - v_n^{-2}},
-$$
+`seis.examples.double_couple_tensor` returns a 3 × 3 tensor in north, east, down coordinates (Aki & Richards' frame) for the examples; it predates this page and is listed for the decision below.
 
-where $\mathcal{S}$ are the layer pieces between the source and the refracting interface and $\mathcal{R}$ those between the receiver and it; a layer above the source and a receiver at the surface lies in both, which gives the familiar $2h_j$. The first arrival is the smallest of $T_\mathrm{direct}$ and the $T_n$; a head wave leaves the source at $i = \arcsin(v_s / v_n)$ downward, $180^\circ - \arcsin(v_s/v_n)$ upward, or $90^\circ$ from a source on the interface. The function serves the example data and the tests as a ray tracer independent of the programs'.
+::: {.callout-note}
+## Open decision
 
-## Differential times
+seis-defined interfaces that take or return a moment tensor (the `_arrays` layers, the coming `greens.source(moment_tensor=...)`) follow one order, chosen before they are released: QuakeML's r, t, p order everywhere, or east, north, up everywhere with QuakeML converted at the catalog boundary.
+:::
 
-GrowClust and HypoDD read one table of differential times ([the columns](../user-guide/io.qmd#differential-times)). Its `dt` is the travel time of a phase at a station from event 1 minus that from event 2. From catalog picks (`seis.locate.catalog_differential_times`), with pick times $t_k^{1}$, $t_k^{2}$ and origin times $t_0^{1}$, $t_0^{2}$ of the two events' reference origins,
+## Time
 
-$$
-\mathrm{dt}_k = (t_k^{1} - t_0^{1}) - (t_k^{2} - t_0^{2}),
-$$
+| Rule | Applies to | Example | Code |
+|---|---|---|---|
+| UTC | every absolute time | | |
+| `obspy.UTCDateTime` | ObsPy catalogs and traces (`stats.starttime`) | `pick.time` | |
+| `datetime64[ns]`, timezone-naive UTC, NaT when missing | event tables and the tables seis builds; a file reader keeps a coarser unit where the file's dates need it (GrowClust's readers: `datetime64[us]`), and a column the caller passed in comes back as given | `tables.picks["time"]` | `seis.core.tables.EventTables` |
+| float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a trace's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
+| A sample's time | the first sample at `stats.starttime`, sample $k$ at `starttime + k * delta` (ObsPy's) | | `seis.Trace.times` |
+| Durations and windows | s, relative to the time they follow from | `pick.refine(st, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
 
-each travel time exact to the nanosecond before it becomes a float; event 1 is the one that comes first in the catalog. The pairs are the events within `max_separation` (m, straight line) of each other with the same phase picked at the same station (the first pick of a station and phase in an event counts), and the weight is $(\lvert w_k^{1} \rvert + \lvert w_k^{2} \rvert)/2$ of the picks' weights, as HypoDD's ph2dt forms it (checked against the ph2dt program, not its manual). A table from elsewhere (`seis.locate.check_differential_times`, cross-correlation times of `seis.waveform.correlation_differential_times`) follows the same sign, which is HypoDD's dt.cc `DT = T1 - T2` [@waldhauser2001, p. 20] and GrowClust's `tdif_fmt` 12. Where the optional `origin_time_correction` $\delta t_\mathrm{OTC}$ is given (HypoDD's dt.cc OTC, a correction to the catalog's origin times), every program uses $\mathrm{dt}_k - \delta t_\mathrm{OTC}$, applied once; catalog times have none. The relocation programs minimise, each in its own norm, the double difference [@waldhauser2000, eq. 4]
+## Signs of derived quantities
 
-$$
-\mathrm{d}r_k^{12} = (\mathrm{dt}_k - \delta t_\mathrm{OTC}) - \big(T_k(\mathbf{x}_1) + \delta t_0^{1} - T_k(\mathbf{x}_2) - \delta t_0^{2}\big),
-$$
+| Quantity | Rule | Applies to | Code |
+|---|---|---|---|
+| Travel-time residual | observed − predicted: $r_k = t_k - t_0 - T_k(\mathbf{x})$; positive for a late arrival | arrivals' `time_residual`, every `pick_residual` and `residual` column | every locator |
+| Differential time | event 1 − event 2: $\mathrm{dt} = (t^1_k - t^1_0) - (t^2_k - t^2_0)$, HypoDD's `DT = T1 - T2` | differential time tables (`dt`), GrowClust, HypoDD | `seis.locate.catalog_differential_times` |
+| Origin-time correction | subtracted from `dt` once, by the program that reads the table (the table keeps `dt` as given) | the `origin_time_correction` column | GrowClust, HypoDD |
+| Cross-correlation lag | the delay of waveform 2 behind waveform 1 at the correlation peak, positive when the second arrives later: the time to add to pick 2 to align it with pick 1, so that $\mathrm{dt} = T_1 - T_2 - \mathrm{lag}$ | `lag` of the correlation functions | `seis.waveform.correlation_differential_times` |
+| dv/v | positive for a velocity increase, the current waves arriving earlier: stretching fits $u(t) = u_\mathrm{ref}(t\,(1 + \varepsilon))$ and reports dv/v $= \varepsilon$; a time shift (MWCS's and WCC's `delay`, DTW's `shift`) is positive when the current waveform arrives later, and those methods report dv/v $= -$ the slope of the shift with lag (the same as $\varepsilon$ for small changes) | `dvv` of every dv/v method | `seis.waveform.stretching`, `seis.waveform.mwcs`, `seis.waveform.wcc`, `seis.waveform.dtw` |
+| Station delay | added to the predicted travel time (the same as subtracted from the pick time); an arrival's `time_correction` is its delay | `delays=` of `hypo.locate` and `nll.locate`; Octo's station residuals | `seis.locate.hypoinverse.locate` |
+| Moment magnitude | $M_w = \tfrac{2}{3}(\log_{10} M_0 - 9.1)$, $M_0$ in N·m (IASPEI 2013's form of Hanks & Kanamori, 1979) | every Mw | `seis.source.moment_magnitude`, `seis.source.seismic_moment` |
 
-the observed minus the predicted travel-time difference, where $T_k(\mathbf{x}_1)$ and $T_k(\mathbf{x}_2)$ are the predicted travel times (s) from the two hypocentres to the receiver and $\delta t_0^{1}$, $\delta t_0^{2}$ the changes (s) of the two origin times from the catalog's.
+## Uncertainties
 
-## References
+| Rule | Applies to | Example | Code |
+|---|---|---|---|
+| In the unit of the quantity | every uncertainty | a depth uncertainty in m | |
+| One standard deviation unless a confidence level says otherwise | uncertainties in catalogs, tables and arrays | | |
+| The confidence level, in %, beside every uncertainty that is not one standard deviation: QuakeML's `confidence_level` in catalogs and tables, the docstring for arrays | HypoDD's 95 % errors, GrowClust's 50 % bootstrap MAD of depth and time | `origin.depth_errors.confidence_level == 95.0` | |
+| A program that needs a standard deviation converts a stated level as a Gaussian's central interval; 68.27 % (as catalogs round it) or no level is one standard deviation | | | [About the shared methods](shared_methods.qmd#uncertainties-as-standard-deviations) |
+
+## Names and identifiers
+
+| Name | Rule | Example | Code |
+|---|---|---|---|
+| Seed id | `NET.STA.LOC.CHA`; columns `network`, `station`, `location`, `channel`, `""` for an empty location | `"UW.SEP..HHZ"` | `seis.core.select.seed_ids`, `seis.core.select.NSLC` |
+| Station key | the station code, or `NET.STA` where several networks of the stations use the code (a bare code is then refused) | `delays=[("SEP", "P", 0.1)]`; `("UW.SEP", "P", 0.1)` where CC also has an SEP | `seis.locate.hypoinverse.locate` |
+| Phase | as picked (`Pg`, `Sn`); the first arrivals that programs use are `seis.core.select.FIRST_ARRIVALS`, each P or S | `"Pg"` is a P | `seis.core.select.phase_kind` |
+| Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id; a repeat gets `#2`, `#3`), `smi:local/seis/method/<program>` for a program's method (a method of a program, such as a picker's, adds its name); ids the user gave are kept | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
+| Columns of the shared tables | obsplus's names (`picks_to_df`, `arrivals_to_df`, `events_to_df`) in event tables; `network`, `station`, `location`, `channel`, `latitude`, `longitude`, `elevation`, `depth` in station tables; `event_id_1`, `event_id_2`, ..., `dt`, `weight` in differential time tables | | `seis.core.EventTables`, `seis.core.channel_table`, `seis.locate.check_differential_times` |
+| Original names | a keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse's `dxfix` | |
+
+## Data model
+
+The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/main/AGENTS.md); what users rely on:
+
+| Rule | Example | Code |
+|---|---|---|
+| No function changes its input, and there is no `inplace=` | `st = st.filter(...)` | |
+| Trace data is read-only and cannot be replaced (`tr.data = x` raises); new data makes a new trace. Trace stats are immutable | `tr = tr.replace_stats(station="ABC")`; `seis.Trace(data=x, header=tr.stats)` | `seis.Trace.replace_stats`, `seis.Trace` |
+| Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
+| A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
+| Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
+| Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |
+
+## Green's functions
+
+This section applies from the first release of `seis.greens`, which is not in seis yet. It fixes its conventions now so that stores written by any engine agree.
+
+| Rule | Example |
+|---|---|
+| A stored trace is displacement for a step source: m per N·m of moment (m per N for a force) | |
+| Basis components for layered models: `ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX` (vertical strike-slip, vertical dip-slip, 45° dip-slip, explosion) and the forces `ZVF RVF ZHF RHF THF` | |
+| Components ZRT as [above](#components-and-polarity): Z up, R away from the source, T 90° clockwise from R seen from above | |
+| 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
+| 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame | |
+| Forces in N, components east, north, up | `force=(0.0, 0.0, -1e9)`: 1e9 N downward |
+
+## Where other conventions apply {#compat}
+
+| Interface | Its conventions | Example |
+|---|---|---|
+| A module named `compat` (`seis.associate.octo.compat` today) | the original's interface and conventions (PyOcto's km and km/s), which its module docstring says | `import seis.associate.octo.compat as pyocto` |
+| `seis.test.reference` | the original programs' files and units, which it runs as oracles | |
+| A program's file readers and writers (`<program>.io`) | the file's own text format; the values they hand seis callers and take from them follow this page ([Units](#units)) | `hdd.io.read_dt_cc` |
+| A `legacy_*` switch | changes behaviour (reproduces the original's bugs), never conventions | `legacy_hash_v12=True` |
+
+Every other public interface follows this page without exception. A change to a convention changes this page first.
+
+## Known departures
+
+Where seis does not follow this page yet. Each is open for a decision; none is a rule.
+
+| Interface | Departure |
+|---|---|
+| `sio.read_grid`, `sio.write_grid` | NonLinLoc grid values stay in the grid type's units (`attrs["units"]`: km/s for `VELOCITY`, s/km for `SLOWNESS`, km for `DEPTH` and `LENGTH`, ...; `PROB_DENSITY`, `LIKELIHOOD` and angle grids have none); coordinates are m, and `sio.read_velocity_model` converts to m/s |
+| `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
+| `wf.cluster`, `wf.cluster_arrays` | `lag` is the shift of trace 2's start time, the opposite sign of the cross-correlation lag |
+| `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
+| `grow.relocate` | the horizontal uncertainty states no confidence level |
+| `hdd.relocate` | the uncertainty ellipse is labelled 95 % but covers about 85 % |
+| `nll.locate` with pick uncertainties at a stated confidence level; `pick.polarity` | the level is ignored: the uncertainty is taken as one standard deviation |
+| `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
+| `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
+| `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
+| `examples.double_couple_tensor`, `examples.radiation` | a 3 × 3 tensor in north, east, down |
+| `examples.make_synthetic`, `hash.io` phase readers | ids `smi:local/synthetic/...` and `smi:local/hash/...` |
+| `core.EventTables` and `core.to_catalog` filling missing ids | no program segment: a row without an id gets `smi:local/seis/<kind>/<uuid>`, an event without one `smi:local/seis/event/<digest>`, and an origin or magnitude derived from an events summary `smi:local/seis/origin/<event_id>` or `smi:local/seis/magnitude/<event_id>` (the same event id from two sources gives the same origin id) |
+| `pick` `ar_aic` (`lta_s`, ...), `source` `radiation_s` | `_s` names the S phase but reads as seconds |
+| `wf` dv/v `freqmin`, `freqmax` | `source` spells the same concept `freq_min`, `freq_max` |

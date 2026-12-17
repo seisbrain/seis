@@ -107,7 +107,8 @@ def response_spectrum(
     -------
     numpy.ndarray
         The complex128 response, one-dimensional for one ``Response``, else
-        one row per response.
+        one row per response, as ObsPy computes it: the response's output
+        units per unit of ``output`` ground motion.
 
     Raises
     ------

@@ -142,14 +142,22 @@ def shifted_pair(shift: float, *, noise=0.02, n=600, at=3.0, freq=5.0, seed=0):
 
 
 def dataset_with_waveforms(
-    *, n_events=5, n_stations=8, pick_noise=0.03, noise=0.05, seed=3
+    *,
+    n_events=5,
+    n_stations=8,
+    pick_noise=0.03,
+    noise=0.05,
+    seed=3,
+    seconds=40.0,
+    rates=None,
 ):
     """
     A synthetic catalog (`seis.examples.make_synthetic`) and event
     waveforms in which every arrival is a wavelet at its exact time (a P
     wavelet on HHZ, an S wavelet on HHN and HHE), with picks that are the
     exact arrivals plus Gaussian noise of ``pick_noise`` s (data noise
-    ``noise`` times the wavelet peak). Returns the
+    ``noise`` times the wavelet peak), ``seconds`` long, sampled at ``RATE``
+    or at ``rates[k]`` for event ``k``. Returns the
     noisy catalog, the stream, the exact catalog and the inventory.
     """
     data = examples.make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
@@ -157,11 +165,12 @@ def dataset_with_waveforms(
     noisy = exact.copy()
     rng = np.random.default_rng(seed)
     st = obspy.Stream()
-    for ev in exact:
+    for k, ev in enumerate(exact):
         origin = ev.preferred_origin() or ev.origins[-1]
         start = origin.time - 5.0
-        n = int(40 * RATE)
-        t = np.arange(n) / RATE
+        rate = (rates or {}).get(k, RATE)
+        n = int(seconds * rate)
+        t = np.arange(n) / rate
         by_station: dict[str, dict] = {}
         for pick in ev.picks:
             arr = pick.time - start
@@ -177,7 +186,7 @@ def dataset_with_waveforms(
                     "network": "XX",
                     "station": sta,
                     "channel": f"HH{comp}",
-                    "sampling_rate": RATE,
+                    "sampling_rate": rate,
                     "starttime": start,
                 }
                 st.append(obspy.Trace(x, header=header))

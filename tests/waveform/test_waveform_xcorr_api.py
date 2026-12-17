@@ -236,13 +236,14 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
     """A pair of traces at 100 and 40 Hz is measured with the faster one
     resampled to 40 Hz, not skipped (Green River: 114 pairs of 100 and
     40 Hz records); the input stream is unchanged."""
-    noisy, st, exact, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
+    # Each event's records sampled from the wavelets at its own rate, for
+    # 40.02 s: 4002 samples at 100 Hz are 1600.8 at 40 Hz, which Fourier
+    # resampling to 1600 samples (ObsPy's) would stretch by 18 ms.
+    noisy, mixed, exact, _ = dataset_with_waveforms(
+        noise=0.0, pick_noise=0.03, seconds=40.02, rates={0: 40.0}
+    )
     first = str(noisy[0].resource_id)
-    start = noisy[0].preferred_origin().time - 5.0
-    mixed = st.copy()
-    for k, tr in enumerate(mixed):
-        if tr.stats.starttime == start:
-            mixed[k] = tr.copy().resample(40.0)
+    assert {tr.stats.sampling_rate for tr in mixed} == {40.0, 100.0}
     before = [tr.copy() for tr in mixed]
     with warnings.catch_warnings():
         warnings.simplefilter("error", wf.MissingWaveformWarning)
@@ -258,8 +259,8 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
     m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
     mixed_rows = (m["event_id_1"] == first) | (m["event_id_2"] == first)
     assert mixed_rows.sum() > 10
-    # within a tenth of a 40 Hz sample
-    assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.0025
+    # within a twentieth of a 40 Hz sample
+    assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.00125
     assert (m.loc[mixed_rows, "cc"] > 0.9).all()
 
 

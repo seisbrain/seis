@@ -370,10 +370,12 @@ def correlation_differential_times(
     Notes
     -----
     Two traces of a pair at different sampling rates are compared at the
-    slower rate: the faster one is resampled to it (`seis.Trace.resample`,
-    Fourier resampling with a Hann window, which filters out what the
-    slower rate cannot hold), so a 100 Hz and a 40 Hz record are
-    measured at 40 Hz. Filter the stream first for a narrower band.
+    slower rate: the faster one is resampled to it (low-passed at 0.45
+    times the slower rate by a zero-phase Butterworth filter of order 8,
+    then interpolated at the slower rate's sample times from its own first
+    sample, Lanczos with a = 20), so a 100 Hz and a 40 Hz record are
+    measured at 40 Hz with no time shift. Filter the stream first for a
+    narrower band.
 
     For each pair, the window from ``pre`` before to ``post`` after the
     pick of event 1 (rounded to whole samples around the pick's nearest
@@ -542,10 +544,9 @@ def _common_rates(traces: list, times: np.ndarray, pairs: tuple):
     trace_2, index_2, pick_1, pick_2)``: the rows of ``traces`` and the
     picks' sample positions (one column per component) and the picks
     (rows of ``times``, ns). Where a pair's two rates differ, the faster
-    trace is resampled to the slower rate (Fourier resampling,
-    `seis.Trace.resample`, whose Hann window filters out what the slower
-    rate cannot hold) and the pick's sample found again in it; the
-    resampled traces follow ``traces`` in the data returned.
+    trace is resampled to the slower rate (`_at_rate()`) and the pick's
+    sample found again in it; the resampled traces follow ``traces`` in
+    the data returned.
     """
     data = [np.ascontiguousarray(tr.data, dtype=np.float64) for tr in traces]
     rates = [float(tr.stats.sampling_rate) for tr in traces]
@@ -566,17 +567,31 @@ def _common_rates(traces: list, times: np.ndarray, pairs: tuple):
             if rates[k] == rate:
                 continue
             if (k, rate) not in resampled:
-                # a copy: an ObsPy trace resamples in place
-                data.append(
-                    np.ascontiguousarray(
-                        traces[k].copy().resample(rate).data, dtype=np.float64
-                    )
-                )
+                data.append(_at_rate(data[k], rates[k], rate))
                 rates.append(rate)
                 resampled[k, rate] = len(data) - 1
             trace[r, j] = resampled[k, rate]
             index[r, j] = (times[pick] - starts[k]) * rate / 1e9
     return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
+
+
+def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
+    """
+    ``data`` (sampled at ``rate``) at the slower ``new_rate``, from its
+    first sample: low-passed below the new Nyquist frequency (zero-phase
+    Butterworth, so no time shift) and interpolated (Lanczos) at the new
+    sample times. Fourier resampling (ObsPy's ``resample``) would stretch
+    a record whose length is not a whole number of new samples.
+    """
+    from obspy.signal.interpolation import lanczos_interpolation
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(8, 0.45 * new_rate, fs=rate, output="sos")
+    mean = data.mean()
+    smooth = sosfiltfilt(sos, data - mean) + mean
+    n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
+    out = lanczos_interpolation(smooth, 0.0, 1.0 / rate, 0.0, 1.0 / new_rate, n, a=20)
+    return np.ascontiguousarray(out, dtype=np.float64)
 
 
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:

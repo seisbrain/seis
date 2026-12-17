@@ -288,6 +288,39 @@ fn whole_space_basis() {
     }
 }
 
+/// A band far below the sampling rate (10 samples per period at
+/// `max_frequency`) in a window 6 periods long: padded to
+/// `MIN_WINDOW_PERIODS`, the damping undone after the band limit hardly
+/// weights the impulse, and every sample keeps within 2 % of each trace's
+/// peak (1.68 % at most; 1.62 % with 1024 periods, 6.2 % unpadded) even
+/// with strong `aliasing_suppression`.
+#[test]
+fn narrow_bands_in_short_windows_keep_their_shape() {
+    let (dt, n, fmax) = (0.1, 60, 1.0);
+    for aliasing_suppression in [0.1, 0.01] {
+        let params = Params {
+            filter_surface_effects: 1,
+            max_frequency: Some(fmax),
+            aliasing_suppression,
+            ..Params::default()
+        };
+        let errors = whole_space_errors(
+            &params,
+            Smoothing::Band(fmax),
+            &[(10000.0, 4000.0), (4000.0, 10000.0)],
+            &[3000.0, 8000.0],
+            dt,
+            n,
+        );
+        for (what, err) in errors {
+            assert!(
+                err < 0.02,
+                "{aliasing_suppression} {what}: {err:.4} of the peak"
+            );
+        }
+    }
+}
+
 #[test]
 fn band_is_flat_then_a_half_cosine() {
     assert_eq!(crate::band(0.0, 2.0), 1.0);
@@ -707,6 +740,30 @@ fn invalid_requests() {
         let err = message(result.unwrap_err());
         assert!(err.contains(want), "{err} lacks {want}");
     }
+    // Sample intervals whose frequencies over- or underflow.
+    for (dt, legacy_qseis, want) in [
+        (1.25e307, false, "out of range"),
+        (1.25e307, true, "out of range"),
+        (1e-320, false, "too small"),
+        (1e-320, true, "out of range"),
+    ] {
+        let params = Params {
+            t_start: -6e307,
+            legacy_qseis,
+            ..p
+        };
+        let err = compute(
+            &m,
+            &[100.0],
+            &[0.0],
+            &[500.0],
+            &[0],
+            Sampling { dt, n: 10 },
+            &params,
+        );
+        let err = message(err.unwrap_err());
+        assert!(err.contains(want), "{dt} {legacy_qseis}: {err}");
+    }
     let too_many = compute(
         &m,
         &[1e3],
@@ -745,10 +802,12 @@ fn invalid_requests() {
             &[0],
             Sampling { dt: 1e-3, n: 64 },
             &Params {
-                // every trace starts before its P wave (0.354 s, 1430.56 s)
+                // every trace starts before its P wave (0.354 s, 1430.56 s),
+                // damped so little that the far window keeps its precision
                 t_start: 0.2,
                 t_reduce: 7000.0,
                 wavenumber_sampling: 100.0,
+                aliasing_suppression: 0.999,
                 ..params
             },
         )
@@ -1131,7 +1190,8 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     .unwrap();
     let (zs, zr, r) = (6000.0, 6000.0, 40000.0);
     let direct = r / 5000.0;
-    let first = first_p_times(&model, &[zs], &[zr], &[r], &Params::default()).unwrap()[[0, 0, 0]];
+    let first =
+        first_p_times(&model, &[zs], &[zr], &[r], &Params::default(), None).unwrap()[[0, 0, 0]];
     // down 4 km to the lid and back at 5 km/s, 40 - 2 × 4 tan(θ) km at 7.5
     let c = (1.0 / 5000.0_f64.powi(2) - 1.0 / 7500.0_f64.powi(2)).sqrt();
     assert!(
@@ -1156,7 +1216,32 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     };
     let err = message(run(0.5 * (first + direct)).unwrap_err());
     assert!(err.contains("before its first P arrival"), "{err}");
-    assert!(run(first - 1.0).is_ok());
+    let long = run(first - 1.0).unwrap();
+    // A window that ends before the direct wave holds the head wave alone:
+    // the layers are kept down to the ends (the original keeps them only
+    // for arrivals from below and finds no wave).
+    let short = compute(
+        &model,
+        &[zs],
+        &[zr],
+        &[r],
+        &[0],
+        Sampling { dt: 0.05, n: 40 },
+        &Params {
+            t_start: first - 1.0,
+            ..Params::default()
+        },
+    )
+    .unwrap();
+    let a = long.data.slice(ndarray::s![0, 0, 0, 0, ..40]);
+    let b = short.data.slice(ndarray::s![0, 0, 0, 0, ..]);
+    let peak = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(peak > 0.0);
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+    assert!(diff < 1e-3 * peak, "{diff} of {peak}");
     // QSEIS itself does not check.
     let legacy = Params {
         t_start: 0.5 * (first + direct),
@@ -1179,13 +1264,69 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
         flat_earth: true,
         ..Params::default()
     };
-    let err = first_p_times(&model, &[4e6], &[0.0], &[r], &flat).unwrap_err();
+    let err = first_p_times(&model, &[4e6], &[0.0], &[r], &flat, None).unwrap_err();
     assert!(message(err).contains("half the Earth's radius"));
-    let err = first_p_times(&model, &[-1.0], &[0.0], &[r], &flat).unwrap_err();
+    let err = first_p_times(&model, &[-1.0], &[0.0], &[r], &flat, None).unwrap_err();
     assert!(message(err).contains("source_depths"));
     let slow = Model::from_layers(&[0.0], &[1e-300], &[0.0], &[1000.0], &[100.0], &[0.0]).unwrap();
-    let err = first_p_times(&slow, &[0.0], &[0.0], &[1e10], &flat).unwrap_err();
+    let err = first_p_times(&slow, &[0.0], &[0.0], &[1e10], &flat, None).unwrap_err();
     assert!(message(err).contains("not finite"));
+}
+
+/// With a sample interval, the first P times are those of the sublayers
+/// a run at it computes with, so a window starting exactly one period
+/// before them is accepted and a microsecond later refused, in a gradient
+/// model and a flattened one.
+#[test]
+fn first_p_times_are_the_runs() {
+    let gradient = Model::new(
+        &[0.0, 30000.0, 30000.0],
+        &[5000.0, 7000.0, 8000.0],
+        &[2900.0, 4000.0, 4600.0],
+        &[2600.0, 3000.0, 3300.0],
+        &[500.0, 500.0, 800.0],
+        &[250.0, 250.0, 400.0],
+    )
+    .unwrap();
+    let sampling = Sampling { dt: 0.1, n: 200 };
+    let (zs, r) = (20000.0, 50000.0);
+    for (model, flat_earth) in [(&gradient, false), (&crust(), true)] {
+        let params = Params {
+            flat_earth,
+            ..Params::default()
+        };
+        let tp = first_p_times(model, &[zs], &[0.0], &[r], &params, Some(sampling.dt)).unwrap()
+            [[0, 0, 0]];
+        let coarse = first_p_times(model, &[zs], &[0.0], &[r], &params, None).unwrap()[[0, 0, 0]];
+        assert!((tp - coarse).abs() < 0.01 * tp, "{tp} {coarse}");
+        let lead = MIN_LEAD_PERIODS / (MAX_FREQUENCY_FRACTION / sampling.dt);
+        let run = |t_start: f64| {
+            compute(
+                model,
+                &[zs],
+                &[0.0],
+                &[r],
+                &[0],
+                sampling,
+                &Params { t_start, ..params },
+            )
+        };
+        assert!(run(tp - lead).is_ok());
+        let err = message(run(tp - lead + 1e-6).unwrap_err());
+        assert!(err.contains("before its first P arrival"), "{err}");
+    }
+    let err = first_p_times(
+        &crust(),
+        &[0.0],
+        &[0.0],
+        &[1.0],
+        &Params::default(),
+        Some(0.0),
+    );
+    assert!(message(err.unwrap_err()).contains("dt must be"));
+    let many: Vec<f64> = (0..1000).map(f64::from).collect();
+    let err = first_p_times(&crust(), &many, &many, &many, &Params::default(), None);
+    assert!(matches!(err, Err(QseisError::TooLarge { .. })));
 }
 
 #[test]
@@ -1209,7 +1350,7 @@ fn far_and_large_requests() {
     };
     let err = compute(&m, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &wavelet).unwrap_err();
     assert!(message(err).contains("longer than the window"));
-    for (fmax, want) in [(2.6, "half the Nyquist"), (0.05, "one frequency step")] {
+    for (fmax, want) in [(2.6, "half the Nyquist"), (1e-4, "one frequency step")] {
         let band = Params {
             max_frequency: Some(fmax),
             ..p
@@ -1219,8 +1360,9 @@ fn far_and_large_requests() {
     }
 }
 
-/// A window long after the origin with strong damping overflows the
-/// undamping: an error, not NaN traces.
+/// A window long after the origin with strong damping would amplify
+/// rounding errors beyond the traces (here by e^387) when the damping is
+/// undone: an error, not garbage or NaN traces.
 #[test]
 fn overflowing_windows_fail() {
     let params = Params {
@@ -1241,7 +1383,7 @@ fn overflowing_windows_fail() {
     )
     .unwrap_err();
     let err = message(err);
-    assert!(err.contains("non-finite"), "{err}");
+    assert!(err.contains("amplify rounding errors by e^386.8"), "{err}");
 }
 
 #[test]
@@ -1327,7 +1469,7 @@ fn leads_of_a_period_keep_the_step() {
     let (zs, zr) = (6000.0, 4000.0);
     let r = [8000.0, 15000.0];
     let moments: Vec<usize> = (0..10).collect();
-    let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params).unwrap();
+    let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params, None).unwrap();
     let run = |lead: f64| {
         let starts = tp.mapv(|t| t - lead);
         compute_with_starts(
@@ -1367,19 +1509,21 @@ fn leads_of_a_period_keep_the_step() {
 /// The wavenumber sum repeats the source every 2π/dk; with dk from the
 /// largest source-receiver distance, not the largest distance, an
 /// explosion 10 km below receivers 4 km away keeps its static
-/// displacement within 1 % (QSEIS's dk, `legacy_qseis`: 11 % low).
+/// displacement within 1 %. QSEIS's dk (the same run with the wavenumber
+/// sampling scaled by r / hypot(r, dz), so that only dk changes) leaves it
+/// 11 % low.
 #[test]
 fn deep_sources_under_near_receivers_keep_the_static() {
     let fmax = 5.0;
     let (zs, zr, r) = (10000.0, 0.0, [4000.0]);
     let ex = component_indices(&["ZEX"]).unwrap();
-    let run = |legacy: bool| {
+    let run = |wavenumber_sampling: f64| {
         let params = Params {
             filter_surface_effects: 1,
-            legacy_qseis: legacy,
+            wavenumber_sampling,
             ..Params::default()
         };
-        let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params).unwrap();
+        let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params, None).unwrap();
         let starts = tp.mapv(|t| t - 4.0 / fmax);
         let (dt, n) = (0.25 / fmax, 201);
         let out = compute_with_starts(
@@ -1396,8 +1540,9 @@ fn deep_sources_under_near_receivers_keep_the_static() {
         let end = out.t0[[0, 0, 0]] + (n - 1) as f64 * dt;
         out.static_[[0, 0, 0, 0]] / expected("ZEX", r[0], zr - zs, end, Smoothing::Band(fmax))
     };
-    let ours = run(false);
+    let ws = Params::default().wavenumber_sampling;
+    let ours = run(ws);
     assert!((ours - 1.0).abs() < 0.01, "{ours}");
-    let legacy = run(true);
-    assert!(legacy < 0.92, "{legacy}");
+    let qseis_dk = run(ws * r[0] / r[0].hypot(zs - zr));
+    assert!(qseis_dk < 0.92, "{qseis_dk}");
 }

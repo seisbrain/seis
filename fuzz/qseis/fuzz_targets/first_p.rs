@@ -16,7 +16,8 @@ fuzz_target!(|data: &[u8]| {
     let sources = b.points(-10.0, 2e4);
     let receivers = b.points(-10.0, 5e3);
     let distances = b.points(-10.0, 1e7);
-    let Ok(times) = first_p_times(&model, &sources, &receivers, &distances, &params) else {
+    let dt = b.bool().then(|| b.f64(0.0, 1.0));
+    let Ok(times) = first_p_times(&model, &sources, &receivers, &distances, &params, dt) else {
         return;
     };
     assert_eq!(

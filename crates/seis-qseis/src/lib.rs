@@ -83,6 +83,27 @@ pub fn band(f: f64, max_frequency: f64) -> f64 {
 /// one (`tests::leads_of_a_period_keep_the_step`).
 pub const MIN_LEAD_PERIODS: f64 = 1.0;
 
+/// The shortest span, in periods of [`Output::max_frequency`], over which
+/// a run is damped and transformed (not with [`Params::legacy_qseis`]): a
+/// shorter window is padded to it (up to `MAX_PADDED_SAMPLES`). The band
+/// limit applies at real frequencies to spectra damped by `exp(-α t)`, `α
+/// = ln(1 / aliasing_suppression) / span`, so once the damping is undone
+/// the band-limited impulse is weighted by `exp(α t)` and loses its zero
+/// phase. Over 128 periods the whole-space traces of a band at a tenth of
+/// the sampling rate in a 6 s window keep within 1.7 % of their peaks with
+/// `aliasing_suppression` 0.1 and 0.01, against 1.6 % without damping and
+/// 6 % unpadded (`tests::narrow_bands_in_short_windows_keep_their_shape`).
+pub const MIN_WINDOW_PERIODS: f64 = 128.0;
+
+/// The largest factor by which a run may undo its damping
+/// (`exp(2π |fi| t)` at the end of its windows), the inverse of f64's
+/// precision: beyond it rounding errors are as large as the traces.
+pub const MAX_UNDAMPING: f64 = 1e16;
+
+/// The most samples a window is padded to for [`MIN_WINDOW_PERIODS`]
+/// (bands far below the sampling rate are padded less).
+const MAX_PADDED_SAMPLES: usize = 1 << 16;
+
 /// The basis components, in the order of [`Output::data`].
 ///
 /// `SS`, `DS`, `DD` and `EX` are the strike-slip, dip-slip, 45° dip-slip
@@ -416,7 +437,7 @@ pub fn compute_with_starts(
     let first = if params.legacy_qseis {
         None
     } else {
-        Some(model::PLayers::new(model, params)?)
+        Some(model::PLayers::new(model, params, Some(0.5 / sampling.dt))?)
     };
     let (ns, nr, nd, nc, n) = (
         source_depths.len(),
@@ -445,10 +466,19 @@ pub fn compute_with_starts(
                     sorted.iter().map(|r| params.t_start + r * slw0).collect()
                 }
             };
+            // Whether a first arrival falls within its window: then the
+            // layers down to the deeper end are kept (the original keeps
+            // them only for arrivals from below).
+            let mut arrives = false;
             if let Some(first) = &first {
                 let lead = MIN_LEAD_PERIODS / band_top(params, sampling.dt);
+                let twindow = sampling.dt * (sampling.n - 1) as f64;
                 for (&r, &t) in sorted.iter().zip(&t0_run) {
                     let tp = first.first_p(zs, zr, r);
+                    if !tp.is_finite() {
+                        return Err(not_finite());
+                    }
+                    arrives |= tp < t + twindow;
                     if t + lead > tp + 1e-9 * tp.abs().max(1.0) {
                         return Err(invalid(format!(
                             "a trace would start at {t:.3} s, less than {MIN_LEAD_PERIODS} / \
@@ -460,7 +490,9 @@ pub fn compute_with_starts(
                     }
                 }
             }
-            let run = run(model, zs, zr, &sorted, t0_run, components, sampling, params)?;
+            let run = run(
+                model, zs, zr, &sorted, t0_run, arrives, components, sampling, params,
+            )?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
                 for ic in 0..components.len() {
@@ -496,15 +528,18 @@ pub fn compute_with_starts(
 /// receiver depth and distance (m) of `model`, `(source depth, receiver
 /// depth, distance)`: the arrival the windows of [`compute_with_starts`]
 /// must start before. Direct ray and head waves
-/// (`seis_greens::traveltime::first_p`) through the model's layers, its
-/// gradients cut into sublayers (at most 1 % apart), flattened with
-/// [`Params::flat_earth`].
+/// (`seis_greens::traveltime::first_p`) through the model's layers,
+/// flattened with [`Params::flat_earth`]. With the sample interval `dt`
+/// (s), its gradients are cut into the sublayers of a run at that
+/// sampling, so the times are those [`compute_with_starts`] checks; without
+/// it, into sublayers at most 1 % apart.
 pub fn first_p_times(
     model: &Model,
     source_depths: &[f64],
     receiver_depths: &[f64],
     distances: &[f64],
     params: &Params,
+    dt: Option<f64>,
 ) -> Result<Array3<f64>> {
     params.validate()?;
     for (name, v) in [
@@ -516,18 +551,36 @@ pub fn first_p_times(
             return Err(invalid(format!("{name} must be finite and >= 0 (m)")));
         }
     }
-    let first = model::PLayers::new(model, params)?;
+    if dt.is_some_and(|dt| !(dt.is_finite() && dt > 0.0)) {
+        return Err(invalid("dt must be finite and > 0"));
+    }
+    let shape = (source_depths.len(), receiver_depths.len(), distances.len());
+    let values = shape
+        .0
+        .checked_mul(shape.1)
+        .and_then(|v| v.checked_mul(shape.2))
+        .unwrap_or(usize::MAX);
+    if values > MAX_OUTPUT_VALUES {
+        return Err(QseisError::TooLarge {
+            what: "the first P times (depths x depths x distances)",
+            value: values,
+            limit: MAX_OUTPUT_VALUES,
+        });
+    }
+    let first = model::PLayers::new(model, params, dt.map(|dt| 0.5 / dt))?;
     first.check_depths(source_depths.iter().chain(receiver_depths))?;
-    let mut out = Array3::zeros((source_depths.len(), receiver_depths.len(), distances.len()));
+    let mut out = Array3::zeros(shape);
     for ((is, ir, id), t) in out.indexed_iter_mut() {
         *t = first.first_p(source_depths[is], receiver_depths[ir], distances[id]);
     }
     if out.iter().any(|t| !t.is_finite()) {
-        return Err(invalid(
-            "a first P arrival is not finite: the velocities are too small for the distances",
-        ));
+        return Err(not_finite());
     }
     Ok(out)
+}
+
+fn not_finite() -> QseisError {
+    invalid("a first P arrival is not finite: the velocities are too small for the distances")
 }
 
 /// The legacy wavelet's duration in samples.
@@ -604,6 +657,7 @@ fn check_request(
         });
     }
     let window = sampling.dt * (sampling.n - 1) as f64;
+    let fmax = band_top(params, sampling.dt);
     if params.legacy_qseis {
         let tau = wavelet_samples(params) * sampling.dt;
         if tau > window {
@@ -612,21 +666,24 @@ fn check_request(
             )));
         }
     } else {
-        let fmax = band_top(params, sampling.dt);
         let highest = MAX_FREQUENCY_FRACTION / sampling.dt;
+        if !highest.is_finite() {
+            return Err(invalid("dt is too small"));
+        }
         if fmax > highest * (1.0 + 1e-9) {
             return Err(invalid(format!(
                 "max_frequency must be at most half the Nyquist frequency ({highest} Hz): \
                  the taper above it reaches twice it"
             )));
         }
-        let df = 1.0 / (sampling.n.next_power_of_two() as f64 * sampling.dt);
-        if fmax < df {
-            return Err(invalid(format!(
-                "max_frequency must be at least one frequency step ({df:.3e} Hz, the \
-                 inverse of the window): raise it or lengthen the traces"
-            )));
-        }
+    }
+    let grid = grid(params, sampling)?;
+    if !params.legacy_qseis && fmax < grid.df {
+        return Err(invalid(format!(
+            "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
+             of the padded window): raise it or lower the sampling rate",
+            grid.df
+        )));
     }
     let values = [
         source_depths.len(),
@@ -644,8 +701,7 @@ fn check_request(
             limit: MAX_OUTPUT_VALUES,
         });
     }
-    let nf = sampling.n.next_power_of_two() / 2;
-    let values = nf.saturating_mul(distances.len());
+    let values = grid.nf.saturating_mul(distances.len());
     if values > MAX_SPECTRUM_VALUES {
         return Err(QseisError::TooLarge {
             what: "frequencies times distances",
@@ -654,6 +710,49 @@ fn check_request(
         });
     }
     Ok(())
+}
+
+/// The frequencies of a run.
+struct Grid {
+    /// Half the length of the inverse FFT.
+    nt: usize,
+    /// Frequency step (Hz).
+    df: f64,
+    /// The frequencies computed, from zero.
+    nf: usize,
+    /// Imaginary part of the complex frequencies (Hz).
+    fi: f64,
+}
+
+/// The frequencies of runs at `sampling`: QSEIS's (every frequency below
+/// the Nyquist frequency, damped over the window) with
+/// [`Params::legacy_qseis`]; otherwise those up to twice
+/// `max_frequency`, over the window padded to [`MIN_WINDOW_PERIODS`].
+fn grid(params: &Params, sampling: Sampling) -> Result<Grid> {
+    let dt = sampling.dt;
+    let fmax = band_top(params, dt);
+    let span = if params.legacy_qseis {
+        sampling.n
+    } else {
+        let need = (MIN_WINDOW_PERIODS / (fmax * dt)).ceil() + 1.0;
+        sampling.n.max(need.min(MAX_PADDED_SAMPLES as f64) as usize)
+    };
+    let nt = span.next_power_of_two() / 2;
+    let df = 1.0 / (2.0 * nt as f64 * dt);
+    let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * dt * (span - 1) as f64);
+    if !(df.is_finite() && df > 0.0 && fi.is_finite()) {
+        return Err(invalid(
+            "dt is out of range: the frequencies of the window are not finite",
+        ));
+    }
+    // QSEIS computes every frequency below the Nyquist frequency; the band
+    // ends at twice max_frequency.
+    let nf = if params.legacy_qseis {
+        nt
+    } else {
+        (2.0 * fmax / df + 1e-9).floor().min((nt - 1) as f64) as usize + 1
+    };
+    Ok(Grid { nt, df, nf, fi })
 }
 
 /// One QSEIS run: all distances (increasing) of one source and receiver
@@ -671,22 +770,14 @@ fn run(
     zr: f64,
     distances: &[f64],
     t0: Vec<f64>,
+    arrives: bool,
     components: &[usize],
     sampling: Sampling,
     params: &Params,
 ) -> Result<Run> {
     let twindow = sampling.dt * (sampling.n - 1) as f64;
-    let nt = sampling.n.next_power_of_two() / 2;
-    let df = 1.0 / (2.0 * nt as f64 * sampling.dt);
-    let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * twindow);
+    let Grid { nt, df, nf, fi } = grid(params, sampling)?;
     let fmax = band_top(params, sampling.dt);
-    // QSEIS computes every frequency below the Nyquist frequency; the band
-    // ends at twice max_frequency.
-    let nf = if params.legacy_qseis {
-        nt
-    } else {
-        ((2.0 * fmax / df + 1e-9).floor() as usize + 1).min(nt)
-    };
     // Legacy zero phase: each trace is QSEIS's trace started half a
     // wavelet later, less half a sample, so that the wavelet is centred on
     // time zero and QSEIS's running sum (which reaches half a sample past
@@ -699,6 +790,18 @@ fn run(
         0.0
     };
     let t0_shifted: Vec<f64> = t0.iter().map(|t| t + shift).collect();
+    // Undoing the damping multiplies the spectra, and their rounding
+    // errors, by exp(2π |fi| t) up to each window's end.
+    let end = t0_shifted.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)) + twindow;
+    let gain = std::f64::consts::TAU * fi.abs() * end;
+    if gain > MAX_UNDAMPING.ln() {
+        return Err(invalid(format!(
+            "a window ending {end:.3} s after the origin time would amplify rounding \
+             errors by e^{gain:.1} (more than {MAX_UNDAMPING:.0e}) when the damping \
+             is undone: start it nearer the origin time or raise aliasing_suppression \
+             towards 1"
+        )));
+    }
     let structure = model::Structure::new(
         model,
         zs,
@@ -707,6 +810,7 @@ fn run(
         &t0_shifted,
         twindow,
         sampling.dt,
+        arrives,
         params,
     )?;
     let freq = wvint::Frequencies {

@@ -22,7 +22,9 @@ use seis_qseis::{
 };
 
 use crate::common::settings::{apply, dump};
-use crate::common::{Addresses, array_arg, columns, detach, functions, settings, value_error};
+use crate::common::{
+    Addresses, array_arg, columns, detach, functions, settings, value_error, view,
+};
 
 settings! { Params {
     t_start, t_reduce, sw_algorithm, slowness_window, wavenumber_sampling,
@@ -152,16 +154,21 @@ fn compute_py<'py>(
 
 /// The first P arrival (s after the origin time) of every source depth,
 /// receiver depth and distance (``seis_qseis::first_p_times``): the model
-/// and points as for ``compute``; returns a float64 array ``(source depth,
-/// receiver depth, distance)``.
+/// and points as for ``compute``, and the sample interval ``dt`` (s) of the
+/// run the times are for (``None``: gradients cut 1 % apart); returns a
+/// float64 array ``(source depth, receiver depth, distance)``.
 #[pyfunction]
-#[pyo3(signature = (model, source_depths, receiver_depths, distances, layers=true, **params))]
+#[pyo3(signature = (
+    model, source_depths, receiver_depths, distances, dt=None, layers=true, **params
+))]
+#[allow(clippy::too_many_arguments)]
 fn first_p_times<'py>(
     py: Python<'py>,
     model: Vec<Bound<'py, PyAny>>,
     source_depths: &Bound<'py, PyAny>,
     receiver_depths: &Bound<'py, PyAny>,
     distances: &Bound<'py, PyAny>,
+    dt: Option<f64>,
     layers: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
@@ -185,8 +192,16 @@ fn first_p_times<'py>(
             .zip(POINTS)
             .map(|(m, name)| array_arg(m, name))
             .collect::<PyResult<_>>()?;
-    let model_views: Vec<_> = model_arrays.iter().map(|m| m.as_array()).collect();
-    let point_views: Vec<_> = point_arrays.iter().map(|m| m.as_array()).collect();
+    let model_views = model_arrays
+        .iter()
+        .zip(MODEL)
+        .map(|(m, name)| view(m, name))
+        .collect::<PyResult<Vec<_>>>()?;
+    let point_views = point_arrays
+        .iter()
+        .zip(POINTS)
+        .map(|(m, name)| view(m, name))
+        .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
         let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
         let model = if layers {
@@ -195,7 +210,7 @@ fn first_p_times<'py>(
             Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         }?;
         let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
-        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p)
+        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt)
     })?
     .map_err(value_error)?;
     Ok(numpy::IntoPyArray::into_pyarray(out, py))

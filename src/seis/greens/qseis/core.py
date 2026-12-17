@@ -68,14 +68,17 @@ MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
 
 #: The shortest time from a trace's first sample to its first P arrival, in
 #: periods of ``max_frequency``: the band-limited response rings before
-#: the arrival, and the traces lose what rings before their first sample
-#: (up to 1.5 % of a trace's peak at one period, 6 % at half of one).
+#: the arrival, and the traces lose what rings more than a sample before
+#: their first sample. A step loses at most 1 % of itself from one period
+#: on (0.1 % from one and a half); whole-space traces lost up to 1.8 % of
+#: their peak at one period.
 MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
 
 #: `compute()`'s default lead, in periods of the lowest ``max_frequency``
-#: of a store: the traces then lose less than 0.1 % of their peak, and a
-#: static displacement far below the peak (an explosion's, kilometres
-#: away) less than 1 % of itself (7 % at two periods).
+#: of a store: a step then loses 0.01 % of itself, whole-space traces
+#: lost under 0.1 % of their peak, and an explosion's static displacement
+#: kilometres away, far below the peak, under 1 % of itself (7 % at two
+#: periods).
 LEAD_PERIODS = 4.0
 
 #: The basis components, in the order `compute()` gives them by default.
@@ -265,7 +268,8 @@ def compute_arrays(
         raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
     dt = 1.0 / rate
     starts = _starts(t0, sd, rd, d, params)
-    if duration is None:
+    default = duration is None
+    if default:
         duration = _default_duration(model, sd, rd, d, starts)
     dur = float(duration)
     if not (math.isfinite(dur) and dur > 0):
@@ -276,7 +280,9 @@ def compute_arrays(
             f"duration × sampling_rate ({samples:g} samples) is more than the limit "
             f"{LIMITS['max_samples']}"
         )
-    n = max(2, round(samples) + 1)
+    # A default duration rounds up, so that the window reaches the
+    # slowest wave.
+    n = max(2, (math.ceil(samples) if default else round(samples)) + 1)
     out = _qseis.compute(
         model, sd, rd, d, names, dt, n, t0=t0, layers=not gradients, **params
     )
@@ -318,8 +324,10 @@ def p_times(
     source_depths,
     distances,
     receiver_depths=None,
+    sampling_rate: float | None = None,
     flat_earth: bool = False,
     gradients: bool = False,
+    gradient_resolution: Sequence[float] | None = None,
 ) -> np.ndarray:
     """
     The first P arrival of each trace of a grid, the time its window
@@ -331,11 +339,17 @@ def p_times(
         As for `compute()`.
     source_depths, distances, receiver_depths : array_like of float
         The grid (m), as for `compute()`.
+    sampling_rate : float, optional
+        Hz: the times are those `compute_arrays()` checks at this rate,
+        through the sublayers it cuts gradients into. If None, gradients
+        are cut into sublayers at most 1 % apart.
     flat_earth : bool, default False
-        Trace the rays through the flattened model, as QSEIS computes it.
+        Trace the rays through the flattened model, as QSEIS computes it
+        (which makes gradients of the layers).
     gradients : bool, default False
-        The model rows are QSEIS's nodes (`compute_arrays()`), not layers;
-        a gradient is cut into sublayers at most 1 % apart.
+        The model rows are QSEIS's nodes (`compute_arrays()`), not layers.
+    gradient_resolution : sequence of float, optional
+        As for `compute()`.
 
     Returns
     -------
@@ -354,8 +368,21 @@ def p_times(
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
     model = [np.ascontiguousarray(table[c].to_numpy()) for c in MODEL_COLUMNS]
+    dt = None
+    if sampling_rate is not None:
+        rate = float(sampling_rate)
+        if not (math.isfinite(rate) and rate > 0):
+            raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
+        dt = 1.0 / rate
     return _qseis.first_p_times(
-        model, sd, rd, d, layers=not gradients, flat_earth=bool(flat_earth)
+        model,
+        sd,
+        rd,
+        d,
+        dt=dt,
+        layers=not gradients,
+        flat_earth=bool(flat_earth),
+        gradient_resolution=gradient_resolution,
     )
 
 
@@ -453,9 +480,10 @@ def compute(
         Wavenumber sampling relative to the spatial Nyquist rate of the
         largest distance (at least 1). The wavenumber sum repeats the
         source at twice this times the largest distance; its static and
-        near field reach back. The default, 10, keeps the force traces
-        within about 3 % at the largest distance; QSEIS's usual 2.5 errs
-        by up to 20 % there. The cost grows in proportion.
+        near field reach back. The default, 10, kept whole-space force
+        traces at the largest distance within 2 % of their peak (10 % with
+        source and receiver at one depth); QSEIS's usual 2.5 erred by up
+        to 20 % there. The cost grows in proportion.
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
         after the window are damped at its start.
@@ -480,10 +508,12 @@ def compute(
         Band-limit with QSEIS's wavelet (a normalised squared half-sine)
         at real frequencies and cut the near field as QSEIS does, for
         comparisons with the original. The wavelet is then weighted by the
-        undamping of the complex frequencies, so amplitudes are too large
-        by up to several percent for long wavelets or strong
-        ``aliasing_suppression``; a wavelet shorter than 4 samples rings at
-        the Nyquist frequency, where its spectrum is cut. Off by default.
+        undamping of the complex frequencies, so static displacements come
+        out too large: a whole-space transverse force's by over 20 % with
+        a 20-sample wavelet and by over 80 % with 40 samples and
+        ``aliasing_suppression`` 0.01. A wavelet shorter than 4 samples
+        rings at the Nyquist frequency, where its spectrum is cut. Off by
+        default.
 
     Returns
     -------
@@ -525,6 +555,8 @@ def compute(
     ```
     """
     params = DEFAULTS.collect(locals(), _STORE_PARAMS)
+    if max_frequency is not None:
+        max_frequency = float(max_frequency)
     _qseis.check_params(max_frequency=max_frequency, **params)
     table = _model_table(velocity_model)
     sd = _axis(source_depths, "source_depths")
@@ -551,16 +583,19 @@ def compute(
             f"lead must be at least {what}, {shortest:g} s (the band-limited "
             f"response rings before the first arrival), not {lead}"
         )
-    tp = p_times(
-        table,
-        source_depths=sd,
-        distances=d,
-        receiver_depths=rd,
-        flat_earth=bool(params.get("flat_earth", False)),
-    )
     model = {c if c != "top" else "depth": table[c].to_numpy() for c in MODEL_COLUMNS}
     blocks, sampling = [], []
     for idx, rate, dur in groups:
+        # The first P through the sublayers of the block's runs.
+        tp = p_times(
+            table,
+            source_depths=sd,
+            distances=d[idx],
+            receiver_depths=rd,
+            sampling_rate=rate,
+            flat_earth=bool(params.get("flat_earth", False)),
+            gradient_resolution=params.get("gradient_resolution"),
+        )
         arrays = compute_arrays(
             **model,
             source_depths=sd,
@@ -570,7 +605,7 @@ def compute(
             duration=dur,
             components=components,
             max_frequency=max_frequency,
-            t0=tp[:, :, idx] - lead,
+            t0=tp - lead,
             **params,
         )
         blocks.append(_block(arrays, lead))

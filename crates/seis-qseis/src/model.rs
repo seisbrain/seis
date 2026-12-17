@@ -224,8 +224,10 @@ fn nodes(model: &Model, params: &Params) -> Result<Nodes> {
 }
 
 /// The P velocities of a model as homogeneous layers, for its first P
-/// arrivals: its gradients cut into sublayers at most 1 % apart (or as
-/// finely as `gradient_resolution` asks), flattened with `flat_earth`.
+/// arrivals, flattened with `flat_earth`: its gradients cut into the
+/// sublayers of a run up to the frequency `fcut` (Hz), or without it into
+/// sublayers at most 1 % apart (or as finely as `gradient_resolution`
+/// asks).
 pub(crate) struct PLayers {
     top: Vec<f64>,
     vp: Vec<f64>,
@@ -233,22 +235,17 @@ pub(crate) struct PLayers {
 }
 
 impl PLayers {
-    pub(crate) fn new(model: &Model, params: &Params) -> Result<Self> {
+    pub(crate) fn new(model: &Model, params: &Params, fcut: Option<f64>) -> Result<Self> {
         let Nodes { h, vp, vs, ro } = nodes(model, params)?;
         let coarse = Params {
             gradient_resolution: params.gradient_resolution.map(|r| r.max(0.01)),
             ..*params
         };
-        let sub = sublayers(
-            &h,
-            &vp,
-            &vs,
-            &ro,
-            &model.qp,
-            &model.qs,
-            f64::INFINITY,
-            &coarse,
-        )?;
+        let (fcut, params) = match fcut {
+            Some(f) => (f, params),
+            None => (f64::INFINITY, &coarse),
+        };
+        let sub = sublayers(&h, &vp, &vs, &ro, &model.qp, &model.qs, fcut, params)?;
         Ok(Self {
             top: sub.z,
             vp: sub.vp,
@@ -280,7 +277,8 @@ impl Structure {
     /// The layers of a run with source depth `zs` and receiver depth `zr`
     /// (m from the free surface), distances `r` (increasing) whose
     /// windows start at `t0`, of length `twindow` with sample interval
-    /// `dt`.
+    /// `dt`; `arrives`: a first arrival falls in a window, so the layers
+    /// down to the deeper end are kept.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         model: &Model,
@@ -290,6 +288,7 @@ impl Structure {
         t0: &[f64],
         twindow: f64,
         dt: f64,
+        arrives: bool,
         params: &Params,
     ) -> Result<Self> {
         let Nodes { h, vp, vs, ro } = nodes(model, params)?;
@@ -306,7 +305,7 @@ impl Structure {
         let mut s = layers(sub, zs, zr);
         s.isurf = params.filter_surface_effects;
         s.flat_earth = params.flat_earth;
-        s.cut(r, t0, twindow)?;
+        s.cut(r, t0, twindow, arrives)?;
         // Up- and down-going S exist in solid layers only.
         for l in 0..s.lp {
             let m = s.nno[l];
@@ -329,8 +328,9 @@ impl Structure {
     }
 
     /// Cut the model below the deepest layer whose reflection arrives
-    /// within the window (qsgetinp, after `qslayer`).
-    fn cut(&mut self, r: &[f64], t0: &[f64], twindow: f64) -> Result<()> {
+    /// within the window (qsgetinp, after `qslayer`), and not above the
+    /// deeper end's layer if `arrives`.
+    fn cut(&mut self, r: &[f64], t0: &[f64], twindow: f64, arrives: bool) -> Result<()> {
         let (ls, lzr, lp) = (self.ls, self.lzr, self.lp);
         let (hp, nno, vp) = (&self.hp, &self.nno, &self.sub.vp);
         let slowness = |l: usize| 1.0 / vp[nno[l]];
@@ -349,7 +349,10 @@ impl Structure {
         // horizontally and the scan below never finds it: keep their layer
         // if it arrives in the window (QSEIS stops with "time window too
         // small"; PORTING.md).
-        let mut lcut = None;
+        // A first arrival in a window (a head wave under a fast lid that
+        // the scan below does not look for) keeps the layers down to the
+        // deeper end (PORTING.md).
+        let mut lcut = arrives.then_some(lmax);
         if ls == lzr {
             let s = slowness(ls);
             if r.iter().zip(t0).any(|(ri, t)| ri * s - t < twindow) {

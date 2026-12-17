@@ -6,6 +6,7 @@ determinism. The comparisons with the original QSEIS are in
 from __future__ import annotations
 
 import json
+import math
 import sys
 
 import numpy as np
@@ -124,6 +125,25 @@ def test_p_times():
     with pytest.raises(ValueError, match="half the Earth's radius"):
         greens.qseis.p_times(
             MODEL, source_depths=[4e6], distances=[1e4], flat_earth=True
+        )
+    # Flattening makes gradients of the layers: at a sampling rate they
+    # are cut as a run at it cuts them, within 1 % of the default cut.
+    sampled = greens.qseis.p_times(
+        MODEL,
+        source_depths=[1000.0, 5000.0],
+        distances=[100.0, 30000.0],
+        receiver_depths=[0.0, 3000.0],
+        sampling_rate=10.0,
+        flat_earth=True,
+        gradient_resolution=[0.05, 0.05, 0.05],
+    )
+    np.testing.assert_allclose(sampled, flat, rtol=0.01)
+    with pytest.raises(ValueError, match="sampling_rate must be positive"):
+        greens.qseis.p_times(MODEL, source_depths=[0.0], distances=[1.0], sampling_rate=0)
+    with pytest.raises(ValueError, match="first P times"):
+        many = np.arange(1000.0)
+        greens.qseis.p_times(
+            MODEL, source_depths=many, distances=many + 1, receiver_depths=many
         )
     # QSEIS's nodes: the same layers, the same times.
     nodes = pd.DataFrame(
@@ -245,7 +265,12 @@ def test_max_frequency_is_the_same_for_every_block():
     with pytest.raises(ValueError, match=r"at most half the Nyquist frequency \(2\.5"):
         arrays(max_frequency=2.6)
     with pytest.raises(ValueError, match="at least one frequency step"):
-        arrays(max_frequency=0.05)
+        arrays(max_frequency=1e-4)
+    # A numpy scalar is recorded as a float, so the manifest is JSON.
+    store = greens.qseis.compute(
+        MODEL, **GRID, sampling_rate=10.0, duration=12.0, max_frequency=np.float32(1.0)
+    )
+    assert json.loads(store.manifest["parameters"])["max_frequency"] == 1.0
 
 
 def test_legacy_qseis_takes_qseis_wavelet():
@@ -310,13 +335,37 @@ def test_the_default_duration_covers_the_slowest_wave():
     out = arrays(components=["ZSS"], t_reduce=8000.0, duration=None, sampling_rate=5.0)
     # 1.25 * hypot(20 km, 5 km) / 2300 m/s, less the start at 20 km / 8 km/s.
     want = 1.25 * np.hypot(20000.0, 5000.0) / 2300.0 - 2.5
-    assert out["data"].shape[-1] == round(want * 5.0) + 1
+    assert out["data"].shape[-1] == math.ceil(want * 5.0) + 1
     np.testing.assert_allclose(out["t0"].ravel(), [1.25, 2.5])
     [block] = greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0).blocks()
     end = block.t0.values + block.time.values[-1]
     assert end.max() == pytest.approx(
         1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2
     )
+
+
+def test_the_default_duration_reaches_the_first_arrival():
+    # 100 m from a source 100 m deep, 1.25 times the S time is 0.051 s,
+    # 0.027 s after P: with the lead of 3.2 s that makes 16.1 samples,
+    # which rounded would end the window at P.
+    model = pd.DataFrame(
+        {
+            "top": [0.0],
+            "vp": [6000.0],
+            "vs": [3464.0],
+            "density": [2700.0],
+            "qp": [np.inf],
+            "qs": [np.inf],
+        }
+    )
+    [block] = greens.qseis.compute(
+        model,
+        source_depths=[100.0],
+        distances=[100.0],
+        sampling_rate=5.0,
+        components=["ZEX"],
+    ).blocks()
+    assert block.time.size == 18
 
 
 def test_a_fluid_layer_on_top():
@@ -354,7 +403,7 @@ def test_a_fluid_layer_on_top():
         (dict(components=["ZSS", "ZSS"]), "given twice"),
         (dict(slowness_window=(1.0, 0.0, 0.0, 0.0)), "slowness_window"),
         (dict(wavelet_duration_samples=1.0), "wavelet_duration_samples"),
-        (dict(duration=0.01), "at least one frequency step"),
+        (dict(duration=0.01), "no wave arrives"),
         (dict(legacy_qseis=True, wavelet_duration_samples=80.0), "longer than"),
     ],
 )
@@ -601,6 +650,12 @@ def test_binding_checks_its_arguments():
     assert got.shape == (2, 1, 1, 1, 64)
     with pytest.raises(ValueError, match="shape"):
         _binding(t0=np.zeros((1, 1, 2)))
+    tp = _qseis.first_p_times(LAYERS, strided, np.zeros(1), np.ones(1), dt=0.1)
+    np.testing.assert_array_equal(
+        tp, _qseis.first_p_times(LAYERS, strided.copy(), np.zeros(1), np.ones(1))
+    )
+    with pytest.raises(ValueError, match="model must be 6 arrays"):
+        _qseis.first_p_times(LAYERS[:5], strided, np.zeros(1), np.ones(1))
 
 
 finite = st.floats(-1e7, 1e7, allow_nan=False)

@@ -290,6 +290,10 @@ Not a difference: the scatter count. Each oct-tree leaf (`_getScatterSampleResul
     - Original: `ilamb` (`map_project.c`) computes the cone angle as `atan(x / (rho0 - y))`, which loses the quadrant once a point is more than 90° of cone angle from the central meridian (e.g. `LAMBERT Sphere 89 0 89 89 0` at 89°N 120°E inverts to about 60°W).
     - Port: `atan2`, so inverse projections (hyp file and catalog latitudes and longitudes) return the point's own longitude. Within the original's working range (local frames) the two agree to 1e-6 mm (`projections_match_original`).
     - Test: `tests/projection.rs::lambert_inverse_keeps_the_quadrant`.
+37. **Geographic azimuths in [0, 360).**
+    - Original: `rect2latlonAngle` (`GridLib.c`) subtracts the rotation and adds or subtracts one turn only below 0 or above 360, so an azimuth of exactly 360 stays 360 (a rectangular azimuth equal to 360 plus the rotation).
+    - Port: 360 is 0, the range of seis's conventions (`docs/about/conventions.qmd`, Angles). It reaches located arrivals' `azimuth` and `ray_azimuth`.
+    - Tests: `seis_core::proj::tests` (`nonlinloc_kinds_are_bit_identical`, which expects 0 where the original gives 360, and the `SIMPLE 0 0 -10` cases).
 
 ### Python layer (`seis.locate.nonlinloc`)
 

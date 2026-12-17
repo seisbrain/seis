@@ -12,13 +12,13 @@
 
 use std::borrow::Cow;
 
-use numpy::{Ix1, PyReadonlyArray};
+use numpy::{Ix1, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_qseis::{
     COMPONENTS, MAX_BESSEL_VALUES, MAX_FREQUENCY_TAU, MAX_OUTPUT_VALUES, MAX_SAMPLES,
-    MAX_SPECTRUM_VALUES, MAX_SUBLAYERS, MAX_WAVENUMBER_SCAN, Model, Params, Sampling,
-    component_indices,
+    MAX_SPECTRUM_VALUES, MAX_SUBLAYERS, MAX_WAVENUMBER_SCAN, MIN_WAVELET_SAMPLES, Model, Params,
+    Sampling, component_indices,
 };
 
 use crate::common::settings::{apply, dump};
@@ -61,10 +61,13 @@ const POINTS: [&str; 3] = ["source_depths", "receiver_depths", "distances"];
 /// (kg/m³), qp and qs. Returns a dict of ``data`` (float64, ``(source
 /// depth, receiver depth, distance, component, time)``), ``t0`` and
 /// ``static`` (float64) and the floats ``dt`` and ``max_frequency``.
+/// ``t0`` (float64, ``(source depth, receiver depth, distance)``), if
+/// given, is the start of each trace's window, in place of ``t_start``
+/// and ``t_reduce``.
 #[pyfunction(name = "compute")]
 #[pyo3(signature = (
-    model, source_depths, receiver_depths, distances, components, dt, n, layers=true,
-    _debug_input_addresses=false, **params
+    model, source_depths, receiver_depths, distances, components, dt, n, t0=None,
+    layers=true, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn compute_py<'py>(
@@ -76,6 +79,7 @@ fn compute_py<'py>(
     components: Vec<String>,
     dt: f64,
     n: i64,
+    t0: Option<Bound<'py, PyAny>>,
     layers: bool,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
@@ -108,6 +112,12 @@ fn compute_py<'py>(
         .zip(MODEL)
         .map(|(m, name)| a.view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
+    let t0_array: Option<PyReadonlyArray<'py, f64, Ix3>> =
+        t0.as_ref().map(|t| array_arg(t, "t0")).transpose()?;
+    let t0_view = match &t0_array {
+        Some(t) => Some(a.view(t, "t0")?),
+        None => None,
+    };
     let point_views = point_arrays
         .iter()
         .zip(POINTS)
@@ -121,13 +131,14 @@ fn compute_py<'py>(
             Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         }?;
         let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
-        seis_qseis::compute(
+        seis_qseis::compute_with_starts(
             &model,
             &pts[0],
             &pts[1],
             &pts[2],
             &comps,
             Sampling { dt, n },
+            t0_view,
             &p,
         )
     })?
@@ -153,5 +164,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     limits.set_item("max_output_values", MAX_OUTPUT_VALUES)?;
     m.add("LIMITS", limits)?;
     m.add("MAX_FREQUENCY_TAU", MAX_FREQUENCY_TAU)?;
+    m.add("MIN_WAVELET_SAMPLES", MIN_WAVELET_SAMPLES)?;
     Ok(())
 }

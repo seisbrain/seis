@@ -1,10 +1,11 @@
 """`seis.greens.qseis` and its binding ``seis._seis.qseis``: the API,
 physical checks, zero copy, validation, fuzzing and thread-count
 determinism. The comparisons with the original QSEIS are in
-``tests/oracle_tests/test_qseis.py``."""
+``tests/oracle_tests/test_greens.py``."""
 
 from __future__ import annotations
 
+import json
 import sys
 
 import numpy as np
@@ -33,6 +34,12 @@ MODEL = pd.DataFrame(
 )
 LAYERS = [MODEL[c].to_numpy() for c in ("top", "vp", "vs", "density", "qp", "qs")]
 GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
+#: The largest signal of a trace before its P wave, relative to its peak
+#: (observed: 2.2 %, ZDD; the wrapped-around late field and the repeated
+#: static field of the wavenumber sum).
+TOLERANCE_EARLY = 0.03
+#: The largest difference from greens.wholespace, relative to the peak.
+TOLERANCE_WHOLE_SPACE = 0.06
 
 
 def arrays(**kw):
@@ -47,103 +54,154 @@ def arrays(**kw):
 # --------------------------------------------------------------------------
 
 
-def test_compute_gives_a_block_in_the_store_layout():
-    [block] = greens.qseis.compute(MODEL, **GRID, sampling_rate=10.0, duration=12.0)
-    assert block.dims == (
-        "source_depth",
-        "receiver_depth",
-        "distance",
-        "component",
-        "time",
-    )
+def test_compute_gives_a_store():
+    store = greens.qseis.compute(MODEL, **GRID, sampling_rate=10.0, duration=12.0)
+    assert isinstance(store, greens.Store)
+    [block] = store.blocks()
+    assert block.dims == greens.LAYERED_DIMS
     assert block.dtype == np.float32 and not block.values.flags.writeable
     assert block.shape == (1, 1, 2, 15, 121)
     assert list(block.component.values) == list(greens.qseis.COMPONENTS)
     assert block.receiver_depth.values.tolist() == [0.0]
     np.testing.assert_allclose(block.time.values, np.arange(121) * 0.1)
-    assert block.t0.dims == ("source_depth", "receiver_depth", "distance")
-    assert block.static.dims == (
-        "source_depth",
-        "receiver_depth",
-        "distance",
-        "component",
-    )
-    np.testing.assert_array_equal(block.t0.values, 0.0)
+    # Each trace starts the lead before its P arrival: half the wavelet
+    # (0.4 s) and two samples.
+    lead = json.loads(store.manifest["parameters"])["lead"]
+    assert lead == pytest.approx(0.2 + 0.2)
+    tp = greens.qseis.p_times(MODEL, **GRID)
+    np.testing.assert_allclose(block.t0.values, tp - lead)
     # The static displacement is the last sample.
     np.testing.assert_allclose(
         block.static.values, block.isel(time=-1).values, rtol=1e-6, atol=0
     )
-    assert block.attrs == {
-        "geometry": "layered",
-        "max_frequency": pytest.approx(greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 4.0),
-        "quantity": "displacement",
-        "source": "step",
-        "engine": "qseis",
-    }
+    assert block.attrs["max_frequency"] == pytest.approx(
+        greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 4.0
+    )
+    manifest = store.manifest
+    assert manifest["engine"] == "qseis"
+    assert manifest["engine_version"] == greens.qseis.core.ENGINE_VERSION
+    pd.testing.assert_frame_equal(store.model, MODEL, check_dtype=False)
 
 
 def test_compute_matches_compute_arrays():
-    [block] = greens.qseis.compute(
+    store = greens.qseis.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=12.0, components=["ZSS", "THF"]
     )
-    raw = arrays(components=["ZSS", "THF"])
+    [block] = store.blocks()
+    raw = arrays(components=["ZSS", "THF"], t0=block.t0.values)
     np.testing.assert_array_equal(block.values, raw["data"].astype(np.float32))
+    np.testing.assert_array_equal(block.t0.values, raw["t0"])
     assert list(block.component.values) == ["ZSS", "THF"] == raw["components"]
     assert raw["dt"] == 0.1
     assert raw["max_frequency"] == greens.qseis.MAX_FREQUENCY_TAU / 0.4
 
 
+def test_p_times():
+    tp = greens.qseis.p_times(
+        MODEL,
+        source_depths=[1000.0, 5000.0],
+        distances=[100.0, 30000.0],
+        receiver_depths=[0.0, 3000.0],
+    )
+    assert tp.shape == (2, 2, 2)
+    # Straight up through the top layer.
+    assert tp[0, 0, 0] == pytest.approx(np.hypot(100.0, 1000.0) / 4000.0, rel=1e-6)
+    # A receiver below the source takes the reciprocal ray.
+    swapped = greens.qseis.p_times(
+        MODEL,
+        source_depths=[3000.0],
+        distances=[100.0, 30000.0],
+        receiver_depths=[1000.0],
+    )
+    np.testing.assert_allclose(tp[0, 1], swapped[0, 0])
+    # The flattened model is faster below, so its times are no later.
+    flat = greens.qseis.p_times(
+        MODEL,
+        source_depths=[1000.0, 5000.0],
+        distances=[100.0, 30000.0],
+        receiver_depths=[0.0, 3000.0],
+        flat_earth=True,
+    )
+    assert np.all(flat <= tp + 1e-9)
+    with pytest.raises(ValueError, match="half the Earth's radius"):
+        greens.qseis.p_times(
+            MODEL, source_depths=[4e6], distances=[1e4], flat_earth=True
+        )
+
+
 def test_a_rate_per_distance_gives_one_block_per_rate():
     distances = [10000.0, 20000.0, 50000.0]
-    blocks = greens.qseis.compute(
+    store = greens.qseis.compute(
         MODEL,
         source_depths=[5000.0],
         distances=distances,
         sampling_rate=lambda d: np.where(d < 30000.0, 10.0, 2.0),
-        duration=[12.0, 12.0, 20.0],
+        duration=lambda d: np.where(d < 30000.0, 12.0, 20.0),
         components=["ZEX"],
     )
+    blocks = store.blocks()
     assert [b.distance.values.tolist() for b in blocks] == [
         distances[:2],
         distances[2:],
     ]
     assert [b.sizes["time"] for b in blocks] == [121, 41]
+    # One lead for the store: half the longest wavelet (4 samples at 2 Hz)
+    # and two samples of the lowest rate.
+    assert json.loads(store.manifest["parameters"])["lead"] == pytest.approx(1.0 + 1.0)
+    tp = greens.qseis.p_times(MODEL, source_depths=[5000.0], distances=distances)
+    t0 = np.concatenate([b.t0.values for b in blocks], axis=2)
+    np.testing.assert_allclose(t0, tp - 2.0)
     [scalar] = greens.qseis.compute(
         MODEL, source_depths=[5000.0], distances=distances, sampling_rate=lambda d: 5.0
-    )
+    ).blocks()
     assert scalar.sizes["distance"] == 3
 
 
+def test_the_lead():
+    kw = dict(**GRID, sampling_rate=10.0, duration=12.0, components=["ZEX"])
+    store = greens.qseis.compute(MODEL, lead=1.0, **kw)
+    assert json.loads(store.manifest["parameters"])["lead"] == 1.0
+    with pytest.raises(ValueError, match="at least half the longest wavelet"):
+        greens.qseis.compute(MODEL, lead=0.1, **kw)
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        greens.qseis.compute(MODEL, t_start=1.0, **kw)  # type: ignore[call-arg]
+
+
 def test_max_frequency_sets_the_wavelet_of_every_block():
-    kw = dict(source_depths=[5000.0], components=["ZEX"], max_frequency=0.15)
+    kw = dict(source_depths=[5000.0], components=["ZEX"], max_frequency=0.08)
     blocks = greens.qseis.compute(
         MODEL,
         distances=[10000.0, 50000.0],
-        sampling_rate=[10.0, 2.0],
-        duration=20.0,
+        sampling_rate=[(0.0, 10.0), (30000.0, 2.0)],
+        duration=30.0,
         **kw,
-    )
-    assert [b.attrs["max_frequency"] for b in blocks] == pytest.approx([0.15, 0.15])
-    # The same as the wavelet duration in samples that it stands for.
-    samples = greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 0.15
+    ).blocks()
+    assert [b.attrs["max_frequency"] for b in blocks] == pytest.approx([0.08, 0.08])
+    # The same as the wavelet duration in samples that it stands for, with
+    # the same lead.
+    samples = greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 0.08
     [want] = greens.qseis.compute(
         MODEL,
         distances=[10000.0],
         sampling_rate=10.0,
-        duration=20.0,
+        duration=30.0,
         source_depths=[5000.0],
         components=["ZEX"],
         wavelet_duration_samples=samples,
-    )
-    xr.testing.assert_allclose(blocks[0], want)
+        lead=greens.qseis.MAX_FREQUENCY_TAU / 0.08 / 2 + 2 / 2.0,
+    ).blocks()
+    xr.testing.assert_identical(blocks[0], want)
     with pytest.raises(ValueError, match="not both"):
-        arrays(max_frequency=0.15, wavelet_duration_samples=4.0)
-    with pytest.raises(ValueError, match=r"at most 0\.884"):
+        arrays(max_frequency=0.08, wavelet_duration_samples=4.0)
+    with pytest.raises(ValueError, match=r"at most 0\.442"):
         arrays(max_frequency=1.0)
+    with pytest.raises(ValueError, match="at least 4"):
+        arrays(wavelet_duration_samples=3.0)
 
 
 def test_models_from_a_dataset_a_csv_file_and_a_depth_column(tmp_path):
-    want = greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0, duration=8.0)[0]
+    kw = dict(**GRID, sampling_rate=5.0, duration=8.0)
+    want = greens.qseis.compute(MODEL, **kw)
     ds = xr.Dataset(
         {
             c: ("depth", MODEL[c].to_numpy())
@@ -154,18 +212,22 @@ def test_models_from_a_dataset_a_csv_file_and_a_depth_column(tmp_path):
     path = tmp_path / "model.csv"
     MODEL.rename(columns={"top": "depth"}).to_csv(path, index=False)
     for model in (ds, path, str(path)):
-        got = greens.qseis.compute(model, **GRID, sampling_rate=5.0, duration=8.0)[0]
-        xr.testing.assert_identical(got, want)
+        got = greens.qseis.compute(model, **kw)
+        assert got.store_id == want.store_id
+        xr.testing.assert_identical(got.blocks()[0], want.blocks()[0])
 
 
 def test_the_default_duration_covers_the_slowest_wave():
-    [block] = greens.qseis.compute(
-        MODEL, **GRID, sampling_rate=5.0, components=["ZSS"], t_reduce=8000.0
-    )
+    out = arrays(components=["ZSS"], t_reduce=8000.0, duration=None, sampling_rate=5.0)
     # 1.25 * hypot(20 km, 5 km) / 2300 m/s, less the start at 20 km / 8 km/s.
     want = 1.25 * np.hypot(20000.0, 5000.0) / 2300.0 - 2.5
-    assert block.sizes["time"] == round(want * 5.0) + 1
-    np.testing.assert_allclose(block.t0.values.ravel(), [1.25, 2.5])
+    assert out["data"].shape[-1] == round(want * 5.0) + 1
+    np.testing.assert_allclose(out["t0"].ravel(), [1.25, 2.5])
+    [block] = greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0).blocks()
+    end = block.t0.values + block.time.values[-1]
+    assert end.max() == pytest.approx(
+        1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2
+    )
 
 
 def test_a_fluid_layer_on_top():
@@ -178,7 +240,7 @@ def test_a_fluid_layer_on_top():
         receiver_depths=[2000.0],
         sampling_rate=5.0,
         duration=8.0,
-    )
+    ).blocks()
     assert np.isfinite(block.values).all() and np.abs(block.values).max() > 0
 
 
@@ -189,9 +251,13 @@ def test_a_fluid_layer_on_top():
         (dict(velocity_model=MODEL.drop(columns=["qp", "qs"])), "lacks qp, qs"),
         (dict(sampling_rate=None), "sampling_rate is required"),
         (dict(sampling_rate=-1.0), "sampling_rate must be positive"),
-        (dict(sampling_rate=[1.0]), "one value per distance"),
+        (dict(sampling_rate=[1.0]), "from_distance, value"),
+        (dict(receiver_depths=[500.0], filter_surface_effects=2), "every receiver"),
+        (dict(distances=[2.1e7], flat_earth=True), "half the Earth's circumference"),
+        (dict(duration=1e308), "more than the limit"),
         (dict(duration=0.0), "duration must be positive"),
         (dict(distances=[20000.0, 10000.0]), "distances must increase"),
+        (dict(max_frequency=1e-5), "longer than the window"),
         (dict(distances=[]), "non-empty"),
         (dict(source_depths=[np.nan]), "source_depths must be finite"),
         (dict(distances=[0.0, 1000.0]), "distances must be finite and > 0"),
@@ -199,7 +265,7 @@ def test_a_fluid_layer_on_top():
         (dict(components=["ZSS", "ZSS"]), "given twice"),
         (dict(slowness_window=(1.0, 0.0, 0.0, 0.0)), "slowness_window"),
         (dict(wavelet_duration_samples=1.0), "wavelet_duration_samples"),
-        (dict(duration=0.01), "no wave arrives"),
+        (dict(duration=0.01), "longer than the window"),
     ],
 )
 def test_bad_inputs_raise_value_error(change, message):
@@ -209,6 +275,10 @@ def test_bad_inputs_raise_value_error(change, message):
 
 
 def test_compute_arrays_checks_its_sampling_and_model():
+    with pytest.raises(ValueError, match="t0 must have shape"):
+        arrays(t0=[0.0])
+    with pytest.raises(ValueError, match="after the P wave"):
+        arrays(t0=np.full((1, 1, 2), 5.0))
     with pytest.raises(ValueError, match="sampling_rate must be positive"):
         arrays(sampling_rate=0.0)
     with pytest.raises(ValueError, match="duration must be positive"):
@@ -243,6 +313,7 @@ def test_defaults_are_read_only_and_checked_by_the_binding():
         "max_spectrum_values",
         "max_wavenumber_scan",
         "max_sublayers",
+        "max_output_values",
     }
 
 
@@ -268,10 +339,13 @@ def test_no_signal_before_the_p_wave():
     out = arrays(components=list(greens.qseis.COMPONENTS))
     t = np.arange(out["data"].shape[-1]) * out["dt"]
     # P reaches 10 km after more than 10 km / 7 km/s; the wavelet is 0.4 s.
-    # Below 2 % of the peak: the static field of the forces, repeated by
-    # the wavenumber sampling, leaks about 1 % ahead of P.
-    early = out["data"][0, 0, 0][:, t < 10000.0 / 7000.0 - 0.3]
-    assert np.abs(early).max() < 2e-2 * np.abs(out["data"][0, 0, 0]).max()
+    # Each trace below TOLERANCE_EARLY of its own peak.
+    traces = out["data"][0, 0, 0]
+    early = traces[:, t < 10000.0 / 7000.0 - 0.3]
+    ratio = np.abs(early).max(axis=1) / np.abs(traces).max(axis=1)
+    assert ratio.max() < TOLERANCE_EARLY, dict(
+        zip(greens.qseis.COMPONENTS, ratio, strict=True)
+    )
 
 
 def test_zero_phase_shift_follows_t_start():
@@ -286,6 +360,43 @@ def test_zero_phase_shift_follows_t_start():
         atol=1e-2 * np.abs(a["data"]).max(),
     )
     np.testing.assert_array_equal(b["t0"], 0.5)
+
+
+def test_a_homogeneous_model_without_surface_is_the_whole_space():
+    # QSEIS with the free surface filtered out against greens.wholespace,
+    # aligned on time after the origin and both convolved with a 1 s
+    # triangle (their anti-alias filters differ). Within
+    # TOLERANCE_WHOLE_SPACE of each trace's peak: QSEIS's wavenumber
+    # integration leaves the near and static field low by up to about 10 %
+    # here (observed at most 5.1 % of the peak, REX).
+    vp, vs, density = 6000.0, 3464.0, 2700.0
+    model = pd.DataFrame(
+        {"top": [0.0], "vp": [vp], "vs": [vs], "density": [density]}
+        | {"qp": [np.inf], "qs": [np.inf]}
+    )
+    grid = dict(
+        source_depths=[10000.0],
+        distances=[4000.0, 8000.0, 12000.0],
+        receiver_depths=[0.0, 3000.0],
+        sampling_rate=20.0,
+        duration=9.0,
+    )
+    [q] = greens.qseis.compute(model, filter_surface_effects=1, **grid).blocks()
+    [w] = greens.wholespace.compute(vp=vp, vs=vs, density=density, **grid).blocks()
+    dt = 0.05
+    triangle = np.convolve(np.ones(20), np.ones(20)) / 400.0
+    for c in greens.qseis.COMPONENTS:
+        for j, k in np.ndindex(2, 3):
+            a, b = (x.sel(component=c).values[0, j, k].astype(float) for x in (q, w))
+            ta = q.t0.values[0, j, k] + dt * np.arange(a.size)
+            tb = w.t0.values[0, j, k] + dt * np.arange(b.size)
+            t = tb[(tb >= ta[0] - 1e-9) & (tb <= ta[-1] + 1e-9)]
+            sa, sb = (
+                np.convolve(np.interp(t, tx, x), triangle)[: t.size]
+                for tx, x in ((ta, a), (tb, b))
+            )
+            err = np.abs(sa - sb).max() / np.abs(sb).max()
+            assert err < TOLERANCE_WHOLE_SPACE, (c, j, k, err)
 
 
 def test_gradient_nodes_equal_layers_without_gradients():
@@ -352,8 +463,13 @@ def test_binding_checks_its_arguments():
     with pytest.raises(ValueError, match="more than the limit"):
         _binding(n=_qseis.LIMITS["max_samples"] + 1)
     # Strided inputs are read (copied) correctly.
-    strided = np.array([5000.0, -1.0])[::2]
-    assert _binding(sd=strided)["data"].shape == (1, 1, 1, 1, 64)
+    strided = np.array([3000.0, -1.0, 5000.0, -1.0])[::2]
+    assert not strided.flags.c_contiguous
+    got = _binding(sd=strided)["data"]
+    np.testing.assert_array_equal(got, _binding(sd=strided.copy())["data"])
+    assert got.shape == (2, 1, 1, 1, 64)
+    with pytest.raises(ValueError, match="shape"):
+        _binding(t0=np.zeros((1, 1, 2)))
 
 
 finite = st.floats(-1e7, 1e7, allow_nan=False)
@@ -413,7 +529,7 @@ out = [greens.qseis.compute_arrays(
     **{c if c != "top" else "depth": model[c].to_numpy() for c in model.columns},
     source_depths=[3000.0, 6000.0], receiver_depths=[0.0, 500.0],
     distances=[5000.0, 15000.0], sampling_rate=10.0, duration=8.0, **kw,
-)["data"] for kw in ({}, {"sw_algorithm": 2, "filter_surface_effects": 2})]
+)["data"] for kw in ({}, {"sw_algorithm": 2, "filter_surface_effects": 1})]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

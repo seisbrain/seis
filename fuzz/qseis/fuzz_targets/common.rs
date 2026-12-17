@@ -62,6 +62,7 @@ impl Bytes<'_> {
             wavelet_duration_samples: self.f64(1.5, 10.0),
             flat_earth: self.bool(),
             gradient_resolution: std::array::from_fn(|_| self.f64(0.01, 0.2)),
+            legacy_qseis: self.bool(),
         }
     }
 

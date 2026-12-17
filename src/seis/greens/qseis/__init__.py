@@ -1,7 +1,8 @@
 """
 Green's functions of a layered, attenuating half-space by the
-reflectivity method of QSEIS (Wang, 1999): `compute()` for the blocks
-of a store, `compute_arrays()` for the arrays.
+reflectivity method of QSEIS (Wang, 1999): `compute()` for a store,
+`compute_arrays()` for the arrays, `p_times()` for the first P
+arrivals the store's traces start before.
 
 ```python
 from seis import greens
@@ -13,8 +14,10 @@ from seis.greens.qseis.core import (
     DEFAULTS,
     LIMITS,
     MAX_FREQUENCY_TAU,
+    MIN_WAVELET_SAMPLES,
     compute,
     compute_arrays,
+    p_times,
 )
 
 __all__ = [
@@ -22,6 +25,8 @@ __all__ = [
     "DEFAULTS",
     "LIMITS",
     "MAX_FREQUENCY_TAU",
+    "MIN_WAVELET_SAMPLES",
     "compute",
     "compute_arrays",
+    "p_times",
 ]

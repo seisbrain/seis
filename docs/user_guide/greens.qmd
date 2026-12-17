@@ -7,6 +7,7 @@ title: "Synthetic seismograms from Green's functions"
 ## Compute a store
 
 ```{python}
+import pandas as pd
 from seis import greens
 
 store = greens.wholespace.compute(
@@ -30,11 +31,34 @@ Each block of a store is a read-only `xarray.DataArray` with dims `(source_depth
 
 : Engine keywords {tbl-colwidths="[25,75]"}
 
+### Layered media
+
+`greens.qseis` computes a store of a layered, attenuating model by the reflectivity method of QSEIS. The model is a table of layers over a half-space, each with its top (m), `vp`, `vs`, `density` and quality factors `qp`, `qs` (`inf` for none), or a CSV file or an `xarray.Dataset` of those columns.
+
+```{python}
+model = pd.DataFrame({
+    "top": [0.0, 2000.0, 15000.0, 32000.0],                 # m
+    "vp": [4500.0, 5800.0, 6500.0, 8000.0],                 # m/s
+    "vs": [2600.0, 3350.0, 3750.0, 4600.0],                 # m/s
+    "density": [2500.0, 2700.0, 2900.0, 3300.0],            # kg/m³
+    "qp": [300.0, 600.0, 800.0, 1000.0],
+    "qs": [150.0, 300.0, 400.0, 500.0],
+})
+crust = greens.qseis.compute(
+    model,
+    source_depths=[8000.0, 10000.0, 12000.0],
+    distances=list(range(1000, 30001, 1000)),   # positive, m
+    sampling_rate=5.0,
+    duration=20.0,
+)
+crust
+```
+
+Every trace starts the same `lead` before its first P arrival (`greens.qseis.p_times`). The cost grows with the number of source and receiver depths, the duration times the sampling rate, and `wavenumber_sampling` (default 10; QSEIS's usual 2.5 is four times cheaper but errs by up to 20 % in the force traces at the largest distance). Keep `duration` long enough for the waves to pass if the static displacement matters, and keep receivers away from the source depths where the near field matters: there QSEIS's wavenumber taper smooths it unless the sampling rate is high. The [About QSEIS](../about/qseis.qmd) note has the method, the checks against the original and the limits.
+
 ## Compute seismograms
 
 ```{python}
-import pandas as pd
-
 event = greens.source(
     latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
     moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m

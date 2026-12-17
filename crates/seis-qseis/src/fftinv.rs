@@ -14,10 +14,8 @@ use crate::wvint::{Frequencies, Spectra};
 pub(crate) struct Window {
     pub dt: f64,
     pub n: usize,
-    /// Start of the window at distance zero, in s.
-    pub t_start: f64,
-    /// Reduction slowness in s/m.
-    pub slw0: f64,
+    /// Start of each distance's window (QSEIS's time reduction), in s.
+    pub starts: Vec<f64>,
     /// Wavelet duration in s.
     pub tau: f64,
     /// Evaluate the wavelet at real frequencies, as QSEIS does.
@@ -104,7 +102,6 @@ pub(crate) const BASIS: [(usize, usize, f64); 15] = [
 pub(crate) fn traces(
     spectra: &Spectra,
     freq: &Frequencies,
-    r: &[f64],
     w: &Window,
     components: &[usize],
 ) -> Vec<Vec<Vec<f64>>> {
@@ -122,7 +119,7 @@ pub(crate) fn traces(
     let one = |c: usize, ir: usize| -> Vec<f64> {
         let (source, component, factor) = BASIS[c];
         let spectrum = &spectra.spectrum[(source * 3 + component) * nr + ir];
-        let shift = w.t_start + r[ir] * w.slw0;
+        let shift = w.starts[ir];
         let mut cy: Vec<C> = Vec::with_capacity(nf + 1);
         for (lf, (&g, &wv)) in spectrum.iter().zip(&wvf).enumerate() {
             let f = lf as f64 * df;

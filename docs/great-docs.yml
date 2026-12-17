@@ -548,6 +548,7 @@ reference:
         - greens.wholespace.compute_arrays
         - greens.qseis.compute
         - greens.qseis.compute_arrays
+        - greens.qseis.p_times
         - greens.CONVENTIONS
         - greens.DEFAULTS
         - greens.DIMS_3D

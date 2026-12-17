@@ -1,11 +1,12 @@
 """The rewrite against the original QSEIS (``seis.test.reference.qseis``).
 
-Both compute the step-response Green's functions of the same model, depths
-and distances. The original runs with its start time later by half the
+Both compute the step-response Green's functions of the same model,
+depths and distances; seis with ``legacy_qseis=True``, QSEIS's wavelet at
+real frequencies (seis's default evaluates it at the complex frequencies
+of the spectra). The original runs with its start time later by half the
 wavelet less half a sample: seis centres the wavelet on time zero and
-ends the time integration at each sample (zero phase), QSEIS does
-neither (see ``crates/seis-qseis/PORTING.md``); the samples are then the
-same.
+ends the time integration at each sample (zero phase), QSEIS does neither
+(see ``crates/seis-qseis/PORTING.md``); the samples are then the same.
 
 Tolerance: 1e-3 of each trace's peak. QSEIS prints four significant
 digits (``E12.4``), so each of its values is rounded by up to 5e-4 of
@@ -97,12 +98,12 @@ CASES = {
         [50000.0, 90000.0],
         {"flat_earth": True},
     ),
-    "short-wavelet": (
+    "strong-damping": (
         "low-velocity",
         4000.0,
         0.0,
         [12000.0],
-        {"wavelet_duration_samples": 2.0, "aliasing_suppression": 0.01},
+        {"wavelet_duration_samples": 4.0, "aliasing_suppression": 0.01},
     ),
     "seafloor": ("ocean", 6000.0, 1500.0, [8000.0, 16000.0], {}),
 }
@@ -110,6 +111,9 @@ CASES = {
 
 def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
     """Run both and assert every basis trace agrees within `TOLERANCE`."""
+    # QSEIS's usual wavenumber sampling unless given (seis's default is
+    # finer).
+    controls = {"wavenumber_sampling": 2.5, **controls}
     tau = controls.get("wavelet_duration_samples", 4.0) * dt
     original = dict(controls)
     original["t_start"] = controls.get("t_start", 0.0) + 0.5 * (tau - dt)
@@ -131,6 +135,7 @@ def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
         duration=dt * (n - 1),
         components=list(BASIS),
         gradients=True,
+        legacy_qseis=True,
         **controls,
     )
     t_reduce = controls.get("t_reduce", 0.0)

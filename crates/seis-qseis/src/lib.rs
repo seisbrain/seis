@@ -39,10 +39,18 @@ mod kernel;
 mod model;
 mod wvint;
 
-use ndarray::{Array3, Array4, Array5};
+use ndarray::{Array3, Array4, Array5, ArrayView3};
 use thiserror::Error;
 
 pub use model::Model;
+
+/// The shortest wavelet, in samples. A shorter one does not vanish at the
+/// Nyquist frequency, where the spectrum is cut off, so the step responses
+/// ring at the Nyquist frequency long after the arrivals (with 2 samples
+/// the last sample of an explosion's trace is 8 % of its static
+/// displacement); at 4 samples the wavelet's first zero is the Nyquist
+/// frequency.
+pub const MIN_WAVELET_SAMPLES: f64 = 4.0;
 
 /// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
 /// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
@@ -134,8 +142,9 @@ pub struct Params {
     /// form of a surface receiver corrected.
     pub filter_surface_effects: usize,
     /// Duration τ of the wavelet (the anti-alias filter) in samples
-    /// (QSEIS's `wavelet_duration`), at least 2. It attenuates
-    /// frequencies below [`MAX_FREQUENCY_TAU`]` / τ` by less than 2 %.
+    /// (QSEIS's `wavelet_duration`), at least [`MIN_WAVELET_SAMPLES`]. It
+    /// attenuates frequencies below [`MAX_FREQUENCY_TAU`]` / τ` by less
+    /// than 2 %.
     pub wavelet_duration_samples: f64,
     /// Apply the earth-flattening transformation for a spherical
     /// Earth (QSEIS's `sw_flat_earth_transform`).
@@ -210,8 +219,13 @@ impl Params {
                 self.filter_surface_effects
             )));
         }
-        if !(self.wavelet_duration_samples.is_finite() && self.wavelet_duration_samples >= 2.0) {
-            return Err(invalid("wavelet_duration_samples must be at least 2"));
+        if !(self.wavelet_duration_samples.is_finite()
+            && self.wavelet_duration_samples >= MIN_WAVELET_SAMPLES)
+        {
+            return Err(invalid(format!(
+                "wavelet_duration_samples must be at least {MIN_WAVELET_SAMPLES}, got {}",
+                self.wavelet_duration_samples
+            )));
         }
         if self
             .gradient_resolution
@@ -283,6 +297,9 @@ pub fn component_indices<S: AsRef<str>>(names: &[S]) -> Result<Vec<usize>> {
 /// model top, distances > 0), components `components` (indices into
 /// [`COMPONENTS`]) and `sampling`.
 ///
+/// The window of each trace starts at `t_start + distance / t_reduce` of
+/// `params`; [`compute_with_starts`] takes one start per trace.
+///
 /// Each pair of source and receiver depths is one QSEIS run over all
 /// distances; runs follow one another and each runs in parallel over
 /// frequencies and traces.
@@ -295,7 +312,48 @@ pub fn compute(
     sampling: Sampling,
     params: &Params,
 ) -> Result<Output> {
+    compute_with_starts(
+        model,
+        source_depths,
+        receiver_depths,
+        distances,
+        components,
+        sampling,
+        None,
+        params,
+    )
+}
+
+/// [`compute`] with the window of each trace starting at `starts[[source
+/// depth, receiver depth, distance]]` (s after the origin time), if
+/// given; `t_start` and `t_reduce` of `params` must then be 0.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_with_starts(
+    model: &Model,
+    source_depths: &[f64],
+    receiver_depths: &[f64],
+    distances: &[f64],
+    components: &[usize],
+    sampling: Sampling,
+    starts: Option<ArrayView3<f64>>,
+    params: &Params,
+) -> Result<Output> {
     params.validate()?;
+    if let Some(s) = &starts {
+        let want = (source_depths.len(), receiver_depths.len(), distances.len());
+        if s.dim() != want {
+            return Err(invalid(format!(
+                "starts must have shape {want:?}, not {:?}",
+                s.dim()
+            )));
+        }
+        if s.iter().any(|t| !t.is_finite()) {
+            return Err(invalid("starts must be finite"));
+        }
+        if params.t_start != 0.0 || params.t_reduce != 0.0 {
+            return Err(invalid("give starts or t_start and t_reduce, not both"));
+        }
+    }
     check_request(
         params,
         source_depths,
@@ -320,7 +378,18 @@ pub fn compute(
     let sorted: Vec<f64> = order.iter().map(|&i| distances[i]).collect();
     for (is, &zs) in source_depths.iter().enumerate() {
         for (ir, &zr) in receiver_depths.iter().enumerate() {
-            let run = run(model, zs, zr, &sorted, components, sampling, params)?;
+            let t0_run: Vec<f64> = match &starts {
+                Some(s) => order.iter().map(|&id| s[[is, ir, id]]).collect(),
+                None => {
+                    let slw0 = if params.t_reduce > 0.0 {
+                        1.0 / params.t_reduce
+                    } else {
+                        0.0
+                    };
+                    sorted.iter().map(|r| params.t_start + r * slw0).collect()
+                }
+            };
+            let run = run(model, zs, zr, &sorted, t0_run, components, sampling, params)?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
                 for ic in 0..components.len() {
@@ -452,11 +521,13 @@ struct Run {
     t0: Vec<f64>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     model: &Model,
     zs: f64,
     zr: f64,
     distances: &[f64],
+    t0: Vec<f64>,
     components: &[usize],
     sampling: Sampling,
     params: &Params,
@@ -465,11 +536,6 @@ fn run(
     let nf = sampling.n.next_power_of_two() / 2;
     let df = 1.0 / (2.0 * nf as f64 * sampling.dt);
     let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * twindow);
-    let slw0 = if params.t_reduce > 0.0 {
-        1.0 / params.t_reduce
-    } else {
-        0.0
-    };
     // Zero phase: each trace is QSEIS's trace started half a wavelet
     // later, less half a sample, so that the wavelet is centred on time
     // zero and the integration of the impulse response (QSEIS's running
@@ -477,10 +543,6 @@ fn run(
     // sample.
     let tau = params.wavelet_duration_samples * sampling.dt;
     let shift = 0.5 * (tau - sampling.dt);
-    let t0: Vec<f64> = distances
-        .iter()
-        .map(|r| params.t_start + r * slw0)
-        .collect();
     let t0_shifted: Vec<f64> = t0.iter().map(|t| t + shift).collect();
     let structure = model::Structure::new(
         model,
@@ -500,7 +562,7 @@ fn run(
             return Err(invalid(format!(
                 "the window at distance {r} m starts at {t} s, after the P wave from \
                  source depth {zs} m to receiver depth {zr} m arrives (by {latest:.3} s \
-                 along the straight path); start it earlier (t_start, t_reduce)"
+                 along the straight path); start it earlier"
             )));
         }
     }
@@ -514,12 +576,10 @@ fn run(
     let traces = fftinv::traces(
         &grns,
         &freq,
-        distances,
         &fftinv::Window {
             dt: sampling.dt,
             n: sampling.n,
-            t_start: params.t_start + shift,
-            slw0,
+            starts: t0.iter().map(|t| t + shift).collect(),
             tau,
             legacy: params.legacy_qseis,
         },

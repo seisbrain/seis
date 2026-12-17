@@ -837,7 +837,6 @@ fn long_wavelets_keep_the_static_displacement() {
             out.static_[[0, 0, 0, 0]] / expected("THF", r, -5000.0, 10.0, 0.4)
         };
         let (fixed, legacy) = (run(false), run(true));
-        eprintln!("{samples} {supp}: {fixed} {legacy}");
         assert!((fixed - 1.0).abs() < 0.05, "{samples} {supp}: {fixed}");
         assert!(legacy > fixed, "{samples} {supp}: {legacy} {fixed}");
     }
@@ -997,4 +996,70 @@ fn overflowing_windows_fail() {
     .unwrap_err();
     let err = message(err);
     assert!(err.contains("non-finite"), "{err}");
+}
+
+#[test]
+fn a_start_per_trace() {
+    let all: Vec<usize> = (0..COMPONENTS.len()).collect();
+    let (sd, rd, d) = ([5000.0], [0.0, 1000.0], [8000.0, 16000.0]);
+    let starts = ndarray::Array3::from_shape_vec((1, 2, 2), vec![0.0, 1.0, 0.5, 1.5]).unwrap();
+    let p = Params::default();
+    let out = compute_with_starts(
+        &crust(),
+        &sd,
+        &rd,
+        &d,
+        &all,
+        SAMPLING,
+        Some(starts.view()),
+        &p,
+    )
+    .unwrap();
+    assert_eq!(out.t0, starts);
+    // Starts linear in distance are QSEIS's t_start and t_reduce.
+    for (ir, (&zr, t_start)) in rd.iter().zip([-1.0, -0.5]).enumerate() {
+        let linear = Params {
+            t_start,
+            t_reduce: 8000.0,
+            ..p
+        };
+        let want = compute(&crust(), &sd, &[zr], &d, &all, SAMPLING, &linear).unwrap();
+        assert_eq!(
+            out.data.slice(ndarray::s![0, ir, .., .., ..]),
+            want.data.slice(ndarray::s![0, 0, .., .., ..])
+        );
+    }
+    let wrong = ndarray::Array3::<f64>::zeros((1, 1, 2));
+    let err = compute_with_starts(
+        &crust(),
+        &sd,
+        &rd,
+        &d,
+        &all,
+        SAMPLING,
+        Some(wrong.view()),
+        &p,
+    )
+    .unwrap_err();
+    assert!(message(err).contains("shape"));
+    let nan = ndarray::Array3::from_elem((1, 2, 2), f64::NAN);
+    let err = compute_with_starts(&crust(), &sd, &rd, &d, &all, SAMPLING, Some(nan.view()), &p)
+        .unwrap_err();
+    assert!(message(err).contains("finite"));
+    let both = Params {
+        t_reduce: 6000.0,
+        ..p
+    };
+    let err = compute_with_starts(
+        &crust(),
+        &sd,
+        &rd,
+        &d,
+        &all,
+        SAMPLING,
+        Some(starts.view()),
+        &both,
+    )
+    .unwrap_err();
+    assert!(message(err).contains("not both"));
 }

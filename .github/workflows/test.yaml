@@ -79,6 +79,8 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Third-party notices are up to date
+        run: python3 scripts/third_party_notices.py --check
       # ty resolves imports against an environment with seis's dependencies.
       - name: ty
         run: |

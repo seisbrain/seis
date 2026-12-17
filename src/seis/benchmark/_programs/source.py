@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-import seis.source as asrc
+import seis.source as ssrc
 import seis.test.reference.source as reference
 from seis import examples
 from seis.benchmark._harness import Case
@@ -42,7 +42,7 @@ def setup(case, size):
     """``size`` records: one S record of `seis.examples.make_source`
     with its signal and noise windows, each copy with its own noise."""
     d = examples.make_source(n_events=1, n_stations=8, mw=3.0, fc=5.0)
-    spec = asrc.spectra(d.catalog, d.stream)
+    spec = ssrc.spectra(d.catalog, d.stream)
     k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
     tr = d.stream.select(
         station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
@@ -62,7 +62,7 @@ def run_seis(case, inputs, threads):
     records, first, noise = inputs
     n = len(records)
     t0, n0 = first / RATE, noise / RATE
-    out = asrc.spectra_arrays(
+    out = ssrc.spectra_arrays(
         records,
         np.full(n, RATE),
         np.arange(n),
@@ -76,7 +76,7 @@ def run_seis(case, inputs, threads):
         smooth_width=SMOOTH,
     )
     one = np.ones(n)
-    asrc.fit_spectra_arrays(
+    ssrc.fit_spectra_arrays(
         out["frequency"],
         out["signal"],
         out["noise"],

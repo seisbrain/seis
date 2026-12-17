@@ -24,17 +24,17 @@ from io_helpers import (
     stations,
 )
 
-import seis.io as aio
+import seis.io as sio
 from seis.core.stations import channel_table
 from seis.io import _registry, _source, table
 from seis.io import xarray as axr
 
 READERS = {
-    "stations": aio.read_stations,
-    "events": aio.read_events,
-    "differential_times": aio.read_differential_times,
-    "velocity_model": aio.read_velocity_model,
-    "grid": aio.read_grid,
+    "stations": sio.read_stations,
+    "events": sio.read_events,
+    "differential_times": sio.read_differential_times,
+    "velocity_model": sio.read_velocity_model,
+    "grid": sio.read_grid,
 }
 COMPRESSIONS = [None, "gzip", "bz2", "xz", *(["zstd"] if _source._zstd() else [])]
 
@@ -44,13 +44,13 @@ def _valid_files() -> list[bytes]:
     out = []
     for fmt in ("csv", "parquet"):
         buf = io.BytesIO()
-        aio.write_stations(stations(), buf, format=fmt)
+        sio.write_stations(stations(), buf, format=fmt)
         out.append(buf.getvalue())
         buf = io.BytesIO()
-        aio.write_differential_times(differential_times(), buf, format=fmt)
+        sio.write_differential_times(differential_times(), buf, format=fmt)
         out.append(buf.getvalue())
     buf = io.BytesIO()
-    aio.write_stations(stations(), buf, format="stationxml")
+    sio.write_stations(stations(), buf, format="stationxml")
     out.append(buf.getvalue())
     out.append(model_1d().to_dataframe().reset_index().to_csv(index=False).encode())
     out.append(bytes(model_3d().to_netcdf(engine="scipy")))
@@ -127,8 +127,8 @@ def test_readers_take_any_bytes(kind, data, choice):
 @given(data=contents())
 def test_event_readers_take_any_bytes(data):
     # (content no seis format recognizes goes through ObsPy's detection)
-    _call(aio.read_events, data)
-    _call(aio.read_events, data, "quakeml")
+    _call(sio.read_events, data)
+    _call(sio.read_events, data, "quakeml")
 
 
 @settings(max_examples=100, deadline=None)
@@ -139,10 +139,10 @@ def test_readers_take_any_text(text, kind):
 
 
 @settings(max_examples=100, deadline=None)
-@given(data=contents(), kind=st.sampled_from([None, *aio.KINDS]))
+@given(data=contents(), kind=st.sampled_from([None, *sio.KINDS]))
 def test_detection_takes_any_bytes(data, kind):
     try:
-        name = aio.detect_format(data, kind)
+        name = sio.detect_format(data, kind)
     except ValueError:
         return
     assert name in {f.name for f in _registry.all_formats()}
@@ -163,7 +163,7 @@ def test_detection_takes_any_bytes(data, kind):
 def test_dispatch_takes_any_arguments(source, format):
     """Odd sources and format names: a path that does not exist is an
     OSError, everything else ValueError/TypeError or a result."""
-    for reader in (aio.read_stations, aio.read_differential_times, aio.read_grid):
+    for reader in (sio.read_stations, sio.read_differential_times, sio.read_grid):
         try:
             _call(reader, source, format)
         except OSError:
@@ -196,8 +196,8 @@ _TEXT = st.text(
 @given(data=st.data())
 def test_valid_tables_read_the_same_however_encoded(data):
     for kind, sample, reader in (
-        ("stations", stations(), aio.read_stations),
-        ("differential_times", differential_times(), aio.read_differential_times),
+        ("stations", stations(), sio.read_stations),
+        ("differential_times", differential_times(), sio.read_differential_times),
     ):
         buf = io.BytesIO()
         table.write_csv(sample, buf)
@@ -230,8 +230,8 @@ def test_any_station_codes_round_trip_through_csv(codes, coords):
         latitude=values[0], longitude=values[1], elevation=values[2], depth=values[3]
     )
     buf = io.BytesIO()
-    aio.write_stations(df, buf, format="csv")
-    got = aio.read_stations(buf.getvalue(), "csv")
+    sio.write_stations(df, buf, format="csv")
+    got = sio.read_stations(buf.getvalue(), "csv")
     pd.testing.assert_frame_equal(got, channel_table(df))
 
 

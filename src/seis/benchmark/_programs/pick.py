@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-import seis.pick as apick
+import seis.pick as spick
 import seis.test.reference.pick.core as reference
 from seis.benchmark._harness import Case
 
@@ -60,13 +60,13 @@ def setup(case, size):
 
 def run_seis(case, data, threads):
     if case == "filterpicker":
-        apick.filterpicker_arrays(data, RATE)
+        spick.filterpicker_arrays(data, RATE)
     elif case == "baer":
-        apick.baer_arrays(data, RATE)
+        spick.baer_arrays(data, RATE)
     elif case == "ar_aic":
-        apick.ar_aic_arrays(data[0::3], data[1::3], data[2::3], RATE)
+        spick.ar_aic_arrays(data[0::3], data[1::3], data[2::3], RATE)
     else:
-        apick.characteristic_arrays(data, RATE, case)
+        spick.characteristic_arrays(data, RATE, case)
 
 
 def run_original(case, data, threads):

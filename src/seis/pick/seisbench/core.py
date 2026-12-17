@@ -169,10 +169,10 @@ def picks_table(picks) -> pd.DataFrame:
     Examples
     --------
     ```python
-    import seis.pick.seisbench as asb
+    import seis.pick.seisbench as ssb
 
     output = model.classify(st)  # a SeisBench model
-    picks = asb.picks_table(output.picks)
+    picks = ssb.picks_table(output.picks)
     ```
     """
     return _table(_pick_frame(picks))
@@ -207,10 +207,10 @@ def detections_table(detections) -> pd.DataFrame:
     Examples
     --------
     ```python
-    import seis.pick.seisbench as asb
+    import seis.pick.seisbench as ssb
 
     output = model.classify(st)  # EQTransformer
-    detections = asb.detections_table(output.detections)
+    detections = ssb.detections_table(output.detections)
     ```
     """
     return _table(_pick_frame(detections))
@@ -242,9 +242,9 @@ def annotations(stream) -> Stream:
     Examples
     --------
     ```python
-    import seis.pick.seisbench as asb
+    import seis.pick.seisbench as ssb
 
-    cf = asb.annotations(model.annotate(st))
+    cf = ssb.annotations(model.annotate(st))
     cf.select(channel="PhaseNet_P")
     ```
     """
@@ -309,10 +309,10 @@ def characteristic(model, stream, **params) -> Stream:
     ```python
     import seisbench.models as sbm
 
-    import seis.pick.seisbench as asb
+    import seis.pick.seisbench as ssb
 
     model = sbm.PhaseNet.from_pretrained("original")
-    cf = asb.characteristic(model, st)
+    cf = ssb.characteristic(model, st)
     ```
     """
     _require_seisbench()
@@ -364,10 +364,10 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```python
     import seisbench.models as sbm
 
-    import seis.pick.seisbench as asb
+    import seis.pick.seisbench as ssb
 
     model = sbm.PhaseNet.from_pretrained("original")
-    picks = asb.pick(model, st, P_threshold=0.3)
+    picks = ssb.pick(model, st, P_threshold=0.3)
     ```
     """
     _require_seisbench()

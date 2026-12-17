@@ -120,9 +120,9 @@ def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataF
     Examples
     --------
     ```python
-    import seis.io as aio
+    import seis.io as sio
 
-    stations = aio.read_stations("stations.xml")
+    stations = sio.read_stations("stations.xml")
     ```
     """
     return _read("stations", "read_stations", source, format, text, options)
@@ -168,9 +168,9 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     Examples
     --------
     ```python
-    import seis.io as aio
+    import seis.io as sio
 
-    tables = aio.read_events("catalog.xml")
+    tables = sio.read_events("catalog.xml")
     tables.origins
     ```
     """
@@ -294,11 +294,11 @@ def read_velocity_model(
     Examples
     --------
     ```python
-    import seis.io as aio
+    import seis.io as sio
 
-    model = aio.read_velocity_model("model.csv")
-    model_3d = aio.read_velocity_model("model.nc")
-    p_only = aio.read_velocity_model("model.crh", vp_vs=1.78)
+    model = sio.read_velocity_model("model.csv")
+    model_3d = sio.read_velocity_model("model.nc")
+    p_only = sio.read_velocity_model("model.crh", vp_vs=1.78)
     ```
     """
     return _read("velocity_model", "read_velocity_model", source, format, text, options)
@@ -373,8 +373,8 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
 
     Examples
     --------
-    >>> import seis.io as aio
-    >>> model = aio.as_velocity_model("model.csv", program="HypoDD")  # doctest: +SKIP
+    >>> import seis.io as sio
+    >>> model = sio.as_velocity_model("model.csv", program="HypoDD")  # doctest: +SKIP
     """
     if not is_path(value):
         if format is not None or options:
@@ -474,9 +474,9 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
     Examples
     --------
     ```python
-    import seis.io as aio
+    import seis.io as sio
 
-    aio.detect_format(b"network,station,latitude,longitude,elevation\\n")
+    sio.detect_format(b"network,station,latitude,longitude,elevation\\n")
     # 'csv'
     ```
     """

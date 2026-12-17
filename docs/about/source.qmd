@@ -132,7 +132,7 @@ The Rust crate `seis-source` is written from the published method and the papers
 
 ## ML between agencies {#ml-between-agencies}
 
-`asrc.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value Uhrhammer & Collins (1990) measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
+`ssrc.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value Uhrhammer & Collins (1990) measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
 
 - The IASPEI (2013) standard is `ML = log10(A) + 1.11 log10(R) + 0.00189 R − 2.09`, with A in nm "measured on output from a horizontal-component instrument that is filtered so that the response of the seismograph/filter system replicates that of a Wood-Anderson standard seismograph but with a static magnification of 1" and R the hypocentral distance in km. `"iaspei_2013"` divides the simulated amplitude by 2080.
 - IASPEI calls its equation an expansion of Hutton & Boore's, and its constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800". Hutton & Boore's c = 3.0 at 2080 is −2.091 in IASPEI's form, so `"iaspei_2013"` and the default differ by 0.0009.

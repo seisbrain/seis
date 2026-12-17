@@ -38,18 +38,18 @@ from seis import core, examples
 
 ex = examples.load()
 picks = core.to_tables(ex.catalog).picks
-stations = core.channel_table(ex.inventory)  # as aio.read_stations returns
+stations = core.channel_table(ex.inventory)  # as sio.read_stations returns
 model = ex.model
 ```
 
 To use your own files instead:
 
 ```python
-import seis.io as aio
+import seis.io as sio
 
-picks = aio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a datetime64 time
-stations = aio.read_stations("stations.xml")  # StationXML, CSV or Parquet
-model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
+picks = sio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a datetime64 time
+stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
+model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 ```
 
 | Column | Meaning |
@@ -135,9 +135,9 @@ The table grows with the square of the event density; for thousands of events lo
 ## 4. Focal mechanisms
 
 ```{python}
-import seis.source.hash as ahash
+import seis.source.hash as shash
 
-result = ahash.focal_mechanisms(relocated, stations, model)
+result = shash.focal_mechanisms(relocated, stations, model)
 mechanisms = result.focal_mechanisms.query("preferred")
 mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```

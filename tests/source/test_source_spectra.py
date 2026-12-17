@@ -8,7 +8,7 @@ import pytest
 from obspy import Stream
 from source_helpers import FC, T_STAR, dataset, s_spectra
 
-import seis.source as asrc
+import seis.source as ssrc
 from seis.core import tables as T
 from seis.source import core
 
@@ -54,9 +54,9 @@ def test_combined_spectrum_shape_follows_brune():
 
 def test_p_windows_end_at_the_s_pick():
     d = dataset()
-    spec = asrc.spectra(d.catalog, d.stream, phase="P")
+    spec = ssrc.spectra(d.catalog, d.stream, phase="P")
     assert spec.attrs["phase"] == "P"
-    s = asrc.spectra(d.catalog, d.stream)
+    s = ssrc.spectra(d.catalog, d.stream)
     # Same stations; P windows end at most at the S pick.
     assert spec.sizes["spectrum"] == s.sizes["spectrum"]
     assert (spec.signal_end.values <= s.pick_time.values).all()
@@ -102,10 +102,10 @@ def test_missing_and_short_traces_warn():
     for tr in cut:
         tr.data = tr.data[:2000]  # ends before the S window
     with (
-        pytest.warns(asrc.MissingWaveformWarning, match="S000"),
-        pytest.warns(asrc.SpectrumSkippedWarning, match="S001"),
+        pytest.warns(ssrc.MissingWaveformWarning, match="S000"),
+        pytest.warns(ssrc.SpectrumSkippedWarning, match="S001"),
     ):
-        spec = asrc.spectra(d.catalog, st)
+        spec = ssrc.spectra(d.catalog, st)
     assert "S000" not in spec.station.values
     assert "S001" not in spec.station.values
 
@@ -118,25 +118,25 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
     events = T.to_tables(d.catalog).events.event_id.iloc[:1]
     cat = d.catalog.copy()
     cat.events = [e for e in cat.events if str(e.resource_id) in set(events)]
-    with pytest.warns(asrc.MissingWaveformWarning):
-        spec = asrc.spectra(cat, st)
+    with pytest.warns(ssrc.MissingWaveformWarning):
+        spec = ssrc.spectra(cat, st)
     # One spectrum per channel and the combined one: the early segment is
     # not used.
     assert spec.sizes["spectrum"] == 4
     masked = d.stream.select(station="S002").copy().merge()
     masked += masked.select(channel="HHN")[0].copy()
-    with pytest.warns(asrc.MissingWaveformWarning):
-        assert asrc.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
+    with pytest.warns(ssrc.MissingWaveformWarning):
+        assert ssrc.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
 
 
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
     with (
-        pytest.warns(asrc.MissingWaveformWarning),
-        pytest.warns(asrc.SpectrumSkippedWarning, match="status 1"),
+        pytest.warns(ssrc.MissingWaveformWarning),
+        pytest.warns(ssrc.SpectrumSkippedWarning, match="status 1"),
     ):
-        spec = asrc.spectra(d.catalog, tr)
+        spec = ssrc.spectra(d.catalog, tr)
     assert set(spec.channel.values) == {"HHE", "HHH"}
 
 
@@ -153,20 +153,20 @@ def test_single_trace_input():
 )
 def test_bad_parameters_raise_before_reading(kw, match):
     with pytest.raises(ValueError, match=match):
-        asrc.spectra(None, None, **kw)
+        ssrc.spectra(None, None, **kw)
 
 
 def test_unknown_keyword():
     with pytest.raises(TypeError, match="win_length"):
-        asrc.spectra(None, None, win_length=5.0)
+        ssrc.spectra(None, None, win_length=5.0)
 
 
 def test_events_without_origin_are_skipped():
     d = dataset()
     tables = T.to_tables(d.catalog)
     tables = T.EventTables(**{**tables.as_dict(), "origins": tables.origins.iloc[1:]})
-    with pytest.warns(asrc.EventSkippedWarning):
-        spec = asrc.spectra(tables, d.stream)
+    with pytest.warns(ssrc.EventSkippedWarning):
+        spec = ssrc.spectra(tables, d.stream)
     assert len(set(spec.event_id.values)) == 1
 
 
@@ -175,5 +175,5 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
     tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
-    spec = asrc.spectra(tables, d.stream)
+    spec = ssrc.spectra(tables, d.stream)
     assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0

@@ -17,8 +17,8 @@ What every program takes and returns, in which units. The location, relocation a
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
-| Mechanisms | `ahash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Pick | `apick.filterpicker(st)` and the other pickers: a stream only |
+| Mechanisms | `shash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
+| Pick | `spick.filterpicker(st)` and the other pickers: a stream only |
 
 ## Events and picks
 
@@ -67,11 +67,11 @@ Every program also takes a velocity model as a file path, read with `seis.io.rea
 
 ```python
 import seis.locate.hypoinverse as hypo
-import seis.io as aio
+import seis.io as sio
 from seis import examples
 
 ex = examples.load()
-aio.write_velocity_model(model, "model.csv")
+sio.write_velocity_model(model, "model.csv")
 located = hypo.locate(ex.catalog, ex.inventory, "model.csv")
 ```
 
@@ -124,7 +124,7 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 | Time | `UTCDateTime`, `datetime64` | s: travel times and differences; absolute times as each function states (usually s since 1970) | s |
 | Velocity | | m/s | m/s |
 
-Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `aio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
+Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `sio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
 
 The notation of the equations in the about notes, where receivers are placed, how uncertainties become standard deviations and the sign of differential times are in [About the shared methods](../about/conventions.qmd).
 
@@ -165,23 +165,23 @@ Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM
 
 ## Import aliases
 
-Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). Aliases start with `a` where the plain name is taken (the builtin `hash`, the standard library's `io`, the usual variables `pick`, `inv` and `src`).
+Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). Aliases start with `s`, for seis, where the plain name is taken (the builtin `hash`, the standard library's `io`, the usual variables `pick`, `inv` and `src`).
 
 | Import | Module |
 |---|---|
 | `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory` |
 | `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
-| `import seis.inventory as ainv` | StationXML and instrument responses |
-| `import seis.io as aio` | one reader and writer per kind of data |
-| `import seis.pick as apick` | pickers, triggers and polarities |
-| `import seis.pick.seisbench as asb` | SeisBench's deep-learning pickers (`sb` stays free for SeisBench itself) |
+| `import seis.inventory as sinv` | StationXML and instrument responses |
+| `import seis.io as sio` | one reader and writer per kind of data |
+| `import seis.pick as spick` | pickers, triggers and polarities |
+| `import seis.pick.seisbench as ssb` | SeisBench's deep-learning pickers (`sb` stays free for SeisBench itself) |
 | `import seis.associate.octo as octo` | Octo phase association |
 | `import seis.locate.hypoinverse as hypo` | Hypoinverse location |
 | `import seis.locate.nonlinloc as nll` | NonLinLoc location |
 | `import seis.locate.growclust as grow` | GrowClust relocation |
 | `import seis.locate.hypodd as hdd` | HypoDD relocation |
-| `import seis.source as asrc` | source parameters and magnitudes |
-| `import seis.source.hash as ahash` | HASH focal mechanisms |
+| `import seis.source as ssrc` | source parameters and magnitudes |
+| `import seis.source.hash as shash` | HASH focal mechanisms |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
 | `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names; `import seis.core.warnings as aw` |
 

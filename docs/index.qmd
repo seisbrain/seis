@@ -74,7 +74,7 @@ Locate, relocate and find mechanisms on the same example. Relocation starts from
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.locate.nonlinloc as nll
-import seis.source.hash as ahash
+import seis.source.hash as shash
 from seis import locate
 
 cat, inv, model = ex.catalog, ex.inventory, ex.model
@@ -84,7 +84,7 @@ dt = locate.catalog_differential_times(located)
 clustered = grow.relocate(located, inv, model, differential_times=dt)
 pairs = hdd.ph2dt_differential_times(located, inv)  # ph2dt
 relocated = hdd.relocate(located, inv, model, differential_times=pairs)
-mechanisms = ahash.focal_mechanisms(located, inv, model)
+mechanisms = shash.focal_mechanisms(located, inv, model)
 ```
 
 Median distance of the final catalog from the true hypocenters (exact synthetic picks, not a benchmark). GrowClust leaves events that no cluster takes at their Hypoinverse locations:

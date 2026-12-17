@@ -113,21 +113,21 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.locate.nonlinloc` | `import seis.locate.nonlinloc as nll` |
 | `seis.locate.growclust` | `import seis.locate.growclust as grow` |
 | `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
-| `seis.source.hash` | `import seis.source.hash as ahash` |
+| `seis.source.hash` | `import seis.source.hash as shash` |
 | `seis.associate.octo` | `import seis.associate.octo as octo` |
-| `seis.pick` | `import seis.pick as apick` |
+| `seis.pick` | `import seis.pick as spick` |
 | `seis.waveform` | `import seis.waveform as wf` |
-| `seis.inventory` | `import seis.inventory as ainv` |
-| `seis.io` | `import seis.io as aio` |
-| `seis.source` | `import seis.source as asrc` |
-| `seis.pick.seisbench` | `import seis.pick.seisbench as asb` |
+| `seis.inventory` | `import seis.inventory as sinv` |
+| `seis.io` | `import seis.io as sio` |
+| `seis.source` | `import seis.source as ssrc` |
+| `seis.pick.seisbench` | `import seis.pick.seisbench as ssb` |
 | `seis.core`, `seis.examples`, `seis.locate`, `seis.test` | `from seis import core, examples, locate, test`, then `core.to_tables(...)`, `examples.load()`, `locate.catalog_differential_times(...)` |
 | `seis.core` submodules | by module name: `from seis.core import grid, proj, velocity`, then `proj.Projection(...)` |
-| a program's file readers and writers | through the alias: `grow.io.read_evlist_inputs(...)`, `hdd.io.read_inputs(...)`, `ahash.io.read_fpfit_phase(...)` |
+| a program's file readers and writers | through the alias: `grow.io.read_evlist_inputs(...)`, `hdd.io.read_inputs(...)`, `shash.io.read_fpfit_phase(...)` |
 | ObsPy | `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`) |
 | numpy, pandas, xarray, matplotlib.pyplot | `np`, `pd`, `xr`, `plt` |
 
-An alias is the module name or the community's short name; where that name is taken (the builtin `hash`, the stdlib `io`, the variables `pick` and `inv`), it gets an `a` prefix, as `aw` is `seis.core.warnings`. Do not name variables after these aliases or the imported core submodules. A new module adds its alias here first. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
+An alias is the module name or the community's short name; where that name is taken or too generic (the builtin `hash`, the stdlib `io`, the variables `pick`, `inv` and `src`, SeisBench's `sb`), it gets an `s` prefix, for seis. Do not name variables after these aliases or the imported core submodules. A new module adds its alias here first. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
 
 ## Bindings and zero copy
 

@@ -33,7 +33,7 @@ from obspy import Trace
 from shared import requires_reference
 from source_helpers import dataset
 
-import seis.source as asrc
+import seis.source as ssrc
 
 pytestmark = requires_reference("sourcespec")
 
@@ -87,7 +87,7 @@ def window_data(event: int = 0):
     first samples of the signal and noise windows of `seis.source.spectra`
     (noise ending 1 s before the P pick)."""
     d = dataset()
-    spec = asrc.spectra(d.catalog, d.stream)
+    spec = ssrc.spectra(d.catalog, d.stream)
     rows = (spec.station == "S003").values & ~spec.combined.values
     rows &= spec.event_id.values == d.truth.event_id[event]
     k = int(np.flatnonzero(rows)[1])  # HHN
@@ -117,7 +117,7 @@ def sourcespec_spectrum(x, first, smooth=0.2):
 
 def ours(x, signal_first, noise_first, smooth=0.2):
     t0, n0 = signal_first / RATE, noise_first / RATE
-    return asrc.spectra_arrays(
+    return ssrc.spectra_arrays(
         [x],
         [RATE],
         [0],
@@ -171,14 +171,14 @@ def test_brune_model_and_conversions_match_sourcespec():
     for mw, fc, ts in [(2.0, 10.0, 0.01), (4.5, 0.8, 0.05)]:
         want = s["ssp_spectral_model"].spectral_model(f, mw, fc, ts)
         np.testing.assert_allclose(
-            asrc.source_spectrum(f, mw, fc, ts), want, atol=1e-12
+            ssrc.source_spectrum(f, mw, fc, ts), want, atol=1e-12
         )
     m0 = np.array([1e10, 3e14, 5e19])
     np.testing.assert_allclose(
-        asrc.moment_magnitude(m0), s["ssp_util"].moment_to_mag(m0), atol=1e-12
+        ssrc.moment_magnitude(m0), s["ssp_util"].moment_to_mag(m0), atol=1e-12
     )
     np.testing.assert_allclose(
-        asrc.seismic_moment(np.array([1.0, 5.0])),
+        ssrc.seismic_moment(np.array([1.0, 5.0])),
         s["ssp_util"].mag_to_moment(np.array([1.0, 5.0])),
         rtol=1e-12,
     )
@@ -231,7 +231,7 @@ def test_fit_matches_sourcespec_tnc(event):
     c = 4 * np.pi * rho * v**3 / (free * rad)
     scale = coeff / c
     one = np.ones(1)
-    got = asrc.fit_spectra_arrays(
+    got = ssrc.fit_spectra_arrays(
         f,
         (spec.data_logspaced * scale)[None, :],
         (noise.data_logspaced * scale)[None, :],
@@ -288,7 +288,7 @@ def test_energy_matches_sourcespec(phase):
     un = 0.05 * u * (f / 10.0) ** 0.5
     r, rho, v, rad = 2e4, 2400.0, 4500.0, 0.4
     medium = (r, 4.0, 2600.0, 6000.0, 3500.0, rho, v, rad)
-    got = asrc.fit_spectra_arrays(
+    got = ssrc.fit_spectra_arrays(
         f,
         u[None, :],
         un[None, :],
@@ -322,7 +322,7 @@ def test_summary_statistics_match_sourcespec():
     errors = np.vstack([err, err * 1.5]).T
     for log in (False, True):
         mean, std = stats._avg_and_std(v, errors, logarithmic=log)
-        out = asrc.core._src.summarize(
+        out = ssrc.core._src.summarize(
             v, err, err * 1.5, np.array([0, 12], dtype=np.int64), logarithmic=log
         )
         assert out["value"][0] == pytest.approx(mean, rel=1e-12)

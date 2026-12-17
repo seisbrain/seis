@@ -30,6 +30,9 @@ PROGRAMS = {
     "qseis": "QSEIS",
     "hypoDD": "HypoDD",
     "ph2dt": "HypoDD",
+    "hprep96": "Computer Programs in Seismology",
+    "hspec96": "Computer Programs in Seismology",
+    "hpulse96": "Computer Programs in Seismology",
 }
 
 _HYPODD_HINT = (

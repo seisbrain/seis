@@ -1,18 +1,27 @@
-"""The rewrite against the original QSEIS (``seis.test.reference.qseis``).
+"""The Green's-function engines against their originals.
 
-Both compute the step-response Green's functions of the same model,
-depths and distances; seis with ``legacy_qseis=True``, QSEIS's wavelet at
-real frequencies (seis's default evaluates it at the complex frequencies
-of the spectra). The original runs with its start time later by half the
-wavelet less half a sample: seis centres the wavelet on time zero and
-ends the time integration at each sample (zero phase), QSEIS does neither
-(see ``crates/seis-qseis/PORTING.md``); the samples are then the same.
+**hspec96** against hprep96, hspec96 and hpulse96
+(``seis.test.reference.hspec96``). The original computes in single
+precision (its kernels and spectra are ``complex``, its Bessel functions
+Abramowitz and Stegun's approximations to 1e-8) and prints 4 digits of
+``xleng``; the rewrite runs with ``legacy_hspec96=True`` at the original's
+``xleng`` (a relative change of 1e-4 in it moves the traces by up to 3e-3
+of their peak). Each trace must agree to 5e-4 of its peak (or of 1e-3 of
+the largest trace of its source kind at its distance, for nodal traces);
+observed up to 1.4e-4.
 
-Tolerance: 1e-3 of each trace's peak. QSEIS prints four significant
-digits (``E12.4``), so each of its values is rounded by up to 5e-4 of
-itself (observed below 5e-4 of the peak everywhere). Its Numerical
-Recipes Bessel functions (about 1e-8) and FFT differ from seis's by far
-less.
+**QSEIS** against the original (``seis.test.reference.qseis``). Both
+compute the step-response Green's functions of the same model, depths and
+distances; seis with ``legacy_qseis=True``, QSEIS's wavelet and time
+integration (seis's default band-limits the spectra with a taper instead).
+The original runs with its start time later by half the wavelet less half
+a sample: seis centres the wavelet on time zero and ends the time
+integration at each sample (zero phase), QSEIS does neither (see
+``crates/seis-qseis/PORTING.md``); the samples are then the same.
+Tolerance: 1e-3 of each trace's peak. QSEIS prints four significant digits
+(``E12.4``), so each of its values is rounded by up to 5e-4 of itself
+(observed below 5e-4 of the peak everywhere). Its Numerical Recipes Bessel
+functions (about 1e-8) and FFT differ from seis's by far less.
 """
 
 from __future__ import annotations
@@ -20,16 +29,137 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from shared import requires_reference
 
 from seis import greens
+from seis.greens import hspec96
+from seis.test.reference import hspec96 as reference
 from seis.test.reference.qseis import BASIS, green_functions
 
-pytestmark = requires_reference("qseis")
+# --------------------------------------------------------------------------
+# hspec96
+# --------------------------------------------------------------------------
+
+HSPEC96_TOLERANCE = 5e-4
+
+CRUST = pd.DataFrame(
+    {
+        "top": [0.0, 2000.0, 20000.0],
+        "vp": [4500.0, 6000.0, 7800.0],
+        "vs": [2600.0, 3460.0, 4400.0],
+        "density": [2400.0, 2700.0, 3300.0],
+        "qp": [200.0, 600.0, 1000.0],
+        "qs": [100.0, 300.0, 500.0],
+    }
+)
+
+# Hadley and Kanamori's southern California model, no attenuation.
+SOCAL = pd.DataFrame(
+    {
+        "top": [0.0, 5500.0, 16000.0, 32000.0],
+        "vp": [5500.0, 6300.0, 6700.0, 7800.0],
+        "vs": [3180.0, 3640.0, 3870.0, 4500.0],
+        "density": [2400.0, 2670.0, 2800.0, 3300.0],
+        "qp": [np.inf] * 4,
+        "qs": [np.inf] * 4,
+    }
+)
+
+
+# Shallow sources under the free surface (the default receiver): the
+# low-frequency wavenumber sums lose precision there (PORTING.md item 9), in
+# single precision more, so the original agrees to 3e-3 at 100 m and 300 m
+# (observed 1.1e-3); at 1 m its traces are noise at the 1e-2 to 3e-2 level
+# and only the rewrite's smoothness in depth is tested
+# (tests/greens/test_greens_hspec96.py).
+SHALLOW_TOLERANCE = 3e-3
+
+
+@pytest.mark.parametrize(
+    (
+        "model",
+        "source_depths",
+        "receiver_depths",
+        "distances",
+        "rate",
+        "duration",
+        "tolerance",
+    ),
+    [
+        (
+            CRUST,
+            [8000.0, 1000.0],
+            [0.0],
+            [5000.0, 20000.0, 50000.0],
+            10.0,
+            25.5,
+            HSPEC96_TOLERANCE,
+        ),
+        (
+            SOCAL,
+            [3000.0],
+            [12000.0],
+            [0.0, 10000.0, 30000.0],
+            20.0,
+            25.55,
+            HSPEC96_TOLERANCE,
+        ),
+        (
+            CRUST,
+            [100.0, 300.0],
+            [0.0],
+            [10000.0, 100000.0],
+            5.0,
+            51.0,
+            SHALLOW_TOLERANCE,
+        ),
+    ],
+    ids=["crust", "socal", "shallow"],
+)
+@requires_reference("hprep96", "hspec96", "hpulse96")
+def test_hspec96_matches_the_original(
+    model, source_depths, receiver_depths, distances, rate, duration, tolerance
+):
+    kw = dict(
+        source_depths=source_depths,
+        receiver_depths=receiver_depths,
+        distances=distances,
+        sampling_rate=rate,
+        duration=duration,
+    )
+    want = reference.compute_arrays(model, time_shift=-1.0, **kw)
+    for i in range(len(source_depths)):
+        got = hspec96.compute_arrays(
+            model,
+            **{**kw, "source_depths": [source_depths[i]]},
+            legacy_hspec96=True,
+            xleng=float(want["xleng"][i, 0]),
+            reduction_velocity=np.inf,
+            lead=1.0,
+        )
+        assert got["components"] == want["components"]
+        np.testing.assert_allclose(got["t0"][0], want["t0"][i], atol=1e-4)
+        ours, theirs = got["data"][0], want["data"][i]
+        assert np.isfinite(ours).all() and np.isfinite(theirs).all()
+        force = np.array([name.endswith("F") for name in want["components"]])
+        for d in range(len(distances)):
+            for c, name in enumerate(want["components"]):
+                # forces and moment tensors have different units: the floor
+                # is the largest trace of the same kind
+                floor = 1e-3 * np.abs(theirs[:, d, force == force[c]]).max()
+                peak = max(np.abs(theirs[0, d, c]).max(), floor)
+                err = np.abs(ours[0, d, c] - theirs[0, d, c]).max() / peak
+                assert err < tolerance, (i, distances[d], name, err)
+
+
+# --------------------------------------------------------------------------
+# QSEIS
+# --------------------------------------------------------------------------
 
 VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "qseis"
-TOLERANCE = 1e-3
+QSEIS_TOLERANCE = 1e-3
 
 #: Layered models as QSEIS's nodes (two nodes at a depth are an
 #: interface): a crust over a mantle; a low-velocity layer under a
@@ -110,7 +240,7 @@ CASES = {
 
 
 def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
-    """Run both and assert every basis trace agrees within `TOLERANCE`."""
+    """Run both and assert every basis trace agrees within `QSEIS_TOLERANCE`."""
     # QSEIS's usual wavenumber sampling unless given (seis's default is
     # finer).
     controls = {"wavenumber_sampling": 2.5, **controls}
@@ -149,11 +279,12 @@ def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
         peak = np.abs(theirs).max(axis=1, keepdims=True)
         assert np.all(peak > 0), name
         err = np.abs(ours - theirs) / peak
-        assert err.max() < TOLERANCE, (name, float(err.max()))
+        assert err.max() < QSEIS_TOLERANCE, (name, float(err.max()))
 
 
+@requires_reference("qseis")
 @pytest.mark.parametrize("case", list(CASES))
-def test_layered_models(case):
+def test_qseis_layered_models(case):
     model, zs, zr, distances, controls = CASES[case]
     compare(MODELS[model], zs, zr, distances, 0.05, 512, controls)
 
@@ -176,7 +307,8 @@ def _example_model():
     }
 
 
-def test_bundled_example():
+@requires_reference("qseis")
+def test_qseis_bundled_example():
     """QSEIS's example: a global model with gradients and a fluid core, at
     60° and 90° with the flat-earth transformation, its slowness reduction
     and integration controls (fewer samples and distances, for time)."""

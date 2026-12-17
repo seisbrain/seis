@@ -309,9 +309,13 @@ def event_keys(events) -> list[str]:
     event without an id gets ``smi:local/seis/event/<content_digest>``
     (`content_digest()`), which does not depend on its position.
     """
-    ids = [
-        _rid(e.resource_id) or CONTENT_KEY_PREFIX + content_digest(e) for e in events
-    ]
+    return unique_keys(
+        [_rid(e.resource_id) or CONTENT_KEY_PREFIX + content_digest(e) for e in events]
+    )
+
+
+def unique_keys(ids: list[str]) -> list[str]:
+    """`event_keys()` of events of resource ids ``ids`` (none empty)."""
     if len(set(ids)) == len(ids):
         return ids
     used, seen, out = set(ids), {}, []
@@ -347,7 +351,14 @@ def child_ids(objs, parent: str, kind: str) -> list[str]:
     (``#3``, ...) appended. The reader, the converter and the output all
     use this, so they give the same ids.
     """
-    ids = [_rid(o.__dict__.get("resource_id")) for o in objs]
+    return sibling_ids(
+        [_rid(o.__dict__.get("resource_id")) for o in objs], parent, kind
+    )
+
+
+def sibling_ids(ids: list[str], parent: str, kind: str) -> list[str]:
+    """`child_ids()` of siblings of resource ids ``ids`` ("" for none;
+    the list is changed)."""
     if all(ids):
         return ids
     used = set(ids)
@@ -692,13 +703,18 @@ def _own_fields(objs, comments, table: str) -> dict[str, Any]:
     ``comments`` (the objects' comment texts, changed in place) then
     loses. NaN (a number) or "" (text) where an object has none.
     """
-    n = len(objs)
+    return own_fields([o.__dict__.get("extra") for o in objs], comments, table)
+
+
+def own_fields(extras: list, comments, table: str) -> dict[str, Any]:
+    """`_own_fields()` of objects of ``extras`` (an ObsPy ``extra``, a
+    mapping of items, or None, per object)."""
+    n = len(extras)
     names = OWN_FIELDS[table]
     out: dict[str, Any] = {
         name: [""] * n if _own_kind(table, name) == "str" else np.full(n, np.nan)
         for name in names
     }
-    extras = [o.__dict__.get("extra") for o in objs]
     for i in [i for i, x in enumerate(extras) if x]:
         for name, value in _extra_fields(extras[i], table).items():
             out[name][i] = value
@@ -1303,7 +1319,11 @@ class ObsPyKit:
         )
 
     def finish_event(self, event):
-        event.scope_resource_ids()
+        # (Not ObsPy's ``scope_resource_ids()``, which cannot change a
+        # frozen event's ids: its references are bound to its objects.)
+        from seis.core.tables import _scope_references
+
+        _scope_references(event)
         return event
 
     def set_own(self, obj, name: str, value) -> None:

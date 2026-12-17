@@ -224,7 +224,7 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     with pytest.warns(UserWarning, match="No magnitude"):
         sio.write_events(cat, tmp_path / "c.csv", format="csv")
     assert len(sio.read_events(tmp_path / "c.csv", format="CSV").events) == len(cat)
-    with pytest.raises(ValueError, match="not readable as QUAKEML"):
+    with pytest.raises(ValueError, match="not readable as QuakeML"):
         sio.read_events(text="<quakeml><broken", format="quakeml")
     with pytest.raises(ValueError, match="cannot write the events as SHAPEFILE"):
         sio.write_events(cat, tmp_path / "c.shp", format="shapefile", bogus=1)

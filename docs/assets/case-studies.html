@@ -1,0 +1,225 @@
+<script>
+/* Case studies (docs/case_studies): each page frames a study from the
+   case-studies site (https://seisbrain.github.io/seis_studies/), which is on
+   the same origin. When the frame has loaded a study page, this script
+   - sizes the frame to the study's height, on load and on every resize, and
+     turns off the frame's vertical scrolling, so only this page scrolls;
+   - gives the study this page's light or dark theme, and follows the toggle;
+   - lists the study's sections under "On this page";
+   - makes the study's in-page anchors this page's: a click scrolls this page
+     and adds the anchor to its address and history, and an address with an
+     anchor of the study (#bug-b1) opens at it;
+   - opens the study's other links in this window.
+   If the frame shows anything else (the site is down, a 404, another origin
+   as in a local preview), the frame is hidden and a link to the study shows
+   instead. The frame stays invisible until then, so nothing flickers. */
+(function () {
+  "use strict";
+  var boxes = document.querySelectorAll(".seis-study");
+  if (!boxes.length) return;
+
+  function pageIsDark() {
+    return document.documentElement.classList.contains("quarto-dark") ||
+      document.body.classList.contains("quarto-dark");
+  }
+
+  function fragment(hash) {
+    var id = hash.charAt(0) === "#" ? hash.slice(1) : "";
+    try {
+      return decodeURIComponent(id);
+    } catch (err) {
+      return id;  // a malformed escape: look the fragment up as written
+    }
+  }
+
+  boxes.forEach(function (box) {
+    var frame = box.querySelector(".seis-study-frame");
+    var fallback = box.querySelector(".seis-study-fallback");
+    var doc = null;
+    var timer = window.setTimeout(function () { if (!doc) fail(); }, 20000);
+
+    function fail() {
+      doc = null;
+      frame.hidden = true;
+      var toc = box.querySelector(".seis-study-toc");
+      if (toc) toc.remove();
+      if (!fallback.firstChild) {
+        // Built here, not in the page, so that the docs search does not index it
+        var link = document.createElement("a");
+        link.href = box.getAttribute("data-src");
+        link.textContent = "Read it on the case-studies site";
+        fallback.append("This case study cannot be shown here. ", link, ".");
+      }
+      fallback.hidden = false;
+    }
+
+    // The frame's window, while it still shows doc; else null
+    function studyWindow() {
+      try {
+        return doc && frame.contentDocument === doc ? frame.contentWindow : null;
+      } catch (err) {
+        return null;  // another origin now; its load event calls fail()
+      }
+    }
+
+    function fit() {
+      var win = studyWindow();
+      if (!win || !doc.body) return;
+      // Wide content scrolls inside the study; should the study scroll
+      // sideways anyway, its scrollbar takes height, so add it
+      var bar = Math.max(0, win.innerHeight - doc.documentElement.clientHeight);
+      var height = Math.ceil(doc.body.getBoundingClientRect().height) + bar;
+      frame.style.height = height + "px";
+    }
+
+    function syncTheme() {
+      // The frame may be navigating away: then its window is no longer doc's
+      var win = studyWindow();
+      if (!win) return;
+      var studyDark = doc.body.classList.contains("quarto-dark");
+      if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
+        win.quartoToggleColorScheme();
+      }
+    }
+
+    // Scroll this page to the study's element `id`; false if there is none
+    function scrollToId(id, smooth) {
+      var target = id && doc && doc.getElementById(id);
+      if (!target) return false;
+      var header = document.getElementById("quarto-header");
+      var offset = header ? header.getBoundingClientRect().height + 12 : 12;
+      var top = frame.getBoundingClientRect().top + target.getBoundingClientRect().top + window.scrollY - offset;
+      window.scrollTo({ top: top, behavior: smooth ? "smooth" : "auto" });
+      return true;
+    }
+
+    // The address's anchor, if it names the study's element and not this page's
+    function followAddress() {
+      var id = fragment(window.location.hash);
+      if (id && !document.getElementById(id)) scrollToId(id, false);
+    }
+
+    // A click on a link to the study's anchor `hash`: scroll there, and add
+    // the anchor to this page's address and history
+    function jump(event, hash) {
+      if (!scrollToId(fragment(hash), true)) return;
+      event.preventDefault();
+      if (hash !== window.location.hash) window.history.pushState(null, "", hash);
+    }
+
+    // The link clicked, unless the click opens it elsewhere (a modifier key,
+    // another button) or was handled already
+    function clickedLink(event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey) return null;
+      return event.target.closest ? event.target.closest("a[href]") : null;
+    }
+
+    // The anchor (#...) of a link to a place in the study page itself, or ""
+    // (Quarto may have made the study's links absolute)
+    function studyHash(link) {
+      var page = function (url) {
+        return url.origin + url.pathname.replace(/index\.html$/, "") + url.search;
+      };
+      try {
+        var url = new URL(link.href, doc.baseURI);
+        return url.hash.length > 1 && page(url) === page(new URL(doc.URL)) ? url.hash : "";
+      } catch (err) {
+        return "";
+      }
+    }
+
+    function onClick(event) {
+      var link = clickedLink(event);
+      if (!link) return;
+      var hash = studyHash(link);
+      if (hash) jump(event, hash);
+      else if (link.target !== "_blank") link.target = "_top";
+    }
+
+    // "On this page": the study's second- and third-level sections
+    function buildContents() {
+      var old = box.querySelector(".seis-study-toc");
+      if (old) old.remove();
+      var headings = doc.querySelectorAll("main h2, main h3");
+      var list = document.createElement("ul");
+      var sub = null;
+      headings.forEach(function (heading) {
+        var section = heading.closest("section[id]");
+        var id = heading.id || (section && section.id);
+        if (!id || heading.closest("#title-block-header, .callout, details")) return;
+        var link = document.createElement("a");
+        link.href = "#" + encodeURIComponent(id);
+        link.textContent = heading.textContent.trim();
+        var item = document.createElement("li");
+        item.appendChild(link);
+        if (heading.tagName === "H2" || !list.lastChild) {
+          list.appendChild(item);
+          sub = null;
+        } else {
+          if (!sub) {
+            sub = document.createElement("ul");
+            list.lastChild.appendChild(sub);
+          }
+          sub.appendChild(item);
+        }
+      });
+      if (!list.firstChild) return;
+      var toc = document.createElement("details");
+      toc.className = "seis-study-toc";
+      var summary = document.createElement("summary");
+      summary.textContent = "On this page";
+      toc.append(summary, list);
+      toc.addEventListener("click", function (event) {
+        var link = clickedLink(event);
+        if (link) jump(event, link.getAttribute("href"));
+      });
+      box.insertBefore(toc, frame);
+    }
+
+    var watching = false;
+
+    function onLoad() {
+      var loaded = null;
+      try {
+        loaded = frame.contentDocument;
+      } catch (err) {
+        loaded = null;
+      }
+      if (loaded && loaded === doc) return;  // already set up
+      doc = loaded;
+      if (!doc || !doc.querySelector('meta[name="seis-studies-site"]')) {
+        window.clearTimeout(timer);
+        fail();
+        return;
+      }
+      window.clearTimeout(timer);
+      fallback.hidden = true;
+      frame.hidden = false;
+      doc.documentElement.style.overflowY = "hidden";
+      syncTheme();
+      fit();
+      frame.classList.add("is-ready");
+      var win = frame.contentWindow;
+      new win.ResizeObserver(fit).observe(doc.body);
+      doc.addEventListener("click", onClick);
+      buildContents();
+      followAddress();
+      if (watching) return;
+      watching = true;
+      var theme = new MutationObserver(syncTheme);
+      theme.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+      window.addEventListener("resize", fit);
+      window.addEventListener("hashchange", followAddress);
+    }
+
+    frame.addEventListener("load", onLoad);
+    // A frame that finished loading before this script ran (from the cache)
+    try {
+      var early = frame.contentDocument;
+      if (early && early.readyState === "complete" && early.URL !== "about:blank") onLoad();
+    } catch (err) { /* another origin: its load event still comes */ }
+  });
+})();
+</script>

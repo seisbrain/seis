@@ -1341,10 +1341,10 @@ def relocate(
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)).
 
-    ``catalog`` is not changed. Results share unchanged objects with it; deepcopy to
-    edit them: an object result has a shallow copy of every event,
-    with its own lists, holding the same picks, origins and other objects as
-    ``catalog``.
+    ``catalog`` is not changed. An ObsPy result is immutable
+    (`seis.core.to_catalog()`) and shares unchanged objects (picks, origins,
+    ...) with it; `seis.core.to_obspy()` gives an editable copy. A pydantic
+    result shares them too: deepcopy it to edit them.
 
     Examples
     --------

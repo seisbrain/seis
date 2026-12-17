@@ -14,6 +14,7 @@ from hash_helpers import add_arrivals, preferred, rotation, shifted, true_origin
 from obspy.core.event import OriginUncertainty
 from shared import requires_reference
 
+from seis.core import to_obspy
 from seis.core._params import Defaults
 from seis.examples import make_synthetic
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
@@ -37,6 +38,7 @@ def dataset():
     )
     ds = add_arrivals(true_origins(ds))
     # Written to HASH's input (which does not use it).
+    ds.catalog = to_obspy(ds.catalog)
     for event in ds.catalog:
         event.preferred_origin().origin_uncertainty = OriginUncertainty(
             horizontal_uncertainty=500.0
@@ -111,7 +113,7 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         return []
 
     monkeypatch.setattr(mod, "_run", spy)
-    cat = dataset.catalog.copy()[:1]
+    cat = to_obspy(dataset.catalog)[:1]
     for arrival in cat[0].preferred_origin().arrivals:
         arrival.takeoff_angle_errors.uncertainty = None
     reference(cat)
@@ -203,7 +205,7 @@ def test_depths_below_sea_level(dataset):
     rewrite: raising the model's surface and every source by 2000 m changes
     nothing. Models with different surfaces cannot be given to HASH.
     """
-    raised = dataset.catalog.copy()
+    raised = to_obspy(dataset.catalog)
     for event in raised:
         event.preferred_origin().depth -= 2000.0
     kw = dict(stations=dataset.inventory, n_trials=1)

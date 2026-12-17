@@ -9,6 +9,7 @@ import pytest
 from hash_helpers import add_arrivals, sp_ratios, true_origins
 
 import seis.io as sio
+from seis.core import to_obspy
 from seis.core.tables import to_tables
 from seis.examples import double_couple_tensor, make_synthetic
 from seis.source.hash import (
@@ -70,7 +71,7 @@ def test_inputs_give_the_catalog_result(dataset, rays):
 def test_inputs_follow_the_selection(dataset):
     """Skipped events are left out (with the warning), polarities only
     without sp_ratios, and the keywords are checked."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[1].preferred_origin().depth = 500_000.0
     with pytest.warns(EventSkippedWarning, match="below the takeoff tables"):
         inputs = focal_mechanism_inputs(cat, dataset.inventory, dataset.model)

@@ -24,6 +24,7 @@ from obspy import Inventory, read_inventory
 
 import seis
 import seis.io as sio
+from seis.core import to_obspy
 from seis.core._relative import DT_PROVENANCE, check_differential_times
 from seis.core.grid import check_grid
 from seis.core.stations import channel_table
@@ -394,7 +395,7 @@ def test_quakeml_round_trip(tmp_path, synthetic, compression):
 
 
 def test_events_without_origins_are_kept(synthetic):
-    cat = synthetic.catalog.copy()
+    cat = to_obspy(synthetic.catalog)
     for event in cat:
         event.origins = []
         event.preferred_origin_id = None

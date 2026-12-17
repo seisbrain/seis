@@ -773,8 +773,8 @@ def focal_mechanisms(
     Notes
     -----
     Parameters left ``None`` take the value of `DEFAULTS`. Parameters
-    are checked before the catalog is read. ``catalog`` is not changed; an
-    object result shares its unchanged objects (deepcopy it to edit them).
+    are checked before the catalog is read. ``catalog`` is not changed (see
+    Returns for what results share).
 
     Each event draws its random numbers from ``seed`` and a stream derived
     from its picks (`seis.core.tables.stream_ids()`), not from resource
@@ -821,10 +821,10 @@ def focal_mechanisms(
     `seis.core.warnings.TimeOutOfRangeWarning`, which are not
     `HashWarning`.
 
-    Results share unchanged objects with the input; deepcopy to edit them:
-    an object result has a shallow copy of every event, with its own lists,
-    holding the same picks, origins and other objects as ``catalog``, so a
-    full copy of the catalog is avoided.
+    An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
+    unchanged objects (picks, origins, ...) with ``catalog``, so a full copy
+    of the catalog is avoided; `seis.core.to_obspy()` gives an editable
+    copy. A pydantic result shares them too: deepcopy it to edit them.
 
     Nodal plane 1 of each mechanism is the solution and plane 2 its
     auxiliary plane; the mechanism holds the azimuthal gap, the polarity

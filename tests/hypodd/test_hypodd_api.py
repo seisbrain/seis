@@ -16,6 +16,7 @@ from obspy.core.event import Arrival, Event, Origin
 from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
+from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
 from seis.core.stations import station_table
@@ -235,7 +236,7 @@ def test_model_datum(dataset):
     """Moving the model, the events and the stations up by 1000 m together
     moves the results by 1000 m."""
     up = layered_model(dataset.model.depth - 1000.0, dataset.model.vp, dataset.model.vs)
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
     inventory = station_table(dataset.inventory)
@@ -250,7 +251,7 @@ def test_model_datum(dataset):
 
 
 def test_skipped_events_dropped_data_and_failures(dataset):
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog.append(Event())  # no origin
     no_depth = Event(
         origins=[Origin(time=UTCDateTime(2024, 1, 1), latitude=40.0, longitude=-120.0)]
@@ -313,7 +314,7 @@ def test_skipped_events_dropped_data_and_failures(dataset):
 
 
 def test_warnings_point_at_the_caller(dataset):
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog.append(Event())
     with pytest.warns(hypodd.EventSkippedWarning) as record:
         dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
@@ -328,7 +329,7 @@ def test_phase_and_weight_fallbacks(dataset):
 
     kw = dict(min_links=2, min_observations=4, max_distance=200000.0)
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **kw)
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     event = catalog[0]
     for pick in event.picks:
         event.preferred_origin().arrivals.append(
@@ -345,7 +346,7 @@ def test_phase_and_weight_fallbacks(dataset):
     assert event_id not in set(lost["event_id_1"]) | set(lost["event_id_2"])
     # Uncertainties do not weigh (they did before the shared rule: 0.5 s
     # gave (0.05 / 0.5)^2).
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     for pick in catalog[0].picks:
         pick.time_errors = QuantityError(lower_uncertainty=0.4, upper_uncertainty=0.6)
     pd.testing.assert_frame_equal(
@@ -543,7 +544,7 @@ def test_negative_weights_of_the_core_table_are_named(dataset):
     DataDroppedWarning names them."""
     from obspy.core.event import Arrival
 
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     for event in catalog:
         origin = event.preferred_origin()
         for pick in event.picks:
@@ -778,13 +779,15 @@ def _list_lengths(catalog):
     return out
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_unchanged_input_and_shallow_copies(dataset, kind):
-    """Results share unchanged objects with the input; deepcopy to edit
-    them. The input equals a deep copy taken before the call."""
+@pytest.mark.parametrize("kind", ["frozen", "obspy", "pydantic"])
+def test_unchanged_input_and_shared_objects(dataset, kind):
+    """Results share unchanged objects with a frozen or pydantic input (an
+    ordinary ObsPy input is frozen first: copied). The input equals a deep
+    copy taken before the call."""
+    from seis.core._frozen import is_frozen
     from seis.core.tables import to_pydantic
 
-    catalog = dataset.catalog.copy()
+    catalog = dataset.catalog if kind == "frozen" else to_obspy(dataset.catalog)
     if kind == "pydantic":
         catalog = to_pydantic(catalog)
     inputs = list(catalog.events)
@@ -793,10 +796,16 @@ def test_unchanged_input_and_shallow_copies(dataset, kind):
     lengths = _list_lengths(catalog)
     preferred = [str(e.preferred_origin_id) for e in inputs]
     out = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
-    assert type(out) is type(catalog)
-    # A new catalog of new events with new lists ...
+    if kind == "pydantic":
+        assert type(out) is type(catalog)
+    else:
+        assert is_frozen(out)
+    # A new catalog of new events with new lists (an unchanged frozen list
+    # is shared) ...
     assert out is not catalog and all(
-        a is not b and a.origins is not b.origins and a.picks is not b.picks
+        a is not b
+        and a.origins is not b.origins
+        and (a.picks is not b.picks) != (kind == "frozen")
         for a, b in zip(out.events, inputs, strict=True)
     )
     assert _list_lengths(catalog) == lengths and catalog == deep
@@ -806,14 +815,24 @@ def test_unchanged_input_and_shallow_copies(dataset, kind):
         str(e.preferred_origin_id) != p
         for e, p in zip(out.events, preferred, strict=True)
     )
-    # ... sharing the unchanged objects in them.
-    assert out.events[0].picks[0] is inputs[0].picks[0]
-    assert out.events[0].origins[0] is inputs[0].origins[0]
-    # Adding to the lists of the result leaves the input unchanged.
-    for obj in [out, *out.events]:
-        for value in vars(obj).values():
-            if isinstance(value, list):
-                value.append(None)
+    # ... sharing the unchanged objects in them (frozen copies of an
+    # ordinary input's).
+    pick, origin = out.events[0].picks[0], out.events[0].origins[0]
+    if kind == "obspy":
+        assert pick == inputs[0].picks[0] and pick is not inputs[0].picks[0]
+        assert origin == inputs[0].origins[0]
+    else:
+        assert pick is inputs[0].picks[0]
+        assert origin is inputs[0].origins[0]
+    if kind == "pydantic":
+        # Adding to the lists of the result leaves the input unchanged.
+        for obj in [out, *out.events]:
+            for value in vars(obj).values():
+                if isinstance(value, list):
+                    value.append(None)
+    else:
+        with pytest.raises(TypeError, match="immutable"):
+            out.events[0].picks.append(None)
     assert _list_lengths(catalog) == lengths and catalog == deep
 
 
@@ -853,7 +872,7 @@ def test_warnings_subclass_the_shared_kinds():
 def test_repeated_events_are_numbered(dataset):
     """An event that repeats another's id is ``<id>#2`` (before the
     migration: a ValueError 'event ids must be unique')."""
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog.append(catalog[0].copy())
     first = str(catalog[0].resource_id)
     frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
@@ -866,7 +885,7 @@ def test_repeated_events_are_numbered(dataset):
 def test_events_and_picks_without_ids(dataset):
     """An event without a resource id gets a content id, and its picks
     without ids are used (before the migration: an AttributeError)."""
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog[5].resource_id = None
     for pick in catalog[6].picks[:3]:
         pick.resource_id = None
@@ -885,7 +904,7 @@ def test_preferred_origin_of_another_event(dataset):
     """A preferred origin id naming another event's origin is not followed:
     the event starts from its own last origin (before the migration obsplus
     resolved the id globally, and the event started from the other's)."""
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog[3].preferred_origin_id = catalog[4].origins[0].resource_id
     frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
     base = dd(hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model)
@@ -900,7 +919,7 @@ def test_times_out_of_range(dataset):
     'not relocated')."""
     from seis.core import warnings as aw
 
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog[1].picks[0].time = UTCDateTime(2300, 1, 1)
     catalog[2].origins[0].time = UTCDateTime(2300, 1, 1)
     with pytest.warns(aw.SeisWarning) as record:
@@ -920,7 +939,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     per station and phase)."""
     from seis.core import warnings as aw
 
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     catalog[0].picks.append(catalog[0].picks[0].copy())
     catalog[0].picks[-1].time += 0.5
     with pytest.warns(aw.DuplicateWarning):
@@ -946,7 +965,7 @@ def test_negative_arrival_weights_flag_picks(dataset):
     its absolute value as the weight."""
     from obspy.core.event import Arrival
 
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     origin = catalog[0].preferred_origin()
     for pick in catalog[0].picks:
         origin.arrivals.append(Arrival(pick_id=pick.resource_id, time_weight=-0.5))
@@ -968,7 +987,7 @@ def test_magnitudes_preferred_else_last(dataset):
 
     from seis.locate.hypodd._catalog import collect
 
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     a, b = Magnitude(mag=2.5), Magnitude(mag=3.0)
     catalog[0].magnitudes = [a, b]
     catalog[0].preferred_magnitude_id = a.resource_id
@@ -1002,7 +1021,7 @@ def test_pick_uncertainties_raise_no_migration_notice(dataset):
     notice about an earlier rule (nothing was released before it)."""
     from obspy.core.event import QuantityError
 
-    uncertain = dataset.catalog.copy()
+    uncertain = to_obspy(dataset.catalog)
     for event in uncertain:
         for pick in event.picks:
             pick.time_errors = QuantityError(uncertainty=0.15)
@@ -1037,7 +1056,7 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     assert not any(o.arrivals for e in out for o in e.origins)
     assert [len(e.picks) for e in out] == [len(e.picks) for e in dataset.catalog]
     # With an arrival to carry, a catalog relocation reads the picks.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     origin = cat[0].preferred_origin()
     origin.arrivals.append(Arrival(pick_id=cat[0].picks[0].resource_id, phase="P"))
     read.clear()
@@ -1370,7 +1389,7 @@ def test_ph2dt_takes_no_velocity_model(dataset):
     with pytest.raises(TypeError, match="velocity_model"):
         hypodd.ph2dt_differential_times(*args, velocity_model=dataset.model)
     for shift in (1000.0, -3000.0, 50000.0):
-        catalog = dataset.catalog.copy()
+        catalog = to_obspy(dataset.catalog)
         for event in catalog:
             event.preferred_origin().depth += shift
         stations = station_table(dataset.inventory)

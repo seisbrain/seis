@@ -250,10 +250,9 @@ def _check_response(data: _Data) -> str:
 def _late_picks(catalog, seconds: float):
     """A copy of ``catalog`` with the picks of its second event ``seconds``
     late."""
-    late = catalog.copy()
-    for pick in late[1].picks:
-        pick.time += seconds
-    return late
+    event = catalog[1]
+    picks = [p.replace(time=p.time + seconds) for p in event.picks]
+    return catalog.substitute(event, event.replace(picks=picks))
 
 
 def _check_correlation(data: _Data) -> str:

@@ -33,6 +33,7 @@ from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
 from shared import requires_reference
 
+from seis.core import to_obspy
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
@@ -92,6 +93,7 @@ def dataset():
         depth_range=(6000.0, 10000.0),
         seed=21,
     )
+    ds.catalog = to_obspy(ds.catalog)
     for event in ds.catalog:
         o = event.preferred_origin()
         o.latitude, o.longitude = round(o.latitude, 6), round(o.longitude, 6)

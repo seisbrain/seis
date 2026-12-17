@@ -21,6 +21,7 @@ located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -28,6 +29,7 @@ import xarray as xr
 from obspy import Catalog, Inventory
 from obspy.geodetics import gps2dist_azimuth
 
+from seis.core import _frozen
 from seis.core._relative import catalog_differential_times
 from seis.core.grid import station_label, travel_time_and_angles
 from seis.core.proj import Projection
@@ -67,7 +69,8 @@ class Example:
     ----------
     catalog : obspy.Catalog
         ObsPy catalog with P and S picks (P with polarities) and starting
-        origins a few kilometres from the true locations.
+        origins a few kilometres from the true locations; immutable, as
+        every catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         ObsPy inventory with the station coordinates.
     model : xarray.Dataset
@@ -134,24 +137,29 @@ def _synthetic3d() -> Example:
         for s in stations
         for phase in ("P", "S")
     }
+    events = []
     for e, event in enumerate(data.catalog):
         t0, row = truth["time"].iloc[e], truth.iloc[e]
+        picks = []
         for pick in event.picks:
             sta, phase = pick.waveform_id.station_code, pick.phase_hint
             tt = times[sta, phase]
-            pick.time = t0 + float(tt["time"][e])
+            changes = {"time": t0 + float(tt["time"][e])}
             if phase == "P":
                 s = next(s for s in stations if s.code == sta)
                 _, az, _ = gps2dist_azimuth(
                     row["latitude"], row["longitude"], s.latitude, s.longitude
                 )
                 p_amp, _ = radiation(tensor, az, float(tt["takeoff_angle"][e]))
-                pick.polarity = "positive" if p_amp > 0 else "negative"
+                changes["polarity"] = "positive" if p_amp > 0 else "negative"
+            picks.append(pick.replace(**changes))
+        events.append(event.replace(picks=picks))
+    catalog = cast("_frozen.Catalog", data.catalog).replace(events=events)
     return Example(
-        catalog=data.catalog,
+        catalog=catalog,
         inventory=data.inventory,
         model=model,
-        differential_times=catalog_differential_times(data.catalog),
+        differential_times=catalog_differential_times(catalog),
         truth=truth,
     )
 
@@ -168,7 +176,8 @@ def load(name: str = "synthetic") -> Example:
     """
     Load an example dataset.
 
-    Each call returns new objects, so they can be changed freely.
+    Each call makes the dataset anew. Its catalog is immutable, as every
+    catalog seis returns (`seis.core.to_catalog()`).
 
     Parameters
     ----------

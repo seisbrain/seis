@@ -38,7 +38,7 @@ class Source:
     depth : float
         Depth (m, positive down).
     time : obspy.UTCDateTime
-        Origin time: the start of the source time function.
+        Origin time (`UTCDateTime`): the start of the source time function.
     moment_tensor : numpy.ndarray or None
         Final moment tensor (N·m), ObsPy's order `TENSOR_ELEMENTS`.
     force : numpy.ndarray or None
@@ -148,7 +148,8 @@ def source(
     depth : float
         Depth (m, positive down from the model's top).
     time : obspy.UTCDateTime or str
-        Origin time, where the source time function starts.
+        Origin time (`UTCDateTime`, or what it reads), where the source time
+        function starts.
     moment_tensor : sequence of 6 float, optional
         Final moment tensor (N·m) in ObsPy's (GCMT's) order: Mrr, Mtt,
         Mpp, Mrt, Mrp, Mtp (r up, t south, p east).

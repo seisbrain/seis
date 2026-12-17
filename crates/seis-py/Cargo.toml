@@ -35,6 +35,15 @@ numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }
 rayon.workspace = true
 
+# mimalloc as the global allocator (lib.rs), except on macOS: there mimalloc 3
+# keeps its thread state in fixed TLS slots that another mimalloc in the
+# process (pyarrow's) uses too.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [features]
 default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]

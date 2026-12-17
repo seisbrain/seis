@@ -18,17 +18,32 @@ fuzz_target!(|data: &[u8]| {
     let receivers = b.points(0.0, 5e3);
     let distances = b.points(0.0, 1e5);
     let n_components = b.below(4);
-    let components: Vec<usize> = (0..n_components).map(|_| b.below(COMPONENTS.len() + 1)).collect();
+    let components: Vec<usize> = (0..n_components)
+        .map(|_| b.below(COMPONENTS.len() + 1))
+        .collect();
     let sampling = b.sampling();
     // Keep a call fast: far distances need very many wavenumbers.
     if distances.iter().any(|r| r.is_finite() && r.abs() > 1e6) {
         return;
     }
-    let Ok(out) = compute(&model, &sources, &receivers, &distances, &components, sampling, &params)
-    else {
+    let Ok(out) = compute(
+        &model,
+        &sources,
+        &receivers,
+        &distances,
+        &components,
+        sampling,
+        &params,
+    ) else {
         return;
     };
-    let shape = [sources.len(), receivers.len(), distances.len(), components.len(), sampling.n];
+    let shape = [
+        sources.len(),
+        receivers.len(),
+        distances.len(),
+        components.len(),
+        sampling.n,
+    ];
     assert_eq!(out.data.shape(), shape);
     assert!(out.data.iter().all(|v| v.is_finite()));
     assert!(out.t0.iter().all(|v| v.is_finite()));

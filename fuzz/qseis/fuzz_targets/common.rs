@@ -49,7 +49,11 @@ impl Bytes<'_> {
         };
         Params {
             t_start: self.f64(-5.0, 5.0),
-            t_reduce: if self.bool() { 0.0 } else { self.f64(1000.0, 1e4) },
+            t_reduce: if self.bool() {
+                0.0
+            } else {
+                self.f64(1000.0, 1e4)
+            },
             sw_algorithm: self.below(6),
             slowness_window: window,
             wavenumber_sampling: self.f64(1.0, 4.0),

@@ -654,7 +654,7 @@ class _Walk:
         if done is not None:
             return done
         new = object.__new__(cls) if into is None else into
-        if self.frozen or "resource_id" in v.__dict__:
+        if self.frozen or "resource_id" in getattr(v, "__dict__", ()):
             # (Objects without an id that frozen objects share, such as
             # their empty lists' errors, get copies of their own.)
             self.memo[id(v)] = new

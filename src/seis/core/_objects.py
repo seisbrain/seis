@@ -351,7 +351,9 @@ def child_ids(objs, parent: str, kind: str) -> list[str]:
     (``#3``, ...) appended. The reader, the converter and the output all
     use this, so they give the same ids.
     """
-    return sibling_ids([_rid(o.__dict__.get("resource_id")) for o in objs], parent, kind)
+    return sibling_ids(
+        [_rid(o.__dict__.get("resource_id")) for o in objs], parent, kind
+    )
 
 
 def sibling_ids(ids: list[str], parent: str, kind: str) -> list[str]:

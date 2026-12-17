@@ -18,7 +18,6 @@ import warnings
 from collections.abc import Mapping
 
 import numpy as np
-
 from obspy import UTCDateTime
 from obspy.core.event import ResourceIdentifier as _RID
 from obspy.core.event import header as _header
@@ -40,7 +39,9 @@ _ERRORS = {_INDEX["Error"], _INDEX["IntError"]}
 
 
 def _not_converted(text, to) -> None:
-    warnings.warn(f"Could not convert {text} to type {to}. Returning None.")
+    warnings.warn(
+        f"Could not convert {text} to type {to}. Returning None.", stacklevel=2
+    )
 
 
 def _float(text: str, cls: str, attr: str, setter: bool = False):
@@ -93,13 +94,15 @@ def _warn(found: list) -> None:
                 f'Setting attribute "{attr}" failed. Value "{value}" could not be '
                 f'converted to type "{getattr(_header, enum)}". The attribute '
                 f'"{attr}" will not be set and will be missing in the resulting '
-                "object."
+                "object.",
+                stacklevel=2,
             )
         else:
             warnings.warn(
                 f"Event type '{w[1]}' does not comply with QuakeML standard -- "
                 "event will be ignored.",
                 UserWarning,
+                stacklevel=2,
             )
 
 
@@ -228,7 +231,7 @@ class _Builder:
     def build(self, i: int, rows: list[int] | None = None) -> None:
         """Build the objects of class ``i`` (its children built), or of its
         ``rows`` only (the others None)."""
-        key, name, has_extra, cols = _SCHEMA[i]
+        _key, name, has_extra, cols = _SCHEMA[i]
         t = self.store["tables"][i]
         if not t["__rows__"]:
             return
@@ -264,9 +267,7 @@ class _Builder:
                 self.build(i)
         _, _, _, cols = _SCHEMA[_CATALOG]
         t = self.store["tables"][_CATALOG]
-        values = {
-            a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols
-        }
+        values = {a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols}
         rid = values.pop("resource_id")
         if rid is None:  # (ObsPy's Catalog makes one)
             rid = frozen_rids([obspy_rid(_RID().id)])[0]
@@ -348,11 +349,11 @@ class _Store:
 
     def __init__(self):
         self.tables = [
-            {**{a: [] for a, *_ in cols}, "__extra__": []}
-            for _, _, _, cols in _SCHEMA
+            {**{a: [] for a, *_ in cols}, "__extra__": []} for _, _, _, cols in _SCHEMA
         ]
         self.items = {
-            k: [] for k in ("name", "namespace", "attribute", "text", "nested", "attrib")
+            k: []
+            for k in ("name", "namespace", "attribute", "text", "nested", "attrib")
         }
         self._ids: dict[str, str] = {}
         self._plans = [
@@ -370,7 +371,8 @@ class _Store:
             except Exception:  # (ObsPy's check raises several kinds)
                 warnings.warn(
                     f"'{key}' is not a valid QuakeML URI. It will be in the final "
-                    "file but note that the file will not be a valid QuakeML file."
+                    "file but note that the file will not be a valid QuakeML file.",
+                    stacklevel=2,
                 )
                 out = key
             self._ids[key] = out
@@ -401,7 +403,7 @@ class _Store:
             return (v.ns, v.precision)
         if conv == "bool":
             return bool(v)
-        return "%s" % (v,)
+        return f"{v}"
 
     def add(self, i: int, obj) -> int:
         """Add ``obj`` of class ``i`` (its children first); its row."""
@@ -432,7 +434,7 @@ class _Store:
             value = item["value"]
             kind = item.get("type", "element")
             it["name"][i] = key
-            it["namespace"][i] = "%s" % (item["namespace"],)
+            it["namespace"][i] = "{}".format(item["namespace"])
             attrib = item.get("attrib") or {}
             it["attrib"][i] = (
                 [(str(a), str(b)) for a, b in attrib.items()] if attrib else None
@@ -452,7 +454,7 @@ class _Store:
             elif isinstance(value, bool):
                 it["text"][i] = str(value).lower()
             elif value is not None:
-                it["text"][i] = "%s" % (value,)
+                it["text"][i] = f"{value}"
         return (start, len(entries))
 
     def store(self, catalog) -> dict:

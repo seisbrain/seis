@@ -23,7 +23,12 @@ from seis.core._schema import (
 from seis.core.times import _MAX_NS, _NAT
 
 _NAT64 = np.datetime64("NaT", "ns")
-_ERROR_PARTS = ("uncertainty", "lower_uncertainty", "upper_uncertainty", "confidence_level")
+_ERROR_PARTS = (
+    "uncertainty",
+    "lower_uncertainty",
+    "upper_uncertainty",
+    "confidence_level",
+)
 
 
 class _Store:
@@ -38,7 +43,13 @@ class _Store:
             for i, (_, _, _, cols) in enumerate(schema)
         }
         e = store["extras"]
-        self.extras = (e["name"], e["namespace"], e["attribute"], e["text"], e["nested"])
+        self.extras = (
+            e["name"],
+            e["namespace"],
+            e["attribute"],
+            e["text"],
+            e["nested"],
+        )
 
 
 class _View:
@@ -65,16 +76,14 @@ class _View:
         return _View(self.s, self.s.children[self.cls][attr], rows)
 
     def lists(self, attr: str) -> tuple[np.ndarray, np.ndarray]:
-        """The first rows and counts of a list attribute (0 objects where an
-        object is none)."""
+        """The first rows and counts of a list attribute (of objects that
+        all exist: lists are read from the event's lists down)."""
+        assert not self.any_none
         starts, counts = self.t[attr]
         if not len(starts):
             zero = np.zeros(len(self), np.int64)
             return zero, zero
-        s, n = starts[self.at], counts[self.at]
-        if self.any_none:
-            n = np.where(self.none, 0, n)
-        return s, n
+        return starts[self.rows], counts[self.rows]
 
     def items(self, attr: str) -> tuple[_View, np.ndarray]:
         """The objects of a list attribute, in order, and the position of
@@ -161,9 +170,7 @@ class _View:
             text = self.s.tables[self.s.index["Comment"]]["text"]
             for i in np.flatnonzero(n).tolist():
                 a = int(s[i])
-                out[i] = tuple(
-                    "" if t is None else t for t in text[a : a + int(n[i])]
-                )
+                out[i] = tuple("" if t is None else t for t in text[a : a + int(n[i])])
         return out
 
     def creation(self, out: dict) -> None:
@@ -182,7 +189,7 @@ class _View:
 
     def own(self, comments, table: str) -> dict:
         """As ``_objects._own_fields``, from the items of ``extra``."""
-        names, namespaces, attribute, text, nested = self.s.extras
+        names, namespaces, _attribute, text, nested = self.s.extras
         wanted = OWN_FIELDS[table]
         col = self.t["__extra__"]
         extras = []
@@ -316,7 +323,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     mags, mag_owner = kids["magnitudes"]
     descriptions, desc_owner = kids["event_descriptions"]
     s_desc, n_desc = events.lists("event_descriptions")
-    later = np.arange(len(desc_owner)) - np.repeat(np.cumsum(n_desc) - n_desc, n_desc) > 0
+    later = (
+        np.arange(len(desc_owner)) - np.repeat(np.cumsum(n_desc) - n_desc, n_desc) > 0
+    )
     other = _View(s, descriptions.cls, descriptions.rows[later])
     other_owner = desc_owner[later]
     objects.want(other)
@@ -342,11 +351,17 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     built = builder.objects[other.cls]
     for r, e in zip(other.rows.tolist(), other_owner.tolist(), strict=True):
         by_event[e].append(built[r])
-    o["other_event_descriptions"] = obj._models(by_event, "other_event_descriptions", keys)
+    o["other_event_descriptions"] = obj._models(
+        by_event, "other_event_descriptions", keys
+    )
     o["station_magnitudes"] = obj._models(
         objects.lists(events, "station_magnitudes"), "station_magnitudes", keys
     )
-    for name in ("preferred_origin_id", "preferred_magnitude_id", "preferred_focal_mechanism_id"):
+    for name in (
+        "preferred_origin_id",
+        "preferred_magnitude_id",
+        "preferred_focal_mechanism_id",
+    ):
         o[name] = events.texts(name)
     events.creation(o)
     out["events"] = o
@@ -357,7 +372,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     o = {
         "event_id": ids,
         "resource_id": orids,
-        "preferred": _preferred(orids, origin_owner, out["events"]["preferred_origin_id"]),
+        "preferred": _preferred(
+            orids, origin_owner, out["events"]["preferred_origin_id"]
+        ),
         "latitude": origins.floats("latitude"),
         "longitude": origins.floats("longitude"),
         "depth": origins.floats("depth"),
@@ -394,7 +411,13 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     picks.times("time", o, "time")
     picks.nslc(o)
     o.update(picks.errors("time_errors"))
-    for name in ("phase_hint", "polarity", "onset", "evaluation_mode", "evaluation_status"):
+    for name in (
+        "phase_hint",
+        "polarity",
+        "onset",
+        "evaluation_mode",
+        "evaluation_status",
+    ):
         o[name] = picks.texts(name)
     for name in ("backazimuth", "horizontal_slowness"):
         o[name] = picks.floats(name)
@@ -475,7 +498,12 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         axis = axes.child(f"{k}_axis")
         for name in ("azimuth", "plunge", "length"):
             o[f"{k}_{name}"] = axis.floats(name)
-    for name in ("azimuthal_gap", "station_polarity_count", "misfit", "station_distribution_ratio"):
+    for name in (
+        "azimuthal_gap",
+        "station_polarity_count",
+        "misfit",
+        "station_distribution_ratio",
+    ):
         o[name] = fms.floats(name)
     o["method_id"] = fms.texts("method_id")
     for name in ("evaluation_mode", "evaluation_status"):
@@ -483,7 +511,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     o["moment_tensor"] = obj._models(
         objects.child(fms, "moment_tensor"), "moment_tensor", fids
     )
-    o["waveform_ids"] = obj._models(objects.lists(fms, "waveform_id"), "waveform_ids", fids)
+    o["waveform_ids"] = obj._models(
+        objects.lists(fms, "waveform_id"), "waveform_ids", fids
+    )
     fms.creation(o)
     own = fms.own(o["comments"], "focal_mechanisms")
     for name in AXIS_FIELDS:
@@ -497,7 +527,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     o = {
         "event_id": [keys[i] for i in mag_owner.tolist()],
         "resource_id": mids,
-        "preferred": _preferred(mids, mag_owner, out["events"]["preferred_magnitude_id"]),
+        "preferred": _preferred(
+            mids, mag_owner, out["events"]["preferred_magnitude_id"]
+        ),
         "mag": mags.floats("mag"),
         **mags.errors("mag_errors", "mag_"),
         "magnitude_type": mags.texts("magnitude_type"),

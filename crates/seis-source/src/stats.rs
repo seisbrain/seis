@@ -84,11 +84,11 @@ fn average(x: &[f64], w: Option<&[f64]>) -> (f64, f64) {
         sx += w * v;
     }
     let mean = sx / sw;
+    // (Each weight divided by the sum first: no overflow of the sum.)
     let var = pairs
         .iter()
-        .map(|&(v, w)| w * (v - mean).powi(2))
-        .sum::<f64>()
-        / sw;
+        .map(|&(v, w)| w / sw * (v - mean).powi(2))
+        .sum::<f64>();
     (mean, var.sqrt())
 }
 
@@ -139,7 +139,8 @@ pub fn summarize(
                     let minus = if minus <= 0.0 { v[j] / 10.0 } else { minus };
                     plus.log10() - minus.log10()
                 } else {
-                    plus - minus
+                    // (Not plus - minus: that cancels for narrow intervals.)
+                    lo[j] + hi[j]
                 }
             })
             .collect();
@@ -186,11 +187,13 @@ pub fn summarize(
         };
         return (nan, out, vec![0.0; values.len()]);
     }
-    let n = used.iter().filter(|&&w| w > 0.0).count();
     let mut share = vec![0.0; values.len()];
     for (j, &i) in keep.iter().enumerate() {
         share[i] = used[j] / total;
     }
+    // The values averaged: those with a share (a weight far below the
+    // others' can round to none).
+    let n = share.iter().filter(|&&w| w > 0.0).count();
     let s = if logarithmic {
         let m = 10f64.powf(mean);
         Summary {
@@ -373,9 +376,31 @@ mod tests {
             false,
             None,
         );
-        assert_relative_eq!(s.value, 1.1e-200, max_relative = 1e-9);
+        assert_relative_eq!(s.value, 1.1e-200, epsilon = 0.0, max_relative = 1e-9);
         assert_eq!(s.n, 2);
-        assert_relative_eq!(share[0], 0.9, max_relative = 1e-6);
+        assert_relative_eq!(share[0], 0.9, max_relative = 1e-12);
+        // Narrow intervals around ordinary values keep their ratio.
+        let (s, ..) = summarize(
+            &[1.0, 2.0],
+            &[1e-210, 3e-210],
+            &[1e-210, 3e-210],
+            false,
+            None,
+        );
+        assert_relative_eq!(s.value, 1.1, max_relative = 1e-12);
+        // A weight that rounds to no share is not counted.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0, 3.0, 4.0],
+            &[0.5, 0.5, 0.5, 2.25e161],
+            &[0.5, 0.5, 0.5, 2.25e161],
+            false,
+            None,
+        );
+        assert_eq!(share[3], 0.0);
+        assert_eq!(s.n, 3);
+        // Values far apart: the spread does not overflow.
+        let (s, ..) = summarize(&[-1e154, 1e154], &[1e142; 2], &[1e142; 2], false, None);
+        assert_relative_eq!(s.lower, 1e154, max_relative = 1e-12);
     }
 
     #[test]

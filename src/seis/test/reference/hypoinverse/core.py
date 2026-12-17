@@ -339,19 +339,17 @@ def locate(
         inputs,
         {e: "not located by Hypoinverse" for e in range(n_events) if e not in located},
     )
-    results = _results(inputs, located, pick_rows, station_delays)
+    results = _results(inputs, located, pick_rows)
     return T.output_results(catalog, inputs.tables, results)
 
 
-def _results(
-    inputs: _catalog.Inputs, located: dict, pick_rows: dict, delays: dict
-) -> dict:
+def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
     """
     The origin and arrival rows (`seis.locate.hypoinverse._catalog.results()`)
     of the archive events ``located`` (event row: archive event), their
-    readings matched to the picks, with the station ``delays`` written to
-    the station file (to the hundredth of a second). The archive's km
-    become metres here.
+    readings matched to the picks, with the station delays the archive
+    lists (to the hundredth of a second). The archive's km become metres
+    here.
     """
     events = sorted(located)
     sols = [located[e] for e in events]
@@ -394,9 +392,9 @@ def _results(
                 "" if ph.location == "--" else ph.location,
                 ph.channel,
             )
-            for phase, time, resid, weight in (
-                ("P", ph.p_time, ph.p_residual, ph.p_weight),
-                ("S", ph.s_time, ph.s_residual, ph.s_weight),
+            for phase, time, resid, weight, delay in (
+                ("P", ph.p_time, ph.p_residual, ph.p_weight, ph.p_delay),
+                ("S", ph.s_time, ph.s_residual, ph.s_weight, ph.s_delay),
             ):
                 row = pick_rows.get((e + 1, *key, phase))
                 if time is None or row is None:
@@ -413,7 +411,7 @@ def _results(
                     ("distance", ph.distance_km * 1000.0),
                     ("azimuth", ph.azimuth),
                     ("takeoff", ph.takeoff),
-                    ("delay", round(delays.get((ph.station, phase), 0.0), 2)),
+                    ("delay", delay),
                 ):
                     readings[column].append(value)
     return _catalog.results(inputs, solutions, readings)

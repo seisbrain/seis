@@ -122,15 +122,17 @@ def check_delays(delays) -> dict[tuple[str, str], float]:
     out: dict[tuple[str, str], float] = {}
     for entry in delays:
         try:
+            if isinstance(entry, str):
+                raise TypeError
             station, phase, value = entry
             value = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(
                 f"delays: each entry is (station, phase, delay s), not {entry!r}"
             ) from None
         if not isinstance(station, str) or not station:
             raise ValueError(f"delays: the station must be a code, not {station!r}")
-        if phase not in PHASE_CODES:
+        if not isinstance(phase, str) or phase not in PHASE_CODES:
             raise ValueError(f"delays: the phase must be 'P' or 'S', not {phase!r}")
         if not (np.isfinite(value) and abs(value) <= MAX_DELAY):
             raise ValueError(
@@ -360,10 +362,20 @@ class Inputs:
         ``locate_arrays``: ``station_p_delay`` and ``station_s_delay`` of
         every station row by its station code (0 where not given); none
         without delays, which leaves Hypoinverse's own S delays.
+        ``ValueError`` for a delayed station code that several networks
+        use: a delay belongs to one place.
         """
         if not delays:
             return {}
-        codes = self.stations["station"].to_numpy(dtype=object)
+        st = self.stations
+        networks = st.groupby("station")["network"].unique()
+        for code in sorted({code for code, _ in delays} & set(networks.index)):
+            if len(networks[code]) > 1:
+                raise ValueError(
+                    f"delays: station {code} is in networks "
+                    f"{', '.join(sorted(networks[code]))}; a delay names one station"
+                )
+        codes = st["station"].to_numpy(dtype=object)
         return {
             f"station_{phase.lower()}_delay": np.array(
                 [delays.get((code, phase), 0.0) for code in codes], dtype=np.float64

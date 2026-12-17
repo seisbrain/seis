@@ -218,9 +218,10 @@ impl Setup {
         let size = w.input.len();
         let n = self.len as isize;
         let at = |t: isize| w.input[t.rem_euclid(size as isize) as usize];
-        // The lags searched: up to one sample beyond the bound, within the
-        // window (an infinite or very large bound searches every lag).
-        let reach = (bound * fs).ceil() + 1.0;
+        // The lags searched: those within the bound and the first sample
+        // beyond it, within the window (an infinite or very large bound
+        // searches every lag).
+        let reach = (bound * fs).floor() + 1.0;
         let reach = if reach < (n - 1) as f64 {
             reach as isize
         } else {
@@ -464,6 +465,44 @@ mod tests {
             assert_eq!(bounded.used[[0, k]], d.abs() <= 0.005 * t);
             assert_eq!(bounded.at_bound[[0, k]], d.abs() > 0.005 * t);
         }
+    }
+
+    #[test]
+    fn a_stronger_peak_two_samples_out_does_not_win() {
+        // White noise and the same noise with a stronger echo two samples
+        // later: with a bound under one sample, the search stops at the
+        // first sample beyond it and finds the direct peak at zero.
+        let fs = 10.0;
+        // splitmix64: white noise without correlation between samples.
+        let noise = |i: usize| {
+            let mut z = (i as u64)
+                .wrapping_add(1)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) as f64 / u64::MAX as f64 - 0.5
+        };
+        let r = Array1::from_shape_fn(600, noise);
+        let c = Array2::from_shape_fn((1, 600), |(_, i)| {
+            noise(i) + if i >= 2 { 1.5 * noise(i - 2) } else { 0.0 }
+        });
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: fs,
+            start_lag: 0.0,
+        };
+        let mut p = params((30.0, 55.0), Side::Causal);
+        p.max_dvv = 0.0017; // bounds of 0.56 to 0.88 samples
+        let out = wcc(&inp, &p).unwrap();
+        assert!(
+            out.used.iter().all(|&u| u),
+            "{:?} {:?}",
+            out.at_bound,
+            out.delay
+        );
+        assert!(out.delay.iter().all(|d| d.abs() < 0.5 / fs));
+        assert_eq!(out.status[0], 0);
     }
 
     #[test]

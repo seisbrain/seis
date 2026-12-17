@@ -790,8 +790,29 @@ def test_station_delays_only_where_listed(dataset):
         ([("S000", "P", np.nan)], "must be finite"),
         ([("S000", "S", 4000.0)], "at most 3600 s"),
         ([("S000", "P", 0.1), ("S000", "P", 0.2)], "given twice"),
+        (["AP1"], "each entry is"),
+        ([("S000", "P", 10**400)], "each entry is"),
+        ([("S000", ["P"], 0.1)], "phase must be 'P' or 'S'"),
     ],
 )
 def test_bad_station_delays(dataset, delays, match):
     with pytest.raises(ValueError, match=match):
         locate(dataset.catalog, dataset.inventory, dataset.model, delays=delays)
+
+
+def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
+    # A delay belongs to one place: a station code that two networks use
+    # among the picked stations is ambiguous.
+    cat = dataset.catalog.copy()
+    for pick in cat[0].picks:
+        if pick.waveform_id.station_code == "S001":
+            pick.waveform_id.network_code = "XY"
+    inv = dataset.inventory.copy()
+    net = inv[0].copy()
+    net.code = "XY"
+    net.stations = [s for s in net.stations if s.code == "S001"]
+    inv.networks.append(net)
+    with pytest.raises(ValueError, match="station S001 is in networks XX, XY"):
+        locate(cat, inv, dataset.model, delays=[("S001", "P", 0.1)])
+    # Other stations' delays are fine.
+    locate(cat, inv, dataset.model, delays=[("S002", "P", 0.1)])

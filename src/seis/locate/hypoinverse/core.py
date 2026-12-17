@@ -599,7 +599,9 @@ def locate(
         model leaves out, such as slow sediments under a station; calibrate
         them on events of known location (see the
         [Hypoinverse guide](../user-guide/hypoinverse.qmd#station-residuals)).
-        Each arrival's ``time_correction`` is its delay.
+        Each arrival's ``time_correction`` is its delay (none where 0). A
+        station code that several networks use among the picked stations
+        is refused (``ValueError``).
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR].

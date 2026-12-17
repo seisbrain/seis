@@ -51,7 +51,14 @@ def station_line(
     delays: tuple[float, float] = (0.0, 0.0),
 ) -> str:
     """Return a line of Hypoinverse station format #2, with the P delays
-    (s) of delay sets 1 and 2 (the delays of crust models 1 and 2)."""
+    (s) of delay sets 1 and 2 (the delays of crust models 1 and 2);
+    ``ValueError`` for a delay its ``F5.2`` fields cannot hold."""
+    for d in delays:
+        if len(f"{d:5.2f}") > 5:
+            raise ValueError(
+                f"Hypoinverse's station file holds delays of -9.99 to 99.99 s, "
+                f"not {d:g}"
+            )
     _check_code(station, 5, "station")
     _check_code(network, 2, "network")
     _check_code(channel, 3, "channel")
@@ -231,6 +238,8 @@ class ArchivePhase:
     distance_km: float
     takeoff: float
     azimuth: float
+    p_delay: float = 0.0
+    s_delay: float = 0.0
 
 
 @dataclass
@@ -342,6 +351,8 @@ def _parse_phase(line: str) -> ArchivePhase:
         distance_km=read_field(line, 75, 78, 1),
         takeoff=read_field(line, 79, 81),
         azimuth=read_field(line, 92, 94),
+        p_delay=read_field(line, 67, 70, 2),
+        s_delay=read_field(line, 71, 74, 2),
     )
 
 

@@ -594,8 +594,16 @@ def test_station_delays_match_the_reference(dataset):
 
 
 def test_reference_refuses_what_the_original_cannot_run(dataset):
-    """Unequal P and S delays of a station, and CRH models of more than the
-    20 layers the original reads (it ignores the rest without a word)."""
+    """Delays the station file cannot hold, unequal P and S delays of a
+    station, and CRH models of more than the 20 layers the original reads
+    (it ignores the rest without a word)."""
+    with pytest.raises(ValueError, match=r"holds delays of -9\.99 to 99\.99 s"):
+        reference(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            delays=[("S000", "P", -10.0), ("S000", "S", -10.0)],
+        )
     with pytest.raises(ValueError, match="applies a station's P delay"):
         reference(
             dataset.catalog,

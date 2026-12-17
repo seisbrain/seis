@@ -167,7 +167,7 @@ corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays)
 print(f"largest depth error {depth_error(corrected):.0f} m")
 ```
 
-Each arrival's `time_correction` is its delay. Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
+Each arrival's `time_correction` is its delay (none where 0). Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
 
 ## Locate sources near or above the stations {#depth-datum}
 

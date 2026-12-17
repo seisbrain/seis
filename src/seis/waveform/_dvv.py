@@ -675,8 +675,8 @@ def wcc(
     max_dvv : float, default 0.1
         The largest ``|dv/v|`` sought: each window's delay is searched
         within ``max_dvv`` times its central lag (``inf``: every lag of the
-        window), and a window whose correlation peak lies at that bound is
-        not fitted. Set it to the largest change you expect, as for
+        window), and a window whose delay exceeds that bound is not
+        fitted. Set it to the largest change you expect, as for
         `stretching()`; it keeps windows from jumping to a peak a whole
         period away (cycle skipping).
     fit_intercept : bool, default True
@@ -715,7 +715,7 @@ def wcc(
     $$
 
     where $\tau$ (s) runs over the whole samples up to
-    $\lceil \beta_k f_s \rceil + 1$ in size before the refinement ($f_s$ the
+    $\lfloor \beta_k f_s \rfloor + 1$ in size before the refinement ($f_s$ the
     sampling rate), $t_k$ is the window's central lag (s) and the line is
     fitted by least squares through the windows not at the bound;
     ``window_cc`` is $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$,

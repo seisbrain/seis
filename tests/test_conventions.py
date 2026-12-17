@@ -12,11 +12,13 @@ methods of the extension's documented classes):
   angle, gap)
   states a unit, or refers to the function that does (which unit is right
   is for the review);
-- a ``compat`` module says that it follows the original's conventions.
+- a ``compat`` module says that it follows the original's conventions;
+- a moment tensor is in QuakeML's order, r up, t south, p east, in
+  `seis.examples` and `seis.greens` alike.
 
 The only exemptions are the page's: ``compat`` modules and
 `seis.test.reference` (not in the API reference). The rest of the page
-(signs, frames, datums) is for the review, not for this file.
+(signs, other frames, datums) is for the review, not for this file.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ import warnings
 from collections.abc import Mapping
 
 import griffe
+import numpy as np
 import pandas as pd
 import pytest
 from shared import documented_objects, is_compiled, reference_names, resolve, spy_arrays
@@ -412,3 +415,95 @@ def test_compat_modules_say_whose_conventions(module):
         f"{module}: the module docstring must say that it follows the "
         "original's conventions (conventions.qmd, Where other conventions apply)"
     )
+
+
+# ---------------------------------------------------------- moment tensors
+
+
+def _double_couple_rtp(strike, dip, rake):
+    """A unit double couple, M = n s + s n with the fault normal n and the
+    slip s (Aki & Richards, 2002, box 4.4), as a 3 x 3 matrix in r (up), t
+    (south), p (east): written from the vectors, independent of
+    `seis.examples.double_couple_tensor`."""
+    st, dp, rk = np.radians([strike, dip, rake])
+    normal = np.array([-np.sin(dp) * np.sin(st), np.sin(dp) * np.cos(st), -np.cos(dp)])
+    slip = np.array(
+        [
+            np.cos(rk) * np.cos(st) + np.cos(dp) * np.sin(rk) * np.sin(st),
+            np.cos(rk) * np.sin(st) - np.cos(dp) * np.sin(rk) * np.cos(st),
+            -np.sin(rk) * np.sin(dp),
+        ]
+    )
+    ned_to_rtp = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    n, s = ned_to_rtp @ normal, ned_to_rtp @ slip
+    return np.outer(n, s) + np.outer(s, n)
+
+
+MECHANISMS = [(30.0, 60.0, 90.0), (0.0, 90.0, 0.0), (110.0, 35.0, -40.0)]
+
+
+@pytest.fixture(scope="module")
+def wholespace_store():
+    from seis import greens
+
+    return greens.wholespace.compute(
+        vp=6000.0,
+        vs=3464.0,
+        density=2700.0,
+        source_depths=[3000.0, 4000.0],
+        distances=[0.0, 2000.0, 4000.0],
+        sampling_rate=50.0,
+    )
+
+
+@pytest.mark.parametrize("mechanism", MECHANISMS)
+def test_moment_tensor_order(wholespace_store, mechanism):
+    """`examples.double_couple_tensor` is in QuakeML's order (conventions.qmd,
+    Moment tensors): `greens.source` given it makes the same seismograms as
+    an ObsPy event whose ``Tensor`` is filled by name from the double couple
+    in r, t, p, and a swap of two elements does not."""
+    import obspy
+    from obspy.core.event import Event, FocalMechanism, MomentTensor, Origin, Tensor
+
+    from seis import examples, greens
+
+    m0, time = 1e15, obspy.UTCDateTime(2020, 1, 1)
+    m = m0 * _double_couple_rtp(*mechanism)
+    axis = {"r": 0, "t": 1, "p": 2}
+    tensor = Tensor(
+        **{
+            f"m_{a}{b}": m[axis[a], axis[b]]
+            for a, b in ("rr", "tt", "pp", "rt", "rp", "tp")
+        }
+    )
+    event = Event(
+        origins=[Origin(latitude=0.0, longitude=0.0, depth=3500.0, time=time)],
+        focal_mechanisms=[FocalMechanism(moment_tensor=MomentTensor(tensor=tensor))],
+    )
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": ["A", "B", "C"],
+            "latitude": [0.011, -0.007, 0.002],
+            "longitude": [0.017, 0.013, -0.024],
+            "elevation": 0.0,
+        }
+    )
+    vector = m0 * examples.double_couple_tensor(*mechanism)
+
+    def seismograms(sources):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+            st = greens.seismograms(wholespace_store, sources, stations)
+        return np.array([tr.data for tr in st])
+
+    def source(moment_tensor):
+        return greens.source(0.0, 0.0, 3500.0, time, moment_tensor=moment_tensor)
+
+    want = seismograms(obspy.Catalog([event]))
+    got = seismograms(source(vector))
+    scale = np.abs(want).max()
+    assert scale > 0
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * scale)
+    swapped = vector[[0, 1, 2, 3, 5, 4]]  # m_rp and m_tp exchanged
+    assert np.abs(seismograms(source(swapped)) - want).max() > 1e-3 * scale

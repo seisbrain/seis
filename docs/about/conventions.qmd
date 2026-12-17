@@ -88,17 +88,19 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Quantity | Rule | Applies to | Example |
 |---|---|---|---|
-| Moment tensor in catalogs | QuakeML's `Tensor`: `m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m, with r up, t south, p east | `MomentTensor.tensor` of ObsPy catalogs (kept as given in event tables) | an explosion of 1e15 N·m is `m_rr = m_tt = m_pp = 1e15`, the rest 0 |
-| Moment tensor in seis's own interfaces | **not decided yet**: see the open decision below | | |
+| Moment tensor | the 6 elements `(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)` in N·m, with r up, t south, p east: the components and order of QuakeML's `Tensor`. A 3 × 3 form is in r, t, p coordinates | catalogs (`MomentTensor.tensor` of ObsPy catalogs, kept as given in event tables) and every seis interface that takes or returns one: `greens.source(moment_tensor=...)`, `greens.seismograms_arrays`, the elements `Mrr` ... `Mtp` of `greens.basis_seismograms`, `examples.double_couple_tensor`, `examples.radiation` | `greens.source(..., moment_tensor=1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0))`; two more below |
 | Force | N, in the components east, north, up (E, N, Z) | `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
 
-`seis.examples.double_couple_tensor` returns a 3 × 3 tensor in north, east, down coordinates (Aki & Richards' frame) for the examples; it predates this page and is listed for the decision below.
+A tensor in Aki & Richards' north, east, down frame, as their formulas give it, converts as $m_{rr} = M_{dd}$, $m_{tt} = M_{nn}$, $m_{pp} = M_{ee}$, $m_{rt} = M_{nd}$, $m_{rp} = -M_{ed}$, $m_{tp} = -M_{ne}$.
 
-::: {.callout-note}
-## Open decision
+Two sources of seismic moment 1e15 N·m:
 
-seis-defined interfaces that take or return a moment tensor (the `_arrays` layers, the coming `greens.source(moment_tensor=...)`) follow one order, chosen before they are released: QuakeML's r, t, p order everywhere, or east, north, up everywhere with QuakeML converted at the catalog boundary.
-:::
+| Source | `m_rr` | `m_tt` | `m_pp` | `m_rt` | `m_rp` | `m_tp` | P first motions |
+|---|---|---|---|---|---|---|---|
+| An explosion | 1e15 | 1e15 | 1e15 | 0 | 0 | 0 | compression everywhere |
+| A left-lateral strike-slip on a vertical fault striking north (strike 0, dip 90, rake 0) | 0 | 0 | 0 | 0 | 0 | −1e15 | compression to the north-east and south-west, dilatation to the south-east and north-west |
+
+The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points south, so $m_{tp} = -M_{ne}$. `1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)` returns it (to round-off), and `examples.radiation` its first motions.
 
 ## Time
 
@@ -166,7 +168,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | Basis components for layered models: `ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX` (vertical strike-slip, vertical dip-slip, 45° dip-slip, explosion) and the forces `ZVF RVF ZHF RHF THF` | |
 | Components ZRT as [above](#components-and-polarity): Z up, R away from the source, T 90° clockwise from R seen from above | |
 | 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
-| 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame | |
+| 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame. This is the store's layout: a source's moment tensor is still given in r, t, p ([above](#moment-tensors-and-forces)) | |
 | Forces in N, components east, north, up | `force=(0.0, 0.0, -1e9)`: 1e9 N downward |
 
 ## Where other conventions apply {#compat}
@@ -196,7 +198,6 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
-| `examples.double_couple_tensor`, `examples.radiation` | a 3 × 3 tensor in north, east, down |
 | `examples.make_synthetic`, `hash.io` phase readers | ids `smi:local/synthetic/...` and `smi:local/hash/...` |
 | `core.EventTables` and `core.to_catalog` filling missing ids | no program segment: a row without an id gets `smi:local/seis/<kind>/<uuid>`, an event without one `smi:local/seis/event/<digest>`, and an origin or magnitude derived from an events summary `smi:local/seis/origin/<event_id>` or `smi:local/seis/magnitude/<event_id>` (the same event id from two sources gives the same origin id) |
 | `pick` `ar_aic` (`lta_s`, ...), `source` `radiation_s` | `_s` names the S phase but reads as seconds |

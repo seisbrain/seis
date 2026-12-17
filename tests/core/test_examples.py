@@ -43,6 +43,41 @@ def test_loads_are_independent():
     assert examples.load().model.vp[0] == vp
 
 
+def test_radiation_of_a_double_couple():
+    """The signed P radiation of `double_couple_tensor` (QuakeML's order)
+    along a ray is Aki & Richards' (2002) eq. 4.89."""
+    rng = np.random.default_rng(1)
+    for strike, dip, rake, azimuth, takeoff in rng.uniform(
+        [0, 0, -180, 0, 0], [360, 90, 180, 360, 180], (200, 5)
+    ):
+        lam, d, i, f = np.radians([rake, dip, takeoff, azimuth - strike])
+        want = (
+            np.cos(lam) * np.sin(d) * np.sin(i) ** 2 * np.sin(2 * f)
+            - np.cos(lam) * np.cos(d) * np.sin(2 * i) * np.cos(f)
+            + np.sin(lam)
+            * np.sin(2 * d)
+            * (np.cos(i) ** 2 - np.sin(i) ** 2 * np.sin(f) ** 2)
+            + np.sin(lam) * np.cos(2 * d) * np.sin(2 * i) * np.sin(f)
+        )
+        tensor = examples.double_couple_tensor(strike, dip, rake)
+        p, _ = examples.radiation(tensor, azimuth, takeoff)
+        assert p == pytest.approx(want, abs=1e-12)
+
+
+def test_radiation_takes_the_six_elements():
+    """The two sources of conventions.qmd's example: a left-lateral
+    strike-slip on a vertical fault striking north is m_tp = -M0 and pushes
+    to the north-east; an explosion pushes everywhere and has no S."""
+    tensor = examples.double_couple_tensor(0.0, 90.0, 0.0)
+    np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1], atol=1e-15)
+    assert examples.radiation(tensor, 45.0, 90.0)[0] == pytest.approx(1.0)
+    assert examples.radiation(tensor, 135.0, 90.0)[0] == pytest.approx(-1.0)
+    p, s = examples.radiation([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], 37.0, 123.0)
+    assert p == pytest.approx(1.0) and s == pytest.approx(0.0, abs=1e-15)
+    with pytest.raises(ValueError, match="6 elements"):
+        examples.radiation(np.eye(3), 0.0, 90.0)
+
+
 def test_every_program_runs_on_the_synthetic_example():
     ex = examples.load()
     located = seis.locate.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)

@@ -52,6 +52,8 @@ from seis.associate.octo.models import (
     _table,
     _write_padding,
 )
+from seis.citations import cite
+from seis.citations._bib import EIKONAL
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core.geo import wrap_longitude
@@ -164,6 +166,7 @@ class VelocityModel0D:
         )
 
 
+@cite(*EIKONAL)
 class VelocityModel1D:
     """
     A 1D model of a travel-time table (PyOcto's ``VelocityModel1D``), in
@@ -273,6 +276,7 @@ class VelocityModel1D:
     _adjust_depth_velocity = staticmethod(_adjust_depth_velocity)
 
 
+@cite(*EIKONAL)
 class StationSpecificVelocityModel1D:
     """
     One travel-time table per station (PyOcto's ``StationSpecificVelocityModel1D``),
@@ -732,6 +736,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
     return LocalCRS(Projection.from_proj("tmerc", "WGS84", float(lat0), float(lon0)))
 
 
+@cite("lomax2000")
 class OctoAssociator:
     """
     PyOcto's associator, with PyOcto's interface and units (km, km/s).

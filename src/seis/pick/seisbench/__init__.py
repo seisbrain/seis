@@ -26,6 +26,9 @@ from seis.pick.seisbench.core import (
     picks_table,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("woollam2022seisbench",)
+
 __all__ = [
     "EXTRA_COLUMNS",
     "annotations",

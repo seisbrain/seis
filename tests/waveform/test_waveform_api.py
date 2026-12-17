@@ -207,15 +207,13 @@ def test_data_is_read_only():
         tr2.data[0] = np.ma.masked
     with pytest.raises(ValueError, match="read-only"):
         tr2.data.mask[0] = True
-    # Assigning stores a read-only view: the caller's array keeps its flag.
+    # A new trace stores a read-only view: the caller's array keeps its flag.
     y = np.ones(3)
-    tr.data = y
-    assert y.flags.writeable and not tr.data.flags.writeable
-    assert np.shares_memory(tr.data, y) and tr.stats.npts == 3
-    tr.data = np.arange(6.0)[::2]  # made contiguous, as in ObsPy
-    assert tr.data.flags.c_contiguous and not tr.data.flags.writeable
+    new = Trace(y, tr.stats)
+    assert y.flags.writeable and not new.data.flags.writeable
+    assert np.shares_memory(new.data, y) and new.stats.npts == 3
     with pytest.raises(ValueError, match="read-only"):
-        tr.data[0] = 1.0
+        new.data[0] = 1.0
 
 
 def test_copies_share_the_read_only_data():

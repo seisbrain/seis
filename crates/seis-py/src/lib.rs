@@ -14,6 +14,20 @@
 
 use pyo3::prelude::*;
 
+/// Rust's allocations in the extension (not Python's or numpy's) come from
+/// mimalloc, compiled into it (no system library). Returning new arrays
+/// allocates fresh output on every call; the system allocator hands large
+/// blocks back to the OS on free and pays page faults on each new one,
+/// while mimalloc reuses them (taper of 100 x 1e5 samples, one thread:
+/// 41 ms to 15 ms). The cost is that freed memory stays resident until
+/// mimalloc's next purge, about one call's output. Arrays moved into numpy
+/// are freed by Rust's drop through their capsule, so every block is
+/// returned to the allocator that made it. `local_dynamic_tls`: the
+/// thread-local model of a library loaded with dlopen, as Python loads
+/// extensions.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod common;
 mod dvv;
 mod growclust;

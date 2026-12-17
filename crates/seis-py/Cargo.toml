@@ -34,6 +34,7 @@ ndarray.workspace = true
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }
 rayon.workspace = true
+mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
 
 [features]
 default = ["extension-module"]

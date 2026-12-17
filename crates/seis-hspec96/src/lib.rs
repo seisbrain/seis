@@ -185,8 +185,11 @@ pub struct Params {
     /// The upper wavenumber at high frequency, as a multiple of ω/vmin
     /// (hprep96 `-XF`).
     pub xfac: f64,
-    /// The highest frequency computed, in Hz; `None` for the Nyquist
-    /// frequency.
+    /// The top of the flat band, in Hz: the spectrum is tapered to zero
+    /// between it and twice it (with `legacy_hspec96`, hspec96's highest
+    /// frequency, cut off there); at most half the Nyquist frequency
+    /// (unless legacy), which is the default (the Nyquist frequency if
+    /// legacy).
     pub max_frequency: Option<f64>,
     /// Futterman's causal attenuation; false for the non-causal operator
     /// (hspec96 `-N`).
@@ -198,13 +201,12 @@ pub struct Params {
     pub top_boundary: Boundary,
     /// The boundary condition at the bottom (hprep96 `-BH`, `-BF`, `-BR`).
     pub bottom_boundary: Boundary,
-    /// The start of each trace (s), relative to the first P arrival, or to
-    /// distance / `reduction_velocity` when that is set; `None` for -5 % of
-    /// the window.
-    pub time_shift: Option<f64>,
+    /// The time (s, at least 0) from the start of each trace to its first
+    /// P arrival, or to distance / `reduction_velocity` when that is set
+    /// (hprep96's `TSHIFT` is `-lead`); `None` for 5 % of the trace.
+    pub lead: Option<f64>,
     /// The reduction velocity in m/s (hprep96's `VRED`; infinity for traces
-    /// that all start at `time_shift`), `None` to start at the first P
-    /// arrival.
+    /// that all start at `-lead`), `None` to start at the first P arrival.
     pub reduction_velocity: Option<f64>,
     /// Reproduce hprep96, hspec96 and hpulse96 where the rewrite improves
     /// them (see `PORTING.md`): no taper at the top of the band, no
@@ -225,7 +227,7 @@ impl Default for Params {
             reference_frequency: 1.0,
             top_boundary: Boundary::Free,
             bottom_boundary: Boundary::Halfspace,
-            time_shift: None,
+            lead: None,
             reduction_velocity: None,
             legacy_hspec96: false,
         }
@@ -261,13 +263,13 @@ impl Params {
             && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         {
             return Err(Error::Input(
-                "reduction_velocity must be positive (infinity: t0 = time_shift)".into(),
+                "reduction_velocity must be positive (infinity: t0 = -lead)".into(),
             ));
         }
-        if let Some(v) = self.time_shift
-            && !v.is_finite()
+        if let Some(v) = self.lead
+            && !(v.is_finite() && v >= 0.0)
         {
-            return Err(Error::Input("time_shift must be finite".into()));
+            return Err(Error::Input("lead must be finite and at least 0".into()));
         }
         Ok(())
     }
@@ -276,8 +278,8 @@ impl Params {
 /// What to compute: the grid, the sampling and the components.
 #[derive(Clone, Debug)]
 pub struct Request<'a> {
-    /// Source depths in m, in the frame of the model's `top` (at or below
-    /// its first top).
+    /// Source depths in m, below the model's first top (the store
+    /// convention).
     pub source_depths: &'a [f64],
     /// Receiver depths in m, as the source depths.
     pub receiver_depths: &'a [f64],
@@ -327,7 +329,7 @@ pub struct Output {
     pub t0: Vec<f64>,
     /// The displacement after the window, shape `(ns, nr, nd, nc)`.
     pub static_: Vec<f64>,
-    /// The highest frequency in the traces (Hz).
+    /// The top of the flat band of the traces (Hz), on the FFT grid.
     pub max_frequency: f64,
     /// The wavenumber spacing parameter used (m).
     pub xleng: f64,
@@ -337,8 +339,8 @@ pub struct Output {
     pub alpha: f64,
 }
 
-fn check_request(req: &Request, top: f64) -> Result<(), Error> {
-    let depth_ok = |d: &f64| d.is_finite() && *d >= top;
+fn check_request(req: &Request) -> Result<(), Error> {
+    let depth_ok = |d: &f64| d.is_finite() && *d >= 0.0;
     let distance_ok = |d: &f64| d.is_finite() && *d >= 0.0;
     if req.source_depths.is_empty() || req.receiver_depths.is_empty() || req.distances.is_empty() {
         return Err(Error::Input(
@@ -347,7 +349,7 @@ fn check_request(req: &Request, top: f64) -> Result<(), Error> {
     }
     if !req.source_depths.iter().all(depth_ok) || !req.receiver_depths.iter().all(depth_ok) {
         return Err(Error::Input(
-            "depths must be finite and not above the model top".into(),
+            "depths must be finite and not negative (below the model top)".into(),
         ));
     }
     if !req.distances.iter().all(distance_ok) {
@@ -428,9 +430,7 @@ fn estimate_xleng(layers: &[Layer], sd: &[f64], rd: &[f64], rmax: f64, tmax: f64
 pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, Error> {
     model.validate()?;
     params.validate()?;
-    // depths in the model's frame, measured from its top
-    let top = model.top[0];
-    check_request(req, top)?;
+    check_request(req)?;
     let base = model.layers();
     // what grows with the layers before the work estimate: the first
     // arrivals (quadratic in the layers, per trace and per xleng trial)
@@ -444,16 +444,8 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         ));
     }
     // working units: km and s
-    let sd: Vec<f64> = req
-        .source_depths
-        .iter()
-        .map(|d| (d - top) / 1000.0)
-        .collect();
-    let rd: Vec<f64> = req
-        .receiver_depths
-        .iter()
-        .map(|d| (d - top) / 1000.0)
-        .collect();
+    let sd: Vec<f64> = req.source_depths.iter().map(|d| d / 1000.0).collect();
+    let rd: Vec<f64> = req.receiver_depths.iter().map(|d| d / 1000.0).collect();
     let dist: Vec<f64> = req.distances.iter().map(|d| d / 1000.0).collect();
     let (ns, nr, nd, nc, n) = (sd.len(), rd.len(), dist.len(), req.components.len(), req.n);
     let dt = req.dt;
@@ -462,9 +454,24 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let alpha = params.alp / window;
     let df = 1.0 / window;
     let nyq = nfft / 2 + 1;
-    let n2 = match params.max_frequency {
+    let legacy = params.legacy_hspec96;
+    // the top of the computed band: twice the flat band, for the taper
+    let top_frequency = match params.max_frequency {
+        Some(f) if !legacy => {
+            if 2.0 * f > 0.5 / dt * (1.0 + 1e-9) {
+                return Err(Error::Input(format!(
+                    "max_frequency must be at most half the Nyquist frequency ({} Hz): the \
+                     taper above it reaches twice it",
+                    0.25 / dt
+                )));
+            }
+            Some(2.0 * f)
+        }
+        other => other,
+    };
+    let n2 = match top_frequency {
         // (bounded before the conversion, which saturates)
-        Some(f) => (f / df).floor().min((nyq - 1) as f64) as usize + 1,
+        Some(f) => (f / df + 1e-9).floor().min((nyq - 1) as f64) as usize + 1,
         None => nyq,
     };
     if n2 < 3 {
@@ -476,7 +483,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     }
     let fu = (n2 - 1) as f64 * df;
     // trace start times
-    let shift = params.time_shift.unwrap_or(-0.05 * (n as f64 - 1.0) * dt);
+    let shift = -params.lead.unwrap_or(0.05 * (n as f64 - 1.0) * dt);
     let mut t0 = Vec::with_capacity(ns * nr * nd);
     for &hs in &sd {
         for &hr in &rd {
@@ -492,11 +499,10 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 if !params.legacy_hspec96 && start > tp {
                     return Err(Error::Input(format!(
                         "a trace would start {:.3} s after its first P arrival (source depth \
-                         {} m, receiver depth {} m, distance {} m): lower time_shift or raise \
-                         reduction_velocity",
+                         {} m, receiver depth {} m, distance {} m): raise lead or reduction_velocity",
                         start - tp,
-                        hs * 1000.0 + top,
-                        hr * 1000.0 + top,
+                        hs * 1000.0,
+                        hr * 1000.0,
                         r * 1000.0
                     )));
                 }
@@ -522,7 +528,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     if !(xleng.is_finite() && xleng > 0.0) {
         return Err(Error::Input(
             "the traces end before the origin time at distance 0, which leaves no source \
-             spacing to choose: give xleng or a later time_shift"
+             spacing to choose: give xleng or a shorter lead"
                 .into(),
         ));
     }
@@ -565,7 +571,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         if sd.iter().chain(&rd).any(|&d| d > z * (1.0 + 1e-9)) {
             return Err(Error::Input(format!(
                 "depths must not be below the free or rigid bottom at the last top ({} m)",
-                z * 1000.0 + top
+                z * 1000.0
             )));
         }
         reflectors.push(z);
@@ -630,7 +636,6 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         })
         .collect();
     let q = (-alpha * window).exp();
-    let legacy = params.legacy_hspec96;
     // a half-cosine taper over the top TAPER of the band (hpulse96 cuts it
     // off, which rings around every arrival)
     let f0 = fu * (1.0 - TAPER);
@@ -703,7 +708,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         data,
         t0,
         static_: statics,
-        max_frequency: fu,
+        max_frequency: if legacy { fu } else { fu * (1.0 - TAPER) },
         xleng: xleng * 1000.0,
         nfft,
         alpha,
@@ -747,7 +752,7 @@ mod tests {
                 ..Params::default()
             },
             Params {
-                time_shift: Some(f64::INFINITY),
+                lead: Some(-1.0),
                 ..Params::default()
             },
         ];

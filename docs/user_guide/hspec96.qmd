@@ -33,7 +33,7 @@ store = greens.hspec96.compute(
 store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
 ```
 
-The traces are displacement for a step source, flat to half of `max_frequency` (the Nyquist frequency by default) and tapered to zero at it; each starts a lead before its first P arrival, the same lead for every block. `duration` defaults to a length that covers the slowest waves at the largest distance.
+The traces are displacement for a step source, as point samples of a zero-phase response that is flat to `max_frequency` (half the Nyquist frequency by default; each block records it) and tapered to zero at twice it. Each trace starts `lead` seconds before its first P arrival, the same lead for every block (stores join only with equal leads). `duration` defaults to a length that covers the slowest waves at the largest distance, plus the lead. Depths are measured below the model's first top.
 
 ```{python}
 #| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
@@ -55,18 +55,18 @@ ax.legend();
 | Keyword | Meaning |
 |---|---|
 | `sampling_rate`, `duration` | Hz and s; scalars, functions of distance or `(from_distance, value)` rows, one block per pair of values |
-| `max_frequency` | top of the band (Hz, at most Nyquist); flat to half of it |
+| `max_frequency` | top of the flat band (Hz, at most half the Nyquist frequency, the default); tapered to zero at twice it |
 | `xleng` | Bouchon's source spacing (m): longer for longer traces; chosen so the periodic images of the source arrive well after the window if None |
 | `xfac` | the upper wavenumber as a multiple of $\omega/v_\mathrm{min}$ (default 4) |
 | `alp` | the damping of the complex frequency (default 2.5, at most 10) |
 | `top_boundary`, `bottom_boundary` | `"free"`, `"halfspace"` or `"rigid"` (defaults: free surface over a half-space) |
 | `causal_q`, `reference_frequency` | causal (Futterman) attenuation, with the velocities at `reference_frequency` Hz |
-| `time_shift`, `reduction_velocity` | where traces start: `time_shift` after the first P arrival, or after distance / `reduction_velocity` |
+| `lead`, `reduction_velocity` | where traces start: `lead` (s) before the first P arrival, or before distance / `reduction_velocity`; never after the first P arrival |
 | `legacy_hspec96` | reproduce the original programs where seis departs from them |
 
 : hspec96 keywords {tbl-colwidths="[30,70]"}
 
-The run time grows with the number of frequencies (`duration × max_frequency`) times the number of wavenumbers (about `xfac × max_frequency × xleng / v_min` at the highest frequency), so a slow surface layer or a long window costs most. Compute coarse rates far away with a table of rates:
+The run time grows with the number of frequencies (`duration × 2 max_frequency`) times the number of wavenumbers (about `2 xfac × max_frequency × xleng / v_min` at the highest frequency), so a slow surface layer or a long window costs most. Compute coarse rates far away with a table of rates:
 
 ```{python}
 store = greens.hspec96.compute(

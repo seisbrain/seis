@@ -16,9 +16,11 @@ For each frequency $f$ the response is computed at the complex frequency $\omega
 
 Every difference from the original is listed, with its test, in the crate's `PORTING.md`. The main ones, all switched off by `legacy_hspec96=True`:
 
-- **The static offset.** The damping folds the following windows into each trace, adding about 8 % of the static displacement with `alp = 2.5`; seis removes it, so the last sample is the static displacement.
-- **A taper on the top half of the band.** A sharp cut at the highest frequency rings before each arrival, and the ringing wraps to the end of the window amplified by the damping; seis tapers the band from half of `max_frequency`.
-- **Source spacing and wavenumber limits.** The default `xleng` keeps the periodic images of the source three windows away; the wavenumber range depends on the model and the nearest reflector alone, not on the other depths requested, and is capped at low frequency where the matrices lose precision.
+- **The static offset.** The damping folds the following windows into each trace, adding about 8 % of the static displacement with `alp = 2.5`; seis removes it, assuming the response has settled by the end of the FFT window (a power of two of samples, at least the trace), and reports the corrected value there as `static`. A trace that is still changing at the end of its window gets an unreliable static.
+- **A taper above the band.** A sharp cut at the highest frequency rings before each arrival, and the ringing wraps to the end of the window amplified by the damping; seis computes up to twice `max_frequency` and tapers the response to zero between the two, so the traces are flat to `max_frequency`.
+- **Source spacing and wavenumber limits.** The default `xleng` keeps the periodic images of the source three windows away; the wavenumber range depends on the model and the nearest reflector alone, not on the other depths requested, and is capped at low frequency where the matrices lose precision, including for sources close in depth to the receiver (a shallow source under a surface receiver).
+- **First arrivals and trace starts.** The first P arrival includes head waves along faster layers above both ends; a trace may not start after it (the inverse FFT would wrap the earlier signal into it).
+- **Slow layers.** The wavenumber range follows the slowest S velocity of every layer; hspec96 takes the P velocity where S is below 100 m/s.
 
 seis also works in double precision, in SI units, with errors instead of stops. Not ported: fluid layers, spherical-earth flattening, transverse isotropy, wave-type separation and outputs other than displacement.
 
@@ -28,7 +30,8 @@ seis also works in double precision, in SI units, with errors instead of stops. 
 
 - **Against the original** (`tests/oracle_tests/test_hspec96.py`, `crates/seis-hspec96/tests/oracle.rs`): with `legacy_hspec96=True` at the original's `xleng`, every basis trace agrees with `hprep96`/`hspec96`/`hpulse96 -STEP` to 5e-4 of its peak (observed up to 1.4e-4, the single-precision level of the original) on a three-layer crust with attenuation, a southern-California model and a whole space.
 - **Against the whole space** (`tests/greens/test_greens_hspec96.py`): in a homogeneous model with half-space boundaries, every basis trace agrees with `greens.wholespace` within 2 % of the largest trace of its source kind (observed 0.3 % to 1.1 %), which checks the sign and orientation of each component; the static displacements agree within 3 %.
-- **Properties:** splitting a layer into two identical ones changes the traces by under 1e-8; results do not depend on the number of threads.
+- **Shallow sources** (`test_shallow_sources_under_a_free_surface`): under a free surface, sources at 1 m and 10 m below a surface receiver match one at 0 m, and their velocity in the common band matches the original's.
+- **Properties:** splitting a layer into two identical ones changes the traces by under 1e-8; pairs a few metres apart in depth match a pair at the same depth; results do not depend on the number of threads.
 
 ## Licence
 

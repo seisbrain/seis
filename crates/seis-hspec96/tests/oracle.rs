@@ -192,7 +192,7 @@ fn check(case: &Case, name: &str) {
         top_boundary: case.top,
         legacy_hspec96: true,
         reduction_velocity: Some(case.vred),
-        time_shift: Some(case.tshift),
+        lead: Some(-case.tshift),
         ..Params::default()
     };
     let comps = Component::ALL;
@@ -350,7 +350,7 @@ fn whole_space() {
             xleng: Some(200_000.0),
             top: Boundary::Halfspace,
             vred: f64::INFINITY,
-            tshift: 0.5,
+            tshift: 0.0,
         },
         "wholespace",
     );

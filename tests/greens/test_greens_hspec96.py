@@ -99,8 +99,7 @@ def test_matches_the_whole_space(source_depth, receiver_depth, distance):
         whole_space_model(),
         duration=12.0,
         top_boundary="halfspace",
-        reduction_velocity=np.inf,
-        time_shift=float(exact["t0"].squeeze()) - 1.0,
+        lead=float(exact.attrs["lead"]) + 1.0,
         **kw,
     ).blocks()[0]
     n = int(12.0 * rate)
@@ -131,7 +130,9 @@ def test_store_blocks_and_manifest():
     assert blocks[0].shape == (2, 1, 2, 2, 151)
     assert blocks[1].shape == (2, 1, 1, 2, 126)
     assert blocks[0]["component"].values.tolist() == ["ZSS", "THF"]
-    assert store.index["max_frequency"].tolist() == [5.0, 2.5]
+    # the flat band, half the Nyquist frequency
+    assert store.index["max_frequency"].tolist() == [2.5, 1.25]
+    assert store.index["lead"].tolist() == [0.05 * 25.0] * 2
     manifest = store.manifest
     assert manifest["engine"] == "hspec96"
     pd.testing.assert_frame_equal(store.model, crust())
@@ -160,6 +161,8 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     params = json.loads(store.manifest["parameters"])
     assert params["reduction_velocity"] == "inf"
     want = hspec96.DURATION_FACTOR * np.hypot(10000.0, 8000.0) / (0.9 * 2600.0)
+    # (the default duration adds the lead, a fraction of the longest one)
+    want += hspec96.LEAD_FRACTION * want
     assert store.blocks()[0].shape[-1] == round(want * 4.0) + 1
 
 
@@ -201,7 +204,7 @@ def test_model_forms():
         ({"top_boundary": "open"}, ValueError, "'free', 'halfspace' or 'rigid'"),
         ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
         ({"alp": -1.0}, ValueError, "alp must be finite and positive"),
-        ({"source_depths": [-5.0]}, ValueError, "not above the model top"),
+        ({"source_depths": [-5.0]}, ValueError, "not negative"),
     ],
 )
 def test_bad_inputs_raise(kw, error, match):
@@ -430,3 +433,61 @@ def test_one_lead_for_every_block():
     assert float(near["t0"].values.ravel()[0]) < tp < end - 0.5
     with pytest.raises(ValueError, match="sampling_rate is required"):
         hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])
+
+
+def _band(x, rate, lo, hi):
+    spec = np.fft.rfft(x, axis=-1)
+    f = np.fft.rfftfreq(x.shape[-1], 1.0 / rate)
+    spec[..., (f < lo) | (f > hi)] = 0.0
+    return np.fft.irfft(spec, x.shape[-1], axis=-1)
+
+
+@pytest.mark.parametrize(
+    ("distance", "rate", "xleng", "depths", "tolerances", "original"),
+    [
+        (10000.0, 10.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [1.0, 100.0]),
+        (100000.0, 2.0, 1600000.0, [0.0, 10.0, 100.0], [0.05, 0.3], [100.0]),
+    ],
+)
+def test_shallow_sources_under_a_free_surface(
+    distance, rate, xleng, depths, tolerances, original
+):
+    """With a free surface and a surface receiver (the defaults), shallow
+    sources vary smoothly with depth down to 0 m (a pair at the same depth,
+    whose wavenumber sum the whole-space test checks), and their traces
+    match the original's (``legacy_hspec96``) in the band both resolve.
+
+    The wavenumber cap at low frequency must apply to them: without it,
+    statics were off by up to 100 times at 1 m to 100 m. The original
+    itself is noisy at low frequency within about 10 m of the receiver
+    depth (the same loss of precision), so it is compared deeper there."""
+    kw = dict(
+        distances=[distance],
+        sampling_rate=rate,
+        duration=distance / 3000.0 + 10.0,
+        xleng=xleng,
+        lead=2.0,
+    )
+    ours = hspec96.compute_arrays(crust(), source_depths=depths, **kw)
+    force = np.array([c.endswith("F") for c in ours["components"]])
+    data, static = ours["data"][:, 0, 0], ours["static"][:, 0, 0]
+    for kind in (force, ~force):
+        peak = np.abs(data[:, kind]).max()
+        # (10 m moves the S arrival by 4 ms, about 10 % of a 2.5 Hz trace)
+        for i, tol in enumerate(tolerances, start=1):
+            assert np.abs(data[i, kind] - data[0, kind]).max() < tol * peak
+            assert np.abs(static[i, kind] - static[0, kind]).max() < tol * peak
+    # against the original: velocity (differences, free of the static
+    # offset the original keeps) in the band from an eighth to half of the
+    # flat band, before the end (where the original's offset wraps)
+    ours = hspec96.compute_arrays(crust(), source_depths=original, **kw)
+    legacy = hspec96.compute_arrays(
+        crust(), source_depths=original, legacy_hspec96=True, **kw
+    )
+    lo, hi = ours["max_frequency"] / 8.0, ours["max_frequency"] / 2.0
+    a = _band(np.diff(ours["data"][:, 0, 0], axis=-1), rate, lo, hi)
+    b = _band(np.diff(legacy["data"][:, 0, 0], axis=-1), rate, lo, hi)
+    end = int(0.8 * a.shape[-1])
+    for kind in (force, ~force):
+        err = np.abs(a[:, kind, :end] - b[:, kind, :end]).max()
+        assert err < 0.1 * np.abs(b[:, kind]).max()

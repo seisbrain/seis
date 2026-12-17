@@ -53,8 +53,10 @@ SOCAL = pd.DataFrame(
     [
         (CRUST, [8000.0, 1000.0], [0.0], [5000.0, 20000.0, 50000.0], 10.0, 25.5),
         (SOCAL, [3000.0], [12000.0], [0.0, 10000.0, 30000.0], 20.0, 25.55),
+        # shallow sources under the free surface (the default receiver)
+        (CRUST, [1.0, 100.0], [0.0], [10000.0, 100000.0], 5.0, 51.0),
     ],
-    ids=["crust", "socal"],
+    ids=["crust", "socal", "shallow"],
 )
 def test_matches_the_original(
     model, source_depths, receiver_depths, distances, rate, duration
@@ -74,7 +76,7 @@ def test_matches_the_original(
             legacy_hspec96=True,
             xleng=float(want["xleng"][i, 0]),
             reduction_velocity=np.inf,
-            time_shift=-1.0,
+            lead=1.0,
         )
         assert got["components"] == want["components"]
         np.testing.assert_allclose(got["t0"][0], want["t0"][i], atol=1e-4)

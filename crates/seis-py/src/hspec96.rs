@@ -55,7 +55,7 @@ impl Setting for BoundaryName {
 
 settings! { Params {
     alp, xleng, xfac, max_frequency, causal_q, reference_frequency,
-    top_boundary as BoundaryName, bottom_boundary as BoundaryName, time_shift, reduction_velocity,
+    top_boundary as BoundaryName, bottom_boundary as BoundaryName, lead, reduction_velocity,
     legacy_hspec96,
 } }
 

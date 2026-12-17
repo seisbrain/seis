@@ -100,7 +100,8 @@ def compute_arrays(
     velocity_model : pandas.DataFrame, xarray.Dataset or path
         As for `seis.greens.hspec96.compute()`.
     source_depths, distances, receiver_depths : array_like of float
-        The grid (m); receivers at the model top if None. One run per
+        The grid (m; depths below the model top); receivers at the top if
+        None. One run per
         source and receiver depth.
     sampling_rate, duration : float
         Hz and s: ``round(duration * sampling_rate) + 1`` samples.
@@ -131,9 +132,8 @@ def compute_arrays(
 
     model = _model(velocity_model)
     sd = np.atleast_1d(np.asarray(source_depths, dtype=np.float64))
-    surface = [float(model["top"].iloc[0])]
     rd = np.atleast_1d(
-        np.asarray(surface if receiver_depths is None else receiver_depths, float)
+        np.asarray([0.0] if receiver_depths is None else receiver_depths, float)
     )
     d = np.atleast_1d(np.asarray(distances, dtype=np.float64))
     dt = 1.0 / float(sampling_rate)
@@ -146,7 +146,6 @@ def compute_arrays(
         raise ValueError(f"the original takes at most {_MAX_DISTANCES} distances")
     if 1 << max(n - 1, 1).bit_length() > _MAX_FFT:
         raise ValueError(f"the original takes at most {_MAX_FFT} samples")
-    top = float(model["top"].iloc[0])
     vred = reduction_velocity / 1000.0 if math.isfinite(reduction_velocity) else 0.0
     dfile = "".join(f"{r / 1000.0} {dt} {n} {time_shift} {vred}\n" for r in d)
     names = list(CPS_ORDER)
@@ -167,9 +166,9 @@ def compute_arrays(
                 args = ["-M", "model.mod", "-d", "dfile", "-ALL"]
                 args += [
                     "-HS",
-                    f"{(hs - top) / 1000.0}",
+                    f"{hs / 1000.0}",
                     "-HR",
-                    f"{(hr - top) / 1000.0}",
+                    f"{hr / 1000.0}",
                 ]
                 args.append(_BOUNDARY_FLAG[top_boundary])
                 if xleng is not None:

@@ -113,11 +113,12 @@ fn check(hs: f64, hr: f64, dist: f64) {
     };
     let comps = Component::ALL;
     let (dt, n) = (0.01, 1024);
+    // traces start 0.2 s after the origin time
+    let first = (dist * dist + (hr - hs) * (hr - hs)).sqrt() / VP;
     let params = Params {
         top_boundary: Boundary::Halfspace,
         bottom_boundary: Boundary::Halfspace,
-        reduction_velocity: Some(f64::INFINITY),
-        time_shift: Some(0.2),
+        lead: Some(first - 0.2),
         ..Params::default()
     };
     let req = Request {

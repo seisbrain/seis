@@ -44,7 +44,10 @@ fn run(model: &Model, params: &Params) -> seis_hspec96::Output {
 
 fn assert_close(a: &[f64], b: &[f64], tol: f64) {
     assert_eq!(a.len(), b.len());
-    assert!(a.iter().chain(b).all(|v| v.is_finite()), "non-finite values");
+    assert!(
+        a.iter().chain(b).all(|v| v.is_finite()),
+        "non-finite values"
+    );
     let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let diff = a
         .iter()
@@ -64,7 +67,7 @@ proptest! {
         let model = crust();
         let (top, bottom) = (model.top[i], if i < 2 { model.top[i + 1] } else { 30000.0 });
         let other = split(&model, i, top + f * (bottom - top));
-        let params = Params { max_frequency: Some(3.0), ..Params::default() };
+        let params = Params { max_frequency: Some(1.5), ..Params::default() };
         let (a, b) = (run(&model, &params), run(&other, &params));
         prop_assert_eq!(a.xleng, b.xleng);
         assert_close(&a.data, &b.data, 1e-8);
@@ -117,7 +120,7 @@ fn far_bottom_boundaries_act_late() {
     let base = Params {
         top_boundary: Boundary::Halfspace,
         reduction_velocity: Some(f64::INFINITY),
-        time_shift: Some(0.5),
+        lead: Some(0.0),
         xleng: Some(400000.0),
         ..Params::default()
     };
@@ -159,8 +162,9 @@ fn attenuation_and_band_change_the_traces() {
     );
     assert!(causal.data.iter().all(|v| v.is_finite()));
     assert_ne!(causal.data, acausal.data);
-    // the highest frequency of the FFT grid at or below the one requested
-    assert_eq!(band.max_frequency, 12.0 / 12.8);
+    // the flat band: half the top of the computed band, the highest
+    // frequency of the FFT grid at or below twice the one requested
+    assert_eq!(band.max_frequency, 12.5 / 12.8);
     assert_ne!(causal.data, band.data);
     // with no reduction velocity each trace starts 5 % of its length
     // before its first P arrival
@@ -203,7 +207,7 @@ fn bad_requests_are_refused() {
         },
         &params,
         &model,
-        "not above the model top",
+        "not negative",
     );
     refuse(
         &Request {
@@ -274,30 +278,32 @@ fn bad_requests_are_refused() {
         &model,
         "alp must be at most",
     );
-    // a band without two frequencies above zero; a huge one is the Nyquist
-    // frequency
-    let band = |f| Params {
-        max_frequency: Some(f),
-        ..Params::default()
-    };
-    refuse(&good, &band(0.2), &model, "at least two frequency steps");
-    let nyquist = compute(&model, &good, &band(1e30)).unwrap();
-    assert_eq!(nyquist.max_frequency, 5.0);
-    // a trace may not start after its first arrival, unless legacy
-    let late = Params {
-        time_shift: Some(0.5),
-        ..Params::default()
-    };
-    refuse(&good, &late, &model, "after its first P arrival");
     let legacy = |p: Params| Params {
         legacy_hspec96: true,
         ..p
     };
+    // a band without two frequencies above zero; a huge one is the Nyquist
+    // frequency if legacy
+    let band = |f| Params {
+        max_frequency: Some(f),
+        ..Params::default()
+    };
+    refuse(&good, &band(0.1), &model, "at least two frequency steps");
+    refuse(&good, &band(2.6), &model, "at most half the Nyquist");
+    let nyquist = compute(&model, &good, &legacy(band(1e30))).unwrap();
+    assert_eq!(nyquist.max_frequency, 5.0);
+    // a trace may not start after its first arrival, unless legacy
+    let late = Params {
+        reduction_velocity: Some(100.0),
+        lead: Some(0.0),
+        ..Params::default()
+    };
+    refuse(&good, &late, &model, "after its first P arrival");
     assert!(compute(&model, &good, &legacy(late)).is_ok());
     // traces that end before the origin time leave hprep96's source
     // spacing at zero
     let early = Params {
-        time_shift: Some(-100.0),
+        lead: Some(100.0),
         ..Params::default()
     };
     let at_source = Request {
@@ -341,17 +347,16 @@ fn bad_requests_are_refused() {
         ..good.clone()
     };
     refuse(&pairs, &params, &layered, "too many depth pairs");
-    // depths are in the model's frame
+    // depths are measured below the model's first top
     let raised = Model {
         top: vec![-500.0, 2000.0, 20000.0],
         ..crust()
     };
     let at_top = Request {
-        receiver_depths: &[-500.0],
+        receiver_depths: &[0.0],
         ..good.clone()
     };
     assert!(compute(&raised, &at_top, &params).is_ok());
-    refuse(&at_top, &params, &model, "not above the model top");
 }
 
 /// Pairs close in depth sum like a pair at the same depth: the wavenumber
@@ -391,7 +396,10 @@ fn close_depths_are_continuous() {
         let out = at(10000.0 + dz);
         assert_close(&same.data, &out.data, 1e-2);
         for (a, b) in same.static_.iter().zip(&out.static_) {
-            assert!((a - b).abs() <= 1e-2 * scale, "{dz} m: static {b:e}, not {a:e}");
+            assert!(
+                (a - b).abs() <= 1e-2 * scale,
+                "{dz} m: static {b:e}, not {a:e}"
+            );
         }
     }
 }

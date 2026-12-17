@@ -58,7 +58,7 @@ impl Bytes<'_> {
             reference_frequency: self.f64(0.01, 10.0),
             top_boundary: self.boundary(),
             bottom_boundary: self.boundary(),
-            time_shift: self.option(-5.0, 5.0),
+            lead: self.option(0.0, 200.0),
             reduction_velocity: self.option(1000.0, 10000.0),
             legacy_hspec96: self.bool(),
         }

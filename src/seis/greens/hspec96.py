@@ -42,8 +42,9 @@ binding (read-only; ``dict(DEFAULTS)`` is a mutable copy). A default of
 #: slowest S velocity takes to the farthest receiver.
 DURATION_FACTOR = 1.25
 
-#: The lead of every trace before its first P arrival, as a fraction of the
-#: longest trace of a store: a band-limited trace rings before its arrivals.
+#: The default lead of every trace before its first P arrival, as a fraction
+#: of the longest trace of a store: a band-limited trace rings before its
+#: arrivals.
 LEAD_FRACTION = 0.05
 
 _NAMES = tuple(DEFAULTS)
@@ -125,7 +126,7 @@ def compute_arrays(
     reference_frequency: float | None = None,
     top_boundary: str | None = None,
     bottom_boundary: str | None = None,
-    time_shift: float | None = None,
+    lead: float | None = None,
     reduction_velocity: float | None = None,
     legacy_hspec96: bool | None = None,
     _debug_input_addresses: bool = False,
@@ -151,9 +152,10 @@ def compute_arrays(
         As for `compute()`.
     top_boundary, bottom_boundary : str, optional
         As for `compute()`.
-    time_shift, reduction_velocity : float, optional
-        As for `compute()`; with neither, each trace starts 5 % of its
-        length before its first P arrival.
+    lead : float, optional
+        As for `compute()`; `LEAD_FRACTION` of the trace length if None.
+    reduction_velocity : float, optional
+        As for `compute()`.
 
     Returns
     -------
@@ -162,7 +164,8 @@ def compute_arrays(
         m per N·m or m per N, float64), ``t0`` (s after the origin, per
         source depth, receiver depth and distance), ``static`` (the
         displacement after the window, as ``data`` without time), ``dt``
-        (s), ``max_frequency`` (Hz, the top of the tapered band),
+        (s), ``lead`` (s), ``max_frequency`` (Hz, the top of the flat
+        band),
         ``xleng`` (m, the one used), ``nfft`` and ``alpha`` (the damping,
         1/s), and the grid: ``source_depths``, ``receiver_depths``,
         ``distances`` and ``components``; ``model``, the model table.
@@ -176,10 +179,7 @@ def compute_arrays(
     params = DEFAULTS.collect(locals(), _NAMES)
     model = _model(velocity_model)
     sd = _axis(source_depths, "source_depths")
-    surface = [float(model["top"].iloc[0])]
-    rd = _axis(
-        surface if receiver_depths is None else receiver_depths, "receiver_depths"
-    )
+    rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
     names = list(_hspec96.COMPONENTS if components is None else components)
     rate = float(sampling_rate)
@@ -192,6 +192,8 @@ def compute_arrays(
     if not (math.isfinite(dur) and dur > 0):
         raise ValueError(f"duration must be positive and finite, not {dur}")
     n = max(round(dur * rate) + 1, 2)
+    if lead is None:
+        params["lead"] = LEAD_FRACTION * (n - 1) * dt
     out = _hspec96.compute(
         *(model[c].to_numpy() for c in MODEL_COLUMNS),
         sd,
@@ -205,6 +207,7 @@ def compute_arrays(
     )
     return {
         **out,
+        "lead": float(params["lead"]),
         "source_depths": sd,
         "receiver_depths": rd,
         "distances": d,
@@ -230,7 +233,7 @@ def compute(
     reference_frequency: float | None = None,
     top_boundary: str | None = None,
     bottom_boundary: str | None = None,
-    time_shift: float | None = None,
+    lead: float | None = None,
     reduction_velocity: float | None = None,
     legacy_hspec96: bool | None = None,
 ) -> Store:
@@ -246,8 +249,8 @@ def compute(
         for none), one row per layer, the last the half-space. Missing
         density or Q raises; fluid layers (vs = 0) are not supported.
     source_depths, distances : array_like of float
-        The grid (m): depths in the frame of the model's ``top``, at or
-        below its first top (the free surface), and horizontal distances.
+        The grid (m): depths below the model's first top (the free
+        surface; positive down), and horizontal distances.
     receiver_depths : array_like of float, optional
         Receiver depths (m), as the source depths; the free surface if
         None.
@@ -272,9 +275,11 @@ def compute(
         The highest wavenumber at high frequency, as a multiple of
         $\omega/v_\mathrm{min}$ (hprep96 ``-XF``).
     max_frequency : float, optional
-        The top of the band (Hz), at most the Nyquist frequency (the
-        default): the response is flat to half of it, then a half-cosine
-        taper takes it to zero at ``max_frequency``.
+        The top of the flat band (Hz), at most half the Nyquist frequency
+        (the default): a half-cosine taper takes the response to zero
+        between it and twice it. The traces are point samples of this
+        band-limited, zero-phase response, and each block records it as
+        its ``max_frequency``.
     causal_q : bool, default True
         Futterman's causal attenuation; False for the non-causal operator.
     reference_frequency : float, default 1.0
@@ -282,13 +287,15 @@ def compute(
     top_boundary, bottom_boundary : str, default "free", "halfspace"
         The boundary conditions: ``"free"``, ``"halfspace"`` (the adjacent
         layer continues) or ``"rigid"``.
-    time_shift : float, optional
-        The start of each trace (s) relative to its first P arrival, or to
-        distance / ``reduction_velocity`` when that is set; if None,
-        `LEAD_FRACTION` of the longest trace before P, the same for every
-        block (and added to the default durations).
+    lead : float, optional
+        The time (s, at least 0) from the first sample of each trace to its
+        first P arrival, or to distance / ``reduction_velocity`` when that
+        is set: a band-limited trace rings before its arrivals. One for
+        every block (stores join only with equal leads); if None,
+        `LEAD_FRACTION` of the longest trace, added to the default
+        durations. A trace may not start after its first P arrival.
     reduction_velocity : float, optional
-        m/s; ``inf`` starts every trace at ``time_shift``.
+        m/s; ``inf`` starts every trace ``lead`` before the origin time.
     legacy_hspec96 : bool, default False
         Reproduce hprep96, hspec96 and hpulse96 where seis departs from
         them: no taper, no correction of the static offset aliased from the
@@ -332,10 +339,7 @@ def compute(
     model = _model(velocity_model)
     d = _axis(distances, "distances")
     sd = _axis(source_depths, "source_depths")
-    surface = [float(model["top"].iloc[0])]
-    rd = _axis(
-        surface if receiver_depths is None else receiver_depths, "receiver_depths"
-    )
+    rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     if sampling_rate is None:
         raise ValueError("sampling_rate is required")
     rates = rate_groups(d.tolist(), sampling_rate, duration)
@@ -343,15 +347,13 @@ def compute(
         _default_duration(model, sd, rd, d[idx]) if given is None else given
         for idx, _, given in rates
     ]
-    lead = 0.0
-    if time_shift is None and reduction_velocity is None:
-        # one lead before P for every block (seismograms align traces on
-        # their first samples), which default durations add to their length
-        lead = LEAD_FRACTION * max(durations)
-        params["time_shift"] = -lead
+    if lead is None:
+        # one lead for every block (seismograms align traces on their first
+        # samples), which default durations add to their length
+        params["lead"] = LEAD_FRACTION * max(durations)
     blocks, groups = [], []
     for (idx, rate, given), dur in zip(rates, durations, strict=True):
-        dur = dur + lead if given is None else dur
+        dur = dur + params["lead"] if given is None else dur
         arrays = compute_arrays(
             model,
             source_depths=sd,
@@ -373,6 +375,7 @@ def compute(
                 t0=arrays["t0"],
                 static=arrays["static"],
                 max_frequency=arrays["max_frequency"],
+                lead=arrays["lead"],
             )
         )
         groups.append(

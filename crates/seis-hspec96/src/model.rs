@@ -30,8 +30,8 @@ const ON_BOUNDARY: f64 = 1.0e-9;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     /// Depth of the top of each layer in m, strictly increasing. The first
-    /// top is the free surface, and source and receiver depths are in the
-    /// same frame (at or below it); the last layer is the half-space.
+    /// top is the free surface, from which source and receiver depths are
+    /// measured; the last layer is the half-space.
     pub top: Vec<f64>,
     /// P velocity in m/s.
     pub vp: Vec<f64>,

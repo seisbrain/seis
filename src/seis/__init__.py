@@ -24,6 +24,8 @@ namespaces, by task (with the alias the documentation imports them as):
   `seis.source.hash` (``hash``) for focal mechanisms.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
+- `seis.greens` (``greens``): Green's-function stores and synthetic
+  seismograms.
 - `seis.examples`: example datasets with known truth.
 - `seis.test`: test helpers, and `seis.test.reference` to run the
   original programs as oracles.
@@ -53,6 +55,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "associate",
         "core",
         "examples",
+        "greens",
         "inventory",
         "io",
         "locate",

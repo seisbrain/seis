@@ -11,7 +11,9 @@ Two layers:
   `read_velocity_model()` (an `xarray.Dataset`, a 1D or a 3D
   model) and `read_grid()` (an
   `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each.
-  Inventories are read by ``seis.read_inventory``.
+  Inventories are read by ``seis.read_inventory``. Green's-function
+  stores (`seis.greens.Store`) are zarr stores: `read_greens()` and
+  `write_greens()`.
 - **Format modules** read and write each format losslessly:
   `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF,
   zarr), `seis.io.stationxml` and `seis.io.grid` (NonLinLoc
@@ -83,6 +85,7 @@ from seis.io._api import (
     write_stations,
     write_velocity_model,
 )
+from seis.greens._io import read_greens, write_greens
 from seis.io._format import KINDS, FormatError
 from seis.io._ids import number_events
 from seis.io._registry import formats
@@ -96,11 +99,13 @@ __all__ = [
     "number_events",
     "read_differential_times",
     "read_events",
+    "read_greens",
     "read_grid",
     "read_stations",
     "read_velocity_model",
     "write_differential_times",
     "write_events",
+    "write_greens",
     "write_grid",
     "write_stations",
     "write_velocity_model",

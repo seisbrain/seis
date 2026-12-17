@@ -650,3 +650,17 @@ def test_unknown_keywords_are_errors_even_when_none():
     _hash.check_params(n_trials=None)
     with pytest.raises(TypeError, match="unexpected keyword argument 'n_trails'"):
         _hash.check_params(n_trails=None)
+
+
+def test_takeoff_tables_pickle():
+    """A takeoff table pickles (Green River case study: the tables of
+    `focal_mechanism_inputs` could not be saved): it is made again from
+    its arguments, with the same angles."""
+    import pickle
+
+    for table in (TakeoffTable(*LAYERS, **SMALL_GRID), TakeoffTable(*LAYERS)):
+        again = pickle.loads(pickle.dumps(table))
+        assert again is not table
+        np.testing.assert_array_equal(again.angles, table.angles)
+        np.testing.assert_array_equal(again.depths, table.depths)
+        np.testing.assert_array_equal(again.distances, table.distances)

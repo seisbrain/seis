@@ -17,6 +17,7 @@ from seis.source.hash._warnings import (
     MechanismFailedWarning,
     MissingRayWarning,
     MissingStationWarning,
+    PolarityCoverageWarning,
     RatioSkippedWarning,
 )
 from seis.source.hash.core import (
@@ -41,6 +42,7 @@ __all__ = [
     "MechanismFailedWarning",
     "MissingRayWarning",
     "MissingStationWarning",
+    "PolarityCoverageWarning",
     "RatioSkippedWarning",
     "TakeoffTable",
     "focal_mechanism_inputs",

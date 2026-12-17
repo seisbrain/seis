@@ -33,6 +33,14 @@ class SpectrumSkippedWarning(SourceWarning):
     """
 
 
+class ClippedWarning(SourceWarning):
+    """
+    Flat-topped (clipped) records left out: at least ``clip_samples``
+    samples at their largest or smallest value (see
+    `seis.source.clipped_traces()`).
+    """
+
+
 class FitFailedWarning(SourceWarning):
     """
     Spectra without a usable fit (see `seis.source.STATUS`); their rows
@@ -57,6 +65,7 @@ class MagnitudeFailedWarning(SourceWarning):
 
 
 __all__ = [
+    "ClippedWarning",
     "EnergyFailedWarning",
     "EventSkippedWarning",
     "FitFailedWarning",

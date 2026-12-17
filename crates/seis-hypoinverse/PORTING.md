@@ -120,6 +120,12 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Reason: `seis.locate.hypoinverse.locate` writes no station file; it gives each channel the elevation of its sensor, the inventory's elevation less the channel's burial depth (seis's receiver rule, `seis.core.stations.receiver_elevation`), in the channel's epoch at the pick time, with a row per channel and epoch. The depth datum is computed from these elevations; a site is one network, station and location at one position. Before, the burial depth was ignored. The crate is unchanged.
 - Tests: `tests/core/test_program_contract.py::test_receivers_are_at_the_sensor`, `test_receivers_are_in_the_epoch_of_the_pick`.
 
+### Station delays by station code or `NET.STA` (Python API)
+
+- Original: the delay file names each station by its code and network (`hysta.for`); a station not in the station file is ignored.
+- Reason: `seis.locate.hypoinverse.locate` takes `delays` as `(station, phase, delay s)` with the station a code or `NET.STA` (`seis.locate._delays`, shared with NonLinLoc, so one list serves both locators). A code that several networks of `stations` use must be named `NET.STA` (before, the code alone made the whole call raise, so such stations had to be dropped), and a station that is not among `stations` raises `ValueError` instead of being ignored (Green River case study). The crate is unchanged.
+- Tests: `tests/hypoinverse/test_hypoinverse_api.py::test_bad_station_delays`, `test_station_delays_of_a_code_in_two_networks_are_refused`, `test_station_delays_of_unpicked_stations_are_fine`.
+
 ### Iteration guard and limits
 
 - Original: `hyloc.for` counts iterations against `ITRLIM` but an event that keeps moving back after RMS increases can iterate without a bound.

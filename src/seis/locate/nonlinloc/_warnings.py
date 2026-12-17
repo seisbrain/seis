@@ -50,6 +50,13 @@ class GridFailedWarning(NonLinLocWarning):
     """Stations whose travel-time grid could not be computed."""
 
 
+class SearchEdgeWarning(NonLinLocWarning):
+    """
+    Events whose maximum-likelihood hypocentre is on an edge of the search
+    grid, the top especially: the grid, not the data, bounds them.
+    """
+
+
 __all__ = [
     "DuplicatePickWarning",
     "EventSkippedWarning",
@@ -58,4 +65,5 @@ __all__ = [
     "MissingStationWarning",
     "NonLinLocWarning",
     "PickSkippedWarning",
+    "SearchEdgeWarning",
 ]

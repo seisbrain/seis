@@ -360,8 +360,8 @@ def correlation_differential_times(
         reason: a pick on a channel with no trace in the stream at all
         (counted apart and its stations named: expected for the stations
         whose waveforms were not fetched), no trace of the channels at one
-        or both events, a window outside its trace, different sampling
-        rates, non-finite samples. Pairs
+        or both events, a window outside its trace, non-finite samples.
+        Pairs
         whose correlation has no peak inside ``max_lag``, or no positive
         one, and pairs of picks on one trace so close that the search
         reaches the first window's own samples, are left out without a
@@ -369,6 +369,14 @@ def correlation_differential_times(
 
     Notes
     -----
+    Two traces of a pair at different sampling rates are compared at the
+    slower rate: the faster one is resampled to it (low-passed at 0.45
+    times the slower rate by a zero-phase Butterworth filter of order 8,
+    then interpolated at the slower rate's sample times from its own first
+    sample, Lanczos with a = 20), so a 100 Hz and a 40 Hz record are
+    measured at 40 Hz with no time shift. Filter the stream first for a
+    narrower band.
+
     For each pair, the window from ``pre`` before to ``post`` after the
     pick of event 1 (rounded to whole samples around the pick's nearest
     sample) is compared with every equally long window of event 2's trace
@@ -490,17 +498,24 @@ def correlation_differential_times(
         )
     kept = np.unique(trace[trace >= 0])
     trace = np.where(trace >= 0, np.searchsorted(kept, trace), -1)
-    data = [np.ascontiguousarray(traces[k].data, dtype=np.float64) for k in kept]
-    rates = np.array([traces[k].stats.sampling_rate for k in kept], dtype=np.float64)
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
+    data, rates, pairs = _common_rates(
+        [traces[k] for k in kept],
+        picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64),
+        (
+            trace[at_1],
+            index[at_1],
+            trace[at_2],
+            index[at_2],
+            links.pick_1,
+            links.pick_2,
+        ),
+    )
     out = correlation_differential_times_arrays(
         data,
         rates,
-        trace[at_1],
-        index[at_1],
-        trace[at_2],
-        index[at_2],
+        *pairs,
         travel_time_1=travel[links.pick_1],
         travel_time_2=travel[links.pick_2],
         **params,
@@ -520,6 +535,63 @@ def correlation_differential_times(
         lag=out["lag"][ok],
         n_components=out["n_components"][ok],
     )
+
+
+def _common_rates(traces: list, times: np.ndarray, pairs: tuple):
+    """
+    The traces' data and rates and the pairs' arrays with every pair of
+    traces at one sampling rate. ``pairs`` is ``(trace_1, index_1,
+    trace_2, index_2, pick_1, pick_2)``: the rows of ``traces`` and the
+    picks' sample positions (one column per component) and the picks
+    (rows of ``times``, ns). Where a pair's two rates differ, the faster
+    trace is resampled to the slower rate (`_at_rate()`) and the pick's
+    sample found again in it; the resampled traces follow ``traces`` in
+    the data returned.
+    """
+    data = [np.ascontiguousarray(tr.data, dtype=np.float64) for tr in traces]
+    rates = [float(tr.stats.sampling_rate) for tr in traces]
+    starts = [tr.stats.starttime.ns for tr in traces]
+    trace_1, index_1, trace_2, index_2, pick_1, pick_2 = pairs
+    trace_1, index_1, trace_2, index_2 = (
+        a.copy() for a in (trace_1, index_1, trace_2, index_2)
+    )
+    resampled: dict[tuple[int, float], int] = {}
+    both = (trace_1 >= 0) & (trace_2 >= 0)
+    for r, j in zip(*np.nonzero(both), strict=True):
+        k1, k2 = int(trace_1[r, j]), int(trace_2[r, j])
+        rate = min(rates[k1], rates[k2])
+        for k, trace, index, pick in (
+            (k1, trace_1, index_1, pick_1[r]),
+            (k2, trace_2, index_2, pick_2[r]),
+        ):
+            if rates[k] == rate:
+                continue
+            if (k, rate) not in resampled:
+                data.append(_at_rate(data[k], rates[k], rate))
+                rates.append(rate)
+                resampled[k, rate] = len(data) - 1
+            trace[r, j] = resampled[k, rate]
+            index[r, j] = (times[pick] - starts[k]) * rate / 1e9
+    return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
+
+
+def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
+    """
+    ``data`` (sampled at ``rate``) at the slower ``new_rate``, from its
+    first sample: low-passed below the new Nyquist frequency (zero-phase
+    Butterworth, so no time shift) and interpolated (Lanczos) at the new
+    sample times. Fourier resampling (ObsPy's ``resample``) would stretch
+    a record whose length is not a whole number of new samples.
+    """
+    from obspy.signal.interpolation import lanczos_interpolation
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(8, 0.45 * new_rate, fs=rate, output="sos")
+    mean = data.mean()
+    smooth = sosfiltfilt(sos, data - mean) + mean
+    n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
+    out = lanczos_interpolation(smooth, 0.0, 1.0 / rate, 0.0, 1.0 / new_rate, n, a=20)
+    return np.ascontiguousarray(out, dtype=np.float64)
 
 
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:

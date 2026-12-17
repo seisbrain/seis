@@ -231,9 +231,32 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 | `"bakun_joyner_1984"` | Bakun & Joyner (1984), as ObsPy's `estimate_magnitude` |
 | `"iaspei_2013"` | the IASPEI (2013) standard |
 
+**Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California, IASPEI's to southern California's as the global standard. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
+
 Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick and window, and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
 
 Amplitudes are simulated at a static magnification of 2080, not the nominal 2800. To compare with another agency's ML, see [why ML differs between agencies](../about/source.qmd#ml-between-agencies).
+
+## Leave out clipped records {#clipped}
+
+A saturated digitizer repeats its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples at their largest or smallest value; `source.spectra` and `source.wood_anderson` apply the same test and leave such records out with a `ClippedWarning` (`clip_samples=0` keeps them). Here station S000 saturates:
+
+```{python}
+import seis
+
+
+def saturated(tr, fraction=0.05):
+    """The trace cut at a fraction of its peak, as a saturated digitizer."""
+    limit = fraction * np.abs(tr.data).max()
+    return seis.Trace(np.clip(tr.data, -limit, limit), header=tr.stats)
+
+
+st = seis.Stream([saturated(tr) if tr.stats.station == "S000" else tr for tr in data.stream])
+table = source.clipped_traces(st)
+table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
+```
+
+Removing the response bends flat tops (its high-pass), so check the raw counts before it, as in [Real data](#real-data).
 
 ## Real data
 
@@ -243,6 +266,7 @@ The 2007 Crandall Canyon, Utah, sequence (obsplus's `crandall_test` dataset, dow
 import obsplus
 import obspy
 
+import seis
 from seis import source
 import seis.waveform as wf
 
@@ -251,12 +275,17 @@ inv = ds.station_client.get_stations()
 cat = ds.event_client.get_events()
 event = next(e for e in cat if str(e.resource_id) == "smi:local/248839")
 origin = event.preferred_origin()
-raw = ds.waveform_client.get_waveforms(
-    starttime=origin.time - 10, endtime=origin.time + 60
+raw = wf.from_obspy(
+    ds.waveform_client.get_waveforms(starttime=origin.time - 10, endtime=origin.time + 60)
 )
 
+# Clipped records, found on the counts: removing the response hides them.
+# The table has one row per trace, in the stream's order.
+table = source.clipped_traces(raw)
+raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
+
 # A new stream: `raw` keeps its counts.
-vel = wf.from_obspy(raw).remove_response(
+vel = raw.remove_response(
     inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60
 )
 wa = source.wood_anderson(vel)

@@ -187,12 +187,29 @@ def compute_arrays(
         ``t_reduce``. It must come before the trace's first arrival.
     gradients : bool, default False
         The model rows are QSEIS's nodes (see above), not layers.
-    **controls
-        QSEIS's controls (``t_start``, ``t_reduce``, ``sw_algorithm``,
-        ``slowness_window``, ``wavenumber_sampling``,
-        ``aliasing_suppression``, ``filter_surface_effects``,
-        ``wavelet_duration_samples``, ``flat_earth``,
-        ``gradient_resolution``, ``legacy_qseis``), as for `compute()`.
+    t_start, t_reduce : float, optional
+        Start of each trace in s after the origin time at distance zero,
+        and the reduction velocity (m/s; 0 for none): a trace at distance
+        r starts at ``t_start + r / t_reduce``. In place of ``t0``; the
+        start must come before the first arrival.
+    sw_algorithm : optional
+        As for `compute()`.
+    slowness_window : optional
+        As for `compute()`.
+    wavenumber_sampling : optional
+        As for `compute()`.
+    aliasing_suppression : optional
+        As for `compute()`.
+    filter_surface_effects : optional
+        As for `compute()`.
+    wavelet_duration_samples : optional
+        As for `compute()`.
+    flat_earth : optional
+        As for `compute()`.
+    gradient_resolution : optional
+        As for `compute()`.
+    legacy_qseis : optional
+        As for `compute()`.
 
     Returns
     -------

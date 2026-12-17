@@ -58,6 +58,14 @@ impl Extended<'_> {
 
     /// The extended trace at `x` samples (Lanczos interpolation).
     pub fn interpolate(&self, x: f64) -> f64 {
+        // Beyond the kernel's reach of the samples: the extension itself.
+        let a = LANCZOS_A as f64;
+        if x <= -a {
+            return 0.0;
+        }
+        if x >= self.data.len() as f64 - 1.0 + a {
+            return self.last;
+        }
         let base = x.floor();
         let frac = x - base;
         if frac.abs() < WHOLE {
@@ -197,6 +205,9 @@ mod tests {
         assert_eq!((x.at(-1), x.at(1), x.at(7)), (0.0, 2.0, 5.0));
         assert_eq!(x.interpolate(1.0 + 1e-9), 2.0);
         assert_eq!(x.interpolate(1.0 - 1e-9), 2.0);
+        assert_eq!(x.interpolate(-1e300), 0.0);
+        assert_eq!(x.interpolate(1e300), 5.0);
+        assert_eq!(x.interpolate(f64::MAX), 5.0);
     }
 
     #[test]

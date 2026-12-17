@@ -18,7 +18,7 @@ from hypodd_helpers import (
 )
 from obspy import UTCDateTime
 
-import seis.io as aio
+import seis.io as sio
 import seis.locate.hypodd as hypodd
 from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
@@ -381,8 +381,8 @@ def test_read_inputs_by_data_selection(tmp_path):
     assert got["event_id_1"].dtype == cc["catalog"]["events"]["event_id"].dtype
     assert set(got["event_id_1"]) <= set(cc["catalog"]["events"]["event_id"])
     for name in ("dt.csv", "dt.parquet"):
-        aio.write_differential_times(got, tmp_path / name)
-        pd.testing.assert_frame_equal(aio.read_differential_times(tmp_path / name), got)
+        sio.write_differential_times(got, tmp_path / name)
+        pd.testing.assert_frame_equal(sio.read_differential_times(tmp_path / name), got)
     # The same as relocate_arrays on the files, unknown OTCs included.
     out = hypodd.relocate_tables(**cc)
     arrays = file_arrays(tmp_path)

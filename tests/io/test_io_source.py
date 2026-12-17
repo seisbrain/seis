@@ -14,7 +14,7 @@ import pytest
 from io_helpers import stations, time_grid
 from seis._seis import common as _common
 
-import seis.io as aio
+import seis.io as sio
 from seis.io import _source, table
 from seis.io import xarray as axr
 
@@ -40,27 +40,27 @@ def _sources(tmp_path: Path, data: bytes):
 
 
 def test_every_kind_of_source_reads_the_same(tmp_path):
-    want = aio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV)
     assert want["station"][0] == "ÄB"
     for source in _sources(tmp_path, CSV.encode()):
-        pd.testing.assert_frame_equal(aio.read_stations(source), want)
-    pd.testing.assert_frame_equal(aio.read_stations(io.StringIO(CSV)), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source), want)
+    pd.testing.assert_frame_equal(sio.read_stations(io.StringIO(CSV)), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
 def test_compressed_content_is_recognized_whatever_its_name(tmp_path, compression):
     data = _source.compress(CSV.encode(), compression)
     assert _source.compression_of(data) == compression
-    want = aio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV)
     for source in _sources(tmp_path, data):
-        pd.testing.assert_frame_equal(aio.read_stations(source), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
 def test_invalid_compressed_streams_raise_value_error(compression):
     data = _source.compress(CSV.encode(), compression)
     with pytest.raises(ValueError, match=f"not a valid {compression} stream"):
-        aio.read_stations(data[:-4])
+        sio.read_stations(data[:-4])
 
 
 @pytest.mark.parametrize(
@@ -83,13 +83,13 @@ def test_decoding_is_one_rule(raw, text, tmp_path):
 
 
 def test_line_endings_and_bom_read_the_same():
-    want = aio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV)
     for raw in (
         CSV.replace("\n", "\r\n").encode(),
         CSV.replace("\n", "\r").encode(),
         b"\xef\xbb\xbf" + CSV.encode(),
     ):
-        pd.testing.assert_frame_equal(aio.read_stations(raw), want)
+        pd.testing.assert_frame_equal(sio.read_stations(raw), want)
 
 
 def test_decoding_ignores_the_locale(tmp_path):
@@ -99,8 +99,8 @@ def test_decoding_ignores_the_locale(tmp_path):
     path = tmp_path / "s.csv"
     path.write_bytes(CSV.encode())
     code = (
-        "import locale, sys, seis.io as aio; "
-        f"t = aio.read_stations({str(path)!r}); "
+        "import locale, sys, seis.io as sio; "
+        f"t = sio.read_stations({str(path)!r}); "
         "print(locale.getpreferredencoding(False)); "
         "sys.exit(0 if t['station'][0] == '\\u00c4B' else 1)"
     )
@@ -121,32 +121,32 @@ def test_decoding_ignores_the_locale(tmp_path):
 def test_writers_write_lf_only(tmp_path, synthetic):
     """Windows fix: ``Path.write_text`` writes CRLF on Windows; seis.io
     writes bytes with LF endings on every platform."""
-    aio.write_stations(stations(), tmp_path / "s.csv")
-    aio.write_stations(stations(), tmp_path / "s.xml")
-    aio.write_events(synthetic.catalog, tmp_path / "c.xml")
+    sio.write_stations(stations(), tmp_path / "s.csv")
+    sio.write_stations(stations(), tmp_path / "s.xml")
+    sio.write_events(synthetic.catalog, tmp_path / "c.xml")
     table.write_csv(pd.DataFrame({"a": ["x", "y"]}), tmp_path / "t.csv")
     for name in ("s.csv", "s.xml", "c.xml", "t.csv"):
         data = (tmp_path / name).read_bytes()
         assert b"\n" in data and b"\r" not in data, name
     buf = io.BytesIO()
-    aio.write_stations(stations(), buf, format="csv")
+    sio.write_stations(stations(), buf, format="csv")
     assert b"\r" not in buf.getvalue()
 
 
 def test_writes_are_atomic(tmp_path):
     path = tmp_path / "s.csv"
-    aio.write_stations(stations(), path)
+    sio.write_stations(stations(), path)
     old = path.read_bytes()
     # a failure before writing, and a failed write, leave the old file
     with pytest.raises(ValueError):
-        aio.write_stations(stations().drop(columns="latitude"), path)
+        sio.write_stations(stations().drop(columns="latitude"), path)
     (tmp_path / "dir.csv").mkdir()
     with pytest.raises(OSError):
-        aio.write_stations(stations(), tmp_path / "dir.csv")
+        sio.write_stations(stations(), tmp_path / "dir.csv")
     assert path.read_bytes() == old
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dir.csv", "s.csv"]
     # a new write replaces the file whole
-    aio.write_stations(stations().iloc[:1], path)
+    sio.write_stations(stations().iloc[:1], path)
     assert path.read_bytes() != old
     assert len(table.read_csv(path)) == 1
 
@@ -293,10 +293,10 @@ def test_sources_of_files(tmp_path):
 )
 def test_writers_compress_by_suffix(tmp_path, suffix):
     path = tmp_path / f"s.csv{suffix}"
-    aio.write_stations(stations(), path)
+    sio.write_stations(stations(), path)
     assert _source.compression_of(path.read_bytes()) is not None
     pd.testing.assert_frame_equal(
-        aio.read_stations(path), aio.read_stations(tmp_path / path.name)
+        sio.read_stations(path), sio.read_stations(tmp_path / path.name)
     )
 
 
@@ -305,11 +305,11 @@ def test_without_zstd(tmp_path, monkeypatch):
     data = _source.compress(CSV.encode(), "zstd")
     monkeypatch.setattr(_source, "_zstd", lambda: None)
     with pytest.raises(ValueError, match="no zstd support"):
-        aio.read_stations(data)
+        sio.read_stations(data)
     with pytest.raises(ValueError, match="no zstd support"):
-        aio.write_stations(stations(), tmp_path / "s.csv.zst")
+        sio.write_stations(stations(), tmp_path / "s.csv.zst")
     with pytest.raises(ValueError, match="not a valid gzip"):
-        aio.read_stations(b"\x1f\x8bbroken")
+        sio.read_stations(b"\x1f\x8bbroken")
 
 
 @needs_zstd

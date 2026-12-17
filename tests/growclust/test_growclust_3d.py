@@ -27,7 +27,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _gc
 
-import seis.io as aio
+import seis.io as sio
 from seis import locate
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
@@ -381,8 +381,8 @@ def test_nonlinloc_grid_files(tmp_path, data):
     files = {}
     for key, g in regrid(data["grids"], projection=nll).items():
         root = tmp_path / f"gc.P.{key[0]}.time"
-        aio.write_grid(g, root, format="nonlinloc.grid")
-        files[key] = aio.read_grid(root, format="nonlinloc.grid")
+        sio.write_grid(g, root, format="nonlinloc.grid")
+        files[key] = sio.read_grid(root, format="nonlinloc.grid")
     g = files[("XX_S00_--", "P")]
     # (mapped read-only from the file, not read into memory)
     assert not g.data.flags.writeable and not g.data.flags.owndata
@@ -446,7 +446,7 @@ def test_nonlinloc_grid_files(tmp_path, data):
         "TRANSFORM  TRANS_MERC RefEllipsoid WGS-84  LatOrig 36.0  LongOrig -117.0  "
         "RotCW 0.0  UseFalseEasting 1  FalseEasting 500000  ScaleFactor 0.9996",
     )
-    grid = aio.read_grid(utm_stem, format="nonlinloc.grid")
+    grid = sio.read_grid(utm_stem, format="nonlinloc.grid")
     utm = Projection.from_string(grid.attrs["projection"])
     assert (utm.scale, utm.false_easting, utm.ellipsoid) == (0.9996, 500000.0, "WGS-84")
     # PROJ 9.5.1 (+proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996
@@ -479,7 +479,7 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     times = (np.hypot(dist[:, None], depth[None, :]) * 1000.0 / VP)[np.newaxis]
     stem = tmp_path / "frame.P.S00.time"
     write_nll(stem, times, "TIME2D", transform, (0.0, 0.0, 0.0), (0.5, 0.5, 0.5))
-    g = aio.read_grid(stem, format="nonlinloc.grid")
+    g = sio.read_grid(stem, format="nonlinloc.grid")
     p = Projection.from_string(g.attrs["projection"])
     assert p.kind == kind
     grids = {(k[0], "P"): g for k in data["grids"]}

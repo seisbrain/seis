@@ -12,20 +12,20 @@ Background, validation and licence: [About HASH](../about/hash.qmd).
 Locate first; the example events share one mechanism, strike/dip/rake 30/60/90:
 
 ```{python}
-import seis.source.hash as ahash
+import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 from seis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-cat = ahash.focal_mechanisms(located, ex.inventory, ex.model)
+cat = hash.focal_mechanisms(located, ex.inventory, ex.model)
 fm = cat[0].preferred_focal_mechanism()
 p = fm.nodal_planes.nodal_plane_1
 print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
 print(fm.comments[0].text)
 ```
 
-With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`asrc.kagan_angle`), not by strike, dip and rake.
+With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`source.kagan_angle`), not by strike, dip and rake.
 
 Lower hemisphere; filled: up, open: down:
 
@@ -38,11 +38,11 @@ import numpy as np
 from obspy.imaging.beachball import beach
 
 event = cat[0]
-picks = {pick.resource_id: pick for pick in event.picks}
+picks = {pk.resource_id: pk for pk in event.picks}
 x, y, up = [], [], []
 for arrival in event.preferred_origin().arrivals:
-    pick = picks[arrival.pick_id]
-    if arrival.phase != "P" or pick.polarity not in ("positive", "negative"):
+    pk = picks[arrival.pick_id]
+    if arrival.phase != "P" or pk.polarity not in ("positive", "negative"):
         continue
     azimuth, takeoff = arrival.azimuth, arrival.takeoff_angle
     if takeoff > 90:  # upgoing ray: plot its lower-hemisphere antipode
@@ -50,7 +50,7 @@ for arrival in event.preferred_origin().arrivals:
     r = np.sqrt(2) * np.sin(np.radians(takeoff) / 2)  # equal-area radius
     x.append(r * np.sin(np.radians(azimuth)))
     y.append(r * np.cos(np.radians(azimuth)))
-    up.append(pick.polarity == "positive")
+    up.append(pk.polarity == "positive")
 x, y, up = np.array(x), np.array(y), np.array(up)
 
 fig, axes = plt.subplots(1, 2, figsize=(6, 3.2), layout="constrained")
@@ -112,11 +112,11 @@ The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) 
 `seis.source.kagan_angle` is the smallest rotation between two mechanisms (0° to 120°), from either nodal plane of each:
 
 ```{python}
-import seis.source as asrc
+from seis import source
 from seis import core
 
 fms = core.to_tables(cat).focal_mechanisms.query("preferred")
-asrc.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
+source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
 ```
 
 ## Get the statistics as numbers
@@ -124,8 +124,8 @@ asrc.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0)
 `focal_mechanism_inputs` returns the arrays `focal_mechanisms` would run on, with the events' ids; `focal_mechanisms_arrays` then gives every statistic of the comment as a named array. Pass it the same search options:
 
 ```{python}
-inputs = ahash.focal_mechanism_inputs(located, ex.inventory, ex.model)
-out = ahash.focal_mechanisms_arrays(**inputs)
+inputs = hash.focal_mechanism_inputs(located, ex.inventory, ex.model)
+out = hash.focal_mechanisms_arrays(**inputs)
 print(out["event_id"][0], out["quality"][0],  # text: pyarrow strings
       f"probability {out['probability'][0]:.2f}, takeoff gap {out['takeoff_gap'][0]:.1f} deg")
 ```
@@ -145,7 +145,7 @@ To prepare them as HASH's example 3 does, keep a station when its P amplitude is
 
 ## Run HASH's input files {#hashs-example-files}
 
-`ahash.io` reads the input files of HASH's sample drivers into DataFrames, as written (`seis.io.read_events` reads a phase file as event tables instead). Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse).
+`hash.io` reads the input files of HASH's sample drivers into DataFrames, as written (`seis.io.read_events` reads a phase file as event tables instead). Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse).
 
 ```{python}
 #| echo: false
@@ -155,9 +155,9 @@ os.chdir("data/hash")
 ```
 
 ```{python}
-events, picks = ahash.io.read_fpfit_phase("north1.phase")
-reversals = ahash.io.read_reversals("scsn.reverse")
-fixed = ahash.io.apply_reversals(picks, events, reversals)  # by station and date
+events, picks = hash.io.read_fpfit_phase("north1.phase")
+reversals = hash.io.read_reversals("scsn.reverse")
+fixed = hash.io.apply_reversals(picks, events, reversals)  # by station and date
 print((fixed["polarity"] != picks["polarity"]).sum(), "polarities reversed")
 picks.iloc[0]
 ```
@@ -170,7 +170,7 @@ import numpy as np
 polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
 use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
 counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
-out = ahash.focal_mechanisms_arrays(
+out = hash.focal_mechanisms_arrays(
     use["azimuth"].to_numpy() % 360,
     use["epicentral_distance"].to_numpy(),
     use["polarity"].to_numpy(np.int64),

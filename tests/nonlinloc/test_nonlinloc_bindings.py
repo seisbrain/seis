@@ -889,8 +889,8 @@ def test_locate_runs_on_the_seis_pool(tmp_path):
         DATASET
         + "import pathlib\n"
         + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
-        "import seis.io as aio\n"
-        "grids = [aio.read_grid(p) for p in paths]\n"
+        "import seis.io as sio\n"
+        "grids = [sio.read_grid(p) for p in paths]\n"
         f"assert len(grids) == {len(grids)}\n"
         "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2000.0, "
         f"projection={G.projection_of(next(iter(grids.values()))).trans!r})\n",

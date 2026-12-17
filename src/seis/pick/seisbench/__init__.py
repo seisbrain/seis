@@ -13,7 +13,7 @@ imported only when `pick()` or `characteristic()` is called; the
 conversions need no SeisBench.
 
 ```python
-import seis.pick.seisbench as asb
+from seis.pick import seisbench
 ```
 """
 

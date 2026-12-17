@@ -194,8 +194,8 @@ def moment_magnitude(m0):
 
     Examples
     --------
-    >>> import seis.source as asrc
-    >>> round(asrc.moment_magnitude(1.0e15), 3)
+    >>> from seis import source
+    >>> round(source.moment_magnitude(1.0e15), 3)
     3.933
     """
     return _elementwise(_src.moment_magnitude, m0)
@@ -309,9 +309,9 @@ def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
 
     Examples
     --------
-    >>> import seis.source as asrc
-    >>> brune = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0)
-    >>> boatwright = asrc.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
+    >>> from seis import source
+    >>> brune = source.source_spectrum(5.0, 3.0, 5.0, 0.0)
+    >>> boatwright = source.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
     >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # (2/3) log10(2) / γ
     (0.2007, 0.1003)
     """
@@ -381,10 +381,10 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     Examples
     --------
     ```python
-    import seis.source as asrc
+    from seis import source
 
-    asrc.kagan_angle(30.0, 60.0, 90.0, 210.0, 30.0, 90.0)  # its other plane: 0
-    asrc.kagan_angle(0.0, 45.0, 90.0, 0.0, 45.0, -90.0)  # thrust and normal: 90.0
+    source.kagan_angle(30.0, 60.0, 90.0, 210.0, 30.0, 90.0)  # its other plane: 0
+    source.kagan_angle(0.0, 45.0, 90.0, 0.0, 45.0, -90.0)  # thrust and normal: 90.0
     ```
     """
     return _elementwise(
@@ -674,10 +674,10 @@ def spectra(
 
     Examples
     --------
-    >>> import seis.source as asrc
+    >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> spec = asrc.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.stream)
     >>> int(spec.combined.sum())
     4
     """
@@ -1089,11 +1089,11 @@ def fit_spectra(
 
     Examples
     --------
-    >>> import seis.source as asrc
+    >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
-    >>> spec = asrc.spectra(data.catalog, data.stream)
-    >>> fits = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
     """
@@ -1268,13 +1268,13 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
 
     Examples
     --------
-    >>> import seis.source as asrc
+    >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
-    >>> spec = asrc.spectra(data.catalog, data.stream)
-    >>> fits = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec)
-    >>> used = asrc.averaged_fits(fits)
-    >>> counts = asrc.source_parameters(fits)
+    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    >>> used = source.averaged_fits(fits)
+    >>> counts = source.source_parameters(fits)
     >>> int(used["fc_used"].sum()) == int(counts["fc_count"].iloc[0])
     True
     """
@@ -1570,9 +1570,9 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     --------
     >>> import numpy as np
     >>> import obspy
-    >>> import seis.source as asrc
+    >>> from seis import source
     >>> tr = obspy.Trace(np.array([0.0, -2.0, 1.0]))
-    >>> float(asrc.peak_ground_motion(obspy.Stream([tr])).peak[0])
+    >>> float(source.peak_ground_motion(obspy.Stream([tr])).peak[0])
     2.0
     """
     traces = split_traces(stream)
@@ -1842,11 +1842,11 @@ def local_magnitudes(
 
     Examples
     --------
-    >>> import seis.source as asrc
+    >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> wa = asrc.wood_anderson(data.stream)
-    >>> cat = asrc.local_magnitudes(data.catalog, data.inventory, wa)
+    >>> wa = source.wood_anderson(data.stream)
+    >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
     >>> cat[0].preferred_magnitude().magnitude_type
     'ML'
     """

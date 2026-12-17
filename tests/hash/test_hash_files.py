@@ -15,8 +15,8 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hash as _hash
 
-import seis.io as aio
-import seis.source.hash as ahash
+import seis.io as sio
+import seis.source.hash as hash
 from seis.core.geo import metres_to_degrees
 from seis.source.hash import io as hio
 
@@ -180,7 +180,7 @@ def test_small_files_are_read_column_by_column():
         vz = hio.read_velocity(HASH / f"vz.{name}")
         assert list(vz.columns) == ["depth", "vp"]
         assert len(vz) > 10 and (np.diff(vz["depth"]) >= 0).all()
-        table = ahash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
+        table = hash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
         assert table.depths[0] == 0.0
 
 
@@ -265,7 +265,7 @@ def test_sources_and_errors(tmp_path):
 
 
 def test_registered_kinds():
-    tables = aio.read_events(HASH / "north1.phase")
+    tables = sio.read_events(HASH / "north1.phase")
     assert len(tables.events) == 24 and len(tables.arrivals) == len(tables.picks)
     arr = tables.arrivals.iloc[0]
     _, picks = hio.read_fpfit_phase(HASH / "north1.phase")
@@ -277,27 +277,27 @@ def test_registered_kinds():
         picks["weight"] > 1
     ).sum()
     assert tables.origins["depth"].iloc[0] == pytest.approx(18130.0)
-    assert len(aio.read_events(HASH / "north2.phase").picks) == 1088
-    scedc = aio.read_events((HASH / "north2.phase").read_bytes())
+    assert len(sio.read_events(HASH / "north2.phase").picks) == 1088
+    scedc = sio.read_events((HASH / "north2.phase").read_bytes())
     assert len(scedc.arrivals) == 0 and len(scedc.picks) == 1088
-    stations = aio.read_stations(HASH / "scsn.stations_5char")
+    stations = sio.read_stations(HASH / "scsn.stations_5char")
     assert {"network", "station", "location", "channel"} <= set(stations.columns)
-    assert len(aio.read_stations(HASH / "scsn.stations")) == 9944
-    model = aio.read_velocity_model(HASH / "vz.socal", vp_vs=1.75)
+    assert len(sio.read_stations(HASH / "scsn.stations")) == 9944
+    model = sio.read_velocity_model(HASH / "vz.socal", vp_vs=1.75)
     assert model.attrs["name"] == "hash" and model.sizes["depth"] == 61
     assert float(model["vp"][0]) == pytest.approx((4700.0 + 4990.9) / 2)
     assert float(model["vs"][-1]) == pytest.approx(float(model["vp"][-1]) / 1.75)
     with pytest.raises(ValueError, match="give vp_vs="):
-        aio.read_velocity_model(HASH / "vz.socal")
+        sio.read_velocity_model(HASH / "vz.socal")
     # a catalog of the phase file runs through HASH
-    result = ahash.focal_mechanisms(tables, n_trials=2)
+    result = hash.focal_mechanisms(tables, n_trials=2)
     assert result.focal_mechanisms["azimuthal_gap"].notna().all()
 
 
 def test_velocity_profiles_become_layers():
     """Points between which HASH interpolates: the mean of each interval,
     an interface where two points share a depth, the last point below."""
-    model = aio.read_velocity_model(
+    model = sio.read_velocity_model(
         text="0 4\n2 6\n2 6.5\n5 6.5\n", format="hash.velocity", vp_vs=2.0
     )
     assert model["depth"].values.tolist() == [0.0, 2000.0, 5000.0]
@@ -309,7 +309,7 @@ def test_velocity_profiles_become_layers():
         ("0 4\n", "vp_vs"),
     ):
         with pytest.raises(ValueError, match=match):
-            aio.read_velocity_model(
+            sio.read_velocity_model(
                 text=text,
                 format="hash.velocity",
                 vp_vs="x" if match == "vp_vs" else 2.0,
@@ -318,7 +318,7 @@ def test_velocity_profiles_become_layers():
 
 def test_sniffers_reject_other_content():
     sniff = {f.name: f.sniff for f in hio._FORMATS}
-    src = aio._api._source
+    src = sio._api._source
 
     def claims(text):
         return {n for n, s in sniff.items() if s(src(text.encode(), None), None)}
@@ -340,8 +340,8 @@ def test_sniffers_reject_other_content():
     # a large file is sniffed from its start, cut at a line end
     data = (HASH / "scsn.stations").read_bytes()
     assert len(data) > 64 << 10
-    assert aio.detect_format(data) == "hash.stations"
-    assert aio.detect_format(data.replace(b"\n", b"\r")) == "hash.stations"
+    assert sio.detect_format(data) == "hash.stations"
+    assert sio.detect_format(data.replace(b"\n", b"\r")) == "hash.stations"
     # hash_driver4's Hypoinverse archive is none of them; nor are the
     # station lists with their separator columns filled
     # blank lines between events and between stations are allowed

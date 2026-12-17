@@ -96,6 +96,8 @@ Every program package has the same shape and the same names. A new program copie
 
 The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's (`sections:`, a navbar item after the API reference), both grouped by task (Waveforms, Inventory, Files, Picking, Association, Location, Source), and the API reference's sections in the same order. The Developers section (`docs/developers/`, a navbar item after About) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
 
+The Case studies section (`docs/case_studies/`, a navbar item after Developers) embeds the studies of the case-studies site (https://seisbrain.github.io/seis_studies/, repository `seisbrain/seis_studies`). Its pages are generated from `docs/case_studies/_studies.json`, a committed copy of that site's `studies.json`: refresh both with `python docs/case_studies/_refresh.py`, never edit them by hand (`tests/core/test_case_studies.py` checks they match). Refresh only after a new study's site has deployed; a refresh that would remove a study's page stops unless given `--prune`. `docs/assets/case-studies.html` sizes each frame, passes the theme to it, and connects the study's anchors to the page's address.
+
 | Kind | Where | What goes there |
 |---|---|---|
 | Tutorial | `docs/user_guide/workflow.qmd` (Get started, with `installation.qmd`, `basics.qmd` and the how-to `check_picks.qmd`) | One learning path on the example data: picks → association → location → relocation → mechanisms. Links to the guides for more; no option lists, no background. |
@@ -171,7 +173,7 @@ cargo llvm-cov -p seis-<prog> --summary-only
 .venv/bin/python -m pytest tests/<prog> --cov=src/seis/<prog>
 .venv/bin/python -m pytest tests --oracle                # with the oracle tests (needs SEIS_BIN_DIR)
 SEIS_ORACLE=1 cargo test -p seis-<prog> --release      # Rust differential tests: fail, not skip, on a missing oracle
-ruff check src tests docs/benchmarks && ruff format --check src tests docs/benchmarks
+ruff check src tests docs/benchmarks docs/case_studies && ruff format --check src tests docs/benchmarks docs/case_studies
 seis test                                               # the self-test of the installation
 seis benchmark --quick --program hash                   # benchmarks (originals optional)
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300

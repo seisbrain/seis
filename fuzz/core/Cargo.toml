@@ -53,3 +53,10 @@ path = "fuzz_targets/text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mechanisms"
+path = "fuzz_targets/mechanisms.rs"
+test = false
+doc = false
+bench = false

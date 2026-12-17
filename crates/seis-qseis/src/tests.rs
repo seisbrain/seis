@@ -1183,6 +1183,9 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     assert!(message(err).contains("half the Earth's radius"));
     let err = first_p_times(&model, &[-1.0], &[0.0], &[r], &flat).unwrap_err();
     assert!(message(err).contains("source_depths"));
+    let slow = Model::from_layers(&[0.0], &[1e-300], &[0.0], &[1000.0], &[100.0], &[0.0]).unwrap();
+    let err = first_p_times(&slow, &[0.0], &[0.0], &[1e10], &flat).unwrap_err();
+    assert!(message(err).contains("not finite"));
 }
 
 #[test]

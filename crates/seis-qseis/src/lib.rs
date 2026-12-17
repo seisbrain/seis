@@ -522,6 +522,11 @@ pub fn first_p_times(
     for ((is, ir, id), t) in out.indexed_iter_mut() {
         *t = first.first_p(source_depths[is], receiver_depths[ir], distances[id]);
     }
+    if out.iter().any(|t| !t.is_finite()) {
+        return Err(invalid(
+            "a first P arrival is not finite: the velocities are too small for the distances",
+        ));
+    }
     Ok(out)
 }
 

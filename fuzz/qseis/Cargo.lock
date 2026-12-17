@@ -262,6 +262,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-greens"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "rayon",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-qseis"
 version = "0.1.0"
 dependencies = [
@@ -269,6 +279,7 @@ dependencies = [
  "ndarray",
  "rayon",
  "realfft",
+ "seis-greens",
  "thiserror",
 ]
 
@@ -279,6 +290,14 @@ dependencies = [
  "libfuzzer-sys",
  "ndarray",
  "seis-qseis",
+]
+
+[[package]]
+name = "seis-waveform"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "thiserror",
 ]
 
 [[package]]

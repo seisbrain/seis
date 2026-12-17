@@ -19,6 +19,7 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
+from seis.core.stations import channel_table
 from seis.source.isola import _catalog as C
 from seis.source.isola._warnings import (
     EventSkippedWarning,
@@ -587,7 +588,7 @@ def moment_tensors(
     if store is None and velocity_model is None:
         raise ValueError("give a velocity_model or a store")
     model = None if store is not None else _model(velocity_model)
-    channels = C.stations_table(stations)
+    channels = channel_table(stations)
     tables = T.to_tables(catalog, read_picks=False)
     refs = C.origins(tables)
     noise = DEFAULTS.value("covariance", covariance) == "noise"

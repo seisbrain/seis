@@ -12,7 +12,6 @@ import numpy as np
 import obspy
 import pandas as pd
 
-from seis.core import stations as cs
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._keys import obsplus_schema
@@ -254,7 +253,10 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(by_station)
-    coords = {(r.network, r.station): r for r in channels.itertuples(index=False)}
+    coords = {
+        (r.network, r.station): r
+        for r in epoch_channels(channels, origin_ns).itertuples(index=False)
+    }
     rate = None
     rows, data, noise_rows, start, used = [], [], [], [], []
     for key in wanted:
@@ -404,9 +406,13 @@ def waveform_ids(channels) -> tuple:
     )
 
 
-def stations_table(stations) -> pd.DataFrame:
-    """One row per network and station of ``stations`` (its first channel)."""
-    return cs.first_channels(cs.channel_table(stations)).reset_index(drop=True)
+def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
+    """The first channel of each network and station of a channel table
+    whose epoch contains ``time_ns`` (ns since 1970)."""
+    t = pd.Timestamp(time_ns, unit="ns")
+    start, end = channels["start_date"], channels["end_date"]
+    live = (start.isna() | (start <= t)) & (end.isna() | (end >= t))
+    return channels[live.to_numpy()].drop_duplicates(["network", "station"])
 
 
 __all__ = [
@@ -422,7 +428,7 @@ __all__ = [
     "moment_tensor",
     "origins",
     "records",
-    "stations_table",
+    "epoch_channels",
     "stream_for",
     "trial_sources",
     "waveform_ids",

@@ -360,7 +360,7 @@ def p_times(
     return out
 
 
-def _block(arrays: dict) -> xr.DataArray:
+def _block(arrays: dict, lead: float) -> xr.DataArray:
     return layered_block(
         arrays["data"],
         source_depths=arrays["source_depths"],
@@ -371,6 +371,7 @@ def _block(arrays: dict) -> xr.DataArray:
         t0=arrays["t0"],
         static=arrays["static"],
         max_frequency=arrays["max_frequency"],
+        lead=lead,
     )
 
 
@@ -435,11 +436,12 @@ def compute(
         long and ``max_frequency`` follows from it (by default the
         highest).
     lead : float, optional
-        Seconds from each trace's start to its first P arrival
+        Seconds from each trace's first sample to its first P arrival
         (`p_times()`), the same for every trace of the store. If None,
         half the longest wavelet plus `LEAD_SAMPLES` samples of the lowest
         rate; at least half the longest wavelet, which reaches that far
-        before the arrival.
+        before the arrival. Stores to be joined by `seis.greens.concat()`
+        need the same lead.
     sw_algorithm : int, optional
         Number of differential transforms (0 to 4) that speed up the
         convergence of the wavenumber integral; 0 suits full wave fields.
@@ -487,8 +489,10 @@ def compute(
     seis.greens.Store
         One block per sampling rate and duration; each trace starts
         ``lead`` before its P arrival, and its ``static`` is its last
-        sample. The model is the table, the parameters the controls given,
-        ``lead``, ``max_frequency`` and the blocks' distances and sampling.
+        sample. The samples are point samples of the step response,
+        band-limited at ``max_frequency`` by QSEIS's wavelet. The model
+        is the table, the parameters the controls given, ``lead``,
+        ``max_frequency`` and the blocks' distances and sampling.
 
     Raises
     ------
@@ -565,7 +569,7 @@ def compute(
             t0=tp[:, :, idx] - lead,
             **params,
         )
-        blocks.append(_block(arrays))
+        blocks.append(_block(arrays, lead))
         sampling.append(
             {"distances": d[idx].tolist(), "sampling_rate": rate, "duration": dur}
         )

@@ -161,6 +161,12 @@ def test_the_lead():
     kw = dict(**GRID, sampling_rate=10.0, duration=12.0, components=["ZEX"])
     store = greens.qseis.compute(MODEL, lead=1.0, **kw)
     assert json.loads(store.manifest["parameters"])["lead"] == 1.0
+    assert [b.attrs["lead"] for b in store.blocks()] == [1.0]
+    # Stores of one lead join.
+    far = greens.qseis.compute(
+        MODEL, lead=1.0, **(kw | {"distances": [30000.0, 40000.0]})
+    )
+    assert len(greens.concat([store, far]).blocks()) == 2
     with pytest.raises(ValueError, match="at least half the longest wavelet"):
         greens.qseis.compute(MODEL, lead=0.1, **kw)
     with pytest.raises(TypeError, match="unexpected keyword"):

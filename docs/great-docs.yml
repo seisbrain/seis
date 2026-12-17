@@ -279,6 +279,7 @@ reference:
         - taup.travel_time_grids
         - taup.is_profile
         - taup.DEFAULTS
+        - taup.LIMITS
         - taup.MODELS
         - taup.PROFILE_DIM
         - taup.TaupWarning

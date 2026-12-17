@@ -624,7 +624,11 @@ fn too_slow_surface_waves_are_skipped() {
     let slow = format!("0.{}1kmps", "0".repeat(305));
     let tt = travel_times(&m, &[0.0], &[0.0], &[10.0], &names(&[&slow, "4kmps"])).unwrap();
     assert!(!tt.rows.is_empty());
-    assert!(tt.rows.iter().all(|r| r.time.is_finite() && tt.names[r.phase] == "4kmps"));
+    assert!(
+        tt.rows
+            .iter()
+            .all(|r| r.time.is_finite() && tt.names[r.phase] == "4kmps")
+    );
     assert!(
         tt.skipped
             .iter()

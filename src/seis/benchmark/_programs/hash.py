@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-import seis.source.hash as shash
+import seis.source.hash as hash
 import seis.test.reference.hash.core as reference
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
@@ -31,9 +31,9 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     with timed(
-        (shash.core, "focal_mechanisms_arrays"), (shash.core, "takeoff_table")
+        (hash.core, "focal_mechanisms_arrays"), (hash.core, "takeoff_table")
     ) as engine:
-        shash.focal_mechanisms(*inputs)
+        hash.focal_mechanisms(*inputs)
     return {"engine": engine[0]}
 
 

@@ -109,16 +109,16 @@ from pathlib import Path
 import numpy as np
 from obspy.imaging.beachball import aux_plane
 
-import seis.source.hash as shash
+import seis.source.hash as hash
 
 os.chdir("../user-guide/data/hash")
-events, picks = shash.io.read_fpfit_phase("north1.phase")
-reversals = shash.io.read_reversals("scsn.reverse")
-fixed = shash.io.apply_reversals(picks, events, reversals)
+events, picks = hash.io.read_fpfit_phase("north1.phase")
+reversals = hash.io.read_reversals("scsn.reverse")
+fixed = hash.io.apply_reversals(picks, events, reversals)
 polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
 use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
 counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
-out = shash.focal_mechanisms_arrays(
+out = hash.focal_mechanisms_arrays(
     use["azimuth"].to_numpy() % 360,
     use["epicentral_distance"].to_numpy(),
     use["polarity"].to_numpy(np.int64),

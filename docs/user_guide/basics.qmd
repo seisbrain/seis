@@ -17,8 +17,8 @@ What every program takes and returns, in which units. The location, relocation a
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
-| Mechanisms | `shash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Pick | `spick.filterpicker(st)` and the other pickers: a stream only |
+| Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
+| Pick | `pick.filterpicker(st)` and the other pickers: a stream only |
 
 ## Events and picks
 
@@ -165,23 +165,23 @@ Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM
 
 ## Import aliases
 
-Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). Aliases start with `s`, for seis, where the plain name is taken (the builtin `hash`, the standard library's `io`, the usual variables `pick`, `inv` and `src`).
+Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). The alias is the module's own name, except the short names of the programs and `wf`, and `sio`, which keeps `seis.io` from hiding the standard library's `io`. Variables take other names (`for p in event.picks`, `inv` for an inventory), and SeisBench's own modules are imported by name (`import seisbench.models as sbm`) so that `seisbench` is seis's module. `import seis.source.hash as hash` hides the builtin `hash`.
 
 | Import | Module |
 |---|---|
 | `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory` |
 | `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
-| `import seis.inventory as sinv` | StationXML and instrument responses |
+| `from seis import inventory` | StationXML and instrument responses |
 | `import seis.io as sio` | one reader and writer per kind of data |
-| `import seis.pick as spick` | pickers, triggers and polarities |
-| `import seis.pick.seisbench as ssb` | SeisBench's deep-learning pickers (`sb` stays free for SeisBench itself) |
+| `from seis import pick` | pickers, triggers and polarities |
+| `from seis.pick import seisbench` | SeisBench's deep-learning pickers (SeisBench's own: `import seisbench.models as sbm`) |
 | `import seis.associate.octo as octo` | Octo phase association |
 | `import seis.locate.hypoinverse as hypo` | Hypoinverse location |
 | `import seis.locate.nonlinloc as nll` | NonLinLoc location |
 | `import seis.locate.growclust as grow` | GrowClust relocation |
 | `import seis.locate.hypodd as hdd` | HypoDD relocation |
-| `import seis.source as ssrc` | source parameters and magnitudes |
-| `import seis.source.hash as shash` | HASH focal mechanisms |
+| `from seis import source` | source parameters and magnitudes |
+| `import seis.source.hash as hash` | HASH focal mechanisms |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
 | `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names; `import seis.core.warnings as aw` |
 

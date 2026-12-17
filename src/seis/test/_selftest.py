@@ -364,30 +364,30 @@ def _check_io(data: _Data) -> str:
 
 
 def _check_classic(data: _Data) -> str:
-    import seis.pick as spick
+    from seis import pick
 
     st, truth = data.onsets
-    trig = _pick_errors(spick.trigger(st, "recursive", on=3.5, off=1.5), truth)
-    baer = _pick_errors(spick.baer(st), truth)
+    trig = _pick_errors(pick.trigger(st, "recursive", on=3.5, off=1.5), truth)
+    baer = _pick_errors(pick.baer(st), truth)
     worst = max(trig.max(), baer.max())
     _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
     return f"STA/LTA and Baer: {len(truth)} onsets each, within {worst * 1000:.0f} ms"
 
 
 def _check_filterpicker(data: _Data) -> str:
-    import seis.pick as spick
+    from seis import pick
 
     st, truth = data.onsets
-    errors = _pick_errors(spick.filterpicker(st), truth)
+    errors = _pick_errors(pick.filterpicker(st), truth)
     _expect(errors.max() <= 0.05, f"a pick {errors.max():.2f} s from its onset")
     return f"{len(truth)} onsets picked within {errors.max() * 1000:.0f} ms"
 
 
 def _check_polarity(data: _Data) -> str:
-    import seis.pick as spick
+    from seis import pick
 
     st, truth = data.onsets
-    out = spick.polarity(st, truth.assign(polarity=None))
+    out = pick.polarity(st, truth.assign(polarity=None))
     found = out.set_index("station").loc[truth["station"], "polarity"].tolist()
     _expect(
         found == truth["polarity"].tolist(),
@@ -403,10 +403,10 @@ def _check_seisbench(data: _Data) -> str:
     sbu = importlib.import_module("seisbench.util")  # a broken install fails
     import obspy
 
-    import seis.pick.seisbench as ssb
+    from seis.pick import seisbench
 
     t0 = obspy.UTCDateTime(2024, 1, 1)
-    picks = ssb.picks_table(
+    picks = seisbench.picks_table(
         [
             sbu.Pick(
                 "XX.A.",
@@ -426,7 +426,7 @@ def _check_seisbench(data: _Data) -> str:
             ),
         ]
     )
-    detections = ssb.detections_table(
+    detections = seisbench.detections_table(
         [sbu.Detection("XX.C.", t0 + 1.0, t0 + 9.0, peak_value=0.8)]
     )
     _expect(
@@ -532,11 +532,11 @@ def _check_hypodd(data: _Data) -> str:
 
 
 def _check_hash(data: _Data) -> str:
-    import seis.source.hash as shash
+    import seis.source.hash as hash
     from seis import core, examples
 
     ex = data.example
-    result = shash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
@@ -550,12 +550,12 @@ def _check_hash(data: _Data) -> str:
 
 
 def _check_spectra(data: _Data) -> str:
-    import seis.source as ssrc
+    from seis import source
 
     src = data.source
-    spec = ssrc.spectra(src.catalog, src.stream)
-    fits = ssrc.fit_spectra(src.catalog, src.inventory, src.model, spec)
-    params = ssrc.source_parameters(fits).set_index("event_id")
+    spec = source.spectra(src.catalog, src.stream)
+    fits = source.fit_spectra(src.catalog, src.inventory, src.model, spec)
+    params = source.source_parameters(fits).set_index("event_id")
     truth = src.truth.set_index("event_id")
     params = params.loc[truth.index]
     mw = np.abs(params["mw"].to_numpy() - truth["mw"].to_numpy()).max()
@@ -567,11 +567,11 @@ def _check_spectra(data: _Data) -> str:
 
 
 def _check_magnitudes(data: _Data) -> str:
-    import seis.source as ssrc
+    from seis import source
 
     src = data.source
-    wa = ssrc.wood_anderson(src.stream)
-    cat = ssrc.local_magnitudes(src.catalog, src.inventory, wa)
+    wa = source.wood_anderson(src.stream)
+    cat = source.local_magnitudes(src.catalog, src.inventory, wa)
     found = {
         str(e.resource_id): m.mag
         for e in cat
@@ -586,7 +586,7 @@ def _check_magnitudes(data: _Data) -> str:
     step = float(np.diff(ml)[0])
     _expect(off < 1.0, f"ML {off:.2f} from Mw")
     _expect(0.5 < step < 2.0, f"ML grows by {step:.2f} for 1 unit of Mw")
-    peaks = ssrc.peak_ground_motion(src.stream)["peak"].to_numpy()
+    peaks = source.peak_ground_motion(src.stream)["peak"].to_numpy()
     true = np.array([np.abs(tr.data).max() for tr in src.stream])
     _expect(np.array_equal(peaks, true), "PGV is not the largest sample")
     d = ml - mw

@@ -493,11 +493,11 @@ def focal_mechanism_inputs(
 
     Examples
     --------
-    >>> import seis.source.hash as shash
+    >>> import seis.source.hash as hash
     >>> from seis import examples
     >>> ds = examples.make_synthetic(n_events=2, seed=1)
-    >>> inputs = shash.focal_mechanism_inputs(ds.catalog, ds.inventory, ds.model)
-    >>> out = shash.focal_mechanisms_arrays(**inputs)
+    >>> inputs = hash.focal_mechanism_inputs(ds.catalog, ds.inventory, ds.model)
+    >>> out = hash.focal_mechanisms_arrays(**inputs)
     >>> len(out["event_id"]), len(out["quality"])
     (2, 2)
     """
@@ -845,13 +845,13 @@ def focal_mechanisms(
     Examples
     --------
     ```python
-    import seis.source.hash as shash
+    import seis.source.hash as hash
     import seis.locate.hypoinverse as hypo
     from seis import examples
 
     ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    mechanisms = shash.focal_mechanisms(located, ex.inventory, ex.model)
+    mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
     plane = mechanisms[0].preferred_focal_mechanism().nodal_planes.nodal_plane_1
     print(f"strike {plane.strike:.0f}, dip {plane.dip:.0f}, rake {plane.rake:.0f}")
     ```

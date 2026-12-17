@@ -12,27 +12,27 @@ from obspy import Stream, Trace, UTCDateTime
 from obspy.signal.invsim import WOODANDERSON, estimate_magnitude, simulate_seismometer
 from source_helpers import MW, dataset
 
-import seis.source as ssrc
+from seis import source
 from seis.core import tables as T
 
 
 def test_moment_magnitude_round_trip():
-    assert ssrc.moment_magnitude(10**9.1) == pytest.approx(0.0)
-    assert ssrc.moment_magnitude(1.0e15) == pytest.approx((2 / 3) * (15 - 9.1))
+    assert source.moment_magnitude(10**9.1) == pytest.approx(0.0)
+    assert source.moment_magnitude(1.0e15) == pytest.approx((2 / 3) * (15 - 9.1))
     mw = np.linspace(-1, 9, 11)
-    np.testing.assert_allclose(ssrc.moment_magnitude(ssrc.seismic_moment(mw)), mw)
-    assert ssrc.seismic_moment(mw.reshape(1, 11)).shape == (1, 11)
-    assert np.isnan(ssrc.moment_magnitude(0.0))
-    assert ssrc.energy_magnitude(10**4.4) == pytest.approx(0.0)
-    assert np.isnan(ssrc.energy_magnitude(-1.0))
+    np.testing.assert_allclose(source.moment_magnitude(source.seismic_moment(mw)), mw)
+    assert source.seismic_moment(mw.reshape(1, 11)).shape == (1, 11)
+    assert np.isnan(source.moment_magnitude(0.0))
+    assert source.energy_magnitude(10**4.4) == pytest.approx(0.0)
+    assert np.isnan(source.energy_magnitude(-1.0))
 
 
 def test_source_spectrum():
     f = np.array([0.0, 2.0, 1e6])
-    out = ssrc.source_spectrum(f, 3.0, 2.0, 0.0)
+    out = source.source_spectrum(f, 3.0, 2.0, 0.0)
     np.testing.assert_allclose(out[:2], [3.0, 3.0 - (2 / 3) * np.log10(2)])
     assert out[2] < -3
-    att = ssrc.source_spectrum(1.0, 3.0, 1e9, 0.1)
+    att = source.source_spectrum(1.0, 3.0, 1e9, 0.1)
     assert att == pytest.approx(3.0 - (2 / 3) * np.pi * 0.1 * np.log10(np.e))
 
 
@@ -40,19 +40,19 @@ def test_source_spectrum():
 def test_source_spectrum_shapes(n, gamma):
     """The closed forms: Ω0 / 2^(1/γ) at fc, f^-n far above it, and the
     magnitude of M0 / (1 + (f/fc)^(γn))^(1/γ) · exp(-π f t*)."""
-    at_fc = ssrc.source_spectrum(4.0, 3.0, 4.0, 0.0, n=n, gamma=gamma)
+    at_fc = source.source_spectrum(4.0, 3.0, 4.0, 0.0, n=n, gamma=gamma)
     assert at_fc == pytest.approx(3.0 - (2 / 3) * np.log10(2) / gamma, abs=1e-12)
-    far = ssrc.source_spectrum([1e40, 1e41], 3.0, 1.0, 0.0, n=n, gamma=gamma)
+    far = source.source_spectrum([1e40, 1e41], 3.0, 1.0, 0.0, n=n, gamma=gamma)
     assert far[1] - far[0] == pytest.approx(-(2 / 3) * n, abs=1e-9)
     f = np.geomspace(0.1, 100, 25)
     m0 = (
-        ssrc.seismic_moment(3.0)
+        source.seismic_moment(3.0)
         / (1 + (f / 4.0) ** (gamma * n)) ** (1 / gamma)
         * np.exp(-np.pi * f * 0.02)
     )
     np.testing.assert_allclose(
-        ssrc.source_spectrum(f, 3.0, 4.0, 0.02, n=n, gamma=gamma),
-        ssrc.moment_magnitude(m0),
+        source.source_spectrum(f, 3.0, 4.0, 0.02, n=n, gamma=gamma),
+        source.moment_magnitude(m0),
         rtol=0,
         atol=1e-12,
     )
@@ -60,10 +60,10 @@ def test_source_spectrum_shapes(n, gamma):
 
 def test_source_spectrum_default_is_brune_bit_for_bit():
     f = np.geomspace(0.01, 1e3, 200)
-    brune = ssrc.source_spectrum(f, 3.0, 2.0, 0.03)
-    explicit = ssrc.source_spectrum(f, 3.0, 2.0, 0.03, n=2, gamma=1.0)
+    brune = source.source_spectrum(f, 3.0, 2.0, 0.03)
+    explicit = source.source_spectrum(f, 3.0, 2.0, 0.03, n=2, gamma=1.0)
     np.testing.assert_array_equal(brune, explicit)
-    assert ssrc.DEFAULTS["n"] == 2.0 and ssrc.DEFAULTS["gamma"] == 1.0
+    assert source.DEFAULTS["n"] == 2.0 and source.DEFAULTS["gamma"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -78,12 +78,12 @@ def test_source_spectrum_default_is_brune_bit_for_bit():
 )
 def test_source_spectrum_shape_is_validated(kw, match):
     with pytest.raises(ValueError, match=match):
-        ssrc.source_spectrum(1.0, 3.0, 2.0, 0.0, **kw)
+        source.source_spectrum(1.0, 3.0, 2.0, 0.0, **kw)
 
 
 def test_radiation_pattern():
     # Vertical strike-slip, horizontal ray 45° off strike: P is 1.
-    out = ssrc.radiation_pattern(0.0, 90.0, 0.0, 90.0, [45.0, 0.0])
+    out = source.radiation_pattern(0.0, 90.0, 0.0, 90.0, [45.0, 0.0])
     np.testing.assert_allclose(out.p, [1.0, 0.0], atol=1e-12)
     np.testing.assert_allclose(out.s, np.hypot(out.sv, out.sh))
     assert list(out.columns) == ["p", "sv", "sh", "s"]
@@ -95,12 +95,12 @@ def test_local_magnitude_matches_obspy():
     conversion), half of it in mm."""
     for amp_m, dist_km in [(1e-4, 10.0), (3e-3, 120.0), (2e-6, 300.0)]:
         want = estimate_magnitude(WOODANDERSON, 2 * amp_m, 0.5, dist_km)
-        got = ssrc.local_magnitude(
+        got = source.local_magnitude(
             amp_m, dist_km * 1e3, distance_correction="bakun_joyner_1984"
         )
         assert got == pytest.approx(want, abs=1e-12)
     # Hutton & Boore at 100 km is log10(A mm) + 3.
-    assert ssrc.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
+    assert source.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
 
 
 def test_iaspei_local_magnitude_is_its_closed_form():
@@ -112,9 +112,9 @@ def test_iaspei_local_magnitude_is_its_closed_form():
     dist = np.array([8e3, 95e3, 640e3])  # m
     r = dist / 1e3
     want = np.log10(amp * 1e9 / 2080) + 1.11 * np.log10(r) + 0.00189 * r - 2.09
-    got = ssrc.local_magnitude(amp, dist, distance_correction="iaspei_2013")
+    got = source.local_magnitude(amp, dist, distance_correction="iaspei_2013")
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
-    hb = ssrc.local_magnitude(amp, dist)
+    hb = source.local_magnitude(amp, dist)
     offset = 3.0 - 2 * 1.11 - 100 * 0.00189 + np.log10(2080) - 6 + 2.09
     np.testing.assert_allclose(hb - got, offset, atol=1e-12)
     assert abs(offset) < 1e-3
@@ -122,10 +122,10 @@ def test_iaspei_local_magnitude_is_its_closed_form():
     assert np.log10(2800 / 2080) == pytest.approx(0.129, abs=5e-4)
     # The catalog layer applies it too.
     d = dataset()
-    wa = ssrc.wood_anderson(d.stream)
-    default = T.to_tables(ssrc.local_magnitudes(d.catalog, d.inventory, wa))
+    wa = source.wood_anderson(d.stream)
+    default = T.to_tables(source.local_magnitudes(d.catalog, d.inventory, wa))
     iaspei = T.to_tables(
-        ssrc.local_magnitudes(
+        source.local_magnitudes(
             d.catalog, d.inventory, wa, distance_correction="iaspei_2013"
         )
     )
@@ -133,7 +133,7 @@ def test_iaspei_local_magnitude_is_its_closed_form():
         default.magnitudes.mag - iaspei.magnitudes.mag, offset, atol=1e-9
     )
     with pytest.raises(ValueError, match="distance_correction"):
-        ssrc.local_magnitude(1e-3, 1e5, distance_correction="richter")
+        source.local_magnitude(1e-3, 1e5, distance_correction="richter")
 
 
 def test_wood_anderson_matches_obspy():
@@ -150,12 +150,12 @@ def test_wood_anderson_matches_obspy():
         zero_mean=False,
         pitsasim=False,
     )
-    vel = ssrc.wood_anderson(Stream([tr]))
+    vel = source.wood_anderson(Stream([tr]))
     assert vel[0].stats.station == "A" and vel[0].stats.sampling_rate == 50.0
     np.testing.assert_allclose(vel[0].data, want, atol=1e-9 * np.abs(want).max())
     # Displacement input is differentiated first, acceleration integrated.
-    disp = ssrc.wood_anderson(Stream([tr]), motion="displacement")
-    acc = ssrc.wood_anderson(Stream([tr]), motion="acceleration")
+    disp = source.wood_anderson(Stream([tr]), motion="displacement")
+    acc = source.wood_anderson(Stream([tr]), motion="acceleration")
     assert not np.allclose(disp[0].data, vel[0].data)
     assert not np.allclose(acc[0].data, vel[0].data)
 
@@ -165,7 +165,7 @@ def test_wood_anderson_returns_seis_waveforms():
     import seis
 
     tr = Trace(np.ones(100), header={"sampling_rate": 50.0})
-    wa = ssrc.wood_anderson(Stream([tr]))
+    wa = source.wood_anderson(Stream([tr]))
     assert type(wa) is seis.Stream and type(wa[0]) is seis.Trace
     before = wa[0].data.copy()
     assert wa.detrend("constant") is not wa
@@ -174,8 +174,8 @@ def test_wood_anderson_returns_seis_waveforms():
 
 def test_local_magnitudes_of_the_synthetic_catalog():
     d = dataset()
-    wa = ssrc.wood_anderson(d.stream)
-    cat = ssrc.local_magnitudes(d.catalog, d.inventory, wa)
+    wa = source.wood_anderson(d.stream)
+    cat = source.local_magnitudes(d.catalog, d.inventory, wa)
     tables = T.to_tables(cat)
     amps = tables.amplitudes
     assert len(amps) == 2 * 8 * 2  # N and E at each station
@@ -220,10 +220,10 @@ def test_local_magnitudes_of_the_synthetic_catalog():
 
 def test_local_magnitudes_options_and_failures():
     d = dataset()
-    wa = ssrc.wood_anderson(d.stream)
+    wa = source.wood_anderson(d.stream)
     st = Stream([tr for tr in wa if tr.stats.station != "S000"])
-    with pytest.warns(ssrc.MissingWaveformWarning, match="S000"):
-        cat = ssrc.local_magnitudes(
+    with pytest.warns(source.MissingWaveformWarning, match="S000"):
+        cat = source.local_magnitudes(
             d.catalog,
             d.inventory,
             st,
@@ -234,30 +234,30 @@ def test_local_magnitudes_options_and_failures():
         )
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
-    with pytest.warns(ssrc.MagnitudeFailedWarning):
-        out = ssrc.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
+    with pytest.warns(source.MagnitudeFailedWarning):
+        out = source.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
     assert not sum(len(ev.magnitudes) for ev in out)
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
     before = d.catalog.copy()
-    out = ssrc.local_magnitudes(tables, d.inventory, wa)
+    out = source.local_magnitudes(tables, d.inventory, wa)
     assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
-    ssrc.local_magnitudes(d.catalog, d.inventory, wa)
+    source.local_magnitudes(d.catalog, d.inventory, wa)
     assert d.catalog == before
     with pytest.raises(TypeError, match="inplace"):
-        ssrc.local_magnitudes(tables, d.inventory, wa, inplace=True)
+        source.local_magnitudes(tables, d.inventory, wa, inplace=True)
     for kw, match in [
         (dict(ml_window_length=0.0), "ml_window_length"),
         (dict(n_iqr=-1.0), "n_iqr"),
         (dict(distance_correction="x"), "distance_correction"),
     ]:
         with pytest.raises(ValueError, match=match):
-            ssrc.local_magnitudes(d.catalog, d.inventory, wa, **kw)
+            source.local_magnitudes(d.catalog, d.inventory, wa, **kw)
     with pytest.raises(TypeError):
-        ssrc.local_magnitudes(d.catalog, d.inventory, wa, window=3)
+        source.local_magnitudes(d.catalog, d.inventory, wa, window=3)
 
 
 def test_local_magnitudes_use_the_p_pick_without_s():
@@ -265,8 +265,8 @@ def test_local_magnitudes_use_the_p_pick_without_s():
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
     tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
-    wa = ssrc.wood_anderson(d.stream)
-    out = ssrc.local_magnitudes(tables, d.inventory, wa)
+    wa = source.wood_anderson(d.stream)
+    out = source.local_magnitudes(tables, d.inventory, wa)
     amps = out.amplitudes
     assert len(amps) == 32
     assert set(amps.pick_id) <= set(picks.resource_id)
@@ -276,11 +276,11 @@ def test_peak_ground_motion():
     a = Trace(np.array([0.0, -3.0, 2.0]), header={"channel": "HHN"})
     b = Trace(np.array([1.0, 1.0, np.nan]), header={"channel": "HHE"})
     c = Trace(np.zeros(0), header={"channel": "HHZ"})
-    out = ssrc.peak_ground_motion(Stream([a, b, c]))
+    out = source.peak_ground_motion(Stream([a, b, c]))
     assert out.peak[0] == 3.0
     assert out.time[0] == pd.Timestamp(a.stats.starttime.ns + 1_000_000_000)
     assert np.isnan(out.peak[1]) and pd.isna(out.time[2])
-    arrays = ssrc.peak_ground_motion_arrays([a.data])
+    arrays = source.peak_ground_motion_arrays([a.data])
     assert arrays["index"][0] == 1
 
 
@@ -289,7 +289,7 @@ def test_peak_ground_motion_of_each_segment():
     each with its start time."""
     data = np.ma.masked_array([1.0, -4.0, 0.0, 0.0, 2.0, 0.5], mask=[0, 0, 1, 1, 0, 0])
     tr = Trace(data, header={"channel": "HHZ", "sampling_rate": 1.0})
-    out = ssrc.peak_ground_motion(tr)
+    out = source.peak_ground_motion(tr)
     start = tr.stats.starttime.ns
     assert out.peak.tolist() == [4.0, 2.0]
     assert out.starttime.tolist() == [
@@ -329,7 +329,7 @@ def test_horizontal_peaks_follow_their_definitions():
             Trace(x, header={**hdr, "channel": "BHN"}),
         ]
     )
-    out = ssrc.horizontal_peaks(st)
+    out = source.horizontal_peaks(st)
     assert len(out) == 1 and out.channel[0] == "HH"
     r = out.iloc[0]
     px, py = np.abs(x).max(), np.abs(y).max()
@@ -353,15 +353,15 @@ def test_horizontal_peaks_cut_to_the_common_span():
     off_n = Trace(np.ones(3), header={**hdr, "channel": "SHN"})
     off_e = Trace(np.ones(3), header={**hdr, "channel": "SHE"})
     off_e.stats.starttime += 0.4  # samples between the other's
-    out = ssrc.horizontal_peaks(
+    out = source.horizontal_peaks(
         Stream([n, e, other_rate, other_e, far_n, far_e, off_n, off_e])
     )
     assert list(out.channel) == ["HH"]
     assert out.larger[0] == 2.0
-    arrays = ssrc.horizontal_peaks_arrays([n.data], [n.data])
+    arrays = source.horizontal_peaks_arrays([n.data], [n.data])
     assert arrays["vector_sum"][0] == pytest.approx(9 * np.sqrt(2))
     with pytest.raises(ValueError):
-        ssrc.horizontal_peaks_arrays([n.data], [e.data])
+        source.horizontal_peaks_arrays([n.data], [e.data])
 
 
 def test_horizontal_peaks_measure_every_segment():
@@ -376,8 +376,8 @@ def test_horizontal_peaks_measure_every_segment():
             tr = Trace(data[start : start + 100].copy(), header={**hdr, "channel": cha})
             tr.stats.starttime += start / 10.0
             segments.append(tr)
-    out = ssrc.horizontal_peaks(Stream(segments))
-    reverse = ssrc.horizontal_peaks(Stream(segments[::-1]))
+    out = source.horizontal_peaks(Stream(segments))
+    reverse = source.horizontal_peaks(Stream(segments[::-1]))
     pd.testing.assert_frame_equal(out, reverse)
     xs = np.concatenate([x[:100], x[200:300]])
     ys = np.concatenate([y[:100], y[200:300]])
@@ -420,17 +420,17 @@ def test_kagan_angle():
     b = np.column_stack(
         [rng.uniform(0, 360, 200), rng.uniform(0, 90, 200), rng.uniform(-180, 180, 200)]
     )
-    got = ssrc.kagan_angle(*a.T, *b.T)
+    got = source.kagan_angle(*a.T, *b.T)
     want = [_kagan(x, y) for x, y in zip(a, b, strict=True)]
     np.testing.assert_allclose(got, want, atol=1e-6)
     assert got.max() <= 120.0 + 1e-9 and got.max() > 90.0
     # Either plane of a mechanism; scalars give a float, broadcasting works.
-    assert ssrc.kagan_angle(30.0, 60.0, 90.0, 210.0, 30.0, 90.0) == pytest.approx(
+    assert source.kagan_angle(30.0, 60.0, 90.0, 210.0, 30.0, 90.0) == pytest.approx(
         0.0, abs=1e-6
     )
-    assert isinstance(ssrc.kagan_angle(0.0, 45.0, 90.0, 0.0, 45.0, -90.0), float)
-    grid = ssrc.kagan_angle([[0.0], [10.0]], 45.0, 90.0, [0.0, 20.0], 45.0, 90.0)
+    assert isinstance(source.kagan_angle(0.0, 45.0, 90.0, 0.0, 45.0, -90.0), float)
+    grid = source.kagan_angle([[0.0], [10.0]], 45.0, 90.0, [0.0, 20.0], 45.0, 90.0)
     np.testing.assert_allclose(grid, [[0.0, 20.0], [10.0, 10.0]], atol=1e-6)
-    assert np.isnan(ssrc.kagan_angle(np.nan, 1.0, 1.0, 1.0, 1.0, 1.0))
+    assert np.isnan(source.kagan_angle(np.nan, 1.0, 1.0, 1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="broadcast"):
-        ssrc.kagan_angle(np.zeros(2), 0.0, 0.0, np.zeros(3), 0.0, 0.0)
+        source.kagan_angle(np.zeros(2), 0.0, 0.0, np.zeros(3), 0.0, 0.0)

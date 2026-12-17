@@ -630,12 +630,12 @@ def test_evalresp_frequencies_end_at_nyquist():
     )
     np.testing.assert_array_equal(evalresp_frequencies(0.01, 5), [0.0, 25.0, 50.0])
     assert np.fft.rfftfreq(5, 0.01).tolist() == [0.0, 20.0, 40.0]
-    import seis.inventory as sinv
+    from seis import inventory
 
-    assert not hasattr(sinv, "fft_frequencies")
+    assert not hasattr(inventory, "fft_frequencies")
     # finding 31: the implementation's helpers are not the namespace's
     for name in ("compile_responses", "warn_diagnostics"):
-        assert not hasattr(sinv, name)
+        assert not hasattr(inventory, name)
 
 
 def test_responses_are_not_modified():

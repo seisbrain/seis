@@ -293,11 +293,11 @@ def characteristic(stream, method: str = "recursive", **params):
     --------
     ```python
     import seis
-    import seis.pick as spick
+    from seis import pick
 
     st = seis.read()  # ObsPy's example stream
-    cf = spick.characteristic(st, "classic", sta=0.5, lta=10.0)
-    cf_z = spick.characteristic(st.select(component="Z")[0], "classic")
+    cf = pick.characteristic(st, "classic", sta=0.5, lta=10.0)
+    cf_z = pick.characteristic(st.select(component="Z")[0], "classic")
     ```
     """
     if not isinstance(stream, Stream | Trace):
@@ -344,10 +344,10 @@ def characteristic_arrays(data, sampling_rate, method: str = "recursive", **para
     ```python
     import numpy as np
 
-    import seis.pick as spick
+    from seis import pick
 
     x = np.random.default_rng(0).normal(size=6000)
-    cf = spick.characteristic_arrays(x, 100.0, "recursive", sta=0.5, lta=10.0)
+    cf = pick.characteristic_arrays(x, 100.0, "recursive", sta=0.5, lta=10.0)
     ```
     """
     kw = _method_params(method, params, "characteristic_arrays")
@@ -578,12 +578,12 @@ def trigger_onset_arrays(
     ```python
     import numpy as np
 
-    import seis.pick as spick
+    from seis import pick
 
     x = np.random.default_rng(0).normal(size=6000)
     x[3000:] *= 10.0
-    cf = spick.characteristic_arrays(x, 100.0, "recursive")
-    r = spick.trigger_onset_arrays(cf, 100.0, on=3.5, off=1.5)
+    cf = pick.characteristic_arrays(x, 100.0, "recursive")
+    r = pick.trigger_onset_arrays(cf, 100.0, on=3.5, off=1.5)
     r["index"], r["end_index"]
     ```
     """
@@ -1228,13 +1228,13 @@ def polarity_arrays(
     ```python
     import numpy as np
 
-    import seis.pick as spick
+    from seis import pick
 
     rng = np.random.default_rng(0)
     t = np.arange(1000) / 100.0
     x = np.where(t >= 5.0, -np.sin(2 * np.pi * 5 * (t - 5.0)), 0.0)
     x += 0.05 * rng.standard_normal(1000)
-    r = spick.polarity_arrays(x, 100.0, [500.0], 0.01)
+    r = pick.polarity_arrays(x, 100.0, [500.0], 0.01)
     r["polarity"], r["p_down"]  # (array([-1]), array([0.848...]))
     ```
     """
@@ -1425,7 +1425,7 @@ def polarity(
     import numpy as np
 
     import seis
-    import seis.pick as spick
+    from seis import pick
 
     rng = np.random.default_rng(0)
     t = np.arange(3000) / 100.0
@@ -1433,8 +1433,8 @@ def polarity(
     x += 0.05 * rng.standard_normal(3000)
     st = seis.Stream([seis.Trace(x, header={"station": "A", "channel": "HHZ",
                                               "sampling_rate": 100.0})])
-    picks = spick.filterpicker(st)
-    picks = spick.polarity(st, picks, overwrite=True)
+    picks = pick.filterpicker(st)
+    picks = pick.polarity(st, picks, overwrite=True)
     picks[["time", "polarity", "p_up", "p_down"]]
     ```
     """

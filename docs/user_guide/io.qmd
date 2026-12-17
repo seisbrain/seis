@@ -32,8 +32,8 @@ NA,STA2,,,35.3,-117.4,700.5
 """
 stations = sio.read_stations(text=csv)
 (folder / "stations.csv").write_text(csv)
-for source in (folder / "stations.csv", csv.encode(), io.BytesIO(csv.encode())):
-    assert sio.read_stations(source).equals(stations)
+for src in (folder / "stations.csv", csv.encode(), io.BytesIO(csv.encode())):
+    assert sio.read_stations(src).equals(stations)
 stations
 ```
 
@@ -176,7 +176,7 @@ print(sio.read_differential_times(folder / "dt.parquet").equals(dt))
 
 ## Read and write a program's own files {#read-and-write-a-programs-own-files}
 
-Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `shash.io`) reads and writes its original's files, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
+Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`) reads and writes its original's files, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
 
 | Reader | Returns |
 |---|---|

@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from functools import cache
 
-import seis.source as ssrc
+from seis import source
 from seis.examples import make_source
 
 #: True parameters of the default dataset's two events.
@@ -23,7 +23,7 @@ def dataset():
 @cache
 def s_spectra():
     d = dataset()
-    return ssrc.spectra(d.catalog, d.stream)
+    return source.spectra(d.catalog, d.stream)
 
 
 @cache
@@ -31,4 +31,4 @@ def s_fits():
     d = dataset()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        return ssrc.fit_spectra(d.catalog, d.inventory, d.model, s_spectra())
+        return source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra())

@@ -10,18 +10,18 @@ namespaces, by task (with the alias the documentation imports them as):
   and ``seis.Inventory``: ObsPy's entry points.
 - `seis.waveform` (``wf``): processing, cross-correlation, alignment and
   velocity changes (dv/v).
-- `seis.inventory` (``sinv``): StationXML and instrument responses.
+- `seis.inventory` (``inventory``): StationXML and instrument responses.
 - `seis.io` (``sio``): one reader and writer per kind of data.
-- `seis.pick` (``spick``): pickers, triggers and polarities;
-  `seis.pick.seisbench` (``ssb``) runs SeisBench's models.
+- `seis.pick` (``pick``): pickers, triggers and polarities;
+  `seis.pick.seisbench` (``seisbench``) runs SeisBench's models.
 - `seis.associate`: phase association with `seis.associate.octo`
   (``octo``).
 - `seis.locate`: location and relocation with
   `seis.locate.hypoinverse` (``hypo``), `seis.locate.nonlinloc`
   (``nll``), `seis.locate.growclust` (``grow``) and `seis.locate.hypodd`
   (``hdd``), and the differential times they share.
-- `seis.source` (``ssrc``): source parameters and magnitudes;
-  `seis.source.hash` (``shash``) for focal mechanisms.
+- `seis.source` (``source``): source parameters and magnitudes;
+  `seis.source.hash` (``hash``) for focal mechanisms.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.examples`: example datasets with known truth.

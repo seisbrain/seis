@@ -57,11 +57,11 @@ The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, 
 ```{python}
 import numpy as np
 
-import seis.inventory as sinv
+from seis import inventory
 
 response = inv.get_response("BW.RJOB..EHZ", obspy.UTCDateTime(2009, 8, 24))
-f = sinv.evalresp_frequencies(t_samp=0.01, nfft=1024)
-h = sinv.response_spectrum(response, f, output="VEL")
+f = inventory.evalresp_frequencies(t_samp=0.01, nfft=1024)
+h = inventory.response_spectrum(response, f, output="VEL")
 print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 ```
 

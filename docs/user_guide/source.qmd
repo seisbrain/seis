@@ -10,15 +10,15 @@ Background, method, validation and licence: [About source parameters](../about/s
 
 | You have | You want | Call |
 |---|---|---|
-| catalog with picks, velocity records | displacement spectra with noise and weights | `ssrc.spectra` |
-| spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `ssrc.fit_spectra` |
-| per-station fits | event averages with uncertainties, outliers rejected | `ssrc.source_parameters` |
-| fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `ssrc.spectral_magnitudes` |
-| records in m, m/s or m/s² | PGD, PGV or PGA per trace | `ssrc.peak_ground_motion` |
-| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `ssrc.horizontal_peaks` |
-| velocity records | Wood-Anderson records | `ssrc.wood_anderson` |
-| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `ssrc.local_magnitudes` |
-| numbers | conversions | `ssrc.moment_magnitude`, `ssrc.seismic_moment`, `ssrc.energy_magnitude`, `ssrc.local_magnitude`, `ssrc.source_spectrum`, `ssrc.radiation_pattern` |
+| catalog with picks, velocity records | displacement spectra with noise and weights | `source.spectra` |
+| spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
+| per-station fits | event averages with uncertainties, outliers rejected | `source.source_parameters` |
+| fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
+| records in m, m/s or m/s² | PGD, PGV or PGA per trace | `source.peak_ground_motion` |
+| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `source.horizontal_peaks` |
+| velocity records | Wood-Anderson records | `source.wood_anderson` |
+| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `source.local_magnitudes` |
+| numbers | conversions | `source.moment_magnitude`, `source.seismic_moment`, `source.energy_magnitude`, `source.local_magnitude`, `source.source_spectrum`, `source.radiation_pattern` |
 
 None of them removes the instrument response, filters or reads files: do that first (see [Real data](#real-data)).
 
@@ -32,7 +32,7 @@ A synthetic dataset: two events, Mw 2.5 with fc = 8 Hz and Mw 3.5 with fc = 3 Hz
 import numpy as np
 import pandas as pd
 
-import seis.source as ssrc
+from seis import source
 from seis import examples
 
 data = examples.make_source(
@@ -44,7 +44,7 @@ data.truth
 Spectra of the S windows: every channel, plus per instrument a combined spectrum (channel `HHH`, the root of the summed squares of its components) that the fit uses:
 
 ```{python}
-spec = ssrc.spectra(data.catalog, data.stream)
+spec = source.spectra(data.catalog, data.stream)
 spec
 ```
 
@@ -69,28 +69,28 @@ plt.show()
 Fit each combined spectrum. The velocity model gives the S velocity at the source and below each station; the density is 2500 kg/m³ unless given:
 
 ```{python}
-fits = ssrc.fit_spectra(data.catalog, data.inventory, data.model, spec)
+fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
 fits[["event_id", "station", "status", "mw", "fc", "t_star", "stress_drop", "energy"]]
 ```
 
 Average the stations:
 
 ```{python}
-params = ssrc.source_parameters(fits)
+params = source.source_parameters(fits)
 params[["event_id", "mw", "mw_lower", "fc", "t_star", "stress_drop", "energy", "me"]]
 ```
 
 Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `averaged_fits` marks the fits of each average (`<name>_used`); count them by station, channel or phase:
 
 ```{python}
-used = ssrc.averaged_fits(fits)
+used = source.averaged_fits(fits)
 used.groupby("event_id")[["mw_used", "fc_used", "stress_drop_used"]].sum()
 ```
 
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average:
 
 ```{python}
-cat = ssrc.spectral_magnitudes(data.catalog, fits, params)
+cat = source.spectral_magnitudes(data.catalog, fits, params)
 for event in cat:
     print([f"{m.magnitude_type} {m.mag:.2f}" for m in event.magnitudes])
 print(cat[0].magnitudes[0].comments[0].text)
@@ -104,10 +104,10 @@ Options (windows, frequency band, fc and t* bounds, density, spreading, radius c
 
 ## Check the fits {#quality-control}
 
-`status` says whether a fit is usable (`ssrc.STATUS`); fits with status 3 (fc within 10% of `fc_min`) or 4 (fc at `fc_max`) are left out of the averages. Worth flagging as well: t* at a bound (status 0 can have it), the band where the signal-to-noise weight is above 0.2 and the weight at fc, `snr`, `n_frequencies` and `energy_status` (`ssrc.ENERGY_STATUS`):
+`status` says whether a fit is usable (`source.STATUS`); fits with status 3 (fc within 10% of `fc_min`) or 4 (fc at `fc_max`) are left out of the averages. Worth flagging as well: t* at a bound (status 0 can have it), the band where the signal-to-noise weight is above 0.2 and the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
 
 ```{python}
-t_min, t_max = ssrc.DEFAULTS["t_star_min"], ssrc.DEFAULTS["t_star_max"]  # or your own
+t_min, t_max = source.DEFAULTS["t_star_min"], source.DEFAULTS["t_star_max"]  # or your own
 keys = ["event_id", "network", "station", "location", "channel"]
 combined = spec.where(spec.combined, drop=True)
 fitted = combined.frequency.where(np.isfinite(combined.signal) & (combined.weight > 0.2))
@@ -137,7 +137,7 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 ```{python}
 q = 600.0  # a regional S-wave Q (assumed)
 t_fixed = float(fits.travel_time.median() / q)
-fixed = ssrc.fit_spectra(
+fixed = source.fit_spectra(
     data.catalog, data.inventory, data.model, spec, t_star_min=t_fixed, t_star_max=t_fixed
 )
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
@@ -176,7 +176,7 @@ with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic mo
 | `gamma=2.0` | Boatwright: same f⁻² fall-off, sharper corner |
 | `n=...` | a fall-off of f⁻ⁿ above the corner |
 
-`ssrc.source_spectrum(f, mw=..., fc=..., t_star=...)` evaluates a shape, in moment-magnitude units (`10 ** (1.5 * mw)` is proportional to the moment):
+`source.source_spectrum(f, mw=..., fc=..., t_star=...)` evaluates a shape, in moment-magnitude units (`10 ** (1.5 * mw)` is proportional to the moment):
 
 ```{python}
 #| code-fold: true
@@ -185,7 +185,7 @@ with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic mo
 fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
 f = np.geomspace(0.01, 100, 400)
 for label, n, gamma in [("Brune", 2.0, 1.0), ("Boatwright, gamma=2", 2.0, 2.0), ("n=3", 3.0, 1.0)]:
-    mw = ssrc.source_spectrum(f, mw=0.0, fc=1.0, t_star=0.0, n=n, gamma=gamma)
+    mw = source.source_spectrum(f, mw=0.0, fc=1.0, t_star=0.0, n=n, gamma=gamma)
     ax.loglog(f, 10 ** (1.5 * mw), label=label)
 ax.set_xlabel("f / fc")
 ax.set_ylabel("Ω / Ω0")
@@ -201,8 +201,8 @@ import warnings
 rows = []
 for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3.0})]:
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ssrc.FitFailedWarning)  # counted below
-        shaped = ssrc.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
+        warnings.simplefilter("ignore", source.FitFailedWarning)  # counted below
+        shaped = source.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
     good = shaped[shaped.status == 0]
     rows.append({"shape": label, "fits": len(good), "misfit": good.misfit.median(),
                  "at_fc_bound": int(shaped.status.isin([3, 4]).sum())})
@@ -216,8 +216,8 @@ pd.DataFrame(rows).round(4)
 Simulate the Wood-Anderson seismometer, then read the peak amplitude of each horizontal channel from 1 s before the S pick for 15 s:
 
 ```{python}
-wa = ssrc.wood_anderson(data.stream)
-cat = ssrc.local_magnitudes(cat, data.inventory, wa)
+wa = source.wood_anderson(data.stream)
+cat = source.local_magnitudes(cat, data.inventory, wa)
 for event in cat:
     ml = [m for m in event.magnitudes if m.magnitude_type == "ML"][0]
     print(f"ML {ml.mag:.2f} ± {ml.mag_errors.uncertainty:.2f} from {ml.station_count} stations")
@@ -243,7 +243,7 @@ The 2007 Crandall Canyon, Utah, sequence (obsplus's `crandall_test` dataset, dow
 import obsplus
 import obspy
 
-import seis.source as ssrc
+from seis import source
 import seis.waveform as wf
 
 ds = obsplus.load_dataset("crandall_test")
@@ -259,8 +259,8 @@ raw = ds.waveform_client.get_waveforms(
 vel = wf.from_obspy(raw).remove_response(
     inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60
 )
-wa = ssrc.wood_anderson(vel)
-out = ssrc.local_magnitudes(obspy.Catalog([event]), inv, wa)[0]
+wa = source.wood_anderson(vel)
+out = source.local_magnitudes(obspy.Catalog([event]), inv, wa)[0]
 
 
 def catalog_ml(event, agency):
@@ -287,9 +287,9 @@ Compare with a magnitude at the same origin: of this event's four catalog magnit
 `peak_ground_motion` gives each trace's largest absolute value (one row per contiguous segment of a trace with gaps, with its `starttime`) in the stream's units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
 
 ```{python}
-pgv = ssrc.peak_ground_motion(data.stream)
+pgv = source.peak_ground_motion(data.stream)
 print(pgv.head(3))
-ssrc.horizontal_peaks(data.stream).head(3)
+source.horizontal_peaks(data.stream).head(3)
 ```
 
 For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.

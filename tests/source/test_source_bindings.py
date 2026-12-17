@@ -14,7 +14,7 @@ from seis._seis import source as _src
 from seis._seis.common import _data_address
 from shared import run_with_threads
 
-import seis.source as ssrc
+from seis import source
 from seis.test import assert_runs_on_seis_pool
 
 RATE = 100.0
@@ -85,17 +85,17 @@ def test_outputs_are_moved():
 
 
 def test_public_array_functions_match_the_bindings():
-    out = ssrc.spectra_arrays([X], R, [0], [10.0], [15.0], [0.0], [5.0], [0])
+    out = source.spectra_arrays([X], R, [0], [10.0], [15.0], [0.0], [5.0], [0])
     np.testing.assert_array_equal(out["signal"], spectra_call()["signal"])
     per = [[v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3000.0, 0.6)]
-    fit = ssrc.fit_spectra_arrays(
+    fit = source.fit_spectra_arrays(
         F, SIG, SIG * 0.01, np.ones_like(SIG), *per, phase="S"
     )
     assert np.isfinite(fit["mw"][0])  # a fit (its fc at the upper bound)
     np.testing.assert_array_equal(fit["mw"], fit_call()["mw"])
-    loc = ssrc.local_magnitudes_arrays([X], R, [0], [1.0], [5.0], [1e4])
+    loc = source.local_magnitudes_arrays([X], R, [0], [1.0], [5.0], [1e4])
     np.testing.assert_array_equal(loc["ml"], local_call()["ml"])
-    assert ssrc.PHASE == "S" and "phase" not in ssrc.DEFAULTS
+    assert source.PHASE == "S" and "phase" not in source.DEFAULTS
 
 
 @pytest.mark.parametrize(
@@ -170,18 +170,18 @@ def test_broadcast_inputs_cannot_claim_huge_outputs():
         _src.moment_magnitude(big)
     # The public functions refuse a broadcast before materializing it.
     with pytest.raises(ValueError, match="broadcast"):
-        ssrc.moment_magnitude(big)
+        source.moment_magnitude(big)
     with pytest.raises(ValueError, match="broadcast"):
-        ssrc.radiation_pattern(big, 45.0, 90.0, 30.0, 10.0)
+        source.radiation_pattern(big, 45.0, 90.0, 30.0, 10.0)
 
 
 def test_check_params_accept_defaults():
     _src.check_spectra_params()
     _src.check_fit_params()
     _src.check_local_params(distance_correction="bakun_joyner_1984")
-    assert set(ssrc.STATUS) == set(range(7))
-    assert set(ssrc.ENERGY_STATUS) == set(range(6))
-    assert ssrc.LIMITS["max_rows"] > 0
+    assert set(source.STATUS) == set(range(7))
+    assert set(source.ENERGY_STATUS) == set(range(6))
+    assert source.LIMITS["max_rows"] > 0
 
 
 FUZZ = settings(
@@ -252,7 +252,7 @@ def test_fuzz_shapes(nf, n, gamma, mw, fc):
     assert (out is not None) == valid
     if out is not None:
         assert out["status"].shape == (1,)
-        assert out["energy_status"][0] in ssrc.ENERGY_STATUS
+        assert out["energy_status"][0] in source.ENERGY_STATUS
     spec = check(
         lambda: _src.source_magnitude(
             f, f * 0 + mw, f * 0 + fc, f * 0, n=n, gamma=gamma
@@ -292,13 +292,13 @@ def test_thread_count_does_not_change_results():
     script = """
 import pickle, sys, warnings
 warnings.simplefilter("ignore")
-import seis.source as ssrc
+from seis import source
 from source_helpers import dataset
 d = dataset()
-spec = ssrc.spectra(d.catalog, d.stream)
-fits = ssrc.fit_spectra(d.catalog, d.inventory, d.model, spec)
-wa = ssrc.wood_anderson(d.stream)
-cat = ssrc.local_magnitudes(d.catalog, d.inventory, wa)
+spec = source.spectra(d.catalog, d.stream)
+fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+wa = source.wood_anderson(d.stream)
+cat = source.local_magnitudes(d.catalog, d.inventory, wa)
 sys.stdout.buffer.write(pickle.dumps((
     spec.signal.values, fits.drop(columns=[]).to_numpy(dtype=object),
     [m.mag for ev in cat for m in ev.magnitudes],
@@ -313,11 +313,12 @@ def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         f"import sys\nsys.path[:0] = [{str(here)!r}, {str(here.parent)!r}]\n"
         "import warnings\nwarnings.simplefilter('ignore')\n"
-        "import seis.source as ssrc\n"
+        "from seis import source\n"
         "from source_helpers import dataset\n"
         "d = dataset()\n"
-        "spec = ssrc.spectra(d.catalog, d.stream)\n"
-        "ssrc.fit_spectra(d.catalog, d.inventory, d.model, spec)\n"
-        "ssrc.local_magnitudes(d.catalog, d.inventory, ssrc.wood_anderson(d.stream))\n"
-        "ssrc.horizontal_peaks(d.stream)\n"
+        "spec = source.spectra(d.catalog, d.stream)\n"
+        "source.fit_spectra(d.catalog, d.inventory, d.model, spec)\n"
+        "wa = source.wood_anderson(d.stream)\n"
+        "source.local_magnitudes(d.catalog, d.inventory, wa)\n"
+        "source.horizontal_peaks(d.stream)\n"
     )

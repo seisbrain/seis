@@ -20,7 +20,7 @@ import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
-import seis.source.hash as shash
+import seis.source.hash as hash
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.examples import make_synthetic
@@ -88,25 +88,25 @@ def test_hash(files):
     tables = to_tables(ds.catalog)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = shash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
+        want = hash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
         for models in (files["csv"], str(files["nc"]), [files["csv"], ds.model]):
-            got = shash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
+            got = hash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
             if isinstance(models, list):
-                twice = shash.focal_mechanisms(
+                twice = hash.focal_mechanisms(
                     tables, ds.inventory, [ds.model, ds.model], n_trials=5
                 )
                 same_tables(got, twice)
             else:
                 same_tables(got, want)
     assert len(want.focal_mechanisms)
-    table = shash.takeoff_table(files["csv"], n_rays=500)
+    table = hash.takeoff_table(files["csv"], n_rays=500)
     np.testing.assert_array_equal(
-        table.angles, shash.takeoff_table(ds.model, n_rays=500).angles
+        table.angles, hash.takeoff_table(ds.model, n_rays=500).angles
     )
     with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        shash.focal_mechanisms(tables, ds.inventory, files["3d"])
+        hash.focal_mechanisms(tables, ds.inventory, files["3d"])
     with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        shash.takeoff_table(files["3d"])
+        hash.takeoff_table(files["3d"])
 
 
 # -------------------------------------------------------------- Hypoinverse

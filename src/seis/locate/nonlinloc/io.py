@@ -161,7 +161,7 @@ def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dic
     ```python
     from glob import glob
 
-    import seis.io as aio
+    import seis.io as sio
     import seis.locate.nonlinloc as nll
 
     control = nll.io.read_control_inputs("nlloc.in")
@@ -170,7 +170,7 @@ def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dic
         qual2err=control["qual2err"],
         phase_ids=control["phase_ids"],
     )
-    grids = [aio.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
+    grids = [sio.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
     out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
     ```
     """

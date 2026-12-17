@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import common
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -52,7 +52,7 @@ THREE_D_ALTERNATIVE = (
 def velocity_model(model) -> xr.Dataset:
     """A 1D velocity model (a Dataset, or a path read with
     `seis.io.as_velocity_model()`), checked; 3D models refused."""
-    model = aio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
+    model = sio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
     require_1d(model, "HASH", THREE_D_ALTERNATIVE)
     return check_layered_model(model)
 

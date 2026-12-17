@@ -25,7 +25,7 @@ from octo_helpers import (
 )
 
 import seis.associate.octo as po
-import seis.io as aio
+import seis.io as sio
 from seis.associate.octo import compat
 from seis.associate.octo import core as core_module
 from seis.associate.octo.models import _adjust_depth_velocity, _node_velocities
@@ -479,7 +479,7 @@ class TestResolveModel:
         # a path is a velocity model file, never a table (file or directory,
         # one without a name too)
         for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path, Path(".")):
-            with pytest.raises(aio.FormatError, match=r"TravelTimeTable\.read"):
+            with pytest.raises(sio.FormatError, match=r"TravelTimeTable\.read"):
                 po.resolve_model(path)
         kw = dict(xdist=20000.0, zdist=10000.0)
         assert po.resolve_model(layered, **kw).kind == "table"

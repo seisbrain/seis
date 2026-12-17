@@ -754,7 +754,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     from shared import check_carried_arrivals
 
     import seis.locate.hypoinverse as hypo
-    import seis.source.hash as ahash
+    import seis.source.hash as hash
     from seis.core.select import phase_picks
 
     located = hypo.locate(dataset.catalog, dataset.inventory, dataset.model)
@@ -792,8 +792,8 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     assert origin.time_errors.confidence_level == 50.0
     assert origin.origin_uncertainty.horizontal_uncertainty > 0
     assert origin.origin_uncertainty.confidence_level is None
-    with pytest.warns(ahash.MissingRayWarning, match="give stations and velocity"):
-        ahash.focal_mechanisms(out, n_trials=1)
+    with pytest.warns(hash.MissingRayWarning, match="give stations and velocity"):
+        hash.focal_mechanisms(out, n_trials=1)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", ahash.MissingRayWarning)
-        ahash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)
+        warnings.simplefilter("error", hash.MissingRayWarning)
+        hash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)

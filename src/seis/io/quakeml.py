@@ -359,7 +359,10 @@ class _Store:
         }
         self._ids: dict[str, str] = {}
         self._plans = [
-            [(a, conv, ch, self.tables[i][a]) for a, conv, ch, _ in cols]
+            [
+                (a, self._converter(a, conv, ch), self.tables[i][a])
+                for a, conv, ch, _ in cols
+            ]
             for i, (_, _, _, cols) in enumerate(_SCHEMA)
         ]
 
@@ -380,45 +383,51 @@ class _Store:
             self._ids[key] = out
         return out
 
-    def value(self, attr: str, conv: str, child, v):
-        if v is None:
-            return None
+    def _converter(self, attr: str, conv: str, child):
+        """The function giving the store's value of a column's value (not
+        None)."""
+        uri, add = self.uri, self.add
         if conv == "rid":
             if attr == "station_magnitude_id":
-                return v.id  # (ObsPy writes the id as it is)
-            if attr == "resource_uri" and v == "":
-                return None
-            return self.uri(v) if isinstance(v, _RID) else str(v)
+                return lambda v: v.id  # (ObsPy writes the id as it is)
+            text = lambda v: uri(v) if isinstance(v, _RID) else str(v)  # noqa: E731
+            if attr == "resource_uri":
+                return lambda v: None if v == "" else text(v)
+            return text
         if conv == "child":
-            return self.add(child, v)
+            return lambda v: add(child, v)
         if conv == "list":
-            rows = [self.add(child, x) for x in v]
-            if not rows:
-                return (0, 0)
-            assert rows == list(range(rows[0], rows[0] + len(rows)))
-            return (rows[0], len(rows))
+            return lambda v: self._list(child, v)
         if conv in ("float", "setter_float"):
-            return float(v)
+            return float
         if conv in ("int", "plane"):
-            return int(v)
+            return int
         if conv == "time":
-            return (v.ns, v.precision)
+            return lambda v: (v.ns, v.precision)
         if conv == "bool":
-            return bool(v)
-        return f"{v}"
+            return bool
+        return format
+
+    def _list(self, child: int, v) -> tuple[int, int]:
+        rows = [self.add(child, x) for x in v]
+        if not rows:
+            return (0, 0)
+        assert rows == list(range(rows[0], rows[0] + len(rows)))
+        return (rows[0], len(rows))
 
     def add(self, i: int, obj) -> int:
         """Add ``obj`` of class ``i`` (its children first); its row."""
-        d = obj.__dict__
-        values = [
-            (col, self.value(a, conv, ch, d.get(a)))
-            for a, conv, ch, col in self._plans[i]
-        ]
-        extra = d.get("extra")
+        get = obj.__dict__.get
+        plan = self._plans[i]
+        values = []
+        for a, fn, _ in plan:
+            v = get(a)
+            values.append(None if v is None else fn(v))
+        extra = get("extra")
         r = self.extra(extra) if extra else None
         t = self.tables[i]
         row = len(t["__extra__"])
-        for col, v in values:
+        for (_, _, col), v in zip(plan, values, strict=True):
             col.append(v)
         t["__extra__"].append(r)
         return row

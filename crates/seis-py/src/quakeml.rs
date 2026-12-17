@@ -397,7 +397,7 @@ fn write<'py>(py: Python<'py>, store: Bound<'py, PyDict>) -> PyResult<Bound<'py,
 /// or ``ValueError`` for one that drops the event.
 #[pyfunction]
 fn event_type(text: Option<&str>) -> PyResult<Option<&'static str>> {
-    seis_quakeml::read::event_type(text).map_err(|v| PyValueError::new_err(v))
+    seis_quakeml::read::event_type(text).map_err(PyValueError::new_err)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

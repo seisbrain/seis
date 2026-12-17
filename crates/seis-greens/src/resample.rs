@@ -161,21 +161,33 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64, lead: usize) -
 }
 
 /// Adds `src` (extended) to `dst` delayed by `offset` samples
-/// (`dst[k] += src(k - offset)`).
+/// (`dst[k] += src(k - offset)`), a fraction of a sample by linear
+/// interpolation: the two-tap kernel `[1 - f, f]` is monotone, causal
+/// and of unit sum, so a step response shifted by it neither rings nor
+/// arrives early and keeps its final value. (Convolution commutes, so
+/// this is the fractional delay applied to the source time function.)
 pub fn add_shifted(dst: &mut [f64], src: Extended<'_>, offset: f64) {
-    let whole = offset.round();
-    // Shifts past either end, where `at` would overflow, are handled by
-    // `interpolate`, which gives the extension there.
-    let reach = (dst.len() + src.data.len()) as f64 + 1.0;
-    if (offset - whole).abs() < WHOLE && whole.abs() < reach {
-        let o = whole as i64;
-        for (k, d) in dst.iter_mut().enumerate() {
-            *d += src.at(k as i64 - o);
-        }
+    let mut base = offset.floor();
+    let mut frac = offset - base;
+    if frac < WHOLE {
+        frac = 0.0;
+    } else if 1.0 - frac < WHOLE {
+        base += 1.0;
+        frac = 0.0;
+    }
+    // Past either end the source is its extension: 0 before, `last` after.
+    let reach = (dst.len() + src.data.len()) as f64 + 2.0;
+    if base >= reach {
         return;
     }
+    if base <= -reach {
+        dst.iter_mut().for_each(|d| *d += src.last);
+        return;
+    }
+    let o = base as i64;
     for (k, d) in dst.iter_mut().enumerate() {
-        *d += src.interpolate(k as f64 - offset);
+        let k = k as i64 - o;
+        *d += (1.0 - frac) * src.at(k) + frac * src.at(k - 1);
     }
 }
 
@@ -283,5 +295,21 @@ mod tests {
         for (k, v) in half.iter().enumerate() {
             assert_relative_eq!(*v, smooth((k as f64 - 2.5) * 0.05), epsilon = 2e-3);
         }
+        // A step shifted by a fraction: no overshoot, nothing early, and
+        // the step's value from the first whole sample after it.
+        let step = Extended {
+            data: &[0.0, 0.0, 1.0, 1.0],
+            last: 1.0,
+        };
+        let mut s = vec![0.0; 10];
+        add_shifted(&mut s, step, 3.3);
+        assert_eq!(s[..5], [0.0; 5]);
+        assert_relative_eq!(s[5], 0.7, epsilon = 1e-12);
+        assert!(s[6..].iter().all(|&v| v == 1.0));
+        // Fractions within rounding of a whole sample are whole.
+        let mut r = vec![0.0; 10];
+        add_shifted(&mut r, step, 3.0 - 1e-12);
+        assert_eq!(r[5], 1.0);
+        assert_eq!(r[4], 0.0);
     }
 }

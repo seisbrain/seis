@@ -329,6 +329,7 @@ def test_one_sample_stores_need_a_rate():
         t0=np.zeros((1, 1, 2)),
         static=np.ones((1, 1, 2, 2)),
         max_frequency=0.5,
+        lead=0.0,
     )
     statics = greens.Store([b], engine="okada")
     iso = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]

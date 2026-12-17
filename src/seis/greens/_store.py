@@ -6,6 +6,7 @@ manifest (`Store`), with `layered_block()`, `concat()` and
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import hashlib
 import json
@@ -60,7 +61,7 @@ SOURCE_COMPONENTS_3D = ("Mxx", "Myy", "Mzz", "Mxy", "Mxz", "Myz", "Fx", "Fy", "F
 MODEL_COLUMNS = ("top", "vp", "vs", "density", "qp", "qs")
 """The columns of a store's model (`Store.model`): m, m/s, kg/m³."""
 
-BLOCK_ATTRS = ("geometry", "max_frequency", "quantity", "source")
+BLOCK_ATTRS = ("geometry", "lead", "max_frequency", "quantity", "source")
 """The block attributes every block has."""
 
 _SPATIAL = {
@@ -70,6 +71,7 @@ _SPATIAL = {
 _ALL_DIMS = (*_SPATIAL["layered"], *_SPATIAL["3d"], "time")
 _ATTR_COLUMNS = (
     "geometry",
+    "lead",
     "max_frequency",
     "quantity",
     "source",
@@ -95,6 +97,7 @@ def layered_block(
     t0,
     static,
     max_frequency: float,
+    lead: float,
 ) -> xr.DataArray:
     """
     Build one block of a layered store.
@@ -122,6 +125,11 @@ def layered_block(
     max_frequency : float
         The highest frequency the traces are accurate to (Hz), at most
         the Nyquist frequency.
+    lead : float
+        Time from each trace's first sample to the arrival its ``t0`` is
+        set by (s, e.g. two samples before P), the same for every block
+        of a store: interpolation aligns node traces on their first
+        samples, so equal leads align their arrivals.
 
     Returns
     -------
@@ -129,7 +137,7 @@ def layered_block(
         The block: float32 and read-only, with dims `LAYERED_DIMS`,
         ``time`` the lag from ``t0`` (``0, dt, ...``), the non-dimensional
         coordinates ``t0`` and ``static``, and the attributes
-        ``geometry="layered"``, ``max_frequency``,
+        ``geometry="layered"``, ``lead``, ``max_frequency``,
         ``quantity="displacement"`` and ``source="step"``.
 
     Raises
@@ -160,6 +168,7 @@ def layered_block(
         },
         attrs={
             "geometry": "layered",
+            "lead": float(lead),
             "max_frequency": float(max_frequency),
             "quantity": "displacement",
             "source": "step",
@@ -193,12 +202,15 @@ def _frozen(a, dtype) -> np.ndarray:
 
 
 def _read_only(block: xr.DataArray) -> xr.DataArray:
-    """``block`` owned by the store: in memory, its float32 values and its
-    ``t0`` and ``static`` coordinates read-only and unreachable from other
-    references (copied where they are not); a lazy block as it is."""
-    if not isinstance(block.variable._data, np.ndarray):
-        return block
-    block = block.copy(data=_frozen(block.values, np.float32))
+    """``block`` owned by the store: a new DataArray with its own attributes
+    and read-only ``t0`` and ``static`` coordinates, and float32 values
+    read-only and unreachable from other references (copied where they are
+    not); the values of a lazy block stay lazy."""
+    if isinstance(block.variable._data, np.ndarray):
+        block = block.copy(data=_frozen(block.values, np.float32))
+    else:
+        block = block.copy(deep=False)
+    block.attrs = copy.deepcopy(dict(block.attrs))
     coords = {
         name: (block[name].dims, _frozen(block[name].values, block[name].dtype))
         for name in ("t0", "static")
@@ -279,6 +291,9 @@ def _block_problems(block, where: str = "the block") -> list[str]:
         problems.append(f"{where}: quantity must be 'displacement'")
     if attrs.get("source", "step") != "step":
         problems.append(f"{where}: source must be 'step'")
+    lead = attrs.get("lead", 0.0)
+    if not (isinstance(lead, int | float) and math.isfinite(lead) and lead >= 0):
+        problems.append(f"{where}: lead must be finite and at least 0, not {lead!r}")
     fmax = attrs.get("max_frequency", 1.0)
     nyquist = 0.5 / step if step > 0 else math.inf
     if not (isinstance(fmax, int | float) and 0 < fmax <= nyquist * (1 + 1e-9)):
@@ -329,6 +344,7 @@ def _index_row(block: xr.DataArray, location: str) -> dict:
     attrs = block.attrs
     geometry = _geometry(block)
     row["geometry"] = geometry
+    row["lead"] = float(attrs["lead"])
     row["max_frequency"] = float(attrs["max_frequency"])
     row["quantity"] = str(attrs["quantity"])
     row["source"] = str(attrs["source"])
@@ -370,9 +386,22 @@ def _index(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=_index_columns())
     for col in _index_columns():
         numeric = col.endswith(("_min", "_max", "_step")) or col.startswith("receiver_")
-        if numeric or col == "max_frequency":
+        if numeric or col in ("lead", "max_frequency"):
             df[col] = df[col].astype(np.float64)
     return df
+
+
+def _check_leads(index: pd.DataFrame) -> None:
+    """Raise unless every block has one lead: interpolation between blocks
+    aligns their traces on their first samples."""
+    leads = sorted(set(index["lead"].tolist()))
+    if len(leads) > 1 and leads[-1] - leads[0] > 1e-9 * max(leads[-1], 1e-9):
+        raise ValueError(
+            f"the blocks have different leads ({', '.join(map(str, leads))} s): "
+            "interpolation between them would misalign their arrivals; compute "
+            f"the stores with one lead (e.g. greens.wholespace.compute(..., "
+            f"lead={leads[-1]}))"
+        )
 
 
 # ------------------------------------------------------------------- model
@@ -528,6 +557,7 @@ class Store:
         self._set(blocks, index, manifest, table)
 
     def _set(self, handles, index, manifest, model) -> None:
+        _check_leads(index)
         object.__setattr__(self, "_handles", tuple(handles))
         object.__setattr__(self, "_index", index)
         object.__setattr__(self, "_manifest", types.MappingProxyType(dict(manifest)))
@@ -849,6 +879,9 @@ def concat(stores: Iterable[Store]) -> Store:
     For example a high-rate near-field store with a long-period one, or the
     stores of more stations. Where several blocks hold one grid node,
     `seis.greens.seismograms()` uses the one of the highest sampling rate.
+    The stores must share one ``lead`` (see `layered_block()`), so that
+    interpolation between their blocks aligns arrivals: compute them with
+    the same ``lead=``.
 
     Parameters
     ----------
@@ -865,8 +898,25 @@ def concat(stores: Iterable[Store]) -> Store:
     Raises
     ------
     ValueError
-        If there are no stores, or their models, conventions or
-        projections differ.
+        If there are no stores, or their models, conventions,
+        projections or leads differ.
+
+    Examples
+    --------
+    ```python
+    from seis import greens
+
+    medium = {"vp": 6000.0, "vs": 3500.0, "density": 2700.0}
+    near = greens.wholespace.compute(
+        **medium, source_depths=[5000.0], distances=[0.0, 1000.0, 2000.0],
+        sampling_rate=100.0, lead=0.2,
+    )
+    far = greens.wholespace.compute(
+        **medium, source_depths=[5000.0], distances=[3000.0, 6000.0],
+        sampling_rate=10.0, lead=0.2,
+    )
+    both = greens.concat([near, far])
+    ```
     """
     stores = list(stores)
     if not stores:

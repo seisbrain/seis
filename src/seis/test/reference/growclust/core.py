@@ -14,7 +14,7 @@ import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import Event, Origin, OriginUncertainty, QuantityError
 
-from seis.core import to_obspy
+from seis.core import to_catalog, to_obspy
 from seis.core import warnings as aw
 from seis.core._events import attach_origin, make_origin
 from seis.core._relative import (
@@ -516,7 +516,7 @@ def relocate(
             raise ProgramError("growclust", proc.returncode, proc.stdout, proc.stderr)
         result = read_catalog(out)
     _add_origins(catalog, result, control["n_bootstrap"])
-    return catalog
+    return to_catalog(catalog)  # (frozen, as every catalog seis returns)
 
 
 def _add_origins(catalog: Catalog, result: pd.DataFrame, n_bootstrap: int) -> None:

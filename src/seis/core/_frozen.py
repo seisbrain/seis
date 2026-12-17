@@ -14,25 +14,32 @@ their unchanged objects: a program's output shares the input's picks.
 
 `freeze()` gives the frozen form of any ObsPy event object (itself if it
 is frozen, else a copy), `thaw()` an ordinary, mutable ObsPy copy.
-``ResourceIdentifier`` and ``UTCDateTime`` stay ObsPy's: ObsPy itself
-warns about changing them (``rid.id = ...``, ``t.year = ...``), and its
-resource id registry binds ids to objects.
+Resource ids are a frozen `ResourceIdentifier`: its id cannot be set, and
+ObsPy's code that re-binds an event's ids leaves it as it is. A
+``UTCDateTime`` stays ObsPy's (ObsPy warns about changing one, and will
+refuse it); the times an object takes in, and those of a copy, are times
+of its own. Values in ``extra`` that are not mappings, lists or event
+objects (an array, say) are held as they are.
+
+References are ids, as in QuakeML: replacing an object with one of a new
+id, or removing it, leaves the references to the old id as they are
+(replace them too). Within a replaced event (`Event.replace()`,
+`Catalog.substitute()`) and a frozen copy of an event, references bind to
+the event's own objects of their ids.
 
 Writing a catalog (``write``, also of one event) hands ObsPy's writers an
 ordinary copy (`thaw()`), since some writers add to the objects they are
-given; ObsPy's other methods (``filter``, ``plot``, slicing, ``copy``)
-work on the frozen objects. ``copy.deepcopy`` and pickling give frozen
-objects.
+given; ObsPy's other methods (``filter``, slicing, ``copy``) work on the
+frozen objects. ``copy.copy`` and ``copy.deepcopy`` return the object
+itself (it cannot change); pickling gives a new frozen object.
 """
 
 from __future__ import annotations
 
-import copy
+import contextvars
 import re
 import warnings
 from collections.abc import Iterable, Mapping
-from itertools import repeat
-from operator import is_
 from typing import Self
 
 from obspy import UTCDateTime
@@ -78,8 +85,44 @@ class FrozenList(list):
 #: The empty list every frozen object without items shares.
 EMPTY = FrozenList()
 
-#: Scalars that are held as they are (ObsPy deprecates changing a time).
-_SCALARS = frozenset({str, int, float, bool, type(None), bytes, complex, UTCDateTime})
+#: Values that are held as they are.
+_SCALARS = frozenset({str, int, float, bool, type(None), bytes, complex})
+
+#: Set while seis binds a frozen resource id (`ResourceIdentifier`).
+BINDING = contextvars.ContextVar("seis_frozen_binding", default=False)
+
+
+class ResourceIdentifier(_RID):
+    """
+    The resource id of a frozen object, or of one of its references:
+    setting its ``id`` (``prefix``, ``uuid``) raises, and ObsPy's code that
+    re-binds the ids of an event (an ordinary event built of frozen
+    objects, its deepcopy) leaves it bound to the object it was bound to.
+    """
+
+    def set_referred_object(self, referred_object, warn=True, parent=None):
+        if BINDING.get():
+            super().set_referred_object(referred_object, warn=warn, parent=parent)
+
+    def __setattr__(self, name, value):
+        if BINDING.get():
+            object.__setattr__(self, name, value)
+        elif name not in ("_parent_key", "_object_id"):  # (ObsPy's re-binding)
+            raise TypeError(
+                "the resource ids of seis event objects are immutable: give the "
+                "object a new one with replace(resource_id=...)"
+            )
+
+    def __delattr__(self, name):
+        self.__setattr__(name, None)
+
+    def __reduce_ex__(self, protocol):
+        return _RID, (self.id,)  # (an ordinary id, bound to nothing)
+
+
+def _copied_time(t: UTCDateTime) -> UTCDateTime:
+    """A time of its own (ObsPy still lets times change, with a warning)."""
+    return UTCDateTime(ns=t.ns, precision=t.precision)
 
 
 def _refuse_set(self, *args, **kwargs):
@@ -159,6 +202,18 @@ class _Frozen:
             f"seis event objects are immutable: cannot update a {cls}; use "
             f"{_name(type(self))}.replace(**changes) for a new {cls}"
         )
+
+    def __copy__(self):
+        return self  # (immutable)
+
+    def __deepcopy__(self, memodict=None):
+        return self
+
+    def __reduce_ex__(self, protocol):
+        # Pickled as an ordinary copy with unbound ids (the same bytes
+        # every time), frozen again when unpickled, its references bound
+        # by id within each event.
+        return _unpickled, (_Walk(frozen=False, bind=False).root(self),)
 
     def replace(self, **changes) -> Self:
         """Return a new object with some attributes changed.
@@ -247,29 +302,31 @@ def _set(new, name: str, value) -> None:
             raise TypeError(f"{name} must be a list, not {type(value).__name__}")
         d[name] = freeze(list(value))
         return
-    if name == "resource_id":
-        rid = value if value is None or isinstance(value, _RID) else _RID(value)
-        if base is _ev.Catalog and rid is None:
-            rid = _RID()
-        d[name] = None if rid is None else _objects.obspy_rid(rid.id)
-        if rid is not None:
-            _objects.obspy_bind(d[name], new)
-        return
-    if isinstance(value, _RID):
-        value = _objects.obspy_rid(value.id)  # (a reference of its own)
     types = getattr(base, "_property_dict", {})
-    if base is _ev.Catalog and name == "creation_info":
-        if value is not None and not isinstance(value, _ev.CreationInfo):
+    if base is _ev.Catalog:
+        if name == "resource_id" and isinstance(value, Mapping):
+            value = _RID(**value)
+        elif name == "creation_info" and not isinstance(value, _ev.CreationInfo | None):
             value = _ev.CreationInfo(**value) if isinstance(value, dict) else None
-    elif name in types and not (  # (not an object of a frozen class)
-        isinstance(types[name], type)
-        and isinstance(value, types[name])
-        and type(value) is not types[name]
-    ):
+    elif name in types and type(value) not in _FROZEN:
         # ObsPy's setter (type conversion, finite floats), on a scratch object.
         scratch = object.__new__(base)
         setattr(scratch, name, value)
         value = scratch.__dict__[name]
+    if name == "resource_id":
+        if value is None and base is _ev.Catalog:
+            value = _RID()  # (a catalog always has one)
+        if value is None:
+            d[name] = None
+        else:
+            rid = value if isinstance(value, _RID) else _RID(value)
+            d[name] = _objects.rid_for(new, rid.id)
+            _objects.obspy_bind(d[name], new)
+        return
+    if isinstance(value, _RID):
+        value = _objects.rid_for(new, value.id)  # (a reference of its own)
+    elif isinstance(value, UTCDateTime):
+        value = _copied_time(value)
     d[name] = freeze(value)
 
 
@@ -327,20 +384,6 @@ class Event(_Frozen, _ev.Event):
         if out is self:
             raise ValueError(f"{type(old).__name__} {old!r} is not in the event")
         return out
-
-    def __deepcopy__(self, memodict=None):
-        # ObsPy's, with the attributes set directly.
-        memodict = {} if memodict is None else memodict
-        result = object.__new__(type(self))
-        memodict[id(self)] = result
-        d = result.__dict__
-        for k, v in self.__dict__.items():
-            d[k] = copy.deepcopy(v, memodict)
-        rid = d.get("resource_id")
-        if rid is not None:
-            rid.set_referred_object(result, warn=False)
-        result.scope_resource_ids()
-        return result
 
     def write(self, filename, format, **kwargs):
         """Write the event to a file with ObsPy's writers.
@@ -547,7 +590,7 @@ def _relinked_event(event):
             rid = getattr(event, column)
             target = None if rid is None else lookup[name].get(rid.id)
             if target is not None and rid.get_referred_object() is not target:
-                updates[column] = _objects.obspy_rid(rid.id)
+                updates[column] = _objects.rid_for(event, rid.id)
                 _objects.obspy_bind(updates[column], target)
     if not updates:
         return event
@@ -563,34 +606,47 @@ class _Walk:
     the copies of the objects they resolved to (`finish()`).
     """
 
-    def __init__(self, frozen: bool):
+    def __init__(self, frozen: bool, bind: bool = True, relink: bool = False):
         self.frozen = frozen
+        self.bind = bind  # (else the copies' ids are bound to nothing)
+        self.relink_all = relink  # (bind every event's references by id)
         self.classes = _FROZEN_OF if frozen else _PLAIN_OF
-        self.keep = _SCALARS | _FROZEN if frozen else _SCALARS  # (held as they are)
         self.memo: dict[int, object] = {}
         self.own: list = []  # (new resource id, new object)
         self.refs: list = []  # (new resource id, the source's)
+        self.shared = False  # (a frozen object met in the event walked)
+        self.relink: list = []  # (new events holding frozen objects met)
 
     def root(self, obj, into=None):
         out = self.value(obj, into)
         self.finish()
         return out
 
+    def rid(self, rid: str):
+        """A new resource id (frozen, for a frozen copy)."""
+        out = _objects.obspy_rid(rid)
+        if self.frozen:
+            out.__class__ = ResourceIdentifier
+        return out
+
     def value(self, v, into=None):
         t = type(v)
-        if t in self.keep:
+        if t in _SCALARS:
             return v
-        if t is list or t is FrozenList:
+        if t in _FROZEN and self.frozen:
+            self.shared = True
+            return v
+        if t is UTCDateTime:
+            return _copied_time(v)
+        if t is list or t is FrozenList or t is tuple:
             if not v:
                 return EMPTY if self.frozen else []
-            items = [x if type(x) in self.keep else self.value(x) for x in v]
+            items = [x if type(x) in _SCALARS else self.value(x) for x in v]
             return FrozenList(items) if self.frozen else items
-        if t is _RID or isinstance(v, _RID):
-            new = _objects.obspy_rid(v.id)
+        if isinstance(v, _RID):
+            new = self.rid(v.id)
             self.refs.append((new, v))
             return new
-        if t is _QuantityError and self.frozen and _no_error(v):
-            return EMPTY_ERROR
         cls = self.classes.get(t) or self._class(t)
         if cls is None:  # (another object: held as it is)
             return v
@@ -599,21 +655,28 @@ class _Walk:
             return done
         new = object.__new__(cls) if into is None else into
         if self.frozen or "resource_id" in v.__dict__:
-            # (The copies of objects without an id, shared by frozen objects,
-            # such as `EMPTY_ERROR`, are not: each is an object of its own.)
+            # (Objects without an id that frozen objects share, such as
+            # their empty lists' errors, get copies of their own.)
             self.memo[id(v)] = new
+        event = cls is Event
+        if event:
+            shared, self.shared = self.shared, False
         d = new.__dict__
         src = v.__dict__ if _held_in_dict(t) else v
         d.update(src)  # (then the values that are objects, copied)
-        keep, value = self.keep, self.value
+        value = self.value
         for k, x in src.items():
-            if type(x) in keep:
+            if type(x) in _SCALARS:
                 continue
             if k == "resource_id" and isinstance(x, _RID):
-                rid = d[k] = _objects.obspy_rid(x.id)
+                rid = d[k] = self.rid(x.id)
                 self.own.append((rid, new))
             else:
                 d[k] = value(x)
+        if event:
+            if self.shared or self.relink_all:
+                self.relink.append(new)
+            self.shared = shared
         return new
 
     def _class(self, t: type):
@@ -630,6 +693,8 @@ class _Walk:
         resolve first (before any copy has an id), then the copies' own ids
         are bound, then their references, to the copies of their targets
         (or, frozen, to a frozen target that was shared)."""
+        if not self.bind:
+            return
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
             targets = [old.get_referred_object() for _, old in self.refs]
@@ -643,12 +708,16 @@ class _Walk:
                 new = target
             if new is not None:
                 _objects.obspy_bind(rid, new)
-
-
-def _no_error(error) -> bool:
-    """Whether a ``QuantityError`` holds nothing (four Nones)."""
-    d = error.__dict__
-    return len(d) == 4 and all(map(is_, d.values(), repeat(None)))
+        for event in self.relink:
+            # A new event holding frozen objects of another event: their
+            # references are bound to its own objects (on copies of the
+            # objects holding them), before anything else sees it.
+            out = _relinked_event(event)
+            if out is not event:
+                d = event.__dict__
+                d.update(out.__dict__)
+                if d["resource_id"] is not None:
+                    _objects.obspy_bind(d["resource_id"], event)
 
 
 _IN_DICT: dict[type, bool] = {}
@@ -673,9 +742,14 @@ def freeze(obj):
     `FrozenList` of frozen objects). Frozen objects within it are shared.
     """
     t = type(obj)
-    if t in _SCALARS or t in _FROZEN or obj is EMPTY:
-        return obj
+    if t in _SCALARS or t in _FROZEN or t is UTCDateTime or obj is EMPTY:
+        return obj  # (a time: as given; callers copy one they take in)
     return _Walk(frozen=True).root(obj)
+
+
+def _unpickled(plain):
+    """The frozen copy of an unpickled ordinary copy (`_Frozen.__reduce_ex__`)."""
+    return _Walk(frozen=True, relink=True).root(plain)
 
 
 def thaw(obj):
@@ -805,11 +879,7 @@ _FROZEN_OF = {base: cls for cls, base in _BASE.items()}  # ObsPy class -> frozen
 _PLAIN_OF = {**_BASE, **{base: base for base in _BASE.values()}}  # -> ObsPy class
 _FIELDS = {cls: _fields(cls) for cls in _BASE}
 
-#: The empty ``QuantityError`` every frozen object without one shares.
-EMPTY_ERROR = object.__new__(QuantityError)
-EMPTY_ERROR.__dict__.update(dict.fromkeys(_QuantityError.defaults))
-
 #: The frozen classes.
 _FROZEN = frozenset(_BASE)
 
-__all__ = ["EMPTY", "EMPTY_ERROR", "FrozenList", "freeze", "is_frozen", "thaw"]
+__all__ = ["EMPTY", "FrozenList", "ResourceIdentifier", "freeze", "is_frozen", "thaw"]

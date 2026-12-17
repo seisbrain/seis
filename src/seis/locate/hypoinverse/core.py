@@ -676,11 +676,12 @@ def locate(
         quality, uncertainties and comments with the model depth, depth
         datum, principal errors, remark and quality letter, which
         `origin_table()` gives as columns. Other events are unchanged.
-        `locate_arrays()` gives the raw arrays. ``catalog`` is not changed;
-        an object result shares every unchanged object with it (events that
-        were not located, and the picks and other origins of the others), so
-        deepcopy the result to edit those. Every result event has its own
-        lists.
+        `locate_arrays()` gives the raw arrays. ``catalog`` is not changed.
+        An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
+        every unchanged object with it (events that were not located, and
+        the picks and other origins of the others); `seis.core.to_obspy()`
+        gives an editable copy. A pydantic result shares them too: deepcopy
+        it to edit them.
 
     Warns
     -----

@@ -16,7 +16,7 @@ tr = st[0]
 tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
 ```
 
-Other attributes are not locked: `tr.stats` can still be assigned, and a result shares its unchanged parts (picks, earlier origins) with the input. Copy before editing those (`tr.copy()`, `copy.deepcopy(catalog)`).
+Other attributes are not locked: `tr.stats` can still be assigned. Catalogs are immutable too: [Key concepts](basics.qmd#results).
 
 Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
 :::

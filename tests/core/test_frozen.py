@@ -14,6 +14,7 @@ import pickle
 import warnings
 from fractions import Fraction
 
+import numpy as np
 import obsplus
 import obspy
 import pytest
@@ -165,6 +166,65 @@ class TestEveryChangeRaises:
             item.value = 2.0
 
 
+class TestResourceIds:
+    def test_ids_cannot_change(self, located):
+        event = located[0]
+        pick = event.picks[0]
+        rid = pick.resource_id
+        assert type(rid) is _frozen.ResourceIdentifier
+        for change in (
+            lambda: setattr(rid, "id", "smi:local/other"),
+            lambda: setattr(rid, "prefix", "smi:other"),
+            rid.regenerate_uuid,
+            lambda: delattr(rid, "id"),
+        ):
+            with pytest.raises(TypeError, match="immutable"):
+                change()
+        assert rid.id == located[0].picks[0].resource_id.id
+        # ObsPy's re-binding leaves a frozen id bound as it was.
+        event.preferred_origin_id.set_referred_object(event.origins[0], warn=False)
+        assert event.preferred_origin() is event.origins[-1]
+
+    def test_seis_binds_them(self):
+        # (ObsPy's own binding, which seis uses for ids it cannot make
+        # directly.)
+        from seis.core import _objects
+
+        (rid,) = _objects.frozen_rids([_objects.obspy_rid("smi:local/frozen/x")])
+        pick = _frozen.Pick()
+        _objects._slow_bind(rid, pick)
+        assert rid.get_referred_object() is pick
+
+    def test_an_ordinary_event_of_frozen_objects(self, located):
+        # ObsPy's constructor re-scopes the ids of the objects it is given;
+        # the frozen event's references stay bound to its own picks.
+        event = located[0]
+        arrival = event.preferred_origin().arrivals[0]
+        target = arrival.pick_id.get_referred_object()
+        plain_picks = core.to_obspy(located)[0].picks
+        mixed = ev.Event(picks=plain_picks, origins=list(event.origins))
+        assert mixed.origins[-1] is event.origins[-1]
+        assert arrival.pick_id.get_referred_object() is target
+        assert any(target is p for p in event.picks)
+
+    def test_freezing_mixed_trees_binds_to_its_own_objects(self, located):
+        # An ordinary event with its own picks and another catalog's frozen
+        # origin: its frozen copy's arrivals refer to its own picks.
+        plain = core.to_obspy(located)[0]
+        mixed = ev.Event(picks=plain.picks)
+        mixed.origins = list(located[0].origins)
+        mixed.preferred_origin_id = located[0].preferred_origin_id.id
+        frozen = _frozen.freeze(mixed)
+        arrival = frozen.preferred_origin().arrivals[0]
+        pick = arrival.pick_id.get_referred_object()
+        assert any(pick is p for p in frozen.picks)
+        assert not any(pick is p for p in located[0].picks)
+        assert any(frozen.preferred_origin() is o for o in frozen.origins)
+        # The other catalog's objects are as they were.
+        arrival = located[0].preferred_origin().arrivals[0]
+        assert any(arrival.pick_id.get_referred_object() is p for p in located[0].picks)
+
+
 class TestReplace:
     def test_new_object_shares_the_rest(self, ex):
         pick = ex.catalog[0].picks[0]
@@ -195,6 +255,23 @@ class TestReplace:
             pick.replace(backazimuth=float("nan"))
         with pytest.raises(ValueError, match="evaluation_mode"):
             pick.replace(evaluation_mode="sometimes")
+
+    def test_values_go_through_obspys_checks(self, ex):
+        pick = ex.catalog[0].picks[0]
+        with pytest.raises(ValueError, match="not a finite"):
+            pick.replace(backazimuth=np.float64(np.nan))
+        new = pick.replace(resource_id={"id": "smi:local/x"}, method_id={"id": "m"})
+        assert new.resource_id.id == "smi:local/x" and new.method_id.id == "m"
+        assert new.resource_id.get_referred_object() is new
+        assert pick.replace(resource_id=None).resource_id is None
+        cat = ex.catalog.replace(resource_id={"id": "smi:local/cat"})
+        assert cat.resource_id.get_referred_object() is cat
+
+    def test_times_are_their_own(self, ex):
+        pick = ex.catalog[0].picks[0]
+        t = UTCDateTime(2024, 5, 1)
+        new = pick.replace(time=t)
+        assert new.time == t and new.time is not t
 
     def test_unknown_and_wrong_attributes(self, ex):
         pick = ex.catalog[0].picks[0]
@@ -350,6 +427,22 @@ class TestCatalogMethods:
             ]
         )
 
+    def test_empty_errors_are_their_own(self, ex):
+        # Substituting one empty error changes that one only.
+        cat = ex.catalog
+        err = cat[0].picks[0].backazimuth_errors
+        out = cat.substitute(err, err.replace(uncertainty=1.5))
+        assert out[0].picks[0].backazimuth_errors.uncertainty == 1.5
+        assert out[0].picks[0].horizontal_slowness_errors.uncertainty is None
+        assert out[0].picks[1].backazimuth_errors.uncertainty is None
+        assert out[-1].picks[-1].backazimuth_errors.uncertainty is None
+
+    def test_tuples_are_frozen(self):
+        event = ev.Event(picks=[ev.Pick()])
+        cat = core.to_catalog(ev.Catalog(events=(event,)))
+        assert cat[0] is not event and assert_frozen(cat)
+        assert type(_frozen.freeze((event,))) is _frozen.FrozenList
+
     def test_construction_freezes(self):
         pick = ev.Pick(time=UTCDateTime(0))
         cat = _frozen.Catalog(events=[ev.Event(picks=[pick])], description="d")
@@ -379,17 +472,35 @@ class TestObsPyAndObsplus:
         )
         assert_frozen(located)  # (the writer got a copy)
 
-    def test_pickle_and_deepcopy(self, located):
-        for copied in (pickle.loads(pickle.dumps(located)), copy.deepcopy(located)):
-            assert copied == located and assert_frozen(copied)
-            event = copied[0]
-            assert event is not located[0]
+    def test_copies_are_the_object_itself(self, located):
+        # Nothing can change it, so a copy is the object (ObsPy's
+        # ``Catalog.copy`` included).
+        event = located[0]
+        for obj in (located, event, event.picks[0], event.picks[0].time_errors):
+            assert copy.copy(obj) is obj and copy.deepcopy(obj) is obj
+        assert located.copy() is located
+        assert event.resource_id.get_referred_object() is event
+
+    def test_pickle(self, located):
+        copied = pickle.loads(pickle.dumps(located))
+        assert copied == located and assert_frozen(copied)
+        for event, before in zip(copied, located, strict=True):
+            assert event is not before
+            assert event.resource_id.get_referred_object() is event
             origin = event.preferred_origin()
-            assert origin in event.origins
+            assert any(origin is o for o in event.origins)
             pick = origin.arrivals[0].pick_id.get_referred_object()
             assert any(pick is p for p in event.picks)
-        assert assert_frozen(located.copy())
+            assert before.preferred_origin() is before.origins[-1]
+        pick = pickle.loads(pickle.dumps(located[0].picks[0]))
+        assert pick.resource_id.get_referred_object() is pick
+        assert (
+            located[0].picks[0].resource_id.get_referred_object()
+            is (located[0].picks[0])
+        )
         assert pickle.loads(pickle.dumps(_frozen.EMPTY)) == []
+        rid = pickle.loads(pickle.dumps(pick.resource_id))
+        assert type(rid) is ev.ResourceIdentifier and rid == pick.resource_id
 
     def test_obsplus_extractors(self, located):
         assert len(obsplus.events_to_df(located)) == len(located)
@@ -439,6 +550,7 @@ class TestConversions:
 
         ids(located)
         assert not frozen_ids & {id(x) for x in seen}
+        assert plain[0].picks[0].time is not located[0].picks[0].time
         plain[0].picks[0].time += 1.0
         plain[0].picks.append(ev.Pick())
         assert plain[0].picks[0].time != located[0].picks[0].time

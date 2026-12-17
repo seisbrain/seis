@@ -1021,7 +1021,7 @@ def _obspy_bind(rid, obj) -> None:
     d = rid.__dict__
     if d.get("_parent_key__") is not None or "id" not in d:
         # (Scoped to a parent, or an id made of a prefix and a uuid.)
-        rid.set_referred_object(obj, warn=False)
+        _slow_bind(rid, obj)
         return
     key = (id(obj), d["id"])
     d["_object_id"] = key[0]
@@ -1100,7 +1100,11 @@ def _slow_rids(values: list) -> list:
 
 
 def _slow_bind(rid, obj) -> None:
-    rid.set_referred_object(obj, warn=False)
+    token = _frozen.BINDING.set(True)  # (a frozen id too)
+    try:
+        rid.set_referred_object(obj, warn=False)
+    finally:
+        _frozen.BINDING.reset(token)
 
 
 def _makers(fast: bool) -> tuple:
@@ -1113,6 +1117,25 @@ def _makers(fast: bool) -> tuple:
 
 #: The makers used: ours where they agree with ObsPy's, else ObsPy's.
 obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = _makers(_agree())
+
+
+def frozen_rids(rids: list) -> list:
+    """The new resource ids ``rids`` (None stays None) made frozen
+    (`seis.core._frozen.ResourceIdentifier`), for frozen objects."""
+    cls = _frozen.ResourceIdentifier
+    for rid in rids:
+        if rid is not None:
+            rid.__class__ = cls
+    return rids
+
+
+def rid_for(obj, rid: str):
+    """A new resource id ``rid`` for (a copy of) ``obj``: frozen for a
+    frozen object."""
+    out = obspy_rid(rid)
+    if _frozen.is_frozen(obj):
+        out.__class__ = _frozen.ResourceIdentifier
+    return out
 
 
 def _frozen_maker(make, name: str):
@@ -1211,7 +1234,7 @@ class ObsPyKit:
                 data[field] = _frozen.FrozenList(v) if v else _frozen.EMPTY
         for field in errors:
             if data[field] is None:
-                data[field] = _frozen.EMPTY_ERROR
+                data[field] = self._error()
         obj = cls.__new__(cls)
         obj.__dict__.update(data)
         rid = data.get("resource_id")
@@ -1234,7 +1257,7 @@ class ObsPyKit:
             if field not in columns:
                 base[field] = _frozen.EMPTY
         bound = "resource_id" in base
-        make, update, error = cls.__new__, base.copy, _frozen.EMPTY_ERROR
+        make, update, error = cls.__new__, base.copy, self._error
         frozen, empty = _frozen.FrozenList, _frozen.EMPTY
         out = []
         for row in zip(*columns.values(), strict=True):
@@ -1246,7 +1269,7 @@ class ObsPyKit:
                     data[field] = frozen(v) if v else empty
             for field in errors:
                 if data[field] is None:
-                    data[field] = error
+                    data[field] = error()
             obj = make(cls)
             obj.__dict__.update(data)
             if bound and data["resource_id"] is not None:
@@ -1255,11 +1278,11 @@ class ObsPyKit:
         return out
 
     def rid(self, rid: str):
-        return obspy_rid(rid)
+        return frozen_rids([obspy_rid(rid)])[0]
 
     def rids(self, values: list) -> list:
         """`rid()` of each id string (None stays None)."""
-        return obspy_rids(values)
+        return frozen_rids(obspy_rids(values))
 
     def times(self, values: np.ndarray) -> list:
         return to_utcdatetimes(values)
@@ -1513,7 +1536,7 @@ def updated(obj, updates: dict):
         }
     rid = obj.__dict__.get("resource_id")
     if rid is not None and "resource_id" not in updates:
-        updates = {"resource_id": obspy_rid(rid.id), **updates}
+        updates = {"resource_id": rid_for(obj, rid.id), **updates}
     target.__dict__.update(updates)
     rid = updates.get("resource_id")
     if rid is not None:

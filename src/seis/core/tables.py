@@ -1137,6 +1137,8 @@ def to_obspy(obj):
     obspy.Catalog or obspy.core.event.Event
         An ordinary ObsPy ``Catalog`` (an ``Event`` for one Event).
     """
+    if type(obj) is _frozen.Catalog:
+        return _frozen.thaw(obj)  # (what `to_catalog()` returns: not converted)
     return _frozen.thaw(_converted(obj, "obspy"))
 
 
@@ -1549,13 +1551,15 @@ def output_results(
     ``results`` attached, of the kind of ``source`` (see
     `check_input()`).
 
-    For an object input, results share unchanged objects with the input;
-    deepcopy to edit them. The new objects are attached to shallow copies
-    of the input's events, which (like the copy of the catalog) have lists
-    of their own; unchanged events are copied the same way. The input is
-    never changed. Objects of a changed event that had no resource id are
-    replaced by copies carrying the id the tables gave them, so new
-    objects can refer to them. A tables input gives tables. A single input
+    An ObsPy result is frozen (`seis.core._frozen`): the new objects are
+    attached to new events that share the unchanged objects of a frozen
+    input, whose unchanged events are shared as they are; an ordinary ObsPy
+    input is frozen (copied) first. A pydantic result has shallow copies of
+    the input's events, with lists of their own, sharing the unchanged
+    objects (deepcopy it to edit them). The input is never changed.
+    Objects of a changed event that had no resource id are replaced by
+    copies carrying the id the tables gave them, so new objects can refer
+    to them. A tables input gives tables. A single input
     Event gives an Event, of either object kind.
     """
     kind = check_input(source)
@@ -1847,7 +1851,7 @@ def _relinked(obj, lookup: dict):
         rid = d.get(name)
         target = None if rid is None else lookup[_REFERENCE_TARGETS[name]].get(rid.id)
         if target is not None and rid.get_referred_object() is not target:
-            changes[name] = _objects.obspy_rid(rid.id)
+            changes[name] = _objects.rid_for(obj, rid.id)
             _objects.obspy_bind(changes[name], target)
     for name, i, part in _parts(obj):
         new = _relinked(part, lookup)

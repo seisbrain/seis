@@ -21,7 +21,8 @@ from obspy.core.event import (
 )
 
 from seis import greens
-from seis.greens._source import event_source, tensor_from_planes
+from seis.core._mechanism import tensor_from_planes
+from seis.greens._source import event_source
 
 T = obspy.UTCDateTime(2020, 1, 1)
 

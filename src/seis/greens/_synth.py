@@ -755,7 +755,9 @@ def seismograms_arrays(
     origin_time : array_like of float, optional
         Origin time of each row's source (s, any clock); 0 if None.
     moment_tensor : array_like, optional
-        (rows, 6) or (6,): N·m, ObsPy's order Mrr, Mtt, Mpp, Mrt, Mrp, Mtp.
+        (rows, 6) or (6,): N·m, in QuakeML's r, t, p order Mrr, Mtt, Mpp,
+        Mrt, Mrp, Mtp, with r up, t south, p east
+        ([Conventions](../about/conventions.qmd#moment-tensors-and-forces)).
     force : array_like, optional
         (rows, 3) or (3,): N, east, north, up.
     group : array_like of int, optional
@@ -929,7 +931,7 @@ def basis_seismograms_arrays(
     back_azimuth : array_like of float, optional
         At each receiver (degrees); ``azimuth + 180`` if None.
     elements : sequence of str, optional
-        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
+        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
         for if None.
     source_time_function, duration, stf_sampling_rate : optional
@@ -1044,7 +1046,7 @@ def basis_seismograms(
     stations : obspy.Inventory or pandas.DataFrame
         As `seismograms()`.
     elements : sequence of str, optional
-        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
+        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
         for if None.
     source_time_function : str or array_like, optional

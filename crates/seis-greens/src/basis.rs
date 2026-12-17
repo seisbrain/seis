@@ -55,7 +55,7 @@ pub fn slot(name: &str) -> Option<usize> {
     COMPONENTS.iter().position(|c| *c == name)
 }
 
-/// A moment tensor in ObsPy's (GCMT's) order and coordinates,
+/// A moment tensor in QuakeML's r, t, p order and coordinates,
 /// ``[Mrr, Mtt, Mpp, Mrt, Mrp, Mtp]`` (r up, t south, p east), as a
 /// [`Tensor`] in x = north, y = east, z = down.
 pub fn from_rtp(m: &[f64; 6]) -> Tensor {

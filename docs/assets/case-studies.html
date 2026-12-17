@@ -76,18 +76,21 @@
     // Watches the study's own theme changes (set in onLoad)
     var studyWatch = null;
 
-    function syncTheme() {
+    // `always` (on load) applies the theme even when the study's body class
+    // already matches: with storage blocked, Quarto stops before it switches
+    // the stylesheets, and a light-classed study keeps the dark one
+    function syncTheme(always) {
       // The frame may be navigating away: then its window is no longer doc's
       var win = studyWindow();
       if (!win) return;
       var dark = pageIsDark();
-      if (doc.body.classList.contains("quarto-dark") === dark) return;
+      var differs = doc.body.classList.contains("quarto-dark") !== dark;
       try {
         if (typeof win.seisStudyTheme === "function") {
           // Applies the theme without storing it: the studies site keeps the
           // theme its reader chose there (or none, and follows the OS)
-          win.seisStudyTheme(dark);
-        } else if (typeof win.quartoToggleColorScheme === "function") {
+          if (differs || always === true) win.seisStudyTheme(dark);
+        } else if (differs && typeof win.quartoToggleColorScheme === "function") {
           win.quartoToggleColorScheme();  // a study page built before seisStudyTheme
         }
       } catch (err) {
@@ -235,7 +238,7 @@
       fallback.hidden = true;
       frame.hidden = false;
       doc.documentElement.style.overflowY = "hidden";
-      syncTheme();
+      syncTheme(true);
       fit();
       frame.classList.add("is-ready");
       var win = frame.contentWindow;

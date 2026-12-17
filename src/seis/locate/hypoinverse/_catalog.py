@@ -609,9 +609,8 @@ READING_COLUMNS = (
     "distance",  # m
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical
+    "delay",  # s, the station delay; the arrival's time_correction where not 0
 )
-# Optional: "delay", the station delay of the reading (s), the arrival's
-# time_correction.
 
 
 def _comments(s: dict, k: int) -> tuple[str, ...]:
@@ -726,9 +725,10 @@ def results(
     else ``"from location"``; no uncertainty for a parameter Hypoinverse
     did not solve for, `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
-    picks (residual, weight, distance in degrees, azimuth and takeoff
-    angle), quality (phase and station counts of the arrivals, those with
-    a weight above 0 as used; RMS, gap and closest distance in degrees)
+    picks (residual, weight, distance in degrees, azimuth, takeoff angle
+    and the station delay as ``time_correction``, none where 0), quality
+    (phase and station counts of the arrivals, those with a weight above 0
+    as used; RMS, gap and closest distance in degrees)
     and comments with the model depth, depth datum, principal errors,
     remark and quality letter (`quality_columns()` reads them back).
     ``pick_rows``, where known, are the rows of ``inputs.picks`` of the
@@ -757,6 +757,7 @@ def results(
     origin = row_of[np.asarray(r["event"], dtype=np.int64)]
     assert (origin >= 0).all(), "readings of events without a solution"
     weight = np.asarray(r["weight"], dtype=np.float64)
+    delay = np.asarray(r["delay"], dtype=np.float64)
     used = ~(weight <= 0.0)  # an unknown weight counts as used
     net = np.asarray(r["network"], dtype=object)
     sta = np.asarray(r["station"], dtype=object)
@@ -810,18 +811,9 @@ def results(
         distance=metres_to_degrees(r["distance"]),
         azimuth=np.asarray(r["azimuth"], dtype=np.float64),
         takeoff_angle=np.asarray(r["takeoff"], dtype=np.float64),
-        **_time_correction(r),
+        time_correction=np.where(delay != 0.0, delay, np.nan),
     )
     return {"origins": origins, "arrivals": arrivals}
-
-
-def _time_correction(readings: dict) -> dict:
-    """The arrivals' ``time_correction``: the station delay of each reading
-    (its ``delay``, s), NaN where 0; nothing without the column."""
-    if "delay" not in readings:
-        return {}
-    delay = np.asarray(readings["delay"], dtype=np.float64)
-    return {"time_correction": np.where(delay != 0.0, delay, np.nan)}
 
 
 def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:

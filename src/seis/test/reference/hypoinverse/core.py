@@ -385,7 +385,7 @@ def _results(
         "quality": [""] * len(sols),
     }
     picks = inputs.picks
-    readings = {c: [] for c in (*_catalog.READING_COLUMNS, "delay")}
+    readings = {c: [] for c in _catalog.READING_COLUMNS}
     for e, res in zip(events, sols, strict=True):
         for ph in res.phases:
             key = (

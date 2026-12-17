@@ -61,7 +61,7 @@ settings! { mwcs::Params {
 } }
 
 settings! { wcc::Params {
-    lag_window, side as SideName, window_length, window_step, fit_intercept,
+    lag_window, side as SideName, window_length, window_step, max_dvv, fit_intercept,
 } }
 
 settings! { dtw::Params {
@@ -175,8 +175,8 @@ fn mwcs_py<'py>(
 
 /// dv/v by WCC. Returns a dict of ``dvv``, ``dvv_error``, ``intercept``,
 /// ``cc``, ``n_windows`` and ``status`` (one per current trace),
-/// ``window_lag`` (one per window) and ``delay`` and ``window_cc``
-/// (traces x windows).
+/// ``window_lag`` (one per window) and ``delay``, ``window_cc``,
+/// ``at_bound`` and ``used`` (traces x windows).
 #[pyfunction(name = "wcc")]
 #[pyo3(signature = (reference, current, sampling_rate, start_lag, _debug_input_addresses=false, **params))]
 fn wcc_py<'py>(
@@ -194,7 +194,7 @@ fn wcc_py<'py>(
     let input = w.input(&mut a, sampling_rate, start_lag)?;
     let m = detach(py, || wcc(&input, &p))?.map_err(value_error)?;
     let out = columns!(py, m; dvv, dvv_error, intercept, cc, n_windows, status,
-        window_lag, array delay, array window_cc)
+        window_lag, array delay, array window_cc, array at_bound, array used)
     .into_dict();
     a.attach(&out)?;
     Ok(out)

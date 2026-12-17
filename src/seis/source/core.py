@@ -1204,7 +1204,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
         ``me`` the value with ``<name>_lower`` and ``<name>_upper``
         (distances to the ends of its interval) and ``<name>_count``
-        (fits averaged: one per instrument, as in SourceSpec), and
+        (fits averaged: one per instrument, as in SourceSpec; which ones,
+        `averaged_fits()`), and
         ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
         stations among the fits averaged, the magnitudes' station count),
         and ``n_iqr`` (the outlier limit, ``inf`` for none, which
@@ -1238,17 +1239,68 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     return out
 
 
+def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
+    """
+    Which fits `source_parameters()` averages, parameter by parameter.
+
+    A fit can enter the average of one parameter and not another's: the
+    outliers are found per parameter, and a fit without an interval is
+    left out where others have one. Count the instruments, channels or
+    stations behind each average from this table.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        The table of `fit_spectra()`.
+    n_iqr : float, optional
+        Outlier limit in interquartile ranges, as in `source_parameters()`
+        (default 1.5); ``numpy.inf`` keeps every fit.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``fits`` (a copy, same rows and index) with a bool column
+        ``<name>_used`` for each parameter averaged, ``mw``, ``m0``,
+        ``fc``, ``t_star``, ``radius``, ``stress_drop``,
+        ``quality_factor``, ``energy`` and ``apparent_stress``: whether the
+        fit has a weight in its event's average (``energy_used`` is also
+        Me's). Fits with a status other than 0 are used by none.
+
+    Examples
+    --------
+    >>> import seis.source as asrc
+    >>> from seis import examples
+    >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
+    >>> spec = asrc.spectra(data.catalog, data.stream)
+    >>> fits = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    >>> used = asrc.averaged_fits(fits)
+    >>> counts = asrc.source_parameters(fits)
+    >>> int(used["fc_used"].sum()) == int(counts["fc_count"].iloc[0])
+    True
+    """
+    good, _, weights = _averages(fits, _n_iqr(n_iqr))
+    out = fits.copy()
+    rows = good["_row"].to_numpy(dtype=np.int64)
+    for name, _ in _AVERAGED:
+        used = np.zeros(len(fits), dtype=bool)
+        used[rows] = weights[name] > 0
+        out[f"{name}_used"] = used
+    return out
+
+
 def _averages(fits: pd.DataFrame, k: float | None):
     """
-    The good fits of ``fits`` (status 0) in event order, the table of
-    `source_parameters()` without its ``n_iqr`` column, and each good
-    fit's weight in its event's ``mw`` and ``energy`` averages.
+    The good fits of ``fits`` (status 0) in event order, with ``_row``,
+    their position in ``fits``; the table of `source_parameters()` without
+    its ``n_iqr`` column; and each good fit's weight in its event's
+    average of each parameter.
     """
     required = ("event_id", "network", "station", "status", "mw")
     missing = [c for c in required if c not in fits.columns]
     if missing:
         raise ValueError(f"fits must be a table of fit_spectra(); missing {missing}")
-    good = fits[fits["status"].to_numpy() == 0]
+    keep = np.flatnonzero(fits["status"].to_numpy() == 0)
+    good = fits.iloc[keep].assign(_row=keep)
     order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
     good = good.iloc[order].reset_index(drop=True)
     codes, events = pd.factorize(good["event_id"])
@@ -1287,8 +1339,8 @@ def _averages(fits: pd.DataFrame, k: float | None):
         out[f"{name}_lower"] = s["lower"]
         out[f"{name}_upper"] = s["upper"]
         out[f"{name}_count"] = s["n"]
+        weights[name] = s["weight"]
         if name in ("mw", "energy"):
-            weights[name] = s["weight"]
             out[f"{name}_stations"] = stations(s["weight"] > 0)
     er = out["energy"].to_numpy()
     me = energy_magnitude(er)

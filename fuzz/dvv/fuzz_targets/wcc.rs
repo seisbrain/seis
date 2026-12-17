@@ -18,6 +18,7 @@ fuzz_target!(|data: &[u8]| {
         window_length: Some(b.f64(0.1, 10.0)),
         window_step: b.bool().then(|| b.f64(0.01, 5.0)),
         fit_intercept: b.bool(),
+        max_dvv: if b.bool() { f64::INFINITY } else { b.f64(0.001, 10.0) },
     };
     let input = Input {
         reference: c.reference.view(),
@@ -29,6 +30,10 @@ fuzz_target!(|data: &[u8]| {
         check(c.current.nrows(), &out.dvv, &out.dvv_error, &out.status);
         for cc in out.window_cc.iter().filter(|v| !v.is_nan()) {
             assert!((-1.0..=1.0).contains(cc));
+        }
+        // A window is fitted only with a finite delay inside the bound.
+        for ((&used, &at_bound), &delay) in out.used.iter().zip(&out.at_bound).zip(&out.delay) {
+            assert!(!used || (!at_bound && delay.is_finite()));
         }
     }
 });

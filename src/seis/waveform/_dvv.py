@@ -565,6 +565,7 @@ def wcc_arrays(
     side: str | None = None,
     window_length: float | None = None,
     window_step: float | None = None,
+    max_dvv: float | None = None,
     fit_intercept: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
@@ -590,6 +591,8 @@ def wcc_arrays(
         As for `wcc()`.
     window_length, window_step : float
         As for `wcc()`.
+    max_dvv : float
+        As for `wcc()`.
     fit_intercept : bool
         As for `wcc()`.
 
@@ -600,7 +603,11 @@ def wcc_arrays(
         ``cc``, ``n_windows`` and ``status`` (`DVV_STATUS`). Per window:
         ``window_lag`` (s). Per current trace and window (2-D): ``delay``
         (s, positive when the current waveform arrives later; NaN for a
-        window without a positive correlation) and ``window_cc``.
+        window without a positive correlation), ``window_cc``,
+        ``at_bound`` (bool, the delay lies beyond the window's search
+        bound, ``max_dvv`` times ``window_lag``, so the peak within it sits
+        at the bound) and ``used`` (bool, the window was fitted: a finite
+        delay not ``at_bound``, of a measured trace).
 
     Raises
     ------
@@ -610,9 +617,9 @@ def wcc_arrays(
 
     Notes
     -----
-    ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through each
-    window's ``delay`` $y$ (s) at its ``window_lag`` $t$ (s), and
-    ``intercept`` is $a$; see `wcc()`.
+    ``dvv`` is $-b$ for the least-squares line $y = a + b\,t$ through the
+    ``delay`` $y$ (s) of each ``used`` window at its ``window_lag`` $t$
+    (s), and ``intercept`` is $a$; see `wcc()`.
     """
     params = DVV_DEFAULTS["wcc"].collect(locals(), _NAMES["wcc"])
     return _arrays(
@@ -635,6 +642,7 @@ def wcc(
     side: str | None = None,
     window_length: float | None = None,
     window_step: float | None = None,
+    max_dvv: float | None = None,
     fit_intercept: bool | None = None,
 ) -> pd.DataFrame:
     r"""
@@ -643,9 +651,10 @@ def wcc(
     The lag window is cut into windows of ``window_length``,
     ``window_step`` apart. In each, the delay of the current waveform is
     the lag of the largest positive value of the cross-correlation of the
-    detrended, Hann-tapered windows (Snieder et al., 2002), refined between
-    samples by a cosine through the peak and its neighbours; dv/v is minus
-    the slope of the delays against lag (least squares).
+    detrended, Hann-tapered windows (Snieder et al., 2002) within
+    ``max_dvv`` times the window's central lag, refined between samples by
+    a cosine through the peak and its neighbours; dv/v is minus the slope
+    of the delays against lag (least squares).
 
     Parameters
     ----------
@@ -663,6 +672,13 @@ def wcc(
         Length of the moving windows (s), required.
     window_step : float, optional
         Step between windows (s); half ``window_length`` by default.
+    max_dvv : float, default 0.1
+        The largest ``|dv/v|`` sought: each window's delay is searched
+        within ``max_dvv`` times its central lag (``inf``: every lag of the
+        window), and a window whose delay exceeds that bound is not
+        fitted. Set it to the largest change you expect, as for
+        `stretching()`; it keeps windows from jumping to a peak a whole
+        period away (cycle skipping).
     fit_intercept : bool, default True
         Fit the delays with an intercept, or through the origin.
 
@@ -672,7 +688,8 @@ def wcc(
         One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
         ``dvv_error`` (the standard error of the slope), ``intercept`` (s),
         ``cc`` (the mean coefficient of the fitted windows), ``n_windows``
-        and ``status`` (`DVV_STATUS`).
+        (fitted) and ``status`` (`DVV_STATUS`). `wcc_arrays()` also gives
+        each window's delay, coefficient and whether it was fitted.
 
     Warns
     -----
@@ -683,7 +700,10 @@ def wcc(
     -----
     A window's delay is ambiguous by whole periods once it exceeds half a
     period (cycle skipping), so WCC, like MWCS, suits delays smaller than
-    that across the lag window.
+    that across the lag window. The search bound $\beta_k$ of window $k$ is
+    ``max_dvv`` times its central lag $|t_k|$; a window whose delay exceeds
+    it (``at_bound`` in `wcc_arrays()`) is left out of the fit, as `mwcs()`
+    leaves out windows whose delay exceeds ``max_dvv`` times their lag.
 
     With $\tilde r$ and $\tilde u$ the tapered windows $k$ of the reference
     and the current trace,
@@ -694,11 +714,12 @@ def wcc(
     \delta t_k = a + b\,t_k, \qquad \frac{\mathrm{d}v}{v} = -b,
     $$
 
-    where $\tau$ (s) runs over whole samples before the refinement, $t_k$
-    is the window's central lag (s) and the line is fitted by least
-    squares; ``window_cc`` is
-    $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$, clamped to
-    $[-1, 1]$. See
+    where $\tau$ (s) runs over the whole samples up to
+    $\lfloor \beta_k f_s \rfloor + 1$ in size before the refinement ($f_s$ the
+    sampling rate), $t_k$ is the window's central lag (s) and the line is
+    fitted by least squares through the windows not at the bound;
+    ``window_cc`` is $R_k(\delta t_k)/\sqrt{\sum \tilde r^2 \sum \tilde u^2}$,
+    clamped to $[-1, 1]$. See
     [About waveform processing](../about/waveform.qmd#method).
 
     Examples

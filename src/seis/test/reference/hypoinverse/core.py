@@ -42,6 +42,7 @@ def write_inputs(
     *,
     trials_on_terminator: bool,
     fix_depth: bool,
+    delays: dict | None = None,
 ) -> dict:
     """
     Write the station, crust and phase files for a run into ``workdir``.
@@ -54,8 +55,11 @@ def write_inputs(
 
     The station file has a line for each picked channel, with coordinates
     looked up in ``stations`` here, not taken from the port's station table,
-    so that the oracle checks the port's station handling.
+    so that the oracle checks the port's station handling, and with the
+    ``delays`` (``_catalog.check_delays()``) as the station's delays of
+    both crust models.
     """
+    delays = delays or {}
     write_crh(os.path.join(workdir, "seis_p.crh"), velocity_model, "P")
     write_crh(os.path.join(workdir, "seis_s.crh"), velocity_model, "S")
 
@@ -70,7 +74,14 @@ def write_inputs(
         station_lines.append(
             # the receiver's elevation, as the port gives it
             station_line(
-                sta, net, cha, loc, c.latitude, c.longitude, c.elevation - c.depth
+                sta,
+                net,
+                cha,
+                loc,
+                c.latitude,
+                c.longitude,
+                c.elevation - c.depth,
+                delays=(delays.get((sta, "P"), 0.0),) * 2,
             )
         )
     phase_text = []
@@ -193,6 +204,7 @@ def locate(
     min_stations: int | None = None,
     reading_error: float | None = None,
     weight_thresholds: Sequence[float] | None = None,
+    delays: Sequence[tuple[str, str, float]] | None = None,
     commands: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
@@ -238,6 +250,13 @@ def locate(
     weight_thresholds
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned, as in `seis.locate.hypoinverse.locate()`.
+    delays
+        Station delays ``(station, phase, delay s)``, as in
+        `seis.locate.hypoinverse.locate()`, written to the station file to
+        the hundredth of a second. A station's P and S delays must be
+        equal (``ValueError`` otherwise): with a separate S model
+        (``SAL``) the original locates S readings with the P model's delay
+        set and only lists the S model's (``hyloc.for``, ``hylst.for``).
     commands
         Extra Hypoinverse commands (e.g. ``["DIS 4 50 1 3"]``) appended to the
         command file before locating.
@@ -259,6 +278,14 @@ def locate(
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     min_stations = int(DEFAULTS.value("min_stations", min_stations))
     reading_error = float(DEFAULTS.value("reading_error", reading_error))
+    station_delays = _catalog.check_delays(DEFAULTS.value("delays", delays))
+    for station, _ in station_delays:
+        p, s = (station_delays.get((station, ph), 0.0) for ph in ("P", "S"))
+        if p != s:
+            raise ValueError(
+                f"delays: the original applies a station's P delay to its S "
+                f"readings; {station} has P {p:g} s and S {s:g} s"
+            )
     inputs = _catalog.collect(
         catalog,
         stations,
@@ -282,6 +309,7 @@ def locate(
             velocity_model,
             trials_on_terminator=trials_on_terminator,
             fix_depth=fix_depth,
+            delays=station_delays,
         )
         with open(os.path.join(wd, "seis.hyp"), "w") as fh:
             fh.write(
@@ -319,7 +347,9 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
     """
     The origin and arrival rows (`seis.locate.hypoinverse._catalog.results()`)
     of the archive events ``located`` (event row: archive event), their
-    readings matched to the picks. The archive's km become metres here.
+    readings matched to the picks, with the station delays the archive
+    lists (to the hundredth of a second). The archive's km become metres
+    here.
     """
     events = sorted(located)
     sols = [located[e] for e in events]
@@ -362,9 +392,9 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
                 "" if ph.location == "--" else ph.location,
                 ph.channel,
             )
-            for phase, time, resid, weight in (
-                ("P", ph.p_time, ph.p_residual, ph.p_weight),
-                ("S", ph.s_time, ph.s_residual, ph.s_weight),
+            for phase, time, resid, weight, delay in (
+                ("P", ph.p_time, ph.p_residual, ph.p_weight, ph.p_delay),
+                ("S", ph.s_time, ph.s_residual, ph.s_weight, ph.s_delay),
             ):
                 row = pick_rows.get((e + 1, *key, phase))
                 if time is None or row is None:
@@ -381,6 +411,7 @@ def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
                     ("distance", ph.distance_km * 1000.0),
                     ("azimuth", ph.azimuth),
                     ("takeoff", ph.takeoff),
+                    ("delay", delay),
                 ):
                     readings[column].append(value)
     return _catalog.results(inputs, solutions, readings)

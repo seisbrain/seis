@@ -18,12 +18,12 @@ reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2, correlation=Tr
 ```{python}
 import seis.waveform as wf
 
-lags = dict(zero_lag="center", side="both", lag_window=(10.0, 60.0))
+lags = dict(zero_lag="center", side="both", lag_window=(10.0, 60.0), max_dvv=0.02)
 stretched = wf.stretching(reference, current, freqmin=0.5, freqmax=2.0, **lags)
 stretched
 ```
 
-Each method returns one row per current trace and takes the same lag window:
+Each method returns one row per current trace and takes the same lag window and `max_dvv`:
 
 ```{python}
 import pandas as pd
@@ -32,7 +32,7 @@ tables = {
     "stretching": stretched,
     "mwcs": wf.mwcs(reference, current, window_length=10.0, freqmin=0.5, freqmax=2.0, **lags),
     "wcc": wf.wcc(reference, current, window_length=10.0, **lags),
-    "dtw": wf.dtw(reference, current, max_dvv=0.02, b=10, **lags),
+    "dtw": wf.dtw(reference, current, b=10, **lags),
 }
 pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth).round(4)
 ```
@@ -42,6 +42,7 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 | `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
 | `lag_window` | `(min_lag, max_lag)` in seconds: the coda after the direct waves and before the noise |
 | `side` | `"causal"` (default), `"acausal"`, or `"both"` sides of a correlation function |
+| `max_dvv` | the largest change you expect (default 0.1): the stretching search; MWCS's and WCC's per-window delays, within `max_dvv` times each window's lag; DTW's shifts, within `max_dvv` times the largest lag |
 
 : Lag keywords {tbl-colwidths="[18,82]"}
 
@@ -53,7 +54,7 @@ The reference and the current traces must have the same sampling rate and number
 |---|---|
 | `wf.stretching` | small changes, the same over the lag window, on broadband codas |
 | `wf.mwcs` | delays in a chosen frequency band, as in MSNoise; the per-window delays show whether the change is the same at all lags |
-| `wf.wcc` | per-window delays in the time domain, without choosing a band |
+| `wf.wcc` | per-window delays in the time domain, without choosing a band; set `max_dvv` so that no window jumps a period |
 | `wf.dtw` | large or lag-dependent changes: the warping path follows delays of more than half a period, where window methods skip cycles; `b` smooths it (it follows `|dv/v|` up to `1 / b`) |
 
 : Which method when {tbl-colwidths="[18,82]"}
@@ -74,3 +75,21 @@ out = wf.mwcs_arrays(reference.data, data, rate, start_lag=-80.0, window_length=
 pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
               "used": out["used"][0]}).round(4).head()
 ```
+
+WCC takes each window's correlation peak within `max_dvv` times its lag. Too wide a bound lets a window jump to a peak a whole period away (cycle skipping), which can flip the sign of dv/v at a high `cc`; a window whose delay exceeds the bound is flagged `at_bound` and not fitted. Before stacking dv/v over days or station pairs, check each trace's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (more than about a quarter period is a skipped cycle):
+
+```{python}
+out = wf.wcc_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+                    lag_window=(10.0, 60.0), side="both", max_dvv=0.02)
+line = out["intercept"][:, None] - out["dvv"][:, None] * out["window_lag"]
+used = out["used"]
+pd.DataFrame({
+    "dvv": out["dvv"],
+    "n_windows": out["n_windows"],
+    "at_bound": out["at_bound"].sum(axis=1),
+    "lowest_cc": np.where(used, out["window_cc"], np.inf).min(axis=1),
+    "off_line": np.where(used, np.abs(out["delay"] - line), 0.0).max(axis=1),  # s
+}).round(4)
+```
+
+Drop or down-weight the traces with few fitted windows, a low coefficient or a window off the line, rather than weighting by `cc` alone.

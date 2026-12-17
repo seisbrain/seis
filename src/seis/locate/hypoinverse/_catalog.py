@@ -104,6 +104,47 @@ def check_thresholds(thresholds) -> np.ndarray:
     return limits
 
 
+#: The largest station delay (s) in size, the engine's ``MAX_DELAY``.
+MAX_DELAY = 3600.0
+
+
+def check_delays(delays) -> dict[tuple[str, str], float]:
+    """
+    ``delays``, a sequence of ``(station, phase, delay s)``, as a mapping
+    from ``(station, phase)`` to the delay, checked (``ValueError``): a
+    station code, phase ``"P"`` or ``"S"``, a finite delay at most
+    `MAX_DELAY` in size, and each station and phase once.
+    """
+    if isinstance(delays, str) or not isinstance(delays, Sequence):
+        raise ValueError(
+            f"delays must be a sequence of (station, phase, delay s), not {delays!r}"
+        )
+    out: dict[tuple[str, str], float] = {}
+    for entry in delays:
+        try:
+            if isinstance(entry, str):
+                raise TypeError
+            station, phase, value = entry
+            value = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(
+                f"delays: each entry is (station, phase, delay s), not {entry!r}"
+            ) from None
+        if not isinstance(station, str) or not station:
+            raise ValueError(f"delays: the station must be a code, not {station!r}")
+        if not isinstance(phase, str) or phase not in PHASE_CODES:
+            raise ValueError(f"delays: the phase must be 'P' or 'S', not {phase!r}")
+        if not (np.isfinite(value) and abs(value) <= MAX_DELAY):
+            raise ValueError(
+                f"delays: the delay of {station} {phase} must be finite and at most "
+                f"{MAX_DELAY:g} s in size, not {value!r}"
+            )
+        if (station, phase) in out:
+            raise ValueError(f"delays: {station} {phase} is given twice")
+        out[station, phase] = value
+    return out
+
+
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
     """
     Hypoinverse weight codes of pick uncertainties.
@@ -314,6 +355,33 @@ class Inputs:
         c[1:] = 100.0 * (t[1:] - 60.0 * np.floor(t[:-1] / 60.0))
         lo, hi = _hyp.CARD_CENTISECONDS
         return ~(after_p & (c > lo - 0.5) & (c < hi + 0.5))
+
+    def delays(self, delays: dict[tuple[str, str], float]) -> dict:
+        """
+        The station delays of `check_delays()`'s mapping for
+        ``locate_arrays``: ``station_p_delay`` and ``station_s_delay`` of
+        every station row by its station code (0 where not given); none
+        without delays, which leaves Hypoinverse's own S delays.
+        ``ValueError`` for a delayed station code that several networks
+        use: a delay belongs to one place.
+        """
+        if not delays:
+            return {}
+        st = self.stations
+        networks = st.groupby("station")["network"].unique()
+        for code in sorted({code for code, _ in delays} & set(networks.index)):
+            if len(networks[code]) > 1:
+                raise ValueError(
+                    f"delays: station {code} is in networks "
+                    f"{', '.join(sorted(networks[code]))}; a delay names one station"
+                )
+        codes = st["station"].to_numpy(dtype=object)
+        return {
+            f"station_{phase.lower()}_delay": np.array(
+                [delays.get((code, phase), 0.0) for code in codes], dtype=np.float64
+            )
+            for phase in PHASE_CODES
+        }
 
     @property
     def station_site(self) -> np.ndarray:
@@ -553,6 +621,7 @@ READING_COLUMNS = (
     "distance",  # m
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical
+    "delay",  # s, the station delay; the arrival's time_correction where not 0
 )
 
 
@@ -668,9 +737,10 @@ def results(
     else ``"from location"``; no uncertainty for a parameter Hypoinverse
     did not solve for, `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
-    picks (residual, weight, distance in degrees, azimuth and takeoff
-    angle), quality (phase and station counts of the arrivals, those with
-    a weight above 0 as used; RMS, gap and closest distance in degrees)
+    picks (residual, weight, distance in degrees, azimuth, takeoff angle
+    and the station delay as ``time_correction``, none where 0), quality
+    (phase and station counts of the arrivals, those with a weight above 0
+    as used; RMS, gap and closest distance in degrees)
     and comments with the model depth, depth datum, principal errors,
     remark and quality letter (`quality_columns()` reads them back).
     ``pick_rows``, where known, are the rows of ``inputs.picks`` of the
@@ -699,6 +769,7 @@ def results(
     origin = row_of[np.asarray(r["event"], dtype=np.int64)]
     assert (origin >= 0).all(), "readings of events without a solution"
     weight = np.asarray(r["weight"], dtype=np.float64)
+    delay = np.asarray(r["delay"], dtype=np.float64)
     used = ~(weight <= 0.0)  # an unknown weight counts as used
     net = np.asarray(r["network"], dtype=object)
     sta = np.asarray(r["station"], dtype=object)
@@ -752,6 +823,7 @@ def results(
         distance=metres_to_degrees(r["distance"]),
         azimuth=np.asarray(r["azimuth"], dtype=np.float64),
         takeoff_angle=np.asarray(r["takeoff"], dtype=np.float64),
+        time_correction=np.where(delay != 0.0, delay, np.nan),
     )
     return {"origins": origins, "arrivals": arrivals}
 
@@ -773,6 +845,7 @@ __all__ = [
     "SOLUTION_COLUMNS",
     "STATUS",
     "Inputs",
+    "check_delays",
     "check_thresholds",
     "collect",
     "layered_model",

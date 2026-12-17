@@ -707,3 +707,112 @@ def test_depth_type_is_operator_assigned_only_where_held(dataset):
     assert (held["depth_type"] == "operator assigned").all()
     assert (moved["model_depth"] != 9000.0).all()
     assert (moved["depth_type"] == "from location").all()
+
+
+def _delayed(catalog, delays):
+    """``catalog`` with each pick later by its station and phase's delay."""
+    out = catalog.copy()
+    for event in out:
+        for pick in event.picks:
+            key = (pick.waveform_id.station_code, pick.phase_hint)
+            pick.time += delays.get(key, 0.0)
+    return out
+
+
+def test_station_delays_cancel_late_picks(dataset):
+    # Picks made late by station delays, located with those delays, give the
+    # locations of the original picks, and each arrival carries its delay.
+    stations = sorted(
+        {p.waveform_id.station_code for e in dataset.catalog for p in e.picks}
+    )
+    delays = {
+        **{(s, "P"): 0.05 * (k % 4) for k, s in enumerate(stations)},
+        **{(s, "S"): 0.15 * (k % 3) for k, s in enumerate(stations)},
+    }
+    late = _delayed(dataset.catalog, delays)
+    entries = [(s, p, d) for (s, p), d in delays.items()]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        plain = locate(dataset.catalog, dataset.inventory, dataset.model)
+        corrected = locate(late, dataset.inventory, dataset.model, delays=entries)
+        biased = locate(late, dataset.inventory, dataset.model)
+    for a, b, c in zip(plain, corrected, biased, strict=True):
+        o, r, x = a.preferred_origin(), b.preferred_origin(), c.preferred_origin()
+        assert horizontal(o, r) < 1.0 and abs(o.depth - r.depth) < 1.0
+        assert abs(o.time - r.time) < 1e-6
+        # Without the delays the late picks do not fit.
+        assert x.quality.standard_error > o.quality.standard_error + 0.02
+        picks = {str(p.resource_id): p for p in b.picks}
+        for arrival in r.arrivals:
+            pick = picks[str(arrival.pick_id)]
+            delay = delays[pick.waveform_id.station_code, arrival.phase]
+            if delay:
+                assert arrival.time_correction == pytest.approx(delay)
+            else:
+                assert arrival.time_correction is None
+        assert all(arr.time_correction is None for arr in o.arrivals)
+
+
+def test_station_delays_only_where_listed(dataset):
+    # A P delay leaves the station's S undelayed, and unknown stations are
+    # ignored.
+    cat = locate(
+        dataset.catalog,
+        dataset.inventory,
+        dataset.model,
+        delays=[("S000", "P", 0.2), ("NOPE", "S", 1.0)],
+    )
+    tables = T.to_tables(cat)
+    arrivals = tables.arrivals.merge(
+        tables.picks[["resource_id", "station"]].rename(
+            columns={"resource_id": "pick_id"}
+        ),
+        on="pick_id",
+    )
+    preferred = tables.origins.loc[tables.origins["preferred"], "resource_id"]
+    arrivals = arrivals[arrivals["origin_id"].isin(preferred)]
+    delayed = arrivals[arrivals["time_correction"].notna()]
+    assert len(delayed) > 0
+    assert set(zip(delayed["station"], delayed["phase"], strict=True)) == {
+        ("S000", "P")
+    }
+    assert DEFAULTS["delays"] == ()
+
+
+@pytest.mark.parametrize(
+    "delays, match",
+    [
+        ("S000 P 0.1", "a sequence of"),
+        ([("S000", "P")], "each entry is"),
+        ([("S000", "P", "late")], "each entry is"),
+        ([("", "P", 0.1)], "station must be a code"),
+        ([("S000", "Pg", 0.1)], "phase must be 'P' or 'S'"),
+        ([("S000", "P", np.nan)], "must be finite"),
+        ([("S000", "S", 4000.0)], "at most 3600 s"),
+        ([("S000", "P", 0.1), ("S000", "P", 0.2)], "given twice"),
+        (["AP1"], "each entry is"),
+        ([("S000", "P", 10**400)], "each entry is"),
+        ([("S000", ["P"], 0.1)], "phase must be 'P' or 'S'"),
+    ],
+)
+def test_bad_station_delays(dataset, delays, match):
+    with pytest.raises(ValueError, match=match):
+        locate(dataset.catalog, dataset.inventory, dataset.model, delays=delays)
+
+
+def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
+    # A delay belongs to one place: a station code that two networks use
+    # among the picked stations is ambiguous.
+    cat = dataset.catalog.copy()
+    for pick in cat[0].picks:
+        if pick.waveform_id.station_code == "S001":
+            pick.waveform_id.network_code = "XY"
+    inv = dataset.inventory.copy()
+    net = inv[0].copy()
+    net.code = "XY"
+    net.stations = [s for s in net.stations if s.code == "S001"]
+    inv.networks.append(net)
+    with pytest.raises(ValueError, match="station S001 is in networks XX, XY"):
+        locate(cat, inv, dataset.model, delays=[("S001", "P", 0.1)])
+    # Other stations' delays are fine.
+    locate(cat, inv, dataset.model, delays=[("S002", "P", 0.1)])

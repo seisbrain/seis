@@ -122,6 +122,53 @@ spread = depths.max(axis=1) - depths.min(axis=1)
 print(f"largest spread {spread.max():.0f} m")
 ```
 
+## Check station residuals {#station-residuals}
+
+A 1D model leaves out structure under the stations, such as slow sediments in a basin. The picks at those stations come late by the same amount for every event, and a location absorbs them by moving the hypocentre: depths can be off by kilometres at a small RMS. Look at each station's median residual: large residuals of one sign, often at the closest stations and larger for S, are station delays the model misses. Here two stations read late (a simulation):
+
+```{python}
+late = {"S012": (0.25, 0.45), "S013": (0.30, 0.55)}  # P and S delays (s)
+slow = ex.catalog.copy()
+for event in slow:
+    for pick in event.picks:
+        if (code := pick.waveform_id.station_code) in late:
+            p_delay, s_delay = late[code]
+            pick.time += s_delay if pick.phase_hint == "S" else p_delay
+
+
+def station_residuals(catalog):
+    """Residuals of the preferred origins' arrivals, with their station."""
+    tables = core.to_tables(catalog)
+    preferred = tables.origins.loc[tables.origins["preferred"], "resource_id"]
+    arrivals = tables.arrivals[tables.arrivals["origin_id"].isin(preferred)]
+    picks = tables.picks[["resource_id", "station"]]
+    return arrivals.merge(picks.rename(columns={"resource_id": "pick_id"}))
+
+
+def depth_error(catalog):
+    """Largest depth error (m) against the example's truth."""
+    table = hypo.origin_table(catalog).query("preferred")
+    return abs(table["depth"].to_numpy() - ex.truth["depth"].to_numpy()).max()
+
+
+first = hypo.locate(slow, ex.inventory, ex.model)
+print(f"largest depth error {depth_error(first):.0f} m")
+residuals = station_residuals(first)
+residuals.groupby(["phase", "station"])["time_residual"].median().unstack().round(2)
+```
+
+The residuals at the biased locations are smaller than the delays, as the locations took up part of them, so they cannot serve as the delays. Measure the delays on events whose locations you trust (here the catalog's depths, held with `fix_depth`), and pass them as `delays`, `(station, phase, delay s)`:
+
+```{python}
+held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True)
+terms = station_residuals(held).groupby(["station", "phase"])["time_residual"].median()
+delays = [(station, phase, d) for (station, phase), d in terms.items()]
+corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays)
+print(f"largest depth error {depth_error(corrected):.0f} m")
+```
+
+Each arrival's `time_correction` is its delay (none where 0). Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
+
 ## Locate sources near or above the stations {#depth-datum}
 
 A layered or table model (not a gradient model, CRL or CRV, whose depths are below sea level) has no absolute elevation: its top is hung at each event's depth datum, the mean elevation of the closest stations (at or above `min_datum_elevation`), and the stations sit on it (station delays stand in for elevation corrections). So shifting every layer of the model changes nothing, and no source can be shallower than `-depth_datum` m below sea level:

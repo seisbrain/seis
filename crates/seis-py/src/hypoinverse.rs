@@ -23,7 +23,7 @@ use std::sync::Arc;
 use numpy::ndarray::{Array2, ArrayView1, ArrayView2};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyTuple};
 use rayon::prelude::*;
 use seis_hypoinverse::formats::{
     self, ArchiveEvent, ArchiveHeader, ArchivePhase, ArchiveReading, ArchiveTerminator,
@@ -458,14 +458,15 @@ const DEFAULT_VP_VS: f64 = 1.73;
 const WEIGHT_THRESHOLDS: [f64; 4] = [0.05, 0.1, 0.2, 0.4];
 
 /// ``DEFAULTS``: the settings of :func:`defaults`, the S model defaults
-/// ``vp_vs`` and ``s_offset``, and the catalog API's ``use_catalog_trial``
-/// and ``weight_thresholds``.
+/// ``vp_vs`` and ``s_offset``, and the catalog API's ``use_catalog_trial``,
+/// ``weight_thresholds`` and ``delays`` (none).
 fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let out = defaults(py, false)?;
     out.set_item("vp_vs", DEFAULT_VP_VS)?;
     out.set_item("s_offset", 0.0)?;
     out.set_item("use_catalog_trial", true)?;
     out.set_item("weight_thresholds", WEIGHT_THRESHOLDS.to_vec())?;
+    out.set_item("delays", PyTuple::empty(py))?;
     Ok(out)
 }
 

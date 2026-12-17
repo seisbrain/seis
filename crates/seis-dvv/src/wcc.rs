@@ -4,12 +4,22 @@
 //! The lag window is cut into windows of `window_length`, `window_step`
 //! apart. Each window of the reference and of the current trace is
 //! detrended and Hann tapered; the delay of the current window is the lag
-//! of the largest positive value of their full cross-correlation,
-//! refined between samples by a cosine through the peak and its two
-//! neighbours (`seis_xcorr::correlate::interpolate`; SeisDvv.jl keeps
-//! whole samples). The peak, divided by the windows' tapered energies, is
-//! the window's correlation coefficient. dv/v is minus the slope of the
-//! delays against the windows' central lags (least squares).
+//! of the largest positive value of their cross-correlation within the
+//! search bound, refined between samples by a cosine through the peak and
+//! its two neighbours (`seis_xcorr::correlate::interpolate`; SeisDvv.jl
+//! keeps whole samples and searches every lag). The peak, divided by the
+//! windows' tapered energies, is the window's correlation coefficient.
+//! dv/v is minus the slope of the delays against the windows' central lags
+//! (least squares).
+//!
+//! The search bound of a window is `max_dvv` times its central lag, the
+//! largest delay a change of `max_dvv` gives there (MWCS selects its
+//! windows by the same `|delay| <= max_dvv * |lag|`). Integer lags are
+//! searched one sample beyond it, so that a delay at the bound can be told
+//! from one inside: a window whose refined delay exceeds the bound is
+//! `at_bound` and not fitted. Bounding the search keeps a window from
+//! jumping to a correlation peak a whole period away (cycle skipping) when
+//! the real delays are smaller than half a period.
 
 use std::sync::Arc;
 
@@ -18,7 +28,7 @@ use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use seis_xcorr::correlate::{fft_len, interpolate};
 
-use crate::error::Result;
+use crate::error::{DvvError, Result};
 use crate::fit::{Taper, detrend, line};
 use crate::input::{
     Geometry, Input, Side, Status, check_row, check_spectra, lag_window, per_row, row_slice,
@@ -36,6 +46,9 @@ pub struct Params {
     pub window_length: Option<f64>,
     /// Step between windows (s); `None`: half the window length.
     pub window_step: Option<f64>,
+    /// Largest `|dv/v|` searched: each window's delay is sought within
+    /// `max_dvv` times its central lag (inf: every lag of the window).
+    pub max_dvv: f64,
     /// Fit delay against lag with an intercept (else through the origin).
     pub fit_intercept: bool,
 }
@@ -47,6 +60,7 @@ impl Default for Params {
             side: Side::Causal,
             window_length: None,
             window_step: None,
+            max_dvv: 0.1,
             fit_intercept: true,
         }
     }
@@ -57,6 +71,12 @@ impl Params {
     pub fn validate(&self) -> Result<()> {
         lag_window(self.lag_window)?;
         window_seconds(self.window_length, self.window_step)?;
+        if self.max_dvv.is_nan() || self.max_dvv <= 0.0 {
+            return Err(DvvError::invalid(format!(
+                "max_dvv must be positive (inf: no limit), not {}",
+                self.max_dvv
+            )));
+        }
         Ok(())
     }
 }
@@ -84,6 +104,13 @@ pub struct Output {
     pub delay: Array2<f64>,
     /// The correlation coefficient of each window at its delay.
     pub window_cc: Array2<f64>,
+    /// The window's delay lies beyond its search bound (`max_dvv` times
+    /// its central lag): the correlation peak within the bound sits at the
+    /// bound, and the window is not fitted.
+    pub at_bound: Array2<bool>,
+    /// The window's delay was fitted (finite and not `at_bound`, of a
+    /// measured trace).
+    pub used: Array2<bool>,
 }
 
 /// What is shared by every current trace.
@@ -159,8 +186,10 @@ impl Setup {
         energy
     }
 
-    /// The delay (s) and coefficient of the current window `k` of `x`.
-    fn delay(&self, x: &[f64], k: usize, fs: f64, w: &mut Work) -> (f64, f64) {
+    /// The delay (s) and coefficient of the current window `k` of `x`,
+    /// the peak searched over integer lags up to `bound` (s) and one sample
+    /// beyond it.
+    fn delay(&self, x: &[f64], k: usize, fs: f64, bound: f64, w: &mut Work) -> (f64, f64) {
         let energy = self.spectrum(x, self.starts[k], w);
         let (conj_ref, ref_energy) = &self.reference[k];
         let norm = (energy * ref_energy).sqrt();
@@ -189,8 +218,17 @@ impl Setup {
         let size = w.input.len();
         let n = self.len as isize;
         let at = |t: isize| w.input[t.rem_euclid(size as isize) as usize];
-        let (mut best, mut value) = (-n + 1, f64::NEG_INFINITY);
-        for t in (-n + 1)..n {
+        // The lags searched: those within the bound and the first sample
+        // beyond it, within the window (an infinite or very large bound
+        // searches every lag).
+        let reach = (bound * fs).floor() + 1.0;
+        let reach = if reach < (n - 1) as f64 {
+            reach as isize
+        } else {
+            n - 1
+        };
+        let (mut best, mut value) = (-reach, f64::NEG_INFINITY);
+        for t in -reach..=reach {
             if at(t) > value {
                 (best, value) = (t, at(t));
             }
@@ -198,7 +236,7 @@ impl Setup {
         if value <= 0.0 {
             return (f64::NAN, f64::NAN);
         }
-        let (offset, peak) = if best > -n + 1 && best < n - 1 {
+        let (offset, peak) = if best > -reach && best < reach {
             interpolate(at(best - 1), value, at(best + 1))
         } else {
             (0.0, value)
@@ -229,6 +267,10 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
         .iter()
         .map(|&s| g.lag(s) + (len - 1) as f64 / (2.0 * fs))
         .collect();
+    let bounds: Vec<f64> = window_lag
+        .iter()
+        .map(|t| params.max_dvv * t.abs())
+        .collect();
     let rows = per_row(
         input.current.nrows(),
         || setup.work(),
@@ -237,7 +279,7 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
             let x = row_slice(input.current.row(r), &mut row);
             let delays = check_row(x, &g).map(|()| {
                 (0..nw)
-                    .map(|k| setup.delay(x, k, fs, w))
+                    .map(|k| setup.delay(x, k, fs, bounds[k], w))
                     .collect::<Vec<_>>()
             });
             w.row = row;
@@ -254,6 +296,8 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
         status: Vec::with_capacity(n),
         delay: Array2::from_elem((n, nw), f64::NAN),
         window_cc: Array2::from_elem((n, nw), f64::NAN),
+        at_bound: Array2::from_elem((n, nw), false),
+        used: Array2::from_elem((n, nw), false),
         window_lag,
     };
     for (r, row) in rows.into_iter().enumerate() {
@@ -262,7 +306,10 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
             for (k, &(d, c)) in delays.iter().enumerate() {
                 out.delay[[r, k]] = d;
                 out.window_cc[[r, k]] = c;
-                if d.is_finite() {
+                let beyond = d.abs() > bounds[k];
+                out.at_bound[[r, k]] = beyond;
+                if d.is_finite() && !beyond {
+                    out.used[[r, k]] = true;
                     x.push(out.window_lag[k]);
                     y.push(d);
                     cc += c;
@@ -282,6 +329,7 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
                 out.status.push(Status::Measured as i64);
             }
             Err(status) => {
+                out.used.row_mut(r).fill(false);
                 out.dvv.push(f64::NAN);
                 out.dvv_error.push(f64::NAN);
                 out.intercept.push(f64::NAN);
@@ -350,6 +398,111 @@ mod tests {
         for d in &out.delay {
             assert_relative_eq!(*d, 0.3, epsilon = 1e-3);
         }
+    }
+
+    #[test]
+    fn delays_beyond_the_bound_are_left_out() {
+        // A pure shift of 0.3 s: the windows whose bound, max_dvv times
+        // the central lag, is below 0.3 s are at the bound and not fitted;
+        // the others find the shift.
+        let fs = 10.0;
+        let r = Array1::from_shape_fn(600, |i| coda(i as f64 / fs));
+        let c = Array2::from_shape_fn((1, 600), |(_, i)| coda((i as f64 - 3.0) / fs));
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: fs,
+            start_lag: 0.0,
+        };
+        let mut p = params((5.0, 55.0), Side::Causal);
+        p.max_dvv = 0.02;
+        let out = wcc(&inp, &p).unwrap();
+        let beyond: Vec<bool> = out.window_lag.iter().map(|t| 0.02 * t < 0.3).collect();
+        assert!(beyond.iter().any(|&b| b) && beyond.iter().any(|&b| !b));
+        for (k, &b) in beyond.iter().enumerate() {
+            assert_eq!(out.at_bound[[0, k]], b, "window {k}");
+            assert_eq!(out.used[[0, k]], !b, "window {k}");
+            if !b {
+                assert_relative_eq!(out.delay[[0, k]], 0.3, epsilon = 1e-3);
+            }
+        }
+        assert_eq!(out.status[0], 0);
+        assert_eq!(
+            out.n_windows[0],
+            beyond.iter().filter(|&&b| !b).count() as i64
+        );
+    }
+
+    #[test]
+    fn the_bound_limits_the_search() {
+        // The current window holds the reference shifted by 1 sample and,
+        // stronger, by 10 samples (0.5 s): the full search takes the far
+        // peak in most windows; with a bound of 0.005 times the lag (0.04
+        // to 0.26 s) no window reaches it, and the used delays lie within
+        // their bounds.
+        let fs = 20.0;
+        let r = Array1::from_shape_fn(1200, |i| coda(i as f64 / fs));
+        let c = Array2::from_shape_fn((1, 1200), |(_, i)| {
+            0.5 * coda((i as f64 - 1.0) / fs) + coda((i as f64 - 10.0) / fs)
+        });
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: fs,
+            start_lag: 0.0,
+        };
+        let far = |out: &Output| out.delay.iter().filter(|d| (*d - 0.5).abs() < 0.05).count();
+        let mut p = params((5.0, 55.0), Side::Causal);
+        p.max_dvv = f64::INFINITY;
+        let full = wcc(&inp, &p).unwrap();
+        assert!(far(&full) >= 5, "{:?}", full.delay);
+        assert!(full.at_bound.iter().all(|&b| !b));
+        p.max_dvv = 0.005;
+        let bounded = wcc(&inp, &p).unwrap();
+        assert_eq!(far(&bounded), 0, "{:?}", bounded.delay);
+        for (k, &t) in bounded.window_lag.iter().enumerate() {
+            let d = bounded.delay[[0, k]];
+            assert_eq!(bounded.used[[0, k]], d.abs() <= 0.005 * t);
+            assert_eq!(bounded.at_bound[[0, k]], d.abs() > 0.005 * t);
+        }
+    }
+
+    #[test]
+    fn a_stronger_peak_two_samples_out_does_not_win() {
+        // White noise and the same noise with a stronger echo two samples
+        // later: with a bound under one sample, the search stops at the
+        // first sample beyond it and finds the direct peak at zero.
+        let fs = 10.0;
+        // splitmix64: white noise without correlation between samples.
+        let noise = |i: usize| {
+            let mut z = (i as u64)
+                .wrapping_add(1)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) as f64 / u64::MAX as f64 - 0.5
+        };
+        let r = Array1::from_shape_fn(600, noise);
+        let c = Array2::from_shape_fn((1, 600), |(_, i)| {
+            noise(i) + if i >= 2 { 1.5 * noise(i - 2) } else { 0.0 }
+        });
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: fs,
+            start_lag: 0.0,
+        };
+        let mut p = params((30.0, 55.0), Side::Causal);
+        p.max_dvv = 0.0017; // bounds of 0.56 to 0.88 samples
+        let out = wcc(&inp, &p).unwrap();
+        assert!(
+            out.used.iter().all(|&u| u),
+            "{:?} {:?}",
+            out.at_bound,
+            out.delay
+        );
+        assert!(out.delay.iter().all(|d| d.abs() < 0.5 / fs));
+        assert_eq!(out.status[0], 0);
     }
 
     #[test]
@@ -427,6 +580,13 @@ mod tests {
         assert_eq!(out.status, vec![1, 2, 3]);
         assert!(out.dvv.iter().all(|d| d.is_nan()));
         assert!(params((5.0, 75.0), Side::Causal).validate().is_ok());
+        for max_dvv in [0.0, -0.1, f64::NAN] {
+            let bad = Params {
+                max_dvv,
+                ..params((5.0, 75.0), Side::Causal)
+            };
+            assert!(bad.validate().unwrap_err().to_string().contains("max_dvv"));
+        }
         for (length, step) in [(Some(-1.0), None), (Some(6.0), Some(f64::NAN))] {
             let bad = Params {
                 window_length: length,

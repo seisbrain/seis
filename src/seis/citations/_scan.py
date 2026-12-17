@@ -704,11 +704,11 @@ class _Lines:
 
 def _ipython():
     """IPython's transformer of cells to Python, or None without IPython."""
-    try:
-        from IPython.core.inputtransformer2 import TransformerManager
+    try:  # IPython is optional: not a dependency of seis
+        module = importlib.import_module("IPython.core.inputtransformer2")
     except ImportError:
         return None
-    return TransformerManager().transform_cell
+    return module.TransformerManager().transform_cell
 
 
 def _python_lines(source: str) -> str | None:

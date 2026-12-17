@@ -152,13 +152,12 @@ def test_windows_start_at_the_nearest_sample(pick, pre, post, first, count):
 def test_windows_at_high_rates_are_exact():
     """2 MHz: sample times finer than a microsecond."""
     rate = 2e6
-    tr = trace(np.arange(5000.0), T0)
-    tr.stats.sampling_rate = rate
+    tr = trace(np.arange(5000.0), T0).replace_stats(sampling_rate=rate)
     picks = pd.DataFrame([pick_row(UTCDateTime(ns=T0.ns + 1_000_250))])  # sample 2000.5
     [w] = wf.trim_to(tr, picks, pre=0.0005, post=0.0005)
     assert w.data[0] == 1001.0 and len(w.data) == 2001
     assert w.stats.starttime.ns == T0.ns + 500_500
-    tr.stats.sampling_rate = 0.0
+    tr = tr.replace_stats(sampling_rate=0.0)
     with pytest.raises(ValueError, match="sampling rates must be positive"):
         wf.trim_to(tr, picks, pre=0.1, post=0.1)
 
@@ -315,8 +314,7 @@ def test_trim_to_errors():
         ValueError, match="the stream has 3 traces but the clustering 1"
     ):
         wf.trim_to(st, ds, pre=1, post=1)
-    moved = z.copy()
-    moved[0].stats.starttime += 0.01
+    moved = wf.Stream([z[0].replace_stats(starttime=z[0].stats.starttime + 0.01)])
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
         wf.trim_to(moved, ds, pre=1, post=1)
     with pytest.raises(
@@ -334,13 +332,11 @@ def test_trim_to_errors():
     inf["time_shift"].values[0] = np.inf
     with pytest.raises(ValueError, match="time shifts that are not finite"):
         wf.trim_to(z, inf, pre=1, post=1)
-    resampled = z.copy()
-    resampled[0].stats.sampling_rate = 50.0
+    resampled = z.replace_stats(sampling_rate=50.0)
     with pytest.raises(ValueError, match=r"has 50\.0 Hz but the clustering 100\.0"):
         wf.trim_to(resampled, ds, pre=1, post=1)
     # Duplicate ids: the start times keep the traces apart, in order.
-    two = seis.Stream([z[0], z[0].copy()])
-    two[1].stats.starttime += 1
+    two = seis.Stream([z[0], z[0].replace_stats(starttime=z[0].stats.starttime + 1)])
     pair = wf.cluster(two)
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
         wf.trim_to(seis.Stream([two[1], two[0]]), pair, pre=1, post=1)
@@ -623,8 +619,10 @@ def test_cluster_edge_cases():
     assert (wf.cluster(st, max_lag=0.1).status.values == 0).all()
     # Windows count from their reference times: these, a minute apart from
     # their starts, never overlap within the search, so stay apart, not moved.
-    for k, tr in enumerate(st):
-        tr.stats.window = {"reference_time": tr.stats.starttime - 60 * k}
+    st = wf.Stream(
+        tr.replace_stats(window={"reference_time": tr.stats.starttime - 60 * k})
+        for k, tr in enumerate(st)
+    )
     ds = wf.cluster(st, max_lag=0.1)
     assert list(ds.cluster.values) == [0, 1, 2]
     assert (ds.time_shift.values == 0).all()
@@ -637,7 +635,7 @@ def test_cluster_edge_cases():
 
 def test_cluster_errors_name_the_traces():
     st = shifted_stream([5.0, 5.1, 5.2])
-    st[1].stats.sampling_rate = 50.0
+    st = st[:1] + st[1:2].replace_stats(sampling_rate=50.0) + st[2:]
     with pytest.raises(
         ValueError, match=r"XX.A?.*100.0 Hz, other rates in XX.S01..HHZ"
     ):

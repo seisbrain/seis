@@ -7,16 +7,17 @@ title: "Process waveforms"
 ::: {.callout-important}
 ## Methods return new objects
 
-Every function and method returns a new object and leaves its input as it was; trace data is read-only. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one, and writing into `tr.data` raises `ValueError`. Keep the result, since a call whose result is discarded does nothing:
+Every function and method returns a new object and leaves its input as it was; trace data is read-only and stats are immutable. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one. Writing into `tr.data` raises `ValueError`, and setting a stats field (`tr.stats.station = "X"`) raises `TypeError`: `replace_stats` returns a new trace or stream with the changes, sharing the data. Keep the result, since a call whose result is discarded does nothing:
 
 ```python
 st = seis.read()
 st = st.filter("bandpass", freqmin=1, freqmax=10)
-tr = st[0]
+st = st.replace_stats(network="XX")  # every trace
+tr = st[0].replace_stats(station="ABC", sampling_rate=50.0)
 tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
 ```
 
-Other attributes are not locked: `tr.stats` can still be assigned, and a result shares its unchanged parts (picks, earlier origins) with the input. Copy before editing those (`tr.copy()`, `copy.deepcopy(catalog)`).
+Other attributes are not locked: a result shares its unchanged parts (picks, earlier origins) with the input. Copy before editing those (`copy.deepcopy(catalog)`).
 
 Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
 :::
@@ -116,6 +117,7 @@ Samples that differ in the overlap, or masked ones (gaps a merge filled), are no
 | ObsPy | seis |
 |---|---|
 | methods change the trace and return it | return a new object; `tr.data` is read-only |
+| `tr.stats.station = "X"` | `tr = tr.replace_stats(station="X")` (`st.replace_stats(...)` for every trace) |
 | `detrend`, `taper`, `differentiate`, `integrate` of an empty trace return `None` | return the empty trace |
 | a stream method fails part way | checks every trace before changing any |
 | bad `filter` frequencies, sampling rate 0, bad `merge` method | `ValueError` before any work |

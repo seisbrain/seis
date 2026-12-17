@@ -134,8 +134,8 @@ Every program returns the kind it was given, whatever its options, and never cha
 
 What is guaranteed, and what is not:
 
-- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only.
-- **Not locked:** other attributes can still be assigned. `tr.stats` stays editable (as in ObsPy), and a catalog result shares its unchanged parts (picks, earlier origins) with the input, so editing a pick of the result edits the input's. Copy before editing those: `tr.copy()`, `copy.deepcopy(catalog)` (for ObsPy and pydantic catalogs alike; a pydantic catalog's `copy()` is shallow).
+- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change.
+- **Not locked:** other attributes can still be assigned. A catalog result shares its unchanged parts (picks, earlier origins) with the input, so editing a pick of the result edits the input's. Copy before editing those: `copy.deepcopy(catalog)` (for ObsPy and pydantic catalogs alike; a pydantic catalog's `copy()` is shallow).
 
 ## Event tables
 

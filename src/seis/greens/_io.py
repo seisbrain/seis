@@ -14,18 +14,36 @@ from __future__ import annotations
 import ast
 import functools
 import os
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 
-from seis.greens._store import CONVENTIONS, MODEL_COLUMNS, Store, _index_columns
+if TYPE_CHECKING:
+    import zarr
+
+from seis.greens._store import (
+    CONVENTIONS,
+    MODEL_COLUMNS,
+    Store,
+    _frozen,
+    _index_columns,
+)
 
 #: Blocks are chunked by one source depth (or source z) and this many
 #: distances (or source x), whole along the other dims.
 CHUNK_DISTANCES = 16
 
-_TEXT_COLUMNS = ("geometry", "quantity", "source", "station", "components", "location")
+_TEXT_COLUMNS = (
+    "geometry",
+    "quantity",
+    "source",
+    "station",
+    "components",
+    "grid_id",
+    "location",
+)
 
 
 def _require_zarr() -> None:
@@ -73,7 +91,9 @@ def write_greens(store: Store, path) -> None:
     from seis.io._source import creating_directory, require_path
 
     if not isinstance(store, Store):
-        raise TypeError(f"write_greens takes a seis.greens.Store, not {type(store).__name__}")
+        raise TypeError(
+            f"write_greens takes a seis.greens.Store, not {type(store).__name__}"
+        )
     _require_zarr()
     dest = require_path(path, "a zarr store")
     index = store._index.copy()
@@ -99,9 +119,7 @@ def write_greens(store: Store, path) -> None:
         for i in range(len(store)):
             block = store._block(i).load()
             ds = block.to_dataset(name="data")
-            encoding = {
-                name: {"_FillValue": None} for name in ds.variables
-            }
+            encoding = {name: {"_FillValue": None} for name in ds.variables}
             encoding["data"]["chunks"] = _chunks(block)
             ds.to_zarr(
                 str(tmp),
@@ -114,17 +132,38 @@ def write_greens(store: Store, path) -> None:
 
 
 def _open_block(path: str, group: str) -> xr.DataArray:
-    ds = xr.open_zarr(path, group=group, chunks=None, consolidated=False)
-    block = ds["data"]
+    # Uncached: each read of the values is a new array, so no caller can
+    # change what the store reads next.
+    ds = xr.open_dataset(
+        path,
+        engine="zarr",
+        group=group,
+        chunks=None,
+        consolidated=False,
+        cache=False,
+    )
+    block = ds["data"].rename(None)
     block.attrs = {
-        k: (v.item() if isinstance(v, np.generic) else v) for k, v in block.attrs.items()
+        k: (v.item() if isinstance(v, np.generic) else v)
+        for k, v in block.attrs.items()
     }
-    block["component" if "component" in block.dims else "source_component"] = block[
-        "component" if "component" in block.dims else "source_component"
-    ].astype(object)
-    if "receiver_component" in block.dims:
-        block["receiver_component"] = block["receiver_component"].astype(object)
-    return block
+    names = [
+        d
+        for d in ("component", "source_component", "receiver_component")
+        if d in block.dims
+    ]
+    coords: dict[str, Any] = {d: block[d].values.astype(object) for d in names}
+    for name in ("t0", "static"):
+        coords[name] = (
+            block[name].dims,
+            _frozen(block[name].values, block[name].dtype),
+        )
+    return block.assign_coords(coords)
+
+
+def _column(root, group: str, name: str) -> np.ndarray:
+    array = cast("zarr.Array", root[f"{group}/{name}"])
+    return np.asarray(array[:])
 
 
 def read_greens(path) -> Store:
@@ -155,7 +194,8 @@ def read_greens(path) -> Store:
     import zarr
 
     _require_zarr()
-    path = os.fspath(path)
+    # Absolute: blocks open later, whatever the working directory is then.
+    path = os.path.abspath(os.fspath(path))
     if not os.path.isdir(path):
         raise ValueError(f"a Green's-function store is a directory, not {path}")
     try:
@@ -167,11 +207,10 @@ def read_greens(path) -> Store:
         raise ValueError(
             f"{path}: not a Green's-function store of conventions {CONVENTIONS!r}"
         )
-    model = pd.DataFrame({c: np.asarray(root["model"][c][:]) for c in MODEL_COLUMNS})
+    model = pd.DataFrame({c: _column(root, "model", c) for c in MODEL_COLUMNS})
     columns = {}
-    group = root["index"]
     for col in _index_columns():
-        values = np.asarray(group[col][:])
+        values = _column(root, "index", col)
         if col == "shape":
             columns[col] = [ast.literal_eval(str(v)) for v in values]
         elif col in _TEXT_COLUMNS:

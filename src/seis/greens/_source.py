@@ -193,7 +193,9 @@ def source(
         if stf != "step" and (dur is None or dur <= 0):
             raise ValueError(f"a {stf} needs a positive duration")
     else:
-        stf = _frozen_array(stf, lambda s: len(s) == 1 and s[0] > 0, "source_time_function")
+        stf = _frozen_array(
+            stf, lambda s: len(s) == 1 and s[0] > 0, "source_time_function"
+        )
         if sr is None:
             raise ValueError("an array source_time_function needs a sampling_rate")
         if dur is not None:
@@ -225,25 +227,47 @@ def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.
     Richards, 2002, box 4.4).
     """
     s, d, r = np.radians([strike, dip, rake])
-    xx = -m0 * (np.sin(d) * np.cos(r) * np.sin(2 * s) + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2)
-    xy = m0 * (np.sin(d) * np.cos(r) * np.cos(2 * s) + 0.5 * np.sin(2 * d) * np.sin(r) * np.sin(2 * s))
-    xz = -m0 * (np.cos(d) * np.cos(r) * np.cos(s) + np.cos(2 * d) * np.sin(r) * np.sin(s))
-    yy = m0 * (np.sin(d) * np.cos(r) * np.sin(2 * s) - np.sin(2 * d) * np.sin(r) * np.cos(s) ** 2)
-    yz = -m0 * (np.cos(d) * np.cos(r) * np.sin(s) - np.cos(2 * d) * np.sin(r) * np.cos(s))
+    xx = -m0 * (
+        np.sin(d) * np.cos(r) * np.sin(2 * s)
+        + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2
+    )
+    xy = m0 * (
+        np.sin(d) * np.cos(r) * np.cos(2 * s)
+        + 0.5 * np.sin(2 * d) * np.sin(r) * np.sin(2 * s)
+    )
+    xz = -m0 * (
+        np.cos(d) * np.cos(r) * np.cos(s) + np.cos(2 * d) * np.sin(r) * np.sin(s)
+    )
+    yy = m0 * (
+        np.sin(d) * np.cos(r) * np.sin(2 * s)
+        - np.sin(2 * d) * np.sin(r) * np.cos(s) ** 2
+    )
+    yz = -m0 * (
+        np.cos(d) * np.cos(r) * np.sin(s) - np.cos(2 * d) * np.sin(r) * np.cos(s)
+    )
     zz = m0 * np.sin(2 * d) * np.sin(r)
     # x north, y east, z down -> r up, t south, p east
     return np.array([zz, xx, yy, xz, -yz, -xy])
 
 
 def _moment_magnitude(event: Event) -> float | None:
-    mags = list(event.magnitudes)
-    preferred = event.preferred_magnitude()
-    if preferred is not None:
-        mags = [preferred, *mags]
-    for m in mags:
-        if str(m.magnitude_type or "").lower().startswith("mw") and m.mag is not None:
+    for m in (event.preferred_magnitude(), *event.magnitudes):
+        if m is None or m.mag is None:
+            continue
+        if str(m.magnitude_type or "").lower().startswith("mw"):
             return float(m.mag)
     return None
+
+
+def event_origin(event: Event):
+    """An ObsPy event's preferred (else first) origin, which must have a
+    position and a depth."""
+    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
+    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
+        raise ValueError(
+            f"event {event.resource_id} has no origin with a position and depth"
+        )
+    return origin
 
 
 def event_source(event: Event) -> Source:
@@ -254,9 +278,7 @@ def event_source(event: Event) -> Source:
     source time function of the moment tensor is kept; otherwise a step.
     """
     name = str(event.resource_id)
-    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
-    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
-        raise ValueError(f"event {name} has no origin with a position and depth")
+    origin = event_origin(event)
     fm = event.preferred_focal_mechanism() or (
         event.focal_mechanisms[0] if event.focal_mechanisms else None
     )

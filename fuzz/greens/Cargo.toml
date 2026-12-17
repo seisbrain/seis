@@ -1,0 +1,55 @@
+[package]
+name = "seis-greens-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+seis-greens = { path = "../../crates/seis-greens" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "wholespace"
+path = "fuzz_targets/wholespace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stf"
+path = "fuzz_targets/stf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "corners"
+path = "fuzz_targets/corners.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "resample"
+path = "fuzz_targets/resample.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "synthesize"
+path = "fuzz_targets/synthesize.rs"
+test = false
+doc = false
+bench = false

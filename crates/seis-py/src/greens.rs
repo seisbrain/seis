@@ -10,7 +10,9 @@
 //! arrays moved into numpy. Work that scales runs without the GIL on
 //! seis's pool, and results do not depend on the number of threads.
 
-use ndarray::{Array2, Array3};
+use std::borrow::Cow;
+
+use ndarray::{Array2, Array3, ArrayView1};
 use numpy::{Ix1, Ix2, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
@@ -46,7 +48,7 @@ fn slots_of(components: &[String]) -> PyResult<Vec<usize>> {
 /// time), ``t0`` (source depth, receiver depth, distance) and ``static``
 /// (source depth, receiver depth, distance, component), float64.
 #[pyfunction]
-#[pyo3(signature = (vp, vs, density, source_depths, receiver_depths, distances, components, dt, n=None, _debug_input_addresses=false))]
+#[pyo3(signature = (vp, vs, density, source_depths, receiver_depths, distances, components, dt, n=None, lead=None, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
 fn wholespace<'py>(
     py: Python<'py>,
@@ -59,6 +61,7 @@ fn wholespace<'py>(
     components: Vec<String>,
     dt: f64,
     n: Option<usize>,
+    lead: Option<f64>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let slots = slots_of(&components)?;
@@ -66,7 +69,7 @@ fn wholespace<'py>(
     let sd = a.view(&source_depths, "source_depths")?;
     let rd = a.view(&receiver_depths, "receiver_depths")?;
     let d = a.view(&distances, "distances")?;
-    let (sd, rd, d) = (sd.to_vec(), rd.to_vec(), d.to_vec());
+    let (sd, rd, d) = (slice(&sd), slice(&rd), slice(&d));
     let medium = Medium { vp, vs, density };
     let grid = Grid {
         source_depths: &sd,
@@ -75,6 +78,7 @@ fn wholespace<'py>(
         slots: &slots,
         dt,
         n,
+        lead,
     };
     let out = detach(py, || wholespace_compute(&medium, &grid))?.map_err(value_error)?;
     let c = Columns::new(py);
@@ -111,7 +115,7 @@ fn corners<'py>(
     if p.ncols() != 3 {
         return Err(value_error("points must have 3 columns"));
     }
-    let axes: Vec<Vec<f64>> = axes.iter().map(|x| x.to_vec()).collect();
+    let axes = axes.each_ref().map(slice);
     for (x, name) in axes.iter().zip(seis_greens::interp::AXES) {
         check_axis(x, name).map_err(value_error)?;
     }
@@ -193,6 +197,15 @@ fn stf_weights<'py>(
     };
     let w = py.detach(|| stf.weights(dt)).map_err(value_error)?;
     Ok(numpy::IntoPyArray::into_pyarray(w, py))
+}
+
+/// An axis as a slice: borrowed when contiguous (as from numpy), else
+/// copied.
+fn slice<'a, T: Clone>(x: &ArrayView1<'a, T>) -> Cow<'a, [T]> {
+    match x.to_slice() {
+        Some(s) => Cow::Borrowed(s),
+        None => Cow::Owned(x.to_vec()),
+    }
 }
 
 /// The arrays of one node set, borrowed.
@@ -349,98 +362,109 @@ fn synthesize<'py>(
     let kinds = view(&term_kind, "term_kind")?;
     let vectors = view(&term_vector, "term_vector")?;
     let weights = view(&term_weights, "term_weights")?;
-    if vectors.dim() != (kinds.len(), 6) {
-        return Err(value_error("term_vector must have one row of 6 per term"));
-    }
-    let term_ranges = ranges(
-        &view(&term_offsets, "term_offsets")?.to_vec(),
-        weights.len(),
-        "term_offsets",
-    )?;
-    if term_ranges.len() != kinds.len() {
-        return Err(value_error(
-            "term_offsets must have one more entry than terms",
-        ));
-    }
-    let terms = (0..kinds.len())
-        .map(|i| {
-            let row = vectors.row(i);
-            let radiator = match kinds[i] {
-                0 => Radiator::Moment(from_rtp(&std::array::from_fn(|k| row[k]))),
-                1 => Radiator::Force([row[0], row[1], row[2]]),
-                k => return Err(value_error(format!("unknown term kind {k}"))),
-            };
-            Ok(Term {
-                radiator,
-                weights: weights.slice(ndarray::s![term_ranges[i].clone()]).to_vec(),
-            })
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    let source_offsets = view(&source_offsets, "source_offsets")?.to_vec();
-    let sources: Vec<Source> = ranges(&source_offsets, terms.len(), "source_offsets")?
-        .into_iter()
-        .map(|r| Source {
-            terms: terms[r].to_vec(),
-        })
-        .collect();
+    let term_offsets = view(&term_offsets, "term_offsets")?;
+    let source_offsets = view(&source_offsets, "source_offsets")?;
     let ps = view(&pair_source, "pair_source")?;
     let po = view(&pair_origin, "pair_origin")?;
     let pa = view(&pair_azimuth, "pair_azimuth")?;
     let pb = view(&pair_back_azimuth, "pair_back_azimuth")?;
-    let rows = corner_rows(
-        view(&corner_set, "corner_set")?,
-        view(&corner_node, "corner_node")?,
-        view(&corner_weight, "corner_weight")?,
-    )?;
-    let np = ps.len();
-    if po.len() != np || pa.len() != np || pb.len() != np || rows.len() != np {
-        return Err(value_error("the pair arrays must have one length"));
-    }
-    let pairs = (0..np)
-        .map(|i| {
-            Ok(Pair {
-                source: usize::try_from(ps[i]).map_err(|_| value_error("pair_source < 0"))?,
-                origin: po[i],
-                azimuth: pa[i],
-                back_azimuth: pb[i],
-                corners: rows[i].clone(),
-            })
-        })
-        .collect::<PyResult<Vec<_>>>()?;
+    let corner_set = view(&corner_set, "corner_set")?;
+    let corner_node = view(&corner_node, "corner_node")?;
+    let corner_weight = view(&corner_weight, "corner_weight")?;
     let rotate = view(&group_rotate, "group_rotate")?;
     let start = view(&group_start, "group_start")?;
-    let group_offsets = view(&group_offsets, "group_offsets")?.to_vec();
-    let group_ranges = ranges(&group_offsets, np, "group_offsets")?;
-    if rotate.len() != group_ranges.len() || start.len() != group_ranges.len() {
-        return Err(value_error(
-            "group_rotate and group_start need one value per group",
-        ));
-    }
-    let groups: Vec<Group> = group_ranges
-        .into_iter()
-        .enumerate()
-        .map(|(g, r)| Group {
-            pairs: r.collect(),
-            rotate: (!rotate[g].is_nan()).then_some(rotate[g]),
-            start: (!start[g].is_nan()).then_some(start[g]),
-        })
-        .collect();
-    let outputs = detach(py, || {
-        synth::synthesize(&node_sets, &sources, &pairs, &groups, dt, quantity, n)
-    })?
-    .map_err(value_error)?;
-    let longest = outputs.iter().map(|o| o.data[0].len()).max().unwrap_or(0);
-    let mut data = Array3::<f64>::zeros((outputs.len(), 3, longest));
-    let mut last = Array2::<f64>::zeros((outputs.len(), 3));
-    for (g, o) in outputs.iter().enumerate() {
-        for c in 0..3 {
-            let len = o.data[c].len();
-            for k in 0..longest {
-                data[[g, c, k]] = if k < len { o.data[c][k] } else { o.last[c] };
-            }
-            last[[g, c]] = o.last[c];
+    let group_offsets = view(&group_offsets, "group_offsets")?;
+    // Everything from here on is input-sized: without the GIL.
+    let (outputs, data, last) = detach(py, || -> PyResult<_> {
+        if vectors.dim() != (kinds.len(), 6) {
+            return Err(value_error("term_vector must have one row of 6 per term"));
         }
-    }
+        let term_ranges = ranges(&slice(&term_offsets), weights.len(), "term_offsets")?;
+        if term_ranges.len() != kinds.len() {
+            return Err(value_error(
+                "term_offsets must have one more entry than terms",
+            ));
+        }
+        let terms = (0..kinds.len())
+            .map(|i| {
+                let row = vectors.row(i);
+                let radiator = match kinds[i] {
+                    0 => Radiator::Moment(from_rtp(&std::array::from_fn(|k| row[k]))),
+                    1 => Radiator::Force([row[0], row[1], row[2]]),
+                    k => return Err(value_error(format!("unknown term kind {k}"))),
+                };
+                Ok(Term {
+                    radiator,
+                    weights: weights.slice(ndarray::s![term_ranges[i].clone()]).to_vec(),
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let sources: Vec<Source> = ranges(&slice(&source_offsets), terms.len(), "source_offsets")?
+            .into_iter()
+            .map(|r| Source {
+                terms: terms[r].to_vec(),
+            })
+            .collect();
+        let rows = corner_rows(corner_set, corner_node, corner_weight)?;
+        let np = ps.len();
+        if po.len() != np || pa.len() != np || pb.len() != np || rows.len() != np {
+            return Err(value_error("the pair arrays must have one length"));
+        }
+        let pairs = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, corners)| {
+                Ok(Pair {
+                    source: usize::try_from(ps[i]).map_err(|_| value_error("pair_source < 0"))?,
+                    origin: po[i],
+                    azimuth: pa[i],
+                    back_azimuth: pb[i],
+                    corners,
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let group_ranges = ranges(&slice(&group_offsets), np, "group_offsets")?;
+        if rotate.len() != group_ranges.len() || start.len() != group_ranges.len() {
+            return Err(value_error(
+                "group_rotate and group_start need one value per group",
+            ));
+        }
+        let groups: Vec<Group> = group_ranges
+            .into_iter()
+            .enumerate()
+            .map(|(g, r)| Group {
+                pairs: r.collect(),
+                rotate: (!rotate[g].is_nan()).then_some(rotate[g]),
+                start: (!start[g].is_nan()).then_some(start[g]),
+            })
+            .collect();
+        let outputs = synth::synthesize(&node_sets, &sources, &pairs, &groups, dt, quantity, n)
+            .map_err(value_error)?;
+        // One array, every output as long as the longest (extended with
+        // its final values).
+        let longest = outputs.iter().map(|o| o.data[0].len()).max().unwrap_or(0);
+        if (outputs.len() * 3)
+            .checked_mul(longest)
+            .is_none_or(|v| v > synth::MAX_SAMPLES)
+        {
+            return Err(value_error(format!(
+                "the outputs would hold more than {} samples",
+                synth::MAX_SAMPLES
+            )));
+        }
+        let mut data = Array3::<f64>::zeros((outputs.len(), 3, longest));
+        let mut last = Array2::<f64>::zeros((outputs.len(), 3));
+        for (g, o) in outputs.iter().enumerate() {
+            for c in 0..3 {
+                let len = o.data[c].len();
+                for k in 0..longest {
+                    data[[g, c, k]] = if k < len { o.data[c][k] } else { o.last[c] };
+                }
+                last[[g, c]] = o.last[c];
+            }
+        }
+        Ok((outputs, data, last))
+    })??;
     let c = Columns::new(py);
     c.put_array("data", data)?;
     c.put("start", outputs.iter().map(|o| o.start).collect::<Vec<_>>())?;

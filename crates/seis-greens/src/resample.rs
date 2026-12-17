@@ -10,6 +10,7 @@
 use seis_waveform::filter::{Band, Butterworth, apply, design};
 
 use crate::error::{Result, invalid};
+use crate::synth::MAX_SAMPLES;
 
 /// The half width of the Lanczos kernel, in samples.
 pub const LANCZOS_A: usize = 20;
@@ -25,6 +26,9 @@ pub const ORDER: usize = 8;
 /// after its last: the anti-alias filter and the interpolation spread an
 /// onset (and the last arrivals) to both sides.
 pub const LEAD: usize = 10;
+
+/// The largest ratio of two sampling intervals resampled between.
+pub const MAX_RATIO: f64 = 1e5;
 
 /// Offsets closer than this (in samples) to a whole number of samples are
 /// taken as whole: no interpolation.
@@ -54,6 +58,14 @@ impl Extended<'_> {
 
     /// The extended trace at `x` samples (Lanczos interpolation).
     pub fn interpolate(&self, x: f64) -> f64 {
+        // Beyond the kernel's reach of the samples: the extension itself.
+        let a = LANCZOS_A as f64;
+        if x <= -a {
+            return 0.0;
+        }
+        if x >= self.data.len() as f64 - 1.0 + a {
+            return self.last;
+        }
         let base = x.floor();
         let frac = x - base;
         if frac.abs() < WHOLE {
@@ -83,28 +95,47 @@ pub fn lanczos(u: f64) -> f64 {
     a * p.sin() * (p / a).sin() / (p * p)
 }
 
-/// A trace of interval `dt_in` at interval `dt_out`, from [`LEAD`] new
-/// samples before its first sample to [`LEAD`] after its last sample's
-/// time.
-pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<f64>> {
+/// The new samples [`resample`] needs before a trace's first sample and
+/// after its last to keep what the filter and the Lanczos kernel spread
+/// beyond them: [`LEAD`] plus the kernel's reach in output samples.
+pub fn lead_needed(dt_in: f64, dt_out: f64) -> usize {
+    let reach = (LANCZOS_A as f64 * dt_in / dt_out).ceil();
+    LEAD + reach.clamp(0.0, MAX_SAMPLES as f64) as usize
+}
+
+/// A trace of interval `dt_in` at interval `dt_out`, from `lead` new
+/// samples before its first sample to `lead` after its last sample's
+/// time (see [`lead_needed`]).
+pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64, lead: usize) -> Result<Vec<f64>> {
     if !(dt_in.is_finite() && dt_in > 0.0 && dt_out.is_finite() && dt_out > 0.0) {
         return Err(invalid("sampling intervals must be positive and finite"));
+    }
+    let ratio = dt_out / dt_in;
+    if !(1.0 / MAX_RATIO..=MAX_RATIO).contains(&ratio) {
+        return Err(invalid(format!(
+            "sampling intervals {dt_in} and {dt_out} differ by more than {MAX_RATIO} times"
+        )));
     }
     if data.is_empty() {
         return Ok(Vec::new());
     }
-    let ratio = dt_out / dt_in;
-    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() as usize + 1 + LEAD;
-    let at = |m: usize| (m as f64 - LEAD as f64) * ratio;
+    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() + 1.0 + lead as f64;
+    if n + lead as f64 > MAX_SAMPLES as f64 {
+        return Err(invalid(format!(
+            "a resampled trace would have more than {MAX_SAMPLES} samples"
+        )));
+    }
+    let n = n as usize;
+    let at = |m: usize| (m as f64 - lead as f64) * ratio;
     if (ratio - 1.0).abs() < 1e-12 {
-        let mut out = vec![0.0; LEAD];
+        let mut out = vec![0.0; lead];
         out.extend_from_slice(data);
-        out.extend(std::iter::repeat_n(last, LEAD));
+        out.extend(std::iter::repeat_n(last, lead));
         return Ok(out);
     }
     if ratio < 1.0 {
         let x = Extended { data, last };
-        return Ok((0..n + LEAD).map(|m| x.interpolate(at(m))).collect());
+        return Ok((0..n + lead).map(|m| x.interpolate(at(m))).collect());
     }
     // Downsampling: pad with the extension, filter, interpolate.
     let spec = Butterworth {
@@ -115,7 +146,7 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
     let sos = design(&spec, 1.0 / dt_in)
         .map_err(|e| invalid(format!("anti-alias filter: {e}")))?
         .sos;
-    let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A + 2 * LEAD * ratio.ceil() as usize;
+    let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A + 2 * lead * ratio.ceil() as usize;
     let mut padded = vec![0.0; pad];
     padded.extend_from_slice(data);
     padded.extend(std::iter::repeat_n(last, pad));
@@ -124,7 +155,7 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
         data: &padded,
         last,
     };
-    Ok((0..n + LEAD)
+    Ok((0..n + lead)
         .map(|m| x.interpolate(pad as f64 + at(m)))
         .collect())
 }
@@ -133,7 +164,10 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
 /// (`dst[k] += src(k - offset)`).
 pub fn add_shifted(dst: &mut [f64], src: Extended<'_>, offset: f64) {
     let whole = offset.round();
-    if (offset - whole).abs() < WHOLE {
+    // Shifts past either end, where `at` would overflow, are handled by
+    // `interpolate`, which gives the extension there.
+    let reach = (dst.len() + src.data.len()) as f64 + 1.0;
+    if (offset - whole).abs() < WHOLE && whole.abs() < reach {
         let o = whole as i64;
         for (k, d) in dst.iter_mut().enumerate() {
             *d += src.at(k as i64 - o);
@@ -182,30 +216,49 @@ mod tests {
         assert_eq!((x.at(-1), x.at(1), x.at(7)), (0.0, 2.0, 5.0));
         assert_eq!(x.interpolate(1.0 + 1e-9), 2.0);
         assert_eq!(x.interpolate(1.0 - 1e-9), 2.0);
+        assert_eq!(x.interpolate(-1e300), 0.0);
+        assert_eq!(x.interpolate(1e300), 5.0);
+        assert_eq!(x.interpolate(f64::MAX), 5.0);
+        let mut d = [0.0; 2];
+        add_shifted(&mut d, x, -1e20);
+        assert_eq!(d, [5.0, 5.0]);
+        add_shifted(&mut d, x, 1e20);
+        assert_eq!(d, [5.0, 5.0]);
+    }
+
+    #[test]
+    fn extreme_ratios() {
+        assert!(resample(&[1.0], 1.0, 1.0, 1e6, LEAD).is_err());
+        assert!(resample(&[1.0], 1.0, 1e6, 1.0, LEAD).is_err());
+        assert!(resample(&[1.0; 4000], 1.0, 1.0, 1e-5, LEAD).is_err());
+        assert_eq!(
+            resample(&[], 1.0, 1.0, 2.0, LEAD).unwrap(),
+            Vec::<f64>::new()
+        );
     }
 
     #[test]
     fn same_rate_is_a_copy() {
         let d = sampled(0.1, 50);
-        let same = resample(&d, 2.0, 0.1, 0.1).unwrap();
+        let same = resample(&d, 2.0, 0.1, 0.1, LEAD).unwrap();
         assert_eq!(same[LEAD..LEAD + 50], d[..]);
         assert_eq!(same.len(), 50 + 2 * LEAD);
         assert!(same[..LEAD].iter().all(|v| *v == 0.0));
-        assert!(resample(&[], 0.0, 0.1, 0.2).unwrap().is_empty());
-        assert!(resample(&d, 2.0, 0.0, 0.2).is_err());
+        assert!(resample(&[], 0.0, 0.1, 0.2, LEAD).unwrap().is_empty());
+        assert!(resample(&d, 2.0, 0.0, 0.2, LEAD).is_err());
     }
 
     #[test]
     fn up_and_down() {
         let fine = sampled(0.01, 501);
-        let coarse = resample(&fine, 2.0, 0.01, 0.05).unwrap();
+        let coarse = resample(&fine, 2.0, 0.01, 0.05, LEAD).unwrap();
         assert_eq!(coarse.len(), 101 + 2 * LEAD);
         let want = sampled(0.05, 101);
         assert!(coarse[..LEAD].iter().all(|v| v.abs() < 2e-3));
         for (a, b) in coarse[LEAD..].iter().zip(&want) {
             assert_relative_eq!(a, b, epsilon = 2e-3);
         }
-        let back = resample(&want, 2.0, 0.05, 0.01).unwrap();
+        let back = resample(&want, 2.0, 0.05, 0.01, LEAD).unwrap();
         assert_eq!(back.len(), 501 + 2 * LEAD);
         for (a, b) in back[LEAD..].iter().zip(&fine) {
             assert_relative_eq!(a, b, epsilon = 5e-3);

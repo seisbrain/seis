@@ -18,28 +18,13 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 
-## Quickstart
-
-`examples.load()` gives a bundled synthetic dataset: 12 events at 16 stations with exact picks, starting locations a few kilometres off and the true locations, so nothing needs downloading.
-
-```{python}
-import seis.locate.hypoinverse as hypo
-from seis import examples
-
-ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-depth = located[0].preferred_origin().depth  # m below sea level
-print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
-```
-
-[Run the quick tour →](#quick-tour) · [Follow the tutorial →](user-guide/workflow.qmd)
-
 ## Where to start
 
 - **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
 - **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo, then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
+- **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 ## Programs
@@ -68,16 +53,20 @@ print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
 
 ## Quick tour
 
-Locate, relocate and find mechanisms on the same example. Relocation starts from the Hypoinverse locations of the [Quickstart](#quickstart), with differential times made from them.
+Locate, relocate and find mechanisms on the bundled example: `examples.load()` gives 12 synthetic events at 16 stations with exact picks, starting locations a few kilometres off and the true locations, so nothing needs downloading. Relocation starts from the Hypoinverse locations, with differential times made from them.
 
 ```{python}
 import seis.locate.growclust as grow
+import seis.locate.hypoinverse as hypo
 import seis.locate.hypodd as hdd
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import locate
+from seis import examples, locate
 
+ex = examples.load()
 cat, inv, model = ex.catalog, ex.inventory, ex.model
+
+located = hypo.locate(cat, inv, model)
 
 probabilistic = nll.locate(cat, inv, model)
 dt = locate.catalog_differential_times(located)

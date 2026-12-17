@@ -233,16 +233,62 @@ fn accumulate(s: &mut Sums, g: &[C; 15], k: f64, dk: f64, r: f64, j0: f64, j1: f
 /// The spectra of every (pair, distance) at frequency index `ii` (1-based,
 /// f = (ii - 1) df, the zero frequency replaced by 0.01 df), before the
 /// time shift: `[pair][distance]` sums in output order.
-pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
+/// The complex frequency of index `ii` (1-based; DC at 0.01 df).
+fn complex_frequency(plan: &Plan, ii: usize) -> (f64, C) {
     let mut freq = (ii - 1) as f64 * plan.df;
     if freq < plan.df {
         freq = 0.01 * plan.df;
     }
     let omega = 2.0 * PI * freq;
-    let om = C::new(omega, -plan.att.alpha);
-    let dk = plan.dk;
+    (omega, C::new(omega, -plan.att.alpha))
+}
+
+/// hspec96's `wvlimit` for one pair at one frequency: the wavenumbers of
+/// the trend fit and the number of wavenumbers summed.
+fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
     let wvfu = 2.0 * PI * plan.fu / plan.vmin;
     let wvbm = omega / plan.vmin;
+    let depth = pm.z;
+    let dpth = if depth < plan.deep { plan.deep } else { depth };
+    let wvmm = 5.0 / dpth + plan.xfac * wvbm;
+    let (wave1, wave2, m) = if wvmm * depth > 5.0 {
+        (6.0 / depth, 2.5 / depth, wvmm / plan.dk)
+    } else {
+        let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
+        // beyond k = KCAP |omega| / vmin the propagators lose their
+        // precision (gam = 2 (beta k / omega)^2 cancels in its square)
+        let kp = KCAP * om.norm() / plan.vmin;
+        if plan.cap_wavenumbers && w1 > kp {
+            w1 = kp;
+            w2 = kp / 4.0;
+        }
+        if w1 * depth > 5.0 {
+            w1 = 6.0 / depth;
+            w2 = 5.0 / dpth + 4.0 * wvbm;
+        }
+        (w1, w2, w2 / plan.dk)
+    };
+    // (a float beyond usize saturates; the caller refuses such work)
+    (wave1, wave2, (m as usize).max(1))
+}
+
+/// The kernel evaluations of all frequencies up to `n2`, an estimate of
+/// the work.
+pub(crate) fn work(plan: &Plan, n2: usize) -> f64 {
+    (1..=n2)
+        .map(|ii| {
+            let (omega, om) = complex_frequency(plan, ii);
+            plan.pairs
+                .iter()
+                .map(|pm| limits(plan, pm, omega, om).2 as f64)
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
+    let (omega, om) = complex_frequency(plan, ii);
+    let dk = plan.dk;
     let mut scratch = Scratch::default();
     let pairs: Vec<Pair> = plan
         .pairs
@@ -258,26 +304,7 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
     let mut trends: Vec<Option<Trend>> = Vec::with_capacity(pairs.len());
     for (pm, pair) in plan.pairs.iter().zip(&pairs) {
         let depth = pm.z;
-        let dpth = if depth < plan.deep { plan.deep } else { depth };
-        let wvmm = 5.0 / dpth + plan.xfac * wvbm;
-        let (wave1, wave2, m) = if wvmm * depth > 5.0 {
-            (6.0 / depth, 2.5 / depth, (wvmm / dk) as usize)
-        } else {
-            let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
-            // beyond k = KCAP |omega| / vmin the propagators lose their
-            // precision (gam = 2 (beta k / omega)^2 cancels in its square)
-            let kp = KCAP * om.norm() / plan.vmin;
-            if plan.cap_wavenumbers && w1 > kp {
-                w1 = kp;
-                w2 = kp / 4.0;
-            }
-            if w1 * depth > 5.0 {
-                w1 = 6.0 / depth;
-                w2 = 5.0 / dpth + 4.0 * wvbm;
-            }
-            (w1, w2, (w2 / dk) as usize)
-        };
-        let m = m.max(1);
+        let (wave1, wave2, m) = limits(plan, pm, omega, om);
         let wv = (m as f64 - 1.0) * dk + 0.218 * dk;
         let trend = (wv <= wave1).then(|| {
             let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);

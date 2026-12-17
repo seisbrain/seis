@@ -73,7 +73,9 @@ def write_greens(store: Store, path) -> None:
     from seis.io._source import creating_directory, require_path
 
     if not isinstance(store, Store):
-        raise TypeError(f"write_greens takes a seis.greens.Store, not {type(store).__name__}")
+        raise TypeError(
+            f"write_greens takes a seis.greens.Store, not {type(store).__name__}"
+        )
     _require_zarr()
     dest = require_path(path, "a zarr store")
     index = store._index.copy()
@@ -99,9 +101,7 @@ def write_greens(store: Store, path) -> None:
         for i in range(len(store)):
             block = store._block(i).load()
             ds = block.to_dataset(name="data")
-            encoding = {
-                name: {"_FillValue": None} for name in ds.variables
-            }
+            encoding = {name: {"_FillValue": None} for name in ds.variables}
             encoding["data"]["chunks"] = _chunks(block)
             ds.to_zarr(
                 str(tmp),
@@ -117,7 +117,8 @@ def _open_block(path: str, group: str) -> xr.DataArray:
     ds = xr.open_zarr(path, group=group, chunks=None, consolidated=False)
     block = ds["data"]
     block.attrs = {
-        k: (v.item() if isinstance(v, np.generic) else v) for k, v in block.attrs.items()
+        k: (v.item() if isinstance(v, np.generic) else v)
+        for k, v in block.attrs.items()
     }
     block["component" if "component" in block.dims else "source_component"] = block[
         "component" if "component" in block.dims else "source_component"

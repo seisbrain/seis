@@ -243,6 +243,12 @@ impl Params {
             }
         };
         positive(self.alp, "alp")?;
+        if self.alp > MAX_ALP {
+            return Err(Error::Input(format!(
+                "alp must be at most {MAX_ALP}: the damping is undone by a factor up to \
+                 exp(alp), which amplifies rounding errors"
+            )));
+        }
         positive(self.xfac, "xfac")?;
         positive(self.reference_frequency, "reference_frequency")?;
         if let Some(v) = self.xleng {
@@ -270,9 +276,10 @@ impl Params {
 /// What to compute: the grid, the sampling and the components.
 #[derive(Clone, Debug)]
 pub struct Request<'a> {
-    /// Source depths in m below the model top.
+    /// Source depths in m, in the frame of the model's `top` (at or below
+    /// its first top).
     pub source_depths: &'a [f64],
-    /// Receiver depths in m below the model top.
+    /// Receiver depths in m, as the source depths.
     pub receiver_depths: &'a [f64],
     /// Horizontal distances in m.
     pub distances: &'a [f64],
@@ -284,12 +291,24 @@ pub struct Request<'a> {
     pub components: &'a [Component],
 }
 
-/// The fraction of the band tapered to zero at the highest frequency.
-pub const TAPER: f64 = 0.2;
+/// The fraction of the band, at its top, over which a half-cosine taper
+/// takes the response to zero: the traces are flat to half the band. A
+/// narrower taper rings longer before each arrival, and that ringing wraps
+/// to the end of the window, amplified by the damping, where it spoils the
+/// static displacement (see `PORTING.md`).
+pub const TAPER: f64 = 0.5;
 
 /// The windows, after the last, before the first periodic image of the
 /// source arrives with the automatic `xleng` (0 in hprep96).
 const IMAGE_WINDOWS: f64 = 3.0;
+
+/// The largest `alp` accepted.
+pub const MAX_ALP: f64 = 10.0;
+
+/// The most kernel evaluations and Bessel sums (over wavenumber,
+/// frequency, depth pair and distance) a call may need: some minutes on
+/// one core.
+pub const MAX_WORK: f64 = 4.0e9;
 
 /// The largest grid and trace accepted (a guard against requests that
 /// cannot fit in memory).
@@ -314,8 +333,9 @@ pub struct Output {
     pub alpha: f64,
 }
 
-fn check_request(req: &Request) -> Result<(), Error> {
-    let depth_ok = |d: &f64| d.is_finite() && *d >= 0.0;
+fn check_request(req: &Request, top: f64) -> Result<(), Error> {
+    let depth_ok = |d: &f64| d.is_finite() && *d >= top;
+    let distance_ok = |d: &f64| d.is_finite() && *d >= 0.0;
     if req.source_depths.is_empty() || req.receiver_depths.is_empty() || req.distances.is_empty() {
         return Err(Error::Input(
             "source_depths, receiver_depths and distances must not be empty".into(),
@@ -326,7 +346,7 @@ fn check_request(req: &Request) -> Result<(), Error> {
             "depths must be finite and not above the model top".into(),
         ));
     }
-    if !req.distances.iter().all(depth_ok) {
+    if !req.distances.iter().all(distance_ok) {
         return Err(Error::Input(
             "distances must be finite and non-negative".into(),
         ));
@@ -383,11 +403,21 @@ fn estimate_xleng(layers: &[Layer], sd: &[f64], rd: &[f64], rmax: f64, tmax: f64
 pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, Error> {
     model.validate()?;
     params.validate()?;
-    check_request(req)?;
+    // depths in the model's frame, measured from its top
+    let top = model.top[0];
+    check_request(req, top)?;
     let base = model.layers();
     // working units: km and s
-    let sd: Vec<f64> = req.source_depths.iter().map(|d| d / 1000.0).collect();
-    let rd: Vec<f64> = req.receiver_depths.iter().map(|d| d / 1000.0).collect();
+    let sd: Vec<f64> = req
+        .source_depths
+        .iter()
+        .map(|d| (d - top) / 1000.0)
+        .collect();
+    let rd: Vec<f64> = req
+        .receiver_depths
+        .iter()
+        .map(|d| (d - top) / 1000.0)
+        .collect();
     let dist: Vec<f64> = req.distances.iter().map(|d| d / 1000.0).collect();
     let (ns, nr, nd, nc, n) = (sd.len(), rd.len(), dist.len(), req.components.len(), req.n);
     let dt = req.dt;
@@ -469,6 +499,14 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         bounds: (params.top_boundary, params.bottom_boundary),
         cap_wavenumbers: !params.legacy_hspec96,
     };
+    let work = integrate::work(&plan, n2) * (1.0 + nd as f64);
+    if work > MAX_WORK {
+        return Err(Error::Input(format!(
+            "the request needs about {work:.1e} wavenumber evaluations (at most \
+             {MAX_WORK:.0e}): lower max_frequency or the distances, raise the slowest \
+             velocity, or split the request"
+        )));
+    }
     let spectra: Vec<Vec<[C; 15]>> = (1..=n2)
         .into_par_iter()
         .map(|ii| integrate::frequency(&plan, ii))

@@ -1,0 +1,397 @@
+"""greens.hspec96: the layered-model engine against the whole space, its
+Python API and its binding (zero copy, fuzzing, thread counts)."""
+
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+import xarray as xr
+from shared import Draws, run_fuzz, run_with_threads
+
+from seis import greens
+from seis._seis import hspec96 as _hspec96
+from seis._seis.common import _data_address
+from seis.greens import hspec96
+from seis.test import assert_runs_on_seis_pool
+
+MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
+COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
+MOMENT, FORCE = set(greens.MOMENT_COMPONENTS), set(greens.FORCE_COMPONENTS)
+
+
+def whole_space_model() -> pd.DataFrame:
+    """One layer, with the half-space boundary at its top too."""
+    return pd.DataFrame(
+        {
+            "top": [0.0],
+            **{k: [v] for k, v in MEDIUM.items()},
+            "qp": [np.inf],
+            "qs": [np.inf],
+        }
+    )
+
+
+def crust() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "top": [0.0, 2000.0, 20000.0],
+            "vp": [4500.0, 6000.0, 7800.0],
+            "vs": [2600.0, 3460.0, 4400.0],
+            "density": [2400.0, 2700.0, 3300.0],
+            "qp": [200.0, 600.0, 1000.0],
+            "qs": [100.0, 300.0, 500.0],
+        }
+    )
+
+
+def _samples(block: xr.DataArray, component: str, n: int, skip: int = 0) -> np.ndarray:
+    """Samples ``skip`` to ``skip + n`` of a basis trace, its static value
+    after its window."""
+    tr = block.sel(component=component).squeeze()
+    out = np.full(n, float(tr["static"]))
+    values = tr.values[skip : skip + n]
+    out[: len(values)] = values
+    return out
+
+
+def _smooth(x: np.ndarray, half: int) -> np.ndarray:
+    """Twice a unit-area triangle of half-width ``half`` samples."""
+    w = np.convolve(np.ones(half), np.ones(half))
+    w = np.convolve(w, w)
+    return np.convolve(x, w / w.sum(), mode="valid")
+
+
+# The largest difference after two 1 s triangles, relative to the largest
+# value among the components of the same source kind (moment or force):
+# measured 0.3, 0.8 and 1.1 % at 50 Hz (at lower rates, the whole space's
+# mean over a sample moves an impulse by up to half a sample, which the
+# smoothing turns into several percent).
+WHOLE_SPACE_TOLERANCE = 0.02
+
+
+@pytest.mark.parametrize(
+    ("source_depth", "receiver_depth", "distance"),
+    [
+        (3000.0, 16000.0, 12000.0),
+        (20000.0, 4000.0, 15000.0),
+        (10000.0, 10000.0, 20000.0),
+    ],
+)
+def test_matches_the_whole_space(source_depth, receiver_depth, distance):
+    """The sign and orientation test of every basis trace (the contract):
+    a homogeneous model with half-space boundaries is the whole space.
+    Ours starts a second earlier on the same samples (a band-limited trace
+    needs a lead before its first arrival), so they are compared sample by
+    sample after the same smoothing (the whole space's samples are means
+    over a sample, ours band-limited)."""
+    rate = 50.0
+    kw = dict(
+        source_depths=[source_depth],
+        distances=[distance],
+        receiver_depths=[receiver_depth],
+        sampling_rate=rate,
+    )
+    exact = greens.wholespace.compute(**MEDIUM, duration=12.0, **kw).blocks()[0]
+    ours = hspec96.compute(
+        whole_space_model(),
+        duration=12.0,
+        top_boundary="halfspace",
+        reduction_velocity=np.inf,
+        time_shift=float(exact["t0"].squeeze()) - 1.0,
+        **kw,
+    ).blocks()[0]
+    n = int(12.0 * rate)
+    half = int(rate / 2)
+    a = {c: _smooth(_samples(ours, c, n, skip=int(rate)), half) for c in COMPONENTS}
+    b = {c: _smooth(_samples(exact, c, n), half) for c in COMPONENTS}
+    scale = {
+        kind: max(np.abs(b[c]).max() for c in kind)
+        for kind in (frozenset(MOMENT), frozenset(FORCE))
+    }
+    for c in COMPONENTS:
+        s = scale[frozenset(MOMENT) if c in MOMENT else frozenset(FORCE)]
+        err = np.abs(a[c] - b[c]).max() / s
+        assert err < WHOLE_SPACE_TOLERANCE, (c, err)
+
+
+def test_store_blocks_and_manifest():
+    store = hspec96.compute(
+        crust(),
+        source_depths=[5000.0, 8000.0],
+        distances=[5000.0, 10000.0, 30000.0],
+        sampling_rate=[(0.0, 10.0), (20000.0, 5.0)],
+        duration=[(0.0, 15.0), (20000.0, 25.0)],
+        components=["ZSS", "THF"],
+    )
+    blocks = store.blocks()
+    assert len(blocks) == 2
+    assert blocks[0].shape == (2, 1, 2, 2, 151)
+    assert blocks[1].shape == (2, 1, 1, 2, 126)
+    assert blocks[0]["component"].values.tolist() == ["ZSS", "THF"]
+    assert store.index["max_frequency"].tolist() == [5.0, 2.5]
+    manifest = store.manifest
+    assert manifest["engine"] == "hspec96"
+    pd.testing.assert_frame_equal(store.model, crust())
+    import json
+
+    params = json.loads(manifest["parameters"])
+    assert params["reduction_velocity"] is None and params["alp"] == 2.5
+    assert [b["sampling_rate"] for b in params["blocks"]] == [10.0, 5.0]
+    assert all(b["xleng"] > 2 * 30000.0 for b in params["blocks"])
+    # traces start before the first P arrival, by default 5 % of the window
+    t0 = blocks[0]["t0"].values
+    assert np.all(t0 < np.hypot(5000.0, [[5000.0, 10000.0]]) / 4500.0)
+
+
+def test_inf_parameters_are_kept_as_text_and_default_duration():
+    store = hspec96.compute(
+        crust(),
+        source_depths=[8000.0],
+        distances=[10000.0],
+        sampling_rate=4.0,
+        reduction_velocity=np.inf,
+        components=["ZEX"],
+    )
+    import json
+
+    params = json.loads(store.manifest["parameters"])
+    assert params["reduction_velocity"] == "inf"
+    want = hspec96.DURATION_FACTOR * np.hypot(10000.0, 8000.0) / (0.9 * 2600.0)
+    assert store.blocks()[0].shape[-1] == round(want * 4.0) + 1
+
+
+def test_model_forms():
+    m = crust()
+    kw = dict(
+        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=8.0
+    )
+    kw["components"] = ["ZDD"]
+    want = hspec96.compute_arrays(m, **kw)["data"]
+    by_depth = m.rename(columns={"top": "depth"})
+    np.testing.assert_array_equal(hspec96.compute_arrays(by_depth, **kw)["data"], want)
+    ds = xr.Dataset(
+        {c: ("depth", m[c].to_numpy()) for c in m.columns[1:]},
+        coords={"depth": m["top"]},
+    )
+    np.testing.assert_array_equal(hspec96.compute_arrays(ds, **kw)["data"], want)
+    with pytest.raises(ValueError, match="no density, qs"):
+        hspec96.compute_arrays(m.drop(columns=["density", "qs"]), **kw)
+    with pytest.raises(ValueError, match="1D velocity models only"):
+        hspec96.compute_arrays(ds.expand_dims(x=[0.0, 1.0]), **kw)
+    with pytest.raises(TypeError, match="must be a DataFrame"):
+        hspec96.compute_arrays([1, 2, 3], **kw)
+    fluid = m.assign(vs=[0.0, 3460.0, 4400.0])
+    with pytest.raises(ValueError, match="fluid layers"):
+        hspec96.compute_arrays(fluid, **kw)
+    with pytest.raises(ValueError, match="vs must be positive"):
+        hspec96.compute_arrays(fluid, **{**kw, "duration": None})
+
+
+@pytest.mark.parametrize(
+    ("kw", "error", "match"),
+    [
+        ({"sampling_rate": 0.0}, ValueError, "sampling_rate must be positive"),
+        ({"duration": np.nan}, ValueError, "duration must be positive"),
+        ({"source_depths": []}, ValueError, "non-empty"),
+        ({"distances": [[1.0]]}, ValueError, "non-empty 1-D"),
+        ({"components": ["ZZZ"]}, ValueError, "unknown component"),
+        ({"top_boundary": "open"}, ValueError, "'free', 'halfspace' or 'rigid'"),
+        ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
+        ({"alp": -1.0}, ValueError, "alp must be finite and positive"),
+        ({"source_depths": [-5.0]}, ValueError, "not above the model top"),
+    ],
+)
+def test_bad_inputs_raise(kw, error, match):
+    base = dict(
+        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=8.0
+    )
+    with pytest.raises(error, match=match):
+        hspec96.compute_arrays(crust(), **{**base, **kw})
+
+
+def test_legacy_switch_changes_the_traces():
+    kw = dict(
+        source_depths=[8000.0],
+        distances=[10000.0],
+        sampling_rate=10.0,
+        duration=12.0,
+        components=["ZDD"],
+        xleng=400000.0,
+    )
+    new = hspec96.compute_arrays(crust(), **kw)
+    old = hspec96.compute_arrays(crust(), legacy_hspec96=True, **kw)
+    assert new["xleng"] == old["xleng"] == 400000.0
+    assert not np.array_equal(new["data"], old["data"])
+    assert not np.array_equal(new["static"], old["static"])
+
+
+def test_defaults_and_check_params():
+    assert dict(hspec96.DEFAULTS) == _hspec96.DEFAULTS
+    assert hspec96.DEFAULTS["top_boundary"] == "free"
+    assert hspec96.DEFAULTS["xleng"] is None
+    with pytest.raises(TypeError):
+        hspec96.DEFAULTS["alp"] = 1.0
+    _hspec96.check_params(alp=3.0, top_boundary="rigid")
+    with pytest.raises(TypeError, match="nonsense"):
+        _hspec96.check_params(nonsense=1)
+    with pytest.raises(ValueError, match="reduction_velocity must be positive"):
+        _hspec96.check_params(reduction_velocity=0.0)
+    assert _hspec96.COMPONENTS == list(COMPONENTS)
+    assert _hspec96.TAPER == 0.5 and _hspec96.MAX_SAMPLES == 1 << 24
+
+
+def _binding_args(sd, rd, d, n=16, components=("ZSS",)):
+    m = crust()
+    return [
+        *(m[c].to_numpy() for c in greens.MODEL_COLUMNS),
+        sd,
+        rd,
+        d,
+        0.25,
+        n,
+        list(components),
+    ]
+
+
+def test_inputs_are_not_copied():
+    sd, rd, d = np.array([8000.0]), np.array([0.0, 100.0]), np.array([5000.0, 9000.0])
+    out = _hspec96.compute(*_binding_args(sd, rd, d), _debug_input_addresses=True)
+    assert out["_input_addresses"] == {
+        "source_depths": _data_address(sd),
+        "receiver_depths": _data_address(rd),
+        "distances": _data_address(d),
+    }
+    assert "_input_addresses" not in _hspec96.compute(*_binding_args(sd, rd, d))
+
+
+def test_outputs_are_moved_and_strided_grids_work():
+    d = np.array([5000.0, 0.0, 9000.0])
+    out = _hspec96.compute(*_binding_args(np.array([8000.0]), np.array([0.0]), d[::2]))
+    for key in ("data", "t0", "static"):
+        assert out[key].flags.owndata is False and out[key].base is not None, key
+    assert out["data"].shape == (1, 1, 2, 1, 16)
+    assert out["t0"].shape == (1, 1, 2) and out["static"].shape == (1, 1, 2, 1)
+    same = _hspec96.compute(
+        *_binding_args(
+            np.array([8000.0]), np.array([0.0]), np.ascontiguousarray(d[::2])
+        )
+    )
+    np.testing.assert_array_equal(out["data"], same["data"])
+    assert type(out["nfft"]) is int and out["nfft"] == 16
+
+
+def test_binding_refuses_bad_arrays_and_sizes():
+    sd, rd, d = np.array([8000.0]), np.array([0.0]), np.array([5000.0])
+    args = _binding_args(sd, rd, d)
+    with pytest.raises(ValueError, match="dtype float64"):
+        _hspec96.compute(*args[:6], sd.astype(np.float32), *args[7:])
+    with pytest.raises(ValueError, match="numpy array"):
+        _hspec96.compute(*args[:6], [8000.0], *args[7:])
+    with pytest.raises(ValueError, match="n must be 2 to"):
+        _hspec96.compute(*_binding_args(sd, rd, d, n=1))
+    with pytest.raises(ValueError, match="too large"):
+        big = np.linspace(0.0, 1e5, 2000)
+        _hspec96.compute(*_binding_args(big, big, np.array([1.0]), n=1024))
+
+
+class _Draws(Draws):
+    def value(self) -> float:
+        """A bad value, or a positive one."""
+        return self.choice([np.nan, np.inf, -1.0, 0.0, self.real(1.0, 9000.0)])
+
+    def rarely(self, good, bad):
+        """``good()``, or one time in ten ``bad()``."""
+        return bad() if self.integer(0, 9) == 0 else good()
+
+
+def _build(d: _Draws):
+    n_layers = d.integer(1, 3)
+
+    def col(lo, hi):
+        return np.array(
+            [d.rarely(lambda: d.real(lo, hi), d.value) for _ in range(n_layers)]
+        )
+
+    top = np.concatenate([[0.0], np.cumsum(col(100.0, 5000.0))[:-1]])
+    vs = col(1500.0, 3500.0)
+    return {
+        "model": [
+            top,
+            vs * 1.8,
+            vs,
+            col(2000.0, 3000.0),
+            col(50.0, 500.0),
+            col(20.0, 200.0),
+        ],
+        "grid": [
+            np.array(
+                [d.real(-100.0, 9000.0) for _ in range(d.rarely(lambda: 1, lambda: 0))]
+            ),
+            np.array([d.real(0.0, 3000.0)]),
+            np.array(
+                [
+                    d.rarely(lambda: d.real(0.0, 9000.0), d.value)
+                    for _ in range(d.integer(1, 2))
+                ]
+            ),
+        ],
+        "dt": d.rarely(lambda: d.choice([0.2, 0.5]), lambda: d.choice([np.nan, -1.0])),
+        "n": d.integer(1, 24),
+        "components": d.rarely(
+            lambda: [d.choice(COMPONENTS) for _ in range(d.integer(1, 2))],
+            lambda: ["ZZZ"],
+        ),
+        "params": d.rarely(
+            lambda: {}, lambda: d.choice([{"alp": d.value()}, {"top_boundary": "x"}])
+        ),
+    }
+
+
+def _check(case) -> bool:
+    out = _hspec96.compute(
+        *case["model"],
+        *case["grid"],
+        case["dt"],
+        case["n"],
+        case["components"],
+        **case["params"],
+    )
+    assert np.isfinite(out["data"]).all()
+    return True
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+def test_fuzz_binding(sampled):
+    # measured 21 of 60
+    run_fuzz(_build, _check, (0.2, 0.5), sampled=sampled, max_examples=60, draws=_Draws)
+
+
+SCRIPT = """
+import pickle, sys
+import numpy as np, pandas as pd
+from seis.greens import hspec96
+m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0], "vs": [2600.0, 3460.0],
+                  "density": [2400.0, 2700.0], "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
+out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0], distances=[2000.0, 8000.0],
+                             sampling_rate=8.0, duration=8.0)
+sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
+"""
+
+
+def test_thread_count_does_not_change_results():
+    run_with_threads(SCRIPT, threads=("1", "4", None))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
+        "import numpy as np\n"
+        "from seis._seis import hspec96 as h\n"
+        "c = lambda *v: np.array(v, float)\n"
+        "h.compute(c(0.0), c(6000.0), c(3464.0), c(2700.0), c(np.inf), c(np.inf),"
+        " c(5000.0), c(0.0), c(8000.0), 0.05, 512, ['ZSS'])\n",
+        threads=3,
+    )

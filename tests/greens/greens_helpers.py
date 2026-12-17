@@ -30,7 +30,9 @@ def _step(x):
 def _near_integral(t, tp, ts):
     s = np.clip(t, tp, ts) - tp
     inside = s**3 / 6 + tp * s**2 / 2
-    return np.where(t <= tp, 0.0, inside + 0.5 * (ts**2 - tp**2) * np.maximum(t - ts, 0))
+    return np.where(
+        t <= tp, 0.0, inside + 0.5 * (ts**2 - tp**2) * np.maximum(t - ts, 0)
+    )
 
 
 def closed_form(offset_ned, times, dt, *, moment=None, force=None, medium=MEDIUM):

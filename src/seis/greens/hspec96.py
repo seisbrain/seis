@@ -1,0 +1,343 @@
+"""
+Layered models: the step-response basis traces of a stack of flat,
+homogeneous, attenuating layers over a half-space, by Herrmann's
+wavenumber integration (hspec96, Computer Programs in Seismology), as a
+`seis.greens.Store`.
+
+The integral over wavenumber is a discrete sum (Bouchon's periodic
+sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
+the window), with the asymptotic part of each kernel integrated
+analytically; P-SV and SH propagate through compound matrices. Every
+trace is band-limited at ``max_frequency`` (flat to half of it, then a
+cosine taper), zero phase, and starts at ``t0`` before the first P
+arrival.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from seis._seis import hspec96 as _hspec96
+from seis.core._params import Defaults
+from seis.greens._engine import rate_groups
+from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+
+__all__ = ["DEFAULTS", "ENGINE", "compute", "compute_arrays"]
+
+#: The engine name in a store's manifest.
+ENGINE = "hspec96"
+
+#: The default of each keyword parameter (the Rust defaults; None: chosen
+#: per call, see `compute()`).
+DEFAULTS = Defaults(_hspec96.DEFAULTS)
+
+#: The default duration as a multiple of the time an S wave at 90 % of the
+#: slowest S velocity takes to the farthest receiver.
+DURATION_FACTOR = 1.25
+
+_NAMES = tuple(DEFAULTS)
+
+
+def _axis(values, name: str) -> np.ndarray:
+    arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
+    if arr.ndim != 1 or not len(arr):
+        raise ValueError(f"{name} must be a non-empty 1-D sequence")
+    return np.ascontiguousarray(arr)
+
+
+def _model(velocity_model) -> pd.DataFrame:
+    """The model as a table of `MODEL_COLUMNS`: a DataFrame (``top`` or
+    ``depth``), a 1D Dataset on ``depth`` or a path."""
+    from seis import io as sio
+
+    model = sio.as_velocity_model(
+        velocity_model, program="hspec96", only_1d="give a layered model"
+    )
+    if isinstance(model, xr.Dataset):
+        if set(model.dims) != {"depth"}:
+            raise ValueError(
+                "hspec96 supports 1D velocity models only (a Dataset on depth); "
+                "give a layered model"
+            )
+        model = model.to_dataframe().reset_index()
+    if not isinstance(model, pd.DataFrame):
+        raise TypeError(
+            "velocity_model must be a DataFrame, an xarray Dataset or a path, "
+            f"not {type(model).__name__}"
+        )
+    if "top" not in model.columns and "depth" in model.columns:
+        model = model.rename(columns={"depth": "top"})
+    missing = [c for c in MODEL_COLUMNS if c not in model.columns]
+    if missing:
+        raise ValueError(
+            f"hspec96 needs the model columns {', '.join(MODEL_COLUMNS)}; it has no "
+            f"{', '.join(missing)} (density in kg/m³; qp and qs the quality factors, "
+            "inf for no attenuation)"
+        )
+    return pd.DataFrame(
+        {c: model[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
+    )
+
+
+def _json_value(value):
+    """``value`` for the manifest's JSON: non-finite floats as text."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
+
+
+def _default_duration(model: pd.DataFrame, sd, rd, distances) -> float:
+    """`DURATION_FACTOR` times the travel time at 90 % of the slowest S
+    velocity over the longest source-receiver distance."""
+    dz = np.abs(np.subtract.outer(sd, rd)).max()
+    r = math.hypot(float(np.max(distances)), float(dz))
+    vs = float(model["vs"].min())
+    if not vs > 0:
+        raise ValueError("the model's vs must be positive")
+    return DURATION_FACTOR * r / (0.9 * vs)
+
+
+def compute_arrays(
+    velocity_model,
+    *,
+    source_depths,
+    distances,
+    receiver_depths=None,
+    sampling_rate: float,
+    duration: float | None = None,
+    components=None,
+    alp: float | None = None,
+    xleng: float | None = None,
+    xfac: float | None = None,
+    max_frequency: float | None = None,
+    causal_q: bool | None = None,
+    reference_frequency: float | None = None,
+    top_boundary: str | None = None,
+    bottom_boundary: str | None = None,
+    time_shift: float | None = None,
+    reduction_velocity: float | None = None,
+    legacy_hspec96: bool | None = None,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """
+    Compute the basis traces of a layered model at one sampling rate. See
+    `compute()` for the parameters.
+
+    Returns
+    -------
+    dict
+        ``data`` (source depth, receiver depth, distance, component, time;
+        m per N·m or m per N, float64), ``t0`` (s after the origin, per
+        source depth, receiver depth and distance), ``static`` (the
+        displacement after the window, as ``data`` without time), ``dt``
+        (s), ``max_frequency`` (Hz, the top of the tapered band),
+        ``xleng`` (m, the one used), ``nfft`` and ``alpha`` (the damping,
+        1/s), and the grid: ``source_depths``, ``receiver_depths``,
+        ``distances`` and ``components``; ``model``, the model table.
+
+    Raises
+    ------
+    ValueError
+        For a model without density or Q, fluid layers, bad values or a
+        request too large for memory.
+    """
+    params = DEFAULTS.collect(locals(), _NAMES)
+    model = _model(velocity_model)
+    sd = _axis(source_depths, "source_depths")
+    surface = [float(model["top"].iloc[0])]
+    rd = _axis(
+        surface if receiver_depths is None else receiver_depths, "receiver_depths"
+    )
+    d = _axis(distances, "distances")
+    names = list(_hspec96.COMPONENTS if components is None else components)
+    rate = float(sampling_rate)
+    if not (math.isfinite(rate) and rate > 0):
+        raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
+    dt = 1.0 / rate
+    if duration is None:
+        duration = _default_duration(model, sd, rd, d)
+    dur = float(duration)
+    if not (math.isfinite(dur) and dur > 0):
+        raise ValueError(f"duration must be positive and finite, not {dur}")
+    n = max(round(dur * rate) + 1, 2)
+    out = _hspec96.compute(
+        *(model[c].to_numpy() for c in MODEL_COLUMNS),
+        sd,
+        rd,
+        d,
+        dt,
+        n,
+        names,
+        _debug_input_addresses=_debug_input_addresses,
+        **params,
+    )
+    return {
+        **out,
+        "source_depths": sd,
+        "receiver_depths": rd,
+        "distances": d,
+        "components": names,
+        "model": model,
+    }
+
+
+def compute(
+    velocity_model,
+    *,
+    source_depths,
+    distances,
+    receiver_depths=None,
+    sampling_rate=None,
+    duration=None,
+    components=None,
+    alp: float | None = None,
+    xleng: float | None = None,
+    xfac: float | None = None,
+    max_frequency: float | None = None,
+    causal_q: bool | None = None,
+    reference_frequency: float | None = None,
+    top_boundary: str | None = None,
+    bottom_boundary: str | None = None,
+    time_shift: float | None = None,
+    reduction_velocity: float | None = None,
+    legacy_hspec96: bool | None = None,
+) -> Store:
+    r"""
+    Compute a Green's-function store of a layered model.
+
+    Parameters
+    ----------
+    velocity_model : pandas.DataFrame, xarray.Dataset or path
+        Layers over a half-space: ``top`` (m, positive down, strictly
+        increasing; ``depth`` is accepted too), ``vp``, ``vs`` (m/s),
+        ``density`` (kg/m³), ``qp`` and ``qs`` (quality factors, ``inf``
+        for none), one row per layer, the last the half-space. Missing
+        density or Q raises; fluid layers (vs = 0) are not supported.
+    source_depths, distances : array_like of float
+        The grid (m): depths in the frame of the model's ``top``, at or
+        below its first top (the free surface), and horizontal distances.
+    receiver_depths : array_like of float, optional
+        Receiver depths (m), as the source depths; the free surface if
+        None.
+    sampling_rate : float, callable or table
+        Hz: a number, a function of a distance array, or ``(from_distance,
+        rate)`` rows; distances of each rate (and duration) form one block.
+    duration : float, callable or table, optional
+        Trace length (s), given the same ways; if None, `DURATION_FACTOR`
+        times the time an S wave at 90 % of the slowest S velocity takes
+        over the longest source-receiver distance of each block.
+    components : sequence of str, optional
+        Basis components (``ZSS`` ... ``REX``, ``ZVF`` ... ``THF``); all
+        fifteen if None.
+    alp : float, default 2.5
+        The damping of the complex frequency, :math:`\omega - i\,
+        \mathrm{alp}/T` with :math:`T` the FFT window (hprep96 ``-ALP``);
+        at most 10.
+    xleng : float, optional
+        Bouchon's source spacing :math:`L` (m), the wavenumber step being
+        :math:`2\pi/L`; if None, long enough that no periodic image of the
+        source arrives within three windows after the last sample.
+    xfac : float, default 4.0
+        The highest wavenumber at high frequency, as a multiple of
+        :math:`\omega/v_\mathrm{min}` (hprep96 ``-XF``).
+    max_frequency : float, optional
+        The top of the band (Hz), at most the Nyquist frequency (the
+        default): the response is flat to half of it, then a half-cosine
+        taper takes it to zero at ``max_frequency``.
+    causal_q : bool, default True
+        Futterman's causal attenuation; False for the non-causal operator.
+    reference_frequency : float, default 1.0
+        The frequency (Hz) at which the velocities apply with causal Q.
+    top_boundary, bottom_boundary : str, default "free", "halfspace"
+        The boundary conditions: ``"free"``, ``"halfspace"`` (the adjacent
+        layer continues) or ``"rigid"``.
+    time_shift : float, optional
+        The start of each trace (s) relative to its first P arrival, or to
+        distance / ``reduction_velocity`` when that is set; -5 % of the
+        trace length if None.
+    reduction_velocity : float, optional
+        m/s; ``inf`` starts every trace at ``time_shift``.
+    legacy_hspec96 : bool, default False
+        Reproduce hprep96, hspec96 and hpulse96 where seis departs from
+        them: no taper, no correction of the static offset aliased from the
+        following windows, hprep96's ``xleng``, hspec96's wavenumber limits.
+
+    Returns
+    -------
+    seis.greens.Store
+        One block per sampling rate and duration; the manifest records the
+        parameters and, per block, the ``xleng`` used.
+
+    Raises
+    ------
+    ValueError
+        For a model without density or Q, fluid layers, bad values or a
+        request too large for memory.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    import pandas as pd
+    from seis import greens
+
+    model = pd.DataFrame({
+        "top": [0.0, 2000.0, 20000.0],
+        "vp": [4500.0, 6000.0, 7800.0],
+        "vs": [2600.0, 3460.0, 4400.0],
+        "density": [2400.0, 2700.0, 3300.0],
+        "qp": [200.0, 600.0, 1000.0],
+        "qs": [100.0, 300.0, 500.0],
+    })
+    store = greens.hspec96.compute(
+        model, source_depths=[8000.0], distances=[10000.0, 20000.0],
+        sampling_rate=10.0, duration=20.0,
+    )
+    store.index[["distance_min", "distance_max", "max_frequency"]]
+    ```
+    """
+    params = DEFAULTS.collect(locals(), _NAMES)
+    d = _axis(distances, "distances")
+    blocks, groups, model = [], [], None
+    for idx, rate, dur in rate_groups(d, sampling_rate, duration):
+        arrays = compute_arrays(
+            velocity_model,
+            source_depths=source_depths,
+            distances=d[idx],
+            receiver_depths=receiver_depths,
+            sampling_rate=rate,
+            duration=dur,
+            components=components,
+            **params,
+        )
+        model = arrays["model"]
+        blocks.append(
+            layered_block(
+                arrays["data"],
+                source_depths=arrays["source_depths"],
+                receiver_depths=arrays["receiver_depths"],
+                distances=arrays["distances"],
+                components=arrays["components"],
+                dt=arrays["dt"],
+                t0=arrays["t0"],
+                static=arrays["static"],
+                max_frequency=arrays["max_frequency"],
+            )
+        )
+        groups.append(
+            {
+                "distances": d[idx].tolist(),
+                "sampling_rate": rate,
+                "duration": dur,
+                "xleng": arrays["xleng"],
+                "nfft": int(arrays["nfft"]),
+            }
+        )
+    parameters = {k: _json_value(v) for k, v in {**DEFAULTS, **params}.items()} | {
+        "blocks": groups
+    }
+    return Store(blocks, model=model, engine=ENGINE, parameters=parameters)

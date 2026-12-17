@@ -84,7 +84,9 @@ def compute_arrays(
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
-    names = list(MOMENT_COMPONENTS + FORCE_COMPONENTS if components is None else components)
+    names = list(
+        MOMENT_COMPONENTS + FORCE_COMPONENTS if components is None else components
+    )
     rate = float(sampling_rate)
     if not (math.isfinite(rate) and rate > 0):
         raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
@@ -186,10 +188,10 @@ def compute(
             components=components,
         )
         fmax = MAX_FREQUENCY_FRACTION * rate if max_frequency is None else max_frequency
-        blocks.append(
-            _block(arrays, fmax)
+        blocks.append(_block(arrays, fmax))
+        groups.append(
+            {"distances": d[idx].tolist(), "sampling_rate": rate, "duration": dur}
         )
-        groups.append({"distances": d[idx].tolist(), "sampling_rate": rate, "duration": dur})
     model = pd.DataFrame(
         {
             "top": [-math.inf],

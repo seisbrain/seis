@@ -42,7 +42,9 @@ from seis.greens._synth import (
 )
 from seis.greens._warnings import CoarseStoreWarning, GreensWarning, ShortSourceWarning
 
-__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("wholespace",))
+__getattr__, __dir__ = _lazy.attributes(
+    __name__, globals(), modules=("hspec96", "wholespace")
+)
 
 __all__ = [
     "CONVENTIONS",

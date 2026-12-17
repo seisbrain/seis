@@ -35,7 +35,9 @@ def _per_distance(value, distances: np.ndarray, name: str) -> np.ndarray:
         if np.any(np.diff(table[:, 0]) <= 0):
             raise ValueError(f"{name}: the table's distances must increase strictly")
         if distances.min() < table[0, 0]:
-            raise ValueError(f"{name}: the table does not cover distance {distances.min()}")
+            raise ValueError(
+                f"{name}: the table does not cover distance {distances.min()}"
+            )
         out = table[np.searchsorted(table[:, 0], distances, side="right") - 1, 1]
     if not np.all(np.isfinite(out) & (out > 0)):
         raise ValueError(f"{name} must be positive and finite")
@@ -76,6 +78,8 @@ def rate_groups(
         raise ValueError("sampling_rate is required")
     durations = _per_distance(duration, d, "duration")
     groups: dict[tuple[float, float | None], list[int]] = {}
-    for i, (rate, dur) in enumerate(zip(rates.tolist(), durations.tolist(), strict=True)):
+    for i, (rate, dur) in enumerate(
+        zip(rates.tolist(), durations.tolist(), strict=True)
+    ):
         groups.setdefault((rate, None if math.isnan(dur) else dur), []).append(i)
     return [(np.array(idx), rate, dur) for (rate, dur), idx in groups.items()]

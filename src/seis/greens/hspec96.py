@@ -26,18 +26,25 @@ from seis.core._params import Defaults
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
-__all__ = ["DEFAULTS", "ENGINE", "compute", "compute_arrays"]
+__all__ = ["DEFAULTS", "ENGINE", "LEAD_FRACTION", "compute", "compute_arrays"]
 
 #: The engine name in a store's manifest.
 ENGINE = "hspec96"
 
-#: The default of each keyword parameter (the Rust defaults; None: chosen
-#: per call, see `compute()`).
 DEFAULTS = Defaults(_hspec96.DEFAULTS)
+"""
+Default values of the keyword parameters left ``None``, from the Rust
+binding (read-only; ``dict(DEFAULTS)`` is a mutable copy). A default of
+``None`` is chosen per call, as `compute()` describes.
+"""
 
 #: The default duration as a multiple of the time an S wave at 90 % of the
 #: slowest S velocity takes to the farthest receiver.
 DURATION_FACTOR = 1.25
+
+#: The lead of every trace before its first P arrival, as a fraction of the
+#: longest trace of a store: a band-limited trace rings before its arrivals.
+LEAD_FRACTION = 0.05
 
 _NAMES = tuple(DEFAULTS)
 
@@ -124,8 +131,29 @@ def compute_arrays(
     _debug_input_addresses: bool = False,
 ) -> dict:
     """
-    Compute the basis traces of a layered model at one sampling rate. See
-    `compute()` for the parameters.
+    Compute the basis traces of a layered model at one sampling rate.
+
+    Parameters
+    ----------
+    velocity_model : pandas.DataFrame, xarray.Dataset or path
+        As for `compute()`.
+    source_depths, distances, receiver_depths : array_like of float
+        As for `compute()`; float64 arrays are read without a copy.
+    sampling_rate : float
+        Hz.
+    duration : float, optional
+        Trace length (s); as for `compute()` if None.
+    components : sequence of str, optional
+        As for `compute()`.
+    alp, xleng, xfac, max_frequency, reference_frequency : float, optional
+        As for `compute()`.
+    causal_q, legacy_hspec96 : bool, optional
+        As for `compute()`.
+    top_boundary, bottom_boundary : str, optional
+        As for `compute()`.
+    time_shift, reduction_velocity : float, optional
+        As for `compute()`; with neither, each trace starts 5 % of its
+        length before its first P arrival.
 
     Returns
     -------
@@ -234,16 +262,15 @@ def compute(
         Basis components (``ZSS`` ... ``REX``, ``ZVF`` ... ``THF``); all
         fifteen if None.
     alp : float, default 2.5
-        The damping of the complex frequency, :math:`\omega - i\,
-        \mathrm{alp}/T` with :math:`T` the FFT window (hprep96 ``-ALP``);
-        at most 10.
+        The damping of the complex frequency, $\omega - i\,\mathrm{alp}/T$
+        with $T$ the FFT window (hprep96 ``-ALP``); at most 10.
     xleng : float, optional
-        Bouchon's source spacing :math:`L` (m), the wavenumber step being
-        :math:`2\pi/L`; if None, long enough that no periodic image of the
+        Bouchon's source spacing $L$ (m), the wavenumber step being
+        $2\pi/L$; if None, long enough that no periodic image of the
         source arrives within three windows after the last sample.
     xfac : float, default 4.0
         The highest wavenumber at high frequency, as a multiple of
-        :math:`\omega/v_\mathrm{min}` (hprep96 ``-XF``).
+        $\omega/v_\mathrm{min}$ (hprep96 ``-XF``).
     max_frequency : float, optional
         The top of the band (Hz), at most the Nyquist frequency (the
         default): the response is flat to half of it, then a half-cosine
@@ -257,8 +284,9 @@ def compute(
         layer continues) or ``"rigid"``.
     time_shift : float, optional
         The start of each trace (s) relative to its first P arrival, or to
-        distance / ``reduction_velocity`` when that is set; -5 % of the
-        trace length if None.
+        distance / ``reduction_velocity`` when that is set; if None,
+        `LEAD_FRACTION` of the longest trace before P, the same for every
+        block.
     reduction_velocity : float, optional
         m/s; ``inf`` starts every trace at ``time_shift``.
     legacy_hspec96 : bool, default False
@@ -301,22 +329,35 @@ def compute(
     ```
     """
     params = DEFAULTS.collect(locals(), _NAMES)
+    model = _model(velocity_model)
     d = _axis(distances, "distances")
-    blocks, groups, model = [], [], None
+    sd = _axis(source_depths, "source_depths")
+    surface = [float(model["top"].iloc[0])]
+    rd = _axis(
+        surface if receiver_depths is None else receiver_depths, "receiver_depths"
+    )
     if sampling_rate is None:
         raise ValueError("sampling_rate is required")
-    for idx, rate, dur in rate_groups(d.tolist(), sampling_rate, duration):
+    rates = [
+        (idx, rate, _default_duration(model, sd, rd, d[idx]) if dur is None else dur)
+        for idx, rate, dur in rate_groups(d.tolist(), sampling_rate, duration)
+    ]
+    if time_shift is None and reduction_velocity is None:
+        # one lead before P for every block (seismograms align traces on
+        # their first samples)
+        params["time_shift"] = -LEAD_FRACTION * max(dur for _, _, dur in rates)
+    blocks, groups = [], []
+    for idx, rate, dur in rates:
         arrays = compute_arrays(
-            velocity_model,
-            source_depths=source_depths,
+            model,
+            source_depths=sd,
             distances=d[idx],
-            receiver_depths=receiver_depths,
+            receiver_depths=rd,
             sampling_rate=rate,
             duration=dur,
             components=components,
             **params,
         )
-        model = arrays["model"]
         blocks.append(
             layered_block(
                 arrays["data"],

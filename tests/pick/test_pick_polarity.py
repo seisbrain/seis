@@ -21,8 +21,8 @@ from seis._seis.common import _data_address
 from shared import run_with_threads
 
 import seis.locate.hypoinverse as hypo
-import seis.pick as apick
-import seis.source.hash as ahash
+import seis.source.hash as hash
+from seis import pick
 from seis.core import tables as T
 from seis.core import warnings as aw
 
@@ -65,15 +65,15 @@ def catalog_of(stream, at=2000, uncertainty=None):
     """One event with a P pick at sample ``at`` of each trace."""
     event = obspy.core.event.Event()
     for tr in stream:
-        pick = obspy.core.event.Pick(
+        p = obspy.core.event.Pick(
             time=tr.stats.starttime + at / RATE,
             waveform_id=obspy.core.event.WaveformStreamID(
                 tr.stats.network, tr.stats.station, "", "HHZ"
             ),
             phase_hint="P",
         )
-        pick.time_errors.uncertainty = uncertainty
-        event.picks.append(pick)
+        p.time_errors.uncertainty = uncertainty
+        event.picks.append(p)
     return obspy.Catalog([event])
 
 
@@ -83,7 +83,7 @@ def catalog_of(stream, at=2000, uncertainty=None):
 def test_arrays_clear_onsets_and_status():
     data = np.vstack([onset(1.0), onset(-1.0)])
     # Picks at the onsets.
-    r = apick.polarity_arrays(
+    r = pick.polarity_arrays(
         data, RATE, [2000.0, 2000.0, 1e9, 50.0], 0.01, trace=[0, 1, 0, 0]
     )
     assert r["polarity"].tolist() == [1, -1, 0, 0]
@@ -91,21 +91,21 @@ def test_arrays_clear_onsets_and_status():
     assert r["p_up"][0] > 0.8 and r["p_down"][1] > 0.8
     np.testing.assert_allclose(r["p_up"][:2] + r["p_down"][:2], 1.0, atol=1e-12)
     assert np.isnan(r["p_up"][2:]).all()
-    assert dict(apick.POLARITY_STATUS)[1].startswith("pick or its window")
+    assert dict(pick.POLARITY_STATUS)[1].startswith("pick or its window")
     # The sign method gives no probabilities.
-    s = apick.polarity_arrays(data, RATE, [2000.0, 2000.0], trace=[0, 1], method="sign")
+    s = pick.polarity_arrays(data, RATE, [2000.0, 2000.0], trace=[0, 1], method="sign")
     assert s["polarity"].tolist() == [1, -1] and np.isnan(s["p_up"]).all()
     # One uncertainty per pick, NaN taking the default; 1-D data.
-    one = apick.polarity_arrays(data[0], RATE, [2000.0, 2000.0], [np.nan, 0.01])
+    one = pick.polarity_arrays(data[0], RATE, [2000.0, 2000.0], [np.nan, 0.01])
     assert one["p_up"][0] == one["p_up"][1]
-    bad = apick.polarity_arrays(data[0], RATE, [2000.0], -1.0)
+    bad = pick.polarity_arrays(data[0], RATE, [2000.0], -1.0)
     assert bad["status"].tolist() == [4]
 
 
 def test_probability_is_one_half_without_signal():
     rng = np.random.default_rng(1)
     noise = rng.normal(size=(200, 1000))
-    r = apick.polarity_arrays(noise, RATE, np.full(200, 500.0), trace=np.arange(200))
+    r = pick.polarity_arrays(noise, RATE, np.full(200, 500.0), trace=np.arange(200))
     assert abs(r["p_up"].mean() - 0.5) < 0.03
     assert (r["polarity"] == 0).mean() > 0.6
 
@@ -113,7 +113,7 @@ def test_probability_is_one_half_without_signal():
 def test_pick_uncertainty_spreads_the_probability():
     x = onset(1.0, snr=200.0)
     p = [
-        apick.polarity_arrays(x, RATE, [2002.0], s, pick_offset=0.0)["p_up"][0]
+        pick.polarity_arrays(x, RATE, [2002.0], s, pick_offset=0.0)["p_up"][0]
         for s in (0.0, 0.01, 0.03, 0.1)
     ]
     assert p[0] > 0.99 and p[-1] < 0.7
@@ -129,16 +129,16 @@ def test_pick_table_in_and_out():
         [picks_table([T0 + 20.0]), picks_table([T0 + 20.0]).assign(station="B")],
         ignore_index=True,
     )
-    out = apick.polarity(st_, picks)
+    out = pick.polarity(st_, picks)
     assert out["polarity"].tolist() == ["positive", "negative"]
     assert out is not picks and (picks["polarity"] == "").all()
     assert out["p_up"].iloc[0] > 0.9 and out["p_down"].iloc[1] > 0.9
     # Existing polarities are kept unless asked; probabilities still added.
     given = picks.assign(polarity="negative")
-    kept = apick.polarity(st_, given)
+    kept = pick.polarity(st_, given)
     assert kept["polarity"].tolist() == ["negative", "negative"]
     assert kept["p_up"].iloc[0] > 0.9
-    replaced = apick.polarity(st_, given, overwrite=True)
+    replaced = pick.polarity(st_, given, overwrite=True)
     assert replaced["polarity"].tolist() == ["positive", "negative"]
     assert given["polarity"].tolist() == ["negative", "negative"]
     assert "p_up" not in given
@@ -149,17 +149,17 @@ def test_pick_table_in_and_out():
         np.full(3, np.nan),
         pd.array(["", "", pd.NA], dtype="string"),
     ):
-        with pytest.warns(apick.PickSkippedWarning, match="not P picks"):
-            out = apick.polarity(st_, two.assign(polarity=col))
+        with pytest.warns(pick.PickSkippedWarning, match="not P picks"):
+            out = pick.polarity(st_, two.assign(polarity=col))
         assert out["polarity"].tolist()[:2] == ["positive", "negative"]
         assert pd.isna(out["polarity"].iat[2]) or out["polarity"].iat[2] == ""
         assert pd.isna(col[2]) == pd.isna(out["polarity"].iat[2])
     # A table without a polarity column gets one; a missing column is an error.
     bare = picks.drop(columns=["polarity", "uncertainty"])
-    assert apick.polarity(st_, bare)["polarity"].tolist() == ["positive", "negative"]
+    assert pick.polarity(st_, bare)["polarity"].tolist() == ["positive", "negative"]
     for column in ("time", "phase_hint"):
         with pytest.raises(ValueError, match="needs the columns"):
-            apick.polarity(st_, picks.drop(columns=[column]))
+            pick.polarity(st_, picks.drop(columns=[column]))
 
 
 def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
@@ -174,8 +174,8 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
     )
     wide = picks.assign(uncertainty=0.15)
     expected = ["positive", "negative"] * 5
-    with pytest.warns(apick.PickUncertaintyWarning) as record:
-        own = apick.polarity(st_, wide)
+    with pytest.warns(pick.PickUncertaintyWarning) as record:
+        own = pick.polarity(st_, wide)
     assert len(record) == 1 and record[0].filename == __file__
     assert str(record[0].message).startswith(
         "10 of 10 measured picks are undecidable, and 10 of the 10 of them with "
@@ -184,25 +184,25 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
     assert (own["polarity"] == "undecidable").all()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        given = apick.polarity(st_, wide, pick_uncertainty=0.01)
+        given = pick.polarity(st_, wide, pick_uncertainty=0.01)
         # The picks' own small uncertainties decide: no warning.
         assert (
-            apick.polarity(st_, picks.assign(uncertainty=0.01))["polarity"].tolist()
+            pick.polarity(st_, picks.assign(uncertainty=0.01))["polarity"].tolist()
             == expected
         )
         # The sign method reads no uncertainty.
-        apick.polarity(st_, wide, method="sign")
+        pick.polarity(st_, wide, method="sign")
     assert given["polarity"].tolist() == expected
     # A value other than the default is the one used for every pick.
-    finer = apick.polarity(st_, wide, pick_uncertainty=0.02)
+    finer = pick.polarity(st_, wide, pick_uncertainty=0.02)
     np.testing.assert_array_equal(
-        finer["p_up"], apick.polarity(st_, picks.assign(uncertainty=0.02))["p_up"]
+        finer["p_up"], pick.polarity(st_, picks.assign(uncertainty=0.02))["p_up"]
     )
     assert not np.allclose(finer["p_up"], given["p_up"])
     # The same as picks without uncertainties of their own.
     pd.testing.assert_frame_equal(
         given.drop(columns="uncertainty"),
-        apick.polarity(st_, picks).drop(columns="uncertainty"),
+        pick.polarity(st_, picks).drop(columns="uncertainty"),
     )
     # Undecidable for want of signal: no warning, whatever the uncertainty.
     flat = obspy.Stream([tr.copy() for tr in st_])
@@ -210,20 +210,20 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
         tr.data = np.random.default_rng(1).normal(size=N)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        apick.polarity(flat, wide)
-        apick.polarity(flat, picks)
+        pick.polarity(flat, wide)
+        pick.polarity(flat, picks)
         # Most picks undecidable for want of signal, one for its own wide
         # uncertainty: that one does not explain the rest.
         mixed = obspy.Stream([*flat[:9], st_[9]])
-        apick.polarity(mixed, picks.assign(uncertainty=[np.nan] * 9 + [0.15]))
+        pick.polarity(mixed, picks.assign(uncertainty=[np.nan] * 9 + [0.15]))
 
 
 def test_filterpicker_picks():
     st_ = stream_of(1.0, -1.0, at=2500)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        fp = apick.filterpicker(st_)
-        out = apick.polarity(st_, fp, overwrite=True)
+        fp = pick.filterpicker(st_)
+        out = pick.polarity(st_, fp, overwrite=True)
     assert len(out) == 2
     assert out.sort_values("station")["polarity"].tolist() == ["positive", "negative"]
     assert list(out.columns) == [*fp.columns, "p_up", "p_down"]
@@ -238,12 +238,12 @@ def test_catalogs(kind):
         "pydantic": T.to_pydantic(cat),
         "tables": T.to_tables(cat),
     }[kind]
-    out = apick.polarity(st_, given)
+    out = pick.polarity(st_, given)
     assert type(out) is type(given)
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["positive", "negative"]
     comments = [c[-1] for c in picks["comments"]]
-    assert all(c.startswith(apick.POLARITY_COMMENT + " pugh: p_up=") for c in comments)
+    assert all(c.startswith(pick.POLARITY_COMMENT + " pugh: p_up=") for c in comments)
     up = float(comments[0].split("p_up=")[1].split()[0])
     assert up > 0.9
     # The input is unchanged.
@@ -257,7 +257,7 @@ def test_catalogs(kind):
     noted = {"obspy": T.to_obspy, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
         noted
     )
-    again = T.to_tables(apick.polarity(flipped, noted, overwrite=True)).picks
+    again = T.to_tables(pick.polarity(flipped, noted, overwrite=True)).picks
     assert again["polarity"].tolist() == ["negative", "positive"]
     assert [c[0] for c in again["comments"]] == ["checked", "checked"]
     assert [len(c) for c in again["comments"]] == [2, 2]
@@ -265,13 +265,13 @@ def test_catalogs(kind):
     assert down == pytest.approx(up, abs=1e-6)
     # The sign method writes no comment, and removes one under a polarity
     # it replaces.
-    signed = T.to_tables(apick.polarity(st_, given, method="sign")).picks
+    signed = T.to_tables(pick.polarity(st_, given, method="sign")).picks
     assert [len(c) for c in signed["comments"]] == [0, 0]
-    resigned = apick.polarity(flipped, noted, method="sign", overwrite=True)
+    resigned = pick.polarity(flipped, noted, method="sign", overwrite=True)
     left = T.to_tables(resigned).picks
     assert left["polarity"].tolist() == ["negative", "positive"]
     assert [list(c) for c in left["comments"]] == [["checked"], ["checked"]]
-    kept = T.to_tables(apick.polarity(flipped, noted, method="sign")).picks
+    kept = T.to_tables(pick.polarity(flipped, noted, method="sign")).picks
     assert [len(c) for c in kept["comments"]] == [2, 2]
 
 
@@ -285,29 +285,29 @@ def test_catalog_unchanged_and_references():
     ]
     event.origins.append(origin)
     event.preferred_origin_id = origin.resource_id
-    out = apick.polarity(st_, cat)
+    out = pick.polarity(st_, cat)
     new = out[0]
     assert new is not event and new.picks[0] is not event.picks[0]
     # The output's arrivals name the output's picks, the input's its own.
-    for arrival, pick in zip(new.preferred_origin().arrivals, new.picks, strict=True):
-        assert arrival.pick_id.get_referred_object() is pick
-    for arrival, pick in zip(origin.arrivals, event.picks, strict=True):
-        assert arrival.pick_id.get_referred_object() is pick
+    for arrival, p in zip(new.preferred_origin().arrivals, new.picks, strict=True):
+        assert arrival.pick_id.get_referred_object() is p
+    for arrival, p in zip(origin.arrivals, event.picks, strict=True):
+        assert arrival.pick_id.get_referred_object() is p
     assert event.picks[0].polarity is None
     # The input equals a deep copy taken before the call.
     before = copy.deepcopy(cat)
-    apick.polarity(st_, cat, overwrite=True)
+    pick.polarity(st_, cat, overwrite=True)
     assert cat == before
     tables = T.to_tables(cat)
     frames = copy.deepcopy(tables.as_dict())
-    out = apick.polarity(st_, tables, overwrite=True)
+    out = pick.polarity(st_, tables, overwrite=True)
     assert out.picks["polarity"].tolist() == ["positive", "negative"]
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
     # Events without measured picks are copied.
     two = catalog_of(st_)
     two.events.append(obspy.core.event.Event())
-    measured = apick.polarity(st_, two)
+    measured = pick.polarity(st_, two)
     assert measured[1] is not two[1] and measured[1] == two[1]
     # Picks sharing an id: the tables hold the first, which alone changes.
     dup = catalog_of(st_)
@@ -315,15 +315,15 @@ def test_catalog_unchanged_and_references():
     twin.phase_hint, twin.polarity = "S", "negative"
     dup[0].picks.append(twin)
     with pytest.warns(aw.DuplicateWarning):
-        got = apick.polarity(st_, dup)
+        got = pick.polarity(st_, dup)
     assert [p.polarity for p in got[0].picks] == ["positive", "negative", "negative"]
     assert len(got[0].picks[2].comments) == 0
     # One event in, one event out.
-    single = apick.polarity(st_, catalog_of(st_)[0])
+    single = pick.polarity(st_, catalog_of(st_)[0])
     assert isinstance(single, obspy.core.event.Event)
     assert single.picks[1].polarity == "negative"
     pyd = T.to_pydantic(catalog_of(st_)).events[0]
-    assert type(apick.polarity(st_, pyd)) is type(pyd)
+    assert type(pick.polarity(st_, pyd)) is type(pyd)
 
 
 @pytest.mark.parametrize("kind", ["obspy", "tables"])
@@ -334,8 +334,8 @@ def test_catalog_phases_come_from_arrivals(kind):
     st_ = stream_of(1.0, -1.0, 1.0)
     cat = catalog_of(st_)
     event = cat[0]
-    for pick in event.picks:
-        pick.phase_hint = None
+    for p in event.picks:
+        p.phase_hint = None
     origins = [
         obspy.core.event.Origin(time=T0, latitude=0.0, longitude=0.0) for _ in "ab"
     ]
@@ -349,8 +349,8 @@ def test_catalog_phases_come_from_arrivals(kind):
     event.origins.extend(origins)
     event.preferred_origin_id = origins[0].resource_id
     given = cat if kind == "obspy" else T.to_tables(cat)
-    with pytest.warns(apick.PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
-        out = apick.polarity(st_, given)
+    with pytest.warns(pick.PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
+        out = pick.polarity(st_, given)
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["", "negative", "positive"]
     assert (picks["phase_hint"] == "").all()
@@ -370,8 +370,8 @@ def test_skipped_picks_warn():
         ],
         ignore_index=True,
     )
-    with pytest.warns(apick.PickSkippedWarning) as record:
-        out = apick.polarity(st_, picks)
+    with pytest.warns(pick.PickSkippedWarning) as record:
+        out = pick.polarity(st_, picks)
     text = " | ".join(str(w.message) for w in record)
     assert len(record) == 4, text
     for what in ("not P picks", "no vertical", "noise window", "pick uncertainty"):
@@ -388,7 +388,7 @@ def test_skipped_picks_warn():
 
 def test_parameters_are_checked_first():
     with pytest.raises(TypeError):
-        apick.polarity(obspy.Stream(), picks_table([]), nope=1)
+        pick.polarity(obspy.Stream(), picks_table([]), nope=1)
     for bad in (
         {"min_probability": 0.4},
         {"method": "bayes"},
@@ -396,15 +396,15 @@ def test_parameters_are_checked_first():
         {"pick_uncertainty": np.inf},
     ):
         with pytest.raises(ValueError):
-            apick.polarity(obspy.Stream(), "not picks", **bad)
+            pick.polarity(obspy.Stream(), "not picks", **bad)
     with pytest.raises(TypeError):
-        apick.polarity(obspy.Stream(), "not picks")
+        pick.polarity(obspy.Stream(), "not picks")
     with pytest.raises(ValueError, match="overwrite"):
-        apick.polarity(obspy.Stream(), picks_table([]), overwrite="False")
+        pick.polarity(obspy.Stream(), picks_table([]), overwrite="False")
     with pytest.raises(ValueError, match="noise_window"):
-        apick.polarity_arrays(np.zeros(10), 100.0, [5.0], noise_window=0.001)
-    assert apick.DEFAULTS["polarity"]["method"] == "pugh"
-    assert apick.POLARITY_METHODS == ("pugh", "sign")
+        pick.polarity_arrays(np.zeros(10), 100.0, [5.0], noise_window=0.001)
+    assert pick.DEFAULTS["polarity"]["method"] == "pugh"
+    assert pick.POLARITY_METHODS == ("pugh", "sign")
 
 
 # ---------------------------------------------------- agreement and truth
@@ -419,8 +419,8 @@ def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
         sign = 1.0 if seed % 2 else -1.0
         at = 2500 + 7 * seed
         x = onset(sign, at=at, snr=40.0, seed=seed)
-        fp = apick.filterpicker_arrays(x, RATE)
-        bk = apick.baer_arrays(x, RATE)
+        fp = pick.filterpicker_arrays(x, RATE)
+        bk = pick.baer_arrays(x, RATE)
         if not (len(fp["index"]) and len(bk["index"])):
             continue
         f_pol, b_pol = int(fp["polarity"][0]), int(bk["polarity"][0])
@@ -428,8 +428,8 @@ def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
         if f_pol == 0 or f_pol != b_pol or not near:
             continue
         agreed += 1
-        r = apick.polarity_arrays(x, RATE, [float(fp["index"][0])], fp["uncertainty"])
-        s = apick.polarity_arrays(x, RATE, [float(fp["index"][0])], method="sign")
+        r = pick.polarity_arrays(x, RATE, [float(fp["index"][0])], fp["uncertainty"])
+        s = pick.polarity_arrays(x, RATE, [float(fp["index"][0])], method="sign")
         assert r["polarity"][0] in (f_pol, 0), (seed, r)
         decided += r["polarity"][0] == f_pol
         assert s["polarity"][0] == f_pol, (seed, s)
@@ -444,8 +444,8 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     true mechanism's first motions (agreement among those decided)."""
     ex, st_, truth = mechanism_waveforms(snr)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", apick.PickSkippedWarning)  # S picks
-        out = apick.polarity(st_, ex.catalog)
+        warnings.simplefilter("ignore", pick.PickSkippedWarning)  # S picks
+        out = pick.polarity(st_, ex.catalog)
     tables = T.to_tables(out)
     position = {e: k for k, e in enumerate(tables.events["event_id"])}
     picks = tables.picks[tables.picks["phase_hint"] == "P"]
@@ -465,13 +465,13 @@ def test_hash_takes_the_polarities():
     ex, st_, _ = mechanism_waveforms(100.0)
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", apick.PickSkippedWarning)
-        with_polarities = apick.polarity(st_, located)
+        warnings.simplefilter("ignore", pick.PickSkippedWarning)
+        with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ahash.HashWarning)
-        mechanisms = ahash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+        warnings.simplefilter("ignore", hash.HashWarning)
+        mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
     fm = T.to_tables(mechanisms).focal_mechanisms
     assert len(fm) >= 6
     used = fm.groupby("event_id")["station_polarity_count"].max()

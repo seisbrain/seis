@@ -297,14 +297,14 @@ picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
 windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
 filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
 clusters = wf.cluster(filtered, max_lag=0.2)
-pick = np.array([tr.stats.window.reference_time - at  # pick - true arrival
+pick_err = np.array([tr.stats.window.reference_time - at  # pick - true arrival
                  for tr, at in zip(windows, arrival_times)])
 reference = np.array([obspy.UTCDateTime(ns=int(r)) - at
                       for r, at in zip(clusters.reference_time.values.astype(np.int64),
                                        arrival_times)])
 for c in np.unique(clusters.cluster):
     k = clusters.cluster.values == c
-    print(f"cluster {c}: arrivals spread {(pick[k] - pick[k].mean()).std() * 1e3:.0f} ms "
+    print(f"cluster {c}: arrivals spread {(pick_err[k] - pick_err[k].mean()).std() * 1e3:.0f} ms "
           f"from the picks, {(reference[k] - reference[k].mean()).std() * 1e3:.2f} ms "
           "from the reference times")
 ```

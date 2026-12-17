@@ -114,12 +114,12 @@ def _hypodd_data():
 
 @cache
 def _source_data():
-    import seis.source as asrc
+    from seis import source
     from seis.examples import make_source
 
     ds = make_source(n_events=2, n_stations=6)
     return SimpleNamespace(
-        input=ds.catalog, inventory=ds.inventory, wa=asrc.wood_anderson(ds.stream)
+        input=ds.catalog, inventory=ds.inventory, wa=source.wood_anderson(ds.stream)
     )
 
 

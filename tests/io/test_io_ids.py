@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-import seis.io as aio
+import seis.io as sio
 from seis.core import EventTables, to_tables
 from seis.examples import make_synthetic
 from seis.io._ids import event_numbers, integer_ids
@@ -61,7 +61,7 @@ def _tables() -> EventTables:
 def test_number_events_numbers_every_table():
     tables = _tables()
     before = {k: v.copy(deep=True) for k, v in tables.as_dict().items()}
-    numbered, mapping = aio.number_events(tables)
+    numbered, mapping = sio.number_events(tables)
     assert mapping == {"smi:local/a": 13, "12": 12, "007": 14}
     text = {k: str(v) for k, v in mapping.items()}
     for name, df in tables.as_dict().items():
@@ -75,7 +75,7 @@ def test_number_events_numbers_every_table():
         pd.testing.assert_frame_equal(df, before[name])
     assert len(numbered.picks) and len(numbered.origins)
     # stable: numbering numbered tables changes nothing
-    again, same = aio.number_events(numbered)
+    again, same = sio.number_events(numbered)
     assert same == {v: int(v) for v in text.values()}
     for name, df in numbered.as_dict().items():
         pd.testing.assert_frame_equal(again.as_dict()[name], df)
@@ -83,10 +83,10 @@ def test_number_events_numbers_every_table():
 
 def test_number_events_takes_catalogs():
     ds = make_synthetic(n_events=2, n_stations=4)
-    numbered, mapping = aio.number_events(ds.catalog)
+    numbered, mapping = sio.number_events(ds.catalog)
     assert sorted(mapping.values()) == [1, 2]
     assert set(numbered.events["event_id"]) == {"1", "2"}
-    empty, none = aio.number_events(EventTables())
+    empty, none = sio.number_events(EventTables())
     assert none == {} and empty.events.empty
 
 

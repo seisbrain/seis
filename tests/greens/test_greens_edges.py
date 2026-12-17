@@ -4,7 +4,6 @@ across rates, immutability, store ids, input shapes and clocks."""
 from __future__ import annotations
 
 import contextlib
-import os
 import warnings
 
 import numpy as np
@@ -86,7 +85,7 @@ def test_rate_runs_do_not_interleave():
     np.testing.assert_array_equal(st[0].data, node.isel(receiver_depth=0, component=0))
 
 
-def test_stores_cannot_be_changed_through_their_parts(tmp_path):
+def test_stores_cannot_be_changed_through_their_parts():
     data = np.zeros((1, 1, 2, 2, 3), dtype=np.float32)
     t0 = np.zeros((1, 1, 2))
     block = greens.layered_block(
@@ -113,35 +112,11 @@ def test_stores_cannot_be_changed_through_their_parts(tmp_path):
             b["t0"].values[0] = 1.0
         b.attrs["engine"] = "changed"
     assert "engine" not in store.blocks()[0].attrs
-    # A store read from disk: its values are new arrays each time.
-    import seis.io as sio
-
-    sio.write_greens(small_store(), tmp_path / "s.zarr")
-    lazy = sio.read_greens(tmp_path / "s.zarr")
-    loaded = lazy.blocks()[0].load()
-    loaded.values[...] = 1.0
-    assert lazy.blocks()[0].values[0, 0, 0, 0, 0] == 0.0
-    with pytest.raises(ValueError):
-        lazy.blocks()[0]["static"].values[...] = 1.0
-    # Lazy blocks make a new store as they are.
-    again = greens.Store(lazy.blocks(), engine="x")
-    assert again.blocks()[0].identical(lazy.blocks()[0])
 
 
 def xr_with_writable(block):
     """``block`` with writable values of its own (a caller's array)."""
     return block.copy(data=np.array(block.values))
-
-
-def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatch):
-    import seis.io as sio
-
-    monkeypatch.chdir(tmp_path)
-    sio.write_greens(small_store(), "s.zarr")
-    lazy = sio.read_greens("s.zarr")
-    os.mkdir("elsewhere")
-    monkeypatch.chdir("elsewhere")
-    greens.check(lazy)
 
 
 def test_store_ids_see_the_whole_grid():
@@ -366,30 +341,6 @@ def test_points_outside_report_the_store_range():
     for d in (3500.0, 999.0):
         with pytest.raises(ValueError, match=r"distance .* \(1000.0 to 3000.0\)"):
             greens.seismograms_arrays(joined, distance=d, **args)
-
-
-def test_stores_of_lazy_blocks_own_their_attributes(tmp_path):
-    import xarray as xr
-
-    import seis.io as sio
-
-    sio.write_greens(small_store(), tmp_path / "s.zarr")
-    lazy = xr.open_dataset(
-        tmp_path / "s.zarr",
-        engine="zarr",
-        group="blocks/0",
-        chunks=None,
-        consolidated=False,
-    )["data"]
-    store = greens.Store([lazy], engine="x")
-    lazy.attrs["geometry"] = "3d"
-    lazy.attrs["max_frequency"] = 0.25
-    block = store.blocks()[0]
-    assert block.attrs["geometry"] == "layered"
-    assert not isinstance(block.variable._data, np.ndarray)
-    with pytest.raises(ValueError):
-        block["t0"].values[...] = 1.0
-    greens.check(store)
 
 
 def test_depths_are_measured_from_one_datum():

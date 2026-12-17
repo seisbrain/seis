@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import time
 import warnings
 
 import numpy as np
 import pytest
+import xarray as xr
 from greens_helpers import small_store
 from shared import slow
 
@@ -35,8 +37,6 @@ def test_round_trip(tmp_path):
 
 
 def test_reads_are_lazy(tmp_path, monkeypatch):
-    import xarray as xr
-
     store = small_store(
         distances=np.arange(0.0, 4001.0, 500.0),
         sampling_rate=[(0.0, 50.0), (2000.0, 25.0)],
@@ -168,3 +168,45 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     assert out["data"].shape[0] == n
     np.testing.assert_array_equal(out["data"], direct["data"])
     np.testing.assert_array_equal(out["start"], direct["start"])
+
+
+def test_lazy_blocks_are_new_arrays_each_read(tmp_path):
+    sio.write_greens(small_store(), tmp_path / "s.zarr")
+    lazy = sio.read_greens(tmp_path / "s.zarr")
+    loaded = lazy.blocks()[0].load()
+    loaded.values[...] = 1.0
+    assert lazy.blocks()[0].values[0, 0, 0, 0, 0] == 0.0
+    with pytest.raises(ValueError):
+        lazy.blocks()[0]["static"].values[...] = 1.0
+    # Lazy blocks make a new store as they are.
+    again = greens.Store(lazy.blocks(), engine="x")
+    assert again.blocks()[0].identical(lazy.blocks()[0])
+
+
+def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    sio.write_greens(small_store(), "s.zarr")
+    lazy = sio.read_greens("s.zarr")
+    os.mkdir("elsewhere")
+    monkeypatch.chdir("elsewhere")
+    greens.check(lazy)
+
+
+def test_stores_of_lazy_blocks_own_their_attributes(tmp_path):
+    sio.write_greens(small_store(), tmp_path / "s.zarr")
+    lazy = xr.open_dataset(
+        tmp_path / "s.zarr",
+        engine="zarr",
+        group="blocks/0",
+        chunks=None,
+        consolidated=False,
+    )["data"]
+    store = greens.Store([lazy], engine="x")
+    lazy.attrs["geometry"] = "3d"
+    lazy.attrs["max_frequency"] = 0.25
+    block = store.blocks()[0]
+    assert block.attrs["geometry"] == "layered"
+    assert not isinstance(block.variable._data, np.ndarray)
+    with pytest.raises(ValueError):
+        block["t0"].values[...] = 1.0
+    greens.check(store)

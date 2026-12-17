@@ -333,8 +333,9 @@ def test_new_streams_have_their_own_headers():
     news = (st.reverse(), st.sort(), st.append(st[0]), st.copy(), st[:2], st + st)
     for out in (*news, st.select(component="Z")):
         assert frozen(out[0].stats)
-        out[0].data = np.zeros(3)
-        assert out[0].stats.npts == 3 and frozen(out[0].stats)
+        new = Trace(data=np.zeros(3), header=out[0].stats)
+        assert new.stats.npts == 3 and frozen(new.stats)
+        assert out[0].stats.npts == 3000
         assert all(tr.stats.npts == 3000 for tr in st)
 
 
@@ -510,16 +511,39 @@ def test_obspy_conversions_and_read():
     assert all(frozen(tr.stats) for tr in seis.read())
 
 
-def test_assigning_data_gives_new_stats():
+def test_data_cannot_be_assigned_or_deleted():
     tr = nested()
     tr.extra = 1
     del tr.extra  # other attributes are not locked
-    stats = tr.stats
-    tr.data = np.arange(4.0)
-    assert stats.npts == 10 and tr.stats.npts == 4 and frozen(tr.stats)
-    assert tr.stats.endtime == tr.stats.starttime + 3
-    tr.data = np.arange(4.0) + 1  # same length: the same stats
-    assert tr.stats.npts == 4
+    data = tr.data
+    new = r"make a new trace, seis\.Trace\(data=x, header=tr\.stats\)"
+    with pytest.raises(TypeError, match=r"setting tr\.data.*" + new):
+        tr.data = np.arange(4.0)
+    with pytest.raises(TypeError, match=r"setting tr\.data"):
+        tr.data = tr.data  # the same array too
+    with pytest.raises(TypeError, match=r"'del tr\.data'.*" + new):
+        del tr.data
+    assert tr.data is data and tr.stats.npts == 10
+
+
+def test_new_data_makes_a_new_trace():
+    """Trace(data=x, header=tr.stats): npts (and endtime) follow the new
+    data, the rest of the header is kept, frozen, and tr is unchanged."""
+    tr = nested()
+    x = np.arange(4.0)
+    new = Trace(data=x, header=tr.stats)
+    assert new.stats.npts == 4 and tr.stats.npts == 10 and frozen(new.stats)
+    assert new.stats.endtime == new.stats.starttime + 3
+    assert new.stats.sac == tr.stats.sac and new.stats.station == tr.stats.station
+    assert np.shares_memory(new.data, x) and x.flags.writeable
+    assert not new.data.flags.writeable
+    same = Trace(data=np.arange(10.0) + 1, header=tr.stats)  # same length
+    assert same.stats == tr.stats
+    # a dict header's npts gives way to the data's length too, but a
+    # header-only trace (no data) keeps it
+    assert Trace(np.zeros(3), {"npts": 5}).stats.npts == 3
+    assert Trace(header={"npts": 5}).stats.npts == 5
+    assert Trace(np.array([]), tr.stats).stats.npts == 10
 
 
 def test_obspy_code_still_sets_stats():
@@ -663,3 +687,33 @@ def test_obspy_code_cannot_leave_editable_containers():
             s.paz.gain = 3
         with pytest.raises(TypeError, match="immutable"):
             s.paz.poles.append(0j)
+
+
+def test_ordinary_access_to_the_data_is_read_only():
+    """Views numpy makes of a trace's data (slices, views, transposes,
+    np.asarray, buffers, a masked array's data and mask) are read-only,
+    for data seis made (read, Rust kernels, merge) and a caller's array;
+    the caller's own array stays writable."""
+    x = np.arange(20.0)
+    masked = np.ma.masked_array(np.arange(20.0), mask=np.arange(20) == 3)
+    st = seis.read()
+    traces = [
+        st[0],
+        st[0].filter("lowpass", freq=1.0),
+        st[0].slice(st[0].stats.starttime + 1, st[0].stats.starttime + 2),
+        (st[:1] + st[:1]).merge()[0],
+        Trace(x),
+        Trace(masked),
+    ]
+    for tr in traces:
+        d = tr.data
+        views = [d, d[1:5], d[::2], d.view(), d.T, d.reshape(-1), np.asarray(d)]
+        views += [np.frombuffer(np.ma.getdata(d), dtype=d.dtype)]
+        if isinstance(d, np.ma.MaskedArray):
+            views += [d.data, d.mask, np.ma.getdata(d), np.ma.getmaskarray(d)]
+        for v in views:
+            assert not v.flags.writeable
+            with pytest.raises(ValueError, match="read-only"):
+                v[0] = 1
+        assert memoryview(np.ma.getdata(d)).readonly
+    assert x.flags.writeable and masked.flags.writeable

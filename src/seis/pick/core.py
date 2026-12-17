@@ -924,9 +924,7 @@ def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
     if max(starts) - min(starts) > tolerance:
         return None
     npts = min(tr.stats.npts for tr in st)
-    for tr in st:
-        tr.data = tr.data[:npts]
-    return list(st)
+    return [type(tr)(data=tr.data[:npts], header=tr.stats) for tr in st]
 
 
 def ar_aic(stream, **params) -> pd.DataFrame:

@@ -16,8 +16,8 @@ use numpy::{Ix1, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_qseis::{
-    COMPONENTS, MAX_BESSEL_VALUES, MAX_SAMPLES, MAX_SPECTRUM_VALUES, MAX_SUBLAYERS,
-    MAX_WAVENUMBER_SCAN, Model, Params, Sampling, component_indices,
+    COMPONENTS, MAX_BESSEL_VALUES, MAX_FREQUENCY_TAU, MAX_SAMPLES, MAX_SPECTRUM_VALUES,
+    MAX_SUBLAYERS, MAX_WAVENUMBER_SCAN, Model, Params, Sampling, component_indices,
 };
 
 use crate::common::settings::{apply, dump};
@@ -150,5 +150,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     limits.set_item("max_wavenumber_scan", MAX_WAVENUMBER_SCAN)?;
     limits.set_item("max_sublayers", MAX_SUBLAYERS)?;
     m.add("LIMITS", limits)?;
+    m.add("MAX_FREQUENCY_TAU", MAX_FREQUENCY_TAU)?;
     Ok(())
 }

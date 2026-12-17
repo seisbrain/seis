@@ -67,7 +67,13 @@ CASES = {
     "same-depth": ("crust", 3000.0, 3000.0, [5000.0, 15000.0], {}),
     "below-receiver": ("crust", 12000.0, 500.0, [8000.0, 30000.0], {}),
     "no-surface": ("crust", 5000.0, 0.0, [10000.0], {"filter_surface_effects": 1}),
-    "surface-corrected": ("crust", 5000.0, 0.0, [10000.0], {"filter_surface_effects": 2}),
+    "surface-corrected": (
+        "crust",
+        5000.0,
+        0.0,
+        [10000.0],
+        {"filter_surface_effects": 2},
+    ),
     "transforms": ("crust", 3000.0, 0.0, [8000.0, 16000.0], {"sw_algorithm": 4}),
     "slowness-window": (
         "crust",
@@ -84,7 +90,13 @@ CASES = {
         {"t_reduce": 6000.0, "t_start": -2.0},
     ),
     "gradient": ("low-velocity", 10000.0, 1000.0, [15000.0], {"sw_algorithm": 2}),
-    "flat-earth": ("low-velocity", 10000.0, 0.0, [50000.0, 90000.0], {"flat_earth": True}),
+    "flat-earth": (
+        "low-velocity",
+        10000.0,
+        0.0,
+        [50000.0, 90000.0],
+        {"flat_earth": True},
+    ),
     "short-wavelet": (
         "low-velocity",
         4000.0,
@@ -154,7 +166,9 @@ def _example_model():
     values = np.array([[float(v) for v in row[1:7]] for row in rows])
     scale = (1e3, 1e3, 1e3, 1e3, 1.0, 1.0)
     names = ("depth", "vp", "vs", "density", "qp", "qs")
-    return {n: values[:, j] * s for j, (n, s) in enumerate(zip(names, scale, strict=True))}
+    return {
+        n: values[:, j] * s for j, (n, s) in enumerate(zip(names, scale, strict=True))
+    }
 
 
 def test_bundled_example():

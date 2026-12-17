@@ -8,6 +8,20 @@ from seis import greens
 ```
 """
 
-from seis.greens.qseis.core import COMPONENTS, DEFAULTS, LIMITS, compute, compute_arrays
+from seis.greens.qseis.core import (
+    COMPONENTS,
+    DEFAULTS,
+    LIMITS,
+    MAX_FREQUENCY_TAU,
+    compute,
+    compute_arrays,
+)
 
-__all__ = ["COMPONENTS", "DEFAULTS", "LIMITS", "compute", "compute_arrays"]
+__all__ = [
+    "COMPONENTS",
+    "DEFAULTS",
+    "LIMITS",
+    "MAX_FREQUENCY_TAU",
+    "compute",
+    "compute_arrays",
+]

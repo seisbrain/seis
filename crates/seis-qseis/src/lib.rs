@@ -25,9 +25,10 @@
 //! in m per N·m (moment tensors) or m per N (forces). Z is up, R
 //! horizontal away from the source and T R turned 90° clockwise seen
 //! from above (ObsPy's `NE->RT`). The traces are band-limited by QSEIS's
-//! wavelet, a normalised squared half-sine of duration τ whose
-//! half-amplitude frequency `1/τ` is the [`Output::max_frequency`], and
-//! made zero phase (the wavelet is centred on time zero).
+//! wavelet, a normalised squared half-sine of duration τ, which
+//! attenuates frequencies up to [`Output::max_frequency`]
+//! ([`MAX_FREQUENCY_TAU`]` / τ`) by less than 2 %, and made zero phase (the
+//! wavelet is centred on time zero).
 //!
 //! The work runs in parallel over frequencies and traces on the current
 //! rayon pool. Every value is computed by one task in a fixed order, so the
@@ -42,6 +43,12 @@ use ndarray::{Array3, Array4, Array5};
 use thiserror::Error;
 
 pub use model::Model;
+
+/// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
+/// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
+/// 0.98 there (and 0.5 at `fτ = 1`). [`Output::max_frequency`] is this
+/// over τ.
+pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 
 /// The basis components, in the order of [`Output::data`].
 ///
@@ -124,10 +131,10 @@ pub struct Params {
     /// form of a surface receiver corrected.
     pub filter_surface_effects: usize,
     /// Duration τ of the wavelet (the anti-alias filter) in samples
-    /// (QSEIS's `wavelet_duration`), at least 2. Its half-amplitude
-    /// frequency `1/τ` is the maximum frequency of the traces.
+    /// (QSEIS's `wavelet_duration`), at least 2. It attenuates
+    /// frequencies below [`MAX_FREQUENCY_TAU`]` / τ` by less than 2 %.
     pub wavelet_duration_samples: f64,
-    /// Apply the flat-earth transformation (Müller, 1985) for a spherical
+    /// Apply the earth-flattening transformation for a spherical
     /// Earth (QSEIS's `sw_flat_earth_transform`).
     pub flat_earth: bool,
     /// Gradient resolution of vp, vs and density as fractions (QSEIS's
@@ -235,7 +242,8 @@ pub struct Output {
     pub static_: Array4<f64>,
     /// Sample interval in s.
     pub dt: f64,
-    /// The half-amplitude frequency of the wavelet in Hz.
+    /// The frequency (Hz) up to which the wavelet attenuates by less than
+    /// 2 %: [`MAX_FREQUENCY_TAU`] over its duration.
     pub max_frequency: f64,
 }
 
@@ -322,7 +330,7 @@ pub fn compute(
         t0,
         static_,
         dt: sampling.dt,
-        max_frequency: 1.0 / (params.wavelet_duration_samples * sampling.dt),
+        max_frequency: MAX_FREQUENCY_TAU / (params.wavelet_duration_samples * sampling.dt),
     })
 }
 

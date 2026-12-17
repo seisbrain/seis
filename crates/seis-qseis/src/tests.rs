@@ -264,7 +264,10 @@ fn distances_in_any_order() {
             swapped.data.slice(ndarray::s![.., .., 1 - i, .., ..])
         );
     }
-    assert_eq!(sorted.max_frequency, 1.0 / (4.0 * SAMPLING.dt));
+    assert_eq!(
+        sorted.max_frequency,
+        MAX_FREQUENCY_TAU / (4.0 * SAMPLING.dt)
+    );
     assert_eq!(sorted.dt, SAMPLING.dt);
 }
 
@@ -775,4 +778,22 @@ mod properties {
             }
         }
     }
+}
+
+#[test]
+fn max_frequency_tau_is_the_two_percent_point() {
+    // The spectrum of the unit-area squared half-sine on [0, 1].
+    let spectrum = |x: f64| {
+        let n = 20000;
+        let (mut re, mut im) = (0.0, 0.0);
+        for k in 0..n {
+            let t = (k as f64 + 0.5) / n as f64;
+            let w = 2.0 * (std::f64::consts::PI * t).sin().powi(2) / n as f64;
+            re += w * (std::f64::consts::TAU * x * t).cos();
+            im -= w * (std::f64::consts::TAU * x * t).sin();
+        }
+        (re * re + im * im).sqrt()
+    };
+    assert!((spectrum(MAX_FREQUENCY_TAU) - 0.98).abs() < 1e-8);
+    assert!((spectrum(1.0) - 0.5).abs() < 1e-8);
 }

@@ -24,7 +24,14 @@ import xarray as xr
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
 
-__all__ = ["COMPONENTS", "DEFAULTS", "LIMITS", "compute", "compute_arrays"]
+__all__ = [
+    "COMPONENTS",
+    "DEFAULTS",
+    "LIMITS",
+    "MAX_FREQUENCY_TAU",
+    "compute",
+    "compute_arrays",
+]
 
 #: QSEIS's controls and their defaults (see `compute()`).
 DEFAULTS = Defaults(_qseis.DEFAULTS)
@@ -35,6 +42,11 @@ DEFAULTS = Defaults(_qseis.DEFAULTS)
 #: wavenumbers times distances times 5), ``max_wavenumber_scan`` and
 #: ``max_sublayers``.
 LIMITS = MappingProxyType(dict(_qseis.LIMITS))
+
+#: ``f·τ`` at which QSEIS's wavelet of duration τ attenuates by 2 %
+#: (its spectrum ``sinc(fτ) / (1 - (fτ)²)`` is 0.98): a block's
+#: ``max_frequency`` is this over τ.
+MAX_FREQUENCY_TAU = float(_qseis.MAX_FREQUENCY_TAU)
 
 #: The basis components, in the order `compute()` gives them by default.
 COMPONENTS = tuple(_qseis.COMPONENTS)
@@ -108,6 +120,7 @@ def compute_arrays(
     sampling_rate: float,
     duration: float | None = None,
     components: Sequence[str] | None = None,
+    max_frequency: float | None = None,
     gradients: bool = False,
     t_start: float | None = None,
     t_reduce: float | None = None,
@@ -146,10 +159,16 @@ def compute_arrays(
         plus a quarter.
     components : sequence of str, optional
         Basis components (`COMPONENTS`); all fifteen if None.
+    max_frequency : float, optional
+        Hz, as for `compute()`.
     gradients : bool, default False
         The model rows are QSEIS's nodes (see above), not layers.
-    t_start, t_reduce, sw_algorithm, slowness_window, wavenumber_sampling, aliasing_suppression, filter_surface_effects, wavelet_duration_samples, flat_earth, gradient_resolution
-        QSEIS's controls, as for `compute()`.
+    **controls
+        QSEIS's controls (``t_start``, ``t_reduce``, ``sw_algorithm``,
+        ``slowness_window``, ``wavenumber_sampling``,
+        ``aliasing_suppression``, ``filter_surface_effects``,
+        ``wavelet_duration_samples``, ``flat_earth``,
+        ``gradient_resolution``), as for `compute()`.
 
     Returns
     -------
@@ -157,9 +176,8 @@ def compute_arrays(
         ``data`` (source depth, receiver depth, distance, component, time;
         m per N·m or m per N, float64), ``t0`` (s after the origin time,
         per trace), ``static`` (the last sample of each trace), ``dt``
-        (s), ``max_frequency`` (Hz, the wavelet's half-amplitude
-        frequency), and the grid: ``source_depths``, ``receiver_depths``,
-        ``distances``, ``components``.
+        (s), ``max_frequency`` (Hz), and the grid: ``source_depths``,
+        ``receiver_depths``, ``distances``, ``components``.
 
     Raises
     ------
@@ -181,6 +199,10 @@ def compute_arrays(
     if not (math.isfinite(rate) and rate > 0):
         raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
     dt = 1.0 / rate
+    if max_frequency is not None:
+        params["wavelet_duration_samples"] = _wavelet_samples(
+            max_frequency, rate, params
+        )
     if duration is None:
         duration = _default_duration(model, sd, rd, d, params)
     dur = float(duration)
@@ -195,6 +217,21 @@ def compute_arrays(
         "distances": d,
         "components": names,
     }
+
+
+def _wavelet_samples(max_frequency, rate: float, params: dict) -> float:
+    """The wavelet duration in samples that gives ``max_frequency``."""
+    if "wavelet_duration_samples" in params:
+        raise ValueError("give max_frequency or wavelet_duration_samples, not both")
+    fmax = float(max_frequency)
+    highest = MAX_FREQUENCY_TAU * rate / 2.0
+    if not (math.isfinite(fmax) and 0 < fmax <= highest):
+        raise ValueError(
+            f"max_frequency must be positive and at most {highest:.6g} Hz "
+            f"({MAX_FREQUENCY_TAU / 2:.4f} times the sampling rate: a wavelet of "
+            f"two samples), not {fmax}"
+        )
+    return MAX_FREQUENCY_TAU * rate / fmax
 
 
 def _default_duration(model, sd, rd, d, params) -> float:
@@ -239,7 +276,9 @@ def _groups(distances, sampling_rate, duration):
     rates = _per_distance(sampling_rate, distances, "sampling_rate")
     durations = _per_distance(duration, distances, "duration")
     groups: dict[tuple[float, float | None], list[int]] = {}
-    for i, (rate, dur) in enumerate(zip(rates.tolist(), durations.tolist(), strict=True)):
+    for i, (rate, dur) in enumerate(
+        zip(rates.tolist(), durations.tolist(), strict=True)
+    ):
         groups.setdefault((rate, None if math.isnan(dur) else dur), []).append(i)
     return [(np.array(idx), rate, dur) for (rate, dur), idx in groups.items()]
 
@@ -285,6 +324,7 @@ def compute(
     sampling_rate: float | Callable | Sequence[float] | None = None,
     duration: float | Callable | Sequence[float] | None = None,
     components: Sequence[str] | None = None,
+    max_frequency: float | None = None,
     t_start: float | None = None,
     t_reduce: float | None = None,
     sw_algorithm: int | None = None,
@@ -324,6 +364,15 @@ def compute(
     components : sequence of str, optional
         Basis components (`COMPONENTS`: ``ZSS`` ... ``REX`` for moment
         tensors, ``ZVF`` ... ``THF`` for forces); all fifteen if None.
+    max_frequency : float, optional
+        Hz: the frequency up to which the traces are valid, the same for
+        every block. It sets QSEIS's wavelet (the anti-alias filter, a
+        squared half-sine) to the duration τ that attenuates it by 2 %,
+        ``τ = MAX_FREQUENCY_TAU / max_frequency``; at most
+        `MAX_FREQUENCY_TAU`/2 times a block's sampling rate (a wavelet of
+        two samples). If None, the wavelet is ``wavelet_duration_samples``
+        long and ``max_frequency`` follows from it (by default, about
+        0.044 times the sampling rate).
     t_start : float, optional
         Start of each trace in s after the origin time (QSEIS's
         ``t_start``), at distance zero with ``t_reduce``. The traces are
@@ -352,9 +401,9 @@ def compute(
         upward, so a homogeneous model is a whole space); 2 without it but
         with a surface receiver's amplitude corrected.
     wavelet_duration_samples : float, optional
-        Duration τ of QSEIS's wavelet, a squared half-sine, in samples (at
-        least 2): the anti-alias filter. Its half-amplitude frequency 1/τ
-        is the block's ``max_frequency``.
+        Duration τ of QSEIS's wavelet in samples (at least 2), in place of
+        ``max_frequency``: a block's ``max_frequency`` is then
+        ``MAX_FREQUENCY_TAU / τ``.
     flat_earth : bool, optional
         Apply the flat-earth transformation for a spherical Earth.
     gradient_resolution : sequence of 3 float, optional
@@ -410,13 +459,16 @@ def compute(
     blocks = []
     for idx, rate, dur in _groups(d, sampling_rate, duration):
         arrays = compute_arrays(
-            **{c if c != "top" else "depth": table[c].to_numpy() for c in MODEL_COLUMNS},
+            **{
+                c if c != "top" else "depth": table[c].to_numpy() for c in MODEL_COLUMNS
+            },
             source_depths=source_depths,
             distances=d[idx],
             receiver_depths=receiver_depths,
             sampling_rate=rate,
             duration=dur,
             components=components,
+            max_frequency=max_frequency,
             **params,
         )
         blocks.append(_block(arrays))

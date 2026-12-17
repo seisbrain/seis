@@ -21,6 +21,7 @@ bibliography:
   - bib/pick.bib
   - bib/pyocto.bib
   - bib/waveform.bib
+  - bib/qseis.bib
   - bib/seisbench.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
@@ -143,6 +144,9 @@ sections:
         contents:
           - hash.qmd
           - source.qmd
+      - section: Green's functions
+        contents:
+          - qseis.qmd
   # Benchmarks: timings against the originals, next to About; its pages in
   # docs/benchmarks (numeric prefixes set the sidebar order).
   - title: Benchmarks

@@ -1,0 +1,66 @@
+---
+title: "About QSEIS"
+---
+
+Background on `seis.greens.qseis`: where it comes from, how it was made and checked, and its licence.
+
+## Based on
+
+- **QSEIS 2006a** (Fortran 77), Rongjiang Wang, GFZ Potsdam: Green's functions of a layered, attenuating, isotropic half-space by the reflectivity method with orthonormal propagators [@wang1999].
+- **Pyrocko's distribution** `fomosto-qseis` (commit 48f2b6b), the version Pyrocko's `fomosto` builds its Green's-function stores with [@heimann2019]. seis's rewrite and its oracle start from this source.
+
+## Method
+
+QSEIS solves the wave equation in a stack of homogeneous layers over a half-space, at each frequency and horizontal wavenumber, and transforms back to distance and time [@wang1999]:
+
+- **Frequencies:** complex, $\omega - i\,\omega_I$ with $\omega_I = -\ln(\epsilon) / T$ for the window length $T$ and the `aliasing_suppression` $\epsilon$, which damps the waves that the discrete Fourier transform wraps around from after the window; the damping is removed after the transform.
+- **Propagators:** the up- and down-going P-SV and SH waves are propagated through the layers with the orthonormalization of @wang1999, which stays stable for evanescent waves at any depth, unlike the plain Thomson–Haskell product.
+- **Attenuation:** each layer's velocities are complex, $v\,(1 + i/2Q)$ for its quality factors `qp` and `qs`, the same at every frequency (constant Q without dispersion).
+- **Wavenumber integration:** a sum over wavenumbers $k_n = n\,\Delta k$ of the kernels times Bessel functions $J_m(k r)$, with $\Delta k$ fixed by the largest distance and `wavenumber_sampling`. The sum stops where the integrand has decayed (`slowness_window` all zero: the full wave field, with a Gaussian taper) or at the slowness cut-offs of `slowness_window` (with cosine tapers). `sw_algorithm` subtracts up to four differential transforms first, which speeds up convergence at large distances.
+- **Gradients:** a gradient between two nodes of a model is cut into homogeneous sublayers, each changing vp, vs and density by less than `gradient_resolution`.
+- **Spherical Earth:** with `flat_earth`, the earth-flattening transformation of depths, velocities and density.
+- **Time series:** the spectra are multiplied by a wavelet, a normalised squared half-sine of duration τ that is the anti-alias filter, transformed to time, and integrated to the step response.
+
+seis's traces are QSEIS's with two changes. The wavelet is centred on time zero, so the traces are zero phase, and the integration is aligned so that each sample is the step response at its time; the traces start half a wavelet earlier than QSEIS's, less half a sample. A block's `max_frequency` is the frequency up to which the wavelet attenuates by less than 2 %, $0.1768/\tau$ (`greens.qseis.MAX_FREQUENCY_TAU`); `max_frequency=` sets τ from it. The static displacement of each trace is its last sample.
+
+## How it was made
+
+`seis.greens.qseis` is a rewrite in Rust of QSEIS's Fortran, routine by routine, called from Python. It computes frequencies and traces in parallel, with results identical for any number of threads. The compiled QSEIS serves as the reference oracle in the tests (`seis.test.reference.qseis`); it is not shipped. [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-qseis/PORTING.md) lists each routine and every difference.
+
+QSEIS's distribution includes four routines from *Numerical Recipes* (Bessel functions and an FFT). Their licence does not allow redistribution, so seis neither ports nor vendors them: the rewrite uses the `libm` crate's Bessel functions and the `realfft` crate's FFT, and the test oracle downloads the four files from the upstream commit when it is built.
+
+## Validation
+
+- **Against QSEIS:** all 15 basis traces of the bundled example (a global model with gradients and a fluid core, at 60° and 90°, with the flat-earth transformation) and of 13 cases on three layered models (a crust over a mantle, a low-velocity layer under a gradient, an ocean over sediments; receivers at the surface, at depth, at the source depth and on the sea floor; each algorithm option) agree within 4.7e-4 of each trace's peak. QSEIS prints four significant digits, so that is its rounding.
+- **Whole space:** in a homogeneous model without the free surface, the 15 traces match the closed form of Aki and Richards (eqs. 4.23 and 4.29) within 4 % of their peak. The difference is QSEIS's own approximation: the Gaussian wavenumber taper smooths the near field, by about 1.7 % at 6.7 km.
+- **Reciprocity:** the radial displacement of a vertical force equals minus the vertical displacement of a radial force with source and receiver depths swapped, within 1 % of the peak.
+- **Thread counts:** results are bit-identical for any number of threads.
+
+## Controls of the original
+
+The keyword for each control of QSEIS's input file. The model, the depths, the distances and the sampling are arguments of `compute`.
+
+| QSEIS | Keyword |
+|---|---|
+| `t_start`, `sw_t_reduce`, `t_reduce` | `t_start` (s), `t_reduce` (m/s; 0 for none) |
+| `t_window`, `no_t_samples` | `duration`, `sampling_rate` |
+| `sw_algorithm` | `sw_algorithm` |
+| `slw(1-4)` | `slowness_window` (s/m) |
+| `sample_rate` | `wavenumber_sampling` |
+| `supp_factor` | `aliasing_suppression` |
+| `isurf` | `filter_surface_effects` |
+| `wavelet_duration` | `wavelet_duration_samples`, or `max_frequency` |
+| `sw_flat_earth_transform` | `flat_earth` |
+| `vp_res`, `vs_res`, `ro_res` | `gradient_resolution` (fractions, not percent) |
+
+## Licence and attribution
+
+QSEIS is by Rongjiang Wang, GFZ German Research Centre for Geosciences, distributed by the Pyrocko project under the GNU General Public License v3. `seis.greens.qseis` is a derivative work and is licensed GPL-3.0-only, as is seis.
+
+## Limits
+
+- **Not included:** QSEIS's receiver-site structure, path filter, partial solutions (direct waves or free-surface multiples only), seismometer responses, user and impulse wavelets, its moment-tensor synthesis and its volume-change and pressure outputs; a store keeps the step response of the full wave field, and seismograms apply sources and responses afterwards.
+- **Receivers inside a fluid** are refused (a receiver on the sea floor is fine): QSEIS outputs nothing or displacement there depending on the layers, and neither is validated.
+- **Sizes:** one run's sizes are capped by `greens.qseis.LIMITS` instead of QSEIS's fixed arrays.
+
+## References

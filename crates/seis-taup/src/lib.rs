@@ -49,7 +49,7 @@ pub use model::TauModel;
 pub use phase::{Arrival, RAY_PARAM_TOL, SeismicPhase};
 pub use slowness::{Sampling, SlownessModel};
 pub use travel::{
-    BUILTIN, FirstArrivals, Model, Row, TravelTimes, builtin, first_arrivals, phase_names,
-    travel_times,
+    BUILTIN, FirstArrivals, Model, Query, Row, TravelTimes, builtin, first_arrivals,
+    first_arrivals_by, phase_names, travel_times, travel_times_by,
 };
 pub use velocity::{Profile, VelocityModel, Wave, parse_nd, parse_tvel};

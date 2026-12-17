@@ -5,6 +5,7 @@
 //! A slowness (ray parameter) is `(radius - depth) / velocity`, in s per
 //! radian; depths are km.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::error::{Result, TaupError, slowness_err};
@@ -274,21 +275,11 @@ impl View {
     }
 }
 
-/// Most slowness layers of one wave: the sampling of the bundled models
-/// has a few hundred; a model that needs more (depths in m read as km, a
-/// planet of 1e99 km) is refused instead of filling memory.
-pub const MAX_LAYERS: usize = 20_000;
-
-/// An error when sampling would need more than [`MAX_LAYERS`] layers.
-fn check_layer_count(n: f64) -> Result<()> {
-    if n > MAX_LAYERS as f64 {
-        return slowness_err(format!(
-            "sampling the model needs more than {MAX_LAYERS} slowness layers: check its \
-             depths (km) and velocities (km/s)"
-        ));
-    }
-    Ok(())
-}
+/// Most slowness layers of one wave, unless the model has more than an
+/// eighth of that in velocity layers (then 8 per velocity layer): the
+/// bundled models need about 600; a model that needs more (depths in m
+/// read as km, a planet of 1e99 km) is refused instead of filling memory.
+pub const MAX_LAYERS: usize = 10_000;
 
 /// The sampling parameters of a slowness model (TauP's `taup.create`
 /// properties).
@@ -352,7 +343,7 @@ pub struct SlownessModel {
 impl SlownessModel {
     /// Sample a velocity model (`create_sample`).
     pub fn new(v_mod: Arc<VelocityModel>, sampling: Sampling) -> Result<Self> {
-        if !(sampling.max_depth_interval > 0.0) {
+        if sampling.max_depth_interval.is_nan() || sampling.max_depth_interval <= 0.0 {
             return slowness_err("max_depth_interval must be positive");
         }
         v_mod.validate()?;
@@ -378,6 +369,19 @@ impl SlownessModel {
         s.fix_critical_points()?;
         s.validate()?;
         Ok(s)
+    }
+
+    /// An error when sampling would need more than `n` layers of a wave
+    /// (see [`MAX_LAYERS`]).
+    fn check_layer_count(&self, n: f64) -> Result<()> {
+        let max = MAX_LAYERS.max(8 * self.v_mod.layers.len());
+        if n > max as f64 {
+            return slowness_err(format!(
+                "sampling the model needs more than {max} slowness layers: check its \
+                 depths (km) and velocities (km/s)"
+            ));
+        }
+        Ok(())
     }
 
     /// The layers of `wave`.
@@ -775,7 +779,7 @@ impl SlownessModel {
     /// wave that are the same layer (fluids). Returns the in-place writes
     /// numpy makes before it builds the new arrays.
     fn add_slowness(&mut self, p: f64, wave: Wave) -> Result<Vec<Write>> {
-        check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + 1.0)?;
+        self.check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + 1.0)?;
         let other_wave = if wave.is_p() { Wave::S } else { Wave::P };
         let (this_gen, other_gen) = match wave {
             Wave::P => (self.p_gen, self.s_gen),
@@ -786,7 +790,8 @@ impl SlownessModel {
         // (index, original, top part, bottom part)
         let mut split: Vec<(usize, SlownessLayer, SlownessLayer, SlownessLayer)> = vec![];
         for (i, l) in layers.iter().enumerate() {
-            if !((l.top_p - p) * (p - l.bot_p) > 0.0) {
+            let inside = (l.top_p - p) * (p - l.bot_p);
+            if inside.is_nan() || inside <= 0.0 {
                 continue;
             }
             let nonzero = l.top_depth != l.bot_depth;
@@ -924,10 +929,10 @@ impl SlownessModel {
                 .map(|l| ((l.top_p - l.bot_p).abs() / max).ceil() - 1.0)
                 .filter(|&n| n > 0.0)
                 .sum();
-            check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
+            self.check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
             for l in layers {
                 let diff = l.top_p - l.bot_p;
-                if !(diff.abs() > max) {
+                if diff.abs().partial_cmp(&max) != Some(Ordering::Greater) {
                     continue;
                 }
                 let n = (diff.abs() / max).ceil() as i64;
@@ -952,10 +957,10 @@ impl SlownessModel {
                 .map(|l| ((l.bot_depth - l.top_depth) / max).ceil() - 1.0)
                 .filter(|&n| n > 0.0)
                 .sum();
-            check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
+            self.check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
             for l in layers {
                 let diff = l.bot_depth - l.top_depth;
-                if !(diff > max) {
+                if diff.partial_cmp(&max) != Some(Ordering::Greater) {
                     continue;
                 }
                 let n = (diff / max).ceil() as i64;
@@ -1080,7 +1085,6 @@ impl SlownessModel {
                     is_prev_ok = false;
                     j += 1;
                 }
-                let _ = is_prev_ok;
             }
         }
         Ok(())
@@ -1464,7 +1468,7 @@ mod tests {
         // a thin layer whose power law overflows falls back to linear
         let thin = layer(1000.0, 10.0, 999.0, 10.000_000_1);
         let v = evaluate_at_bullen(&thin, 10.000_000_05, 6371.0).unwrap();
-        assert!(v <= 1000.0 && v >= 999.0);
+        assert!((999.0..=1000.0).contains(&v));
         let neg = layer(-1.0, 0.0, -2.0, 1.0);
         assert!(evaluate_at_bullen(&neg, 0.5, 6371.0).is_err());
     }

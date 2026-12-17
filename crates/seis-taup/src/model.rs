@@ -188,19 +188,20 @@ impl TauModel {
         for wave in [Wave::S, Wave::P] {
             let (out, needed, moved, p) = s_mod.split_layer(depth, wave)?;
             s_mod = out;
-            if needed && !moved {
-                if let Some(k) = ray_params.windows(2).position(|w| w[0] > p && p > w[1]) {
-                    let index = k + 1;
-                    ray_params.insert(index, p);
-                    match wave {
-                        Wave::P => {
-                            index_p = index as isize;
-                            p_ray = p;
-                        }
-                        Wave::S => {
-                            index_s = index as isize;
-                            s_ray = p;
-                        }
+            if needed
+                && !moved
+                && let Some(k) = ray_params.windows(2).position(|w| w[0] > p && p > w[1])
+            {
+                let index = k + 1;
+                ray_params.insert(index, p);
+                match wave {
+                    Wave::P => {
+                        index_p = index as isize;
+                        p_ray = p;
+                    }
+                    Wave::S => {
+                        index_s = index as isize;
+                        s_ray = p;
                     }
                 }
             }

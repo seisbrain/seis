@@ -59,6 +59,9 @@ pub struct Arrival {
     /// Incidence angle at the receiver (degrees from up for a ray
     /// arriving from below).
     pub incident_angle: f64,
+    /// The interval of the phase's sampled rays (index into
+    /// [`SeismicPhase::ray_param`]) the arrival was found in.
+    pub ray_param_index: usize,
 }
 
 fn idx(k: isize, n: usize) -> Result<usize> {
@@ -218,8 +221,7 @@ fn closest_branch_to_depth(tm: &TauModel, depth: &str) -> Result<isize> {
     let mut branch = -1;
     let mut best = 1e300;
     for (i, b) in tm.p_branches.iter().enumerate() {
-        if (d - b.top_depth).abs() < best && !tm.no_discon_depths.iter().any(|&x| x == b.top_depth)
-        {
+        if (d - b.top_depth).abs() < best && !tm.no_discon_depths.contains(&b.top_depth) {
             branch = i as isize;
             best = (d - b.top_depth).abs();
         }
@@ -435,10 +437,10 @@ impl SeismicPhase {
             } else if ["s", "J"].contains(&current_leg) || starts(current_leg, &['S']) {
                 is_p = false;
             }
-            if let Some(&last) = self.branch_seq.last() {
-                if is_p_prev != is_p {
-                    self.phase_conversion(last, end_action, is_p_prev)?;
-                }
+            if let Some(&last) = self.branch_seq.last()
+                && is_p_prev != is_p
+            {
+                self.phase_conversion(last, end_action, is_p_prev)?;
             }
             let cb = self.current_branch;
             let nl0 = first(next_leg);
@@ -463,9 +465,9 @@ impl SeismicPhase {
                 } else if next_leg == "m" {
                     end_action = Action::TransDown;
                     self.add_to_branch(cb, moho - 1, is_p, end_action)?;
-                } else if next_leg.starts_with('v') {
-                    let d = closest_branch_to_depth(&tm, &next_leg[1..])?;
-                    if cb <= d - 1 {
+                } else if let Some(depth) = next_leg.strip_prefix('v') {
+                    let d = closest_branch_to_depth(&tm, depth)?;
+                    if cb < d {
                         end_action = Action::ReflectTopside;
                         self.add_to_branch(cb, d - 1, is_p, end_action)?;
                     } else {
@@ -488,8 +490,8 @@ impl SeismicPhase {
                         "p and s must always be upgoing and cannot come immediately before a \
                          top-sided reflection",
                     );
-                } else if next_leg.starts_with('^') {
-                    let d = closest_branch_to_depth(&tm, &next_leg[1..])?;
+                } else if let Some(depth) = next_leg.strip_prefix('^') {
+                    let d = closest_branch_to_depth(&tm, depth)?;
                     if cb >= d {
                         end_action = Action::ReflectUnderside;
                         self.add_to_branch(cb, d, is_p, end_action)?;
@@ -535,7 +537,7 @@ impl SeismicPhase {
                     self.add_to_branch(self.current_branch, to, is_p, end_action)?;
                 } else if nl0 == 'v' {
                     let d = closest_branch_to_depth(&tm, &next_leg[1..])?;
-                    if cb <= d - 1 {
+                    if cb < d {
                         end_action = Action::ReflectTopside;
                         self.add_to_branch(cb, d - 1, is_p, end_action)?;
                     } else {
@@ -917,8 +919,11 @@ impl SeismicPhase {
             let v: f64 = self.canonical[..self.canonical.len() - 4]
                 .parse()
                 .map_err(|_| TaupError::Tau(format!("not a velocity: {}", self.name)))?;
-            if !(v > 0.0) || !v.is_finite() {
+            if v.is_nan() || v <= 0.0 || !v.is_finite() {
                 return tau_err(format!("the velocity of {} must be positive", self.name));
+            }
+            if !(2.0 * PI * r / v).is_finite() {
+                return tau_err(format!("the velocity of {} is too small", self.name));
             }
             self.ray_param = vec![r / v, r / v];
             self.dist = vec![0.0, 2.0 * PI];
@@ -959,8 +964,8 @@ impl SeismicPhase {
         let mult = self.branch_mult()?;
         let size = imin - imax + 1;
         for i in 0..tm.n_branches() {
-            for (w, wave) in [Wave::P, Wave::S].into_iter().enumerate() {
-                let t = mult[w][i];
+            for (wave, counts) in [Wave::P, Wave::S].into_iter().zip(&mult) {
+                let t = counts[i];
                 if t != 0.0 {
                     let b = tm.branch(i, wave);
                     for k in 0..size {
@@ -1076,7 +1081,11 @@ impl SeismicPhase {
     pub fn calc_time(&self, degrees: f64, tol: f64) -> Result<Vec<Arrival>> {
         let hits = self.search(degrees);
         hits.into_iter()
-            .map(|(dist, k)| self.refine_arrival(k, dist, tol, MAX_RECURSION))
+            .map(|(dist, k)| {
+                let mut a = self.refine_arrival(k, dist, tol, MAX_RECURSION)?;
+                a.ray_param_index = k;
+                Ok(a)
+            })
             .collect()
     }
 
@@ -1088,10 +1097,9 @@ impl SeismicPhase {
         if count < 2 {
             return out;
         }
-        let mut deg = degrees.abs();
-        while deg > 360.0 {
-            deg -= 360.0;
-        }
+        // (ObsPy subtracts 360 while above it: the same, exactly, for any
+        // distance it ends for)
+        let mut deg = degrees.abs() % 360.0;
         if deg > 180.0 {
             deg = 360.0 - deg;
         }
@@ -1130,6 +1138,7 @@ impl SeismicPhase {
             purist_dist: dist,
             takeoff_angle: f64::NAN,
             incident_angle: f64::NAN,
+            ray_param_index: 0,
         })
     }
 
@@ -1194,8 +1203,8 @@ impl SeismicPhase {
         let mult = self.branch_mult()?;
         let (mut time, mut dist) = (0.0, 0.0);
         for j in 0..tm.n_branches() {
-            for (w, wave) in [Wave::P, Wave::S].into_iter().enumerate() {
-                let t = mult[w][j];
+            for (wave, counts) in [Wave::P, Wave::S].into_iter().zip(&mult) {
+                let t = counts[j];
                 if t != 0.0 {
                     let b = tm.branch(j, wave);
                     let top = s_mod.layer_number_below(b.top_depth, wave)?;

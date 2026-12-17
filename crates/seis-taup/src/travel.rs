@@ -10,9 +10,15 @@ use rayon::prelude::*;
 
 use crate::error::{Result, TaupError};
 use crate::model::TauModel;
-use crate::phase::SeismicPhase;
+use crate::phase::{Arrival, SeismicPhase};
 use crate::slowness::{Sampling, SlownessModel};
 use crate::velocity::{Profile, VelocityModel, parse_nd, parse_tvel};
+
+/// The bits of a source and a receiver depth (a key of the cache).
+type DepthKey = (u64, u64);
+
+/// Phase names a model cannot have, with the reason.
+pub type Skipped = Vec<(String, String)>;
 
 /// Number of depth-corrected models a [`Model`] keeps.
 const CACHE_SIZE: usize = 128;
@@ -33,7 +39,7 @@ pub struct Model {
     pub name: String,
     /// The tau model of a surface source.
     pub tau: Arc<TauModel>,
-    cache: Mutex<Vec<((u64, u64), Arc<TauModel>)>>,
+    cache: Mutex<Vec<(DepthKey, Arc<TauModel>)>>,
 }
 
 impl Model {
@@ -106,7 +112,7 @@ impl Model {
         names: &[String],
         source_depth: f64,
         receiver_depth: f64,
-    ) -> Result<(Vec<SeismicPhase>, Vec<(String, String)>)> {
+    ) -> Result<(Vec<SeismicPhase>, Skipped)> {
         let tm = self.corrected(source_depth, receiver_depth)?;
         let mut phases = vec![];
         let mut skipped = vec![];
@@ -243,6 +249,9 @@ pub struct Row {
     pub purist_dist: f64,
     /// Purist name (index into [`TravelTimes::purist_names`]).
     pub purist_name: usize,
+    /// The interval of the phase's sampled rays the arrival was found in
+    /// ([`Arrival::ray_param_index`]).
+    pub ray_param_index: usize,
 }
 
 /// The arrivals of many queries.
@@ -262,6 +271,66 @@ fn key(x: f64) -> u64 {
     (x + 0.0).to_bits()
 }
 
+/// One query of [`travel_times_by`]: a source and a receiver at depths
+/// (km) a distance (degrees) apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Query {
+    /// Source depth (km).
+    pub source_depth: f64,
+    /// Receiver depth (km).
+    pub receiver_depth: f64,
+    /// Distance (degrees).
+    pub distance: f64,
+}
+
+/// Number of distinct pairs of source and receiver depths whose phases
+/// [`travel_times_by`] holds at once: each pair's corrected model and
+/// phases are released when its queries are done, so a batch of many
+/// depths needs no more memory than this many.
+const PAIRS_AT_ONCE: usize = 64;
+
+/// An error for an input depth that is not finite or not in
+/// [0, radius).
+fn check_query_depth(depth: f64, radius: f64, what: &str, k: usize) -> Result<()> {
+    check_depth(depth, radius, what).map_err(|e| TaupError::Input(format!("query {k}: {e}")))
+}
+
+/// The phase names of `names` expanded with [`phase_names`], each
+/// checked to be a phase name.
+fn checked_names(names: &[String]) -> Result<Vec<String>> {
+    let names = phase_names(names);
+    for name in &names {
+        crate::phase::tokenize(name)?;
+    }
+    Ok(names)
+}
+
+/// The arrivals of `phases` at `degrees`, by time (the order of `phases`
+/// and of each phase's arrivals among exactly equal times), with the
+/// index of the phase in `phases`. A phase whose arrival cannot be
+/// computed has none.
+fn arrivals_at(phases: &[SeismicPhase], degrees: f64) -> Vec<(usize, Arrival)> {
+    let mut out = vec![];
+    for (i, ph) in phases.iter().enumerate() {
+        if !ph.exists() {
+            continue;
+        }
+        if let Ok(arrivals) = ph.calc_time(degrees, crate::phase::RAY_PARAM_TOL) {
+            out.extend(arrivals.into_iter().map(|a| (i, a)));
+        }
+    }
+    out.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
+    out
+}
+
+fn add_skipped(all: &mut Vec<(String, String)>, new: Vec<(String, String)>) {
+    for item in new {
+        if !all.iter().any(|x| x.0 == item.0) {
+            all.push(item);
+        }
+    }
+}
+
 /// The arrivals of the phases `names` (expanded with [`phase_names`]) for
 /// each query `k`: a source at `source_depth[k]`, a receiver at
 /// `receiver_depth[k]` (km) and `distance[k]` (degrees). Queries run in
@@ -279,84 +348,119 @@ pub fn travel_times(
             "source_depth, receiver_depth and distance must have the same length".into(),
         ));
     }
-    if let Some(d) = distance.iter().find(|d| !d.is_finite()) {
-        return Err(TaupError::Input(format!(
-            "distance must be finite, not {d}"
-        )));
-    }
-    let names = phase_names(names);
-    for name in &names {
-        crate::phase::tokenize(name)?;
-    }
+    let query = |k: usize| Query {
+        source_depth: source_depth[k],
+        receiver_depth: receiver_depth[k],
+        distance: distance[k],
+    };
+    travel_times_by(model, n, query, names)
+}
+
+/// [`travel_times`] of the `n` queries `query(0)`, ..., `query(n - 1)`,
+/// read as they are needed (so the inputs need not be slices). Inputs
+/// are checked in order first: the error is of the first bad query.
+pub fn travel_times_by<F>(
+    model: &Model,
+    n: usize,
+    query: F,
+    names: &[String],
+) -> Result<TravelTimes>
+where
+    F: Fn(usize) -> Query + Sync,
+{
+    let radius = model.radius();
     let mut pairs: Vec<(f64, f64)> = vec![];
+    let mut queries_of: Vec<Vec<usize>> = vec![];
     let mut pair_of: HashMap<(u64, u64), usize> = HashMap::new();
-    let mut which = Vec::with_capacity(n);
     for k in 0..n {
-        let (s, r) = (source_depth[k], receiver_depth[k]);
+        let q = query(k);
+        if !q.distance.is_finite() {
+            return Err(TaupError::Input(format!(
+                "query {k}: distance must be finite, not {}",
+                q.distance
+            )));
+        }
+        check_query_depth(q.source_depth, radius, "source", k)?;
+        check_query_depth(q.receiver_depth, radius, "receiver", k)?;
+        let (s, r) = (q.source_depth, q.receiver_depth);
         let id = *pair_of.entry((key(s), key(r))).or_insert_with(|| {
             pairs.push((s, r));
+            queries_of.push(vec![]);
             pairs.len() - 1
         });
-        which.push(id);
+        queries_of[id].push(k);
     }
-    let built: Vec<(Vec<SeismicPhase>, Vec<(String, String)>)> = pairs
-        .par_iter()
-        .map(|&(s, r)| model.phases(&names, s, r))
-        .collect::<Result<_>>()?;
+    let names = checked_names(names)?;
     let phase_index: HashMap<&str, usize> = names
         .iter()
         .enumerate()
         .map(|(i, n)| (n.as_str(), i))
         .collect();
-    let per: Vec<Vec<(usize, crate::phase::Arrival, &str)>> = (0..n)
-        .into_par_iter()
-        .map(|k| {
-            let (phases, _) = &built[which[k]];
-            let mut out = vec![];
-            for ph in phases {
-                if !ph.exists() {
-                    continue;
-                }
-                // a phase whose arrival cannot be computed has none
-                if let Ok(arrivals) = ph.calc_time(distance[k], crate::phase::RAY_PARAM_TOL) {
-                    for a in arrivals {
-                        out.push((phase_index[ph.name.as_str()], a, ph.purist_name.as_str()));
-                    }
-                }
-            }
-            out.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
-            out
-        })
-        .collect();
+    let mut per: Vec<Vec<(usize, Arrival, usize)>> = vec![Vec::new(); n];
     let mut purist: Vec<String> = vec![];
-    let mut purist_of: HashMap<&str, usize> = HashMap::new();
-    let mut rows = vec![];
-    for (k, arrivals) in per.iter().enumerate() {
-        for (phase, a, pn) in arrivals {
-            let p = *purist_of.entry(pn).or_insert_with(|| {
-                purist.push(pn.to_string());
-                purist.len() - 1
-            });
-            rows.push(Row {
+    let mut purist_of: HashMap<String, usize> = HashMap::new();
+    let mut skipped: Vec<(String, String)> = vec![];
+    type Done = (
+        Vec<(usize, String)>,
+        Vec<(String, String)>,
+        Vec<(usize, Vec<(usize, Arrival)>)>,
+    );
+    let ids: Vec<usize> = (0..pairs.len()).collect();
+    for batch in ids.chunks(PAIRS_AT_ONCE) {
+        let done: Vec<Done> = batch
+            .par_iter()
+            .map(|&id| -> Result<Done> {
+                let (s, r) = pairs[id];
+                let (phases, skip) = model.phases(&names, s, r)?;
+                let results = queries_of[id]
+                    .par_iter()
+                    .map(|&k| (k, arrivals_at(&phases, query(k).distance)))
+                    .collect();
+                let about = phases
+                    .iter()
+                    .map(|p| (phase_index[p.name.as_str()], p.purist_name.clone()))
+                    .collect();
+                Ok((about, skip, results))
+            })
+            .collect::<Result<_>>()?;
+        for (about, skip, results) in done {
+            add_skipped(&mut skipped, skip);
+            let ids: Vec<(usize, usize)> = about
+                .into_iter()
+                .map(|(phase, name)| {
+                    let next = purist.len();
+                    let p = *purist_of.entry(name.clone()).or_insert(next);
+                    if p == next {
+                        purist.push(name);
+                    }
+                    (phase, p)
+                })
+                .collect();
+            for (k, arrivals) in results {
+                per[k] = arrivals
+                    .into_iter()
+                    .map(|(i, a)| (ids[i].0, a, ids[i].1))
+                    .collect();
+            }
+        }
+    }
+    let rows = per
+        .into_iter()
+        .enumerate()
+        .flat_map(|(k, arrivals)| {
+            arrivals.into_iter().map(move |(phase, a, p)| Row {
                 index: k,
-                phase: *phase,
+                phase,
                 time: a.time,
                 ray_param: a.ray_param,
                 takeoff_angle: a.takeoff_angle,
                 incident_angle: a.incident_angle,
                 purist_dist: a.purist_dist,
                 purist_name: p,
-            });
-        }
-    }
-    let mut skipped: Vec<(String, String)> = vec![];
-    for (_, s) in &built {
-        for item in s {
-            if !skipped.iter().any(|x| x.0 == item.0) {
-                skipped.push(item.clone());
-            }
-        }
-    }
+                ray_param_index: a.ray_param_index,
+            })
+        })
+        .collect();
     Ok(TravelTimes {
         names,
         purist_names: purist,
@@ -378,6 +482,8 @@ pub struct FirstArrivals {
     pub takeoff_angle: Vec<f64>,
     /// Incidence angle (degrees from up).
     pub incident_angle: Vec<f64>,
+    /// Phases the model cannot have, with the reason, without repeats.
+    pub skipped: Vec<(String, String)>,
 }
 
 /// The first arrival among the phases `names` (expanded with
@@ -385,8 +491,14 @@ pub struct FirstArrivals {
 /// `source_depth` (km), with a receiver at `receiver_depth` (km): the
 /// earliest arrival of any of the phases (the first listed of exactly equal
 /// times, in the order of [`phase_names`] and of each phase's arrivals).
-/// Depths run in parallel; the result does not depend on the number of
-/// threads.
+///
+/// TauP's phases from a source above the receiver have no ray going
+/// straight down to it (TauP 2's `Ped`), so for such a source the arrivals
+/// of the reversed path (a source at the receiver's depth and a receiver
+/// at the source's) count too, by reciprocity: the same time and ray
+/// parameter, the takeoff angle the reversed ray's incidence angle and the
+/// incidence angle its takeoff angle. Depths run in parallel; the result
+/// does not depend on the number of threads.
 pub fn first_arrivals(
     model: &Model,
     distance: &[f64],
@@ -394,46 +506,88 @@ pub fn first_arrivals(
     receiver_depth: f64,
     names: &[String],
 ) -> Result<FirstArrivals> {
-    if let Some(d) = distance.iter().find(|d| !d.is_finite()) {
-        return Err(TaupError::Input(format!(
-            "distance must be finite, not {d}"
-        )));
+    first_arrivals_by(
+        model,
+        (distance.len(), |i| distance[i]),
+        (source_depth.len(), |j| source_depth[j]),
+        receiver_depth,
+        names,
+    )
+}
+
+/// [`first_arrivals`] of the axes `(len, value)`: distances (degrees)
+/// `distance.1(i)` and source depths (km) `source_depth.1(j)`, read as
+/// they are needed. Inputs are checked in order first.
+pub fn first_arrivals_by<D, Z>(
+    model: &Model,
+    distance: (usize, D),
+    source_depth: (usize, Z),
+    receiver_depth: f64,
+    names: &[String],
+) -> Result<FirstArrivals>
+where
+    D: Fn(usize) -> f64 + Sync,
+    Z: Fn(usize) -> f64 + Sync,
+{
+    let ((nx, dist), (nz, depth)) = (distance, source_depth);
+    let radius = model.radius();
+    for i in 0..nx {
+        let d = dist(i);
+        if !d.is_finite() {
+            return Err(TaupError::Input(format!(
+                "distance {i} must be finite, not {d}"
+            )));
+        }
     }
-    let names = phase_names(names);
-    for name in &names {
-        crate::phase::tokenize(name)?;
+    for j in 0..nz {
+        check_query_depth(depth(j), radius, "source", j)?;
     }
-    let columns: Vec<Vec<Option<crate::phase::Arrival>>> = source_depth
-        .par_iter()
-        .map(|&z| -> Result<Vec<Option<crate::phase::Arrival>>> {
-            let (phases, _) = model.phases(&names, z, receiver_depth)?;
-            Ok(distance
-                .iter()
-                .map(|&d| {
-                    let mut best: Option<crate::phase::Arrival> = None;
-                    for ph in phases.iter().filter(|p| p.exists()) {
-                        if let Ok(arrivals) = ph.calc_time(d, crate::phase::RAY_PARAM_TOL) {
-                            for a in arrivals {
-                                if best.as_ref().is_none_or(|b| a.time < b.time) {
-                                    best = Some(a);
-                                }
-                            }
-                        }
+    check_depth(receiver_depth, radius, "receiver")?;
+    let names = checked_names(names)?;
+    type Column = (Vec<Option<Arrival>>, Vec<(String, String)>);
+    let columns: Vec<Column> = (0..nz)
+        .into_par_iter()
+        .map(|j| -> Result<Column> {
+            let z = depth(j);
+            let (phases, mut skipped) = model.phases(&names, z, receiver_depth)?;
+            let reversed = if z < receiver_depth {
+                let (p, s) = model.phases(&names, receiver_depth, z)?;
+                add_skipped(&mut skipped, s);
+                p
+            } else {
+                vec![]
+            };
+            let column = (0..nx)
+                .map(|i| {
+                    let d = dist(i);
+                    let first = |phases: &[SeismicPhase]| {
+                        arrivals_at(phases, d).into_iter().next().map(|(_, a)| a)
+                    };
+                    let direct = first(&phases);
+                    let back = first(&reversed).map(|a| Arrival {
+                        takeoff_angle: a.incident_angle,
+                        incident_angle: a.takeoff_angle,
+                        ..a
+                    });
+                    match (direct, back) {
+                        (Some(a), Some(b)) => Some(if b.time < a.time { b } else { a }),
+                        (a, b) => a.or(b),
                     }
-                    best
                 })
-                .collect())
+                .collect();
+            Ok((column, skipped))
         })
         .collect::<Result<_>>()?;
-    let nz = source_depth.len();
-    let size = distance.len() * nz;
+    let size = nx * nz;
     let mut out = FirstArrivals {
         time: vec![f64::NAN; size],
         ray_param: vec![f64::NAN; size],
         takeoff_angle: vec![f64::NAN; size],
         incident_angle: vec![f64::NAN; size],
+        skipped: vec![],
     };
-    for (j, col) in columns.iter().enumerate() {
+    for (j, (col, skipped)) in columns.into_iter().enumerate() {
+        add_skipped(&mut out.skipped, skipped);
         for (i, a) in col.iter().enumerate() {
             if let Some(a) = a {
                 let k = i * nz + j;

@@ -24,7 +24,21 @@ fn one(model: &Model, s: f64, r: f64, d: f64, phase: &str) -> Vec<seis_taup::Row
 /// ObsPy 1.5.2's values (time s, ray parameter s/rad, takeoff and incidence
 /// degrees) for a model, source and receiver depth (km), distance
 /// (degrees) and phase.
-const GOLDEN: &[(&str, f64, f64, f64, &str, f64, f64, f64, f64)] = &[
+/// (model, source depth, receiver depth, distance, phase, time, ray
+/// parameter, takeoff angle, incidence angle)
+type Golden = (
+    &'static str,
+    f64,
+    f64,
+    f64,
+    &'static str,
+    f64,
+    f64,
+    f64,
+    f64,
+);
+
+const GOLDEN: &[Golden] = &[
     (
         "iasp91",
         10.0,
@@ -569,6 +583,131 @@ fn huge_models_are_refused() {
     for name in ["iasp91", "ak135", "prem"] {
         let m = builtin(name).unwrap();
         let n = m.tau.s_mod.layers(seis_taup::Wave::P).len();
-        assert!(n < seis_taup::slowness::MAX_LAYERS / 50, "{name}: {n}");
+        assert!(n < seis_taup::slowness::MAX_LAYERS / 10, "{name}: {n}");
     }
+}
+
+/// A huge finite distance is the same as its remainder of 360 degrees
+/// (ObsPy subtracts 360 until below it, which never ends for 1e30: found
+/// by review).
+#[test]
+fn huge_distances_wrap() {
+    let m = builtin("iasp91").unwrap();
+    for d in [1e30, -1e300, f64::MAX] {
+        let wrapped = d.abs() % 360.0;
+        let a = one(&m, 10.0, 0.0, d, "P");
+        let b = one(&m, 10.0, 0.0, wrapped, "P");
+        assert_eq!(a, b, "{d}");
+    }
+    // the remainder is exact where ObsPy's subtraction ends
+    assert_eq!(
+        one(&m, 10.0, 0.0, 30.0 + 7200.0, "P"),
+        one(&m, 10.0, 0.0, 30.0, "P")
+    );
+}
+
+/// A surface wave so slow its time overflows is left out, like 0 kmps,
+/// instead of arriving at infinity.
+#[test]
+fn too_slow_surface_waves_are_skipped() {
+    let m = builtin("iasp91").unwrap();
+    let slow = format!("0.{}1kmps", "0".repeat(305));
+    let tt = travel_times(&m, &[0.0], &[0.0], &[10.0], &names(&[&slow, "4kmps"])).unwrap();
+    assert!(!tt.rows.is_empty());
+    assert!(tt.rows.iter().all(|r| r.time.is_finite() && tt.names[r.phase] == "4kmps"));
+    assert!(
+        tt.skipped
+            .iter()
+            .any(|(n, why)| *n == slow && why.contains("too small"))
+    );
+}
+
+/// The arrival's ray interval (ObsPy's `ray_param_index`): 175 for P at
+/// 30 degrees from 10 km in iasp91, as ObsPy 1.5.2.
+#[test]
+fn arrivals_carry_their_ray_interval() {
+    let m = builtin("iasp91").unwrap();
+    assert_eq!(one(&m, 10.0, 0.0, 30.0, "P")[0].ray_param_index, 175);
+}
+
+/// The first bad query is the error, whatever the threads.
+#[test]
+fn the_first_bad_query_is_the_error() {
+    let m = builtin("iasp91").unwrap();
+    let mut z = vec![10.0; 64];
+    z[3] = -1.0;
+    z[40] = 7000.0;
+    let r = vec![0.0; 64];
+    let d = vec![30.0; 64];
+    for _ in 0..20 {
+        let e = travel_times(&m, &z, &r, &d, &names(&["P"])).unwrap_err();
+        assert!(e.to_string().starts_with("query 3: source depth"), "{e}");
+    }
+}
+
+/// Queries of more depth pairs than are built at once give the arrivals
+/// of each query alone.
+#[test]
+fn many_depth_pairs_are_done_in_batches() {
+    let m = builtin("ak135").unwrap();
+    let n = 150;
+    let z: Vec<f64> = (0..n).map(|k| k as f64 * 2.5).collect();
+    let r: Vec<f64> = (0..n).map(|k| (k % 3) as f64).collect();
+    let d: Vec<f64> = (0..n).map(|k| 5.0 + k as f64).collect();
+    let p = names(&["ttp"]);
+    let all = travel_times(&m, &z, &r, &d, &p).unwrap();
+    for k in (0..n).step_by(7) {
+        let alone = travel_times(&m, &[z[k]], &[r[k]], &[d[k]], &p).unwrap();
+        let rows: Vec<_> = all.rows.iter().filter(|x| x.index == k).collect();
+        assert_eq!(rows.len(), alone.rows.len(), "{k}");
+        for (a, b) in rows.iter().zip(&alone.rows) {
+            assert_eq!(a.time, b.time);
+            assert_eq!(all.names[a.phase], alone.names[b.phase]);
+            assert_eq!(
+                all.purist_names[a.purist_name],
+                alone.purist_names[b.purist_name]
+            );
+        }
+    }
+}
+
+/// A receiver below the source: TauP's phases have no ray straight down
+/// to it, so the first arrival comes from the reversed path (found by
+/// review: 994 s, PKiKP, for P from the surface to 1 km below it).
+#[test]
+fn first_arrivals_at_a_deeper_receiver_use_reciprocity() {
+    let m = builtin("iasp91").unwrap();
+    let d = [0.0, 0.05, 2.0, 30.0];
+    for group in [
+        names(&["ttp"]),
+        names(&["tts"]),
+        names(&["p", "P", "Pn", "Pg"]),
+    ] {
+        let down = first_arrivals(&m, &d, &[0.0, 0.5], 1.0, &group).unwrap();
+        for (i, &di) in d.iter().enumerate() {
+            let up = first_arrivals(&m, &[di], &[1.0], 0.0, &group).unwrap();
+            let up_half = first_arrivals(&m, &[di], &[1.0], 0.5, &group).unwrap();
+            for (j, rev) in [(0, &up), (1, &up_half)] {
+                let k = i * 2 + j;
+                assert!((down.time[k] - rev.time[0]).abs() < 1e-9, "{di} {j}");
+                assert!((down.ray_param[k] - rev.ray_param[0]).abs() < 1e-9);
+                assert!((down.takeoff_angle[k] - rev.incident_angle[0]).abs() < 1e-9);
+                assert!((down.incident_angle[k] - rev.takeoff_angle[0]).abs() < 1e-9);
+            }
+        }
+        // straight down 1 km at 5.8 km/s
+        if group[0] != "tts" {
+            assert!((down.time[0] - 1.0 / 5.8).abs() < 1e-6, "{}", down.time[0]);
+            assert!(down.takeoff_angle[0].abs() < 1e-6);
+        }
+    }
+}
+
+/// Phases the model cannot have are reported by tables too.
+#[test]
+fn first_arrivals_report_skipped_phases() {
+    let m = builtin("iasp91").unwrap();
+    let f = first_arrivals(&m, &[10.0], &[0.0, 10.0], 0.0, &names(&["0kmps", "P"])).unwrap();
+    assert_eq!(f.skipped.len(), 1);
+    assert_eq!(f.skipped[0].0, "0kmps");
 }

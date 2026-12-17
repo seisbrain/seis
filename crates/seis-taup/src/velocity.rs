@@ -423,7 +423,7 @@ impl VelocityModel {
     pub fn fix_discontinuity_depths(&mut self) {
         let moho_min = 65.0;
         let mut cmb_min = self.radius;
-        let mut iocb_min = self.radius - 100.0;
+        let iocb_min = self.radius - 100.0;
         let mut moho = 0.0;
         let mut cmb = self.radius;
         let mut iocb = self.radius;
@@ -490,7 +490,6 @@ impl VelocityModel {
         let k = argmin(&iocb_diff);
         if iocb_diff[k] < iocb_min {
             iocb = pairs[k].0.bot_depth;
-            iocb_min = (self.iocb_depth - pairs[k].0.bot_depth).abs();
         }
         let last = self.layers[n - 1];
         if last.bot_depth > moho && (self.cmb_depth - last.bot_depth).abs() < cmb_min {
@@ -499,7 +498,6 @@ impl VelocityModel {
         if last.bot_depth == cmb || (last.bot_vs == 0.0 && iocb == cmb) {
             iocb = last.bot_depth;
         }
-        let _ = iocb_min;
         self.moho_depth = moho;
         self.cmb_depth = cmb;
         self.iocb_depth = if cmb != iocb { iocb } else { self.radius };

@@ -2,6 +2,8 @@
 //! through the depth range between two critical depths (ObsPy's
 //! `tau_branch.py` and the C loop `tau_branch_calc_time_dist_inner_loop`).
 
+use std::cmp::Ordering;
+
 use crate::error::{Result, tau_err};
 use crate::slowness::{SlownessModel, TimeDist};
 use crate::util::np_sum;
@@ -157,7 +159,8 @@ impl TauBranch {
             let mut times = vec![];
             let mut dists = vec![];
             for (k, l) in layers.iter().enumerate().take(bot_num + 1).skip(top_num) {
-                if !(l.bot_p >= p) {
+                // (not >=, NaN included)
+                if matches!(l.bot_p.partial_cmp(&p), None | Some(Ordering::Less)) {
                     break;
                 }
                 let td = s_mod.layer_time_dist(p, k, self.wave, true, false)?;

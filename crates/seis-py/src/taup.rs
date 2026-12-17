@@ -16,15 +16,14 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use numpy::{IntoPyArray, PyReadonlyArray1};
+use ndarray::{ArrayView1, Ix1};
+use numpy::IntoPyArray;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use seis_taup::{Model, Profile, TaupError, TravelTimes};
+use seis_taup::{Model, Profile, Query, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
-use crate::common::{Addresses, Columns, detach, functions, value_error};
-
-type F64x1<'py> = PyReadonlyArray1<'py, f64>;
+use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error};
 
 /// Largest number of queries of one call.
 const MAX_QUERIES: usize = 1 << 26;
@@ -53,7 +52,7 @@ impl PyModel {
     /// built on first use and shared.
     #[staticmethod]
     fn builtin(py: Python<'_>, name: &str) -> PyResult<Self> {
-        let m = py.detach(|| seis_taup::builtin(name)).map_err(error)?;
+        let m = detach(py, || seis_taup::builtin(name))?.map_err(error)?;
         Ok(Self(m))
     }
 
@@ -68,31 +67,38 @@ impl PyModel {
     fn from_profile(
         py: Python<'_>,
         name: &str,
-        depth: F64x1<'_>,
-        vp: F64x1<'_>,
-        vs: F64x1<'_>,
+        depth: &Bound<'_, PyAny>,
+        vp: &Bound<'_, PyAny>,
+        vs: &Bound<'_, PyAny>,
         moho: Option<f64>,
         cmb: Option<f64>,
         iocb: Option<f64>,
     ) -> PyResult<Self> {
+        let (depth, vp, vs) = (
+            array_arg::<f64, Ix1>(depth, "depth")?,
+            array_arg::<f64, Ix1>(vp, "vp")?,
+            array_arg::<f64, Ix1>(vs, "vs")?,
+        );
         let mut a = Addresses::new(false);
         let (d, p, s) = (
             a.view(&depth, "depth")?,
             a.view(&vp, "vp")?,
             a.view(&vs, "vs")?,
         );
-        let profile = Profile {
-            depth: d.iter().map(|&x| km(x)).collect(),
-            vp: p.iter().map(|&x| km(x)).collect(),
-            vs: s.iter().map(|&x| km(x)).collect(),
-            moho: opt_m(moho),
-            cmb: opt_m(cmb),
-            iocb: opt_m(iocb),
-            ..Profile::default()
-        };
-        let model = py
-            .detach(|| Model::from_profile(name, &profile))
-            .map_err(error)?;
+        let model = detach(py, || {
+            let to_km = |v: &ArrayView1<f64>| v.iter().map(|&x| km(x)).collect();
+            let profile = Profile {
+                depth: to_km(&d),
+                vp: to_km(&p),
+                vs: to_km(&s),
+                moho: opt_m(moho),
+                cmb: opt_m(cmb),
+                iocb: opt_m(iocb),
+                ..Profile::default()
+            };
+            Model::from_profile(name, &profile)
+        })?
+        .map_err(error)?;
         Ok(Self(Arc::new(model)))
     }
 
@@ -133,12 +139,17 @@ impl PyModel {
     fn travel_times<'py>(
         &self,
         py: Python<'py>,
-        source_depth: F64x1<'py>,
-        distance: F64x1<'py>,
-        receiver_depth: F64x1<'py>,
+        source_depth: &Bound<'py, PyAny>,
+        distance: &Bound<'py, PyAny>,
+        receiver_depth: &Bound<'py, PyAny>,
         phases: Vec<String>,
         _debug_input_addresses: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
+        let (source_depth, distance, receiver_depth) = (
+            array_arg::<f64, Ix1>(source_depth, "source_depth")?,
+            array_arg::<f64, Ix1>(distance, "distance")?,
+            array_arg::<f64, Ix1>(receiver_depth, "receiver_depth")?,
+        );
         let mut a = Addresses::new(_debug_input_addresses);
         let sd = a.view(&source_depth, "source_depth")?;
         let d = a.view(&distance, "distance")?;
@@ -155,14 +166,24 @@ impl PyModel {
         crate::common::limit("queries", n, MAX_QUERIES)?;
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
-        let tt = detach(py, || {
-            let sd: Vec<f64> = sd.iter().map(|&x| km(x)).collect();
-            let rd: Vec<f64> = rd.iter().map(|&x| km(x)).collect();
-            let d: Vec<f64> = d.iter().map(|&x| degrees(x, radius)).collect();
-            seis_taup::travel_times(&model, &sd, &rd, &d, &phases)
+        for k in 0..n {
+            check_distance(d[k], "distance", k)?;
+            check_depth(sd[k], radius, "source_depth", k)?;
+            check_depth(rd[k], radius, "receiver_depth", k)?;
+        }
+        let (tt, numbers) = detach(py, || {
+            let query = |k: usize| Query {
+                source_depth: km(sd[k]),
+                receiver_depth: km(rd[k]),
+                distance: degrees(d[k], radius),
+            };
+            seis_taup::travel_times_by(&model, n, query, &phases).map(|tt| {
+                let numbers = numbers(&tt, |p| p / radius, |d| d * radius);
+                (tt, numbers)
+            })
         })?
         .map_err(error)?;
-        let out = columns(py, tt, |p| p / radius, |d| d * radius)?;
+        let out = columns(py, &tt, numbers)?;
         a.attach(&out)?;
         Ok(out)
     }
@@ -179,18 +200,24 @@ impl PyModel {
         phases: Vec<String>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let model = Arc::clone(&self.0);
-        let tt = py
-            .detach(|| {
-                seis_taup::travel_times(
-                    &model,
-                    &[source_depth],
-                    &[receiver_depth],
-                    &[distance],
-                    &phases,
-                )
+        let (tt, numbers) = detach(py, || {
+            seis_taup::travel_times(
+                &model,
+                &[source_depth],
+                &[receiver_depth],
+                &[distance],
+                &phases,
+            )
+            .map(|tt| {
+                let numbers = numbers(&tt, |p| p, |d| d);
+                (tt, numbers)
             })
-            .map_err(error)?;
-        columns(py, tt, |p| p, |d| d)
+        })?
+        .map_err(error)?;
+        let out = columns(py, &tt, numbers)?;
+        let index: Vec<i64> = tt.rows.iter().map(|r| r.ray_param_index as i64).collect();
+        out.set_item("ray_param_index", index.into_pyarray(py))?;
+        Ok(out)
     }
 
     /// The first arrival among ``phases`` at each ``distance`` (m along the
@@ -203,83 +230,135 @@ impl PyModel {
     fn first_arrivals<'py>(
         &self,
         py: Python<'py>,
-        distance: F64x1<'py>,
-        source_depth: F64x1<'py>,
+        distance: &Bound<'py, PyAny>,
+        source_depth: &Bound<'py, PyAny>,
         receiver_depth: f64,
         phases: Vec<String>,
         _debug_input_addresses: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
+        let (distance, source_depth) = (
+            array_arg::<f64, Ix1>(distance, "distance")?,
+            array_arg::<f64, Ix1>(source_depth, "source_depth")?,
+        );
         let mut a = Addresses::new(_debug_input_addresses);
         let d = a.view(&distance, "distance")?;
         let sd = a.view(&source_depth, "source_depth")?;
-        let size = d.len().checked_mul(sd.len()).unwrap_or(usize::MAX);
+        let size = d.len().saturating_mul(sd.len());
         crate::common::limit("nodes", size, MAX_QUERIES)?;
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
+        for (k, &x) in d.iter().enumerate() {
+            check_distance(x, "distance", k)?;
+        }
+        for (k, &z) in sd.iter().enumerate() {
+            check_depth(z, radius, "source_depth", k)?;
+        }
+        if !(receiver_depth.is_finite() && (0.0..radius).contains(&receiver_depth)) {
+            return Err(value_error(format!(
+                "receiver_depth must be at least 0 and less than the model's radius \
+                 ({radius} m), not {receiver_depth}"
+            )));
+        }
         let (nx, nz) = (d.len(), sd.len());
         let first = detach(py, || {
-            let d: Vec<f64> = d.iter().map(|&x| degrees(x, radius)).collect();
-            let sd: Vec<f64> = sd.iter().map(|&x| km(x)).collect();
-            seis_taup::first_arrivals(&model, &d, &sd, km(receiver_depth), &phases)
+            seis_taup::first_arrivals_by(
+                &model,
+                (nx, |i| degrees(d[i], radius)),
+                (nz, |j| km(sd[j])),
+                km(receiver_depth),
+                &phases,
+            )
+            .map(|mut f| {
+                f.ray_param.iter_mut().for_each(|p| *p /= radius);
+                f
+            })
         })?
         .map_err(error)?;
         let table = |v: Vec<f64>| ndarray::Array2::from_shape_vec((nx, nz), v).map_err(value_error);
-        let ray_param = first.ray_param.into_iter().map(|p| p / radius).collect();
         let c = Columns::new(py);
         c.put_array("time", table(first.time)?)?;
-        c.put_array("ray_parameter", table(ray_param)?)?;
+        c.put_array("ray_parameter", table(first.ray_param)?)?;
         c.put_array("takeoff_angle", table(first.takeoff_angle)?)?;
         c.put_array("incidence_angle", table(first.incident_angle)?)?;
         let out = c.into_dict();
+        out.set_item("skipped", skipped(py, &first.skipped)?)?;
         a.attach(&out)?;
         Ok(out)
     }
 }
 
+/// ``ValueError`` for a distance (m) that is not finite.
+fn check_distance(x: f64, name: &str, k: usize) -> PyResult<()> {
+    if !x.is_finite() {
+        return Err(value_error(format!("{name}[{k}] must be finite, not {x}")));
+    }
+    Ok(())
+}
+
+/// ``ValueError`` for a depth (m) that is not finite or not in
+/// [0, radius).
+fn check_depth(z: f64, radius: f64, name: &str, k: usize) -> PyResult<()> {
+    if !(z.is_finite() && (0.0..radius).contains(&z)) {
+        return Err(value_error(format!(
+            "{name}[{k}] must be at least 0 and less than the model's radius ({radius} m), \
+             not {z}"
+        )));
+    }
+    Ok(())
+}
+
+/// The numeric columns of arrivals, made without the GIL: ``index``,
+/// then ``time``, ``ray_parameter``, ``takeoff_angle``,
+/// ``incidence_angle`` and ``purist_distance`` with ray parameters and
+/// distances converted by `ray_param` and `dist`.
+struct Numbers {
+    index: Vec<i64>,
+    floats: [(&'static str, Vec<f64>); 5],
+}
+
+fn numbers(tt: &TravelTimes, ray_param: impl Fn(f64) -> f64, dist: impl Fn(f64) -> f64) -> Numbers {
+    let rows = &tt.rows;
+    let col = |f: &dyn Fn(&seis_taup::Row) -> f64| rows.iter().map(f).collect::<Vec<_>>();
+    Numbers {
+        index: rows.iter().map(|r| r.index as i64).collect(),
+        floats: [
+            ("time", col(&|r| r.time)),
+            ("ray_parameter", col(&|r| ray_param(r.ray_param))),
+            ("takeoff_angle", col(&|r| r.takeoff_angle)),
+            ("incidence_angle", col(&|r| r.incident_angle)),
+            ("purist_distance", col(&|r| dist(r.purist_dist))),
+        ],
+    }
+}
+
+fn skipped<'py>(py: Python<'py>, items: &[(String, String)]) -> PyResult<Bound<'py, PyList>> {
+    let out = PyList::empty(py);
+    for (name, reason) in items {
+        out.append((name, reason))?;
+    }
+    Ok(out)
+}
+
 fn columns<'py>(
     py: Python<'py>,
-    tt: TravelTimes,
-    ray_param: impl Fn(f64) -> f64,
-    dist: impl Fn(f64) -> f64,
+    tt: &TravelTimes,
+    numbers: Numbers,
 ) -> PyResult<Bound<'py, PyDict>> {
     let rows = &tt.rows;
     let c = Columns::new(py);
-    c.put(
-        "index",
-        rows.iter().map(|r| r.index as i64).collect::<Vec<_>>(),
-    )?;
+    c.put("index", numbers.index)?;
     let phase: Vec<&str> = rows.iter().map(|r| tt.names[r.phase].as_str()).collect();
     c.put_str("phase", &phase)?;
-    c.put("time", rows.iter().map(|r| r.time).collect::<Vec<_>>())?;
-    c.put(
-        "ray_parameter",
-        rows.iter()
-            .map(|r| ray_param(r.ray_param))
-            .collect::<Vec<_>>(),
-    )?;
-    c.put(
-        "takeoff_angle",
-        rows.iter().map(|r| r.takeoff_angle).collect::<Vec<_>>(),
-    )?;
-    c.put(
-        "incidence_angle",
-        rows.iter().map(|r| r.incident_angle).collect::<Vec<_>>(),
-    )?;
-    c.put(
-        "purist_distance",
-        rows.iter().map(|r| dist(r.purist_dist)).collect::<Vec<_>>(),
-    )?;
+    for (name, values) in numbers.floats {
+        c.put(name, values)?;
+    }
     let purist: Vec<&str> = rows
         .iter()
         .map(|r| tt.purist_names[r.purist_name].as_str())
         .collect();
     c.put_str("purist_name", &purist)?;
     let out = c.into_dict();
-    let skipped = PyList::empty(py);
-    for (name, reason) in &tt.skipped {
-        skipped.append((name, reason))?;
-    }
-    out.set_item("skipped", skipped)?;
+    out.set_item("skipped", skipped(py, &tt.skipped)?)?;
     Ok(out)
 }
 
@@ -344,6 +423,12 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     defaults.set_item("grid_spacing", 1000.0)?;
     defaults.set_item("max_distance", 300_000.0)?;
     defaults.set_item("max_depth", 100_000.0)?;
+    defaults.set_item("receiver_depth", 0.0)?;
     m.add("DEFAULTS", defaults)?;
+    // The largest inputs of a call (``seis.taup.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_queries", MAX_QUERIES)?;
+    limits.set_item("max_slowness_layers", seis_taup::slowness::MAX_LAYERS)?;
+    m.add("LIMITS", limits)?;
     Ok(())
 }

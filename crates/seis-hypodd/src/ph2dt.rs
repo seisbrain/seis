@@ -32,6 +32,7 @@ use crate::data::{
 use crate::error::{Error, Result};
 use crate::geo::LocalFrame;
 use seis_core::geo::{KM_PER_DEG_HYPODD, flat_xy_km, wrap_dlon};
+use seis_core::units::in_m;
 
 /// P velocity (km/s) of the outlier test.
 pub const OUTLIER_VP: f64 = 4.0;
@@ -97,7 +98,9 @@ impl Ph2dtConfig {
         }
         if self.max_dist < 0.0 {
             return Err(Error::Config(format!(
-                "ph2dt: MAXDIST must not be negative (it would keep no station), got {}",
+                "ph2dt: MAXDIST must not be negative (it would keep no station), got {} m \
+                 ({} km in a control file)",
+                in_m(self.max_dist),
                 self.max_dist
             )));
         }
@@ -1167,9 +1170,10 @@ mod tests {
             ..cfg.clone()
         };
         let err = ph2dt(ev.view(), st.view(), pk.view(), &negative).unwrap_err();
-        assert!(
-            err.to_string().contains("MAXDIST must not be negative"),
-            "{err}"
+        assert_eq!(
+            err.to_string(),
+            "invalid configuration: ph2dt: MAXDIST must not be negative (it would keep no \
+             station), got -1000 m (-1 km in a control file)"
         );
         // MAXDIST excludes every station.
         let cfg2 = Ph2dtConfig {

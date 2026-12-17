@@ -21,6 +21,7 @@ from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.pick._warnings import (
     PickSkippedWarning,
+    PickUncertaintyWarning,
     StationSkippedWarning,
 )
 from seis.waveform import Stream as SeisStream
@@ -1257,6 +1258,38 @@ def polarity_arrays(
     return dict(r)
 
 
+def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
+    """
+    One `PickUncertaintyWarning` when most measured picks are undecidable
+    and measuring those with their own time uncertainties again with the
+    default uncertainty decides most of them.
+    """
+    status = np.asarray(r["status"])
+    measured = status == 0
+    undecidable = measured & (np.asarray(r["polarity"]) == 0)
+    n_undecidable = int(undecidable.sum())
+    if 2 * n_undecidable <= int(measured.sum()):
+        return
+    again = np.flatnonzero(undecidable & np.isfinite(p.uncertainty))
+    if not len(again):
+        return
+    r2 = _pick.polarity(data, rates, p.trace[again], p.index[again], None, **params)
+    n_fixed = int((np.asarray(r2["polarity"]) != 0).sum())
+    if 2 * n_fixed > n_undecidable:
+        default = DEFAULTS["polarity"]["pick_uncertainty"]
+        median = float(np.median(p.uncertainty[again]))
+        aw.warn(
+            PickUncertaintyWarning,
+            f"{n_undecidable} of {int(measured.sum())} measured picks are "
+            f"undecidable, and {n_fixed} of the {len(again)} of them with their "
+            f"own time uncertainties (median {median:g} s) would be decided "
+            f"with {default:g} s: "
+            "uncertainties that are not onset-time errors (such as a catalog's "
+            "weight classes) spread the onset too wide; pass pick_uncertainty= "
+            "to set every pick's",
+        )
+
+
 def polarity(
     stream,
     picks,
@@ -1303,10 +1336,13 @@ def polarity(
         is positive or negative; below it, undecidable (default
         ``DEFAULTS["polarity"]["min_probability"]``, 0.7).
     pick_uncertainty : float, optional
-        ``"pugh"``: the standard deviation (s) of the time of a pick that
-        has no time uncertainty (default 0.01 s). A pick's own is its
+        ``"pugh"``: the standard deviation (s) of every pick's time, which
+        replaces the picks' own. By default each pick takes its own: its
         ``time_errors`` uncertainty, else the mean of its lower and upper
-        uncertainties.
+        uncertainties, else ``DEFAULTS["polarity"]["pick_uncertainty"]``
+        (0.01 s). Set it for picks whose uncertainties are not onset-time
+        errors, such as a network catalog's weight classes (0.03 to 0.5 s),
+        which make most polarities undecidable.
     pick_offset : float, optional
         ``"pugh"``: the mean of the onset time after the pick, in pick-time
         standard deviations (default 1): pickers and analysts pick the
@@ -1343,6 +1379,11 @@ def polarity(
         vertical trace of their station holding them, or a
         `POLARITY_STATUS` (a window outside the trace, non-finite samples,
         a negative or infinite pick uncertainty).
+    PickUncertaintyWarning
+        ``"pugh"`` with the picks' own uncertainties: most picks are
+        undecidable, and at least as many again would be decided with
+        ``DEFAULTS["polarity"]["pick_uncertainty"]`` (pass
+        ``pick_uncertainty=`` to set every pick's).
 
     Notes
     -----
@@ -1397,15 +1438,15 @@ def polarity(
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
     p = C.plan(split_traces(stream), rows)
-    r = _pick.polarity(
-        [_data(tr) for tr in p.traces],
-        np.array([tr.stats.sampling_rate for tr in p.traces], dtype=np.float64),
-        p.trace,
-        p.index,
-        p.uncertainty,
-        **params,
-    )
+    data = [_data(tr) for tr in p.traces]
+    rates = np.array([tr.stats.sampling_rate for tr in p.traces], dtype=np.float64)
+    # A given pick_uncertainty replaces the picks' own (the binding fills
+    # every pick with it when no per-pick values are given).
+    own = None if pick_uncertainty is not None else p.uncertainty
+    r = _pick.polarity(data, rates, p.trace, p.index, own, **params)
     method = params.get("method", DEFAULTS["polarity"]["method"])
+    if method == "pugh" and own is not None:
+        _check_own_uncertainties(data, rates, p, r, params)
     res = C.results(rows.picks, p, r, POLARITY_STATUS, bool(overwrite), method)
     if rows.kind == "frame":
         return C.write_frame(picks, res)

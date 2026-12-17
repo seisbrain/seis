@@ -3,6 +3,7 @@
 use ndarray::ArrayView1;
 use rayon::prelude::*;
 use seis_core::rng::Rng;
+use seis_core::units::in_m;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::cluster::{Catalog, ClusterResult, Merge, grow_clusters, similarity};
@@ -428,15 +429,19 @@ pub(crate) fn check_table_extent(
     let del_max = tab.distance[tab.n_del() - 1];
     if max_dist > del_max {
         return Err(GrowClustError::Inconsistent(format!(
-            "station distance {max_dist:.3} km exceeds the travel-time table's last distance \
-             {del_max} km: extend tt_del1"
+            "station distance {} m exceeds the travel-time table's last distance {} m: \
+             extend tt_del1",
+            in_m(max_dist),
+            in_m(del_max)
         )));
     }
     let dep_max = tab.depth[tab.n_dep() - 1];
     if max_dep > dep_max {
         return Err(GrowClustError::Inconsistent(format!(
-            "event depth {max_dep} km (below the datum) exceeds the travel-time table's last \
-             depth {dep_max} km: extend tt_dep1"
+            "event depth {} m (below the datum) exceeds the travel-time table's last depth \
+             {} m: extend tt_dep1",
+            in_m(max_dep),
+            in_m(dep_max)
         )));
     }
     Ok(())
@@ -526,22 +531,30 @@ fn relocate_cancellable(
     let max_dist = pairs.obs.dist.iter().copied().fold(0.0, f64::max);
     check_table_extent(tables, max_dist, max_dep)?;
     let dep_min = tables.p.depth[0];
+    let top = tables.fine_model.zmin;
     let mut warnings = Vec::new();
+    let mut above = Vec::new();
     if min_dep < dep_min {
-        warnings.push(format!(
-            "minimum event depth {min_dep} km is above the table's minimum depth {dep_min} km"
+        above.push(format!(
+            "the travel-time table's minimum depth {} m",
+            in_m(dep_min)
         ));
     }
-    if min_dep < tables.fine_model.zmin {
+    if min_dep < top {
+        above.push(format!("the velocity model's top {} m", in_m(top)));
+    }
+    if !above.is_empty() {
         warnings.push(format!(
-            "minimum event depth {min_dep} km is above the velocity model's top {} km",
-            tables.fine_model.zmin
+            "minimum event depth {} m (below the datum) is above {}",
+            in_m(min_dep),
+            above.join(" and ")
         ));
     }
-    if dep_min < tables.fine_model.zmin {
+    if dep_min < top {
         return Err(GrowClustError::Inconsistent(format!(
-            "table minimum depth {dep_min} km is above the velocity model's top {} km",
-            tables.fine_model.zmin
+            "the travel-time table's minimum depth {} m is above the velocity model's top {} m",
+            in_m(dep_min),
+            in_m(top)
         )));
     }
 
@@ -975,6 +988,11 @@ pub(crate) mod tests {
                 Err(e) => {
                     assert!(!ok, "depth {depth}");
                     assert!(matches!(e, GrowClustError::OutsideTable { .. }), "{e}");
+                    assert_eq!(
+                        e.to_string(),
+                        "position outside the travel-time table (distance 8499.144 m, depth \
+                         21150 m below the datum); extend tt_del1 or tt_dep1"
+                    );
                 }
             }
             assert_eq!(cancel.started(), started, "depth {depth}");
@@ -1221,13 +1239,22 @@ pub(crate) mod tests {
             datum: Datum::MeanStationElevation,
             ..cfg.clone()
         };
-        assert!(inconsistent(d.run(&setup(&datum), &datum)));
+        let message = |r: Result<Output>| r.err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(
+            message(d.run(&setup(&datum), &datum)),
+            "inconsistent input: event depth 7150 m (below the datum) exceeds the travel-time \
+             table's last depth 7000 m: extend tt_dep1"
+        );
         // station beyond the table
         let small = Config {
             tt_del1: 20.0,
             ..cfg.clone()
         };
-        assert!(inconsistent(d.run(&setup(&small), &small)));
+        assert_eq!(
+            message(d.run(&setup(&small), &small)),
+            "inconsistent input: station distance 37796.859 m exceeds the travel-time table's \
+             last distance 20000 m: extend tt_del1"
+        );
         // event below the table
         let shallow = Config {
             tt_dep1: 5.0,
@@ -1242,13 +1269,34 @@ pub(crate) mod tests {
         let mut x = Data::new(&tables, 10.0);
         x.dep[4] = 4.0;
         let out = x.run(&setup(&deep), &deep).unwrap();
-        assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+        assert_eq!(
+            out.warnings,
+            [
+                "minimum event depth 4000 m (below the datum) is above the travel-time table's \
+              minimum depth 5000 m"
+            ]
+        );
+        // above the table and the model: one warning naming both
+        let mut x = Data::new(&tables, 10.0);
+        x.dep[4] = -0.4;
+        let out = x.run(&setup(&cfg), &cfg).unwrap();
+        assert_eq!(
+            out.warnings,
+            [
+                "minimum event depth -400 m (below the datum) is above the travel-time table's \
+              minimum depth 0 m and the velocity model's top 0 m"
+            ]
+        );
         // table starting above the velocity model
         let depth = [2.0, 30.0];
         let vp = [6.0, 6.0];
         let model = VelocityModel::from_slices(&depth, &vp, &[0.0, 0.0]);
         let high = TravelTimeTables::build(&model, &cfg).unwrap();
-        assert!(inconsistent(Data::new(&high, 6.0).run(&high, &cfg)));
+        assert_eq!(
+            message(Data::new(&high, 6.0).run(&high, &cfg)),
+            "inconsistent input: the travel-time table's minimum depth 0 m is above the \
+             velocity model's top 2000 m"
+        );
         // invalid arrays
         let mut x = Data::new(&tables, 6.0);
         x.time.pop();

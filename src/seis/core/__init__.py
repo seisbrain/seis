@@ -3,7 +3,8 @@ The tables, models and helpers shared by every task.
 
 - `seis.core.tables`: event tables (`EventTables`) and the conversions
   between them and ObsPy and obsplus pydantic catalogs (`to_tables()`,
-  `to_obspy()`, `to_pydantic()`).
+  `to_obspy()`, `to_pydantic()`); `concat_tables()` joins several and
+  `EventTables.select()` keeps some events.
 - `seis.core.stations`: station and channel tables (`station_table()`,
   `channel_table()`) from inventories and tables.
 - `seis.core.select`: preferred origins, P/S picks
@@ -30,6 +31,7 @@ Differential times are in `seis.locate`
 from seis.core.stations import channel_table, station_table
 from seis.core.tables import (
     EventTables,
+    concat_tables,
     output_results,
     to_obspy,
     to_pydantic,
@@ -39,6 +41,7 @@ from seis.core.tables import (
 __all__ = [
     "EventTables",
     "channel_table",
+    "concat_tables",
     "output_results",
     "station_table",
     "to_obspy",

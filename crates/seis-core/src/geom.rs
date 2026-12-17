@@ -120,6 +120,102 @@ pub fn auxiliary_plane(strike: f64, dip: f64, rake: f64) -> (f64, f64, f64) {
     vectors_to_sdr(&s, &n)
 }
 
+/// Angle (degrees, in [0, 180]) of the rotation between two frames,
+/// ``atan2(|c1 + c2 + c3|, trace - 1)``, from the trace ``sum e_i . f_i``
+/// and the cross products ``c_i = e_i x f_i`` of the frame vectors.
+///
+/// For a rotation ``Q`` by ``w`` about unit axis ``r`` taking frame vectors
+/// ``e_i`` to ``f_i``: ``sum e_i . f_i = 1 + 2 cos w`` and
+/// ``sum e_i x f_i = 2 sin w r``, so ``w = atan2(|sum e x f|, sum e . f - 1)``.
+#[inline]
+fn frame_angle(trace: f64, c1: &Vec3, c2: &Vec3, c3: &Vec3) -> f64 {
+    let axial = [
+        c1[0] + c2[0] + c3[0],
+        c1[1] + c2[1] + c3[1],
+        c1[2] + c2[2] + c3[2],
+    ];
+    norm(&axial).atan2(trace - 1.0).to_degrees()
+}
+
+/// Minimum rotation angle (degrees) between double couple 1 (normal
+/// ``n1``, slip ``s1``) and double couple 2, and which of the four
+/// equivalent forms of 2 gives it: 0 ``(n2, s2)``, 1 ``(-n2, -s2)``, 2
+/// ``(s2, n2)``, 3 ``(-s2, -n2)`` (HASH's MECH_ROT order; the first of
+/// equal angles). The angle is the Kagan (1991) angle. ``(INFINITY, 0)``
+/// when no form gives a number (non-finite vectors).
+pub fn min_rotation(n1: &Vec3, s1: &Vec3, n2: &Vec3, s2: &Vec3) -> (f64, usize) {
+    // The four forms share their dot and cross products up to exact sign
+    // changes (rounding is symmetric, and cross(s2, n2) = -cross(n2, s2)
+    // exactly), so these are computed once. The sums keep the per-form
+    // order, so each angle is bit-identical to evaluating its form
+    // separately.
+    let b1 = cross(n1, s1);
+    let bb = cross(n2, s2);
+    let (d1, d2, d3) = (dot(n1, n2), dot(s1, s2), dot(&b1, &bb));
+    let (e1, e2) = (dot(n1, s2), dot(s1, n2));
+    let (c1, c2, c3) = (cross(n1, n2), cross(s1, s2), cross(&b1, &bb));
+    let (f1, f2) = (cross(n1, s2), cross(s1, n2));
+    let neg = |v: Vec3| v.map(|x| -x);
+    let rots = [
+        frame_angle(d1 + d2 + d3, &c1, &c2, &c3),
+        frame_angle(-d1 + -d2 + d3, &neg(c1), &neg(c2), &c3),
+        frame_angle(e1 + e2 + -d3, &f1, &f2, &neg(c3)),
+        frame_angle(-e1 + -e2 + -d3, &neg(f1), &neg(f2), &neg(c3)),
+    ];
+    let mut best = (f64::INFINITY, 0);
+    for (form, &rot) in rots.iter().enumerate() {
+        if rot < best.0 {
+            best = (rot, form);
+        }
+    }
+    best
+}
+
+/// Kagan angle (degrees, in [0, 120]): the smallest rotation that takes
+/// double couple 1 to double couple 2, each given as strike, dip and rake
+/// (degrees) of either nodal plane. NaN where an angle is not finite.
+pub fn kagan_angle(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    if ![a.0, a.1, a.2, b.0, b.1, b.2].iter().all(|x| x.is_finite()) {
+        return f64::NAN;
+    }
+    let (n1, s1) = sdr_to_vectors(a.0, a.1, a.2);
+    let (n2, s2) = sdr_to_vectors(b.0, b.1, b.2);
+    min_rotation(&n1, &s1, &n2, &s2).0
+}
+
+/// Azimuth (degrees clockwise from north, in [0, 360)) and plunge
+/// (degrees down from horizontal, in [0, 90]) of an axis (north, east,
+/// down), pointing down; a horizontal axis keeps the azimuth its vector
+/// points to.
+fn trend_plunge(v: &Vec3) -> (f64, f64) {
+    let v = unit(v);
+    let v = if v[2] < 0.0 { v.map(|x| -x) } else { v };
+    let plunge = v[2].clamp(-1.0, 1.0).asin().to_degrees();
+    let azimuth = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
+    // (rem_euclid of a tiny negative angle rounds up to 360.)
+    (if azimuth >= 360.0 { 0.0 } else { azimuth }, plunge)
+}
+
+/// The T, P and N (null, B) axes of a double couple given as strike, dip
+/// and rake (degrees) of either nodal plane: ``(azimuth, plunge)`` each
+/// (degrees; see `trend_plunge`). T is ``(n + s) / sqrt 2``, P
+/// ``(n - s) / sqrt 2`` and N ``n x s`` for the fault normal ``n`` and slip
+/// ``s`` (Aki & Richards, 2002, sec. 4.4). NaN where an angle is not
+/// finite.
+pub fn principal_axes(strike: f64, dip: f64, rake: f64) -> [(f64, f64); 3] {
+    if !(strike.is_finite() && dip.is_finite() && rake.is_finite()) {
+        return [(f64::NAN, f64::NAN); 3];
+    }
+    let (n, s) = sdr_to_vectors(strike, dip, rake);
+    let t = [n[0] + s[0], n[1] + s[1], n[2] + s[2]];
+    let p = [n[0] - s[0], n[1] - s[1], n[2] - s[2]];
+    [
+        trend_plunge(&t),
+        trend_plunge(&p),
+        trend_plunge(&cross(&n, &s)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +316,75 @@ mod tests {
         assert_abs_diff_eq!(north_horizontal[0], 1.0, epsilon = 1e-12);
     }
 
+    /// Unit vector (north, east, down) of an axis.
+    fn axis_vector((az, plunge): (f64, f64)) -> Vec3 {
+        let (a, p) = (az.to_radians(), plunge.to_radians());
+        [p.cos() * a.cos(), p.cos() * a.sin(), p.sin()]
+    }
+
+    /// The axes are the same lines (a vector and its opposite are one
+    /// axis), each pointing down or horizontal with azimuth in [0, 360).
+    fn assert_axes(got: [(f64, f64); 3], want: [(f64, f64); 3]) {
+        for (g, w) in got.into_iter().zip(want) {
+            let c = dot(&axis_vector(g), &axis_vector(w)).abs();
+            assert_abs_diff_eq!(c, 1.0, epsilon = 1e-12);
+            assert!(g.1 >= 0.0 && (0.0..360.0).contains(&g.0), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn principal_axes_of_known_mechanisms() {
+        // Thrust striking north, dipping east: T vertical, P east-west,
+        // N north-south.
+        assert_axes(
+            principal_axes(0.0, 45.0, 90.0),
+            [(0.0, 90.0), (90.0, 0.0), (0.0, 0.0)],
+        );
+        // Normal fault: P vertical, T east-west.
+        assert_axes(
+            principal_axes(0.0, 45.0, -90.0),
+            [(90.0, 0.0), (0.0, 90.0), (0.0, 0.0)],
+        );
+        // Vertical left-lateral strike-slip on a north-striking plane: T
+        // north-east, P south-east, N vertical.
+        assert_axes(
+            principal_axes(0.0, 90.0, 0.0),
+            [(45.0, 0.0), (135.0, 0.0), (0.0, 90.0)],
+        );
+        // Both planes give the same axes; plunges point down.
+        let (s, d, r) = auxiliary_plane(30.0, 60.0, 40.0);
+        let (a, b) = (principal_axes(30.0, 60.0, 40.0), principal_axes(s, d, r));
+        assert_axes(a, b);
+        assert_axes(b, a);
+        assert!(principal_axes(f64::NAN, 1.0, 1.0)[0].0.is_nan());
+        // A vector pointing a hair west of north wraps to 0, not 360.
+        assert_eq!(trend_plunge(&[1.0, -1e-300, 0.0]).0, 0.0);
+    }
+
+    #[test]
+    fn kagan_angles_of_known_pairs() {
+        let a = (30.0, 60.0, 40.0);
+        assert!(kagan_angle(a, a) < 1e-6);
+        assert!(kagan_angle(a, auxiliary_plane(a.0, a.1, a.2)) < 1e-6);
+        // Swapping P and T is a 90 degree rotation about N.
+        assert_abs_diff_eq!(
+            kagan_angle((0.0, 90.0, 0.0), (90.0, 90.0, 0.0)),
+            90.0,
+            epsilon = 1e-9
+        );
+        // A thrust and a normal fault on the same plane: P and T swap.
+        assert_abs_diff_eq!(
+            kagan_angle((0.0, 45.0, 90.0), (0.0, 45.0, -90.0)),
+            90.0,
+            epsilon = 1e-9
+        );
+        assert!(kagan_angle((f64::INFINITY, 1.0, 1.0), a).is_nan());
+        assert_eq!(
+            min_rotation(&[f64::NAN; 3], &[f64::NAN; 3], &[0.0; 3], &[0.0; 3]),
+            (f64::INFINITY, 0)
+        );
+    }
+
     proptest! {
         #[test]
         fn sdr_round_trip(strike in 0.0f64..360.0, dip in 0.5f64..89.5, rake in -179.5f64..180.0) {
@@ -230,6 +395,15 @@ mod tests {
             let dst = ((st - strike + 540.0) % 360.0 - 180.0).abs();
             let dr = ((r - rake + 540.0) % 360.0 - 180.0).abs();
             prop_assert!(dst < 1e-7 && (d - dip).abs() < 1e-7 && dr < 1e-7);
+        }
+
+        #[test]
+        fn kagan_angle_is_symmetric_and_at_most_120(
+            a in (0.0f64..360.0, 0.0f64..=90.0, -180.0f64..180.0),
+            b in (0.0f64..360.0, 0.0f64..=90.0, -180.0f64..180.0),
+        ) {
+            let (ab, ba) = (kagan_angle(a, b), kagan_angle(b, a));
+            prop_assert!((ab - ba).abs() < 1e-6 && (0.0..=120.0 + 1e-9).contains(&ab), "{ab} {ba}");
         }
 
         #[test]

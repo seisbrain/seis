@@ -751,6 +751,48 @@ class TestArraysAndFrames:
         with pytest.raises(ValueError, match="missing columns"):
             po.associate_tables(picks, stations.drop(columns="x"), model, **lim)
 
+    def test_errors_state_si_units(self):
+        """Model errors give values in m and m/s; setting errors about
+        lengths give none (the compatibility layer passes km)."""
+        for make, expected in (
+            (
+                lambda: po.TravelTimeModel.homogeneous(-6000.0, 3500.0, 1.0),
+                "p_velocity must be positive and finite, not -6000 m/s",
+            ),
+            (
+                lambda: po.TravelTimeModel.homogeneous(
+                    6000.0, 3500.0, 1.0, location_cutoff_distance=-2000.0
+                ),
+                "location_cutoff_distance must not be negative or NaN, not -2000 m",
+            ),
+            (
+                lambda: po.TravelTimeTable.homogeneous(6000.0, -3500.0, 1000.0, 3, 3),
+                "vs must be positive and finite, not -3500 m/s",
+            ),
+            (
+                lambda: po.TravelTimeTable.homogeneous(6000.0, 3500.0, -1000.0, 3, 3),
+                "delta must be positive and finite$",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                make()
+        args = ([0.0], [0.0], [0.0], [], [], [])
+        limits = dict(xlim=(0, 1000), ylim=(0, 1000), zlim=(0, 1000), time_before=1.0)
+        model = po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
+        for kw, expected in (
+            (
+                dict(xlim=(1000, -1000)),
+                "xlim must be finite with the lower limit first$",
+            ),
+            (dict(min_node_size=-1000.0), "min_node_size must be finite and positive$"),
+            (
+                dict(time_before=-1.0),
+                "time_before must be finite and not negative, not -1",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                po.associate_arrays(*args, model=model, **{**limits, **kw})
+
     def test_private_settings_are_unknown(self):
         """``_km`` (compat's own) is no setting of the native API."""
         with pytest.raises(TypeError, match="_km"):

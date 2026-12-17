@@ -30,6 +30,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from itertools import repeat
 from operator import index, is_, is_not, itemgetter
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -45,11 +46,13 @@ from seis.core._schema import (
     _QUALITY_COUNTS,
     _QUALITY_OTHER,
     _UNCERTAINTY,
+    AXIS_FIELDS,
     NAMESPACE,
     OBJECT_CLASSES,
     ORIGIN_SCHEMA,
-    OWN_ARRIVAL_FIELDS,
+    OWN_FIELD_CLASSES,
     OWN_FIELD_TAG,
+    OWN_FIELDS,
     SCHEMAS,
 )
 from seis.core.times import (
@@ -502,6 +505,7 @@ def _origin_columns(events, keys) -> dict:
         _get(objs, "composite_times"), "composite_times", rids
     )
     _creation(objs, out)
+    out.update(_own_fields(objs, out["comments"], "origins"))
     return out
 
 
@@ -598,90 +602,112 @@ def _arrival_columns(events, keys) -> dict:
         out[name] = _floats(v[name])
     out["earth_model_id"] = _rids(v["earth_model_id"])
     _creation(objs, out, v["creation_info"])
-    out.update(_own_fields(objs, out["comments"]))
+    out.update(_own_fields(objs, out["comments"], "arrivals"))
     return out
 
 
-def _own_value(value) -> float:
-    """A value of one of seis's own fields as a float (NaN if it is none)."""
+def _own_kind(table: str, name: str) -> str:
+    """The schema kind of one of seis's own fields: "float" or "str"."""
+    return SCHEMAS[table][name]
+
+
+def _own_value(value, kind: str):
+    """A value of one of seis's own fields as its kind: a float (NaN if it
+    is none) or text ("" if none)."""
+    if kind == "str":
+        return "" if value is None else str(value)
     try:
         return float(value)
     except (TypeError, ValueError):
         return np.nan
 
 
-def _extra_fields(extra) -> dict[str, float]:
-    """seis's own fields (`OWN_ARRIVAL_FIELDS`) in an ObsPy ``extra``: those
-    in seis's `NAMESPACE`."""
+def _missing(value) -> bool:
+    """Whether a value of an own field is missing (NaN or "")."""
+    return value == "" if isinstance(value, str) else bool(np.isnan(value))
+
+
+def _extra_fields(extra, table: str) -> dict:
+    """seis's own fields of ``table`` (`OWN_FIELDS`) in an ObsPy
+    ``extra``: those in seis's `NAMESPACE`."""
     out = {}
-    for name in OWN_ARRIVAL_FIELDS:
+    for name in OWN_FIELDS[table]:
         item = extra.get(name)
         if isinstance(item, Mapping) and item.get("namespace") == NAMESPACE:
-            out[name] = _own_value(item.get("value"))
+            out[name] = _own_value(item.get("value"), _own_kind(table, name))
     return out
 
 
-def _tagged(text: str) -> tuple[str, float] | None:
+def _tagged(text: str, table: str) -> tuple[str, Any] | None:
     """The field and value of a comment text holding one of seis's own
-    fields (``"seis:<name>=<value>"`` with a number), else None (a comment
-    like any other)."""
+    fields of ``table`` (``"seis:<name>=<value>"``, a number for a number
+    field), else None (a comment like any other)."""
     if not text.startswith(OWN_FIELD_TAG):
         return None
     name, sep, value = text[len(OWN_FIELD_TAG) :].partition("=")
-    if not sep or name not in OWN_ARRIVAL_FIELDS:
+    if not sep or name not in OWN_FIELDS[table]:
         return None
+    if _own_kind(table, name) == "str":
+        return name, value
     try:
         return name, float(value)
     except ValueError:
         return None
 
 
-def _comment_fields(texts) -> tuple[list[bool], dict[str, float]]:
-    """Which comment ``texts`` hold one of seis's own fields (`_tagged()`),
-    and the fields' values: the first that is not NaN of each."""
-    tags = [_tagged(t or "") for t in texts]
-    values: dict[str, float] = {}
+def _comment_fields(texts, table: str) -> tuple[list[bool], dict]:
+    """Which comment ``texts`` hold one of seis's own fields of ``table``
+    (`_tagged()`), and the fields' values: the first that is not missing
+    of each."""
+    tags = [_tagged(t or "", table) for t in texts]
+    values: dict = {}
     for tag in tags:
-        if tag is not None and np.isnan(values.get(tag[0], np.nan)):
+        if tag is not None and (tag[0] not in values or _missing(values[tag[0]])):
             values[tag[0]] = tag[1]
     return [t is not None for t in tags], values
 
 
-def _fill(own: dict[str, float], values: dict[str, float]) -> None:
-    """Fill the fields of ``own`` that are missing or NaN from ``values``:
-    an ObsPy ``extra`` first, then a comment."""
+def _fill(own: dict, values: dict) -> None:
+    """Fill the fields of ``own`` that are missing from ``values``: an
+    ObsPy ``extra`` first, then a comment."""
     for name, value in values.items():
-        if np.isnan(own.get(name, np.nan)):
+        if name not in own or _missing(own[name]):
             own[name] = value
 
 
-def own_text(name: str, value: float) -> str:
+def own_text(name: str, value) -> str:
     """The comment text that holds one of seis's own fields in a pydantic
     object."""
-    return f"{OWN_FIELD_TAG}{name}={float(value)!r}"
+    if not isinstance(value, str):
+        value = repr(float(value))
+    return f"{OWN_FIELD_TAG}{name}={value}"
 
 
-def _own_fields(objs, comments) -> dict[str, np.ndarray]:
+def _own_fields(objs, comments, table: str) -> dict[str, Any]:
     """
-    seis's own arrival fields (`OWN_ARRIVAL_FIELDS`) of ``objs``: from an
+    seis's own fields of ``table`` (`OWN_FIELDS`) of ``objs``: from an
     ObsPy ``extra`` in seis's `NAMESPACE`, else from a comment
-    ``"seis:<name>=<value>"`` (an obsplus pydantic arrival's), which
-    ``comments`` (the objects' comment texts, changed in place) then loses.
-    NaN where an object has none.
+    ``"seis:<name>=<value>"`` (an obsplus pydantic object's), which
+    ``comments`` (the objects' comment texts, changed in place) then
+    loses. NaN (a number) or "" (text) where an object has none.
     """
     n = len(objs)
-    out = {name: np.full(n, np.nan) for name in OWN_ARRIVAL_FIELDS}
+    names = OWN_FIELDS[table]
+    out: dict[str, Any] = {
+        name: [""] * n if _own_kind(table, name) == "str" else np.full(n, np.nan)
+        for name in names
+    }
     extras = [o.__dict__.get("extra") for o in objs]
     for i in [i for i, x in enumerate(extras) if x]:
-        for name, value in _extra_fields(extras[i]).items():
+        for name, value in _extra_fields(extras[i], table).items():
             out[name][i] = value
     for i in [i for i, texts in enumerate(comments) if texts]:
-        tagged, values = _comment_fields(comments[i])
+        tagged, values = _comment_fields(comments[i], table)
         if values:
             comments[i] = tuple(
                 t for t, x in zip(comments[i], tagged, strict=True) if not x
             )
-            own = {name: out[name][i] for name in OWN_ARRIVAL_FIELDS}
+            own = {name: out[name][i] for name in names}
             _fill(own, values)
             for name, value in own.items():
                 out[name][i] = value
@@ -774,6 +800,12 @@ def _focal_mechanism_columns(events, keys) -> dict:
     out["moment_tensor"] = _models(_get(objs, "moment_tensor"), "moment_tensor", rids)
     out["waveform_ids"] = _models(_get(objs, "waveform_id"), "waveform_ids", rids)
     _creation(objs, out)
+    own = _own_fields(objs, out["comments"], "focal_mechanisms")
+    # Axes that QuakeML could not hold are own fields (`AXIS_FIELDS`).
+    for name in AXIS_FIELDS:
+        value = own.pop(name)
+        out[name] = np.where(np.isnan(out[name]), value, out[name])
+    out.update(own)
     return out
 
 
@@ -918,13 +950,14 @@ class PydanticKit:
     def finish_event(self, event):
         return event
 
-    def set_own(self, obj, name: str, value: float) -> None:
+    def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields: a pydantic object has no
         ``extra``, so a comment ``"seis:<name>=<value>"`` (replacing one
         the object has)."""
         comments = obj.__dict__["comments"]
+        table = OWN_FIELD_CLASSES[type(obj).__name__]
         comments[:] = [
-            c for c in comments if (_tagged(c.text or "") or ("",))[0] != name
+            c for c in comments if (_tagged(c.text or "", table) or ("",))[0] != name
         ]
         rid = self.rid(f"{obj.resource_id.id}/{name}")
         comments.append(
@@ -1196,13 +1229,15 @@ class ObsPyKit:
         event.scope_resource_ids()
         return event
 
-    def set_own(self, obj, name: str, value: float) -> None:
+    def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields, in its ``extra`` under
         seis's `NAMESPACE`."""
         extra = obj.__dict__.get("extra")
         if extra is None:
             extra = obj.__dict__["extra"] = obspy_attribs()
-        extra[name] = obspy_attribs(value=float(value), namespace=NAMESPACE)
+        if not isinstance(value, str):
+            value = float(value)
+        extra[name] = obspy_attribs(value=value, namespace=NAMESPACE)
 
     def models(self, values: tuple) -> list:
         """ObsPy objects of an ``objects`` cell."""
@@ -1300,26 +1335,28 @@ class Converter:
             if name == "Origin" and values.get("time") is None:
                 raise MissingOriginTime(own)
         out = self.new(name, **values)
-        if name == "Arrival":
-            self._own_fields(d, out)
+        table = OWN_FIELD_CLASSES.get(name)
+        if table is not None:
+            self._own_fields(d, out, table)
         return out
 
-    def _own_fields(self, d: dict, out) -> None:
-        """seis's own fields of an arrival (``d``, its ``__dict__``) on its
-        copy ``out``: from an ObsPy ``extra`` or a pydantic comment, as the
-        target kind holds them (`ObsPyKit.set_own()`)."""
+    def _own_fields(self, d: dict, out, table: str) -> None:
+        """seis's own fields of an object of ``table`` (``d``, its
+        ``__dict__``) on its copy ``out``: from an ObsPy ``extra`` or a
+        pydantic comment, as the target kind holds them
+        (`ObsPyKit.set_own()`)."""
         extra = d.get("extra")
-        own = _extra_fields(extra) if extra else {}
+        own = _extra_fields(extra, table) if extra else {}
         if not self.to_pydantic:
             comments = out.__dict__["comments"]
-            tagged, values = _comment_fields([c.text for c in comments])
+            tagged, values = _comment_fields([c.text for c in comments], table)
             if values:
                 comments[:] = [
                     c for c, x in zip(comments, tagged, strict=True) if not x
                 ]
                 _fill(own, values)
         for name, value in own.items():
-            if not np.isnan(value):
+            if not _missing(value):
                 self.k.set_own(out, name, value)
 
     def value(self, v, parent: str):
@@ -1776,11 +1813,17 @@ def build_arrivals(df: pd.DataFrame, k) -> list:
         **{n: c[n] for n in _ARRIVAL_FLOATS},
     }
     arrivals = k.new_each("Arrival", columns)
-    for name in OWN_ARRIVAL_FIELDS:
-        for a, value in zip(arrivals, c[name], strict=True):
-            if value is not None:
-                k.set_own(a, name, value)
+    _set_own(arrivals, c, "arrivals", k)
     return arrivals
+
+
+def _set_own(objs: list, c: _Columns, table: str, k, names=None) -> None:
+    """Give the objects built from the rows of ``c`` their own fields (of
+    ``names``, by default all of ``table``)."""
+    for name in OWN_FIELDS[table] if names is None else names:
+        for obj, value in zip(objs, c[name], strict=True):
+            if value is not None:
+                k.set_own(obj, name, value)
 
 
 def _optional(new, name: str, values: dict, **extra):
@@ -1858,6 +1901,7 @@ def build_origins(df: pd.DataFrame, arrivals: dict[tuple, list], k) -> list:
         )
         values["arrivals"] = arrivals.get(rid, [])
         out.append(new("Origin", **values))
+    _set_own(out, c, "origins", k)
     return out
 
 
@@ -1898,12 +1942,15 @@ def build_amplitudes(df: pd.DataFrame, k) -> list:
     ]
 
 
+_AXIS_PARTS = ("azimuth", "plunge", "length")
+
+
 def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
     """Focal mechanisms of the rows of a focal mechanisms table."""
     c = _Columns(df, k)
     new = k.new
     planes = [[c[f"{n}_{j}"] for n in ("strike", "dip", "rake")] for j in (1, 2)]
-    axes = {a: [c[f"{a}_{n}"] for n in ("azimuth", "plunge", "length")] for a in "tpn"}
+    axes = {a: [c[f"{a}_{n}"] for n in _AXIS_PARTS] for a in "tpn"}
     preferred = c.ints("preferred_plane")
     counts = c.ints("station_polarity_count")
     columns = {
@@ -1921,6 +1968,7 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
         "waveform_id": c["waveform_ids"],
     }
     out = []
+    loose = []
     for i in range(len(df)):
         p1, p2 = (
             _optional(
@@ -1940,18 +1988,21 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
             if _any(p1, p2, preferred[i])
             else None
         )
-        ax = {
-            f"{a}_axis": _optional(
-                new,
-                "Axis",
-                {
-                    n: v[i]
-                    for n, v in zip(("azimuth", "plunge", "length"), cols, strict=True)
-                },
-            )
+        # QuakeML's principal axes need T and P, each axis complete
+        # (azimuth, plunge and length); the others are own fields.
+        axis = {
+            a: dict(zip(_AXIS_PARTS, (v[i] for v in cols), strict=True))
             for a, cols in axes.items()
         }
-        principal = new("PrincipalAxes", **ax) if _any(*ax.values()) else None
+        held = [a for a in "tpn" if None not in axis[a].values()]
+        if not {"t", "p"} <= set(held):
+            held = []
+        principal = (
+            new("PrincipalAxes", **{f"{a}_axis": new("Axis", **axis[a]) for a in held})
+            if held
+            else None
+        )
+        loose.append([a for a in "tpn" if a not in held])
         values = {name: col[i] for name, col in columns.items()}
         out.append(
             new(
@@ -1962,6 +2013,14 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
                 **values,
             )
         )
+    names = OWN_FIELDS["focal_mechanisms"]
+    _set_own(out, c, "focal_mechanisms", k, [n for n in names if n not in AXIS_FIELDS])
+    for i, (obj, axes_out) in enumerate(zip(out, loose, strict=True)):
+        for a in axes_out:
+            for n in _AXIS_PARTS:
+                value = c[f"{a}_{n}"][i]
+                if value is not None:
+                    k.set_own(obj, f"{a}_{n}", value)
     return out
 
 

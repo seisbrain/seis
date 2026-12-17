@@ -12,6 +12,7 @@ use ndarray::{Array2, ArrayView1, ArrayView2};
 
 use crate::error::{HypoError, bad_model};
 use crate::input::MAX_DELAY;
+use seis_core::units::in_m;
 use std::sync::Arc;
 
 /// Homogeneous layers over a half space (CRH). Stations are on the model
@@ -42,9 +43,11 @@ impl LayeredModel {
             .iter()
             .any(|v| !(v.is_finite() && *v >= MIN_VELOCITY))
         {
-            return Err(bad_model(
-                "layer velocities must be finite and at least MIN_VELOCITY (0.001 km/s)",
-            ));
+            return Err(bad_model(format!(
+                "layer velocities must be finite and at least {} m/s ({MIN_VELOCITY} km/s in a \
+                 CRH file)",
+                in_m(MIN_VELOCITY)
+            )));
         }
         if top.iter().any(|z| !z.is_finite()) || top[0] != 0.0 {
             return Err(bad_model("layer tops must be finite and start at 0"));
@@ -298,7 +301,9 @@ impl TravelTimeTable {
         // a reducing slowness of -5e173 s/km located events at infinite rms.
         if !redv.is_finite() || redv.abs() > 1.0 / MIN_VELOCITY {
             return Err(bad_model(format!(
-                "CRT reducing slowness must be finite and at most {} s/km in size",
+                "CRT reducing slowness must be finite and at most {} s/m in size ({} s/km in a \
+                 CRT file)",
+                1.0 / in_m(MIN_VELOCITY),
                 1.0 / MIN_VELOCITY
             )));
         }
@@ -413,10 +418,10 @@ impl VelocityModel {
                 if ok {
                     Ok(())
                 } else {
-                    Err(bad_model(
-                        "CRL model needs finite values, velocity >= MIN_VELOCITY (0.001 km/s), \
-                         gradient > 0",
-                    ))
+                    Err(bad_model(format!(
+                        "CRL model needs finite values, velocity >= {} m/s, gradient > 0",
+                        in_m(MIN_VELOCITY)
+                    )))
                 }
             }
             Self::GradientOverHalfspace(g) => {
@@ -437,11 +442,12 @@ impl VelocityModel {
                 if ok {
                     Ok(())
                 } else {
-                    Err(bad_model(
-                        "CRV model needs a velocity at the reference elevation of at least \
-                         MIN_VELOCITY (0.001 km/s), positive gradient and thickness, and a half \
-                         space at least as fast as the base of the gradient layer",
-                    ))
+                    Err(bad_model(format!(
+                        "CRV model needs a velocity at the reference elevation of at least {} \
+                         m/s, positive gradient and thickness, and a half space at least as \
+                         fast as the base of the gradient layer",
+                        in_m(MIN_VELOCITY)
+                    )))
                 }
             }
         }

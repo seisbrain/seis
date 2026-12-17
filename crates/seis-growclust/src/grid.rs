@@ -16,6 +16,7 @@
 pub use seis_core::grid::GridValues;
 
 use crate::error::{GrowClustError, Result};
+use seis_core::units::in_m;
 
 /// Largest number of nodes of one grid (about 4 GB of f64).
 pub const MAX_TIME_GRID_NODES: usize = 500_000_000;
@@ -163,14 +164,17 @@ impl TravelTimeGrid<'_> {
             .all(|s| (MIN_GRID_SPACING_KM..=MAX_GRID_EXTENT_KM).contains(s))
         {
             return bad(format!(
-                "spacing {:?} must be within [{MIN_GRID_SPACING_KM}, {MAX_GRID_EXTENT_KM}] km",
-                self.spacing
+                "spacing {:?} m must be within [{}, {}] m",
+                self.spacing.map(in_m),
+                in_m(MIN_GRID_SPACING_KM),
+                in_m(MAX_GRID_EXTENT_KM)
             ));
         }
         if !self.origin.iter().all(|o| o.abs() <= MAX_GRID_EXTENT_KM) {
             return bad(format!(
-                "origin {:?} must be finite and within {MAX_GRID_EXTENT_KM} km of zero",
-                self.origin
+                "origin {:?} m must be finite and within {} m of zero",
+                self.origin.map(in_m),
+                in_m(MAX_GRID_EXTENT_KM)
             ));
         }
         if !(self.scale > 0.0 && self.scale <= MAX_GRID_SCALE) {
@@ -546,10 +550,18 @@ mod tests {
         let ok = grid(GridValues::F64(a.view()), GridKind::Volume);
         let mut g = ok;
         g.spacing[1] = 0.0;
-        assert!(g.validate().is_err());
+        assert_eq!(
+            g.validate().unwrap_err().to_string(),
+            "invalid parameter grid: spacing [1000.0, 0.0, 500.0] m must be within \
+             [0.001, 1000000000] m"
+        );
         let mut g = ok;
         g.origin[0] = f64::NAN;
-        assert!(g.validate().is_err());
+        assert_eq!(
+            g.validate().unwrap_err().to_string(),
+            "invalid parameter grid: origin [NaN, 0.0, 0.0] m must be finite and within \
+             1000000000 m of zero"
+        );
         for scale in [f64::INFINITY, f64::NAN, 0.0, -1.0, 2e3] {
             let mut g = ok;
             g.scale = scale;

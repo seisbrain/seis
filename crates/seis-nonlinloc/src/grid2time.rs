@@ -9,6 +9,7 @@ use crate::Projection;
 use crate::angles::{AngleGrid, angles_from_times};
 use crate::error::{NllError, Result};
 use crate::grid::{GridValues, TravelTimeGrid, check_alloc};
+use seis_core::units::in_m;
 
 /// A station (Grid2Time source, `GTSRCE`) in rectangular coordinates (km):
 /// the source of a grid header ([`seis_core::grid::Source`]).
@@ -321,8 +322,9 @@ fn station_grid(
     };
     if !geometry.contains(src) {
         return Err(NllError::OutsideGrid(format!(
-            "source {} at {src:?} is not inside the model grid",
-            sta.label
+            "source {} at {:?} m is not inside the model grid",
+            sta.label,
+            src.map(in_m)
         )));
     }
     let igrid: [f64; 3] =
@@ -505,6 +507,11 @@ mod tests {
         });
         let out = grid2time(m.view(), &g, "P", &stas, &opts2).unwrap();
         assert!(matches!(out[0], Err(NllError::OutsideGrid(_))));
+        assert_eq!(
+            out[0].as_ref().unwrap_err().to_string(),
+            "point outside grid: source DEEP at [0.0, 0.0, 100000.0] m is not inside the \
+             model grid"
+        );
         assert!(out[1].is_ok());
         // 2D grids ignore x and y, but non-finite coordinates still fail
         assert!(matches!(out[2], Err(NllError::InvalidParameter(_))));

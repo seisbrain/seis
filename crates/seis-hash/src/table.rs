@@ -11,6 +11,7 @@ use crate::error::{HashError, check_finite, check_len};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 use seis_core::ray::{RayExit, layer_trace};
+use seis_core::units::in_m;
 
 /// Depth and distance grids of a takeoff angle table and the number of rays
 /// traced. The default matches the reference build of HASH used by seis:
@@ -58,14 +59,24 @@ fn nodes(name: &'static str, min: f64, max: f64, step: f64) -> Result<Vec<f64>, 
     if !(min.is_finite() && max.is_finite() && step.is_finite() && step > 0.0) {
         return Err(HashError::param(
             name,
-            format!("grid {min} to {max} by {step} must be finite with a positive step"),
+            format!(
+                "grid {} to {} m by {} m must be finite with a positive step",
+                in_m(min),
+                in_m(max),
+                in_m(step)
+            ),
         ));
     }
     let count = ((max + step / 20.0 - min) / step).floor() + 1.0;
     if !(2.0..=MAX_TABLE_CELLS as f64).contains(&count) {
         return Err(HashError::param(
             name,
-            format!("grid {min} to {max} by {step} must have 2 to {MAX_TABLE_CELLS} nodes"),
+            format!(
+                "grid {} to {} m by {} m must have 2 to {MAX_TABLE_CELLS} nodes",
+                in_m(min),
+                in_m(max),
+                in_m(step)
+            ),
         ));
     }
     Ok((0..count as usize).map(|i| min + step * i as f64).collect())
@@ -152,8 +163,9 @@ impl TakeoffTable {
             return Err(HashError::param(
                 "depth grid",
                 format!(
-                    "starts at {} km, above the model's first depth {top} km",
-                    grid.depth_min
+                    "starts at {} m, above the model's first depth {} m",
+                    in_m(grid.depth_min),
+                    in_m(top)
                 ),
             ));
         }

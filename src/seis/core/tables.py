@@ -92,7 +92,13 @@ import seis
 from seis.core import _objects
 from seis.core import warnings as aw
 from seis.core._keys import id_string, id_strings, is_pydantic, isin, keys
-from seis.core._schema import ENUMS, OBJECT_CLASSES, SCHEMAS, TABLES, empty_table
+from seis.core._schema import (
+    ENUMS,
+    OBJECT_CLASSES,
+    SCHEMAS,
+    TABLES,
+    empty_table,
+)
 from seis.core.times import checked_ns, to_datetime64
 
 #: Preferred-object columns of the events table, by table name.
@@ -122,7 +128,10 @@ class EventTables:
     - ``origins``, one per origin: ``event_id``, ``resource_id``,
       ``preferred``, ``time`` (UTC), ``latitude`` and ``longitude``
       (degrees), ``depth`` (m below sea level), ``standard_error`` (s),
-      ``method_id``.
+      ``method_id``, and seis's own ``cluster``, ``cluster_size``,
+      ``n_dt_p`` and ``n_dt_s``: a relocation's cluster, its number of
+      events, and the P and S differential times used (GrowClust, HypoDD;
+      NaN for other origins).
     - ``picks``, one per pick: ``event_id``, ``resource_id``, ``network``,
       ``station``, ``location``, ``channel``, ``phase_hint``, ``time``
       (UTC), ``uncertainty`` (s), ``polarity``, ``onset``.
@@ -134,12 +143,17 @@ class EventTables:
       (degrees), ``time_residual`` (s), ``time_weight``, and seis's own
       ``takeoff_azimuth`` (degrees): the azimuth of the ray at the source
       where a program traces rays (NonLinLoc; in a 3D model it differs from
-      ``azimuth``). QuakeML has no such field: ObsPy arrivals hold it in
-      ``extra`` (namespace ``https://seisbrain.github.io/seis``), obsplus
-      pydantic arrivals as a comment ``"seis:takeoff_azimuth=<value>"``.
+      ``azimuth``).
     - ``focal_mechanisms``, one per mechanism: ``event_id``, ``preferred``,
       ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
-      ``rake_2`` (degrees).
+      ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``,
+      ``t_length``, ``p_*`` and ``n_*`` (degrees, the plunge below the
+      horizontal as GCMT and ObsPy's NDK reader give it; length N·m), and
+      seis's own ``quality`` (a grade, "A" best), ``probability`` and
+      ``n_acceptable`` (HASH's). QuakeML's principal axes need the T and P
+      axes, each with its length: objects hold the axes there when they
+      are complete, otherwise (HASH's, which have no length) as seis's own
+      fields, so that written QuakeML stays valid.
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
     Ids are text: ``event_id`` is the event's resource id (made unique) and
@@ -157,6 +171,10 @@ class EventTables:
     standard deviation (HASH) divides a value by the Gaussian half-width of
     its level (1.96 at 95%, 0.6745 at 50%) and takes a value without a
     level as one standard deviation.
+    seis's own fields (named above) are not in QuakeML:
+    ObsPy objects hold them in ``extra`` (namespace
+    ``https://seisbrain.github.io/seis``, written to QuakeML as elements of
+    it), obsplus pydantic objects as a comment ``"seis:<name>=<value>"``.
     Names follow obsplus (``picks_to_df``, ``arrivals_to_df``,
     ``events_to_df``), and ``seis.core.tables.SCHEMAS`` lists every column
     of every table.
@@ -281,10 +299,118 @@ class EventTables:
         """
         return EventTables._trusted(_copies(self.as_dict()), self.unread)
 
+    def select(self, event_ids) -> EventTables:
+        """
+        The tables of some of the events.
+
+        Parameters
+        ----------
+        event_ids : str or iterable of str
+            The ``event_id`` of each event to keep (of ``events``).
+
+        Returns
+        -------
+        EventTables
+            New tables with the rows of every table that belong to these
+            events, in the tables' order (not that of ``event_ids``).
+
+        Raises
+        ------
+        ValueError
+            For an id that is not an event of the tables.
+
+        Examples
+        --------
+        ```python
+        from seis import core, examples
+
+        tables = core.to_tables(examples.load().catalog)
+        deep = tables.origins.query("preferred and depth > 5000")["event_id"]
+        tables.select(deep)
+        ```
+        """
+        ids = [event_ids] if isinstance(event_ids, str) else list(event_ids)
+        wanted = pd.Index(pd.unique(pd.array(ids, dtype="str")))
+        unknown = wanted.difference(self.events["event_id"])
+        if len(unknown):
+            raise ValueError(
+                f"{len(unknown)} event id(s) are not events of the tables: "
+                + _listed(unknown)
+            )
+        frames = {
+            name: df[df["event_id"].isin(wanted).to_numpy()].reset_index(drop=True)
+            for name, df in self.as_dict().items()
+        }
+        return EventTables._trusted(frames, self.unread)
+
     def __repr__(self) -> str:
         counts = ", ".join(f"{k}={len(v)}" for k, v in self.as_dict().items())
         unread = f", unread={sorted(self.unread)}" if self.unread else ""
         return f"EventTables({counts}{unread})"
+
+
+def _listed(ids) -> str:
+    """The first five of ``ids``, then "..." if there are more."""
+    return ", ".join(map(str, ids[:5])) + (" ..." if len(ids) > 5 else "")
+
+
+def concat_tables(tables) -> EventTables:
+    """
+    Event tables of several catalogs or tables, one after the other.
+
+    Parameters
+    ----------
+    tables : iterable
+        Anything `to_tables()` reads, each (`EventTables`, ObsPy or obsplus
+        pydantic catalogs), such as the catalogs of monthly files. Catalogs
+        are read with ``need_origin=False``: an event keeps its usable rows
+        when its preferred origin is left out.
+
+    Returns
+    -------
+    EventTables
+        New tables with the rows of each table of every input, in order.
+
+    Raises
+    ------
+    ValueError
+        For an event id that appears in two inputs (select or rename the
+        events first).
+
+    Examples
+    --------
+    ```python
+    from seis import core, examples
+
+    cat = examples.load().catalog
+    both = core.concat_tables([cat[:6], core.to_tables(cat[6:])])
+    len(both.events)  # 12
+    ```
+    """
+    parts = [
+        t if isinstance(t, EventTables) else to_tables(t, need_origin=False)
+        for t in tables
+    ]
+    ids = pd.Series(
+        np.concatenate(
+            [p.events["event_id"].to_numpy(dtype=object) for p in parts]
+            or [np.array([], dtype=object)]
+        )
+    )
+    repeated = ids[ids.duplicated()].unique()
+    if len(repeated):
+        raise ValueError(
+            f"{len(repeated)} event id(s) appear in more than one input: "
+            f"{_listed(repeated)}; select or rename those events first"
+        )
+    frames = {}
+    for name in TABLES:
+        given = [df for p in parts if len(df := getattr(p, name))]
+        frames[name] = (
+            pd.concat(given, ignore_index=True) if given else empty_table(name)
+        )
+    unread = frozenset().union(*(p.unread for p in parts))
+    return EventTables._trusted(frames, unread)
 
 
 def _copies(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
@@ -1801,6 +1927,7 @@ __all__ = [
     "EventTables",
     "attach",
     "check_input",
+    "concat_tables",
     "conform",
     "events_of",
     "magnitude_contributions",

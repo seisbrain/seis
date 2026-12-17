@@ -15,7 +15,6 @@ from seis.locate.hypodd._warnings import (
     HypoddWarning,
     MissingStationWarning,
     NotRelocatedWarning,
-    PickWeightChangeWarning,
 )
 from seis.locate.hypodd.core import (
     CLUSTER_STATUS,
@@ -46,7 +45,6 @@ __all__ = [
     "HypoddWarning",
     "MissingStationWarning",
     "NotRelocatedWarning",
-    "PickWeightChangeWarning",
     "io",
     "ph2dt_differential_times",
     "ph2dt_differential_times_arrays",

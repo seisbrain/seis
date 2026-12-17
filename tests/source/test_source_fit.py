@@ -13,6 +13,7 @@ from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 
 import seis.source as asrc
 from seis.core import tables as T
+from seis.core import warnings as aw
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 
@@ -150,6 +151,40 @@ def test_fit_options(kw):
     if "radius_constant" in kw:
         k = kw["radius_constant"] / 0.3724
         np.testing.assert_allclose(fits.radius, s_fits().radius * k, rtol=0.05)
+
+
+def test_equal_bounds_fix_t_star_and_fc():
+    """Equal bounds fix t* (the fc-t* trade-off test): at the truth the
+    fit recovers fc, t* has no uncertainty; fixed lower, fc drops. A fixed
+    fc is not at a bound (no status 3 or 4)."""
+    d = dataset()
+
+    def fit(**kw):
+        return asrc.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
+
+    fixed = fit(t_star_min=T_STAR, t_star_max=T_STAR)
+    assert (fixed.status == 0).all()
+    assert (fixed.t_star == T_STAR).all()
+    assert (fixed.t_star_lower == 0).all() and (fixed.t_star_upper == 0).all()
+    assert (fixed.fc_lower > 0).all()
+    for e, row in d.truth.iterrows():
+        np.testing.assert_allclose(
+            fixed.fc[fixed.event_id == row.event_id], FC[e], rtol=0.03
+        )
+    low = fit(t_star_min=0.005, t_star_max=0.005)
+    assert (low.status == 0).all()
+    assert (low.fc < s_fits().fc).all()
+    # No attenuation: t* fixed at 0, Q infinite with no interval.
+    none = fit(t_star_min=0.0, t_star_max=0.0)
+    assert (none.status == 0).all() and (none.t_star == 0).all()
+    assert np.isposinf(none.quality_factor).all()
+    assert (none.quality_factor_lower == 0).all()
+    assert (none.quality_factor_upper == 0).all()
+    fc = fit(fc_min=5.0, fc_max=5.0)
+    assert (fc.status == 0).all() and (fc.fc == 5.0).all()
+    assert (fc.fc_lower == 0).all()
+    with pytest.raises(ValueError, match="t_star_max"):
+        fit(t_star_min=0.03, t_star_max=0.02)
 
 
 def test_spectral_shapes():
@@ -420,7 +455,9 @@ def test_spectral_magnitudes_use_the_checked_parameters():
     par = asrc.source_parameters(renamed)
     numeric = par.assign(event_id=par["event_id"].astype(int))
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        # seis's own warnings only: third-party ones (obsplus's on import)
+        # are not this test's.
+        warnings.filterwarnings("error", category=aw.SeisWarning)
         out = asrc.spectral_magnitudes(tables, renamed, numeric)
     mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
     assert mw["event_id"].tolist() == ["1", "2"]

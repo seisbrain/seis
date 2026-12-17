@@ -61,6 +61,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Hypoinverse, layered and table models | the model top hangs at each event's depth datum, the mean elevation of its closest stations; gradient models are below sea level | `depth` below sea level, with `model_depth` (below the model top) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depth`, `trial_model_depth`), a layered model's own depths and the archive's `header_depth` are below the model top; [Depth datum](../user-guide/hypoinverse.qmd#depth-datum) |
 | GrowClust with a velocity model | stations at a common datum, `datum` (m above sea level) | `depth` below sea level; the depth axis of its travel-time tables is below `datum` |
 | HypoDD | receivers below the model top are raised to it | `depth` below sea level |
+| `seis.greens` (once its store lands, PR #28) | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
 
 ## Angles
 

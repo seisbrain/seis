@@ -74,9 +74,10 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     assert refresh.check(tmp_path) == ["02-b.qmd is missing or out of date"]
     (tmp_path / "notes.qmd").write_text("A page of its own\n", encoding="utf-8")
     # A study that drops out is removed only when asked
+    before = {p.name: p.read_text(encoding="utf-8") for p in tmp_path.iterdir()}
     with pytest.raises(ValueError, match=r"02-b\.qmd would be removed"):
         refresh.write(_record("01-a"), tmp_path)
-    assert (tmp_path / "02-b.qmd").exists()
+    assert {p.name: p.read_text(encoding="utf-8") for p in tmp_path.iterdir()} == before
     refresh.write(_record("01-a"), tmp_path, prune=True)
     assert sorted(p.name for p in tmp_path.glob("*.qmd")) == [
         "01-a.qmd",
@@ -142,9 +143,10 @@ def test_empty_list(refresh, tmp_path):
                 "$x$",
                 "@cite",
                 "`x`",
-                "1. x",
-                "# x",
-                "[x]: y",
+                "> x",
+                "[x]{.c}",
+                "a<!-- c -->",
+                "x <http://a>",
                 "a\\b",
             )
         ),
@@ -160,6 +162,23 @@ def test_empty_list(refresh, tmp_path):
 def test_bad_records_are_refused(refresh, record):
     with pytest.raises(ValueError, match=r"studies\.json"):
         refresh.validate(record)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Location & relocation_test [x]",
+        "M < 3 and a > b",
+        "Aftershocks [km] (2025)",
+        "Study [Mw]: Results",
+        "1. Trona",
+        "Ridgecrest's swarm, 2019--2024",
+    ],
+)
+def test_plain_titles_are_accepted(refresh, title):
+    """Titles that Pandoc renders as written (but for typography) pass."""
+    study = {**_record("01-a")["studies"][0], "title": title, "subtitle": title}
+    assert refresh.validate({"schema": 1, "studies": [study]}) == [study]
 
 
 def test_text_from_studies_json_stays_text(refresh, tmp_path):

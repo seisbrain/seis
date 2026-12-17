@@ -48,13 +48,15 @@ TEXT = (
 # The title and subtitle go into the front matter, which Quarto reads as
 # Markdown for the page heading and great-docs copies as they are into the
 # sidebar, so they may hold nothing that Markdown would change: HTML, code,
-# math, citations, emphasis, links, entities, or a list or heading marker
+# math, citations, emphasis, links, entities, or a leading quote marker.
+# Typography may differ ("--" is a dash, quotes curl) and is allowed.
 MARKUP = re.compile(
-    r"[\\`*<>$@^~]"  # escapes, code, emphasis, HTML, math, citations, notes
-    r"|\]\s*[(\[{:]"  # links, spans and link definitions
+    r"[\\`*$@^~]"  # escapes, code, emphasis, math, citations, notes
+    r"|<[A-Za-z/!?]"  # HTML, comments and autolinks ("M < 3" is fine)
+    r"|\][(\[{]"  # links and spans
     r"|&#?\w+;"  # entities
     r"|(?<![^\W_])_|_(?![^\W_])"  # "_" that is not inside a word
-    r"|^\s*(?:#|[-+]\s|\d+[.)]\s)"  # a heading or list
+    r"|^\s*>"  # a quote
 )
 FRONT = ("title", "subtitle")
 # Line breaks would end the HTML block; Quarto reads "{{" as a shortcode even
@@ -257,9 +259,8 @@ def write(record: dict, directory: Path | None = None, prune: bool = False) -> N
         directory / COPY,
         json.dumps(record, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
     )
-    for name in _generated(directory):
-        if name not in want:
-            (directory / name).unlink()
+    for name in dropped:
+        (directory / name).unlink()
     for name, text in want.items():
         _write(directory / name, text)
 

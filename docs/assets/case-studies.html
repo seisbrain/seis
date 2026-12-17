@@ -41,6 +41,8 @@
     function fail() {
       doc = null;
       frame.hidden = true;
+      var toc = box.querySelector(".seis-study-toc");
+      if (toc) toc.remove();
       if (!fallback.firstChild) {
         // Built here, not in the page, so that the docs search does not index it
         var link = document.createElement("a");
@@ -51,27 +53,32 @@
       fallback.hidden = false;
     }
 
+    // The frame's window, while it still shows doc; else null
+    function studyWindow() {
+      try {
+        return doc && frame.contentDocument === doc ? frame.contentWindow : null;
+      } catch (err) {
+        return null;  // another origin now; its load event calls fail()
+      }
+    }
+
     function fit() {
-      if (!doc || !doc.body) return;
+      var win = studyWindow();
+      if (!win || !doc.body) return;
       // Wide content scrolls inside the study; should the study scroll
       // sideways anyway, its scrollbar takes height, so add it
-      var bar = Math.max(0, frame.contentWindow.innerHeight - doc.documentElement.clientHeight);
+      var bar = Math.max(0, win.innerHeight - doc.documentElement.clientHeight);
       var height = Math.ceil(doc.body.getBoundingClientRect().height) + bar;
       frame.style.height = height + "px";
     }
 
     function syncTheme() {
-      if (!doc) return;
-      try {
-        // The frame may be navigating away: then its window is no longer doc's
-        if (frame.contentDocument !== doc) return;
-        var win = frame.contentWindow;
-        var studyDark = doc.body.classList.contains("quarto-dark");
-        if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
-          win.quartoToggleColorScheme();
-        }
-      } catch (err) {
-        fail();  // another origin now
+      // The frame may be navigating away: then its window is no longer doc's
+      var win = studyWindow();
+      if (!win) return;
+      var studyDark = doc.body.classList.contains("quarto-dark");
+      if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
+        win.quartoToggleColorScheme();
       }
     }
 
@@ -92,23 +99,41 @@
       if (id && !document.getElementById(id)) scrollToId(id, false);
     }
 
-    // A click on a link to the study's anchor: scroll there, and add the
-    // anchor to this page's address and history
-    function jump(event, link) {
-      var href = link.getAttribute("href");
-      if (!scrollToId(fragment(href), true)) return;
+    // A click on a link to the study's anchor `hash`: scroll there, and add
+    // the anchor to this page's address and history
+    function jump(event, hash) {
+      if (!scrollToId(fragment(hash), true)) return;
       event.preventDefault();
-      if (href !== window.location.hash) window.history.pushState(null, "", href);
+      if (hash !== window.location.hash) window.history.pushState(null, "", hash);
     }
 
+    // The link clicked, unless the click opens it elsewhere (a modifier key,
+    // another button) or was handled already
     function clickedLink(event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey) return null;
       return event.target.closest ? event.target.closest("a[href]") : null;
+    }
+
+    // The anchor (#...) of a link to a place in the study page itself, or ""
+    // (Quarto may have made the study's links absolute)
+    function studyHash(link) {
+      var page = function (url) {
+        return url.origin + url.pathname.replace(/index\.html$/, "") + url.search;
+      };
+      try {
+        var url = new URL(link.href, doc.baseURI);
+        return url.hash.length > 1 && page(url) === page(new URL(doc.URL)) ? url.hash : "";
+      } catch (err) {
+        return "";
+      }
     }
 
     function onClick(event) {
       var link = clickedLink(event);
       if (!link) return;
-      if (link.getAttribute("href").charAt(0) === "#") jump(event, link);
+      var hash = studyHash(link);
+      if (hash) jump(event, hash);
       else if (link.target !== "_blank") link.target = "_top";
     }
 
@@ -147,7 +172,7 @@
       toc.append(summary, list);
       toc.addEventListener("click", function (event) {
         var link = clickedLink(event);
-        if (link) jump(event, link);
+        if (link) jump(event, link.getAttribute("href"));
       });
       box.insertBefore(toc, frame);
     }

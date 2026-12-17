@@ -28,6 +28,7 @@ from seis.pick._warnings import (
 )
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
+from seis.waveform._core import _derive
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
 """
@@ -936,9 +937,7 @@ def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
     if max(starts) - min(starts) > tolerance:
         return None
     npts = min(tr.stats.npts for tr in st)
-    for tr in st:
-        tr.data = tr.data[:npts]
-    return list(st)
+    return [_derive(tr, tr.data[:npts]) for tr in st]
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)

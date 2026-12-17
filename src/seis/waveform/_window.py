@@ -490,18 +490,17 @@ def _window(
     begin = UTCDateTime(
         ns=start_ns + round(first * _NS / rate), precision=tr.stats.starttime.precision
     )
-    out = _derive(tr, tr.data[first : first + count].copy(), starttime=begin)
     reference = UTCDateTime(ns=ref_ns)
     pre, post = pre_ns / _NS, post_ns / _NS
-    out.stats.window = AttribDict(
-        {
-            "reference_time": reference,
-            "pre": pre,
-            "post": post,
-            "offset": float((first - x) / rate),
-            **info,
-        }
-    )
+    window = {
+        "reference_time": reference,
+        "pre": pre,
+        "post": post,
+        "offset": float((first - x) / rate),
+        **info,
+    }
+    data = tr.data[first : first + count].copy()
+    out = _derive(tr, data, starttime=begin, window=AttribDict(window))
     arguments = sorted(
         f"{k}='{v}'" if isinstance(v, str) else f"{k}={v!r}"
         for k, v in {

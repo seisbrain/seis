@@ -177,9 +177,8 @@ def prepare(case, inputs, impl):
 def _first_removal(read, trace_class, path, channel):
     net, sta, loc, cha = channel.split(".")
     header = {"network": net, "station": sta, "location": loc, "channel": cha}
-    tr = trace_class(np.random.default_rng(0).standard_normal(6000))
-    tr.stats.update({**header, "sampling_rate": 100.0})
-    tr.stats.starttime = obspy.UTCDateTime(2021, 1, 1)
+    header.update(sampling_rate=100.0, starttime=obspy.UTCDateTime(2021, 1, 1))
+    tr = trace_class(np.random.default_rng(0).standard_normal(6000), header=header)
     tr.remove_response(read(path), **RESPONSE)
 
 

@@ -655,7 +655,11 @@ mod tests {
         for (a, b) in scaled.window_frequency.iter().zip(&out.window_frequency) {
             assert_relative_eq!(*a, *b, max_relative = 1e-12);
         }
-        assert_relative_eq!(scaled.default_max_dvv, out.default_max_dvv, max_relative = 1e-12);
+        assert_relative_eq!(
+            scaled.default_max_dvv,
+            out.default_max_dvv,
+            max_relative = 1e-12
+        );
     }
 
     #[test]
@@ -677,7 +681,10 @@ mod tests {
         assert!(out.window_frequency.iter().all(|f| f.is_nan()));
         assert_eq!(out.default_max_dvv, f64::INFINITY);
         assert_eq!(out.max_dvv, f64::INFINITY);
-        assert_eq!(default_max_dvv(&[2.0, f64::NAN], &[0.0, 5.0]), f64::INFINITY);
+        assert_eq!(
+            default_max_dvv(&[2.0, f64::NAN], &[0.0, 5.0]),
+            f64::INFINITY
+        );
         assert_eq!(default_max_dvv(&[2.0, 1.0], &[-5.0, 2.0]), 0.05);
     }
 

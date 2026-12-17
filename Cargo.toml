@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/seis-core",
   "crates/seis-dvv",
+  "crates/seis-greens",
   "crates/seis-growclust",
   "crates/seis-hash",
   "crates/seis-hypodd",

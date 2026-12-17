@@ -63,6 +63,7 @@ fn limit_arena_reserve() {
 
 mod common;
 mod dvv;
+mod greens;
 mod growclust;
 mod hash;
 mod hspec96;
@@ -100,6 +101,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     add_submodule(m, "common", common::register)?;
     add_submodule(m, "dvv", dvv::register)?;
+    add_submodule(m, "greens", greens::register)?;
     add_submodule(m, "growclust", growclust::register)?;
     add_submodule(m, "hash", hash::register)?;
     add_submodule(m, "hspec96", hspec96::register)?;

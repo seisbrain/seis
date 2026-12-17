@@ -975,6 +975,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-greens"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-growclust"
 version = "0.1.0"
 dependencies = [
@@ -1097,6 +1109,7 @@ dependencies = [
  "rayon",
  "seis-core",
  "seis-dvv",
+ "seis-greens",
  "seis-growclust",
  "seis-hash",
  "seis-hspec96",

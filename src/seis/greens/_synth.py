@@ -1,0 +1,953 @@
+"""
+Synthetic seismograms from a layered store: `seismograms()`,
+`basis_seismograms()` and their ``_arrays`` layers.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import obspy
+import pandas as pd
+import xarray as xr
+
+from seis.core import warnings as aw
+from seis.core._params import Defaults
+from seis.greens._source import (
+    FORCE_ELEMENTS,
+    TENSOR_ELEMENTS,
+    Source,
+    as_sources,
+)
+from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
+from seis.greens._warnings import CoarseStoreWarning, ShortSourceWarning
+
+#: The defaults of the keywords left None.
+DEFAULTS = Defaults(
+    {
+        "quantity": "displacement",
+        "components": "ZNE",
+        "interpolation": "linear",
+        "channel_prefix": "XX",
+    }
+)
+
+_SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
+_QUANTITIES = ("displacement", "velocity", "acceleration")
+_ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
+
+
+def _greens():
+    from seis._seis import greens
+
+    return greens
+
+
+def _option(name: str, value, allowed: tuple) -> str:
+    value = DEFAULTS[name] if value is None else value
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {allowed}, not {value!r}")
+    return value
+
+
+# ----------------------------------------------------------- node lookup
+
+
+class _Plan:
+    """The nodes and weights of points on a layered store, and the node
+    traces they need, gathered per block."""
+
+    def __init__(self, store: Store, points: np.ndarray, method: str):
+        if not len(store):
+            raise ValueError("the store is empty")
+        geometry = store._index["geometry"]
+        if (geometry != "layered").any():
+            raise ValueError(
+                "seismograms from 3D stores are not implemented yet: select the "
+                "layered blocks (store.select(geometry='layered'))"
+            )
+        self.store = store
+        self.blocks = [store._block(i) for i in range(len(store))]
+        self.axes = [
+            tuple(np.asarray(b[d].values, dtype=np.float64) for d in _AXES)
+            for b in self.blocks
+        ]
+        dt = store._index["time_step"].to_numpy()
+        dt = np.where(np.isnan(dt), np.inf, dt)  # (one sample: any rate)
+        # Preferred blocks first: the highest rate, then store order.
+        self.order = np.lexsort((np.arange(len(store)), dt))
+        n = len(points)
+        self.block = np.full((n, 8), -1, dtype=np.int64)
+        self.local = np.zeros((n, 8, 3), dtype=np.int64)
+        self.weight = np.zeros((n, 8))
+        done = np.zeros(n, dtype=bool)
+        for b in self.order:
+            inside = ~done & _inside(self.axes[b], points)
+            if not inside.any():
+                continue
+            c = _greens().corners(*self.axes[b], np.ascontiguousarray(points[inside]), method)
+            self._fill(np.flatnonzero(inside), c, lambda idx, b=b: (np.full(len(idx), b), idx))
+            done |= inside
+        if not done.all():
+            self._lattice(points, ~done, method)
+
+    def _fill(self, rows, c, owner) -> None:
+        for k in range(8):
+            used = k < c["count"]
+            idx = c["index"][:, k, :]
+            block, local = owner(idx)
+            block = np.where(used, block, -1)
+            r = rows[used]
+            self.block[r, k] = block[used]
+            self.local[r, k] = local[used]
+            self.weight[r, k] = c["weight"][used, k]
+
+    def _lattice(self, points: np.ndarray, rows: np.ndarray, method: str) -> None:
+        """Points between blocks: corners on the union of the blocks' axes,
+        each node read from the preferred block that holds it."""
+        axes = [np.unique(np.concatenate([a[d] for a in self.axes])) for d in range(3)]
+        owner = np.full(tuple(len(a) for a in axes), -1, dtype=np.int64)
+        local = np.zeros((*owner.shape, 3), dtype=np.int64)
+        for b in self.order:
+            pos = [np.searchsorted(axes[d], self.axes[b][d]) for d in range(3)]
+            grid = np.ix_(*pos)
+            free = owner[grid] == -1
+            owner[grid] = np.where(free, b, owner[grid])
+            for d in range(3):
+                shape = [1, 1, 1]
+                shape[d] = -1
+                here = np.broadcast_to(
+                    np.arange(len(pos[d])).reshape(shape), free.shape
+                )
+                local[(*grid, d)] = np.where(free, here, local[(*grid, d)])
+        which = np.flatnonzero(rows)
+        c = _greens().corners(*axes, np.ascontiguousarray(points[which]), method)
+
+        def lookup(idx):
+            b = owner[idx[:, 0], idx[:, 1], idx[:, 2]]
+            return b, local[idx[:, 0], idx[:, 1], idx[:, 2]]
+
+        self._fill(which, c, lookup)
+        missing = (self.block[which] < 0) & (self.weight[which] > 0)
+        if missing.any():
+            p = points[which[np.flatnonzero(missing.any(axis=1))[0]]]
+            raise ValueError(
+                f"source depth {p[0]} m, receiver depth {p[1]} m, distance {p[2]} m "
+                "falls in a gap between the store's blocks"
+            )
+
+    def node_sets(self, dt_out: float | None):
+        """The node traces of each block used, the corners as indices into
+        them, and the output interval (the largest interval used if None)."""
+        sets, set_of_block = [], {}
+        corner_set = np.full(self.block.shape, -1, dtype=np.int64)
+        corner_node = np.full(self.block.shape, -1, dtype=np.int64)
+        for b in np.unique(self.block[self.block >= 0]):
+            used = self.block == b
+            keys = self.local[used]
+            nodes, inverse = np.unique(keys, axis=0, return_inverse=True)
+            block = self.blocks[b]
+            sel = {d: xr.DataArray(nodes[:, j], dims="node") for j, d in enumerate(_AXES)}
+            part = block.isel(sel).transpose("node", "component", "time")
+            set_of_block[b] = len(sets)
+            corner_set[used] = len(sets)
+            corner_node[used] = inverse.reshape(-1)
+            names = [str(c) for c in block["component"].values]
+            sets.append(
+                (
+                    np.ascontiguousarray(part.values, dtype=np.float32),
+                    np.ascontiguousarray(part["t0"].values, dtype=np.float64),
+                    np.ascontiguousarray(
+                        part["static"].transpose("node", "component").values,
+                        dtype=np.float32,
+                    ),
+                    np.array([_SLOTS[n] for n in names], dtype=np.int64),
+                    float(block["time"].values[1] - block["time"].values[0])
+                    if block.sizes["time"] > 1
+                    else math.inf,
+                )
+            )
+        used = list(set_of_block)
+        steps = [s[4] for s in sets if math.isfinite(s[4])]
+        if dt_out is None:
+            if not steps:
+                raise ValueError("give a sampling_rate: every trace used has one sample")
+            dt_out = max(steps)
+        sets = [s if math.isfinite(s[4]) else (*s[:4], dt_out) for s in sets]
+        return sets, corner_set, corner_node, dt_out, used
+
+    def components(self, blocks) -> set[str]:
+        """The components every block of ``blocks`` has."""
+        names = None
+        for b in blocks:
+            here = {str(c) for c in self.blocks[b]["component"].values}
+            names = here if names is None else names & here
+        return names or set()
+
+
+_AXES = ("source_depth", "receiver_depth", "distance")
+
+
+def _inside(axes, points: np.ndarray) -> np.ndarray:
+    ok = np.ones(len(points), dtype=bool)
+    for d, ax in enumerate(axes):
+        lo, hi = ax[0], ax[-1]
+        x = points[:, d]
+        tol = 1e-9 * np.maximum(np.maximum(abs(hi - lo), np.abs(x)), 1.0)
+        ok &= (x >= lo - tol) & (x <= hi + tol)
+    return ok
+
+
+# ------------------------------------------------------------- warnings
+
+
+def _max_frequency(plan: _Plan, used) -> float:
+    return float(plan.store._index["max_frequency"].iloc[list(used)].min())
+
+
+def _warn_short(sources: list[Source], fmax: float) -> None:
+    short = [s for s in sources if 0 < s.stf_duration() < 1.0 / fmax]
+    if short:
+        shortest = min(s.stf_duration() for s in short)
+        aw.warn(
+            ShortSourceWarning,
+            f"{len(short)} source time functions are shorter than 1/max_frequency "
+            f"of the store ({1.0 / fmax:.6g} s; shortest {shortest:.6g} s): the "
+            "seismograms hold frequencies the store does not",
+        )
+
+
+def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
+    if method != "linear":
+        return
+    vs = plan.store._model["vs"].to_numpy()
+    vs = vs[vs > 0]
+    if not len(vs):
+        return
+    fmax = _max_frequency(plan, used)
+    durations = [s.stf_duration() for s in sources if s.stf_duration() > 0]
+    if durations:
+        fmax = min(fmax, 1.0 / min(durations))
+    quarter = vs.min() / fmax / 4.0
+    worst = 0.0
+    for k in range(8):
+        for j in range(8):
+            ok = (plan.weight[:, k] > 0) & (plan.weight[:, j] > 0)
+            if not ok.any():
+                continue
+            for d in (0, 1, 2):
+                a = _coordinate(plan, k, d)
+                b = _coordinate(plan, j, d)
+                worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
+    if worst > quarter:
+        aw.warn(
+            CoarseStoreWarning,
+            f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
+            f"a quarter of the shortest S wavelength ({quarter:.6g} m at "
+            f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
+            "or interpolation='nearest'",
+        )
+
+
+def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
+    out = np.full(len(plan.block), np.nan)
+    for b in np.unique(plan.block[:, k][plan.block[:, k] >= 0]):
+        rows = plan.block[:, k] == b
+        out[rows] = plan.axes[b][d][plan.local[rows, k, d]]
+    return out
+
+
+# ------------------------------------------------------------- the core
+
+
+def _terms(sources: list[Source], dt: float):
+    """The terms of each source for the binding."""
+    g = _greens()
+    offsets, kinds, vectors, weight_offsets, weights = [0], [], [], [0], []
+
+    def add(kind: int, vector, w: np.ndarray) -> None:
+        kinds.append(kind)
+        row = np.zeros(6)
+        row[: len(vector)] = vector
+        vectors.append(row)
+        weights.append(w)
+        weight_offsets.append(weight_offsets[-1] + len(w))
+
+    for s in sources:
+        stf = s.source_time_function
+        if isinstance(stf, np.ndarray):
+            w = g.stf_weights("rate", dt, values=stf, sampling_rate=s.sampling_rate)
+        else:
+            w = g.stf_weights(stf, dt, duration=s.duration)
+        if s.moment_tensor is not None:
+            add(0, s.moment_tensor, w)
+        if s.force is not None and s.force.ndim == 1:
+            add(1, s.force, w)
+        elif s.force is not None:
+            for d in range(3):
+                unit = np.zeros(3)
+                unit[d] = 1.0
+                history = np.ascontiguousarray(s.force[:, d])
+                add(
+                    1,
+                    unit,
+                    g.stf_weights(
+                        "history", dt, values=history, sampling_rate=s.sampling_rate
+                    ),
+                )
+        offsets.append(len(kinds))
+    return (
+        np.array(offsets, dtype=np.int64),
+        np.array(kinds, dtype=np.int64),
+        np.array(vectors, dtype=np.float64).reshape(-1, 6),
+        np.array(weight_offsets, dtype=np.int64),
+        np.concatenate(weights) if weights else np.zeros(0),
+    )
+
+
+def _check_components(plan: _Plan, used, sources: list[Source]) -> None:
+    have = plan.components(used)
+    if any(s.moment_tensor is not None for s in sources) and not set(
+        MOMENT_COMPONENTS
+    ) <= have:
+        raise ValueError("the store lacks moment-tensor components for these points")
+    if any(s.force is not None for s in sources) and not set(FORCE_COMPONENTS) <= have:
+        raise ValueError("the store lacks force components for these points")
+
+
+def _run(
+    store: Store,
+    sources: list[Source],
+    rows: dict,
+    groups: np.ndarray,
+    rotate: np.ndarray,
+    *,
+    quantity: str,
+    sampling_rate: float | None,
+    interpolation: str,
+    start: np.ndarray | None = None,
+    n: int | None = None,
+    check_components: bool = True,
+):
+    """Seismograms of pair rows (``source``, ``origin`` s, ``source_depth``,
+    ``receiver_depth``, ``distance``, ``azimuth``, ``back_azimuth``) summed
+    by ``groups`` (offsets into the rows, which are in group order)."""
+    points = np.column_stack(
+        [rows["source_depth"], rows["receiver_depth"], rows["distance"]]
+    ).astype(np.float64)
+    if sampling_rate is not None:
+        sampling_rate = float(sampling_rate)
+        if not (math.isfinite(sampling_rate) and sampling_rate > 0):
+            raise ValueError(f"sampling_rate must be positive, not {sampling_rate}")
+    plan = _Plan(store, points, interpolation)
+    dt_out = None if sampling_rate is None else 1.0 / sampling_rate
+    sets, corner_set, corner_node, dt, used = plan.node_sets(dt_out)
+    if check_components:
+        _check_components(plan, used, sources)
+    _warn_short(sources, _max_frequency(plan, used))
+    _warn_coarse(plan, used, sources, interpolation)
+    terms = _terms(sources, dt)
+    n_groups = len(groups) - 1
+    out = _greens().synthesize(
+        sets,
+        *terms,
+        np.asarray(rows["source"], dtype=np.int64),
+        np.asarray(rows["origin"], dtype=np.float64),
+        np.asarray(rows["azimuth"], dtype=np.float64),
+        np.asarray(rows["back_azimuth"], dtype=np.float64),
+        corner_set,
+        corner_node,
+        plan.weight,
+        np.asarray(groups, dtype=np.int64),
+        np.asarray(rotate, dtype=np.float64),
+        np.full(n_groups, np.nan) if start is None else np.asarray(start, float),
+        dt,
+        quantity,
+        n,
+    )
+    out["sampling_rate"] = 1.0 / dt
+    return out
+
+
+# --------------------------------------------------------------- public
+
+
+def _stations(stations, receiver_depth):
+    from seis.core import stations as cs
+
+    table = cs.first_channels(cs.channel_table(stations)).reset_index(drop=True)
+    if receiver_depth is None:
+        depth = table["depth"].to_numpy(dtype=np.float64)
+        depth = np.where(np.isnan(depth), 0.0, depth)
+    else:
+        depth = np.full(len(table), float(receiver_depth))
+    if not len(table):
+        raise ValueError("no stations given")
+    return table, depth
+
+
+def _geometry(sources: list[Source], table: pd.DataFrame):
+    from seis.core.geo import gps2dist_azimuth
+
+    lat = np.array([s.latitude for s in sources])
+    lon = np.array([s.longitude for s in sources])
+    dist, az, baz = gps2dist_azimuth(
+        lat[None, :],
+        lon[None, :],
+        table["latitude"].to_numpy(np.float64)[:, None],
+        table["longitude"].to_numpy(np.float64)[:, None],
+    )
+    if not np.all(np.isfinite(dist)):
+        raise ValueError("stations need finite latitudes and longitudes")
+    return dist, az, baz  # (station, source)
+
+
+def seismograms(
+    store: Store,
+    sources,
+    stations,
+    *,
+    quantity: str | None = None,
+    components: str | None = None,
+    sampling_rate: float | None = None,
+    interpolation: str | None = None,
+    receiver_depth: float | None = None,
+    channel_prefix: str | None = None,
+):
+    """
+    Compute synthetic seismograms from a layered store.
+
+    Each source's contribution at each station is interpolated from the
+    store's basis traces (aligned on their first samples), combined for
+    its moment tensor and force at the source-station azimuth, convolved
+    with its source time function and rotated; the contributions of all
+    sources are summed.
+
+    Parameters
+    ----------
+    store : Store
+        A layered store.
+    sources : Event, Source or list
+        An ObsPy Event (its preferred origin and moment tensor, or its
+        nodal plane with the scalar moment or Mw), a `seis.greens.source()`,
+        or a list (or Catalog) of either: their seismograms are summed.
+    stations : obspy.Inventory or pandas.DataFrame
+        Anything `seis.core.stations.channel_table()` reads; one output per
+        network and station, at its first channel's position.
+    quantity : str, optional
+        ``"displacement"`` (m, the default), ``"velocity"`` (m/s) or
+        ``"acceleration"`` (m/s²), differentiated by central differences
+        (``numpy.gradient``).
+    components : str, optional
+        ``"ZNE"`` (the default) or ``"ZRT"`` (R away from the first
+        source, T 90° clockwise from R seen from above, as ObsPy's
+        ``rotate("NE->RT")``).
+    sampling_rate : float, optional
+        Output rate (Hz); the lowest rate among the traces used if None.
+        Traces at other rates are resampled first (low-passed at 0.45 times
+        the new rate, zero phase, and interpolated, Lanczos a = 20).
+    interpolation : str, optional
+        ``"linear"`` (the default) in source depth, receiver depth and
+        distance, or ``"nearest"``.
+    receiver_depth : float, optional
+        Depth of every receiver below the model's top (m); each station's
+        burial depth (0 where missing) if None. Elevation is ignored: the
+        model's top is the free surface.
+    channel_prefix : str, optional
+        Band and instrument codes of the channels (``"XX"`` by default:
+        ``XXZ``, ``XXN``, ``XXE``).
+
+    Returns
+    -------
+    seis.Stream
+        Three traces per station, from the earliest first sample of the
+        contributions; after the window the static value holds.
+
+    Raises
+    ------
+    ValueError
+        For a point outside the store, a store without the components a
+        source needs, a 3D store, or a bad option.
+
+    Warns
+    -----
+    CoarseStoreWarning
+        Linear interpolation between nodes far apart for the frequencies.
+    ShortSourceWarning
+        A source time function shorter than 1/``max_frequency``.
+
+    Examples
+    --------
+    ```python
+    import obspy
+    import pandas as pd
+    from seis import greens
+
+    store = greens.wholespace.compute(
+        vp=6000.0, vs=3464.0, density=2700.0, source_depths=[8000.0],
+        distances=[0.0, 5000.0, 10000.0], sampling_rate=50.0,
+    )
+    src = greens.source(
+        0.0, 0.0, 8000.0, obspy.UTCDateTime(2020, 1, 1),
+        moment_tensor=[1e15, -1e15, 0.0, 0.0, 0.0, 0.0],
+        source_time_function="triangle", duration=0.5,
+    )
+    stations = pd.DataFrame(
+        {"network": ["XX"], "station": ["A"], "latitude": [0.05],
+         "longitude": [0.0], "elevation": [0.0]}
+    )
+    st = greens.seismograms(store, src, stations, quantity="velocity")
+    ```
+    """
+    from seis.waveform import Stream, Trace
+
+    quantity = _option("quantity", quantity, _QUANTITIES)
+    components = _option("components", components, ("ZNE", "ZRT"))
+    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
+    prefix = DEFAULTS["channel_prefix"] if channel_prefix is None else channel_prefix
+    if not isinstance(prefix, str) or len(prefix) != 2:
+        raise ValueError(f"channel_prefix must be 2 characters, not {prefix!r}")
+    srcs = as_sources(sources)
+    table, depth = _stations(stations, receiver_depth)
+    dist, az, baz = _geometry(srcs, table)
+    ns, nr = len(srcs), len(table)
+    reference = min(s.time for s in srcs)
+    origin = np.array([s.time - reference for s in srcs])
+    rows = {
+        "source": np.tile(np.arange(ns), nr),
+        "origin": np.tile(origin, nr),
+        "source_depth": np.tile([s.depth for s in srcs], nr),
+        "receiver_depth": np.repeat(depth, ns),
+        "distance": dist.reshape(-1),
+        "azimuth": az.reshape(-1),
+        "back_azimuth": baz.reshape(-1),
+    }
+    rotate = baz[:, 0] if components == "ZRT" else np.full(nr, np.nan)
+    out = _run(
+        store,
+        srcs,
+        rows,
+        np.arange(nr + 1) * ns,
+        rotate,
+        quantity=quantity,
+        sampling_rate=sampling_rate,
+        interpolation=interpolation,
+    )
+    traces = []
+    for g in range(nr):
+        row = table.iloc[g]
+        start = reference + float(out["start"][g])
+        for c, name in enumerate(components):
+            data = np.ascontiguousarray(out["data"][g, c, : out["n"][g]])
+            header = {
+                "network": row["network"],
+                "station": row["station"],
+                "location": row["location"],
+                "channel": f"{prefix}{name}",
+                "starttime": start,
+                "sampling_rate": out["sampling_rate"],
+            }
+            traces.append(Trace(data=data, header=header))
+    return Stream(traces)
+
+
+def _array(value, name: str, n: int | None = None) -> np.ndarray:
+    arr = np.atleast_1d(np.asarray(value, dtype=np.float64))
+    if arr.ndim != 1 or (n is not None and len(arr) not in (1, n)):
+        raise ValueError(f"{name} must be a scalar or one value per row")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite")
+    return arr if n is None else np.broadcast_to(arr, (n,))
+
+
+def seismograms_arrays(
+    store: Store,
+    *,
+    source_depth,
+    receiver_depth,
+    distance,
+    azimuth,
+    back_azimuth=None,
+    origin_time=None,
+    moment_tensor=None,
+    force=None,
+    group=None,
+    source_time_function=None,
+    duration: float | None = None,
+    stf_sampling_rate: float | None = None,
+    quantity: str | None = None,
+    components: str | None = None,
+    sampling_rate: float | None = None,
+    interpolation: str | None = None,
+) -> dict:
+    """
+    Compute synthetic seismograms of source-receiver rows from a layered
+    store, as arrays.
+
+    Each row is one source seen at one receiver; rows of one ``group``
+    are summed into one output.
+
+    Parameters
+    ----------
+    store : Store
+        A layered store.
+    source_depth, receiver_depth, distance : array_like of float
+        Per row (or one for all): depths (m, positive down) and horizontal
+        distance (m).
+    azimuth : array_like of float
+        Azimuth from the source to the receiver (degrees clockwise from
+        north).
+    back_azimuth : array_like of float, optional
+        Back azimuth at the receiver (degrees); ``azimuth + 180`` if None.
+    origin_time : array_like of float, optional
+        Origin time of each row's source (s, any clock); 0 if None.
+    moment_tensor : array_like, optional
+        (rows, 6) or (6,): N·m, ObsPy's order Mrr, Mtt, Mpp, Mrt, Mrp, Mtp.
+    force : array_like, optional
+        (rows, 3) or (3,): N, east, north, up.
+    group : array_like of int, optional
+        The output of each row; each row its own if None.
+    source_time_function, duration, stf_sampling_rate : optional
+        The source time function of every row, as `seis.greens.source()`
+        takes it (``stf_sampling_rate`` is its ``sampling_rate``).
+    quantity, components, sampling_rate, interpolation : optional
+        As `seismograms()` (``components="ZRT"`` rotates each group for
+        the back azimuth of its first row).
+
+    Returns
+    -------
+    dict
+        ``data`` (group, component, time; float64, shorter outputs
+        extended with their final value), ``start`` (time of each group's
+        first sample, s, on the clock of ``origin_time``), ``n`` (samples
+        of each group, int64), ``group`` (the group labels, sorted),
+        ``sampling_rate`` (Hz) and ``components`` (str).
+    """
+    quantity = _option("quantity", quantity, _QUANTITIES)
+    components = _option("components", components, ("ZNE", "ZRT"))
+    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
+    lengths = {
+        len(np.atleast_1d(v))
+        for v in (source_depth, receiver_depth, distance, azimuth)
+    }
+    n = max(lengths)
+    sd = _array(source_depth, "source_depth", n)
+    rd = _array(receiver_depth, "receiver_depth", n)
+    dist = _array(distance, "distance", n)
+    az = _array(azimuth, "azimuth", n)
+    baz = az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
+    origin = np.zeros(n) if origin_time is None else _array(origin_time, "origin_time", n)
+    if moment_tensor is None and force is None:
+        raise ValueError("give a moment_tensor, a force or both")
+    mt = None if moment_tensor is None else np.broadcast_to(
+        np.asarray(moment_tensor, dtype=np.float64), (n, 6)
+    )
+    f = None if force is None else np.broadcast_to(
+        np.asarray(force, dtype=np.float64), (n, 3)
+    )
+    labels = np.zeros(n, dtype=np.int64) if group is None else np.asarray(group)
+    if group is None:
+        labels = np.arange(n)
+    if labels.shape != (n,):
+        raise ValueError("group must have one value per row")
+    unique, inverse = np.unique(labels, return_inverse=True)
+    order = np.argsort(inverse, kind="stable")
+    sources = [
+        _row_source(
+            None if mt is None else mt[i],
+            None if f is None else f[i],
+            source_time_function,
+            duration,
+            stf_sampling_rate,
+        )
+        for i in order
+    ]
+    rows = {
+        "source": np.arange(n),
+        "origin": origin[order],
+        "source_depth": sd[order],
+        "receiver_depth": rd[order],
+        "distance": dist[order],
+        "azimuth": az[order],
+        "back_azimuth": baz[order],
+    }
+    counts = np.bincount(inverse, minlength=len(unique))
+    offsets = np.concatenate([[0], np.cumsum(counts)])
+    rotate = baz[order][offsets[:-1]] if components == "ZRT" else np.full(len(unique), np.nan)
+    out = _run(
+        store,
+        sources,
+        rows,
+        offsets,
+        rotate,
+        quantity=quantity,
+        sampling_rate=sampling_rate,
+        interpolation=interpolation,
+    )
+    out["group"] = unique
+    out["components"] = components
+    return out
+
+
+def _row_source(mt, force, stf, duration, sampling_rate) -> Source:
+    from seis.greens._source import source
+
+    return source(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        moment_tensor=mt,
+        force=force,
+        source_time_function=stf,
+        duration=duration,
+        sampling_rate=sampling_rate,
+    )
+
+
+def _elements(plan_components: set[str], elements) -> list[str]:
+    if elements is None:
+        out = []
+        if set(MOMENT_COMPONENTS) <= plan_components:
+            out += TENSOR_ELEMENTS
+        if set(FORCE_COMPONENTS) <= plan_components:
+            out += FORCE_ELEMENTS
+        return out
+    out = list(elements)
+    unknown = [e for e in out if e not in _ELEMENTS]
+    if unknown or not out or len(set(out)) != len(out):
+        raise ValueError(f"elements must be distinct names of {_ELEMENTS}, not {out}")
+    return out
+
+
+def _unit(element: str) -> Source:
+    i = _ELEMENTS.index(element)
+    vector = np.zeros(6 if i < 6 else 3)
+    vector[i if i < 6 else i - 6] = 1.0
+    return _row_source(
+        vector if i < 6 else None, vector if i >= 6 else None, None, None, None
+    )
+
+
+def basis_seismograms_arrays(
+    store: Store,
+    *,
+    source_depth: float,
+    receiver_depth,
+    distance,
+    azimuth,
+    back_azimuth=None,
+    elements=None,
+    quantity: str | None = None,
+    components: str | None = None,
+    sampling_rate: float | None = None,
+    interpolation: str | None = None,
+) -> dict:
+    """
+    Compute the seismograms of unit moment-tensor and force elements at
+    receivers, as arrays: the design matrix of a moment-tensor inversion.
+
+    Parameters
+    ----------
+    store : Store
+        A layered store.
+    source_depth : float
+        Source depth (m).
+    receiver_depth, distance, azimuth : array_like of float
+        Per receiver (or one for all): depth and distance (m), azimuth
+        from the source (degrees).
+    back_azimuth : array_like of float, optional
+        At each receiver (degrees); ``azimuth + 180`` if None.
+    elements : sequence of str, optional
+        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
+        ``Fe Fn Fz`` (1 N east, north, up); those the store has components
+        for if None.
+    quantity, components, sampling_rate, interpolation : optional
+        As `seismograms()`; the source time function is a step at the
+        origin time.
+
+    Returns
+    -------
+    dict
+        ``data`` (receiver, component, element, time; every receiver as
+        long as the longest, extended with its final values), ``t0`` (time
+        of each receiver's first sample after the origin time, s),
+        ``elements``, ``components`` and ``sampling_rate``.
+    """
+    quantity = _option("quantity", quantity, _QUANTITIES)
+    components = _option("components", components, ("ZNE", "ZRT"))
+    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
+    sd = float(_array(source_depth, "source_depth")[0])
+    lengths = {len(np.atleast_1d(v)) for v in (receiver_depth, distance, azimuth)}
+    n = max(lengths)
+    rd = _array(receiver_depth, "receiver_depth", n)
+    dist = _array(distance, "distance", n)
+    az = _array(azimuth, "azimuth", n)
+    baz = az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
+    points = np.column_stack([np.full(n, sd), rd, dist])
+    plan = _Plan(store, points, interpolation)
+    used = np.unique(plan.block[plan.block >= 0])
+    names = _elements(plan.components(used), elements)
+    if not names:
+        raise ValueError("the store has neither moment-tensor nor force components")
+    sources = [_unit(e) for e in names]
+    ne = len(sources)
+    # Pair (receiver r, element e) is row r * ne + e, its own group.
+    rows = {
+        "source": np.tile(np.arange(ne), n),
+        "origin": np.zeros(n * ne),
+        "source_depth": np.full(n * ne, sd),
+        "receiver_depth": np.repeat(rd, ne),
+        "distance": np.repeat(dist, ne),
+        "azimuth": np.repeat(az, ne),
+        "back_azimuth": np.repeat(baz, ne),
+    }
+    rotate = np.repeat(baz, ne) if components == "ZRT" else np.full(n * ne, np.nan)
+    out = _run(
+        store,
+        sources,
+        rows,
+        np.arange(n * ne + 1),
+        rotate,
+        quantity=quantity,
+        sampling_rate=sampling_rate,
+        interpolation=interpolation,
+    )
+    start = out["start"].reshape(n, ne)[:, 0]
+    data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)
+    return {
+        "data": np.ascontiguousarray(data),
+        "t0": start,
+        "elements": names,
+        "components": components,
+        "sampling_rate": out["sampling_rate"],
+    }
+
+
+def basis_seismograms(
+    store: Store,
+    location,
+    stations,
+    *,
+    elements=None,
+    quantity: str | None = None,
+    components: str | None = None,
+    sampling_rate: float | None = None,
+    interpolation: str | None = None,
+    receiver_depth: float | None = None,
+) -> xr.DataArray:
+    """
+    Compute the seismograms of unit moment-tensor and force elements at
+    stations: the design matrix of a moment-tensor inversion.
+
+    Parameters
+    ----------
+    store : Store
+        A layered store.
+    location : Event, Source or tuple
+        Where the source is: an ObsPy Event or a `seis.greens.source()`
+        (its position, depth and origin time), or ``(latitude, longitude,
+        depth)`` (degrees, m) with the origin time 1970-01-01.
+    stations : obspy.Inventory or pandas.DataFrame
+        As `seismograms()`.
+    elements : sequence of str, optional
+        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, ObsPy's order) and
+        ``Fe Fn Fz`` (1 N east, north, up); those the store has components
+        for if None.
+    quantity, components, sampling_rate, interpolation, receiver_depth : optional
+        As `seismograms()`; the source time function is a step.
+
+    Returns
+    -------
+    xarray.DataArray
+        Dims (station, component, element, time): ``station`` the
+        ``NET.STA.LOC`` ids, ``time`` the lag (s) from ``t0``, a
+        coordinate on ``station`` with the time of each station's first
+        sample after the origin time (s); ``attrs`` hold ``origin_time``
+        (ISO text), ``quantity`` and ``sampling_rate``. A source's
+        seismograms are ``(G * m).sum("element")`` with ``m`` the elements'
+        values.
+    """
+    from seis.greens._source import Source as _Src
+
+    if isinstance(location, tuple) and not isinstance(location, _Src):
+        if len(location) != 3:
+            raise ValueError("location must be (latitude, longitude, depth)")
+        lat, lon, depth = (float(v) for v in location)
+        time = obspy.UTCDateTime(0)
+    else:
+        (src,) = as_sources(location)
+        lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
+    table, rdepth = _stations(stations, receiver_depth)
+    probe = _row_source(np.zeros(6), None, None, None, None)
+    dist, az, baz = _geometry([probe._replace(latitude=lat, longitude=lon)], table)
+    out = basis_seismograms_arrays(
+        store,
+        source_depth=depth,
+        receiver_depth=rdepth,
+        distance=dist[:, 0],
+        azimuth=az[:, 0],
+        back_azimuth=baz[:, 0],
+        elements=elements,
+        quantity=quantity,
+        components=components,
+        sampling_rate=sampling_rate,
+        interpolation=interpolation,
+    )
+    ids = [
+        f"{r.network}.{r.station}.{r.location}" for r in table.itertuples(index=False)
+    ]
+    nt = out["data"].shape[-1]
+    return xr.DataArray(
+        out["data"],
+        dims=("station", "component", "element", "time"),
+        coords={
+            "station": ids,
+            "component": list(out["components"]),
+            "element": list(out["elements"]),
+            "time": np.arange(nt) / out["sampling_rate"],
+            "t0": ("station", out["t0"]),
+        },
+        attrs={
+            "origin_time": str(time),
+            "quantity": _option("quantity", quantity, _QUANTITIES),
+            "sampling_rate": float(out["sampling_rate"]),
+        },
+    )
+
+
+def point_traces(
+    store: Store,
+    *,
+    source_depth,
+    distance,
+    receiver_depth,
+    interpolation,
+    sampling_rate,
+):
+    """`Store.traces()`."""
+    from seis.waveform import Stream, Trace
+
+    method = _option("interpolation", interpolation, ("linear", "nearest"))
+    if receiver_depth is None:
+        depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
+        if len(depths) != 1:
+            raise ValueError("the store has several receiver depths: give receiver_depth")
+        receiver_depth = float(depths[0])
+    point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
+    plan = _Plan(store, point, method)
+    dt_out = None if sampling_rate is None else 1.0 / float(sampling_rate)
+    sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
+    out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
+    names = MOMENT_COMPONENTS + FORCE_COMPONENTS
+    start = obspy.UTCDateTime(0) + float(out["t0"])
+    return Stream(
+        [
+            Trace(
+                data=np.ascontiguousarray(out["data"][i]),
+                header={"channel": names[s], "starttime": start, "delta": dt},
+            )
+            for i, s in enumerate(out["slots"])
+        ]
+    )

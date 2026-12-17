@@ -423,6 +423,15 @@ def test_read_nd_and_tvel(tmp_path):
         taup.io.read_nd(path=_bundled("prem.nd"), text=TVEL)
 
 
+def test_a_model_in_metres_is_refused(tmp_path):
+    """A .tvel written in m (read as km: a planet of 6.4 million km) needs
+    millions of slowness layers: an error, not a hang."""
+    path = tmp_path / "metres.tvel"
+    path.write_text("m\nm\n0 5800 3400\n6371000 5800 3400\n")
+    with pytest.raises(ValueError, match="slowness layers"):
+        taup.travel_times_arrays(0.0, 1000.0, velocity_model=path)
+
+
 def test_seis_io_formats(tmp_path):
     path = tmp_path / "crust.tvel"
     path.write_text(TVEL)

@@ -277,7 +277,7 @@ impl View {
 /// Most slowness layers of one wave: the sampling of the bundled models
 /// has a few hundred; a model that needs more (depths in m read as km, a
 /// planet of 1e99 km) is refused instead of filling memory.
-pub const MAX_LAYERS: usize = 100_000;
+pub const MAX_LAYERS: usize = 20_000;
 
 /// An error when sampling would need more than [`MAX_LAYERS`] layers.
 fn check_layer_count(n: f64) -> Result<()> {
@@ -918,12 +918,18 @@ impl SlownessModel {
         let max = self.sampling.max_delta_p;
         for wave in [Wave::S, Wave::P] {
             let layers = self.layers(wave).to_vec();
+            // (each new sample splits a layer of both waves)
+            let new: f64 = layers
+                .iter()
+                .map(|l| ((l.top_p - l.bot_p).abs() / max).ceil() - 1.0)
+                .filter(|&n| n > 0.0)
+                .sum();
+            check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
             for l in layers {
                 let diff = l.top_p - l.bot_p;
                 if !(diff.abs() > max) {
                     continue;
                 }
-                check_layer_count(self.layers(wave).len() as f64 + (diff.abs() / max).ceil())?;
                 let n = (diff.abs() / max).ceil() as i64;
                 let step = diff / n as f64;
                 for j in 1..n {
@@ -941,12 +947,17 @@ impl SlownessModel {
         let v = Arc::clone(&self.v_mod);
         for wave in [Wave::S, Wave::P] {
             let layers = self.layers(wave).to_vec();
+            let new: f64 = layers
+                .iter()
+                .map(|l| ((l.bot_depth - l.top_depth) / max).ceil() - 1.0)
+                .filter(|&n| n > 0.0)
+                .sum();
+            check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + new)?;
             for l in layers {
                 let diff = l.bot_depth - l.top_depth;
                 if !(diff > max) {
                     continue;
                 }
-                check_layer_count(self.layers(wave).len() as f64 + (diff / max).ceil())?;
                 let n = (diff / max).ceil() as i64;
                 let step = diff / n as f64;
                 let mut slownesses = Vec::with_capacity(n as usize);

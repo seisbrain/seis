@@ -9,11 +9,11 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+from seis._seis import hspec96 as _hspec96
+from seis._seis.common import _data_address
 from shared import Draws, run_fuzz, run_with_threads
 
 from seis import greens
-from seis._seis import hspec96 as _hspec96
-from seis._seis.common import _data_address
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
 
@@ -239,7 +239,7 @@ def test_defaults_and_check_params():
         _hspec96.check_params(nonsense=1)
     with pytest.raises(ValueError, match="reduction_velocity must be positive"):
         _hspec96.check_params(reduction_velocity=0.0)
-    assert _hspec96.COMPONENTS == list(COMPONENTS)
+    assert list(COMPONENTS) == _hspec96.COMPONENTS
     assert _hspec96.TAPER == 0.5 and _hspec96.MAX_SAMPLES == 1 << 24
 
 
@@ -373,10 +373,12 @@ SCRIPT = """
 import pickle, sys
 import numpy as np, pandas as pd
 from seis.greens import hspec96
-m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0], "vs": [2600.0, 3460.0],
-                  "density": [2400.0, 2700.0], "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
-out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0], distances=[2000.0, 8000.0],
-                             sampling_rate=8.0, duration=8.0)
+m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0],
+                  "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
+                  "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
+out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0],
+                             distances=[2000.0, 8000.0], sampling_rate=8.0,
+                             duration=8.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
 """
 

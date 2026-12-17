@@ -303,7 +303,9 @@ def compute(
     params = DEFAULTS.collect(locals(), _NAMES)
     d = _axis(distances, "distances")
     blocks, groups, model = [], [], None
-    for idx, rate, dur in rate_groups(d, sampling_rate, duration):
+    if sampling_rate is None:
+        raise ValueError("sampling_rate is required")
+    for idx, rate, dur in rate_groups(d.tolist(), sampling_rate, duration):
         arrays = compute_arrays(
             velocity_model,
             source_depths=source_depths,

@@ -13,15 +13,13 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-
-if TYPE_CHECKING:
-    import zarr
 
 from seis.greens._store import (
     CONVENTIONS,
@@ -46,10 +44,12 @@ _TEXT_COLUMNS = (
 )
 
 
-def _require_zarr() -> None:
-    from seis.io.xarray import _require_zarr as require
+def _zarr() -> Any:
+    """The zarr module (an optional dependency, the ``io`` extra)."""
+    from seis.io.xarray import _require_zarr
 
-    require()
+    _require_zarr()
+    return importlib.import_module("zarr")
 
 
 def _chunks(block: xr.DataArray) -> tuple[int, ...]:
@@ -86,15 +86,13 @@ def write_greens(store: Store, path) -> None:
     TypeError
         If ``store`` is not a `seis.greens.Store`.
     """
-    import zarr
-
     from seis.io._source import creating_directory, require_path
 
     if not isinstance(store, Store):
         raise TypeError(
             f"write_greens takes a seis.greens.Store, not {type(store).__name__}"
         )
-    _require_zarr()
+    zarr = _zarr()
     dest = require_path(path, "a zarr store")
     index = store._index.copy()
     index["location"] = [f"blocks/{i}" for i in range(len(store))]
@@ -162,8 +160,7 @@ def _open_block(path: str, group: str) -> xr.DataArray:
 
 
 def _column(root, group: str, name: str) -> np.ndarray:
-    array = cast("zarr.Array", root[f"{group}/{name}"])
-    return np.asarray(array[:])
+    return np.asarray(root[f"{group}/{name}"][:])
 
 
 def read_greens(path) -> Store:
@@ -191,9 +188,7 @@ def read_greens(path) -> Store:
     ValueError
         If ``path`` is not a store of the conventions `CONVENTIONS`.
     """
-    import zarr
-
-    _require_zarr()
+    zarr = _zarr()
     # Absolute: blocks open later, whatever the working directory is then.
     path = os.path.abspath(os.fspath(path))
     if not os.path.isdir(path):

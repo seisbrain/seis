@@ -6,7 +6,7 @@ mod common;
 
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
-use seis_greens::resample::resample;
+use seis_greens::resample::{lead_needed, resample};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -21,7 +21,7 @@ fuzz_target!(|data: &[u8]| {
     if dt_out / dt_in > 64.0 || dt_in / dt_out > 64.0 {
         return;
     }
-    if let Ok(y) = resample(&x, last, dt_in, dt_out) {
+    if let Ok(y) = resample(&x, last, dt_in, dt_out, lead_needed(dt_in, dt_out)) {
         if !x.is_empty() && x.iter().all(|v| v.is_finite() && v.abs() < 1e100) {
             assert!(y.iter().all(|v| v.is_finite()));
         }

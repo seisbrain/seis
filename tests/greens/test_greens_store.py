@@ -22,6 +22,7 @@ def _block(**kw):
         "t0": np.zeros((2, 1, 3)),
         "static": np.zeros((2, 1, 3, 2)),
         "max_frequency": 2.0,
+        "lead": 0.0,
     }
     args.update(kw)
     return greens.layered_block(**args)
@@ -48,6 +49,7 @@ def block_3d(station="XX.A.", **attrs):
         },
         attrs={
             "geometry": "3d",
+            "lead": 0.0,
             "max_frequency": 2.0,
             "quantity": "displacement",
             "source": "step",
@@ -68,6 +70,7 @@ def test_layered_block_layout():
     assert not b.values.flags.writeable
     assert b.attrs == {
         "geometry": "layered",
+        "lead": 0.0,
         "max_frequency": 2.0,
         "quantity": "displacement",
         "source": "step",
@@ -85,6 +88,8 @@ def test_layered_block_layout():
         ({"components": ["ZEX", "ZEX"]}, "repeat"),
         ({"components": ["ZEX", "XYZ"]}, "unknown names"),
         ({"max_frequency": 6.0}, "max_frequency"),
+        ({"lead": -0.1}, "lead must be"),
+        ({"lead": np.nan}, "lead must be"),
         ({"data": np.zeros((2, 1, 3, 2, 0)), "t0": np.zeros((2, 1, 3))}, "empty"),
     ],
 )
@@ -108,7 +113,7 @@ def test_block_structure_problems():
     with pytest.raises(ValueError, match="no quantity"):
         _store(
             b.drop_attrs().assign_attrs(
-                geometry="layered", max_frequency=2.0, source="step"
+                geometry="layered", lead=0.0, max_frequency=2.0, source="step"
             )
         )
     with pytest.raises(ValueError, match="quantity must be"):
@@ -192,7 +197,7 @@ def test_store_id_is_stable():
     # store: a change here means stored ids change too.
     a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
     b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "fc79444e1ee63addf7831fef4a8d9da1"
+    assert a.store_id == b.store_id == "ca86ccd0d25c4c26440be1452a1bdfc4"
     c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
     assert c.store_id != a.store_id
 
@@ -270,9 +275,10 @@ def test_select_ranges_and_boxes():
 
 
 def test_select_attributes():
-    a = small_store(sampling_rate=50.0)
-    b = small_store(sampling_rate=20.0)
+    a = small_store(sampling_rate=50.0, lead=0.1)
+    b = small_store(sampling_rate=20.0, lead=0.1)
     s = greens.concat([a, b])
+    assert len(s.select(lead=0.1)) == 2
     assert len(s.select(max_frequency=2.0)) == 1
     assert len(s.select(max_frequency=[2.0, 5.0])) == 2
     assert len(s.select(geometry="lay*")) == 2
@@ -292,9 +298,12 @@ def test_concat():
     other = small_store(vp=6100.0)
     with pytest.raises(ValueError, match="models"):
         greens.concat([a, other])
-    x = _store(_block(), model=a.model)
+    x = _store(_block(lead=a.index["lead"].iloc[0]), model=a.model)
     mixed = greens.concat([a, x])
     assert mixed.manifest["engine"] == "wholespace+test"
+    # Stores of different leads would misalign arrivals between them.
+    with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
+        greens.concat([a, _store(_block(), model=a.model)])
     with pytest.raises(ValueError, match="projection"):
         greens.concat([x, _store(_block(), model=a.model, projection="utm:11N")])
     with pytest.raises(ValueError, match="at least one"):

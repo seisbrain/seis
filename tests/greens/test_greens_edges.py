@@ -99,6 +99,7 @@ def test_stores_cannot_be_changed_through_their_parts(tmp_path):
         t0=t0,
         static=np.zeros((1, 1, 2, 2)),
         max_frequency=1.0,
+        lead=0.0,
     )
     view = xr_with_writable(block)
     raw = block.copy(data=np.frombuffer(bytes(48), np.float32).reshape(block.shape))
@@ -215,8 +216,20 @@ def test_row_inputs_are_checked():
             interpolation="nearest",
         )
     assert out["data"].shape[0] == 2
-    with pytest.raises(ValueError, match="one depth"):
-        greens.basis_seismograms_arrays(store, **{**args, "source_depth": [3e3, 4e3]})
+    # A source depth per receiver (one source seen from different datums).
+    two = {**args, "distance": [2000.0, 2000.0]}
+    with _quiet():
+        g = greens.basis_seismograms_arrays(
+            store, **{**two, "source_depth": [3e3, 4e3]}
+        )
+        one = greens.basis_seismograms_arrays(store, **{**args, "source_depth": 4e3})
+    np.testing.assert_array_equal(
+        g["data"][1, ..., : one["data"].shape[-1]], one["data"][0]
+    )
+    with pytest.raises(ValueError, match="one value per row"):
+        greens.basis_seismograms_arrays(
+            store, **{**args, "source_depth": [3e3, 4e3, 3e3], "distance": [0.0, 1.0]}
+        )
 
 
 def test_basis_from_an_event_without_a_mechanism():
@@ -335,3 +348,126 @@ def test_points_between_blocks_are_bounded(monkeypatch):
             azimuth=0.0,
             moment_tensor=M_ISO,
         )
+
+
+def test_points_outside_report_the_store_range():
+    joined = greens.concat(
+        [
+            small_store(distances=[1000.0, 2000.0]),
+            small_store(distances=[2500.0, 3000.0]),
+        ]
+    )
+    args = {
+        "source_depth": 3500.0,
+        "receiver_depth": 0.0,
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+    }
+    for d in (3500.0, 999.0):
+        with pytest.raises(ValueError, match=r"distance .* \(1000.0 to 3000.0\)"):
+            greens.seismograms_arrays(joined, distance=d, **args)
+
+
+def test_stores_of_lazy_blocks_own_their_attributes(tmp_path):
+    import xarray as xr
+
+    import seis.io as sio
+
+    sio.write_greens(small_store(), tmp_path / "s.zarr")
+    lazy = xr.open_dataset(
+        tmp_path / "s.zarr",
+        engine="zarr",
+        group="blocks/0",
+        chunks=None,
+        consolidated=False,
+    )["data"]
+    store = greens.Store([lazy], engine="x")
+    lazy.attrs["geometry"] = "3d"
+    lazy.attrs["max_frequency"] = 0.25
+    block = store.blocks()[0]
+    assert block.attrs["geometry"] == "layered"
+    assert not isinstance(block.variable._data, np.ndarray)
+    with pytest.raises(ValueError):
+        block["t0"].values[...] = 1.0
+    greens.check(store)
+
+
+def test_depths_are_measured_from_one_datum():
+    store = small_store(
+        source_depths=[3000.0, 4000.0, 5000.0], receiver_depths=[0.0, 500.0]
+    )
+    high = stations([0.0], [0.02])
+    high["elevation"] = [1000.0]
+    high["depth"] = [0.0]
+    src = greens.source(0.0, 0.0, 3000.0, 0.0, moment_tensor=M_ISO)
+    with _quiet():
+        got = greens.seismograms(store, src, high)
+        # The model below the station: the source 3 km below sea level is
+        # 4 km below the station's ground.
+        want = greens.seismograms(
+            store, src.replace(depth=4000.0), high, datum=0.0, receiver_depth=0.0
+        )
+        np.testing.assert_array_equal(got[0].data, want[0].data)
+        # A datum of 1500 m: source 4.5 km below the top, receiver 500 m.
+        mid = greens.seismograms(store, src, high, datum=1500.0)
+        ref = greens.seismograms(
+            store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
+        )
+        np.testing.assert_array_equal(mid[0].data, ref[0].data)
+        b = greens.basis_seismograms(store, src, high, datum=1500.0)
+        c = greens.basis_seismograms(
+            store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
+        )
+        np.testing.assert_array_equal(b.values, c.values)
+    with pytest.raises(ValueError, match="above the model's top"):
+        greens.seismograms(store, src, high, datum=500.0)
+    with pytest.raises(ValueError, match="datum must be finite"):
+        greens.seismograms(store, src, high, datum=float("nan"))
+
+
+@pytest.mark.parametrize("stf", [None, "triangle"])
+def test_sources_at_different_distances_sum_causally(stf):
+    store = small_store(distances=np.arange(0.0, 4001.0, 500.0))
+    rows = {
+        "source_depth": 3000.0,
+        "receiver_depth": 0.0,
+        "distance": [2000.0, 3000.0],
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+        "group": [0, 0],
+        "interpolation": "nearest",
+        "components": "ZRT",
+    }
+    if stf:
+        rows.update(source_time_function=stf, duration=0.1)
+    with _quiet():
+        both = greens.seismograms_arrays(store, **rows)
+        far = greens.seismograms_arrays(
+            store, **{**rows, "distance": 3000.0, "group": None}
+        )
+        near = greens.seismograms_arrays(
+            store, **{**rows, "distance": 2000.0, "group": None}
+        )
+    # The second source starts a fraction of a sample after a whole one.
+    dt = 1 / both["sampling_rate"]
+    offset = (far["start"][0] - both["start"][0]) / dt
+    assert abs(offset - round(offset)) > 0.1
+    n = both["n"][0]
+    m = near["n"][0]
+    alone = np.concatenate(
+        [near["data"][0, :, :m], np.repeat(near["last"][0][:, None], n - m, axis=1)],
+        axis=1,
+    )
+    rest = both["data"][0, :, :n] - alone
+    # Nothing of the far source before its first sample (no precursor) ...
+    first = int(np.floor(offset))
+    assert np.abs(rest[:, :first]).max() == 0.0
+    # ... no overshoot beyond its own range, and its final value exact.
+    peak = np.abs(far["data"][0]).max()
+    assert np.abs(rest).max() <= peak * (1 + 1e-12)
+    np.testing.assert_allclose(
+        both["last"][0], near["last"][0] + far["last"][0], rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        both["data"][0, :, n - 1], both["last"][0], rtol=1e-6, atol=1e-30
+    )

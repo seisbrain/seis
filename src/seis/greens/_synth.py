@@ -26,7 +26,6 @@ from seis.greens._source import (
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
 from seis.greens._warnings import CoarseStoreWarning, ShortSourceWarning
 
-#: The defaults of the keywords left None.
 DEFAULTS = Defaults(
     {
         "quantity": "displacement",
@@ -35,10 +34,14 @@ DEFAULTS = Defaults(
         "channel_prefix": "XX",
     }
 )
+"""The defaults of `seismograms` and `seismograms_arrays` keywords left None."""
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
 _QUANTITIES = ("displacement", "velocity", "acceleration")
 _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
+
+
+_DIM_NAMES = ("source_depth", "receiver_depth", "distance")
 
 
 def _greens():
@@ -138,6 +141,14 @@ class _Plan:
         axes = []
         for d in range(3):
             union = np.unique(np.concatenate([a[d] for a in every]))
+            lo, hi = union[0], union[-1]
+            tol = 1e-9 * max(hi - lo, 1.0)
+            out = (near[:, d] < lo - tol) | (near[:, d] > hi + tol)
+            if out.any():
+                x = near[np.flatnonzero(out)[0], d]
+                raise ValueError(
+                    f"{_DIM_NAMES[d]} {x} is outside the store ({lo} to {hi})"
+                )
             # The nodes around the points: one beyond them on each side.
             lo = max(np.searchsorted(union, near[:, d].min(), side="right") - 1, 0)
             hi = np.searchsorted(union, near[:, d].max(), side="left") + 1
@@ -464,18 +475,42 @@ def _run(
 # --------------------------------------------------------------- public
 
 
-def _stations(stations, receiver_depth):
+def _stations(stations, receiver_depth, datum):
+    """The station table, the model top's elevation at each station (m
+    above sea level: the datum, or the station's ground if None) and each
+    receiver's depth below it (m)."""
     from seis.core import stations as cs
 
     table = cs.first_channels(cs.channel_table(stations)).reset_index(drop=True)
-    if receiver_depth is None:
-        depth = table["depth"].to_numpy(dtype=np.float64)
-        depth = np.where(np.isnan(depth), 0.0, depth)
-    else:
-        depth = np.full(len(table), float(receiver_depth))
     if not len(table):
         raise ValueError("no stations given")
-    return table, depth
+
+    def column(name):
+        x = table[name].to_numpy(dtype=np.float64)
+        return np.where(np.isnan(x), 0.0, x)
+
+    ground = column("elevation")
+    if datum is None:
+        top = ground
+    else:
+        datum = float(datum)
+        if not math.isfinite(datum):
+            raise ValueError(f"datum must be finite, not {datum}")
+        top = np.full(len(table), datum)
+    if receiver_depth is None:
+        # The receiver at its elevation less its burial depth.
+        depth = top - (ground - column("depth"))
+        above = np.flatnonzero(depth < 0)
+        if len(above):
+            i = above[0]
+            name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
+            raise ValueError(
+                f"station {name}'s receiver is above the model's top ({top[i]} m "
+                "above sea level): give a higher datum"
+            )
+    else:
+        depth = np.full(len(table), float(receiver_depth))
+    return table, top, depth
 
 
 def _geometry(sources: list[Source], table: pd.DataFrame):
@@ -504,6 +539,7 @@ def seismograms(
     sampling_rate: float | None = None,
     interpolation: str | None = None,
     receiver_depth: float | None = None,
+    datum: float | None = None,
     channel_prefix: str | None = None,
 ):
     """
@@ -542,9 +578,16 @@ def seismograms(
         ``"linear"`` (the default) in source depth, receiver depth and
         distance, or ``"nearest"``.
     receiver_depth : float, optional
-        Depth of every receiver below the model's top (m); each station's
-        burial depth (0 where missing) if None. Elevation is ignored: the
-        model's top is the free surface.
+        Depth of every receiver below the model's top (m); if None, from
+        the station's elevation and burial depth (0 where missing):
+        ``top - (elevation - depth)``.
+    datum : float, optional
+        Elevation of the model's top, the free surface (m above sea
+        level). If None, each station's ground (its elevation): every
+        source-station pair then sees the model below that station, the
+        source ``depth + elevation`` below its top. Source depths are
+        below sea level (seis's datum), so a store's source depth is
+        ``depth + top``.
     channel_prefix : str, optional
         Band and instrument codes of the channels (``"XX"`` by default:
         ``XXZ``, ``XXN``, ``XXE``).
@@ -600,7 +643,7 @@ def seismograms(
     if not isinstance(prefix, str) or len(prefix) != 2:
         raise ValueError(f"channel_prefix must be 2 characters, not {prefix!r}")
     srcs = as_sources(sources)
-    table, depth = _stations(stations, receiver_depth)
+    table, top, depth = _stations(stations, receiver_depth, datum)
     dist, az, baz = _geometry(srcs, table)
     ns, nr = len(srcs), len(table)
     reference = min(s.time for s in srcs)
@@ -608,7 +651,9 @@ def seismograms(
     rows = {
         "source": np.tile(np.arange(ns), nr),
         "origin": np.tile(origin, nr),
-        "source_depth": np.tile([s.depth for s in srcs], nr),
+        "source_depth": (
+            np.array([s.depth for s in srcs])[None, :] + top[:, None]
+        ).reshape(-1),
         "receiver_depth": np.repeat(depth, ns),
         "distance": dist.reshape(-1),
         "azimuth": az.reshape(-1),
@@ -848,7 +893,7 @@ def _unit(element: str, stf, duration, sampling_rate) -> Source:
 def basis_seismograms_arrays(
     store: Store,
     *,
-    source_depth: float,
+    source_depth,
     receiver_depth,
     distance,
     azimuth,
@@ -870,11 +915,10 @@ def basis_seismograms_arrays(
     ----------
     store : Store
         A layered store.
-    source_depth : float
-        Source depth (m).
-    receiver_depth, distance, azimuth : array_like of float
-        Per receiver (or one for all): depth and distance (m), azimuth
-        from the source (degrees).
+    source_depth, receiver_depth, distance, azimuth : array_like of float
+        Per receiver (or one for all): source and receiver depths below
+        the model's top and distance (m), azimuth from the source
+        (degrees).
     back_azimuth : array_like of float, optional
         At each receiver (degrees); ``azimuth + 180`` if None.
     elements : sequence of str, optional
@@ -898,19 +942,16 @@ def basis_seismograms_arrays(
     quantity = _option("quantity", quantity, _QUANTITIES)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
-    sd_all = _array(source_depth, "source_depth")
-    if len(sd_all) != 1:
-        raise ValueError("source_depth must be one depth (a design matrix per source)")
-    sd = float(sd_all[0])
-    lengths = {len(np.atleast_1d(v)) for v in (receiver_depth, distance, azimuth)}
-    n = max(lengths)
+    per_receiver = (source_depth, receiver_depth, distance, azimuth)
+    n = max(len(np.atleast_1d(v)) for v in per_receiver)
+    sd = _array(source_depth, "source_depth", n)
     rd = _array(receiver_depth, "receiver_depth", n)
     dist = _array(distance, "distance", n)
     az = _array(azimuth, "azimuth", n)
     baz = (
         az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
     )
-    points = np.column_stack([np.full(n, sd), rd, dist])
+    points = np.column_stack([sd, rd, dist])
     plan = _Plan(store, points, interpolation)
     used = np.unique(plan.block[plan.block >= 0])
     names = _elements(plan.components(used), elements)
@@ -924,7 +965,7 @@ def basis_seismograms_arrays(
     rows = {
         "source": np.tile(np.arange(ne), n),
         "origin": np.zeros(n * ne),
-        "source_depth": np.full(n * ne, sd),
+        "source_depth": np.repeat(sd, ne),
         "receiver_depth": np.repeat(rd, ne),
         "distance": np.repeat(dist, ne),
         "azimuth": np.repeat(az, ne),
@@ -966,6 +1007,7 @@ def basis_seismograms(
     sampling_rate: float | None = None,
     interpolation: str | None = None,
     receiver_depth: float | None = None,
+    datum: float | None = None,
 ) -> xr.DataArray:
     """
     Compute the seismograms of unit moment-tensor and force elements at
@@ -991,7 +1033,9 @@ def basis_seismograms(
         area sampled at `stf_sampling_rate` (Hz), as `seis.greens.source()`.
     duration, stf_sampling_rate : float, optional
         See `source_time_function`.
-    quantity, components, sampling_rate, interpolation, receiver_depth : optional
+    quantity, components, sampling_rate, interpolation : optional
+        As `seismograms()`.
+    receiver_depth, datum : float, optional
         As `seismograms()`.
 
     Returns
@@ -1017,12 +1061,12 @@ def basis_seismograms(
     else:
         (src,) = as_sources(location)
         lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
-    table, rdepth = _stations(stations, receiver_depth)
+    table, top, rdepth = _stations(stations, receiver_depth, datum)
     probe = _row_source(np.zeros(6), None, None, None, None)
-    dist, az, baz = _geometry([probe._replace(latitude=lat, longitude=lon)], table)
+    dist, az, baz = _geometry([probe.replace(latitude=lat, longitude=lon)], table)
     out = basis_seismograms_arrays(
         store,
-        source_depth=depth,
+        source_depth=depth + top,
         receiver_depth=rdepth,
         distance=dist[:, 0],
         azimuth=az[:, 0],

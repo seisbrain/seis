@@ -281,7 +281,6 @@ reference:
         - associate.octo.travel_time_table
         - associate.octo.station_tables
         - associate.octo.StationTables
-        - associate.octo.TravelTimeTable
         - associate.octo.MissingStationWarning
         - associate.octo.OctoWarning
         - associate.octo.PickSkippedWarning
@@ -527,7 +526,6 @@ reference:
       contents:
         - core.velocity.velocity_grid
         - core.velocity.check_velocity_grid
-        - core.proj.Projection
         - core.proj.as_projection
         - core.grid.make_grid
         - core.grid.check_grid

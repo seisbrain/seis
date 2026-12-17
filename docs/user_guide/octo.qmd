@@ -33,7 +33,7 @@ cat = core.to_obspy(located)  # an ObsPy catalog, e.g. to write QuakeML
 |---|---|
 | 1D model `xarray.Dataset` (`seis.core.velocity.layered_model`) or its file path | a table computed by seis's 2D eikonal solver |
 | `(vp, vs)` pair (m/s) | homogeneous |
-| `octo.TravelTimeTable.read(path)` | a PyOcto table file |
+| `octo.TravelTimeTable.read(path)` | a PyOcto table file: the table class that [`octo.travel_time_table`](../reference/associate.octo.travel_time_table.qmd) returns, with its `read` and `write` |
 | `octo.station_tables(model, stations, ...)` | one table per station ([below](#one-table-per-station)) |
 
 ## Associate P picks only {#p-picks-only}

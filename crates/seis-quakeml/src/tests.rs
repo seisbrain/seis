@@ -300,10 +300,19 @@ fn finds_event_parameters_as_obspy_does() {
         ErrorKind::NotQuakeMl
     );
     // Children of another default namespace are not QuakeML's.
+    // Its events are read, and also kept as the catalog's extra, in their
+    // place among its other children.
     let other = "<q:quakeml xmlns:q=\"http://quakeml.org/xmlns/quakeml/1.2\" \
-        xmlns=\"urn:other\"><eventParameters><event/></eventParameters></q:quakeml>";
+        xmlns=\"urn:other\"><eventParameters><a/><event><b>1</b></event><c/><event/>\
+        </eventParameters></q:quakeml>";
     let s = read(other.as_bytes(), false).unwrap();
-    assert_eq!(s.table(Cls::Event).rows, 1);
+    assert_eq!(s.table(Cls::Event).rows, 2);
+    let (start, n) = s.table(Cls::Catalog).extra[0].unwrap();
+    let names: Vec<&str> = s.extras[start as usize..(start + n) as usize]
+        .iter()
+        .map(|i| i.name.as_str())
+        .collect();
+    assert_eq!(names, ["a", "event", "c"]); // (one key per name)
     // Text, ISO-8859-1.
     let latin = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\
         <q:quakeml xmlns:q=\"http://quakeml.org/xmlns/quakeml/1.2\" xmlns=\"http://quakeml.org/xmlns/bed/1.2\">\

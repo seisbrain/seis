@@ -1,6 +1,6 @@
 """
-QuakeML and ObsPy's other event and inventory formats, read and written
-through ObsPy: events become `seis.core.EventTables`
+ObsPy's event and inventory formats other than QuakeML and StationXML,
+read and written through ObsPy: events become `seis.core.EventTables`
 (`seis.core.to_tables()`), inventories channel tables.
 """
 

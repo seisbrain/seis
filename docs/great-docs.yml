@@ -239,6 +239,8 @@ reference:
         - io.xarray.read_zarr
         - io.xarray.write_zarr
         - io.stationxml.write_stationxml
+        - io.quakeml.read_quakeml
+        - io.quakeml.write_quakeml
         - io.grid.read_grid
         - io.grid.write_grid
     - title: Picking

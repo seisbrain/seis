@@ -28,6 +28,8 @@ from seis.core._objects import frozen_rids, kit, obspy_bind, obspy_rid, paused_g
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
 
+__all__ = ["read_quakeml", "write_quakeml"]
+
 #: The classes of the store, in the order the reader builds them (children
 #: first): ``(key, ObsPy class, has extra, columns)``, each column
 #: ``(attribute, conversion, child class index, element name)``.
@@ -213,6 +215,7 @@ class _Builder:
         if conv in ("text", "bool"):
             return values
         array, missing, deferred = values
+        out: list
         if missing.all():
             out = [None] * len(array)
         else:
@@ -223,7 +226,6 @@ class _Builder:
                 for i in np.flatnonzero(missing).tolist():
                     out[i] = None
         if deferred:
-            out = out if isinstance(out, list) else list(out)
             for i, v in deferred.items():
                 out[i] = v
         return out

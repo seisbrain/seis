@@ -217,6 +217,24 @@ def test_documents_left_to_obspy():
         assert tables.events["event_id"].tolist() == ["smi:e"]
 
 
+def test_other_quakeml_versions_as_obspy():
+    # Under a root of another QuakeML version, ObsPy still reads the BED
+    # 1.2 elements, and also keeps them in the extra of their parents (the
+    # events in the catalog's).
+    data = (
+        doc(
+            '<x:a>1</x:a><event publicID="smi:e"><description><text>t</text>'
+            '</description></event><x:b>1</x:b><event publicID="smi:f"/>'
+        )
+        .replace("quakeml/1.2", "quakeml/1.3")
+        .encode()
+    )
+    assert_reads_as_obspy(data)
+    cat = quakeml.read_quakeml(data)
+    assert list(cat.extra) == ["a", "event", "b"]
+    assert quakeml.quakeml_bytes(cat) == obspy_text(obspy.read_events(io.BytesIO(data)))
+
+
 @pytest.mark.parametrize(
     "events",
     [
@@ -394,6 +412,36 @@ def test_writes_odd_values_as_obspy():
     ):
         warnings.simplefilter("ignore")
         quakeml.quakeml_bytes(cat)
+
+
+def test_differences_from_obspy():
+    # (PORTING.md, "Differences from ObsPy".) XML comments inside objects,
+    # on which ObsPy raises TypeError, are skipped.
+    origin = '<event publicID="e"><origin publicID="o">{}</origin></event>'
+    time = "<time><value>2020-01-01T00:00:00Z</value></time>"
+    data = doc(origin.format(f"<!-- c -->{time}<x:n><!-- c --><x:m>1</x:m></x:n>"))
+    with pytest.raises(TypeError):
+        obspy.read_events(io.BytesIO(data.encode()))
+    extra = quakeml.read_quakeml(data.encode())[0].origins[0].extra
+    assert extra.n.value.m.value == "1"
+    # An element of another namespace holding only BED elements: ObsPy
+    # raises AttributeError.
+    data = doc(origin.format(f"{time}<x:n><time>1</time></x:n>"))
+    with pytest.raises(AttributeError):
+        obspy.read_events(io.BytesIO(data.encode()))
+    assert dict(quakeml.read_quakeml(data.encode())[0].origins[0].extra.n.value) == {}
+    # Principal axes with an axis of None: ObsPy raises AttributeError; the
+    # axis is left out (and read back empty, as ObsPy reads a missing one).
+    cat = obspy.read_events(DATA / "quakeml_1.2_focalmechanism.xml")
+    cat[0].focal_mechanisms[0].principal_axes.p_axis = None
+    with pytest.raises(AttributeError):
+        obspy_text(cat)
+    back = quakeml.read_quakeml(quakeml.quakeml_bytes(cat))
+    axes = back[0].focal_mechanisms[0].principal_axes
+    assert (
+        axes.p_axis.azimuth is None
+        and axes.t_axis == cat[0].focal_mechanisms[0].principal_axes.t_axis
+    )
 
 
 def test_reader_arrays_are_moved():

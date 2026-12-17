@@ -9,7 +9,7 @@ How `seis.io` detects, decodes and writes files. To read and write files, see [F
 `seis.io` has two layers:
 
 - **Kind-level functions** (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid` and their writers) return one type per kind of data, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Velocity models are always Datasets: a table is a 1D model, and a NetCDF or zarr file holds a 1D or a 3D one. Where a kind has two types, the file decides: a grid file of one variable is a DataArray and one of several a Dataset. Writers return None.
-- **Format modules** read and write each format losslessly: `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF, zarr), `seis.io.stationxml` and `seis.io.grid` (NonLinLoc grid files).
+- **Format modules** read and write each format losslessly: `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF, zarr), `seis.io.stationxml`, `seis.io.quakeml` and `seis.io.grid` (NonLinLoc grid files).
 
 A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.source.hash.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by the kind-level functions here. Octo's PyOcto tables are `seis.associate.octo`'s own.
 
@@ -39,6 +39,16 @@ NetCDF and zarr files are opened lazily with `xarray.open_dataset` (no dask): va
 
 NonLinLoc grid values are the one exception to SI units: they stay as the file holds them, in the units of the grid type, so that they are memory-mapped without a copy. Travel-time grids are paired with their take-off angles.
 
+## QuakeML
+
+QuakeML 1.2 [@schorlemmer2011] is read and written in Rust (`crates/seis-quakeml`), following ObsPy 1.5.2's QuakeML reader and writer [@krischer2015] field by field: every element and attribute of the basic event description, the elements and attributes of other namespaces in `extra`, ObsPy's conversions, warnings and errors, and, when writing, ObsPy's element order, number and time formatting, namespace prefixes and indentation. A document is parsed once into one table per class (origins, picks, arrivals, uncertainties, ...); events are parsed in parallel for files of 4 MiB or more, with the same result for any number of threads.
+
+From those tables `read_events` builds the event tables directly, without ObsPy objects, and `seis.io.quakeml.read_quakeml` builds the frozen catalog ObsPy's reader gives. Documents with a document type declaration or an encoding other than UTF-8 or ISO-8859-1 are read by ObsPy, and `legacy_obspy=True` reads or writes with ObsPy. QuakeML 2.0 is not read, and documents are not validated against the QuakeML schema (neither does ObsPy by default).
+
+The tests read and write every file of ObsPy's QuakeML test data and compare with ObsPy: the catalogs are equal, with the same warnings, and the written bytes are ObsPy's. The same holds for the 148 real files of the benchmark below. Where ObsPy raises on input that is still readable (XML comments inside objects, an element of another namespace holding only QuakeML elements, principal axes with an axis of `None`), seis reads or writes it; the full list, with tests, is in the [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-quakeml/PORTING.md) of the crate.
+
+BENCHMARK_TABLE
+
 ## Program model files
 
 The files keep their own units (a CRH file's km/s and km below), and the readers return m and m/s. A conversion that would lose information needs its option.
@@ -58,3 +68,5 @@ A program's `velocity_model` path is read once at the start of the call with `se
 ## Event ids
 
 The writers of integer-id formats write an id that is an integer or its decimal text (`"12"`) and never number events themselves; `number_events` renumbers every table and leaves the input unchanged.
+
+## References

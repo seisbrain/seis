@@ -8,6 +8,8 @@ built through ObsPy objects of those classes alone).
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from seis.core import _objects as obj
@@ -224,7 +226,7 @@ def _ids(view: _View, owner: np.ndarray, parents: list[str], kind: str) -> list[
     return out
 
 
-def _preferred(rids: list, owner: np.ndarray, preferred: list) -> np.ndarray:
+def _preferred(rids: list, owner: np.ndarray, preferred) -> np.ndarray:
     return np.array(
         [
             preferred[o] != "" and r == preferred[o]
@@ -339,7 +341,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
 
     # Events.
     first = _View(s, descriptions.cls, np.where(n_desc > 0, s_desc, -1))
-    o = {
+    o: dict[str, Any] = {
         "event_id": keys,
         "source_id": source,
         "event_type": events.texts("event_type"),
@@ -369,7 +371,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     # Origins.
     ids = [keys[i] for i in origin_owner.tolist()]
     orids = rids["origins"]
-    o = {
+    o: dict[str, Any] = {
         "event_id": ids,
         "resource_id": orids,
         "preferred": _preferred(
@@ -430,7 +432,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     # Arrivals, by origin.
     arrivals, a_owner = origins.items("arrivals")
     origin_ids = [orids[i] for i in a_owner.tolist()]
-    o = {
+    o: dict[str, Any] = {
         obj.ORIGIN_ROW: a_owner.astype(np.int64),
         "event_id": [ids[i] for i in a_owner.tolist()],
         "origin_id": origin_ids,
@@ -450,7 +452,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
 
     # Amplitudes.
     amps, owner = kids["amplitudes"]
-    o = {
+    o: dict[str, Any] = {
         "event_id": [keys[i] for i in owner.tolist()],
         "resource_id": rids["amplitudes"],
         "generic_amplitude": amps.floats("generic_amplitude"),
@@ -479,7 +481,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
 
     # Focal mechanisms.
     fids = rids["focal_mechanisms"]
-    o = {
+    o: dict[str, Any] = {
         "event_id": [keys[i] for i in fm_owner.tolist()],
         "resource_id": fids,
         "preferred": _preferred(
@@ -524,7 +526,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
 
     # Magnitudes.
     mids = rids["magnitudes"]
-    o = {
+    o: dict[str, Any] = {
         "event_id": [keys[i] for i in mag_owner.tolist()],
         "resource_id": mids,
         "preferred": _preferred(

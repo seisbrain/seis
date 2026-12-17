@@ -159,9 +159,13 @@ fn scan(text: &str) -> Result<Scanned> {
         .iter()
         .map(|b| (b.prefix.clone(), b.uri.clone()))
         .collect();
+    let bed = format!("{BED_NS_PREFIX}{}", &root_ns[QUAKEML_NS_PREFIX.len()..]);
     let mut catalog = Dom::new();
     let mut catalog_root = None;
     let mut events = Vec::new();
+    // (Events outside the QuakeML namespaces, which ObsPy also keeps in the
+    // catalog's extra: their ranges and places among its children.)
+    let mut also_extra = Vec::new();
     let mut bindings = None;
     if !root.empty {
         let mut first_ns: Option<String> = None;
@@ -180,7 +184,12 @@ fn scan(text: &str) -> Result<Scanned> {
                                 bindings = Some(x.outer_bindings().to_vec());
                             }
                             x.skip_raw(child)?;
-                            events.push(child.start..x.position());
+                            let span = child.start..x.position();
+                            if default != root_ns && default != bed {
+                                let at = dom.node(parent).children.len();
+                                also_extra.push((span.clone(), at));
+                            }
+                            events.push(span);
                             Ok(true)
                         })?;
                         catalog_root = Some(i);
@@ -223,13 +232,24 @@ fn scan(text: &str) -> Result<Scanned> {
     }
     let catalog_root =
         catalog_root.ok_or_else(|| not_quakeml(root.start, "no eventParameters element"))?;
+    let bindings = bindings.unwrap_or_default();
+    for (k, (span, at)) in also_extra.into_iter().enumerate() {
+        let mut x = Xml::new(&text[span.clone()], span.start, bindings.clone());
+        let Tok::Start(e) = x.token()? else {
+            unreachable!("an event's range starts with its start tag")
+        };
+        catalog.read(&mut x, e, Some(catalog_root), |_, _, _, _| Ok(false))?;
+        let children = &mut catalog.nodes[catalog_root as usize].children;
+        let node = children.pop().expect("the event just read");
+        children.insert(at + k, node);
+    }
     Ok(Scanned {
         root_ns,
         nsmap,
         catalog,
         catalog_root,
         events,
-        bindings: bindings.unwrap_or_default(),
+        bindings,
     })
 }
 
@@ -408,6 +428,8 @@ impl<'a> Reader<'a> {
                     Some(el) => Some(self.object(Cls::WaveformStreamId, el)?),
                     None => None,
                 }),
+                // (The catalog's events are read from their ranges; set later.)
+                Kind::List(Cls::Event) => Value::List((0, 0)),
                 Kind::List(child) => Value::List(self.list(child, node, field.tag)?),
                 Kind::WaveformIds => {
                     Value::List(self.list(Cls::WaveformStreamId, node, field.tag)?)

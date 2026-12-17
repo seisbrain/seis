@@ -7,7 +7,7 @@ Background on `seis.locate.nonlinloc`: where it comes from, how it was made and 
 
 ## Based on
 
-NonLinLoc 7.1.07 by Anthony Lomax and contributors [@lomax2000; @lomax2009]: Vel2Grid for 1D layered models, Grid2Time for travel-time and take-off angle grids, and NLLoc for the oct-tree and grid searches, with the NonLinLoc file formats (grid `.hdr`/`.buf`, `.scat`, `NLLOC_OBS`, control files, hyp files). Grid2Time computes travel times with the finite-difference method of Podvin and Lecomte [@podvin1991].
+NonLinLoc 7.1.07 by Anthony Lomax and contributors [@lomax2000; @lomax2009; @lomax2014, the updated edition its author asks users to cite]: Vel2Grid for 1D layered models, Grid2Time for travel-time and take-off angle grids, and NLLoc for the oct-tree and grid searches, with the NonLinLoc file formats (grid `.hdr`/`.buf`, `.scat`, `NLLOC_OBS`, control files, hyp files). Grid2Time computes travel times with the finite-difference method of Podvin and Lecomte [@podvin1991].
 
 ## Method
 

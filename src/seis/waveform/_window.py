@@ -20,6 +20,7 @@ from obspy import UTCDateTime
 from obspy.core.util import AttribDict
 
 from seis._seis import xcorr as _xcorr
+from seis.citations import cite
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
@@ -69,6 +70,7 @@ def _origin_ns(tr: obspy.Trace) -> int:
     return tr.stats.starttime.ns
 
 
+@cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
 def cluster_arrays(
     data,
     sampling_rate,
@@ -170,6 +172,7 @@ def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
     return out
 
 
+@cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
 def cluster(
     stream,
     *,

@@ -26,7 +26,30 @@ The arguments are ObsPy's. The result is a new stream with read-only data; the i
 | `None` | each trace's `stats.response` |
 | a file name | `TypeError`: read it first with `seis.read_inventory(path)` |
 
-Every trace is checked before any is changed: a trace without a matching response raises `ValueError` naming it.
+Every trace is checked before any is changed: traces without a matching response raise one `ValueError` naming every such channel.
+
+### Leave out traces without a response
+
+A stream from a data centre often has channels the inventory lacks, or traces outside a channel's epoch. There is no option to skip them: select the traces first, so that what is left out is visible in your code.
+
+```{python}
+extra = st[0].copy()
+extra.stats.station = "XYZ"      # a station the inventory lacks
+mixed = st + seis.Stream([extra])
+
+
+def in_inventory(tr):
+    s = tr.stats
+    found = inv.select(network=s.network, station=s.station, location=s.location,
+                       channel=s.channel, time=s.starttime)
+    return len(found) > 0
+
+
+kept = seis.Stream([tr for tr in mixed if in_inventory(tr)])
+print(f"{len(mixed) - len(kept)} trace(s) left out:",
+      [tr.id for tr in mixed if not in_inventory(tr)])
+out = kept.remove_response(inv, output="VEL", water_level=60)
+```
 
 ## Read StationXML
 

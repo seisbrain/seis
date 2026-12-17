@@ -270,6 +270,25 @@ def test_missing_and_wrong_responses():
         s[1].remove_response(late)
 
 
+def test_missing_responses_are_all_named():
+    """One error names every channel without a response, each once (Green
+    River case study: fixing them one error at a time), with the way out."""
+    rs = [seismometer(1500.0), seismometer(1600.0), seismometer(1700.0)]
+    st = stream_of(rs)
+    inv = inventory_of(st[:1], rs[:1])
+    s = aw.from_obspy(st + st[1:2].copy())
+    with pytest.raises(ValueError) as err:
+        s.remove_response(inv)
+    message = str(err.value)
+    assert message.startswith(
+        f"No matching response information found for 2 channels ({s[1].id} at "
+    )
+    assert message.count(s[1].id) == 1 and s[2].id in message
+    assert "inventory.select(...)" in message
+    with pytest.raises(ValueError, match=r"^3 channels \(.*\): No response"):
+        s.remove_response()
+
+
 def test_several_matches_use_the_first():
     rs = [seismometer(1500.0)]
     st = stream_of(rs)

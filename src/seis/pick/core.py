@@ -26,6 +26,7 @@ from seis.pick._warnings import (
 )
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
+from seis.waveform._core import _derive
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
 """
@@ -924,7 +925,7 @@ def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
     if max(starts) - min(starts) > tolerance:
         return None
     npts = min(tr.stats.npts for tr in st)
-    return [type(tr)(data=tr.data[:npts], header=tr.stats) for tr in st]
+    return [_derive(tr, tr.data[:npts]) for tr in st]
 
 
 def ar_aic(stream, **params) -> pd.DataFrame:

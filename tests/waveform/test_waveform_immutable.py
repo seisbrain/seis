@@ -333,6 +333,7 @@ def test_new_streams_have_their_own_headers():
     news = (st.reverse(), st.sort(), st.append(st[0]), st.copy(), st[:2], st + st)
     for out in (*news, st.select(component="Z")):
         assert frozen(out[0].stats)
+        assert all(a.stats is not b.stats for a in out for b in st)
         new = Trace(data=np.zeros(3), header=out[0].stats)
         assert new.stats.npts == 3 and frozen(new.stats)
         assert out[0].stats.npts == 3000
@@ -544,6 +545,13 @@ def test_new_data_makes_a_new_trace():
     assert Trace(np.zeros(3), {"npts": 5}).stats.npts == 3
     assert Trace(header={"npts": 5}).stats.npts == 5
     assert Trace(np.array([]), tr.stats).stats.npts == 10
+    assert Trace(np.zeros(3), {"npts": None}).stats.npts == 3  # a stale npts
+    # the sampling rate is kept, not recomputed from delta
+    rate = Trace(np.ones(20), {"sampling_rate": 49.0})
+    assert Trace(np.ones(3), rate.stats).stats.sampling_rate == 49.0
+    # values deepcopy cannot copy are fine
+    raw = Trace(np.ones(5), {"raw": memoryview(b"metadata")})
+    assert bytes(Trace(np.ones(3), raw.stats).stats.raw) == b"metadata"
 
 
 def test_obspy_code_still_sets_stats():

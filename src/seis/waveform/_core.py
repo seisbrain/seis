@@ -1697,14 +1697,21 @@ class Trace(obspy.Trace):
     # read-only data, copies
 
     def __init__(self, data=None, header=None):
-        super().__init__(np.array([]) if data is None else data, header)
-        # ObsPy stores the data without __setattr__, keeping the header's
-        # npts; it is the data's length (a header-only trace, with no
-        # data, keeps it), so Trace(data=x, header=tr.stats) is consistent.
-        size = self.data.size
-        if size and size != self.stats.npts:
-            stats = _replaced(self.stats, {"npts": size})
-            object.__setattr__(self, "stats", stats)
+        data = np.array([]) if data is None else data
+        if header is not None:
+            # ObsPy keeps the header's npts: it is the data's length (a
+            # header-only trace, with no data, keeps it), so that
+            # Trace(data=x, header=tr.stats) is consistent. Another trace's
+            # stats give their sampling rate, not 1 / delta (49 Hz would
+            # become 49.00000000000001).
+            fields = dict(header)
+            if isinstance(header, Stats):
+                del fields["delta"]
+            if isinstance(data, np.ndarray) and data.size:
+                fields["npts"] = data.size
+            header = fields
+        super().__init__(data, header)
+        # (ObsPy stores the data without __setattr__.)
         object.__setattr__(self, "data", _read_only(self.data))
 
     def __setattr__(self, key, value):

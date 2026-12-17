@@ -13,6 +13,8 @@ import numpy as np
 import obspy
 from obspy.core.event import Event
 
+from seis.citations import cite
+
 #: The named source time functions (``"step"`` and those with a duration).
 SHAPES = ("step", "triangle", "boxcar", "brune")
 
@@ -123,6 +125,7 @@ def _finite(value, name: str) -> float:
     return out
 
 
+@cite("brune1970")
 def source(
     latitude: float,
     longitude: float,

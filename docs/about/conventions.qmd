@@ -26,7 +26,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 : {tbl-colwidths="[18,10,30,24,18]"}
 
-- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry and the columns seis returns.
+- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry, the columns of the shared tables and the arrays the programs return.
 - **Docstrings state the unit** of every physical quantity they take or return: `max_distance : float` "(m)".
 - **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` is in degrees and a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
 - **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
@@ -165,7 +165,8 @@ This section applies from the first release of `seis.greens`, which is not in se
 | Basis components for layered models: `ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX` (strike-slip, dip-slip, 45° dip-slip, explosion) and the forces `ZVF RVF ZHF RHF THF` | |
 | Components ZRT as [above](#components-and-polarity): Z up, R away from the source, T 90° clockwise from R seen from above | |
 | 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
-| Forces in N, components east, north, up | |
+| 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame | |
+| Forces in N, components east, north, up | `force=(0.0, 0.0, -1e9)`: 1e9 N downward |
 
 ## Where other conventions apply {#compat}
 

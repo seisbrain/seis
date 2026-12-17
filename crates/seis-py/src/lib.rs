@@ -66,6 +66,7 @@ mod dvv;
 mod greens;
 mod growclust;
 mod hash;
+mod hspec96;
 mod hypodd;
 mod hypoinverse;
 mod nonlinloc;
@@ -104,6 +105,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "greens", greens::register)?;
     add_submodule(m, "growclust", growclust::register)?;
     add_submodule(m, "hash", hash::register)?;
+    add_submodule(m, "hspec96", hspec96::register)?;
     add_submodule(m, "hypodd", hypodd::register)?;
     add_submodule(m, "hypoinverse", hypoinverse::register)?;
     add_submodule(m, "nonlinloc", nonlinloc::register)?;

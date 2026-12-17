@@ -200,10 +200,9 @@ def test_a_relocation_that_does_not_move_fails():
 
 def test_nan_results_fail():
     def nan_filter(self, *args, **kwargs):
-        out = self.copy()
-        for tr in out:
-            tr.data = np.full(tr.stats.npts, np.nan)
-        return out
+        return wf.Stream(
+            [wf.Trace(np.full(tr.stats.npts, np.nan), tr.stats) for tr in self]
+        )
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(wf.Stream, "filter", nan_filter)

@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use crate::basis::{COMPONENTS, Force, N_SLOTS, Tensor, Weights, force_weights, moment_weights};
 use crate::basis::{ne_to_rt, rt_to_ne};
 use crate::error::{Result, finite, invalid};
-use crate::resample::{Extended, WHOLE, add_shifted, resample};
+use crate::resample::{Extended, LEAD, WHOLE, add_shifted, resample};
 
 /// The most samples of one output trace (bounds memory).
 pub const MAX_SAMPLES: usize = 1 << 28;
@@ -164,11 +164,17 @@ pub struct Interpolated {
     pub statics: [f64; N_SLOTS],
 }
 
-/// A node set at the output interval.
+/// A node set at the output interval. Where any set used is resampled,
+/// every set's traces have [`LEAD`] samples before their first (zeros
+/// where not resampled), so that they all start alike, at `t0 - lead`.
 struct Resampled<'s, 'a> {
     set: &'s NodeSet<'a>,
     /// (node, component, time) at the output interval, if resampled.
     data: Option<Array3<f64>>,
+    /// Samples before `t0`: [`LEAD`] or 0.
+    pad: usize,
+    /// Their duration (s).
+    lead: f64,
     /// Slot to component.
     component: [Option<usize>; N_SLOTS],
 }
@@ -177,14 +183,15 @@ impl Resampled<'_, '_> {
     fn len(&self) -> usize {
         match &self.data {
             Some(d) => d.shape()[2],
-            None => self.set.data.shape()[2],
+            None => self.set.data.shape()[2] + self.pad,
         }
     }
 
     fn sample(&self, node: usize, c: usize, k: usize) -> f64 {
         match &self.data {
             Some(d) => d[[node, c, k]],
-            None => f64::from(self.set.data[[node, c, k]]),
+            None if k < self.pad => 0.0,
+            None => f64::from(self.set.data[[node, c, k - self.pad]]),
         }
     }
 }
@@ -212,15 +219,39 @@ fn check_set(set: &NodeSet<'_>, i: usize) -> Result<()> {
     Ok(())
 }
 
-fn resampled<'s, 'a>(set: &'s NodeSet<'a>, dt: f64) -> Result<Resampled<'s, 'a>> {
+fn same_rate(set: &NodeSet<'_>, dt: f64) -> bool {
+    (set.dt / dt - 1.0).abs() < 1e-9
+}
+
+/// The sets at interval `dt` (those `used`; the others as they are).
+fn resample_sets<'s, 'a>(
+    sets: &'s [NodeSet<'a>],
+    used: &[bool],
+    dt: f64,
+) -> Result<Vec<Resampled<'s, 'a>>> {
+    let pad = if sets.iter().zip(used).any(|(s, &u)| u && !same_rate(s, dt)) {
+        LEAD
+    } else {
+        0
+    };
+    sets.iter()
+        .zip(used)
+        .map(|(s, &u)| resampled(s, if u { dt } else { s.dt }, pad))
+        .collect()
+}
+
+fn resampled<'s, 'a>(set: &'s NodeSet<'a>, dt: f64, pad: usize) -> Result<Resampled<'s, 'a>> {
     let mut component = [None; N_SLOTS];
     for (c, &s) in set.slots.iter().enumerate() {
         component[s].get_or_insert(c);
     }
-    if (set.dt / dt - 1.0).abs() < 1e-9 {
+    let lead = pad as f64 * dt;
+    if same_rate(set, dt) {
         return Ok(Resampled {
             set,
             data: None,
+            pad,
+            lead,
             component,
         });
     }
@@ -243,6 +274,8 @@ fn resampled<'s, 'a>(set: &'s NodeSet<'a>, dt: f64) -> Result<Resampled<'s, 'a>>
     Ok(Resampled {
         set,
         data: Some(data),
+        pad,
+        lead,
         component,
     })
 }
@@ -265,7 +298,7 @@ fn interpolate_resampled(sets: &[Resampled<'_, '_>], corners: &[Corner]) -> Resu
     check_corners(corners, sets)?;
     let t0 = corners
         .iter()
-        .map(|c| c.weight * sets[c.set].set.t0[c.node])
+        .map(|c| c.weight * (sets[c.set].set.t0[c.node] - sets[c.set].lead))
         .sum();
     let len = corners.iter().map(|c| sets[c.set].len()).max().unwrap_or(0);
     let mut traces: [Option<Vec<f64>>; N_SLOTS] = Default::default();
@@ -309,11 +342,7 @@ pub fn interpolate(sets: &[NodeSet<'_>], corners: &[Corner], dt: f64) -> Result<
     let used: Vec<bool> = (0..sets.len())
         .map(|i| corners.iter().any(|c| c.set == i))
         .collect();
-    let resampled = sets
-        .iter()
-        .zip(&used)
-        .map(|(s, &u)| resampled(s, if u { dt } else { s.dt }))
-        .collect::<Result<Vec<_>>>()?;
+    let resampled = resample_sets(sets, &used, dt)?;
     interpolate_resampled(&resampled, corners)
 }
 
@@ -542,11 +571,7 @@ pub fn synthesize(
     let used: Vec<bool> = (0..sets.len())
         .map(|i| pairs.iter().any(|p| p.corners.iter().any(|c| c.set == i)))
         .collect();
-    let resampled = sets
-        .iter()
-        .zip(&used)
-        .map(|(s, &u)| resampled(s, if u { dt } else { s.dt }))
-        .collect::<Result<Vec<_>>>()?;
+    let resampled = resample_sets(sets, &used, dt)?;
     groups
         .par_iter()
         .map(|g| group_output(&resampled, sources, pairs, g, dt, quantity, n))

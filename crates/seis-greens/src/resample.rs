@@ -21,6 +21,11 @@ pub const ANTI_ALIAS: f64 = 0.45;
 /// The order of the anti-alias filter.
 pub const ORDER: usize = 8;
 
+/// Samples of a resampled trace kept before its first input sample and
+/// after its last: the anti-alias filter and the interpolation spread an
+/// onset (and the last arrivals) to both sides.
+pub const LEAD: usize = 10;
+
 /// Offsets closer than this (in samples) to a whole number of samples are
 /// taken as whole: no interpolation.
 pub const WHOLE: f64 = 1e-6;
@@ -78,8 +83,9 @@ pub fn lanczos(u: f64) -> f64 {
     a * p.sin() * (p / a).sin() / (p * p)
 }
 
-/// A trace of interval `dt_in` at interval `dt_out` from the same first
-/// sample, through its last sample's time.
+/// A trace of interval `dt_in` at interval `dt_out`, from [`LEAD`] new
+/// samples before its first sample to [`LEAD`] after its last sample's
+/// time.
 pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<f64>> {
     if !(dt_in.is_finite() && dt_in > 0.0 && dt_out.is_finite() && dt_out > 0.0) {
         return Err(invalid("sampling intervals must be positive and finite"));
@@ -88,13 +94,17 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
         return Ok(Vec::new());
     }
     let ratio = dt_out / dt_in;
-    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() as usize + 1;
+    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() as usize + 1 + LEAD;
+    let at = |m: usize| (m as f64 - LEAD as f64) * ratio;
     if (ratio - 1.0).abs() < 1e-12 {
-        return Ok(data.to_vec());
+        let mut out = vec![0.0; LEAD];
+        out.extend_from_slice(data);
+        out.extend(std::iter::repeat_n(last, LEAD));
+        return Ok(out);
     }
     if ratio < 1.0 {
         let x = Extended { data, last };
-        return Ok((0..n).map(|m| x.interpolate(m as f64 * ratio)).collect());
+        return Ok((0..n + LEAD).map(|m| x.interpolate(at(m))).collect());
     }
     // Downsampling: pad with the extension, filter, interpolate.
     let spec = Butterworth {
@@ -105,7 +115,7 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
     let sos = design(&spec, 1.0 / dt_in)
         .map_err(|e| invalid(format!("anti-alias filter: {e}")))?
         .sos;
-    let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A;
+    let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A + 2 * LEAD * ratio.ceil() as usize;
     let mut padded = vec![0.0; pad];
     padded.extend_from_slice(data);
     padded.extend(std::iter::repeat_n(last, pad));
@@ -114,8 +124,8 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<
         data: &padded,
         last,
     };
-    Ok((0..n)
-        .map(|m| x.interpolate(pad as f64 + m as f64 * ratio))
+    Ok((0..n + LEAD)
+        .map(|m| x.interpolate(pad as f64 + at(m)))
         .collect())
 }
 
@@ -177,7 +187,10 @@ mod tests {
     #[test]
     fn same_rate_is_a_copy() {
         let d = sampled(0.1, 50);
-        assert_eq!(resample(&d, 2.0, 0.1, 0.1).unwrap(), d);
+        let same = resample(&d, 2.0, 0.1, 0.1).unwrap();
+        assert_eq!(same[LEAD..LEAD + 50], d[..]);
+        assert_eq!(same.len(), 50 + 2 * LEAD);
+        assert!(same[..LEAD].iter().all(|v| *v == 0.0));
         assert!(resample(&[], 0.0, 0.1, 0.2).unwrap().is_empty());
         assert!(resample(&d, 2.0, 0.0, 0.2).is_err());
     }
@@ -186,14 +199,15 @@ mod tests {
     fn up_and_down() {
         let fine = sampled(0.01, 501);
         let coarse = resample(&fine, 2.0, 0.01, 0.05).unwrap();
-        assert_eq!(coarse.len(), 101);
+        assert_eq!(coarse.len(), 101 + 2 * LEAD);
         let want = sampled(0.05, 101);
-        for (a, b) in coarse.iter().zip(&want) {
+        assert!(coarse[..LEAD].iter().all(|v| v.abs() < 2e-3));
+        for (a, b) in coarse[LEAD..].iter().zip(&want) {
             assert_relative_eq!(a, b, epsilon = 2e-3);
         }
         let back = resample(&want, 2.0, 0.05, 0.01).unwrap();
-        assert_eq!(back.len(), 501);
-        for (a, b) in back.iter().zip(&fine) {
+        assert_eq!(back.len(), 501 + 2 * LEAD);
+        for (a, b) in back[LEAD..].iter().zip(&fine) {
             assert_relative_eq!(a, b, epsilon = 5e-3);
         }
         // The static value holds at the end.

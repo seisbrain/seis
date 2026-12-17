@@ -922,12 +922,13 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
     polarities are almost all of one sign (`ONE_SIGN_SHARE`), or whose
     rays (unperturbed) span less than `NARROW_RING` degrees of takeoff.
     """
-    event, obs = out["used_event"], out["used_observation"]
-    takeoff = out["used_takeoff"]
-    sign = polarity[obs]
+    order = np.argsort(out["used_event"], kind="stable")
+    event = out["used_event"][order]
+    takeoff = out["used_takeoff"][order]
+    sign = polarity[out["used_observation"][order]]
     one_sign, ring = [], []
     for i in np.flatnonzero(out["status"] == 0):
-        rows = event == i
+        rows = slice(*np.searchsorted(event, [i, i + 1]))
         p = sign[rows][sign[rows] != 0]
         down = int((p < 0).sum())
         if len(p) and max(down, len(p) - down) >= ONE_SIGN_SHARE * len(p):

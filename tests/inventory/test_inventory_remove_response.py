@@ -254,15 +254,13 @@ def test_missing_and_wrong_responses():
         s.remove_sensitivity(inv)
     with pytest.raises(ValueError, match="No response information found"):
         s.remove_response()
-    s[0].stats.response = "not a response"
     with pytest.raises(TypeError, match="must be of type"):
-        s[0].remove_response()
+        s[0].replace_stats(response="not a response").remove_response()
     # Nothing changed before the errors.
     for tr, b in zip(s, before, strict=True):
         np.testing.assert_array_equal(tr.data, b)
     # Odd ids never match; outside the epoch either.
-    odd = s[1].copy()
-    odd.stats.location = "A.B"
+    odd = s[1].replace_stats(location="A.B")
     with pytest.raises(ValueError, match="No matching response"):
         odd.remove_response(inventory_of(st, rs))
     late = inventory_of(st, rs, start=T0 + 10)
@@ -354,8 +352,7 @@ def test_a_failing_fallback_does_not_modify_the_inventory():
     inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
     before = pickle.dumps(inv)
     st = aw.from_obspy(polynomial_stream())
-    other = st[0].copy()
-    other.stats.station = "NONE"
+    other = st[0].replace_stats(station="NONE")
     st = st.append(other)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

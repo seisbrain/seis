@@ -72,9 +72,8 @@ def test_zero_lag_after_the_start():
     pad = np.zeros(100)  # 5 s at 20 Hz
 
     def early(tr):
-        out = tr.copy()
+        out = tr.replace_stats(starttime=tr.stats.starttime - 5.0)
         out.data = np.concatenate([pad, tr.data])
-        out.stats.starttime -= 5.0
         return out
 
     shifted = wf.stretching(
@@ -95,7 +94,9 @@ def test_zero_lag_after_the_start():
 
 def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
     reference, current = examples.make_dvv_pair(dvv=[0.002, 0.002, 0.002, 0.002])
-    current[1].stats.sampling_rate = 40.0
+    current = wf.Stream(
+        [current[0], current[1].replace_stats(sampling_rate=40.0), *current[2:]]
+    )
     current[2].data = current[2].data[:-1]
     masked = np.ma.masked_array(
         current[3].data, mask=np.zeros(len(current[3].data), bool)
@@ -130,8 +131,7 @@ def test_errors():
         _run("wcc", reference, current, zero_lag="middle")
     with pytest.raises(ValueError, match="zero_lag must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
-    still = reference.copy()
-    still.stats.sampling_rate = 0.0
+    still = reference.replace_stats(sampling_rate=0.0)
     with pytest.raises(ValueError, match="sampling rate must be positive"):
         _run("wcc", still, current, zero_lag="center")
     with pytest.raises(ValueError, match="n_stretch must be in"):

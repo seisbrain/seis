@@ -46,6 +46,10 @@ __getattr__, __dir__ = _lazy.attributes(
     __name__, globals(), modules=("hspec96", "wholespace")
 )
 
+# The moment-tensor and force representation (Aki & Richards) and the
+# basis of ten moment-tensor Green's functions combined by azimuth.
+__cite__ = ("aki2002", "minson2008")
+
 __all__ = [
     "CONVENTIONS",
     "DEFAULTS",

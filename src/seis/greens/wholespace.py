@@ -18,6 +18,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from seis.citations import cite
 from seis.greens._engine import rate_groups
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
 
@@ -42,6 +43,7 @@ def _axis(values, name: str) -> np.ndarray:
     return arr
 
 
+@cite("aki2002")
 def compute_arrays(
     *,
     vp: float,
@@ -127,6 +129,7 @@ def compute_arrays(
     }
 
 
+@cite("aki2002")
 def compute(
     *,
     vp: float,

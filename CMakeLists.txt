@@ -14,6 +14,8 @@ option(SEIS_CPS "Build hprep96, hspec96 and hpulse96 (Computer Programs in Seism
 # repository and built only on request. Wheels built with this option must
 # not be redistributed.
 option(SEIS_HYPODD "Fetch and build HypoDD (local use only)" OFF)
+# ISOLA (CC BY 4.0) is fetched from Zenodo for the oracle tests only.
+option(SEIS_ISOLA "Fetch and build ISOLA (oracle tests)" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -38,4 +40,7 @@ if(SEIS_CPS)
 endif()
 if(SEIS_HYPODD)
   add_subdirectory(cmake/hypodd)
+endif()
+if(SEIS_ISOLA)
+  add_subdirectory(cmake/isola)
 endif()

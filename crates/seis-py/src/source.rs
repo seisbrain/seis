@@ -610,37 +610,6 @@ fn decompose_moment_tensors<'py>(
     Ok(out.into_dict())
 }
 
-/// Moment tensors (rows of ``Mrr..Mtp``, N·m) of double couples:
-/// ``strike``, ``dip``, ``rake`` (degrees) and ``scalar_moment`` (N·m),
-/// broadcast.
-#[pyfunction]
-fn double_couple_tensors<'py>(
-    py: Python<'py>,
-    strike: &Bound<'py, PyAny>,
-    dip: &Bound<'py, PyAny>,
-    rake: &Bound<'py, PyAny>,
-    scalar_moment: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyDict>> {
-    use seis_source::tensor::tensor_from_plane;
-    let inputs = [
-        (strike, "strike"),
-        (dip, "dip"),
-        (rake, "rake"),
-        (scalar_moment, "scalar_moment"),
-    ];
-    let out = Columns::new(py);
-    for (k, name) in ["mrr", "mtt", "mpp", "mrt", "mrp", "mtp"]
-        .into_iter()
-        .enumerate()
-    {
-        let col = elementwise(py, inputs, move |[s, d, r, m]| {
-            tensor_from_plane(s, d, r, m)[k]
-        })?;
-        out.put_value(name, col)?;
-    }
-    Ok(out.into_dict())
-}
-
 /// Moment magnitude of seismic moments (N·m), IASPEI (2013).
 #[pyfunction]
 fn moment_magnitude<'py>(
@@ -779,7 +748,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         spectra, fit_spectra, summarize, peaks, horizontals, wood_anderson, local_magnitudes,
         moment_magnitude, seismic_moment, energy_magnitude, source_magnitude, local_magnitude,
         radiation_pattern, check_spectra_params, check_fit_params, check_local_params,
-        decompose_moment_tensors, double_couple_tensors,
+        decompose_moment_tensors,
     );
     let py = m.py();
     m.add("DEFAULTS", defaults(py)?)?;

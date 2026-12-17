@@ -71,6 +71,7 @@ NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
 'seis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
 """
 
+from seis.greens._io import read_greens, write_greens
 from seis.io._api import (
     as_velocity_model,
     detect_format,
@@ -85,7 +86,6 @@ from seis.io._api import (
     write_stations,
     write_velocity_model,
 )
-from seis.greens._io import read_greens, write_greens
 from seis.io._format import KINDS, FormatError
 from seis.io._ids import number_events
 from seis.io._registry import formats

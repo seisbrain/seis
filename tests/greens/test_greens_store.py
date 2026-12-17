@@ -106,7 +106,11 @@ def test_block_structure_problems():
     with pytest.raises(ValueError, match="static must have dims"):
         _store(b.assign_coords(static=(greens.LAYERED_DIMS[:3], np.zeros((2, 1, 3)))))
     with pytest.raises(ValueError, match="no quantity"):
-        _store(b.drop_attrs().assign_attrs(geometry="layered", max_frequency=2.0, source="step"))
+        _store(
+            b.drop_attrs().assign_attrs(
+                geometry="layered", max_frequency=2.0, source="step"
+            )
+        )
     with pytest.raises(ValueError, match="quantity must be"):
         _store(b.assign_attrs(quantity="velocity"))
     with pytest.raises(ValueError, match="source must be"):
@@ -142,7 +146,11 @@ def test_3d_blocks_are_validated():
         greens.check(_store(block_3d()))
     with pytest.raises(ValueError, match="3D stores are not implemented"):
         greens.seismograms_arrays(
-            s, source_depth=0.0, receiver_depth=0.0, distance=0.0, azimuth=0.0,
+            s,
+            source_depth=0.0,
+            receiver_depth=0.0,
+            distance=0.0,
+            azimuth=0.0,
             moment_tensor=[1.0] * 6,
         )
 
@@ -192,8 +200,14 @@ def test_store_id_is_stable():
 def test_model_table():
     b = _block()
     model = pd.DataFrame(
-        {"top": [0.0, 1000.0], "vp": [5000.0, 6000.0], "vs": [2900.0, 3500.0],
-         "density": [2600.0, 2700.0], "qp": [200.0, 400.0], "qs": [100.0, 200.0]}
+        {
+            "top": [0.0, 1000.0],
+            "vp": [5000.0, 6000.0],
+            "vs": [2900.0, 3500.0],
+            "density": [2600.0, 2700.0],
+            "qp": [200.0, 400.0],
+            "qs": [100.0, 200.0],
+        }
     )
     s = _store(b, model=model)
     pd.testing.assert_frame_equal(s.model, model)
@@ -302,7 +316,9 @@ def test_to_xarray():
     c = small_store(distances=[0.0, 1000.0], duration=2.0)
     with pytest.raises(ValueError, match="uniform"):
         greens.concat([a, c]).to_xarray()
-    holes = greens.concat([a, small_store(distances=[2000.0], source_depths=[3000.0], duration=1.0)])
+    holes = greens.concat(
+        [a, small_store(distances=[2000.0], source_depths=[3000.0], duration=1.0)]
+    )
     with pytest.raises(ValueError, match="tile"):
         holes.to_xarray()
     with pytest.raises(ValueError, match="tile"):
@@ -322,7 +338,9 @@ def test_check_finds_problems():
     with pytest.raises(ValueError, match="t0 must be finite"):
         greens.check(greens.Store([nan_t0], engine="x"))
     parts = (s._handles, s._index, dict(s.manifest), s._model)
-    wrong = greens.Store._from_parts(parts[0], parts[1].assign(distance_max=1.0), *parts[2:])
+    wrong = greens.Store._from_parts(
+        parts[0], parts[1].assign(distance_max=1.0), *parts[2:]
+    )
     with pytest.raises(ValueError, match="index does not describe"):
         greens.check(wrong)
     for key, value, message in [
@@ -340,7 +358,9 @@ def test_check_finds_problems():
     )
     with pytest.raises(ValueError, match="dims"):
         greens.check(unstructured)
-    wide = greens.Store._from_parts([b.astype(np.float64)], parts[1], parts[2], parts[3])
+    wide = greens.Store._from_parts(
+        [b.astype(np.float64)], parts[1], parts[2], parts[3]
+    )
     with pytest.raises(ValueError, match="float32"):
         greens.check(wide)
     empty = s.select(distance=(9e9, 9e9))

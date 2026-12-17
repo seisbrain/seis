@@ -60,19 +60,35 @@ def test_source_checks():
         ({"source_time_function": "triangle"}, "positive duration"),
         ({"source_time_function": "boxcar", "duration": -1.0}, "positive duration"),
         ({"source_time_function": [1.0, 1.0]}, "sampling_rate"),
-        ({"source_time_function": [1.0], "sampling_rate": 1.0, "duration": 1.0}, "no duration"),
+        (
+            {"source_time_function": [1.0], "sampling_rate": 1.0, "duration": 1.0},
+            "no duration",
+        ),
         ({"source_time_function": [1.0, 1.0], "sampling_rate": 1.0}, "unit area"),
         ({"source_time_function": [[1.0]], "sampling_rate": 1.0}, "shape"),
         ({"sampling_rate": 0.0}, "positive"),
         ({"force": np.ones((4, 3))}, "force history needs"),
     ]
     for change, message in bad:
-        args = {"latitude": 0.0, "longitude": 0.0, "depth": 0.0, "time": T,
-                "moment_tensor": [1.0] * 6, **change}
+        args = {
+            "latitude": 0.0,
+            "longitude": 0.0,
+            "depth": 0.0,
+            "time": T,
+            "moment_tensor": [1.0] * 6,
+            **change,
+        }
         with pytest.raises(ValueError, match=message):
             greens.source(**args)
-    rate = greens.source(0, 0, 0, T, moment_tensor=[1.0] * 6,
-                         source_time_function=[0.5, 0.5], sampling_rate=1.0)
+    rate = greens.source(
+        0,
+        0,
+        0,
+        T,
+        moment_tensor=[1.0] * 6,
+        source_time_function=[0.5, 0.5],
+        sampling_rate=1.0,
+    )
     assert rate.stf_duration() == 2.0
 
 
@@ -87,19 +103,34 @@ def _event(**kw):
 
 def test_event_sources():
     mt = [1e15, -2e15, 1e15, 3e14, -1e14, 2e14]
-    tensor = Tensor(m_rr=mt[0], m_tt=mt[1], m_pp=mt[2], m_rt=mt[3], m_rp=mt[4], m_tp=mt[5])
+    tensor = Tensor(
+        m_rr=mt[0], m_tt=mt[1], m_pp=mt[2], m_rt=mt[3], m_rp=mt[4], m_tp=mt[5]
+    )
     stf = SourceTimeFunction(type="triangle", duration=2.0)
-    ev = _event(focal_mechanisms=[FocalMechanism(
-        moment_tensor=MomentTensor(tensor=tensor, source_time_function=stf))])
+    ev = _event(
+        focal_mechanisms=[
+            FocalMechanism(
+                moment_tensor=MomentTensor(tensor=tensor, source_time_function=stf)
+            )
+        ]
+    )
     s = event_source(ev)
     np.testing.assert_array_equal(s.moment_tensor, mt)
     assert (s.source_time_function, s.duration) == ("triangle", 2.0)
     box = SourceTimeFunction(type="box car", duration=1.0)
-    ev = _event(focal_mechanisms=[FocalMechanism(
-        moment_tensor=MomentTensor(tensor=tensor, source_time_function=box))])
+    ev = _event(
+        focal_mechanisms=[
+            FocalMechanism(
+                moment_tensor=MomentTensor(tensor=tensor, source_time_function=box)
+            )
+        ]
+    )
     assert event_source(ev).source_time_function == "boxcar"
     planes = NodalPlanes(nodal_plane_1=NodalPlane(strike=30.0, dip=60.0, rake=90.0))
-    ml, mw = Magnitude(mag=4.0, magnitude_type="ML"), Magnitude(mag=5.0, magnitude_type="Mw")
+    ml, mw = (
+        Magnitude(mag=4.0, magnitude_type="ML"),
+        Magnitude(mag=5.0, magnitude_type="Mw"),
+    )
     ev = _event(
         focal_mechanisms=[FocalMechanism(nodal_planes=planes)],
         magnitudes=[Magnitude(), ml, mw],
@@ -107,16 +138,26 @@ def test_event_sources():
     )
     s = event_source(ev)
     m0 = 10 ** (1.5 * 5.0 + 9.1)
-    np.testing.assert_allclose(s.moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, m0))
-    ev = _event(focal_mechanisms=[FocalMechanism(
-        nodal_planes=planes, moment_tensor=MomentTensor(scalar_moment=1e16))])
+    np.testing.assert_allclose(
+        s.moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, m0)
+    )
+    ev = _event(
+        focal_mechanisms=[
+            FocalMechanism(
+                nodal_planes=planes, moment_tensor=MomentTensor(scalar_moment=1e16)
+            )
+        ]
+    )
     np.testing.assert_allclose(
         event_source(ev).moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, 1e16)
     )
     for bad, message in [
         (Event(), "no origin"),
         (_event(), "no focal mechanism"),
-        (_event(focal_mechanisms=[FocalMechanism(nodal_planes=planes)]), "no moment tensor"),
+        (
+            _event(focal_mechanisms=[FocalMechanism(nodal_planes=planes)]),
+            "no moment tensor",
+        ),
     ]:
         with pytest.raises(ValueError, match=message):
             event_source(bad)
@@ -141,7 +182,9 @@ def test_double_couple_tensor():
 
 def test_event_seismograms_equal_source_seismograms():
     tensor = Tensor(m_rr=1e15, m_tt=-1e15, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)
-    ev = _event(focal_mechanisms=[FocalMechanism(moment_tensor=MomentTensor(tensor=tensor))])
+    ev = _event(
+        focal_mechanisms=[FocalMechanism(moment_tensor=MomentTensor(tensor=tensor))]
+    )
     src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     sta = stations([0.01], [0.0])
     with warnings.catch_warnings():
@@ -162,11 +205,20 @@ def test_source_time_functions_and_forces():
     ref = _rows(store, source_time_function="boxcar", duration=0.04)
     np.testing.assert_allclose(out["data"], ref["data"], atol=1e-30)
     brune = _rows(store, source_time_function="brune", duration=1.0)
-    np.testing.assert_allclose(brune["data"][0, :, -1], ref["data"][0, :, -1], rtol=1e-9)
+    np.testing.assert_allclose(
+        brune["data"][0, :, -1], ref["data"][0, :, -1], rtol=1e-9
+    )
     history = np.array([[0.0, 0.0, 0.0], [1e9, 2e9, 3e9]])
     src = greens.source(0.0, 0.0, 3000.0, T, force=history, sampling_rate=50.0)
-    ramp = greens.source(0.0, 0.0, 3000.0, T, force=[1e9, 2e9, 3e9],
-                         source_time_function="boxcar", duration=0.02)
+    ramp = greens.source(
+        0.0,
+        0.0,
+        3000.0,
+        T,
+        force=[1e9, 2e9, 3e9],
+        source_time_function="boxcar",
+        duration=0.02,
+    )
     sta = stations([0.018], [0.0])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.GreensWarning)
@@ -178,7 +230,11 @@ def test_source_time_functions_and_forces():
 
 def test_options_and_errors():
     store = small_store()
-    for key, value in [("quantity", "strain"), ("components", "ENZ"), ("interpolation", "cubic")]:
+    for key, value in [
+        ("quantity", "strain"),
+        ("components", "ENZ"),
+        ("interpolation", "cubic"),
+    ]:
         with pytest.raises(ValueError, match=key):
             _rows(store, **{key: value})
     with pytest.raises(ValueError, match="sampling_rate must be positive"):
@@ -209,8 +265,14 @@ def test_options_and_errors():
         greens.seismograms(store, src, sta.iloc[:0])
     with pytest.raises(ValueError, match="finite latitudes"):
         greens.seismograms(store, src, sta.assign(latitude=np.nan))
-    st = greens.seismograms(store, src, sta, receiver_depth=0.0, channel_prefix="HX",
-                            interpolation="nearest")
+    st = greens.seismograms(
+        store,
+        src,
+        sta,
+        receiver_depth=0.0,
+        channel_prefix="HX",
+        interpolation="nearest",
+    )
     assert st[0].stats.channel == "HXZ"
     with pytest.raises(ValueError, match="outside"):
         greens.seismograms(store, src, sta, receiver_depth=10.0)
@@ -237,8 +299,13 @@ def test_warnings():
     with pytest.warns(greens.CoarseStoreWarning, match="quarter"):
         _rows(store, distance=1000.0, interpolation="linear")
     with pytest.warns(greens.CoarseStoreWarning):
-        _rows(store, distance=1000.0, interpolation="linear",
-              source_time_function="triangle", duration=1.0)
+        _rows(
+            store,
+            distance=1000.0,
+            interpolation="linear",
+            source_time_function="triangle",
+            duration=1.0,
+        )
     with pytest.warns(greens.ShortSourceWarning, match="shorter"):
         _rows(store, source_time_function="triangle", duration=0.05)
     with warnings.catch_warnings():
@@ -252,9 +319,15 @@ def test_warnings():
 
 def test_one_sample_stores_need_a_rate():
     b = greens.layered_block(
-        np.ones((1, 1, 2, 2, 1)), source_depths=[3000.0], receiver_depths=[0.0],
-        distances=[0.0, 1000.0], components=["ZEX", "REX"], dt=1.0, t0=np.zeros((1, 1, 2)),
-        static=np.ones((1, 1, 2, 2)), max_frequency=0.5,
+        np.ones((1, 1, 2, 2, 1)),
+        source_depths=[3000.0],
+        receiver_depths=[0.0],
+        distances=[0.0, 1000.0],
+        components=["ZEX", "REX"],
+        dt=1.0,
+        t0=np.zeros((1, 1, 2)),
+        static=np.ones((1, 1, 2, 2)),
+        max_frequency=0.5,
     )
     statics = greens.Store([b], engine="okada")
     iso = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
@@ -269,8 +342,12 @@ def test_one_sample_stores_need_a_rate():
 def _no_elements(store):
     b = store.blocks()[0].isel(component=[0])
     return greens.basis_seismograms_arrays(
-        greens.Store([b], engine="x"), source_depth=3000.0, receiver_depth=0.0,
-        distance=0.0, azimuth=0.0, sampling_rate=1.0,
+        greens.Store([b], engine="x"),
+        source_depth=3000.0,
+        receiver_depth=0.0,
+        distance=0.0,
+        azimuth=0.0,
+        sampling_rate=1.0,
     )
 
 
@@ -283,8 +360,12 @@ def test_gaps_between_blocks():
         warnings.simplefilter("ignore", greens.CoarseStoreWarning)
         # Between the blocks: corners from both.
         out = _rows(joined, distance=1500.0, interpolation="linear")
-        both = _rows(greens.concat([a, b]).select(), distance=[1000.0, 2000.0],
-                     interpolation="nearest", group=[0, 0])
+        both = _rows(
+            greens.concat([a, b]).select(),
+            distance=[1000.0, 2000.0],
+            interpolation="nearest",
+            group=[0, 0],
+        )
     assert out["n"][0] > 0
     assert both["data"].shape[0] == 1
     # A gap where a node is missing.
@@ -300,13 +381,16 @@ def test_basis_options():
     with pytest.raises(ValueError, match="elements"):
         greens.basis_seismograms(store, (0.0, 0.0, 3000.0), sta, elements=["Mxx"])
     with pytest.raises(ValueError, match="elements"):
-        greens.basis_seismograms(store, (0.0, 0.0, 3000.0), sta, elements=["Mrr", "Mrr"])
+        greens.basis_seismograms(
+            store, (0.0, 0.0, 3000.0), sta, elements=["Mrr", "Mrr"]
+        )
     with pytest.raises(ValueError, match="location"):
         greens.basis_seismograms(store, (0.0, 0.0), sta)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.CoarseStoreWarning)
-        g = greens.basis_seismograms(store, (0.0, 0.0, 3500.0), sta, elements=["Fz"],
-                                     quantity="velocity")
+        g = greens.basis_seismograms(
+            store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
+        )
     assert g.attrs["quantity"] == "velocity"
     with pytest.raises(ValueError, match="several receiver depths"):
         greens.concat([store, small_store(receiver_depths=[100.0])]).traces(
@@ -316,8 +400,13 @@ def test_basis_options():
 
 def test_rate_groups():
     d = np.array([0.0, 1000.0, 2000.0, 3000.0])
-    groups = greens.rate_groups(d, lambda x: np.where(x < 1500, 100.0, 50.0), [(0.0, 5.0)])
-    assert [(g[0].tolist(), g[1], g[2]) for g in groups] == [([0, 1], 100.0, 5.0), ([2, 3], 50.0, 5.0)]
+    groups = greens.rate_groups(
+        d, lambda x: np.where(x < 1500, 100.0, 50.0), [(0.0, 5.0)]
+    )
+    assert [(g[0].tolist(), g[1], g[2]) for g in groups] == [
+        ([0, 1], 100.0, 5.0),
+        ([2, 3], 50.0, 5.0),
+    ]
     assert greens.rate_groups(d, lambda x: 20.0)[0][1] == 20.0
     for args, message in [
         (([], 1.0), "non-empty"),
@@ -334,17 +423,36 @@ def test_rate_groups():
 
 def test_wholespace_options():
     with pytest.raises(ValueError, match="sampling_rate must be positive"):
-        greens.wholespace.compute_arrays(**MEDIUM, source_depths=[1.0], distances=[1.0],
-                                         sampling_rate=0.0)
+        greens.wholespace.compute_arrays(
+            **MEDIUM, source_depths=[1.0], distances=[1.0], sampling_rate=0.0
+        )
     with pytest.raises(ValueError, match="duration must be positive"):
-        greens.wholespace.compute_arrays(**MEDIUM, source_depths=[1.0], distances=[1.0],
-                                         sampling_rate=1.0, duration=-1.0)
+        greens.wholespace.compute_arrays(
+            **MEDIUM,
+            source_depths=[1.0],
+            distances=[1.0],
+            sampling_rate=1.0,
+            duration=-1.0,
+        )
     with pytest.raises(ValueError, match="non-empty"):
-        greens.wholespace.compute(**MEDIUM, source_depths=[], distances=[1.0], sampling_rate=1.0)
+        greens.wholespace.compute(
+            **MEDIUM, source_depths=[], distances=[1.0], sampling_rate=1.0
+        )
     with pytest.raises(ValueError, match="bulk modulus"):
-        greens.wholespace.compute(vp=1000.0, vs=1000.0, density=1.0, source_depths=[1.0],
-                                  distances=[1.0], sampling_rate=1.0)
-    s = greens.wholespace.compute(**MEDIUM, source_depths=[1.0], distances=[1.0],
-                                  sampling_rate=10.0, max_frequency=2.0)
+        greens.wholespace.compute(
+            vp=1000.0,
+            vs=1000.0,
+            density=1.0,
+            source_depths=[1.0],
+            distances=[1.0],
+            sampling_rate=1.0,
+        )
+    s = greens.wholespace.compute(
+        **MEDIUM,
+        source_depths=[1.0],
+        distances=[1.0],
+        sampling_rate=10.0,
+        max_frequency=2.0,
+    )
     assert s.index["max_frequency"].iloc[0] == 2.0
     assert np.isneginf(s.model["top"].iloc[0])

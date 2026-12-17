@@ -82,13 +82,21 @@ def test_geographic_stations_and_rotation():
     dist, az, baz = gps2dist_azimuth(10.0, 20.0, sta["latitude"], sta["longitude"])
     for i in range(3):
         z, n, e = (tr.data for tr in st[3 * i : 3 * i + 3])
-        assert [tr.stats.channel for tr in st[3 * i : 3 * i + 3]] == ["XXZ", "XXN", "XXE"]
+        assert [tr.stats.channel for tr in st[3 * i : 3 * i + 3]] == [
+            "XXZ",
+            "XXN",
+            "XXE",
+        ]
         node = 500.0 * np.round(dist[i] / 500.0)
         a = np.radians(az[i])
         dt = st[0].stats.delta
         times = st[3 * i].stats.starttime - t + np.arange(len(z)) * dt
-        ned = closed_form([node * np.cos(a), node * np.sin(a), -3000.0], times, dt,
-                          moment=tensor_ned(mt))
+        ned = closed_form(
+            [node * np.cos(a), node * np.sin(a), -3000.0],
+            times,
+            dt,
+            moment=tensor_ned(mt),
+        )
         # R points along the back azimuth + 180, within 1e-3° of the azimuth.
         _assert_close(np.array([z, n, e]), _zne(ned), rtol=1e-4)
         r, tt = rotate_ne_rt(n, e, baz[i])
@@ -113,7 +121,9 @@ def test_velocity_and_acceleration_are_gradients():
         a = greens.seismograms_arrays(store, **args, quantity="acceleration")
     dt = 1 / d["sampling_rate"]
     n = d["n"][0]
-    np.testing.assert_allclose(v["data"][0, :, :n], np.gradient(d["data"][0, :, :n], dt, axis=1))
+    np.testing.assert_allclose(
+        v["data"][0, :, :n], np.gradient(d["data"][0, :, :n], dt, axis=1)
+    )
     np.testing.assert_allclose(
         a["data"][0, :, :n], np.gradient(v["data"][0, :, :n], dt, axis=1), atol=1e-30
     )
@@ -160,15 +170,22 @@ def test_polarity_matches_obspy_farfield():
     from obspy.imaging.source import farfield
 
     store = greens.wholespace.compute(
-        **MEDIUM, source_depths=[10000.0], distances=[30000.0], sampling_rate=500.0,
+        **MEDIUM,
+        source_depths=[10000.0],
+        distances=[30000.0],
+        sampling_rate=500.0,
         components=greens.MOMENT_COMPONENTS,
     )
     for _ in range(5):
         mt = RNG.normal(size=6)
         az = RNG.uniform(0, 360)
         out = greens.seismograms_arrays(
-            store, source_depth=10000.0, receiver_depth=0.0, distance=30000.0,
-            azimuth=az, moment_tensor=mt,
+            store,
+            source_depth=10000.0,
+            receiver_depth=0.0,
+            distance=30000.0,
+            azimuth=az,
+            moment_tensor=mt,
         )
         z, n, e = out["data"][0, :, 2]  # the P impulse's sample
         r = np.hypot(30000.0, 10000.0)
@@ -182,7 +199,9 @@ def test_polarity_matches_obspy_farfield():
 def test_mixed_rate_store_matches_a_single_rate_store():
     distances = np.arange(0.0, 4001.0, 500.0)
     single = small_store(distances=distances, sampling_rate=100.0)
-    mixed = small_store(distances=distances, sampling_rate=[(0.0, 100.0), (2000.0, 50.0)])
+    mixed = small_store(
+        distances=distances, sampling_rate=[(0.0, 100.0), (2000.0, 50.0)]
+    )
     assert len(mixed) == 2
     args = {
         "source_depth": 3000.0,
@@ -228,12 +247,18 @@ def test_sources_sum():
     for c in range(3):
         total = both[c].copy()
         for part in (one[c], two[c]):
-            offset = round((part.stats.starttime - total.stats.starttime) / part.stats.delta)
+            offset = round(
+                (part.stats.starttime - total.stats.starttime) / part.stats.delta
+            )
             x = np.full(total.stats.npts, part.data[-1])
             x[:offset] = 0.0
-            x[offset : offset + part.stats.npts] = part.data[: total.stats.npts - offset]
+            x[offset : offset + part.stats.npts] = part.data[
+                : total.stats.npts - offset
+            ]
             total.data = total.data - x
-        np.testing.assert_allclose(total.data, 0.0, atol=1e-9 * np.abs(both[c].data).max())
+        np.testing.assert_allclose(
+            total.data, 0.0, atol=1e-9 * np.abs(both[c].data).max()
+        )
 
 
 def test_basis_seismograms_combine_to_seismograms():
@@ -247,7 +272,17 @@ def test_basis_seismograms_combine_to_seismograms():
         g = greens.basis_seismograms(store, src, sta, components="ZRT")
         st = greens.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")
-    assert list(g["element"].values) == ["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp", "Fe", "Fn", "Fz"]
+    assert list(g["element"].values) == [
+        "Mrr",
+        "Mtt",
+        "Mpp",
+        "Mrt",
+        "Mrp",
+        "Mtp",
+        "Fe",
+        "Fn",
+        "Fz",
+    ]
     m = np.concatenate([mt, [1e9, 2e9, 3e9]])
     syn = (g * g["element"].copy(data=m)).sum("element")
     for i in range(2):
@@ -257,8 +292,9 @@ def test_basis_seismograms_combine_to_seismograms():
             np.testing.assert_allclose(
                 syn[i, c, : tr.stats.npts], tr.data, atol=1e-9 * np.abs(tr.data).max()
             )
-    one = greens.basis_seismograms(store, (0.0, 0.0, 3000.0), sta, elements=["Mrr"],
-                                   interpolation="nearest")
+    one = greens.basis_seismograms(
+        store, (0.0, 0.0, 3000.0), sta, elements=["Mrr"], interpolation="nearest"
+    )
     assert one.shape[:3] == (2, 3, 1)
     assert one.attrs["origin_time"].startswith("1970")
 
@@ -266,13 +302,16 @@ def test_basis_seismograms_combine_to_seismograms():
 def test_point_traces_are_the_stored_traces():
     store = small_store()
     st = store.traces(source_depth=3900.0, distance=2100.0)
-    block = store.blocks()[0].sel(source_depth=4000.0, distance=2000.0, receiver_depth=0.0)
+    block = store.blocks()[0].sel(
+        source_depth=4000.0, distance=2000.0, receiver_depth=0.0
+    )
     assert [tr.stats.channel for tr in st] == list(block["component"].values)
     for tr, name in zip(st, block["component"].values, strict=True):
         np.testing.assert_array_equal(tr.data, block.sel(component=name).values)
     assert st[0].stats.starttime == obspy.UTCDateTime(0) + float(block["t0"])
-    lin = store.traces(source_depth=3500.0, distance=2000.0, interpolation="linear",
-                       sampling_rate=25.0)
+    lin = store.traces(
+        source_depth=3500.0, distance=2000.0, interpolation="linear", sampling_rate=25.0
+    )
     assert lin[0].stats.sampling_rate == 25.0
 
 
@@ -286,9 +325,11 @@ store = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,
     source_depths=[3000.0, 4000.0], distances=np.arange(0.0, 5001.0, 250.0),
     sampling_rate=[(0.0, 80.0), (2500.0, 40.0)])
 rng = np.random.default_rng(3)
-out = greens.seismograms_arrays(store, source_depth=rng.uniform(3000, 4000, 200),
-    receiver_depth=0.0, distance=rng.uniform(0, 5000, 200), azimuth=rng.uniform(0, 360, 200),
-    moment_tensor=rng.normal(size=(200, 6)), group=np.arange(200) % 7, sampling_rate=40.0)
+n = 200
+out = greens.seismograms_arrays(store, source_depth=rng.uniform(3000, 4000, n),
+    receiver_depth=0.0, distance=rng.uniform(0, 5000, n),
+    azimuth=rng.uniform(0, 360, n), moment_tensor=rng.normal(size=(n, 6)),
+    group=np.arange(n) % 7, sampling_rate=40.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "start", "n")}))
 """
     run_with_threads(script, threads=("1", "4", None))

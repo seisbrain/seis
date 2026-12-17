@@ -17,7 +17,9 @@ pytest.importorskip("zarr")
 
 
 def test_round_trip(tmp_path):
-    a = small_store(distances=[0.0, 1000.0, 2000.0], sampling_rate=[(0.0, 50.0), (1500.0, 25.0)])
+    a = small_store(
+        distances=[0.0, 1000.0, 2000.0], sampling_rate=[(0.0, 50.0), (1500.0, 25.0)]
+    )
     path = tmp_path / "store.zarr"
     sio.write_greens(a, path)
     b = sio.read_greens(path)
@@ -35,7 +37,10 @@ def test_round_trip(tmp_path):
 def test_reads_are_lazy(tmp_path, monkeypatch):
     import xarray as xr
 
-    store = small_store(distances=np.arange(0.0, 4001.0, 500.0), sampling_rate=[(0.0, 50.0), (2000.0, 25.0)])
+    store = small_store(
+        distances=np.arange(0.0, 4001.0, 500.0),
+        sampling_rate=[(0.0, 50.0), (2000.0, 25.0)],
+    )
     path = tmp_path / "store.zarr"
     sio.write_greens(store, path)
     opened = []
@@ -54,12 +59,20 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.CoarseStoreWarning)
         got = greens.seismograms_arrays(
-            lazy, source_depth=3500.0, receiver_depth=0.0, distance=700.0,
-            azimuth=10.0, moment_tensor=[1.0] * 6,
+            lazy,
+            source_depth=3500.0,
+            receiver_depth=0.0,
+            distance=700.0,
+            azimuth=10.0,
+            moment_tensor=[1.0] * 6,
         )
         want = greens.seismograms_arrays(
-            store, source_depth=3500.0, receiver_depth=0.0, distance=700.0,
-            azimuth=10.0, moment_tensor=[1.0] * 6,
+            store,
+            source_depth=3500.0,
+            receiver_depth=0.0,
+            distance=700.0,
+            azimuth=10.0,
+            moment_tensor=[1.0] * 6,
         )
     np.testing.assert_array_equal(got["data"], want["data"])
     # Each block is opened once.
@@ -84,7 +97,9 @@ def test_not_a_store(tmp_path):
 def test_3d_round_trip(tmp_path):
     from test_greens_store import block_3d
 
-    s = greens.Store([block_3d(), block_3d("XX.B.")], engine="specfem", projection="utm:11N")
+    s = greens.Store(
+        [block_3d(), block_3d("XX.B.")], engine="specfem", projection="utm:11N"
+    )
     sio.write_greens(s, tmp_path / "s.zarr")
     b = sio.read_greens(tmp_path / "s.zarr")
     greens.check(b)
@@ -101,8 +116,13 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     distances = np.linspace(1000.0, 100900.0, 1000)
     parts = [
         greens.wholespace.compute(
-            vp=6000.0, vs=3464.0, density=2700.0, source_depths=depths[i : i + 10],
-            distances=distances, sampling_rate=2.0, duration=15.0,
+            vp=6000.0,
+            vs=3464.0,
+            density=2700.0,
+            source_depths=depths[i : i + 10],
+            distances=distances,
+            sampling_rate=2.0,
+            duration=15.0,
             components=greens.MOMENT_COMPONENTS,
         )
         for i in range(0, 100, 10)
@@ -121,15 +141,23 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.GreensWarning)
         out = greens.seismograms_arrays(
-            sub, source_depth=10000.0, receiver_depth=0.0, distance=d,
-            azimuth=rng.uniform(0, 360, n), moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
+            sub,
+            source_depth=10000.0,
+            receiver_depth=0.0,
+            distance=d,
+            azimuth=rng.uniform(0, 360, n),
+            moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
         )
     end = time.perf_counter()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.GreensWarning)
         direct = greens.seismograms_arrays(
-            sio.read_greens(path), source_depth=10000.0, receiver_depth=0.0, distance=d,
-            azimuth=rng.uniform(0, 360, n), moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
+            sio.read_greens(path),
+            source_depth=10000.0,
+            receiver_depth=0.0,
+            distance=d,
+            azimuth=rng.uniform(0, 360, n),
+            moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
         )
     last = time.perf_counter()
     print(

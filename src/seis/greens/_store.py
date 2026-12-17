@@ -233,7 +233,9 @@ def _block_problems(block, where: str = "the block") -> list[str]:
         problems += _names(names, allowed, f"{where}: component")
     else:
         names = [str(c) for c in block["receiver_component"].values]
-        problems += _names(names, RECEIVER_COMPONENTS_3D, f"{where}: receiver_component")
+        problems += _names(
+            names, RECEIVER_COMPONENTS_3D, f"{where}: receiver_component"
+        )
         names = [str(c) for c in block["source_component"].values]
         problems += _names(names, SOURCE_COMPONENTS_3D, f"{where}: source_component")
     spatial = _SPATIAL[geometry]
@@ -260,7 +262,9 @@ def _block_problems(block, where: str = "the block") -> list[str]:
         )
     if geometry == "3d":
         if not isinstance(attrs.get("station"), str) or not attrs["station"]:
-            problems.append(f"{where}: a 3D block needs a station attribute (NET.STA.LOC)")
+            problems.append(
+                f"{where}: a 3D block needs a station attribute (NET.STA.LOC)"
+            )
         for key in ("receiver_x", "receiver_y", "receiver_z"):
             value = attrs.get(key)
             if not (isinstance(value, int | float) and math.isfinite(value)):
@@ -323,9 +327,8 @@ def _index_columns() -> list[str]:
 def _index(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=_index_columns())
     for col in _index_columns():
-        if col.endswith(("_min", "_max", "_step")) or col.startswith("receiver_"):
-            df[col] = df[col].astype(np.float64)
-        elif col == "max_frequency":
+        numeric = col.endswith(("_min", "_max", "_step")) or col.startswith("receiver_")
+        if numeric or col == "max_frequency":
             df[col] = df[col].astype(np.float64)
     return df
 
@@ -491,7 +494,9 @@ class Store:
         return store
 
     def __setattr__(self, name, value):
-        raise AttributeError("a Store is immutable; select() and concat() make new ones")
+        raise AttributeError(
+            "a Store is immutable; select() and concat() make new ones"
+        )
 
     def __delattr__(self, name):
         raise AttributeError("a Store is immutable")
@@ -706,7 +711,9 @@ def _attr_match(column: pd.Series, value) -> np.ndarray:
             out |= _attr_match(column, v)
         return out
     if isinstance(value, str):
-        return np.array([fnmatch.fnmatchcase(str(x), value) for x in column], dtype=bool)
+        return np.array(
+            [fnmatch.fnmatchcase(str(x), value) for x in column], dtype=bool
+        )
     return (column == value).to_numpy(dtype=bool)
 
 
@@ -718,7 +725,9 @@ def _range(value, name: str) -> np.ndarray:
     if arr.ndim == 1 and len(arr) == 2:
         arr = arr[None, :]
     if arr.ndim != 2 or arr.shape[1] != 2:
-        raise ValueError(f"{name}: give a (start, stop) range or an (n, 2) array of them")
+        raise ValueError(
+            f"{name}: give a (start, stop) range or an (n, 2) array of them"
+        )
     out = np.array(
         [[np.nan if v is None else float(v) for v in row] for row in arr],
         dtype=np.float64,

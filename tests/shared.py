@@ -83,18 +83,24 @@ HYPODD_EXAMPLES = "hypodd_examples"
 #: project and ``SEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
 SEISDVV = "seisdvv"
 
+#: TauP Java's ``TauP_Time`` (``tests/taup/taup_java.py``) is an oracle of
+#: ``seis.taup``: ``SEIS_TAUP_JAR`` names the TauP jar and ``SEIS_JAVA``
+#: the Java executable (else ``java`` on PATH).
+TAUP_JAVA = "taup-java"
+
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
-    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES` or :data:`SEISDVV`.
+    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`SEISDVV` or
+    :data:`TAUP_JAVA`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
     an oracle they name is missing (:func:`missing_oracles`).
     """
-    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, SEISDVV}
+    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, SEISDVV, TAUP_JAVA}
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
     return pytest.mark.oracle(*names)
@@ -160,6 +166,15 @@ def missing_oracles(names) -> list[str]:
                 f"SeisDvv.jl is missing: set {dvv.PROJECT_VARIABLE} to a Julia project "
                 f"made by `julia {dvv.SETUP} <directory>`, and {dvv.JULIA_VARIABLE} "
                 "to Julia (1.10) unless julia is on PATH"
+            )
+    if TAUP_JAVA in names:
+        import taup_java
+
+        if not taup_java.have_taup_java():
+            problems.append(
+                f"TauP Java is missing: set {taup_java.JAR_VARIABLE} to a TauP 2.x "
+                f"jar (such as TauP-2.1.1.jar) and {taup_java.JAVA_VARIABLE} to Java "
+                "unless java is on PATH"
             )
     return problems
 

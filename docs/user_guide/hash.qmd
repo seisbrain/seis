@@ -100,7 +100,7 @@ The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) 
 ## Read the results
 
 - **Mechanisms:** one `FocalMechanism` per solution, the likeliest preferred. Nodal plane 1 is the solution, plane 2 its auxiliary plane (polarities cannot tell which is the fault).
-- **Fields:** the P, T and N axes of the solution (`principal_axes`; `p_azimuth`, `p_plunge`, ... in event tables), `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction), `station_distribution_ratio`, and seis's own `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms): columns of `core.to_tables(cat).focal_mechanisms`, `fm.extra` in ObsPy.
+- **Fields:** the P, T and N axes of the solution (`principal_axes`; `p_azimuth`, `p_plunge`, ... in event tables; without the eigenvalue `length`, which QuakeML requires, so `cat.write(..., format="QUAKEML", validate=True)` fails: drop `principal_axes` before writing for a strict reader), `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction), `station_distribution_ratio`, and seis's own `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms): columns of `core.to_tables(cat).focal_mechanisms`, `fm.extra` in ObsPy.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
 - **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, all subclasses of `seis.source.hash.HashWarning` ([Warnings](basics.qmd#warnings)).

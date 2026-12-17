@@ -316,17 +316,19 @@ mod tests {
         assert_abs_diff_eq!(north_horizontal[0], 1.0, epsilon = 1e-12);
     }
 
+    /// Unit vector (north, east, down) of an axis.
+    fn axis_vector((az, plunge): (f64, f64)) -> Vec3 {
+        let (a, p) = (az.to_radians(), plunge.to_radians());
+        [p.cos() * a.cos(), p.cos() * a.sin(), p.sin()]
+    }
+
+    /// The axes are the same lines (a vector and its opposite are one
+    /// axis), each pointing down or horizontal with azimuth in [0, 360).
     fn assert_axes(got: [(f64, f64); 3], want: [(f64, f64); 3]) {
-        for ((az, pl), (waz, wpl)) in got.into_iter().zip(want) {
-            assert_abs_diff_eq!(pl, wpl, epsilon = 1e-9);
-            if wpl < 90.0 - 1e-6 {
-                // A horizontal axis has two equal azimuths.
-                let d = (az - waz).rem_euclid(if wpl.abs() < 1e-6 { 180.0 } else { 360.0 });
-                assert!(
-                    d.min(360.0 - d) < 1e-9 || (d - 180.0).abs() < 1e-9,
-                    "{got:?}"
-                );
-            }
+        for (g, w) in got.into_iter().zip(want) {
+            let c = dot(&axis_vector(g), &axis_vector(w)).abs();
+            assert_abs_diff_eq!(c, 1.0, epsilon = 1e-12);
+            assert!(g.1 >= 0.0 && (0.0..360.0).contains(&g.0), "{got:?}");
         }
     }
 
@@ -352,10 +354,8 @@ mod tests {
         // Both planes give the same axes; plunges point down.
         let (s, d, r) = auxiliary_plane(30.0, 60.0, 40.0);
         let (a, b) = (principal_axes(30.0, 60.0, 40.0), principal_axes(s, d, r));
-        for k in 0..3 {
-            assert_abs_diff_eq!(a[k].1, b[k].1, epsilon = 1e-9);
-            assert!(a[k].1 >= 0.0 && (0.0..360.0).contains(&a[k].0));
-        }
+        assert_axes(a, b);
+        assert_axes(b, a);
         assert!(principal_axes(f64::NAN, 1.0, 1.0)[0].0.is_nan());
         // A vector pointing a hair west of north wraps to 0, not 360.
         assert_eq!(trend_plunge(&[1.0, -1e-300, 0.0]).0, 0.0);

@@ -1219,7 +1219,10 @@ def relocate(
         obsplus pydantic Catalog or Event, or
         `seis.core.tables.EventTables`). Every relocated event gets a
         new preferred origin (method ``smi:local/seis/method/hypodd``) whose
-        comment gives its cluster and the data used, with the errors as origin
+        comment gives its cluster and the data used, with the cluster, its
+        size and the P and S differential times used as seis's own fields
+        (``cluster``, ``cluster_size``, ``n_dt_p``, ``n_dt_s``: origin-table
+        columns, see `seis.core.tables.EventTables`), the errors as origin
         uncertainty, depth and time errors (95% confidence level) when the solver
         gives them (SVD, or LSQR with ``lsqr_errors``), and the arrivals of the
         origin it started from: their picks, phases and weights, with the

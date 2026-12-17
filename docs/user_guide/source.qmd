@@ -125,7 +125,7 @@ qc.drop(columns=["network", "location", "channel"]).round(3).head()
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
 
-**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, a lower fc and a higher t\* fit the fall-off equally well. Many fits with t\* at `t_star_min` and fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound:
+**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
 ```{python}
 q = 600.0  # a regional S-wave Q (assumed)

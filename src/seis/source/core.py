@@ -987,8 +987,9 @@ def fit_spectra(
         for S and 0.32 for P).
     t_star_min, t_star_max : float, optional
         Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
-        example from a regional Q): the fit then has one parameter fewer,
-        and t* has no uncertainty.
+        example from a regional Q, or 0 for no attenuation, with an
+        infinite Q): the fit then has one parameter fewer, and t* and Q
+        have no uncertainty.
     fc_min, fc_max : float, optional
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).

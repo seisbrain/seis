@@ -178,8 +178,8 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
         own = apick.polarity(st_, wide)
     assert len(record) == 1 and record[0].filename == __file__
     assert str(record[0].message).startswith(
-        "10 of 10 measured picks are undecidable with their own time "
-        "uncertainties (median 0.15 s), and 10 of them would be decided with 0.01 s"
+        "10 of 10 measured picks are undecidable, and 10 of the 10 of them with "
+        "their own time uncertainties (median 0.15 s) would be decided with 0.01 s"
     )
     assert (own["polarity"] == "undecidable").all()
     with warnings.catch_warnings():
@@ -193,6 +193,12 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
         # The sign method reads no uncertainty.
         apick.polarity(st_, wide, method="sign")
     assert given["polarity"].tolist() == expected
+    # A value other than the default is the one used for every pick.
+    finer = apick.polarity(st_, wide, pick_uncertainty=0.02)
+    np.testing.assert_array_equal(
+        finer["p_up"], apick.polarity(st_, picks.assign(uncertainty=0.02))["p_up"]
+    )
+    assert not np.allclose(finer["p_up"], given["p_up"])
     # The same as picks without uncertainties of their own.
     pd.testing.assert_frame_equal(
         given.drop(columns="uncertainty"),
@@ -206,6 +212,10 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
         warnings.simplefilter("error")
         apick.polarity(flat, wide)
         apick.polarity(flat, picks)
+        # Most picks undecidable for want of signal, one for its own wide
+        # uncertainty: that one does not explain the rest.
+        mixed = obspy.Stream([*flat[:9], st_[9]])
+        apick.polarity(mixed, picks.assign(uncertainty=[np.nan] * 9 + [0.15]))
 
 
 def test_filterpicker_picks():

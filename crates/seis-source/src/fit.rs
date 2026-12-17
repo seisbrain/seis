@@ -198,7 +198,7 @@ impl FitParams {
             positive("radius_constant", k)?;
         }
         non_negative("t_star_min", self.t_star_min)?;
-        positive("t_star_max", self.t_star_max)?;
+        non_negative("t_star_max", self.t_star_max)?;
         if self.t_star_max < self.t_star_min {
             return Err(SourceError::invalid(
                 "t_star_max must be at least t_star_min",
@@ -742,11 +742,20 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     );
     let ts_low = if ts - e_ts <= 0.0 { 0.001 } else { ts - e_ts };
     let tt = x.travel_time[i];
-    let quality = Bounded::new(
-        quality_factor(tt, ts),
-        quality_factor(tt, ts + e_ts),
-        quality_factor(tt, ts_low),
-    );
+    // A fixed t* (equal bounds, 0 included: Q infinite) fixes Q.
+    let quality = if bounds[2].0 == bounds[2].1 {
+        Bounded {
+            value: quality_factor(tt, ts),
+            lower: 0.0,
+            upper: 0.0,
+        }
+    } else {
+        Bounded::new(
+            quality_factor(tt, ts),
+            quality_factor(tt, ts + e_ts),
+            quality_factor(tt, ts_low),
+        )
+    };
     // Radiated energy, with the noise energy subtracted.
     let (e_lo, e_hi) = (
         p.energy_freq_min.unwrap_or(f64::NEG_INFINITY),
@@ -1077,6 +1086,24 @@ mod tests {
         });
         assert_eq!(low.t_star.value, 0.005);
         assert!(low.fc.value < 6.0, "{}", low.fc.value);
+        // No attenuation: t* fixed at 0, Q infinite with no interval.
+        let none = fit_spectra(
+            &inputs(&case(3.0, 6.0, 0.0, 1e4, 1)),
+            &FitParams {
+                t_star_min: 0.0,
+                t_star_max: 0.0,
+                ..FitParams::default()
+            },
+        )
+        .unwrap()[0];
+        assert_eq!(none.status, 0);
+        assert_eq!(none.t_star.value, 0.0);
+        assert_relative_eq!(none.fc.value, 6.0, max_relative = 1e-6);
+        assert_eq!(none.quality_factor.value, f64::INFINITY);
+        assert_eq!(
+            (none.quality_factor.lower, none.quality_factor.upper),
+            (0.0, 0.0)
+        );
         // fc fixed: neither status 3 nor 4 (at a bound), t* recovered.
         for fc in [6.0, 2.0, 20.0] {
             let fit = fit_with(FitParams {

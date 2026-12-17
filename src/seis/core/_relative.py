@@ -637,9 +637,10 @@ def catalog_differential_times(
     (pairs farther apart than a few location errors add little), raise
     ``min_links`` (8, ph2dt's default) and check ``len()`` on a subset
     first. There is no neighbour limit here:
-    `seis.locate.hypodd.ph2dt_differential_times()` caps the strong
-    neighbours of each event at ``max_neighbors``, nearest first, as
-    ph2dt does.
+    `seis.locate.hypodd.ph2dt_differential_times()` stops each event's own
+    search at ``max_neighbors`` strong neighbours, nearest first, as ph2dt
+    does (an event can still have more partners: the events that chose it
+    in their own searches).
 
     Examples
     --------

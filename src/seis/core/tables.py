@@ -146,8 +146,10 @@ class EventTables:
       ``azimuth``).
     - ``focal_mechanisms``, one per mechanism: ``event_id``, ``preferred``,
       ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
-      ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``, ``p_*``
-      and ``n_*`` (degrees), and seis's own ``quality`` (a grade, "A"
+      ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``,
+      ``t_length``, ``p_*`` and ``n_*`` (degrees, the plunge below the
+      horizontal as GCMT and ObsPy's NDK reader give it; length N·m), and
+      seis's own ``quality`` (a grade, "A"
       best), ``probability`` and ``n_acceptable`` (HASH's).
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
@@ -357,7 +359,9 @@ def concat_tables(tables) -> EventTables:
     ----------
     tables : iterable
         Anything `to_tables()` reads, each (`EventTables`, ObsPy or obsplus
-        pydantic catalogs), such as the catalogs of monthly files.
+        pydantic catalogs), such as the catalogs of monthly files. Catalogs
+        are read with ``need_origin=False``: an event keeps its usable rows
+        when its preferred origin is left out.
 
     Returns
     -------
@@ -380,7 +384,10 @@ def concat_tables(tables) -> EventTables:
     len(both.events)  # 12
     ```
     """
-    parts = [t if isinstance(t, EventTables) else to_tables(t) for t in tables]
+    parts = [
+        t if isinstance(t, EventTables) else to_tables(t, need_origin=False)
+        for t in tables
+    ]
     ids = pd.Series(
         np.concatenate(
             [p.events["event_id"].to_numpy(dtype=object) for p in parts]

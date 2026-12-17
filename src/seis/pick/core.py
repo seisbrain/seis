@@ -1261,8 +1261,8 @@ def polarity_arrays(
 def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
     """
     One `PickUncertaintyWarning` when most measured picks are undecidable
-    with their own time uncertainties and measuring those again with the
-    default uncertainty decides at least as many as were decided.
+    and measuring those with their own time uncertainties again with the
+    default uncertainty decides most of them.
     """
     status = np.asarray(r["status"])
     measured = status == 0
@@ -1275,15 +1275,15 @@ def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
         return
     r2 = _pick.polarity(data, rates, p.trace[again], p.index[again], None, **params)
     n_fixed = int((np.asarray(r2["polarity"]) != 0).sum())
-    n_decided = int(measured.sum()) - n_undecidable
-    if n_fixed and n_fixed >= n_decided:
+    if 2 * n_fixed > n_undecidable:
         default = DEFAULTS["polarity"]["pick_uncertainty"]
         median = float(np.median(p.uncertainty[again]))
         aw.warn(
             PickUncertaintyWarning,
             f"{n_undecidable} of {int(measured.sum())} measured picks are "
-            f"undecidable with their own time uncertainties (median {median:g} "
-            f"s), and {n_fixed} of them would be decided with {default:g} s: "
+            f"undecidable, and {n_fixed} of the {len(again)} of them with their "
+            f"own time uncertainties (median {median:g} s) would be decided "
+            f"with {default:g} s: "
             "uncertainties that are not onset-time errors (such as a catalog's "
             "weight classes) spread the onset too wide; pass pick_uncertainty= "
             "to set every pick's",

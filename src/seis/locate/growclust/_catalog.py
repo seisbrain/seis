@@ -256,7 +256,10 @@ def relocate(
         The catalog, of the kind of ``catalog``, in which every relocated event
         (part of a cluster of two or more) has a new preferred origin
         (depth in m below sea level) with the cluster number, size, data
-        counts and residuals in a comment, the RMS residual as
+        counts and residuals in a comment, the cluster, its size and the
+        P and S differential times used as seis's own fields (``cluster``,
+        ``cluster_size``, ``n_dt_p``, ``n_dt_s``: origin-table columns, see
+        `seis.core.tables.EventTables`), the RMS residual as
         ``quality.standard_error``, with enough bootstrap resamples the MAD
         uncertainties (horizontal in ``origin_uncertainty``, depth and time
         errors; depth and time at confidence level 50), and the arrivals of

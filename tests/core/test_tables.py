@@ -3060,6 +3060,17 @@ class TestConcatAndSelect:
         unread = T.to_tables(ev.Catalog(full.events[:1]), read_picks=False)
         assert T.concat_tables([unread, parts[1]]).unread == unread.unread
 
+    def test_concat_keeps_events_without_a_usable_origin(self):
+        """An event whose only origin is out of range keeps its pick."""
+        event = ev.Event(
+            origins=[ev.Origin(time=UTCDateTime(2500, 1, 1))],
+            picks=[ev.Pick(time=T0)],
+        )
+        with pytest.warns(aw.TimeOutOfRangeWarning):
+            both = T.concat_tables([ev.Catalog([event])])
+        assert len(both.events) == 1 and len(both.picks) == 1
+        assert both.origins.empty
+
     def test_concat_refuses_repeated_events(self, full):
         with pytest.raises(ValueError, match=r"1 event id.* more than one input: smi"):
             T.concat_tables([ev.Catalog(full.events[:2]), ev.Catalog(full.events[1:])])

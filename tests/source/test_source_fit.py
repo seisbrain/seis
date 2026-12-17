@@ -171,7 +171,14 @@ def test_equal_bounds_fix_t_star_and_fc():
             fixed.fc[fixed.event_id == row.event_id], FC[e], rtol=0.03
         )
     low = fit(t_star_min=0.005, t_star_max=0.005)
-    assert (low.fc[low.status == 0] < s_fits().fc[low.status == 0]).all()
+    assert (low.status == 0).all()
+    assert (low.fc < s_fits().fc).all()
+    # No attenuation: t* fixed at 0, Q infinite with no interval.
+    none = fit(t_star_min=0.0, t_star_max=0.0)
+    assert (none.status == 0).all() and (none.t_star == 0).all()
+    assert np.isposinf(none.quality_factor).all()
+    assert (none.quality_factor_lower == 0).all()
+    assert (none.quality_factor_upper == 0).all()
     fc = fit(fc_min=5.0, fc_max=5.0)
     assert (fc.status == 0).all() and (fc.fc == 5.0).all()
     assert (fc.fc_lower == 0).all()

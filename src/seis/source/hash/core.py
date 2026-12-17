@@ -817,15 +817,23 @@ def focal_mechanisms(
 
     Nodal plane 1 of each mechanism is the solution and plane 2 its
     auxiliary plane; the mechanism holds the azimuthal gap, the polarity
-    count, the misfit fraction and the station distribution ratio. Its
-    comment holds the rest, as text: ``"HASH quality <A-D>; probability
+    count, the misfit fraction, the station distribution ratio and the P,
+    T and N axes of the double couple (azimuth, and plunge below the
+    horizontal, in degrees; no length, which needs a moment HASH does not
+    give: QuakeML 1.2 requires one, so ObsPy's ``validate=True`` rejects
+    these axes, which ObsPy writes and reads back). The quality grade, the
+    probability and the number of acceptable mechanisms are seis's own
+    fields (`seis.core.tables.EventTables`: the
+    ``quality``, ``probability`` and ``n_acceptable`` columns of the
+    focal-mechanism table). The comment holds them too, with the rest, as
+    text: ``"HASH quality <A-D>; probability
     <p>; fault plane uncertainty <deg> deg; auxiliary plane uncertainty
     <deg> deg; takeoff gap <deg> deg; acceptable mechanisms <n>; solution
     <k> of <n>"``, followed with S/P ratios by ``"; S/P ratios <n>, misfit
     <m>"`` (the number of ratios used and their mean absolute log10
-    misfit). For these as numbers, run `focal_mechanisms_arrays()` on
-    `focal_mechanism_inputs()`, which gives every statistic as a named
-    array with the event ids.
+    misfit). For every statistic as a number, run
+    `focal_mechanisms_arrays()` on `focal_mechanism_inputs()`, which gives
+    each as a named array with the event ids.
 
     Examples
     --------

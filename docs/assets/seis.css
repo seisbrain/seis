@@ -282,3 +282,9 @@ body.quarto-dark .sidebar-filter-container {
 
 /* Display equations wider than the text column scroll instead of spilling into the margin */
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
+
+/* Case studies: a study from the case-studies site in a frame
+   (docs/assets/case-studies.html sizes it and passes the theme) */
+.seis-study-meta { font-size: .875rem; color: var(--gd-text-muted); }
+.seis-study-frame { display: block; width: 100%; height: 0; border: 0; visibility: hidden; background: transparent; }
+.seis-study-frame.is-ready { visibility: visible; }

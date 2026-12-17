@@ -1,0 +1,108 @@
+<script>
+/* Case studies (docs/case_studies): each page frames a study from the
+   case-studies site (https://seisbrain.github.io/seis_studies/), which is on
+   the same origin. When the frame has loaded a study page, this script
+   - sizes the frame to the study's height, on load and on every resize, so
+     the frame has no scrollbar of its own;
+   - gives the study this page's light or dark theme, and follows the toggle;
+   - opens the study's links in this window, and scrolls this page to the
+     study's in-page anchors.
+   If the frame shows anything else (the site is down, a 404, another origin
+   as in a local preview), the frame is hidden and a link to the study shows
+   instead. The frame stays invisible until then, so nothing flickers. */
+(function () {
+  "use strict";
+  var boxes = document.querySelectorAll(".seis-study");
+  if (!boxes.length) return;
+
+  function pageIsDark() {
+    return document.documentElement.classList.contains("quarto-dark") ||
+      document.body.classList.contains("quarto-dark");
+  }
+
+  boxes.forEach(function (box) {
+    var frame = box.querySelector(".seis-study-frame");
+    var fallback = box.querySelector(".seis-study-fallback");
+    var doc = null;
+    var timer = window.setTimeout(function () { if (!doc) fail(); }, 20000);
+
+    function fail() {
+      doc = null;
+      frame.hidden = true;
+      fallback.hidden = false;
+    }
+
+    function fit() {
+      if (!doc || !doc.body) return;
+      var height = Math.ceil(doc.body.getBoundingClientRect().height);
+      frame.style.height = height + "px";
+    }
+
+    function syncTheme() {
+      if (!doc) return;
+      var win = frame.contentWindow;
+      var studyDark = doc.body.classList.contains("quarto-dark");
+      if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
+        win.quartoToggleColorScheme();
+      }
+    }
+
+    function onClick(event) {
+      var link = event.target.closest && event.target.closest("a[href]");
+      if (!link) return;
+      var href = link.getAttribute("href");
+      if (href.charAt(0) === "#") {
+        var target = href.length > 1 && doc.getElementById(decodeURIComponent(href.slice(1)));
+        if (!target) return;
+        event.preventDefault();
+        var header = document.getElementById("quarto-header");
+        var offset = header ? header.getBoundingClientRect().height + 12 : 12;
+        var top = frame.getBoundingClientRect().top + target.getBoundingClientRect().top + window.scrollY - offset;
+        window.scrollTo({ top: top, behavior: "smooth" });
+        return;
+      }
+      if (link.target !== "_blank") link.target = "_top";
+    }
+
+    var watching = false;
+
+    function onLoad() {
+      var loaded = null;
+      try {
+        loaded = frame.contentDocument;
+      } catch (err) {
+        loaded = null;
+      }
+      if (loaded && loaded === doc) return;  // already set up
+      doc = loaded;
+      if (!doc || !doc.querySelector('meta[name="seis-studies-site"]')) {
+        window.clearTimeout(timer);
+        fail();
+        return;
+      }
+      window.clearTimeout(timer);
+      fallback.hidden = true;
+      frame.hidden = false;
+      syncTheme();
+      fit();
+      frame.classList.add("is-ready");
+      var win = frame.contentWindow;
+      new win.ResizeObserver(fit).observe(doc.body);
+      doc.addEventListener("click", onClick);
+      if (watching) return;
+      watching = true;
+      var theme = new MutationObserver(syncTheme);
+      theme.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+      window.addEventListener("resize", fit);
+    }
+
+    frame.addEventListener("load", onLoad);
+    // A frame that finished loading before this script ran (from the cache)
+    try {
+      var early = frame.contentDocument;
+      if (early && early.readyState === "complete" && early.URL !== "about:blank") onLoad();
+    } catch (err) { /* another origin: its load event still comes */ }
+  });
+})();
+</script>

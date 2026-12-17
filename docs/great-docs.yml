@@ -58,7 +58,7 @@ quarto:
   format:
     html:
       css: [assets/seis.css]
-      include-after-body: [assets/mobile-toc.html]
+      include-after-body: [assets/mobile-toc.html, assets/case-studies.html]
       toc-depth: 3
       # KaTeX pinned (Quarto's default loads katex@latest): a KaTeX release
       # cannot change how the equations render until this line does.
@@ -157,6 +157,12 @@ sections:
           - tests.qmd
           - building.qmd
           - contributing.qmd
+  # Case studies: seis on real data, embedded from the case-studies site
+  # (https://seisbrain.github.io/seis_studies/). The pages are generated
+  # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
+  - title: Case studies
+    dir: case_studies
+    navbar_after: Developers
 
 members_on_same_page: true
 

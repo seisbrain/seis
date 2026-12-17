@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "studies": [
+    {
+      "description": "The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.",
+      "path": "studies/01-trona-california/",
+      "programs": [
+        "Hypoinverse",
+        "NonLinLoc",
+        "GrowClust",
+        "HypoDD",
+        "HASH",
+        "polarities",
+        "cross-correlation",
+        "magnitudes and spectra"
+      ],
+      "recorded": "after the run",
+      "region": "Trona, California, USA",
+      "run_date": "2026-12-16",
+      "seis_commit": "db759e8a87c8ca63e596c5dc0a56d94a13b28b99",
+      "seis_version": "0.1.0",
+      "slug": "01-trona-california",
+      "title": "Two years of seismicity near Trona, California"
+    },
+    {
+      "description": "Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records.",
+      "path": "studies/02-green-river-wyoming/",
+      "programs": [
+        "Hypoinverse",
+        "NonLinLoc",
+        "GrowClust",
+        "HypoDD",
+        "HASH",
+        "PhaseNet (SeisBench)",
+        "polarities",
+        "cross-correlation",
+        "magnitudes and spectra"
+      ],
+      "recorded": "after the run",
+      "region": "Green River trona district, Wyoming, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "1363348bbbee9f959844b707f34db78aa644b4a0",
+      "seis_version": "0.1.0",
+      "slug": "02-green-river-wyoming",
+      "title": "Mining-induced seismicity in the Green River trona district, Wyoming"
+    }
+  ]
+}

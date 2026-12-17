@@ -183,13 +183,16 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0
 
 
-def _clipped(stream, station: str, fraction: float = 0.02) -> Stream:
-    """``stream`` with the traces of ``station`` clipped at ``fraction`` of
-    their peak, as a saturated digitizer does."""
+def _clipped(
+    stream, station: str, fraction: float = 0.02, channels: str = "ZNE"
+) -> Stream:
+    """``stream`` with the traces of ``station`` (of the ``channels``
+    components) clipped at ``fraction`` of their peak, as a saturated
+    digitizer does."""
     out = []
     for tr in stream:
         tr = tr.copy()
-        if tr.stats.station == station:
+        if tr.stats.station == station and tr.stats.channel[-1] in channels:
             limit = fraction * np.abs(tr.data).max()
             tr.data = np.clip(tr.data, -limit, limit)
         out.append(tr)
@@ -223,6 +226,14 @@ def test_clipped_traces():
     nan.data = np.full(100, np.nan)
     table = source.clipped_traces(Stream([dead, nan]))
     assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
+    # one row per trace, in order, a gappy trace's samples outside its gaps
+    gappy = _clipped(d.stream, "S001")[3:4].copy()[0]
+    mask = np.zeros(len(gappy.data), dtype=bool)
+    mask[:5] = True
+    gappy.data = np.ma.masked_array(gappy.data, mask=mask)
+    table = source.clipped_traces(Stream([gappy, d.stream[0]]))
+    assert table.station.tolist() == ["S001", d.stream[0].stats.station]
+    assert table.clipped.tolist() == [True, False]
     with pytest.raises(ValueError, match="clip_samples"):
         source.clipped_traces(d.stream, clip_samples=-3)
 
@@ -244,12 +255,17 @@ def test_spectra_leave_out_clipped_instruments():
     )
     kept = source.spectra(d.catalog, st, clip_samples=0)
     assert "S001" in kept.station.values
+    # one clipped component leaves out the whole instrument
+    one = _clipped(d.stream, "S001", channels="N")
+    with pytest.warns(source.ClippedWarning, match="S001"):
+        spec = source.spectra(d.catalog, one)
+    assert "S001" not in spec.station.values
 
 
 def test_wood_anderson_leaves_out_clipped_traces():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(source.ClippedWarning, match="3 record") as caught:
+    with pytest.warns(source.ClippedWarning, match="6 record") as caught:
         wa = source.wood_anderson(st)
     assert "XX.S001..HHZ" in str(caught[0].message)
     assert {tr.stats.station for tr in wa} == {tr.stats.station for tr in d.stream} - {
@@ -274,3 +290,25 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     ours = source.spectra(bare, d.stream)
     assert int(ours.combined.sum()) > 0
     xr.testing.assert_identical(ours, source.spectra(d.catalog, d.stream))
+
+
+def test_clipping_reads_the_window_the_spectrum_uses():
+    """The clipping check rounds the signal window as the Rust spectra do
+    (start and length half away from zero), not Python's ties to even:
+    a window from 2.5 to 12.4 samples is samples 3 to 13."""
+    data = np.linspace(0.0, 0.5, 20)
+    data[4:14] = 1.0  # ten flat samples, the last at 13
+    row = {
+        "trace": 0,
+        "relative": (2.5, 12.4, np.nan, np.nan),
+        "group": 0,
+        "event_id": "e",
+        "network": "XX",
+        "station": "A",
+        "location": "",
+        "channel": "HHZ",
+    }
+    with pytest.warns(source.ClippedWarning, match="e:XX.A..HHZ"):
+        assert core._unclipped([row], [data], [1.0], 10) == []
+    # no window: left to the spectrum's status
+    assert core._unclipped([dict(row, relative=(np.nan,) * 4)], [data], [1.0], 10)

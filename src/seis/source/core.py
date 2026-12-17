@@ -206,6 +206,7 @@ def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
         f"smallest value: clipped?) left out{what}",
         names,
         noun="record(s)",
+        count=len(names),
     )
 
 
@@ -230,7 +231,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per trace (a trace with gaps per segment): ``network``,
+        One row per trace, in the order of ``stream`` (of a trace with
+        gaps, its samples outside them): ``network``,
         ``station``, ``location``, ``channel``, ``starttime``,
         ``flat_samples`` (samples at the largest value, or at the
         smallest, whichever are more) and ``clipped``.
@@ -255,8 +257,11 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     ```
     """
     n = _clip_samples(clip_samples)
-    traces = split_traces(stream)
-    flat = [_flat_samples(C.data(tr)) for tr in traces]
+    traces = [stream] if isinstance(stream, Trace) else list(stream)
+    flat = [
+        _flat_samples(np.asarray(np.ma.compressed(tr.data), dtype=np.float64))
+        for tr in traces
+    ]
     return pd.DataFrame(
         {
             "network": pd.array([tr.stats.network for tr in traces], dtype="str"),
@@ -844,8 +849,14 @@ def _unclipped(rows: list[dict], data, rates, clip: int) -> list[dict]:
     clipped, names = set(), []
     for r in rows:
         d, rate = data[r["trace"]], rates[r["trace"]]
-        start, end = (round(t * rate) for t in r["relative"][:2])
-        if _flat_samples(d[max(start, 0) : max(end + 1, 0)]) >= clip:
+        # the window's samples as the Rust spectra plan it (spectrum.rs,
+        # plan: start and length rounded half away from zero)
+        s, e = r["relative"][:2]
+        if not (np.isfinite(s) and np.isfinite(e) and e >= s):
+            continue  # no window (the spectrum's status says why)
+        start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
+        n = int(np.floor((e - s) * rate + 0.5)) + 1
+        if _flat_samples(d[max(start, 0) : max(start + n, 0)]) >= clip:
             clipped.add(r["group"])
             names.append(
                 f"{r['event_id']}:{r['network']}.{r['station']}."
@@ -1875,7 +1886,13 @@ def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
     if clip:
         flat = [_flat_samples(C.data(tr)) >= clip for tr in traces]
         _warn_clipped(
-            [tr.id for tr, bad in zip(traces, flat, strict=True) if bad], clip, ""
+            [
+                f"{tr.id} at {tr.stats.starttime}"
+                for tr, bad in zip(traces, flat, strict=True)
+                if bad
+            ],
+            clip,
+            "",
         )
         traces = [tr for tr, bad in zip(traces, flat, strict=True) if not bad]
     data, rates = _trace_inputs(traces)

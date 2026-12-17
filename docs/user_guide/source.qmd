@@ -280,11 +280,9 @@ raw = wf.from_obspy(
 )
 
 # Clipped records, found on the counts: removing the response hides them.
+# The table has one row per trace, in the stream's order.
 table = source.clipped_traces(raw)
-clipped = set(table.loc[table.clipped, "station"] + "." + table.loc[table.clipped, "channel"])
-raw = seis.Stream(
-    [tr for tr in raw if f"{tr.stats.station}.{tr.stats.channel}" not in clipped]
-)
+raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
 
 # A new stream: `raw` keeps its counts.
 vel = raw.remove_response(

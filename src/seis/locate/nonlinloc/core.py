@@ -1856,7 +1856,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
     near_hi = hypo >= hi - spacing / 2
     located = np.asarray(result["status"]) == 0
     top = located & near_lo[:, 2]
-    names = (("west", "east"), ("south", "north"), (None, "bottom"))
+    names = (("west", "east"), ("south", "north"), ("top", "bottom"))
     sides = []
     for k in np.flatnonzero(located & (near_lo | near_hi).any(axis=1) & ~top):
         edges = [

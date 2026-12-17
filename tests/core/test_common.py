@@ -283,6 +283,37 @@ class TestAddressSpaceLimit:
             message
         )
 
+    def test_limit_set_before_import(self):
+        # Under a limit from the start (a batch job), the allocator's arenas
+        # are reserved 64 MiB at a time rather than 1 GiB, so the pool still
+        # gets workers within 1100 MiB above the interpreter's size.
+        code = """
+import resource, sys
+import numpy as np
+def size():
+    status = open("/proc/self/status").read()
+    return int(status.split("VmSize:")[1].split()[0]) * 1024
+before = size()
+resource.setrlimit(resource.RLIMIT_AS, (before + 1100 * 2**20,) * 2)
+from seis._seis import common
+from seis._seis.common import _testing
+z = np.zeros(1000)
+normal, _ = common.sdr_to_vectors(z, np.full(1000, 45.0), z)
+print(_testing._pool_threads(), normal.shape[0], (size() - before) >> 20)
+"""
+        env = {k: v for k, v in os.environ.items() if "NUM_THREADS" not in k}
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        threads, rows, grown = map(int, proc.stdout.split())
+        assert threads >= 1 and rows == 1000
+        assert grown < 1024, grown
+
     def test_reading_the_limit(self):
         status = "Name:\tpython\nVmSize:\t  1048576 kB\nVmRSS:\t 10 kB\n"
         limits = (
@@ -297,6 +328,46 @@ class TestAddressSpaceLimit:
         assert read(limits.format(2**31, 2**31), "", 4)[0] is None
         # This process has no limit: the threads asked for.
         assert read("", "", 7)[1] == 7
+
+
+ALLOCATORS = """
+import sys
+import numpy as np
+first = sys.argv[1]
+if first == "pyarrow":
+    import pyarrow as pa
+from seis._seis import common
+import pyarrow as pa
+from concurrent.futures import ThreadPoolExecutor
+def work(k):
+    z = np.zeros(10_000)
+    for _ in range(20):
+        normal, _ = common.sdr_to_vectors(z, z + k, z)
+        text = pa.array([str(i % 300) for i in range(1000)])
+        uniques = common._testing._factorize_strings(text)["uniques"]
+        table = pa.table({"x": np.arange(300.0) + k, "s": uniques})
+    return float(normal.sum()) + table.num_rows
+with ThreadPoolExecutor(4) as pool:
+    print(len(list(pool.map(work, range(8)))))
+"""
+
+
+@pytest.mark.parametrize("first", ["pyarrow", "seis"])
+def test_allocators_coexist(first):
+    """
+    seis's allocator (mimalloc, except on macOS) and pyarrow's (its own
+    mimalloc or jemalloc) share a process in either import order: arrays
+    and Arrow strings made and freed from several threads, then a clean
+    interpreter exit.
+    """
+    proc = subprocess.run(
+        [sys.executable, "-c", ALLOCATORS, first],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert proc.stdout.split() == ["8"]
 
 
 class TestTimes:

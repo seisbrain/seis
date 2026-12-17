@@ -7,12 +7,12 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/seis/blob/main/LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Fseis-b4441f)](https://seisbrain.github.io/seis/)
 
-**seis: the Seismic Environment of Integrated Software.**
+**The Seismic Environment of Integrated Software.**
 
 **Documentation:** <https://seisbrain.github.io/seis/>
 
 > [!WARNING]
-> **Warning: Highly experimental software.** Validate results thoroughly.
+> **Warning: Highly experimental software, use for evaluation only.** 
 
 | Step | Program | Docs |
 |---|---|---|

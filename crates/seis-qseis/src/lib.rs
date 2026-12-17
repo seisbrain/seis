@@ -73,6 +73,9 @@ pub const MAX_SPECTRUM_VALUES: usize = 1 << 22;
 pub const MAX_WAVENUMBER_SCAN: usize = 1 << 22;
 /// The most sublayers a model is divided into.
 pub const MAX_SUBLAYERS: usize = 1 << 16;
+/// The most values of an output (source depths times receiver depths
+/// times distances times components times samples), 2 GiB.
+pub const MAX_OUTPUT_VALUES: usize = 1 << 28;
 
 /// Errors of [`compute`].
 #[derive(Debug, Error, PartialEq)]
@@ -141,6 +144,11 @@ pub struct Params {
     /// `vp_res`, `vs_res`, `ro_res`, there in percent): the most a value
     /// changes over a sublayer of a gradient layer.
     pub gradient_resolution: [f64; 3],
+    /// Evaluate the wavelet at real frequencies as QSEIS does, which
+    /// weights it by `exp(2 pi |fi| s)` at its time `s` once the damping
+    /// of the complex frequencies is undone; for comparisons with the
+    /// original only (PORTING.md).
+    pub legacy_qseis: bool,
 }
 
 impl Default for Params {
@@ -150,12 +158,13 @@ impl Default for Params {
             t_reduce: 0.0,
             sw_algorithm: 0,
             slowness_window: [0.0; 4],
-            wavenumber_sampling: 2.5,
+            wavenumber_sampling: 10.0,
             aliasing_suppression: 0.1,
             filter_surface_effects: 0,
             wavelet_duration_samples: 4.0,
             flat_earth: false,
             gradient_resolution: [0.001; 3],
+            legacy_qseis: false,
         }
     }
 }
@@ -288,7 +297,7 @@ pub fn compute(
 ) -> Result<Output> {
     params.validate()?;
     check_request(
-        model,
+        params,
         source_depths,
         receiver_depths,
         distances,
@@ -311,11 +320,20 @@ pub fn compute(
     let sorted: Vec<f64> = order.iter().map(|&i| distances[i]).collect();
     for (is, &zs) in source_depths.iter().enumerate() {
         for (ir, &zr) in receiver_depths.iter().enumerate() {
-            let run = run(model, zs, zr, &sorted, sampling, params)?;
+            let run = run(model, zs, zr, &sorted, components, sampling, params)?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
-                for (ic, &c) in components.iter().enumerate() {
-                    let trace = &run.traces[c][j];
+                for ic in 0..components.len() {
+                    let trace = &run.traces[ic][j];
+                    if trace.iter().any(|v| !v.is_finite()) {
+                        return Err(QseisError::Failed(format!(
+                            "non-finite values in the traces of source depth {zs} m, \
+                             receiver depth {zr} m, distance {} m (a window starting \
+                             long after the origin with strong aliasing_suppression \
+                             overflows the undamping)",
+                            distances[id]
+                        )));
+                    }
                     data.slice_mut(ndarray::s![is, ir, id, ic, ..])
                         .iter_mut()
                         .zip(trace)
@@ -335,7 +353,7 @@ pub fn compute(
 }
 
 fn check_request(
-    _model: &Model,
+    params: &Params,
     source_depths: &[f64],
     receiver_depths: &[f64],
     distances: &[f64],
@@ -363,6 +381,21 @@ fn check_request(
     if distances.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
         return Err(invalid("distances must be finite and > 0 (m)"));
     }
+    if params.flat_earth
+        && distances
+            .iter()
+            .any(|r| *r >= std::f64::consts::PI * model::EARTH_RADIUS)
+    {
+        return Err(invalid(
+            "with flat_earth, distances must be shorter than half the Earth's circumference",
+        ));
+    }
+    if params.filter_surface_effects == 2 && receiver_depths.iter().any(|z| *z > 0.0) {
+        return Err(invalid(
+            "filter_surface_effects=2 corrects surface receivers only: every receiver \
+             depth must be 0",
+        ));
+    }
     if !(sampling.dt.is_finite() && sampling.dt > 0.0) {
         return Err(invalid("dt must be finite and > 0"));
     }
@@ -374,6 +407,29 @@ fn check_request(
             what: "the number of samples",
             value: sampling.n,
             limit: MAX_SAMPLES,
+        });
+    }
+    let tau = params.wavelet_duration_samples * sampling.dt;
+    if tau > sampling.dt * (sampling.n - 1) as f64 {
+        return Err(invalid(format!(
+            "the wavelet ({tau} s) is longer than the window ({} s)",
+            sampling.dt * (sampling.n - 1) as f64
+        )));
+    }
+    let values = [
+        source_depths.len(),
+        receiver_depths.len(),
+        distances.len(),
+        components.len(),
+    ]
+    .iter()
+    .try_fold(sampling.n, |acc, &k| acc.checked_mul(k))
+    .unwrap_or(usize::MAX);
+    if values > MAX_OUTPUT_VALUES {
+        return Err(QseisError::TooLarge {
+            what: "the output (depths x depths x distances x components x samples)",
+            value: values,
+            limit: MAX_OUTPUT_VALUES,
         });
     }
     let nf = sampling.n.next_power_of_two() / 2;
@@ -391,7 +447,7 @@ fn check_request(
 /// One QSEIS run: all distances (increasing) of one source and receiver
 /// depth.
 struct Run {
-    /// `traces[component][distance]`, all 15 components.
+    /// `traces[component][distance]`, the requested components.
     traces: Vec<Vec<Vec<f64>>>,
     t0: Vec<f64>,
 }
@@ -401,6 +457,7 @@ fn run(
     zs: f64,
     zr: f64,
     distances: &[f64],
+    components: &[usize],
     sampling: Sampling,
     params: &Params,
 ) -> Result<Run> {
@@ -435,6 +492,18 @@ fn run(
         sampling.dt,
         params,
     )?;
+    // The traces are integrated from the start of the window, so an
+    // arrival before it would be lost and offset every sample.
+    for (r, t) in distances.iter().zip(&t0) {
+        let latest = structure.straight_p_time(*r);
+        if *t > latest {
+            return Err(invalid(format!(
+                "the window at distance {r} m starts at {t} s, after the P wave from \
+                 source depth {zs} m to receiver depth {zr} m arrives (by {latest:.3} s \
+                 along the straight path); start it earlier (t_start, t_reduce)"
+            )));
+        }
+    }
     let freq = wvint::Frequencies {
         nf,
         df,
@@ -452,7 +521,9 @@ fn run(
             t_start: params.t_start + shift,
             slw0,
             tau,
+            legacy: params.legacy_qseis,
         },
+        components,
     );
     Ok(Run { traces, t0 })
 }

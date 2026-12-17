@@ -17,7 +17,7 @@ QSEIS solves the wave equation in a stack of homogeneous layers over a half-spac
 - **Propagators:** the up- and down-going P-SV and SH waves are propagated through the layers with the orthonormalization of @wang1999, which stays stable for evanescent waves at any depth, unlike the plain Thomson–Haskell product.
 - **Attenuation:** each layer's velocities are complex, $v\,(1 + i/2Q)$ for its quality factors `qp` and `qs`, the same at every frequency (constant Q without dispersion).
 - **Wavenumber integration:** a sum over wavenumbers $k_n = n\,\Delta k$ of the kernels times Bessel functions $J_m(k r)$, with $\Delta k$ fixed by the largest distance and `wavenumber_sampling`. The sum stops where the integrand has decayed (`slowness_window` all zero: the full wave field, with a Gaussian taper) or at the slowness cut-offs of `slowness_window` (with cosine tapers). `sw_algorithm` subtracts up to four differential transforms first, which speeds up convergence at large distances.
-- **Gradients:** a gradient between two nodes of a model is cut into homogeneous sublayers, each changing vp, vs and density by less than `gradient_resolution`.
+- **Gradients:** a gradient between two nodes of a model is cut into homogeneous sublayers, as finely as `gradient_resolution` asks but no finer than a quarter of the shortest wavelength. A quality factor varies linearly between finite values, as in QSEIS, and linearly in 1/Q towards an infinite one.
 - **Spherical Earth:** with `flat_earth`, the earth-flattening transformation of depths, velocities and density.
 - **Time series:** the spectra are multiplied by a wavelet, a normalised squared half-sine of duration τ that is the anti-alias filter, transformed to time, and integrated to the step response.
 

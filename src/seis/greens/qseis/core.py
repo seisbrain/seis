@@ -132,6 +132,7 @@ def compute_arrays(
     wavelet_duration_samples: float | None = None,
     flat_earth: bool | None = None,
     gradient_resolution: Sequence[float] | None = None,
+    legacy_qseis: bool | None = None,
 ) -> dict:
     """
     Compute the basis traces of a layered model at one sampling.
@@ -168,7 +169,7 @@ def compute_arrays(
         ``slowness_window``, ``wavenumber_sampling``,
         ``aliasing_suppression``, ``filter_surface_effects``,
         ``wavelet_duration_samples``, ``flat_earth``,
-        ``gradient_resolution``), as for `compute()`.
+        ``gradient_resolution``, ``legacy_qseis``), as for `compute()`.
 
     Returns
     -------
@@ -208,7 +209,13 @@ def compute_arrays(
     dur = float(duration)
     if not (math.isfinite(dur) and dur > 0):
         raise ValueError(f"duration must be positive and finite, not {dur}")
-    n = max(2, round(dur * rate) + 1)
+    samples = dur * rate
+    if not samples < LIMITS["max_samples"]:
+        raise ValueError(
+            f"duration × sampling_rate ({samples:g} samples) is more than the limit "
+            f"{LIMITS['max_samples']}"
+        )
+    n = max(2, round(samples) + 1)
     out = _qseis.compute(model, sd, rd, d, names, dt, n, layers=not gradients, **params)
     return {
         **out,
@@ -241,7 +248,7 @@ def _default_duration(model, sd, rd, d, params) -> float:
     slowest = float(np.min(np.where(vs > 0.05 * vp, vs, vp)))
     if not (math.isfinite(slowest) and slowest > 0):
         raise ValueError("vp and vs must be positive")
-    dz = float(np.max(np.abs(sd[:, None] - rd[None, :])))
+    dz = max(abs(sd[-1] - rd[0]), abs(rd[-1] - sd[0]))
     arrival = 1.25 * np.hypot(d, dz) / slowest
     t_start = float(params.get("t_start", DEFAULTS["t_start"]))
     t_reduce = float(params.get("t_reduce", DEFAULTS["t_reduce"]))
@@ -335,6 +342,7 @@ def compute(
     wavelet_duration_samples: float | None = None,
     flat_earth: bool | None = None,
     gradient_resolution: Sequence[float] | None = None,
+    legacy_qseis: bool | None = None,
 ) -> list[xr.DataArray]:
     """
     Compute Green's functions of a layered model with QSEIS.
@@ -360,7 +368,9 @@ def compute(
     duration : float, callable or array_like, optional
         Trace length (s), given the same ways; if None, long enough for
         the slowest wave of the model to cross the largest
-        source-receiver distance, plus a quarter.
+        source-receiver distance, plus a quarter. A block's ``static`` is
+        its last sample, the final displacement only once every wave has
+        passed.
     components : sequence of str, optional
         Basis components (`COMPONENTS`: ``ZSS`` ... ``REX`` for moment
         tensors, ``ZVF`` ... ``THF`` for forces); all fifteen if None.
@@ -376,7 +386,8 @@ def compute(
     t_start : float, optional
         Start of each trace in s after the origin time (QSEIS's
         ``t_start``), at distance zero with ``t_reduce``. The traces are
-        zero before their first arrival only if it starts before it.
+        integrated from their start, so it must come before the first
+        arrival; a start after the P wave along the straight path raises.
     t_reduce : float, optional
         Reduction velocity (m/s): a trace at distance r starts at
         ``t_start + r / t_reduce``; 0 for none.
@@ -389,10 +400,11 @@ def compute(
         wave field.
     wavenumber_sampling : float, optional
         Wavenumber sampling relative to the spatial Nyquist rate of the
-        largest distance (at least 1). Larger values suppress the
-        spatial aliasing of the static and near field (the source is
-        repeated at a distance inversely proportional to the wavenumber
-        step), at a proportional cost.
+        largest distance (at least 1). The wavenumber sum repeats the
+        source at twice this times the largest distance; its static and
+        near field reach back. The default, 10, keeps the force traces
+        within about 3 % at the largest distance; QSEIS's usual 2.5 errs
+        by up to 20 % there. The cost grows in proportion.
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
         after the window are damped at its start.
@@ -407,8 +419,17 @@ def compute(
     flat_earth : bool, optional
         Apply the flat-earth transformation for a spherical Earth.
     gradient_resolution : sequence of 3 float, optional
-        For models with gradients (`compute_arrays()`): the largest
-        change of vp, vs and density within a sublayer, as fractions.
+        For models with gradients (`compute_arrays()`): how finely a
+        gradient is cut into homogeneous sublayers, as the change of vp, vs
+        and density per sublayer (fractions). A gradient is cut no finer
+        than a quarter of the shortest wavelength, so the change can be
+        larger in thin gradients.
+    legacy_qseis : bool, optional
+        Apply QSEIS's wavelet at real frequencies, as the original does,
+        for comparisons with it. QSEIS's wavelet is then weighted by the
+        undamping of the complex frequencies, so amplitudes are too large
+        by up to several percent for long wavelets or strong
+        ``aliasing_suppression``. Off by default.
 
     Returns
     -------

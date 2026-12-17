@@ -138,7 +138,13 @@ def green_functions(
         basis component (`BASIS`) to ``(distance, time)`` displacement in m
         per N·m or N, Z up.
     """
+    n_distances = len(inputs["distances"])
     with working_directory(workdir) as wd:
+        outputs = {(s, e) for s, e, _ in BASIS.values()}
+        # A kept workdir may hold an earlier run's traces, and QSEIS can
+        # stop without error and without writing new ones.
+        for source, ext in outputs:
+            (wd / f"{source}.{ext}").unlink(missing_ok=True)
         write_input(wd / "qseis.inp", **inputs)
         proc = run_program("qseis", cwd=wd, stdin="qseis.inp\n", timeout=3600)
         files = {}
@@ -147,5 +153,7 @@ def green_functions(
             if not path.is_file():
                 raise ProgramError("qseis", proc.returncode, proc.stdout, proc.stderr)
             time, traces = read_traces(path)
+            if traces.shape != (n_distances, inputs["n"]):
+                raise ProgramError("qseis", proc.returncode, proc.stdout, proc.stderr)
             files[name] = factor * traces
     return {"time": time, "data": files}

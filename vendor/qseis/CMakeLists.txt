@@ -21,13 +21,13 @@ foreach(entry ${QSEIS_NR})
   list(GET parts 0 name)
   list(GET parts 1 digest)
   set(dest ${CMAKE_CURRENT_BINARY_DIR}/upstream/${name})
-  if(NOT EXISTS ${dest})
-    file(DOWNLOAD ${QSEIS_URL}/${name} ${dest}
-      EXPECTED_HASH SHA256=${digest} TLS_VERIFY ON STATUS status)
-    list(GET status 0 code)
-    if(NOT code EQUAL 0)
-      message(FATAL_ERROR "Could not download ${QSEIS_URL}/${name}: ${status}")
-    endif()
+  # With EXPECTED_HASH an existing file is checked, and kept only if it
+  # matches.
+  file(DOWNLOAD ${QSEIS_URL}/${name} ${dest}
+    EXPECTED_HASH SHA256=${digest} TLS_VERIFY ON STATUS status)
+  list(GET status 0 code)
+  if(NOT code EQUAL 0)
+    message(FATAL_ERROR "Could not download ${QSEIS_URL}/${name}: ${status}")
   endif()
   list(APPEND nr_sources ${dest})
 endforeach()

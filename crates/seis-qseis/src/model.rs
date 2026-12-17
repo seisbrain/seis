@@ -133,6 +133,9 @@ impl Model {
 /// Homogeneous sublayers, the last a half-space (QSEIS's `/model/`).
 #[derive(Clone, Debug)]
 pub(crate) struct Sublayers {
+    /// Depth of the top of each sublayer: a node's depth exactly where a
+    /// sublayer starts at a node.
+    pub z: Vec<f64>,
     pub h: Vec<f64>,
     pub ro: Vec<f64>,
     pub vp: Vec<f64>,
@@ -251,6 +254,40 @@ impl Structure {
         Ok(s)
     }
 
+    /// The P travel time (s) along the straight line from the source to a
+    /// receiver at distance `r` (in the flattened model with
+    /// `flat_earth`). A path, so no earlier than the first arrival.
+    pub(crate) fn straight_p_time(&self, r: f64) -> f64 {
+        let sub = &self.sub;
+        let n = sub.z.len();
+        let (top, bottom) = (self.zs.min(self.zr), self.zs.max(self.zr));
+        // The sublayer below depth z, and the slowness at an interface:
+        // of the faster side.
+        let below = |z: f64| sub.z.iter().rposition(|&t| t <= z).unwrap_or(0);
+        if bottom - top <= 0.0 {
+            let i = below(top);
+            let mut v = sub.vp[i];
+            if i > 0 && sub.z[i] == top {
+                v = v.max(sub.vp[i - 1]);
+            }
+            return r / v;
+        }
+        let mut slowness_depth = 0.0;
+        for i in below(top)..n {
+            let lo = sub.z[i].max(top);
+            let hi = if i + 1 < n {
+                sub.z[i + 1]
+            } else {
+                f64::INFINITY
+            }
+            .min(bottom);
+            if hi > lo {
+                slowness_depth += (hi - lo) / sub.vp[i];
+            }
+        }
+        slowness_depth * r.hypot(bottom - top) / (bottom - top)
+    }
+
     /// Cut the model below the deepest layer whose reflection arrives
     /// within the window (qsgetinp, after `qslayer`).
     fn cut(&mut self, r: &[f64], t0: &[f64], twindow: f64) -> Result<()> {
@@ -270,8 +307,15 @@ impl Structure {
         }
         // With source and receiver at one depth the direct wave runs
         // horizontally and the scan below never finds it: keep their layer
-        // (QSEIS stops with "time window too small"; PORTING.md).
-        let mut lcut = (ls == lzr).then_some(ls);
+        // if it arrives in the window (QSEIS stops with "time window too
+        // small"; PORTING.md).
+        let mut lcut = None;
+        if ls == lzr {
+            let s = slowness(ls);
+            if r.iter().zip(t0).any(|(ri, t)| ri * s - t < twindow) {
+                lcut = Some(ls);
+            }
+        }
         // Horizontal distance and time of a ray of slowness `s` through
         // the layers between source and receiver and down to layer `l`.
         let ray = |s: f64, l: usize| {
@@ -362,6 +406,7 @@ fn sublayers(
     let n = h.len();
     let res = params.gradient_resolution;
     let mut out = Sublayers {
+        z: vec![],
         h: vec![],
         ro: vec![],
         vp: vec![],
@@ -414,15 +459,21 @@ fn sublayers(
         let grad = |v: &[f64]| (v[b] - v[a]) / dz;
         for j in 1..=i0 {
             let z = (j as f64 - 0.5) * dh;
+            out.z.push(if j == 1 {
+                h[a]
+            } else {
+                h[a] + (j - 1) as f64 * dh
+            });
             out.h.push(dh);
             out.ro.push(ro[a] + grad(ro) * z);
             out.vp.push(vp[a] + grad(vp) * z);
             out.vs.push(vs[a] + grad(vs) * z);
-            out.qp.push(qp[a] + grad_q(qp, a, b, dz) * z);
-            out.qs.push(qs[a] + grad_q(qs, a, b, dz) * z);
+            out.qp.push(q_between(qp[a], qp[b], z / dz));
+            out.qs.push(q_between(qs[a], qs[b], z / dz));
         }
     }
     // The last node is the half-space.
+    out.z.push(h[n - 1]);
     out.h.push(0.0);
     out.ro.push(ro[n - 1]);
     out.vp.push(vp[n - 1]);
@@ -432,13 +483,14 @@ fn sublayers(
     Ok(out)
 }
 
-/// The gradient of a quality factor, 0 between infinite ones (no
-/// attenuation), which QSEIS's input cannot express.
-fn grad_q(q: &[f64], a: usize, b: usize, dz: f64) -> f64 {
-    if q[a] == q[b] {
-        0.0
+/// A quality factor at the fraction `frac` of a gradient from `qa` to
+/// `qb`: linear, as QSEIS, between finite ones; with an infinite one (no
+/// attenuation, which QSEIS's input cannot express) linear in 1/Q.
+pub(crate) fn q_between(qa: f64, qb: f64, frac: f64) -> f64 {
+    if qa.is_finite() && qb.is_finite() {
+        qa + (qb - qa) * frac
     } else {
-        (q[b] - q[a]) / dz
+        1.0 / ((1.0 - frac) / qa + frac / qb)
     }
 }
 
@@ -446,12 +498,10 @@ fn grad_q(q: &[f64], a: usize, b: usize, dz: f64) -> f64 {
 /// depths (`qslayer`).
 fn layers(sub: Sublayers, zs: f64, zr: f64) -> Structure {
     let n0 = sub.h.len();
+    // The sublayer tops as given (not summed thicknesses), so that a
+    // source or receiver at a node's depth is exactly at its interface.
     let mut z0 = Vec::with_capacity(n0 + 2);
-    z0.push(0.0);
-    for h in &sub.h[..n0 - 1] {
-        let last = z0[z0.len() - 1];
-        z0.push(last + h);
-    }
+    z0.extend_from_slice(&sub.z);
     z0.push(zs);
     z0.push(zr);
     z0.sort_by(f64::total_cmp);
@@ -470,11 +520,9 @@ fn layers(sub: Sublayers, zs: f64, zr: f64) -> Structure {
     let lzr = z.iter().position(|&v| v == zr).unwrap_or(0);
     let mut nno = vec![0; lp];
     let mut li = 0;
-    let mut zswap = sub.h[0];
     for l in 1..lp {
-        if z[l] >= zswap && li + 1 < n0 {
+        while li + 1 < n0 && z[l] >= sub.z[li + 1] {
             li += 1;
-            zswap += sub.h[li];
         }
         nno[l] = li;
     }

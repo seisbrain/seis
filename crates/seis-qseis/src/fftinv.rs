@@ -20,11 +20,46 @@ pub(crate) struct Window {
     pub slw0: f64,
     /// Wavelet duration in s.
     pub tau: f64,
+    /// Evaluate the wavelet at real frequencies, as QSEIS does.
+    pub legacy: bool,
 }
 
-/// The spectrum of QSEIS's default wavelet, the normalised squared
-/// half-sine `(2/tau) sin²(pi t/tau)` on `[0, tau]` (`qswavelet`).
-fn wavelet(nf: usize, df: f64, tau: f64) -> Vec<C> {
+/// The spectrum of the wavelet, the normalised squared half-sine
+/// `(2/tau) sin²(pi t/tau)` on `[0, tau]`, at the complex frequencies
+/// `l df + i fi` of the spectra. After the damping `exp(2 pi fi t)` of
+/// the complex frequencies is undone, the traces are convolved with
+/// exactly this wavelet. (QSEIS evaluates it at the real frequencies,
+/// [`legacy_wavelet`], which weights the wavelet by `exp(-2 pi fi s)` at
+/// its time `s`.)
+fn wavelet(nf: usize, df: f64, fi: f64, tau: f64) -> Vec<C> {
+    let pi = std::f64::consts::PI;
+    // sin(pi y) / (pi y), with its limit at 0.
+    let sinc = |y: C| {
+        if y.norm() < 1e-6 {
+            C::new(1.0, 0.0) - (y * pi).powi(2) / 6.0
+        } else {
+            (y * pi).sin() / (y * pi)
+        }
+    };
+    let one = C::new(1.0, 0.0);
+    (0..nf)
+        .map(|l| {
+            // The spectrum is exp(-i pi x) sinc(x) / (1 - x²), x = f tau;
+            // near x = 1 sinc(x) / (1 - x) is sinc(1 - x) / x.
+            let x = C::new(df * l as f64, fi) * tau;
+            let s = if (x - one).norm() < 0.5 {
+                sinc(one - x) / (x * (one + x))
+            } else {
+                sinc(x) / (one - x * x)
+            };
+            (C::new(0.0, -pi) * x).exp() * s
+        })
+        .collect()
+}
+
+/// The spectrum of QSEIS's default wavelet at the real frequencies
+/// `l df` (`qswavelet`).
+fn legacy_wavelet(nf: usize, df: f64, tau: f64) -> Vec<C> {
     let pi2 = std::f64::consts::TAU;
     let eps = 1.0e-4;
     (0..nf)
@@ -64,17 +99,23 @@ pub(crate) const BASIS: [(usize, usize, f64); 15] = [
     (5, 2, -1.0), // THF: an east force at azimuth 0
 ];
 
-/// The 15 basis traces, `traces[component][distance]`, of `spectra`.
+/// The basis traces `components` (indices into [`COMPONENTS`]) of
+/// `spectra`, `traces[component][distance]`.
 pub(crate) fn traces(
     spectra: &Spectra,
     freq: &Frequencies,
     r: &[f64],
     w: &Window,
+    components: &[usize],
 ) -> Vec<Vec<Vec<f64>>> {
     let (nf, df, fi) = (freq.nf, freq.df, freq.fi);
     let nr = spectra.nr;
     let pi2 = std::f64::consts::TAU;
-    let wvf = wavelet(nf, df, w.tau);
+    let wvf = if w.legacy {
+        legacy_wavelet(nf, df, w.tau)
+    } else {
+        wavelet(nf, df, fi, w.tau)
+    };
     let mut planner = RealFftPlanner::<f64>::new();
     let fft = planner.plan_fft_inverse(2 * nf);
     let omi = pi2 * fi;
@@ -112,8 +153,9 @@ pub(crate) fn traces(
             })
             .collect()
     };
-    (0..COMPONENTS.len())
-        .into_par_iter()
-        .map(|c| (0..nr).map(|ir| one(c, ir)).collect())
+    debug_assert!(components.iter().all(|&c| c < COMPONENTS.len()));
+    components
+        .par_iter()
+        .map(|&c| (0..nr).map(|ir| one(c, ir)).collect())
         .collect()
 }

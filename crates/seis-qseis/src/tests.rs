@@ -150,21 +150,19 @@ fn expected(name: &str, r: f64, dz: f64, t: f64, tau: f64) -> f64 {
 /// checks the signs, the units (m per N·m and per N) and the time of the
 /// zero-phase samples.
 ///
-/// Tolerance 4 % of each trace's peak. QSEIS approximates in three ways
-/// that this geometry keeps small: the wavenumber sampling repeats the
-/// source at a distance 2π/dk, whose slowly decaying static field (1/R
-/// for a force) reaches the receiver (hence `wavenumber_sampling` 40,
-/// not the default 2.5, which errs by up to 15 % on the forces here);
-/// the Gaussian taper of high wavenumbers, exp(-(k r0 / 2)²), smooths
-/// the field over r0 / 2 (here 0.35 km; about 1.7 % of the static field
-/// at 6.7 km);
-/// and the samples of a short wavelet are band-limited at Nyquist (hence
-/// a wavelet of 10 samples).
+/// Tolerance 4 % of each trace's peak, with the default wavenumber
+/// sampling. QSEIS approximates in three ways that this geometry keeps
+/// small: the wavenumber sampling repeats the source at a distance 2π/dk,
+/// whose slowly decaying static field (1/R for a force) reaches the
+/// receiver (QSEIS's usual `wavenumber_sampling` 2.5 errs by up to 20 %
+/// on the forces at 8 km); the Gaussian taper of high wavenumbers,
+/// exp(-(k r0 / 2)²), smooths the field over r0 / 2 (here 0.35 km; about
+/// 1.7 % of the static field at 6.7 km); and the samples of a short
+/// wavelet are band-limited at Nyquist (hence a wavelet of 10 samples).
 #[test]
 fn whole_space_basis() {
     let params = Params {
         filter_surface_effects: 1,
-        wavenumber_sampling: 40.0,
         wavelet_duration_samples: 10.0,
         ..Params::default()
     };
@@ -190,6 +188,7 @@ fn whole_space_basis() {
                     .collect();
                 let got = out.data.slice(ndarray::s![0, 0, ir, ic, ..]);
                 let peak = want.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
+                assert!(got.iter().all(|v| v.is_finite()), "{name}");
                 let err = got
                     .iter()
                     .zip(&want)
@@ -295,7 +294,6 @@ fn every_algorithm_option_runs() {
     let cases = [
         Params {
             sw_algorithm: 4,
-            filter_surface_effects: 2,
             ..Params::default()
         },
         Params {
@@ -771,9 +769,17 @@ mod properties {
                     prop_assert_eq!(out, one.install(run).unwrap());
                 }
                 Err(e) => {
-                    // Only a receiver inside the fluid or a window too short.
+                    // Only a receiver inside the fluid, a window too short or
+                    // starting too late, or the surface correction of a
+                    // buried receiver.
                     let m = e.to_string();
-                    prop_assert!(m.contains("fluid") || m.contains("no wave"), "{}", m);
+                    prop_assert!(
+                        ["fluid", "no wave", "after the P wave", "filter_surface_effects=2"]
+                            .iter()
+                            .any(|s| m.contains(s)),
+                        "{}",
+                        m
+                    );
                 }
             }
         }
@@ -796,4 +802,199 @@ fn max_frequency_tau_is_the_two_percent_point() {
     };
     assert!((spectrum(MAX_FREQUENCY_TAU) - 0.98).abs() < 1e-8);
     assert!((spectrum(1.0) - 0.5).abs() < 1e-8);
+}
+
+/// The static displacement of a transverse force in the whole space,
+/// for wavelets long against the window and strong damping: the wavelet
+/// at complex frequencies keeps it within the 2 % of the wavenumber
+/// approximations, where QSEIS's (`legacy_qseis`) overshoots by up to
+/// 170 % (Kelvin's solution, Aki & Richards 4.23 at late times).
+#[test]
+fn long_wavelets_keep_the_static_displacement() {
+    let model = homogeneous();
+    let r = 10000.0;
+    let thf = component_indices(&["THF"]).unwrap();
+    for (samples, supp) in [(4.0, 0.1), (20.0, 0.1), (40.0, 0.1), (40.0, 0.01)] {
+        let run = |legacy| {
+            let params = Params {
+                filter_surface_effects: 1,
+                wavenumber_sampling: 40.0,
+                wavelet_duration_samples: samples,
+                aliasing_suppression: supp,
+                legacy_qseis: legacy,
+                ..Params::default()
+            };
+            let out = compute(
+                &model,
+                &[5000.0],
+                &[0.0],
+                &[r],
+                &thf,
+                Sampling { dt: 0.1, n: 101 },
+                &params,
+            )
+            .unwrap();
+            out.static_[[0, 0, 0, 0]] / expected("THF", r, -5000.0, 10.0, 0.4)
+        };
+        let (fixed, legacy) = (run(false), run(true));
+        eprintln!("{samples} {supp}: {fixed} {legacy}");
+        assert!((fixed - 1.0).abs() < 0.05, "{samples} {supp}: {fixed}");
+        assert!(legacy > fixed, "{samples} {supp}: {legacy} {fixed}");
+    }
+}
+
+#[test]
+fn surface_correction_needs_surface_receivers() {
+    let params = Params {
+        filter_surface_effects: 2,
+        ..Params::default()
+    };
+    let err = crust_run(&[8000.0], &params).unwrap_err();
+    assert!(message(err).contains("filter_surface_effects=2"));
+    let all: Vec<usize> = (0..COMPONENTS.len()).collect();
+    let out = compute(
+        &crust(),
+        &[5000.0],
+        &[0.0],
+        &[8000.0],
+        &all,
+        SAMPLING,
+        &params,
+    )
+    .unwrap();
+    assert!(out.data.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn quality_factors_from_and_to_infinity() {
+    let inf = f64::INFINITY;
+    for (qa, qb) in [(inf, 100.0), (100.0, inf)] {
+        let model = Model::new(
+            &[0.0, 3000.0, 3000.0],
+            &[4000.0, 6000.0, 7000.0],
+            &[2300.0, 3500.0, 4000.0],
+            &[2500.0, 2800.0, 3000.0],
+            &[qa, qb, 800.0],
+            &[qa, qb, 400.0],
+        )
+        .unwrap();
+        let out = compute(
+            &model,
+            &[5000.0],
+            &[0.0],
+            &[10000.0],
+            &[0, 14],
+            SAMPLING,
+            &Params::default(),
+        )
+        .unwrap();
+        assert!(out.data.iter().all(|v| v.is_finite()));
+    }
+    // Linear in 1/Q towards infinity, linear in Q between finite values.
+    assert_eq!(model::q_between(inf, 100.0, 0.5), 200.0);
+    assert_eq!(model::q_between(100.0, inf, 0.0), 100.0);
+    assert_eq!(model::q_between(100.0, 300.0, 0.5), 200.0);
+}
+
+/// A receiver at the sea floor of a gradient ocean, where summed sublayer
+/// thicknesses land just below the node.
+#[test]
+fn a_receiver_at_a_gradient_sea_floor() {
+    let model = Model::new(
+        &[0.0, 2000.0, 2000.0],
+        &[1500.0, 1520.0, 5600.0],
+        &[0.0, 0.0, 3200.0],
+        &[1020.0, 1030.0, 2700.0],
+        &[1e4, 1e4, 500.0],
+        &[0.0, 0.0, 250.0],
+    )
+    .unwrap();
+    let out = compute(
+        &model,
+        &[5000.0],
+        &[2000.0],
+        &[8000.0],
+        &[0],
+        Sampling { dt: 0.1, n: 100 },
+        &Params::default(),
+    )
+    .unwrap();
+    assert!(out.data.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn windows_must_hold_the_first_arrival() {
+    let model =
+        Model::from_layers(&[0.0], &[6000.0], &[3500.0], &[2700.0], &[500.0], &[250.0]).unwrap();
+    let run = |t_start: f64, n: usize, zr: f64| {
+        let params = Params {
+            t_start,
+            ..Params::default()
+        };
+        compute(
+            &model,
+            &[5000.0],
+            &[zr],
+            &[10000.0],
+            &[0],
+            Sampling { dt: 0.01, n },
+            &params,
+        )
+    };
+    // Same depth: P arrives at 1.67 s; a window of 0.1 s from 0 sees nothing.
+    let err = message(run(0.0, 11, 5000.0).unwrap_err());
+    assert!(err.contains("no wave arrives"), "{err}");
+    assert!(run(0.0, 300, 5000.0).is_ok());
+    // Starting after the P wave along the straight path (1.67 s, 1.86 s).
+    for zr in [5000.0, 0.0] {
+        let err = message(run(1.9, 300, zr).unwrap_err());
+        assert!(err.contains("after the P wave"), "{err}");
+    }
+    assert!(run(1.6, 300, 5000.0).is_ok());
+}
+
+#[test]
+fn far_and_large_requests() {
+    let p = Params::default();
+    let m = crust();
+    let flat = Params {
+        flat_earth: true,
+        ..p
+    };
+    let err = compute(&m, &[1e3], &[0.0], &[2.1e7], &[0], SAMPLING, &flat).unwrap_err();
+    assert!(message(err).contains("half the Earth's circumference"));
+    let depths: Vec<f64> = (0..2000).map(|i| i as f64).collect();
+    let all: Vec<usize> = (0..COMPONENTS.len()).collect();
+    let big = compute(&m, &depths, &depths, &[1e4], &all, SAMPLING, &p).unwrap_err();
+    assert!(matches!(big, QseisError::TooLarge { what, .. } if what.contains("output")));
+    let wavelet = Params {
+        wavelet_duration_samples: 200.0,
+        ..p
+    };
+    let err = compute(&m, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &wavelet).unwrap_err();
+    assert!(message(err).contains("longer than the window"));
+}
+
+/// A window long after the origin with strong damping overflows the
+/// undamping: an error, not NaN traces.
+#[test]
+fn overflowing_windows_fail() {
+    let params = Params {
+        t_reduce: 6000.0,
+        aliasing_suppression: 1e-6,
+        wavenumber_sampling: 1.0,
+        ..Params::default()
+    };
+    let err = compute(
+        &crust(),
+        &[1e3],
+        &[0.0],
+        &[1e7],
+        &[0],
+        Sampling { dt: 0.1, n: 101 },
+        &params,
+    )
+    .unwrap_err();
+    let err = message(err);
+    assert!(err.contains("non-finite"), "{err}");
 }

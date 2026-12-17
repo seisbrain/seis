@@ -552,3 +552,22 @@ def test_processing_list_is_capped_as_in_obspy():
         assert tr.stats.processing == ref.stats.processing and frozen(tr.stats)
         counts.append(len(messages))
     assert counts == [2, 0] and len(tr.stats.processing) == 100
+
+
+def test_conversions_keep_shared_values_shared():
+    plain = obspy.Trace(np.arange(3.0))
+    plain.stats.processing = ["a"]
+    plain.stats.alias = plain.stats.processing
+    plain.stats.sac = AttribDict({"inner": AttribDict({"b": [1]})})
+    plain.stats.sac.root = plain.stats
+    plain.stats.sac.same = plain.stats.sac.inner
+    s = wf.from_obspy(plain).stats
+    assert frozen(s) and s.alias is s.processing and s.alias is not plain.stats.alias
+    assert s.sac.root is s and s.sac.same is s.sac.inner
+    back = wf.to_obspy(Trace(np.arange(3.0), header=s)).stats
+    assert type(back) is Stats and type(back.sac.inner) is AttribDict
+    assert back.alias is back.processing and back.sac.same is back.sac.inner
+    # A new header may hold another trace's frozen values: kept, as shared.
+    tr = Trace(np.arange(3.0), header={"sac": {"inner": s.sac, "p": s.processing}})
+    assert frozen(tr.stats) and tr.stats.sac.inner is s.sac
+    assert tr.stats.sac.p is s.processing

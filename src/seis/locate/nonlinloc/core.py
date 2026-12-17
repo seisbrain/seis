@@ -45,7 +45,8 @@ from seis.core.stations import (
 )
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
-from seis.locate.nonlinloc._catalog import collect, result_rows
+from seis.locate import _delays
+from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.locate.nonlinloc._warnings import (
     DuplicatePickWarning,
     EventSkippedWarning,
@@ -1007,7 +1008,9 @@ def locate_arrays(
         that of the grids; see Notes.
     delays : sequence of (str, str, float), default ()
         ``LOCDELAY`` ``(station, phase, delay s)``, subtracted from the pick
-        times.
+        times; the station is a label of ``station`` (a grid's
+        ``station`` attr). A label that no pick or grid has raises
+        ``ValueError``.
     exclude : sequence of (str, str), default ()
         ``LOCEXCLUDE`` ``(station prefix, phase or "*")`` arrivals to ignore.
     seed : int, default 0
@@ -1202,13 +1205,16 @@ def _locate(
 ) -> dict:
     """`locate_arrays` without its warnings (`locate` gives its own)."""
     projection = params.get("projection")
+    station = [str(s) for s in station]
+    grid_inputs = _grid_inputs(grids)
+    _check_delay_labels(params.get("delays"), station, grid_inputs["grid_station"])
     out = _nll.locate(
-        [str(s) for s in station],
+        station,
         [str(s) for s in phase],
         np.asarray(time, dtype=np.float64),
         np.asarray(error, dtype=np.float64),
         np.asarray(offsets, dtype=np.int64),
-        **_grid_inputs(grids),
+        **grid_inputs,
         **_search_inputs(search_grid),
         weight=None if weight is None else np.asarray(weight, dtype=np.float64),
         instrument=None if instrument is None else [str(s) for s in instrument],
@@ -1224,6 +1230,24 @@ def _locate(
     out["scatter"] = samples[:, :3]
     out["scatter_ln_pdf"] = samples[:, 3]
     return out
+
+
+def _check_delay_labels(delays, station: list[str], grid_station: list[str]) -> None:
+    """
+    ``ValueError`` for ``delays`` (as `locate_arrays()` takes them) whose
+    station is neither a pick's label nor a grid's: NLLoc ignores them, a
+    typo or a station code for a label would be lost without a word.
+    """
+    if not delays:
+        return
+    known = set(station) | set(grid_station)
+    unknown = [key for key, _ in _delays.check_delays(delays) if key not in known]
+    if unknown:
+        raise ValueError(
+            f"delays: {len(unknown)} station(s) match no pick's station label or "
+            f"grid: {', '.join(dict.fromkeys(unknown))} (labels such as "
+            f"{next(iter(sorted(known)), 'NET_STA_LOC')})"
+        )
 
 
 def _nodes_inside(lo: float, hi: float, spacing: float) -> int:
@@ -1502,7 +1526,15 @@ def locate(
     phase_ids : sequence of (str, list of str), optional
         ``LOCPHASEID`` pairs, as in `locate_arrays()`.
     delays : sequence of (str, str, float), default ()
-        ``LOCDELAY`` station corrections, as in `locate_arrays()`.
+        Station delays ``(station, phase, delay s)`` (``LOCDELAY``),
+        subtracted from the pick times of every channel of the station: the
+        same form as `seis.locate.hypoinverse.locate()`'s ``delays``. The
+        station is a station code, or ``NET.STA`` where several networks
+        of ``stations`` use the code (a bare code is then refused); the
+        phase is ``P``, ``S`` or a pick's own phase code (``Pn``), as in
+        `locate_arrays()`. A station not in ``stations`` raises
+        ``ValueError``. Each arrival's ``time_correction`` is its delay
+        (none where 0).
     exclude : sequence of (str, str), default ()
         ``LOCEXCLUDE`` arrivals to ignore, as in `locate_arrays()`.
     seed : int, default 0
@@ -1592,6 +1624,7 @@ def locate(
     reject_unknown("locate", extra, _REPLACED)
     # parameters first, so errors come before any work on the catalog
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
+    station_delays = _delays.check_delays(DEFAULTS.value("delays", delays))
     _check_octree(octree)
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
@@ -1634,6 +1667,8 @@ def locate(
     tables = T.to_tables(catalog, need_origin=False)
     ev = tables.events
     picks, receivers = collect(tables, stations, uncertainty)
+    if station_delays:
+        params["delays"] = label_delays(station_delays, receivers, picks["label"])
     order = np.unique(picks["event"].to_numpy(dtype=np.int64))
     skipped = (
         ev["event_id"]

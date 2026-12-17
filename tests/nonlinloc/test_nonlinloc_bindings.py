@@ -282,6 +282,19 @@ def test_validation(grids, picks):
         run(g=[no_phase])
 
 
+def test_delays_must_name_a_label(grids, picks):
+    """A delay whose station is no pick's or grid's label raises: NLLoc
+    ignores it without a word (Green River B1)."""
+    label = str(picks["station"][0])
+    kw = dict(grids=grids, search_grid=SEARCH)
+    out = nll.locate_arrays(**picks, **kw, delays=[(label, "P", 0.2)])
+    rows = out["arrival_pick"][out["arrival_delay"] != 0.0]
+    assert len(rows) and {str(picks["station"][k]) for k in rows} == {label}
+    code = label.split("_")[1]
+    with pytest.raises(ValueError, match=f"match no pick's station label .*: {code}"):
+        nll.locate_arrays(**picks, **kw, delays=[(code, "P", 0.2)])
+
+
 def test_invalid_pick_fails_only_its_event(grids, picks):
     """Bad data fails its event with a code and the offending index."""
     time = picks["time"].copy()

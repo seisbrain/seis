@@ -513,3 +513,49 @@ def test_shared_pick_without_id(synthetic, two):
         ids = {str(p.resource_id) for p in event.picks}
         arrivals = event.preferred_origin().arrivals
         assert all(str(a.pick_id) in ids for a in arrivals)
+
+
+def _corrections(cat) -> pd.DataFrame:
+    """Network, station, phase and time correction of the preferred
+    origins' arrivals."""
+    tb = T.to_tables(cat)
+    preferred = tb.origins.loc[tb.origins["preferred"], "resource_id"]
+    arrivals = tb.arrivals[tb.arrivals["origin_id"].isin(preferred)]
+    picks = tb.picks[["resource_id", "network", "station"]]
+    return arrivals.merge(picks.rename(columns={"resource_id": "pick_id"}))[
+        ["network", "station", "phase", "time_correction"]
+    ]
+
+
+def test_delays_by_station_code_as_hypoinverse(synthetic, two):
+    """Delays named by station code or NET.STA reach every label of the
+    station, as Hypoinverse's do; a grid label or an unknown station
+    raises rather than being ignored (Green River B1)."""
+    ds = synthetic
+    code = two[0].picks[0].waveform_id.station_code
+    net = two[0].picks[0].waveform_id.network_code
+    by_code = quiet_locate(two, ds, delays=[(code, "P", 0.3)])
+    rows = _corrections(by_code)
+    delayed = rows[rows["time_correction"].notna()]
+    assert len(delayed) > 0
+    assert set(zip(delayed["station"], delayed["phase"], strict=True)) == {(code, "P")}
+    assert (delayed["time_correction"] == 0.3).all()
+    by_name = quiet_locate(two, ds, delays=[(f"{net}.{code}", "P", 0.3)])
+    pd.testing.assert_frame_equal(_corrections(by_name), rows)
+    plain = quiet_locate(two, ds)
+    assert plain[0].preferred_origin().time != by_code[0].preferred_origin().time
+    for key in (f"{net}_{code}_--", "NOPE", f"ZZ.{code}"):
+        with pytest.raises(ValueError, match=f"not among the stations: {key}"):
+            nll.locate(two, ds.inventory, ds.model, delays=[(key, "P", 0.3)], **KW)
+
+
+def test_delays_are_checked_before_the_catalog_is_read(synthetic):
+    ds = synthetic
+    for delays, match in (
+        ([("S000", "P")], "each entry is"),
+        ([("S000", "", 0.1)], "phase must be a code"),
+        ([("S000", "P", math.inf)], "must be finite in size"),
+        ([("S000", "P", 0.1), ("S000", "P", 0.2)], "given twice"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            nll.locate(Unreadable(), ds.inventory, ds.model, delays=delays)

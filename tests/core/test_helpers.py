@@ -1019,7 +1019,9 @@ class TestEpochs:
             end_date=["2010-01-01", "2010-01-01", None],
         )
         lookup = StationLookup(channel_table(df))
-        with pytest.warns(aw.StationPositionWarning, match="at the pick time") as caught:
+        with pytest.warns(
+            aw.StationPositionWarning, match="at the pick time"
+        ) as caught:
             got = lookup.resolve(_rows(("01", "HHZ")), pd.to_datetime(["2005-01-01"]))
         assert got.tolist() == [-1]
         assert len(caught) == 1

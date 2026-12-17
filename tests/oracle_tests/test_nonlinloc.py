@@ -59,7 +59,11 @@ def hyp_files(wd: Path) -> list[Path]:
 #: The location values are deterministic; the ellipsoid, covariance and
 #: error values come from the pdf samples (random), so they are the largest
 #: over ``seed`` 0-9 (and the earlier per-event random streams), not one
-#: draw's.
+#: draw's. They sit within the original's own spread: two runs of the
+#: original, whose global random stream is moved on by copies of the events
+#: before them, differ by up to (max over 45 pairs of 10 runs) axes 0.11,
+#: depth_error 0.075, covariance 0.20, azimuth 12.7, axis 6.3 deg,
+#: rotation 19.5, errors 0.123 and errors_mean 0.046 (locations: 0).
 MEASURED = {
     "fmm": dict(
         epicentre=0.026,

@@ -51,10 +51,13 @@ from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
 #: grid spacing is 5 degrees and the perturbed rays (2 degrees in azimuth
-#: and 3 in takeoff angle, or 1000 m in depth) widen the acceptable set. The
-#: original HASH was off by up to 9 degrees on these events; over seeds 1 to
-#: 12 the worst event of `test_sp_ratios_with_given_rays` is 12 to 17.5
-#: degrees off (the random realization alone), so 15 was within the noise.
+#: and 3 in takeoff angle, or 1000 m in depth) widen the acceptable set.
+#: The original's own spread on these events, over 20 random realizations
+#: (its global random stream moved on by copies of the events before
+#: them): the worst event is up to 16.6 degrees off with takeoff tables,
+#: 13.9 with given rays, 16.2 with S/P ratios and 18.5 with two models;
+#: seis over seeds 0-19: 15.8, 14.0, 17.5 and 18.4. So 20 is the original's
+#: noise, not a looser fit (15 failed for seis and the original alike).
 MAX_ROTATION = 20.0
 
 
@@ -167,7 +170,11 @@ def test_two_models_are_cycled_through_the_trials(dataset):
         dataset.catalog, dataset.inventory, [dataset.model, slow], **kw
     )
     alone = focal_mechanisms(dataset.catalog, dataset.inventory, slow, **kw)
-    # (the wrong model's trials misfit a few more of the 32 polarities)
+    # (the wrong model's trials misfit a few more of the 32 polarities: the
+    # event 18.4 degrees off, misfit 0.109, misfits 25% of the polarities
+    # on the true rays; the original's event 18.5 degrees off in one of 20
+    # realizations misfits 22%. The original's own misfit is not comparable:
+    # its weights come from the wrong mechanism, PORTING.md item 1.)
     check_catalog(two, dataset.catalog, MAX_ROTATION, max_misfit=0.15)
     assert mechanisms(two) != mechanisms(one)
     assert mechanisms(two) != mechanisms(alone)

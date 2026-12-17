@@ -142,13 +142,14 @@ def test_single_trial_matches(dataset, tables):
         if r is None:
             continue
         assert n[1:4] == r[1:4]
-        # Probability: printed to 0.01; of a random sample of 500 when more
-        # are acceptable (each program its own), where it is the fraction
-        # of the sample near the average, so two samples differ by up to
-        # 3 sigma of a difference of two binomial fractions,
-        # 3 * sqrt(2 * 0.25 / 500) = 0.095 (measured: 0.02 in one event of
-        # 609).
-        tol = 0.01 if n[5] <= 500 else 0.1  # (the original prints at most 500)
+        # Probability: printed to 0.01; of a random sample of 500 (HASH's
+        # nmax0) when more are acceptable, each program drawing its own.
+        # Measured on the one such event here (609 acceptable), over 20
+        # random realizations each: the original gives 0.67 to 0.70 (its
+        # global rand(0) stream moved on by copies of the event before it),
+        # seis 0.67 to 0.70 (seeds 0-19), so 0.03 between two runs of the
+        # original itself, plus the 0.01 of printing.
+        tol = 0.01 if n[5] <= 500 else 0.04  # (the original prints at most 500)
         assert n[4] == pytest.approx(r[4], abs=tol)
         rot.append(rotation(r[0], n[0]))
     # Single versus double precision in the search and the averaging

@@ -40,7 +40,7 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 4. **Model cut-off with source and receiver at one depth.** `qsgetinp.f` (after `qslayer`) cuts the model below the deepest layer whose reflection arrives in the window, scanning layers below the deeper of source and receiver. When both are at one depth the direct wave runs horizontally and the scan can find nothing, leaving `lcut` unset. The rewrite keeps their layer (`lcut = ls` when `ls == lzr`) before scanning. Test: the `same-depth` case of `tests/oracle_tests/test_qseis.py` (identical to the original where it runs).
 
-5. **Inputs are checked, not adjusted.** `qsgetinp.f` replaces out-of-range inputs: a wavenumber sampling factor below 1 by 1, an aliasing suppression factor outside (0, 1) by e⁻¹ (with a printed warning), and a negative source depth by 0. The rewrite raises `QseisError::Invalid` (Python `ValueError`) naming the parameter, so a store never holds results of settings other than its parameters. Tests: `tests::invalid_parameters`, `tests::invalid_requests`, `tests::invalid_models`, and `tests/greens/test_qseis.py::test_bad_inputs_raise_value_error`.
+5. **Inputs are checked, not adjusted.** `qsgetinp.f` replaces out-of-range inputs: a wavenumber sampling factor below 1 by 1, an aliasing suppression factor outside (0, 1) by e⁻¹ (with a printed warning), and a negative source depth by 0. The rewrite raises `QseisError::Invalid` (Python `ValueError`) naming the parameter, so a store never holds results of settings other than its parameters. Tests: `tests::invalid_parameters`, `tests::invalid_requests`, `tests::invalid_models`, and `tests/greens/test_greens_qseis.py::test_bad_inputs_raise_value_error`.
 
 6. **Receivers inside a fluid are refused.** `qsgetinp.f` zeroes all outputs ("for marine seismic") when the layers above and below the receiver are both fluid, and otherwise computes displacement in the fluid. Displacement in a fluid is not validated by either, so the rewrite refuses a receiver with fluid below it (a receiver at the sea floor, the top of a solid, is fine). Tests: `tests::a_fluid_layer_and_gradients`; the `seafloor` case of the oracle test.
 
@@ -48,7 +48,7 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 8. **Wavenumber scan limit.** The full-wave scan of `qswvint.f` loops until the integrand decays. The rewrite stops after `MAX_WAVENUMBER_SCAN` samples with `QseisError::Failed` instead of running unbounded. Test: `tests::invalid_requests`.
 
-9. **Parallel.** QSEIS loops over frequencies sequentially. The rewrite computes frequencies and traces in parallel (`rayon`); each frequency's sums run in QSEIS's order, so results do not depend on the thread count. Tests: `tests::thread_count_does_not_change_results`, `properties::finite_and_deterministic`, `tests/greens/test_qseis.py::test_thread_count_does_not_change_results`.
+9. **Parallel.** QSEIS loops over frequencies sequentially. The rewrite computes frequencies and traces in parallel (`rayon`); each frequency's sums run in QSEIS's order, so results do not depend on the thread count. Tests: `tests::thread_count_does_not_change_results`, `properties::finite_and_deterministic`, `tests/greens/test_greens_qseis.py::test_thread_count_does_not_change_results`.
 
 ## Tolerances
 

@@ -41,8 +41,13 @@ __all__ = [
     "p_times",
 ]
 
-#: QSEIS's controls and their defaults (see `compute()`).
 DEFAULTS = Defaults(_qseis.DEFAULTS)
+"""
+QSEIS's controls and their defaults (see `compute()`), from the Rust
+binding (read-only; ``dict(DEFAULTS)`` is a mutable copy). A default of
+``None`` is chosen per call: ``max_frequency`` from the sampling rate,
+``wavelet_duration_samples`` (with ``legacy_qseis``) 4 samples.
+"""
 
 #: Size limits of one QSEIS run (one source and receiver depth):
 #: ``max_samples`` per trace, ``max_spectrum_values`` (frequencies times

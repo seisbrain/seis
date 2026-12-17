@@ -46,7 +46,8 @@ def dataset():
 
 def summary(cat):
     """Per event: (strike, dip, rake), quality, polarity count, gap,
-    probability; None without a mechanism."""
+    probability, number of acceptable mechanisms; None without a
+    mechanism."""
     out = []
     for event in cat:
         fm = event.preferred_focal_mechanism()
@@ -56,6 +57,7 @@ def summary(cat):
         text = fm.comments[0].text
         quality = text.split()[2].rstrip(";")
         prob = float(text.split("probability ")[1].split(";")[0])
+        n_acceptable = int(text.split("acceptable mechanisms ")[1].split(";")[0])
         out.append(
             (
                 preferred(event),
@@ -63,6 +65,7 @@ def summary(cat):
                 fm.station_polarity_count,
                 fm.azimuthal_gap,
                 prob,
+                n_acceptable,
             )
         )
     return out
@@ -124,8 +127,9 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
 @pytest.mark.parametrize("tables", [False, True])
 def test_single_trial_matches(dataset, tables):
     """
-    With one trial nothing is random: the same observations, gaps, grades
-    and (to single precision) mechanisms.
+    With one trial nothing is random but the sample of 500 (HASH's
+    ``nmax0``) of an event with more acceptable mechanisms: the same
+    observations, gaps, grades and (to single precision) mechanisms.
     """
     kw = dict(n_trials=1)
     if tables:
@@ -138,7 +142,14 @@ def test_single_trial_matches(dataset, tables):
         if r is None:
             continue
         assert n[1:4] == r[1:4]
-        assert n[4] == pytest.approx(r[4], abs=0.01)
+        # Probability: printed to 0.01; of a random sample of 500 when more
+        # are acceptable (each program its own), where it is the fraction
+        # of the sample near the average, so two samples differ by up to
+        # 3 sigma of a difference of two binomial fractions,
+        # 3 * sqrt(2 * 0.25 / 500) = 0.095 (measured: 0.02 in one event of
+        # 609).
+        tol = 0.01 if n[5] <= 500 else 0.1  # (the original prints at most 500)
+        assert n[4] == pytest.approx(r[4], abs=tol)
         rot.append(rotation(r[0], n[0]))
     # Single versus double precision in the search and the averaging
     # (diff_search.rs measures at most 1 degree for identical acceptable

@@ -564,13 +564,15 @@ def test_docstrings_document_every_parameter(name):
     summary = sections[""][0]
     assert summary.endswith(".") and (len(sections[""]) == 1 or not sections[""][1])
     entries = parameter_entries(sections)
+    # (``**extra`` may be documented, as the core contract allows)
+    variadic = {f"**{p.name}" for p in inspect.signature(obj).parameters.values()}
     params = [
         p.name
         for p in inspect.signature(obj).parameters.values()
         if not p.name.startswith("_")
         and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
     ]
-    assert sorted(entries) == sorted(params), name
+    assert sorted(set(entries) - variadic) == sorted(params), name
     returns = sections.get("Returns", [])
     assert returns and not returns[0][0].isspace(), name
 

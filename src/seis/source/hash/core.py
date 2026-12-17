@@ -324,17 +324,19 @@ def focal_mechanisms_arrays(
     dict of str to numpy.ndarray
         Columns per event (``status``, see `STATUS`, ``quality``,
         ``event_id`` when given,
-        ``n_polarities``, ``n_sp_ratios``, ``azimuthal_gap``,
-        ``takeoff_gap``, ``n_acceptable``, ``n_depth_above_table``,
+        ``n_polarities``, ``n_sp_ratios``, ``azimuthal_gap`` and
+        ``takeoff_gap`` (degrees), ``n_acceptable``, ``n_depth_above_table``,
         ``n_depth_below_table``, ``invalid_observation``), per solution
-        (``solution_event``, ``strike``, ``dip``, ``rake``,
-        ``fault_plane_uncertainty``, ``aux_plane_uncertainty``,
+        (``solution_event``, ``strike``, ``dip``, ``rake`` (degrees, Aki &
+        Richards), ``fault_plane_uncertainty``, ``aux_plane_uncertainty``
+        (degrees),
         ``probability``, ``misfit_fraction``, ``sp_misfit``,
         ``station_distribution_ratio``, ``solution_quality``), per
         acceptable mechanism (``acceptable_event``, ``acceptable_strike``,
-        ``acceptable_dip``, ``acceptable_rake``) and per used observation
-        (``used_event``, ``used_observation``, ``used_azimuth``,
-        ``used_takeoff``, the latter from the downward vertical). Quality
+        ``acceptable_dip``, ``acceptable_rake``; degrees) and per used
+        observation (``used_event``, ``used_observation``, ``used_azimuth``
+        (degrees clockwise from north) and ``used_takeoff`` (degrees from
+        the downward vertical)). Quality
         columns hold one-character strings (A to D, E or F).
 
     Notes

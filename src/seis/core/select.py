@@ -450,7 +450,8 @@ def join_stations(
     """
     ``rows`` (with network, station, location and channel columns, and
     optionally ``time``) joined to the coordinates of their receivers
-    (latitude, longitude, elevation in m, depth in m), found by
+    (latitude, longitude, elevation in m above sea level, depth in m of
+    burial below the ground surface), found by
     `seis.core.stations.StationLookup`: by channel, else by location,
     else by station, in the channel epoch containing the row's ``time``;
     candidates at different positions match nothing (with a

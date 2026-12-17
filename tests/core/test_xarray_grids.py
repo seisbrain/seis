@@ -837,3 +837,15 @@ def test_header_text_never_crashes(text):
         else None,
     )
     assert _common.parse_grid_header(again)["shape"] == h["shape"]
+
+
+@pytest.mark.parametrize(
+    ("grid_type", "units"),
+    [("VEL2", "km²/s²"), ("SLOW2", "s²/km²"), ("SLOW2_METERS", "s²/m²")],
+)
+def test_squared_grid_types_name_their_units(grid_type, units):
+    """Every velocity and slowness grid type names the units of its values
+    (docs/about/conventions.qmd, Units: grid values keep NonLinLoc's)."""
+    data = np.zeros((2, 2, 2), dtype=np.float32)
+    da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type=grid_type)
+    assert da.attrs["units"] == units

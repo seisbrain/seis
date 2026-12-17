@@ -1316,7 +1316,9 @@ def polarity(
     then measure their polarity. P picks only (by phase hint; in a
     catalog, a pick without one takes the phase of the arrival of its
     event's reference origin that uses it, as for the locators); each is
-    measured on the vertical (``Z``) trace of its station that holds it.
+    measured on the vertical (``Z``) trace of its station that holds it,
+    which must be positive up (a first motion up is ``"positive"``,
+    compression).
 
     Parameters
     ----------

@@ -789,7 +789,8 @@ def spectra(
         ``station``, ``location``, ``channel``, ``combined``, ``snr``
         (mean spectral signal-to-noise ratio), ``n_samples``,
         ``pick_time`` and the window bounds ``signal_start``,
-        ``signal_end``, ``noise_start``, ``noise_end``; ``attrs``
+        ``signal_end``, ``noise_start``, ``noise_end`` (``datetime64[ns]``,
+        UTC); ``attrs``
         ``phase``. Windows without a spectrum are left out with a
         `SpectrumSkippedWarning`.
 
@@ -1177,7 +1178,8 @@ def fit_spectra(
     pandas.DataFrame
         One row per combined spectrum: ``event_id``, ``network``,
         ``station``, ``location``, ``channel``, ``phase``, ``distance``
-        (m), ``azimuth`` (degrees), ``travel_time`` (s), ``snr``,
+        (m), ``azimuth`` (degrees clockwise from north, source to station),
+        ``travel_time`` (s), ``snr``,
         ``status`` (`STATUS`), ``n_frequencies``, and each of ``mw``,
         ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
         ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``

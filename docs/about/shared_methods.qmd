@@ -2,7 +2,7 @@
 title: "About the shared methods"
 ---
 
-The rules every program in seis shares: the notation of the equations in these notes, where receivers are, how catalog uncertainties become standard deviations, the 1D first-arrival travel time, and the differential time table of the relocation programs. The units, names and inputs every program shares are in [Key concepts](../user-guide/basics.qmd), its units in [Names and units](../user-guide/basics.qmd#names-and-units).
+The rules every program in seis shares: the notation of the equations in these notes, where receivers are, how catalog uncertainties become standard deviations, the 1D first-arrival travel time, and the differential time table of the relocation programs. The units, angles, signs and names these methods follow are in [Conventions](conventions.qmd).
 
 ## Notation
 

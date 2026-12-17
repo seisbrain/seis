@@ -93,6 +93,9 @@ _UNITS = {
     "VELOCITY_METERS": "m/s",
     "SLOWNESS": "s/km",
     "SLOW_LEN": "s",
+    "VEL2": "km²/s²",
+    "SLOW2": "s²/km²",
+    "SLOW2_METERS": "s²/m²",
     "TIME": "s",
     "TIME2D": "s",
 }
@@ -927,7 +930,7 @@ def time_dataset(time: xr.DataArray, angles: xr.DataArray) -> xr.Dataset:
     Parameters
     ----------
     time : xarray.DataArray
-        A ``TIME`` or ``TIME2D`` grid.
+        A ``TIME`` or ``TIME2D`` grid (travel times in s).
     angles : xarray.DataArray
         The packed ``ANGLE``/``ANGLE2D`` grid on the same nodes.
 
@@ -1013,9 +1016,11 @@ def pack_angles(azimuth, dip, quality) -> np.ndarray:
     Parameters
     ----------
     azimuth : array_like
-        Azimuths in degrees, an array of 2D or 3D shape.
+        Azimuths in degrees clockwise from the grid's north (y), an array of
+        2D or 3D shape.
     dip : array_like
-        Dips in degrees, of the same shape.
+        Take-off angles in degrees from the downward vertical, of the same
+        shape (as `unpack_angles()` returns them).
     quality : array_like
         Qualities (0-15, integers), of the same shape.
 

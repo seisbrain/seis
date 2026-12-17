@@ -115,18 +115,15 @@ Every program uses the same names:
 | Limits | `LIMITS` holds the largest inputs a call takes | `seis.locate.hypodd.LIMITS["max_events"]` |
 | Warnings | `<Program>Warning` and one class per kind | `seis.source.hash.EventSkippedWarning` |
 
-Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and names carry no unit suffixes (`max_station_distance=120000.0`):
+Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and names carry no unit suffixes (`max_station_distance=120000.0`). In short:
 
-| Quantity | Catalogs and event tables | Keywords and arrays | Velocity models and grids |
-|---|---|---|---|
-| Distance | m; QuakeML's epicentral `distance` in degrees | m | m (x east, y north) |
-| Depth | m below sea level | m | m below sea level |
-| Time | `UTCDateTime`, `datetime64` | s: travel times and differences; absolute times as each function states (usually s since 1970) | s |
-| Velocity | | m/s | m/s |
+- **Positions:** latitude and longitude in degrees, elevation in m above sea level, depth in m below sea level (positive down); x east and y north in m in grids and projections.
+- **Angles:** degrees; azimuth clockwise from north, takeoff from the downward vertical, strike, dip and rake as Aki & Richards.
+- **Times:** `UTCDateTime` in catalogs, `datetime64` (UTC) in tables, float seconds from a stated reference in arrays.
+- **Signs:** residual = observed − predicted; a differential time is event 1 − event 2.
+- **Files:** readers return these units and writers take them, whatever the file holds.
 
-Elevations are in m. Angles are in degrees: takeoff from the downward vertical, azimuth clockwise from north. File readers return these units and writers take them, whatever the file holds; the one exception is the values of a NonLinLoc grid read with `sio.read_grid`, which stay in the grid type's units (`attrs["units"]`). Hypoinverse's layer depths are below its depth datum, not sea level ([Depth datum](hypoinverse.qmd#depth-datum)). Each docstring states its units.
-
-The notation of the equations in the about notes, where receivers are placed, how uncertainties become standard deviations and the sign of differential times are in [About the shared methods](../about/conventions.qmd).
+[Conventions](../about/conventions.qmd) is the full rule, with the exceptions (QuakeML's arrival `distance` in degrees, the `compat` modules). How receivers are placed, how uncertainties become standard deviations and how differential times are formed are in [About the shared methods](../about/shared_methods.qmd).
 
 ## Results
 

@@ -14,7 +14,7 @@
 **Documentation:** <https://seisbrain.github.io/seis/>
 
 > [!WARNING]
-> **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/seis/about/seis.html#validation-and-limits).
+> **Warning: Highly experimental software.** Validate results thoroughly.
 
 | Step | Program | Docs |
 |---|---|---|

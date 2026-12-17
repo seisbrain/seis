@@ -512,6 +512,8 @@ def test_obspy_conversions_and_read():
 
 def test_assigning_data_gives_new_stats():
     tr = nested()
+    tr.extra = 1
+    del tr.extra  # other attributes are not locked
     stats = tr.stats
     tr.data = np.arange(4.0)
     assert stats.npts == 10 and tr.stats.npts == 4 and frozen(tr.stats)
@@ -528,6 +530,7 @@ def test_obspy_code_still_sets_stats():
         "tr.stats.station = 'O'\n"
         "tr.stats.sac.a = 2\n"
         "tr.stats.processing.append('y')\n"
+        "tr.stats.sac.b.append({'c': [1]})\n"
         "tr.stats.setdefault('new', 1)\n"
         "tr.stats.update({'calib': 2.0})\n"
         "tr.id = 'N.S.L.HHZ'\n"
@@ -539,6 +542,8 @@ def test_obspy_code_still_sets_stats():
     assert (s.station, s.sac.a, s.new, s.calib, s.npts) == ("S", 2, 1, 2.0, 3)
     assert s.processing == ["x", "y", "z"] and s.network == "N"
     assert frozen(s)
+    with pytest.raises(TypeError, match="immutable"):  # frozen once ObsPy is done
+        s.sac.b[2]["c"].append(2)
     ns = {"__name__": "obspy.fake", "tr": Trace(np.arange(3.0)), "Stats": Stats}
     exec(
         "tr.stats = Stats({'station': 'P'})\ntr._internal_add_processing_info('p')", ns
@@ -585,6 +590,8 @@ def test_conversions_keep_shared_values_shared():
     tr = Trace(np.arange(3.0), header={"sac": {"inner": s.sac, "p": s.processing}})
     assert frozen(tr.stats) and tr.stats.sac.inner is s.sac
     assert tr.stats.sac.p is s.processing
+    tr = Trace(np.arange(3.0), header={"both": [s.sac, s.processing]})
+    assert tr.stats.both[0] is s.sac and tr.stats.both[1] is s.processing
 
 
 def test_nested_containers_are_frozen_copies():

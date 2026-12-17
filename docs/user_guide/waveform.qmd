@@ -17,6 +17,8 @@ tr = st[0].replace_stats(station="ABC", location="00")
 tr.data = tr.data * 2.0  # a new array, not tr.data *= 2.0
 ```
 
+Catalogs are immutable too: [Key concepts](basics.qmd#results).
+
 Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
 :::
 

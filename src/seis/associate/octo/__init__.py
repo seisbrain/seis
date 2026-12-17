@@ -4,7 +4,7 @@ Octo: phase association by octree space-time partitioning, based on PyOcto
 
 `associate()` groups the P and S picks of a pick table into events,
 returned as event tables (`seis.core.EventTables`, which
-`seis.core.to_obspy()` makes an ObsPy catalog), ready to be located
+`seis.core.to_catalog()` makes an ObsPy catalog), ready to be located
 (`seis.locate.hypoinverse.locate()`, `seis.locate.nonlinloc.locate()`)
 or relocated; `associate_tables()` works on stations in projected
 coordinates and `associate_arrays()` on arrays, with the settings and

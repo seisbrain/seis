@@ -20,6 +20,7 @@ from obspy.core.event import (
 from obspy.core.inventory import Channel, Network, Station
 from obspy.geodetics import gps2dist_azimuth
 
+from seis.core._frozen import freeze
 from seis.core._keys import id_string
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
@@ -46,7 +47,8 @@ class SyntheticExample:
     ----------
     catalog : obspy.Catalog
         Events with P and S picks (P with polarities) and starting origins
-        a few kilometres from the true locations.
+        a few kilometres from the true locations; immutable, as every
+        catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         The stations (network ``XX``).
     model : xarray.Dataset
@@ -272,6 +274,7 @@ def make_synthetic(
                 depth=depth,
             )
         )
+    catalog = freeze(catalog)
     return SyntheticExample(catalog, inventory, model, pd.DataFrame(truth))
 
 

@@ -162,7 +162,6 @@ def dataset_with_waveforms(
     """
     data = examples.make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     exact = data.catalog
-    noisy = exact.copy()
     rng = np.random.default_rng(seed)
     st = obspy.Stream()
     for k, ev in enumerate(exact):
@@ -190,7 +189,15 @@ def dataset_with_waveforms(
                     "starttime": start,
                 }
                 st.append(obspy.Trace(x, header=header))
-    for ev in noisy:
-        for pick in ev.picks:
-            pick.time += float(rng.normal(0.0, pick_noise))
+    noisy = exact.replace(
+        events=[
+            ev.replace(
+                picks=[
+                    p.replace(time=p.time + float(rng.normal(0.0, pick_noise)))
+                    for p in ev.picks
+                ]
+            )
+            for ev in exact
+        ]
+    )
     return noisy, st, exact, data.inventory

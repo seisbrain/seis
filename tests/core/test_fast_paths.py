@@ -21,9 +21,9 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _frozen, select, times
 from seis.core import _objects as O
 from seis.core import _relative as relative
-from seis.core import select, times
 from seis.core import tables as T
 from seis.core import warnings as aw
 
@@ -617,6 +617,10 @@ class TestObsPyMakers:
         assert not O._agree(make=broken)
         slow = O._makers(False)
         assert slow[0] is ev.ResourceIdentifier and slow[3] is ev.QuantityError
+        # The frozen makers on ObsPy's own: copies of its objects.
+        error = O._frozen_maker(ev.QuantityError, "QuantityError")(uncertainty=1.0)
+        assert type(error) is _frozen.QuantityError and error.uncertainty == 1.0
+        assert error == ev.QuantityError(uncertainty=1.0)
 
     def test_slow_makers_build_the_same_catalog(self, monkeypatch):
         from seis.examples import make_synthetic

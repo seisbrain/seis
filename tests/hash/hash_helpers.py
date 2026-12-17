@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import numpy as np
-from obspy.core.event import Arrival
+from obspy.core.event import Arrival, QuantityError
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 from seis._seis import common
 
@@ -44,9 +45,11 @@ def add_arrivals(dataset, sigma: float | None = None):
     model at the origin (as a location program would write them).
     """
     stations = {s.code: s for s in dataset.inventory[0]}
+    events = []
     for event in dataset.catalog:
         origin = reference_origin(event)
         depth = origin.depth
+        arrivals = list(origin.arrivals)
         for pick in event.picks:
             if pick.phase_hint != "P":
                 continue
@@ -61,11 +64,11 @@ def add_arrivals(dataset, sigma: float | None = None):
                 azimuth=az,
                 takeoff_angle=takeoff,
                 distance=kilometers2degrees(dist_m / 1000.0),
+                takeoff_angle_errors=QuantityError(uncertainty=sigma),
             )
-            if sigma is not None:
-                arr.takeoff_angle_errors.uncertainty = sigma
-            origin.arrivals.append(arr)
-    return dataset
+            arrivals.append(arr)
+        events.append(event.substitute(origin, origin.replace(arrivals=arrivals)))
+    return dataclasses.replace(dataset, catalog=dataset.catalog.replace(events=events))
 
 
 def sp_ratios(dataset, tensor, min_amplitude=0.05):
@@ -90,14 +93,16 @@ def sp_ratios(dataset, tensor, min_amplitude=0.05):
 
 def true_origins(dataset):
     """Move every preferred origin to the true hypocenter."""
+    events = []
     for event, truth in zip(
         dataset.catalog, dataset.truth.itertuples(index=False), strict=True
     ):
         origin = reference_origin(event)
-        origin.latitude = truth.latitude
-        origin.longitude = truth.longitude
-        origin.depth = truth.depth
-    return dataset
+        moved = origin.replace(
+            latitude=truth.latitude, longitude=truth.longitude, depth=truth.depth
+        )
+        events.append(event.substitute(origin, moved))
+    return dataclasses.replace(dataset, catalog=dataset.catalog.replace(events=events))
 
 
 def shifted(model, metres):

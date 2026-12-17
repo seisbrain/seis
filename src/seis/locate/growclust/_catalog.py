@@ -317,10 +317,11 @@ def relocate(
     ``relocate_tables(seis.locate.events_table(catalog), ...)``, whose
     ``attrs["travel_time_grid"]`` also gives the 1D travel-time grid used.
 
-    ``catalog`` is not changed; an object result
-    shares every unchanged object with ``catalog`` (the existing origins,
-    picks, ... of every event), so a full copy is avoided. Deep-copy the
-    result to edit those objects. Every result event has its own lists.
+    ``catalog`` is not changed. An ObsPy result is immutable
+    (`seis.core.to_catalog()`) and shares every unchanged object with
+    ``catalog`` (the existing origins, picks, ... of every event), so a full
+    copy is avoided; `seis.core.to_obspy()` gives an editable copy. A
+    pydantic result shares them too: deepcopy it to edit them.
 
     Examples
     --------

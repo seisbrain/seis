@@ -26,6 +26,7 @@ from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
@@ -261,7 +262,7 @@ def test_model_depths_are_below_sea_level(dataset):
     shallower is the same problem, and gives the same mechanisms.
     """
     high = shifted(dataset.model, -2000.0)
-    raised = dataset.catalog.copy()
+    raised = to_obspy(dataset.catalog)
     for event in raised:
         event.preferred_origin().depth -= 2000.0
     kw = dict(n_trials=4, seed=2)
@@ -287,6 +288,7 @@ def test_far_stations_and_depth_errors_in_metres():
         for s in ds.inventory[0]
     )
     assert 5 < within < 35
+    ds.catalog = to_obspy(ds.catalog)
     for event in ds.catalog:
         event.preferred_origin().depth_errors.uncertainty = 3000.0
     with warnings.catch_warnings():
@@ -409,7 +411,7 @@ def test_sp_ratios_keep_the_rays_of_undecidable_picks(with_arrivals):
     An S/P ratio takes the ray of its station's P arrival whatever that
     pick's polarity, and emergent polarities are not used with ratios.
     """
-    cat = with_arrivals.catalog.copy()[:1]
+    cat = to_obspy(with_arrivals.catalog)[:1]
     event = cat[0]
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
     ratios = ratios[ratios.event_id == str(event.resource_id)]
@@ -475,7 +477,7 @@ def test_missing_onset_and_distance(with_arrivals):
     ratios); an arrival without a distance counts as 0 m, so
     max_distance never leaves it out.
     """
-    base = with_arrivals.catalog.copy()[:2]
+    base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
@@ -508,7 +510,7 @@ def test_missing_onset_and_distance(with_arrivals):
 
 def test_depth_uncertainty_defaults_to_1000_m(dataset):
     """``None``, 1000 m and 0 (HASH's 1 km) perturb depths alike."""
-    cat = dataset.catalog.copy()[:2]
+    cat = to_obspy(dataset.catalog)[:2]
     for event in cat:
         event.preferred_origin().depth_errors.uncertainty = None
     args = (cat, dataset.inventory, dataset.model)
@@ -521,12 +523,12 @@ def test_depth_uncertainty_defaults_to_1000_m(dataset):
 
 def test_arrival_takeoff_uncertainty_is_used(with_arrivals):
     """An arrival's own takeoff angle uncertainty replaces the default."""
-    cat = with_arrivals.catalog.copy()[:2]
+    cat = to_obspy(with_arrivals.catalog)[:2]
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.takeoff_angle_errors.uncertainty = 1.0
     own = focal_mechanisms(cat, takeoff_uncertainty=40.0, n_trials=8)
-    plain = with_arrivals.catalog.copy()[:2]
+    plain = to_obspy(with_arrivals.catalog)[:2]
     for event in plain:
         for arrival in event.preferred_origin().arrivals:
             arrival.takeoff_angle_errors.uncertainty = None
@@ -538,7 +540,10 @@ def test_arrival_takeoff_uncertainty_is_used(with_arrivals):
 
 def test_nan_uncertainties_are_missing(dataset, with_arrivals):
     """A NaN uncertainty means missing: the default replaces it, as None."""
-    nan, unset = with_arrivals.catalog.copy()[:2], with_arrivals.catalog.copy()[:2]
+    nan, unset = (
+        to_obspy(with_arrivals.catalog)[:2],
+        to_obspy(with_arrivals.catalog)[:2],
+    )
     for cat, value in [(nan, float("nan")), (unset, None)]:
         for event in cat:
             for arrival in event.preferred_origin().arrivals:
@@ -549,7 +554,7 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         want = mechanisms(focal_mechanisms(unset, **kw))
         assert all(want) and mechanisms(focal_mechanisms(nan, **kw)) == want
     # The origin's depth uncertainty, with tables.
-    nan, unset = dataset.catalog.copy()[:2], dataset.catalog.copy()[:2]
+    nan, unset = to_obspy(dataset.catalog)[:2], to_obspy(dataset.catalog)[:2]
     for cat, value in [(nan, float("nan")), (unset, None)]:
         for event in cat:
             event.preferred_origin().depth_errors.uncertainty = value
@@ -564,13 +569,13 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
 @pytest.mark.parametrize("value", [float("inf"), -float("inf")])
 def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals, value):
     """An infinite uncertainty is invalid: quality F and a warning."""
-    cat = with_arrivals.catalog.copy()[:2]
+    cat = to_obspy(with_arrivals.catalog)[:2]
     cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(MechanismFailedWarning, match=invalid):
         out = focal_mechanisms(cat, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
-    cat = dataset.catalog.copy()[:2]
+    cat = to_obspy(dataset.catalog)[:2]
     cat[0].preferred_origin().depth_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(MechanismFailedWarning, match=invalid):
@@ -583,7 +588,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     Events read without a resource id get content ids, so each has its own
     random stream, which does not depend on the other events.
     """
-    cat = dataset.catalog.copy()[:3]
+    cat = to_obspy(dataset.catalog)[:3]
     for event in cat:
         event.resource_id = None
     inputs = collect(
@@ -602,7 +607,7 @@ def test_stream_does_not_depend_on_resource_ids(dataset):
     Random event ids (ObsPy's `Event()`, Octo's associations) leave each
     event's random stream, and so its mechanism, as they were.
     """
-    cat = dataset.catalog.copy()[:3]
+    cat = to_obspy(dataset.catalog)[:3]
     renamed = cat.copy()
     for event in renamed:
         event.resource_id = ResourceIdentifier()
@@ -622,7 +627,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     """
     args = (dataset.inventory, dataset.model)
     want = mechanisms(focal_mechanisms(dataset.catalog[:2], *args, n_trials=6))
-    cat = dataset.catalog.copy()[:2]
+    cat = to_obspy(dataset.catalog)[:2]
     cat[0].picks.append(cat[0].picks[0].copy())
     with pytest.warns(aw.DuplicateWarning, match="repeat a resource id") as rec:
         out = focal_mechanisms(cat, *args, n_trials=6)
@@ -688,7 +693,7 @@ def test_repeated_events_get_the_same_result(dataset):
     An event and its copy in one catalog (the same resource id) share their
     random stream and their S/P ratios, so they get the same mechanisms.
     """
-    cat = dataset.catalog[:1] + dataset.catalog[:1].copy()
+    cat = dataset.catalog[:1] + to_obspy(dataset.catalog[:1])
     ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
     ratios = ratios[ratios["event_id"] == str(cat[0].resource_id)]
     out = focal_mechanisms(
@@ -720,7 +725,7 @@ def one_warning(record, category):
 
 
 def test_warnings(dataset):
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     ids = [str(ev.resource_id) for ev in cat]
     # Too few polarities.
     cat[0].picks = cat[0].picks[:6]
@@ -775,7 +780,7 @@ def test_warnings(dataset):
 
 def test_routine_conditions_do_not_warn(dataset):
     """A source near or above the surface is clamped to it silently."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[0].preferred_origin().depth = -500.0
     cat[1].preferred_origin().depth = 200.0
     cat[1].preferred_origin().depth_errors.uncertainty = 3000.0
@@ -872,25 +877,23 @@ def test_input_catalog_is_unchanged_and_shared(dataset):
     assert out is not cat and len(out) == len(cat)
     assert all(not e.focal_mechanisms for e in cat)
     assert all(e.preferred_focal_mechanism_id is None for e in cat)
-    # Each output event is a shallow copy with its own lists, sharing the
-    # unchanged objects (picks, origins) with the input.
-    for old, new in zip(cat, out, strict=True):
+    # Each changed event is new and shares the unchanged objects (picks,
+    # origins) with the input, which is immutable; an unchanged event is
+    # the input's.
+    for old, new in zip(cat[:3], out[:3], strict=True):
         assert new is not old
-        assert new.picks is not old.picks and new.origins is not old.origins
         assert all(a is b for a, b in zip(new.picks, old.picks, strict=True))
         assert all(a is b for a, b in zip(new.origins, old.origins, strict=True))
-    for new in out[:3]:
         assert new.preferred_focal_mechanism() is new.focal_mechanisms[0]
-    assert not out[3].focal_mechanisms
-    # Nothing to solve: a new catalog of copies of the same events.
+    assert out[3] is cat[3] and not out[3].focal_mechanisms
+    # Nothing to solve: a new catalog of the same events.
     with pytest.warns(EventSkippedWarning):
         empty = focal_mechanisms(cat[3:], dataset.inventory, dataset.model)
-    assert empty is not cat and empty.events is not cat.events
-    assert empty[0] is not cat[3] and empty[0].resource_id == cat[3].resource_id
+    assert empty is not cat and empty[0] is cat[3]
 
 
 def test_input_equals_its_deep_copy(dataset):
-    cat = dataset.catalog[:2].copy()
+    cat = to_obspy(dataset.catalog[:2])
     before = cat.copy()
     out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=5)
     assert cat == before
@@ -976,7 +979,7 @@ def test_legacy_flag_truncates_gaps():
 
 
 def test_arrival_details(with_arrivals):
-    cat = with_arrivals.catalog.copy()[:1]
+    cat = to_obspy(with_arrivals.catalog)[:1]
     count = (
         focal_mechanisms(cat, n_trials=1)[0].focal_mechanisms[0].station_polarity_count
     )
@@ -1006,7 +1009,7 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
     RatioSkippedWarning. Ratios of an event the run skips are not reported
     again.
     """
-    cat = with_arrivals.catalog.copy()[:2]
+    cat = to_obspy(with_arrivals.catalog)[:2]
     cat[1].origins = []  # skipped: no origin
     eid, skipped = str(cat[0].resource_id), str(cat[1].resource_id)
     ratios = pd.DataFrame(
@@ -1078,7 +1081,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
     1.4826); one without a level is used as it is. Takeoff angle
     uncertainties likewise.
     """
-    cat = with_arrivals.catalog.copy()[:3]
+    cat = to_obspy(with_arrivals.catalog)[:3]
     for event, level in zip(cat, (95.0, 50.0, None), strict=True):
         origin = event.preferred_origin() or event.origins[-1]
         origin.depth_errors.uncertainty = 1959.964
@@ -1102,7 +1105,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
 def test_ray_azimuth_is_preferred(with_arrivals):
     """An arrival's ray azimuth (``takeoff_azimuth``, NonLinLoc's) is used
     in place of the station azimuth (which is used without one)."""
-    t = T.to_tables(with_arrivals.catalog.copy()[:1])
+    t = T.to_tables(to_obspy(with_arrivals.catalog)[:1])
     station = t.arrivals["azimuth"].to_numpy()
     before = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
     assert np.isin(before.observations["azimuth"], station).all()
@@ -1124,7 +1127,7 @@ def test_one_sided_polarities_warn():
     with warnings.catch_warnings():
         warnings.simplefilter("error", PolarityCoverageWarning)
         focal_mechanisms(ds.catalog, ds.inventory, ds.model)
-    implosion = ds.catalog.copy()
+    implosion = to_obspy(ds.catalog)
     for event in implosion:
         for p in event.picks:
             if p.phase_hint == "P":

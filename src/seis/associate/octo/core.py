@@ -866,7 +866,7 @@ def associate(
         the same picks give the same ids on every run. It is what
         `seis.locate.hypoinverse.locate()`, `seis.locate.nonlinloc.locate()`,
         `seis.locate.growclust.relocate()` and `seis.locate.hypodd.relocate()` take,
-        and `seis.core.to_obspy()` and `seis.core.to_pydantic()` convert.
+        and `seis.core.to_catalog()` and `seis.core.to_pydantic()` convert.
         `associate_arrays()` gives the raw arrays.
 
     Raises

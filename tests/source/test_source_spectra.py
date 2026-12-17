@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import xarray as xr
 from obspy import Stream
 from source_helpers import FC, T_STAR, dataset, s_spectra
 
@@ -255,3 +256,21 @@ def test_wood_anderson_leaves_out_clipped_traces():
         "S001"
     }
     assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)
+
+
+def test_picks_without_a_phase_hint_take_their_arrival_phase():
+    """A pick without a phase hint is windowed as the phase of the arrival
+    that uses it (Green River case study: UUSS picks carry none)."""
+    from obspy.core.event import Arrival
+
+    d = dataset()
+    bare = d.catalog.copy()
+    for event in bare:
+        event.preferred_origin().arrivals = [
+            Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks
+        ]
+        for p in event.picks:
+            p.phase_hint = ""
+    ours = source.spectra(bare, d.stream)
+    assert int(ours.combined.sum()) > 0
+    xr.testing.assert_identical(ours, source.spectra(d.catalog, d.stream))

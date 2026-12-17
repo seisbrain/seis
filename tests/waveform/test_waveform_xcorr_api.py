@@ -540,3 +540,21 @@ def test_dt_cc_round_trip(measured, tmp_path):
     gc = grow.io.read_xcordat_inputs(path, tdif_fmt=12)
     assert np.abs(gc["dt"] - dt["dt"]).max() > 1.0
     np.testing.assert_allclose(travel_time_differences(gc), dt["dt"], rtol=0, atol=2e-6)
+
+
+def test_picks_without_a_phase_hint_take_their_arrival_phase():
+    """A pick without a phase hint is measured as the phase of the arrival
+    that uses it (Green River case study: UUSS picks carry none)."""
+    noisy, st, _, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
+    from obspy.core.event import Arrival
+
+    bare = noisy.copy()
+    for event in bare:
+        event.preferred_origin().arrivals = [
+            Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks
+        ]
+        for p in event.picks:
+            p.phase_hint = ""
+    out = wf.correlation_differential_times(bare, st)
+    assert len(out) > 50
+    pd.testing.assert_frame_equal(out, wf.correlation_differential_times(noisy, st))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 from obspy import Stream, Trace, UTCDateTime
 
@@ -76,11 +78,13 @@ def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
     tensor = double_couple_tensor(30.0, 60.0, 90.0)
     stations = {s.code: s for net in ex.inventory for s in net}
     rng = np.random.default_rng(seed)
-    traces, truth = [], {}
+    traces, truth, events = [], {}, []
     for e, event in enumerate(ex.catalog):
         origin = ex.truth.iloc[e]
+        picks = []
         for pick in event.picks:
             if pick.phase_hint != "P":
+                picks.append(pick)
                 continue
             sta = stations[pick.waveform_id.station_code]
             dist, az, _ = gps2dist_azimuth(
@@ -91,5 +95,7 @@ def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
             truth[(e, sta.code)] = 1 if amp > 0 else -1
             x = snr * amp * wavelet(2000, 1000, 1.0, freq) + rng.normal(size=2000)
             traces.append(trace("HHZ", x, station=sta.code, start=pick.time - 10.0))
-            pick.polarity = None
+            picks.append(pick.replace(polarity=None))
+        events.append(event.replace(picks=picks))
+    ex = dataclasses.replace(ex, catalog=ex.catalog.replace(events=events))
     return ex, Stream(traces), truth

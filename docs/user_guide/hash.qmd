@@ -121,11 +121,11 @@ import warnings
 
 from seis import core
 
-implosion = located.copy()
-for event in implosion:
-    for p in event.picks:
-        if p.phase_hint == "P":
-            p.polarity = "negative"
+implosion = located.replace(events=[  # every P pick negative
+    e.replace(picks=[p.replace(polarity="negative") if p.phase_hint == "P" else p
+                     for p in e.picks])
+    for e in located
+])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", hash.PolarityCoverageWarning)
     graded = hash.focal_mechanisms(implosion, ex.inventory, ex.model)

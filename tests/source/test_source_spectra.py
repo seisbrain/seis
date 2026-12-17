@@ -11,6 +11,7 @@ from source_helpers import FC, T_STAR, dataset, s_spectra
 
 from seis import source
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.source import core
 from seis.waveform import Trace
 
@@ -122,7 +123,7 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
     early = tr.slice(tr.stats.starttime, tr.stats.starttime + 10)
     st = Stream([early, *d.stream.select(station="S002")])
     events = T.to_tables(d.catalog).events.event_id.iloc[:1]
-    cat = d.catalog.copy()
+    cat = to_obspy(d.catalog)
     cat.events = [e for e in cat.events if str(e.resource_id) in set(events)]
     with pytest.warns(source.MissingWaveformWarning):
         spec = source.spectra(cat, st)
@@ -282,7 +283,7 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     from obspy.core.event import Arrival
 
     d = dataset()
-    bare = d.catalog.copy()
+    bare = to_obspy(d.catalog)
     for event in bare:
         event.preferred_origin().arrivals = [
             Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks

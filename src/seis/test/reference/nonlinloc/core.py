@@ -16,6 +16,7 @@ from obspy import Catalog
 from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
 
+from seis.core import to_catalog, to_obspy
 from seis.core._events import (
     attach_origin,
     creation_info,
@@ -347,11 +348,11 @@ def locate(
     origin (with uncertainty ellipsoid, quality and arrivals linked to the
     original picks). Events NonLinLoc rejected are unchanged.
     """
-    catalog = catalog.copy()
+    catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     lookup = StationLookup(stations)
     picks = pick_table(catalog, need_origin=False)
     if picks.empty:
-        return catalog
+        return to_catalog(catalog)
     # the control file's km, from the keywords' m
     grid_spacing, search_spacing = grid_spacing / 1000.0, search_spacing / 1000.0
     octtree = (*octtree[:3], octtree[3] / 1000.0, *octtree[4:])
@@ -394,7 +395,7 @@ def locate(
         if not results:
             raise ProgramError("NLLoc", proc.returncode, proc.stdout, proc.stderr)
     _add_origins(catalog, results, pick_ids)
-    return catalog
+    return to_catalog(catalog)  # (frozen, as every catalog seis returns)
 
 
 def _add_origins(catalog: Catalog, results, pick_ids) -> None:

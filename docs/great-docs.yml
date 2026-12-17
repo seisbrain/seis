@@ -529,6 +529,7 @@ reference:
         - core.EventTables
         - core.to_tables
         - core.concat_tables
+        - core.to_catalog
         - core.to_obspy
         - core.to_pydantic
         - core.station_table

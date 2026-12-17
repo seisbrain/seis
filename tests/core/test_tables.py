@@ -1253,9 +1253,11 @@ class TestResults:
         expected = T.attach(full_tables, results)
         ignore = {"creation_time", "time", "scaling_time", "reference"}
         assert_tables_equal(t, expected, ignore=ignore, by_event=True)
-        # Attached to copies of the input events: unchanged objects are shared.
+        # Attached to frozen copies of the ordinary input's events (a
+        # frozen input's objects are shared: TestFrozenOutputs).
         assert out.events[0] is not full.events[0]
-        assert out.events[0].picks[0] is full.events[0].picks[0]
+        assert out.events[0].picks[0] == full.events[0].picks[0]
+        assert out.events[0].picks[0] is not full.events[0].picks[0]
         assert len(full.events[0].origins) == 3
         new_origin = out.events[0].preferred_origin()
         assert new_origin.arrivals[0].pick_id.get_referred_object() is not None
@@ -1513,8 +1515,8 @@ class TestFidelity:
     def test_tables_keep_every_pydantic_field(self, output):
         cat = rich_catalog(3)
         back = as_kind(T.to_tables(cat), output)
-        if output == "obspy":
-            back = sc.Catalog.model_validate(back)
+        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+            back = sc.Catalog.model_validate(T.to_obspy(back))
         assert _events_lost(cat, back) == EVENT_LOSSES
         if output == "pydantic":
             assert lost_fields(cat, back) == set(schema.UNREPRESENTED)
@@ -1525,7 +1527,10 @@ class TestFidelity:
         # obsplus, field by field (the values of a row are all distinct).
         before = sc.Catalog.model_validate(full)
         built = as_kind(T.to_tables(full), output)
-        after = sc.Catalog.model_validate(built) if output == "obspy" else built
+        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+            after = sc.Catalog.model_validate(T.to_obspy(built))
+        else:
+            after = built
         if output == "pydantic":  # (ObsPy's extra, which obsplus drops)
             after, removed = _without_own_fields(after)
             assert removed == len(T.to_tables(full).arrivals)
@@ -1911,7 +1916,8 @@ class TestResultFields:
         if kind != "tables":
             ids = [c.resource_id.id for c in out.events[1].comments]
             assert len(set(ids)) == len(ids)
-            assert out.events[0] is not source.events[0]
+            # (An unchanged frozen event is shared; pydantic ones are copies.)
+            assert (out.events[0] is source.events[0]) == (kind == "obspy")
             assert out.events[0].comments[0] is source.events[0].comments[0]
 
     def test_confidence_levels(self, full_tables):
@@ -2423,9 +2429,16 @@ class TestCopiedOriginReferences:
             assert theirs.origins[0].arrivals[0].resource_id is None
             self._assert_resolve_within(mine)
             self._assert_resolve_within(theirs)
-            # Objects that refer to nothing copied stay shared.
-            assert mine.picks[0] is theirs.picks[0]
-            assert mine.amplitudes[0] is theirs.amplitudes[0]
+            # (Frozen copies of the ordinary input's objects.)
+            assert mine.picks[0] == theirs.picks[0]
+            assert mine.amplitudes[0] == theirs.amplitudes[0]
+            # Of a frozen input, objects that refer to nothing copied are
+            # shared.
+            frozen = T.to_catalog(cat)
+            out = T.output_results(frozen, T.to_tables(frozen), results)
+            self._assert_resolve_within(out.events[0])
+            assert out.events[0].picks[0] is frozen.events[0].picks[0]
+            assert out.events[0].amplitudes[0] is frozen.events[0].amplitudes[0]
 
     def test_other_events_keep_their_references(self):
         # An event that is not changed, sharing the copied origin, still
@@ -2505,15 +2518,16 @@ class TestPlanCache:
 
 class TestOutputLists:
     """
-    An output shares objects with the input but no
-    list: appending to any of its lists never reaches the input.
+    A pydantic output shares objects with the input but no list: appending
+    to any of its lists never reaches the input (ObsPy outputs are frozen:
+    tests/core/test_frozen.py).
     """
 
     @staticmethod
     def _lists(obj) -> dict:
         return {k: v for k, v in obj.__dict__.items() if type(v) is list}
 
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
+    @pytest.mark.parametrize("kind", ["pydantic"])
     @pytest.mark.parametrize("changed", [False, True])
     def test_no_list_shared(self, full, kind, changed):
         source = full if kind == "obspy" else T.to_pydantic(T.to_tables(full))

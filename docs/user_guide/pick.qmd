@@ -206,8 +206,10 @@ for event, origin in zip(ex.catalog, ex.truth.itertuples()):
         header = dict(network="XX", station=sta.code, channel="HHZ",
                       sampling_rate=100.0, starttime=p.time - 10.0)
         traces.append(seis.Trace(x + rng.normal(size=2000), header=header))
-        p.polarity = None
 waveforms = seis.Stream(traces)
+catalog = ex.catalog.replace(events=[  # without the polarities
+    e.replace(picks=[p.replace(polarity=None) for p in e.picks]) for e in ex.catalog
+])
 ```
 
 ```{python}
@@ -217,7 +219,7 @@ import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 from seis import core
 
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(catalog, ex.inventory, ex.model)
 with warnings.catch_warnings(record=True) as caught:
     with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
     mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)

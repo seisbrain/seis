@@ -34,6 +34,7 @@ from shared import Unreadable
 
 from seis.core import grid as G
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.proj import Projection, as_projection
@@ -167,9 +168,9 @@ def test_stream_does_not_depend_on_ids(synthetic):
     """Random event ids (as ObsPy and associators make) leave the random
     stream, and so the scatter-based errors, as they were."""
     cat = synthetic.catalog[:2]
-    renamed = cat.copy()
-    for event in renamed:
-        event.resource_id = ResourceIdentifier()
+    renamed = cat.replace(
+        events=[e.replace(resource_id=ResourceIdentifier()) for e in cat]
+    )
     args = (synthetic.inventory, synthetic.model)
     kw = dict(num_scatter=40)
     a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
@@ -216,7 +217,7 @@ def test_catalog_events_alone_or_together(synthetic, located):
     depths or picked stations)."""
     ds = synthetic
     batch, _ = located
-    cat = ds.catalog.copy()
+    cat = to_obspy(ds.catalog)
     # a deep event with a far-off starting origin in the same call
     other = cat[0].copy()
     other.resource_id = "smi:x/other"
@@ -250,7 +251,7 @@ def test_default_grids_ignore_which_stations_are_picked():
         vp=np.array([10.0, 2.0, 6.0]),
         vs=np.array([6.0, 1.0, 3.4]),
     )
-    low = ds.catalog[0].copy()
+    low = to_obspy(ds.catalog[0])
     low.picks = [p for p in low.picks if p.waveform_id.station_code != high.code]
     kw = dict(grid_spacing=1000.0, search_spacing=250.0)
     alone = nll.locate(Catalog([low]), ds.inventory, model, **kw)
@@ -264,7 +265,7 @@ def test_grid_labels_are_those_of_the_receivers(synthetic):
     """Picks of location 00 at a station-level inventory (no location) use
     the station's grids, labelled ``XX_STA_--``, and keep their own codes
     (finding 15: the grids were asked for ``XX_STA_00``)."""
-    cat = synthetic.catalog[:1].copy()
+    cat = to_obspy(synthetic.catalog[:1])
     for pick in cat[0].picks:
         pick.waveform_id.location_code = "00"
     table = channel_table(synthetic.inventory)
@@ -309,7 +310,7 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
         ],
         ignore_index=True,
     )
-    cat = synthetic.catalog[:1].copy()
+    cat = to_obspy(synthetic.catalog[:1])
     later = cat[0].copy()
     for pick in later.picks:
         pick.time += 7200
@@ -336,7 +337,7 @@ def test_default_grids_ignore_which_epochs_are_picked():
         ],
         ignore_index=True,
     )
-    low = ds.catalog[0].copy()
+    low = to_obspy(ds.catalog[0])
     low.picks = [
         p for p in low.picks if p.waveform_id.station_code != table["station"].iloc[0]
     ]
@@ -367,7 +368,7 @@ def test_grids_count_each_receiver_once(synthetic):
 
 def test_warnings_and_skipped_data(synthetic):
     ds = synthetic
-    cat = ds.catalog.copy()
+    cat = to_obspy(ds.catalog)
     # an event without picks, an event whose picks have no station, and an
     # event with too few picks
     cat.append(Event(resource_id="smi:x/empty"))
@@ -620,7 +621,7 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
         assert G.geometry(a) == G.geometry(b)
         np.testing.assert_array_equal(a["time"].values, b["time"].values)
     # events picked only at those stations
-    cat = ds.catalog.copy()
+    cat = to_obspy(ds.catalog)
     for event in cat:
         event.picks = [
             p
@@ -732,7 +733,7 @@ def test_phase_codes_select_grids(synthetic):
         for (label, phase), g in grids.items()
         if phase == "P"
     }
-    cat = ds.catalog.copy()
+    cat = to_obspy(ds.catalog)
     event = cat[0]
     p = next(p for p in event.picks if p.phase_hint == "P")
     pg = p.copy()
@@ -771,7 +772,7 @@ def test_rotation_does_not_change_geographic_results(synthetic):
     ds = synthetic
     inv = {s.code: s for s in ds.inventory[0]}
     east = {k for k, s in inv.items() if s.longitude > -119.98}
-    cat = Catalog([e.copy() for e in ds.catalog[:2]])
+    cat = to_obspy(ds.catalog[:2])
     for e in cat:
         e.picks = [p for p in e.picks if p.waveform_id.station_code in east]
     out = []
@@ -1131,7 +1132,7 @@ def test_pick_uncertainty_default(synthetic):
     """Picks without uncertainty take ``pick_uncertainty``: a larger value
     gives a larger ellipsoid."""
     ds = synthetic
-    cat = Catalog(ds.catalog[:1]).copy()
+    cat = to_obspy(ds.catalog[:1])
     for p in cat[0].picks:
         p.time_errors = QuantityError()
     small = nll.locate(
@@ -1171,7 +1172,7 @@ def test_station_frame_dataframe():
 def test_input_untouched(synthetic):
     """The input is untouched and the result's events are new objects."""
     ds = synthetic
-    cat = Catalog([e.copy() for e in ds.catalog[:2]])
+    cat = to_obspy(ds.catalog[:2])
     before = [(len(e.origins), e.preferred_origin_id) for e in cat]
     out = nll.locate(cat, ds.inventory, ds.model)
     assert out is not cat and out.resource_id == cat.resource_id
@@ -1225,9 +1226,14 @@ def test_networks_across_the_antimeridian():
         sta.longitude = turn(sta.longitude)
         for cha in sta.channels:
             cha.longitude = turn(cha.longitude)
-    for event in ds.catalog:
-        for o in event.origins:
-            o.longitude = turn(o.longitude)
+    ds.catalog = ds.catalog.replace(
+        events=[
+            e.replace(
+                origins=[o.replace(longitude=turn(o.longitude)) for o in e.origins]
+            )
+            for e in ds.catalog
+        ]
+    )
     lons = [s.longitude for s in ds.inventory[0]]
     assert min(lons) < -179 and max(lons) > 179
     cat = nll.locate(ds.catalog, ds.inventory, ds.model)

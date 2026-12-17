@@ -45,6 +45,7 @@ from shared import (
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
+from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import station_table
 from seis.core.velocity import layered_model
@@ -82,7 +83,7 @@ def relocated(catalog, inventory, model, function=hypodd.relocate, **kw):
 
 def rounded(dataset):
     """``dataset`` with origin times rounded to 20 ms."""
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     for event in catalog:
         origin = event.preferred_origin()
         origin.time = UTCDateTime(round(origin.time.timestamp / 0.02) * 0.02)
@@ -221,6 +222,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
     from obspy.core.event import Arrival
 
     data = make_synthetic(n_events=12, seed=3)
+    data.catalog = to_obspy(data.catalog)
     first = data.catalog[0]
     origin = first.preferred_origin()
     for pick in first.picks:
@@ -249,6 +251,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     from copy import deepcopy
 
     data = make_synthetic(n_events=12, seed=3)
+    data.catalog = to_obspy(data.catalog)
     event = data.catalog[0]
     picks = event.picks
     first = picks[0]
@@ -711,12 +714,12 @@ class TestNumbering:
         return numbers
 
     def test_repeated_ids(self, noisy, tmp_path):
-        cat = noisy.catalog[:6] + noisy.catalog[:1].copy()
+        cat = noisy.catalog[:6] + to_obspy(noisy.catalog[:1])
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[6] == f"{cat[0].resource_id.id}#2"
 
     def test_event_without_id(self, noisy, tmp_path):
-        cat = noisy.catalog.copy()
+        cat = to_obspy(noisy.catalog)
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[1].startswith("smi:local/seis/event/")

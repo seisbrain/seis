@@ -48,6 +48,12 @@ announcement:
   dismissable: true
 
 quarto:
+  # "Edit this page" links to each page's source on GitHub (Great Docs points
+  # them at the authored .qmd; generated API pages get none).
+  website:
+    repo-url: https://github.com/seisbrain/seis
+    repo-branch: main
+    repo-actions: [edit]
   format:
     html:
       css: [assets/seis.css]

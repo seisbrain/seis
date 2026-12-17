@@ -21,9 +21,9 @@ import pytest
 from shared import requires_reference
 
 import seis.associate.octo as octo
-import seis.pick.seisbench as asb
 import seis.waveform as wf
 from seis import core, examples
+from seis.pick import seisbench
 
 pytestmark = requires_reference("seisbench")
 
@@ -55,18 +55,18 @@ def assert_same_streams(a, b):
 
 def test_pick(phasenet, data):
     plain = wf.to_obspy(data.stream)  # what SeisBench is written for
-    picks = asb.pick(phasenet, plain, **THRESHOLDS)
-    direct = asb.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
+    picks = seisbench.pick(phasenet, plain, **THRESHOLDS)
+    direct = seisbench.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
     # A seis Stream (as make_source gives) gives the same picks.
-    seis_picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
+    seis_picks = seisbench.pick(phasenet, data.stream, **THRESHOLDS)
     pd.testing.assert_frame_equal(
         seis_picks.drop(columns=NEW), direct.drop(columns=NEW)
     )
 
 
 def test_picks_match_known_arrivals(phasenet, data):
-    picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
+    picks = seisbench.pick(phasenet, data.stream, **THRESHOLDS)
     known = core.to_tables(data.catalog).picks
     pairs = picks.merge(
         known[["resource_id", "station", "phase_hint", "time"]],
@@ -85,7 +85,7 @@ def test_picks_match_known_arrivals(phasenet, data):
 
 
 def test_characteristic(phasenet, data):
-    cf = asb.characteristic(phasenet, data.stream, overlap=1500)
+    cf = seisbench.characteristic(phasenet, data.stream, overlap=1500)
     assert isinstance(cf, wf.Stream)
     assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
     expected = phasenet.annotate(wf.to_obspy(data.stream), overlap=1500)
@@ -102,13 +102,13 @@ def test_seis_stream_is_converted(phasenet):
     ).stream
     assert isinstance(st, wf.Stream)
     expected = phasenet.annotate(wf.to_obspy(st))
-    assert_same_streams(asb.characteristic(phasenet, st), expected)
+    assert_same_streams(seisbench.characteristic(phasenet, st), expected)
     with pytest.raises(ValueError, match="sampling rate"):
         phasenet.annotate(st)
 
 
 def test_picks_associate(phasenet, data):
-    picks = asb.pick(phasenet, data.stream, **THRESHOLDS)
+    picks = seisbench.pick(phasenet, data.stream, **THRESHOLDS)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         events = octo.associate(picks, data.inventory, data.model)
@@ -125,7 +125,7 @@ def test_detections():
     ).stream
     output = eqt.classify(wf.to_obspy(st), detection_threshold=0.1)
     assert len(output.detections) > 0
-    detections = asb.detections_table(output.detections)
+    detections = seisbench.detections_table(output.detections)
     expected = sorted(output.detections, key=lambda d: d.start_time)
     assert [
         f"{r.network}.{r.station}.{r.location}" for r in detections.itertuples()

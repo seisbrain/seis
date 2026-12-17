@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import octo as _po
 from seis.associate.octo._warnings import (
     MissingStationWarning,
@@ -233,11 +233,11 @@ def _model_file(model):
     if not isinstance(model, str | os.PathLike):
         return model
     try:
-        return aio.as_velocity_model(
+        return sio.as_velocity_model(
             model, program="Octo", only_1d=_THREE_D_ALTERNATIVE
         )
-    except aio.FormatError as e:
-        raise aio.FormatError(f"{e}; {_TABLE_FILES}") from e
+    except sio.FormatError as e:
+        raise sio.FormatError(f"{e}; {_TABLE_FILES}") from e
 
 
 def resolve_model(

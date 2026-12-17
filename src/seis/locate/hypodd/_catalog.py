@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-import seis.io as aio
+import seis.io as sio
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
@@ -79,7 +79,7 @@ def model_path(model):
     """A velocity model given as a path, read
     (`seis.io.as_velocity_model()`; a 3D model refused); anything else
     as given."""
-    return aio.as_velocity_model(model, program="HypoDD", only_1d=THREE_D_ALTERNATIVE)
+    return sio.as_velocity_model(model, program="HypoDD", only_1d=THREE_D_ALTERNATIVE)
 
 
 def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

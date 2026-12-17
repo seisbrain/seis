@@ -43,7 +43,7 @@ from shared import (
     weighted_picks_catalog,
 )
 
-import seis.io as aio
+import seis.io as sio
 import seis.locate.hypodd as hypodd
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import station_table
@@ -763,9 +763,9 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     # The table keeps dt as read and the OTC beside it, so it relocates the
     # same after a round trip through a file (before: dt held DT - OTC).
     path = tmp_path / "dt.parquet"
-    aio.write_differential_times(inputs["differential_times"], path)
+    sio.write_differential_times(inputs["differential_times"], path)
     again = hypodd.relocate_tables(
-        **{**inputs, "differential_times": aio.read_differential_times(path)}
+        **{**inputs, "differential_times": sio.read_differential_times(path)}
     )
     pd.testing.assert_frame_equal(again, out)
     out = out.set_index(out["event_id"].astype(int)).loc[reloc["id"]]

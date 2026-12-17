@@ -174,11 +174,11 @@ LOCANGLES ANGLES_YES 5
 ```{python}
 from glob import glob
 
-import seis.io as aio
+import seis.io as sio
 
 control = nll.io.read_control_inputs("nlloc.in")
 picks = nll.io.read_obs_inputs("picks.obs", qual2err=control["qual2err"], phase_ids=control["phase_ids"])
-grids = [aio.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
+grids = [sio.read_grid(path) for path in sorted(glob("time/*.time.hdr"))]
 out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
 print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}", f"{out['hypocenter'][0, 2]:.0f} m")
 ```

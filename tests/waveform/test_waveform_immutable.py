@@ -540,11 +540,12 @@ def test_new_data_makes_a_new_trace():
     assert not new.data.flags.writeable
     same = Trace(data=np.arange(10.0) + 1, header=tr.stats)  # same length
     assert same.stats == tr.stats
-    # a dict header's npts gives way to the data's length too, but a
-    # header-only trace (no data) keeps it
+    # a dict header's npts gives way to the data's length too, empty data
+    # included, but a header-only trace (no data) keeps it
     assert Trace(np.zeros(3), {"npts": 5}).stats.npts == 3
     assert Trace(header={"npts": 5}).stats.npts == 5
-    assert Trace(np.array([]), tr.stats).stats.npts == 10
+    empty = Trace(np.array([]), tr.stats)
+    assert empty.stats.npts == 0 and empty.stats.endtime == tr.stats.starttime
     assert Trace(np.zeros(3), {"npts": None}).stats.npts == 3  # a stale npts
     # the sampling rate is kept, not recomputed from delta
     rate = Trace(np.ones(20), {"sampling_rate": 49.0})

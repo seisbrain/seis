@@ -1143,8 +1143,9 @@ class Trace(obspy.Trace):
         ``data`` itself stays writable.
     header : dict or obspy.core.trace.Stats, optional
         The header fields, as in ObsPy, e.g. another trace's ``tr.stats``.
-        ``npts`` is set to the length of ``data``; with no data, the
-        header's ``npts`` is kept (a header-only trace).
+        ``npts`` is set to the length of ``data`` (0 for an empty
+        array); without ``data``, the header's ``npts`` is kept (a
+        header-only trace).
 
     Notes
     -----
@@ -1697,20 +1698,19 @@ class Trace(obspy.Trace):
     # read-only data, copies
 
     def __init__(self, data=None, header=None):
-        data = np.array([]) if data is None else data
         if header is not None:
             # ObsPy keeps the header's npts: it is the data's length (a
-            # header-only trace, with no data, keeps it), so that
+            # header-only trace, without data, keeps it), so that
             # Trace(data=x, header=tr.stats) is consistent. Another trace's
             # stats give their sampling rate, not 1 / delta (49 Hz would
             # become 49.00000000000001).
             fields = dict(header)
             if isinstance(header, Stats):
                 del fields["delta"]
-            if isinstance(data, np.ndarray) and data.size:
+            if isinstance(data, np.ndarray):
                 fields["npts"] = data.size
             header = fields
-        super().__init__(data, header)
+        super().__init__(np.array([]) if data is None else data, header)
         # (ObsPy stores the data without __setattr__.)
         object.__setattr__(self, "data", _read_only(self.data))
 

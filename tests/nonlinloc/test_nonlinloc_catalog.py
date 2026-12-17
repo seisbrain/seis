@@ -608,3 +608,21 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
     assert messages[0].endswith(": a")
     assert messages[1].endswith(": a (north), b (west, north)")
+
+
+def test_label_delays_cover_the_picked_labels_only():
+    from seis.locate.nonlinloc._catalog import label_delays
+
+    channels = pd.DataFrame(
+        {
+            "network": ["XX", "XX", "XX"],
+            "station": ["A", "A", "B"],
+            "location": ["", "00", ""],
+        }
+    )
+    delays = {("A", "P"): 0.2, ("B", "S"): 0.4}
+    # B has no picks; both labels of A do
+    assert label_delays(delays, channels, ["XX_A_--", "XX_A_00", "XX_A_--"]) == [
+        ("XX_A_--", "P", 0.2),
+        ("XX_A_00", "P", 0.2),
+    ]

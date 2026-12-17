@@ -688,6 +688,7 @@ class Store:
             ds = xr.combine_by_coords(
                 [b.to_dataset(name="data") for b in blocks],
                 combine_attrs="drop_conflicts",
+                join="outer",
             )
         except ValueError as e:
             raise ValueError(f"the blocks do not tile one grid: {e}") from e

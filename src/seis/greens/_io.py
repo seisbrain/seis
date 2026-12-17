@@ -115,16 +115,12 @@ def write_greens(store: Store, path) -> None:
 
 def _open_block(path: str, group: str) -> xr.DataArray:
     ds = xr.open_zarr(path, group=group, chunks=None, consolidated=False)
-    block = ds["data"]
+    block = ds["data"].rename(None)
     block.attrs = {
         k: (v.item() if isinstance(v, np.generic) else v) for k, v in block.attrs.items()
     }
-    block["component" if "component" in block.dims else "source_component"] = block[
-        "component" if "component" in block.dims else "source_component"
-    ].astype(object)
-    if "receiver_component" in block.dims:
-        block["receiver_component"] = block["receiver_component"].astype(object)
-    return block
+    names = [d for d in ("component", "source_component", "receiver_component") if d in block.dims]
+    return block.assign_coords({d: block[d].values.astype(object) for d in names})
 
 
 def read_greens(path) -> Store:

@@ -236,12 +236,10 @@ def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.
 
 
 def _moment_magnitude(event: Event) -> float | None:
-    mags = list(event.magnitudes)
-    preferred = event.preferred_magnitude()
-    if preferred is not None:
-        mags = [preferred, *mags]
-    for m in mags:
-        if str(m.magnitude_type or "").lower().startswith("mw") and m.mag is not None:
+    for m in (event.preferred_magnitude(), *event.magnitudes):
+        if m is None or m.mag is None:
+            continue
+        if str(m.magnitude_type or "").lower().startswith("mw"):
             return float(m.mag)
     return None
 

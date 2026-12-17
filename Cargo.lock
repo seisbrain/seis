@@ -1092,11 +1092,25 @@ dependencies = [
  "seis-nonlinloc",
  "seis-octo",
  "seis-pick",
+ "seis-qseis",
  "seis-response",
  "seis-source",
  "seis-stationxml",
  "seis-waveform",
  "seis-xcorr",
+]
+
+[[package]]
+name = "seis-qseis"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "libm",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
+ "thiserror",
 ]
 
 [[package]]

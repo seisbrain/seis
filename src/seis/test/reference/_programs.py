@@ -27,6 +27,7 @@ PROGRAMS = {
     "Loc2ddct": "NonLinLoc",
     "Loc2ssst": "NonLinLoc",
     "growclust": "GrowClust",
+    "qseis": "QSEIS",
     "hypoDD": "HypoDD",
     "ph2dt": "HypoDD",
 }

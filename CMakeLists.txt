@@ -9,6 +9,9 @@ option(SEIS_HASH "Build HASH" ON)
 option(SEIS_HYPOINVERSE "Build Hypoinverse" ON)
 option(SEIS_NONLINLOC "Build NonLinLoc" ON)
 option(SEIS_GROWCLUST "Build GrowClust" ON)
+# QSEIS: its Numerical Recipes routines are downloaded at build time (see
+# vendor/qseis/CMakeLists.txt), so builds with it must not be redistributed.
+option(SEIS_QSEIS "Build QSEIS (downloads its Numerical Recipes routines)" OFF)
 # HypoDD has no redistribution license, so it is fetched from its upstream
 # repository and built only on request. Wheels built with this option must
 # not be redistributed.
@@ -31,6 +34,9 @@ if(SEIS_NONLINLOC)
 endif()
 if(SEIS_GROWCLUST)
   add_subdirectory(vendor/growclust)
+endif()
+if(SEIS_QSEIS)
+  add_subdirectory(vendor/qseis)
 endif()
 if(SEIS_HYPODD)
   add_subdirectory(cmake/hypodd)

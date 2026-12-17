@@ -523,10 +523,24 @@ class TestTravelTime:
         assert takeoff == pytest.approx(math.degrees(math.asin(5.0 / 8.0)))
 
     def test_errors(self):
-        with pytest.raises(ValueError, match="inside the model"):
+        with pytest.raises(ValueError, match=r"source_depth -1\.0 m is above"):
             traveltime.first_arrival(self.model, -1.0, 1.0)
         with pytest.raises(ValueError, match="above the receiver"):
             traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=2.0)
+
+    def test_receiver_above_the_model(self):
+        """A receiver above the model's first depth (a station above a
+        datum-hung model) gets the first layer extended up to it, as the
+        locators accept it (Green River case study)."""
+        t, takeoff = traveltime.first_arrival(self.model, 5.0, 0.0, receiver_depth=-3.0)
+        assert t == pytest.approx(8.0 / 5.0) and takeoff == 180.0
+        moved = layered_model([-3.0, 10.0], [5.0, 8.0], [3.0, 4.6])
+        for distance in (0.0, 7.0, 200.0):
+            assert traveltime.first_arrival(
+                self.model, 5.0, distance, receiver_depth=-3.0
+            ) == pytest.approx(
+                traveltime.first_arrival(moved, 5.0, distance, receiver_depth=-3.0)
+            )
 
     def test_slow_layer_below_has_no_head_wave(self):
         slow = layered_model([0.0, 10.0], [6.0, 5.0], [3.5, 3.0])

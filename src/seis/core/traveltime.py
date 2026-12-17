@@ -86,7 +86,8 @@ def first_arrival(
         ``"P"`` (``vp``) or ``"S"`` (``vs``).
     receiver_depth : float, default 0.0
         Receiver depth (m below sea level; minus its elevation), not below
-        the source.
+        the source. Above the model's first depth, the first layer reaches
+        up to the receiver, as in NonLinLoc's travel-time grids.
 
     Returns
     -------
@@ -97,8 +98,8 @@ def first_arrival(
     Raises
     ------
     ValueError
-        If the source or receiver is above the model, or the source above
-        the receiver.
+        If the source is above the model's first depth or above the
+        receiver.
 
     Notes
     -----
@@ -132,9 +133,15 @@ def first_arrival(
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)
-    tops = model["depth"].values
-    if receiver_depth < tops[0] or source_depth < tops[0]:
-        raise ValueError("source and receiver must be inside the model")
+    tops = model["depth"].values.astype(np.float64)  # (a copy)
+    if source_depth < tops[0]:
+        raise ValueError(
+            f"source_depth {source_depth} m is above the model's first depth "
+            f"{tops[0]} m"
+        )
+    # a receiver above the model: its first layer reaches up to it, as in
+    # NonLinLoc's grids
+    tops[0] = min(tops[0], receiver_depth)
     if source_depth < receiver_depth:
         raise ValueError("source must not be above the receiver")
     distance = float(abs(distance))

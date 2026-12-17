@@ -502,6 +502,26 @@ def test_events_above_the_model_warn(dataset, dts):
         )
 
 
+def test_events_relocated_above_the_model_top_warn(dataset, dts):
+    """Relocated events above the model top (here the datum, sea level)
+    warn, where HypoDD leaves such airquakes out (Green River case
+    study: 8 events up to 690 m above the top, silently)."""
+    cat = dataset.catalog.copy()
+    for event in cat:
+        event.preferred_origin().depth -= 9000.0
+    with pytest.warns(TravelTimeWarning) as caught:
+        out = relocate(
+            cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
+        )
+    above = [w for w in caught if "relocated above the top" in str(w.message)]
+    assert len(above) == 1
+    message = str(above[0].message)
+    assert "(0 m below sea level" in message
+    depths = T.to_tables(out).origins.query("preferred")["depth"]
+    assert f"({depths.iloc[0]:.0f} m)" in message
+    assert message.count(" m)") == int((depths < 0).sum()) > 0
+
+
 def test_empty_catalog(dataset, dts):
 
     assert (

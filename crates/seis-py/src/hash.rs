@@ -58,6 +58,17 @@ struct PyTakeoffTable {
     /// The table's source depths and distances in m, lent to numpy.
     depths: Vec<f64>,
     distances: Vec<f64>,
+    /// The arguments of the constructor (m, m/s), for pickling.
+    args: TableArgs,
+}
+
+/// The arguments a [`PyTakeoffTable`] was made from, as given (m, m/s;
+/// ``None`` for a default): pickling makes the table again from them.
+struct TableArgs {
+    depth: Vec<f64>,
+    velocity: Vec<f64>,
+    grid: [(&'static str, Option<f64>); 6],
+    n_rays: Option<i64>,
 }
 
 /// Lend ``array`` (owned by ``owner``'s table) to numpy, read-only.
@@ -90,6 +101,19 @@ impl PyTakeoffTable {
         distance_step: Option<f64>,
         n_rays: Option<i64>,
     ) -> PyResult<Self> {
+        let mut args = TableArgs {
+            depth: Vec::new(),
+            velocity: Vec::new(),
+            grid: [
+                ("min_depth", min_depth),
+                ("max_depth", max_depth),
+                ("depth_step", depth_step),
+                ("min_distance", min_distance),
+                ("max_distance", max_distance),
+                ("distance_step", distance_step),
+            ],
+            n_rays,
+        };
         let d = TableGrid::default();
         let grid = TableGrid {
             depth_min: min_depth.map_or(d.depth_min, km),
@@ -104,6 +128,7 @@ impl PyTakeoffTable {
         // without memory of their own
         let (depth, velocity) = (view(&depth, "depth")?, view(&velocity, "velocity")?);
         rows_checked(&[("depth", &depth), ("velocity", &velocity)], MAX_ROWS)?;
+        (args.depth, args.velocity) = (depth.to_vec(), velocity.to_vec());
         let (depth, velocity) = (km_array(depth), km_array(velocity));
         let table = detach(py, || {
             TakeoffTable::new(depth.view(), velocity.view(), &grid)
@@ -114,7 +139,30 @@ impl PyTakeoffTable {
             depths: in_m(table.depths()),
             distances: in_m(table.distances()),
             table: Arc::new(table),
+            args,
         })
+    }
+
+    /// Pickling: the table is made again from its constructor's arguments
+    /// (``functools.partial(TakeoffTable, **grid)(depth, velocity)``), which
+    /// give the same table.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, (Bound<'py, PyAny>, Bound<'py, PyAny>))> {
+        let py = slf.py();
+        let a = &slf.get().args;
+        let kwargs = PyDict::new(py);
+        for (name, value) in a.grid {
+            kwargs.set_item(name, value)?;
+        }
+        kwargs.set_item("n_rays", a.n_rays)?;
+        let make = py
+            .import("functools")?
+            .getattr("partial")?
+            .call((slf.get_type(),), Some(&kwargs))?;
+        let depth = a.depth.clone().into_pyarray(py).into_any();
+        let velocity = a.velocity.clone().into_pyarray(py).into_any();
+        Ok((make, (depth, velocity)))
     }
 
     /// Source depths (m below sea level) of the table columns. Read-only

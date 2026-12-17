@@ -1026,6 +1026,23 @@ class TestEpochs:
         assert got.tolist() == [-1]
         assert len(caught) == 1
 
+    def test_fallback_positions_are_compared_pairwise(self):
+        """Two open channels 1.8 m apart, each within 1 m of a closed one
+        listed first, are two positions."""
+        from seis.core.stations import StationLookup, channel_table
+
+        df = _channels(
+            location=["01", "", ""],
+            channel=["HHZ", "HHZ", "EHZ"],
+            elevation=[1000.0, 999.1, 1000.9],
+            start_date=["2010-01-01", "2000-01-01", "2000-01-01"],
+            end_date=[None, "2010-01-01", "2010-01-01"],
+        )
+        lookup = StationLookup(channel_table(df))
+        with pytest.warns(aw.StationPositionWarning, match="at the pick time"):
+            got = lookup.resolve(_rows(("01", "HHZ")), pd.to_datetime(["2005-01-01"]))
+        assert got.tolist() == [-1]
+
     def test_same_position_epochs_need_no_time(self):
         from seis.core.stations import channel_table
 

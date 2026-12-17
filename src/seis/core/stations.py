@@ -443,7 +443,12 @@ class StationLookup:
         if len(levels[-1]) == 1:  # one row in all: nothing to choose
             out[:] = levels[-1][0]
             return out, fell_back
-        one_place = [not _apart(self._xyz[c], self._xyz[c[0]]).any() for c in levels]
+        # every pair within the tolerance (not only each to the first,
+        # which may not be the one open at the time)
+        one_place = [
+            not _apart(self._xyz[c][:, None, :], self._xyz[c][None, :, :]).any()
+            for c in levels
+        ]
         # in batches, so the work arrays stay small for many picks
         for at in range(0, len(ns), _BATCH):
             t = ns[at : at + _BATCH, None]

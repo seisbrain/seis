@@ -527,6 +527,13 @@ class TestTravelTime:
             traveltime.first_arrival(self.model, -1.0, 1.0)
         with pytest.raises(ValueError, match="above the receiver"):
             traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=2.0)
+        for bad in (-math.inf, math.nan):
+            with pytest.raises(ValueError, match="receiver_depth must be finite"):
+                traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=bad)
+        with pytest.raises(ValueError, match="distance must be finite"):
+            traveltime.first_arrival(self.model, 1.0, math.nan)
+        with pytest.raises(ValueError, match="source_depth must be finite"):
+            traveltime.first_arrival(self.model, math.inf, 1.0)
 
     def test_receiver_above_the_model(self):
         """A receiver above the model's first depth (a station above a

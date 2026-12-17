@@ -98,8 +98,8 @@ def first_arrival(
     Raises
     ------
     ValueError
-        If the source is above the model's first depth or above the
-        receiver.
+        If a depth or the distance is not finite, or the source is above
+        the model's first depth or above the receiver.
 
     Notes
     -----
@@ -133,6 +133,13 @@ def first_arrival(
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)
+    for name, value in (
+        ("source_depth", source_depth),
+        ("distance", distance),
+        ("receiver_depth", receiver_depth),
+    ):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value!r}")
     tops = model["depth"].values.astype(np.float64)  # (a copy)
     if source_depth < tops[0]:
         raise ValueError(

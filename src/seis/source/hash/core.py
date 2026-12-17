@@ -804,7 +804,7 @@ def focal_mechanisms(
     deviation). An uncertainty at a one-sigma level (within 0.05 of
     68.2689%, as 68.27 and 68.3 are), without a level or with one outside
     0 to 100% is used as it is. See
-    [About the shared methods](../about/conventions.qmd).
+    [About the shared methods](../about/shared_methods.qmd).
 
     Without ``legacy_hash_v12`` the misfits, station distribution ratios and
     grades differ from HASH v1.2's.

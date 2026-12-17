@@ -48,18 +48,42 @@ SOCAL = pd.DataFrame(
 )
 
 
+# Shallow sources under the free surface (the default receiver): the
+# low-frequency wavenumber sums lose precision there (PORTING.md item 9), in
+# single precision more, so the original agrees to 3e-3 at 100 m and 300 m
+# (observed 1.1e-3); at 1 m its traces are noise at the 1e-2 to 3e-2 level
+# and only the rewrite's smoothness in depth is tested
+# (tests/greens/test_greens_hspec96.py).
+SHALLOW_TOLERANCE = 3e-3
+
+
 @pytest.mark.parametrize(
-    ("model", "source_depths", "receiver_depths", "distances", "rate", "duration"),
+    (
+        "model",
+        "source_depths",
+        "receiver_depths",
+        "distances",
+        "rate",
+        "duration",
+        "tolerance",
+    ),
     [
-        (CRUST, [8000.0, 1000.0], [0.0], [5000.0, 20000.0, 50000.0], 10.0, 25.5),
-        (SOCAL, [3000.0], [12000.0], [0.0, 10000.0, 30000.0], 20.0, 25.55),
-        # shallow sources under the free surface (the default receiver)
-        (CRUST, [1.0, 100.0], [0.0], [10000.0, 100000.0], 5.0, 51.0),
+        (
+            CRUST,
+            [8000.0, 1000.0],
+            [0.0],
+            [5000.0, 20000.0, 50000.0],
+            10.0,
+            25.5,
+            TOLERANCE,
+        ),
+        (SOCAL, [3000.0], [12000.0], [0.0, 10000.0, 30000.0], 20.0, 25.55, TOLERANCE),
+        (CRUST, [100.0, 300.0], [0.0], [10000.0, 100000.0], 5.0, 51.0, SHALLOW_TOLERANCE),
     ],
     ids=["crust", "socal", "shallow"],
 )
 def test_matches_the_original(
-    model, source_depths, receiver_depths, distances, rate, duration
+    model, source_depths, receiver_depths, distances, rate, duration, tolerance
 ):
     kw = dict(
         source_depths=source_depths,
@@ -90,4 +114,4 @@ def test_matches_the_original(
                 floor = 1e-3 * np.abs(theirs[:, d, force == force[c]]).max()
                 peak = max(np.abs(theirs[0, d, c]).max(), floor)
                 err = np.abs(ours[0, d, c] - theirs[0, d, c]).max() / peak
-                assert err < TOLERANCE, (i, distances[d], name, err)
+                assert err < tolerance, (i, distances[d], name, err)

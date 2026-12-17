@@ -17,7 +17,7 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 | Part | Holds |
 |---|---|
 | block attrs | `geometry` (`"layered"` or `"3d"`), `max_frequency` (Hz: the highest frequency the traces are valid to), `quantity` (`"displacement"`), `source` (`"step"`) |
-| `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (NaN where the axis is missing or has one value), the attrs, `components`, `shape`, and `location` (where a stored block is) |
+| `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (NaN where the axis is missing or has one value), the attrs, `components`, `grid_id` (a digest of the block's coordinates, which the ends and steps do not fix for an uneven axis), `shape`, and `location` (where a stored block is) |
 | `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version`, `projection`, `conventions` (`"seis-greens-1"`) and `store_id` |
 | `store.model` | the velocity model: `top` (m, positive down; the first is `-inf` for a whole space), `vp`, `vs` (m/s), `density` (kg/m³), `qp`, `qs` (`inf` without attenuation) |
 
@@ -25,7 +25,7 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 
 The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), so a block is a DASCore `Patch` and a store a `Spool`: `Store.select` takes the same forms (a `(min, max)` range per dim with None or NaN open, an `(n, 2)` array of ranges, and patterns or lists for text attributes). Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
 
-`store_id` is a BLAKE2b digest (16 bytes) of the index (without `location`), the model and the engine parameters: two stores with the same id hold the same traces.
+`store_id` is a BLAKE2b digest (16 bytes) of the index (each block's `grid_id` included, `location` not), the model, and the engine, its version, its parameters and the projection: two stores with the same id were made by the same engine with the same parameters on the same grids. It does not hash the trace values.
 
 On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) as xarray writes it, chunked by one source depth and 16 distances. `seis.io.read_greens` opens only the index; a block is read when a selection or a seismogram needs it.
 
@@ -53,11 +53,11 @@ $$
 Z = Z_{VF} f_U + Z_{HF} F_R, \qquad R = R_{VF} f_U + R_{HF} F_R, \qquad T = T_{HF} F_T.
 $$
 
-Each sample is the mean of the displacement over its interval, $[t - \Delta t/2,\ t + \Delta t/2]$, rather than its value at $t$: the step of a far-field arrival then keeps its exact area at any sampling, and the whole space has no aliasing at its jumps. A store's `max_frequency` is the frequency up to which its traces are valid; the whole-space engine sets it to a tenth of the sampling rate by default.
+Each sample is the mean of the displacement over its interval, $[t - \Delta t/2,\ t + \Delta t/2]$, rather than its value at $t$: a far-field impulse then keeps its exact area at any sampling, wherever it falls (an arrival on an interval's edge is split between two samples). The mean is a mild low-pass, not an anti-alias filter, so content above `max_frequency` remains in the traces. A store's `max_frequency` is the frequency up to which its traces are valid; the whole-space engine sets it to a tenth of the sampling rate by default.
 
 ## Method
 
-`seismograms` finds the grid nodes around each source-station pair (in source depth, receiver depth and distance) in the blocks that hold them, preferring the highest rate; a point between blocks takes nodes from both. Traces at other rates than the output are resampled first: low-passed at 0.45 times the new rate (Butterworth, order 8, zero phase) and interpolated with a Lanczos kernel (a = 20), with samples kept before the first and after the last so that the filter's spread is not lost. Interpolation is linear in the three coordinates, with each node's trace aligned on its own `t0` and the result starting at the weighted `t0`; it is exact at nodes, and close between them when the nodes are less than a quarter of the shortest S wavelength apart (`CoarseStoreWarning` otherwise).
+`seismograms` finds the grid nodes around each source-station pair (in source depth, receiver depth and distance) in the block that holds them, the highest-rate one where blocks overlap; a point between blocks takes the nearest nodes from both. The whole-space engine's blocks never overlap: each covers one run of consecutive distances at one rate. Traces at other rates than the output are resampled first: low-passed at 0.45 times the new rate (Butterworth, order 8, zero phase) and interpolated with a Lanczos kernel (a = 20), with samples kept before the first and after the last to cover the filter's and the kernel's spread. Interpolation is linear in the three coordinates, with each node's trace aligned on its own `t0` and the result starting at the weighted `t0`. Alignment on `t0` follows the arrivals only when every block starts its traces the same time before them: the whole-space engine starts each trace two samples of the store's lowest rate before its P arrival, and an engine with blocks at several rates should do the same. it is exact at nodes, and close between them when the nodes are less than a quarter of the shortest S wavelength apart (`CoarseStoreWarning` otherwise).
 
 The interpolated basis traces are combined for the moment tensor and force at the pair's azimuth, convolved with the source time function and rotated to ZNE or ZRT. The source time function is integrated over each output interval, as the samples are, so a triangle, boxcar or Brune pulse keeps its exact area; a Brune moment function is $1 - (1 + t/\tau)e^{-t/\tau}$ with $\tau$ = duration/2π, taken as complete after $31\tau$. Velocity and acceleration are central differences of the displacement (`numpy.gradient`). Contributions of several sources are shifted to their origin times (by a Lanczos fractional shift) and summed.
 
@@ -67,7 +67,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 - **Statics:** the static displacement of a force matches Kelvin's solution, and that of a moment tensor the spatial derivative of the force solution.
 - **Polarity:** first motions match ObsPy's far-field radiation pattern (`obspy.imaging.source.farfield`) for moment tensors in ObsPy's order.
 - **Rotation:** ZRT output matches ObsPy's `rotate_ne_rt` of the ZNE output.
-- **Resampling:** traces from a mixed-rate store match a single-rate store within 0.5 % of the peak.
+- **Resampling:** for a 1 s triangle source at nodes 1 km and 3 km from it, seismograms from a store at 100 Hz and 50 Hz, resampled to 50 Hz, match those of a 50 Hz store within 0.5 % of the peak; between nodes 2 m apart at 100 Hz and 10 Hz, the P arrival stays at its time. Other source durations and grids are not tested.
 - **Store round trip:** a store written and read back has the same `store_id` and gives identical seismograms.
 - **Thread counts:** results are bit-identical for any number of threads.
 

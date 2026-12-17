@@ -44,13 +44,13 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
     path = tmp_path / "store.zarr"
     sio.write_greens(store, path)
     opened = []
-    real = xr.open_zarr
+    real = xr.open_dataset
 
     def spy(*args, **kwargs):
         opened.append(kwargs.get("group"))
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(xr, "open_zarr", spy)
+    monkeypatch.setattr(xr, "open_dataset", spy)
     lazy = sio.read_greens(path)
     assert opened == []
     sub = lazy.select(distance=(0.0, 1000.0))
@@ -75,8 +75,8 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
             moment_tensor=[1.0] * 6,
         )
     np.testing.assert_array_equal(got["data"], want["data"])
-    # Each block is opened once.
-    assert sorted(opened) == ["blocks/0", "blocks/1"]
+    # Only the block that holds the point opens, once.
+    assert opened == ["blocks/0"]
 
 
 def test_not_a_store(tmp_path):
@@ -133,6 +133,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     rng = np.random.default_rng(1)
     n = 1000
     d = rng.uniform(5000.0, 95000.0, n)
+    az = rng.uniform(0, 360, n)
     start = time.perf_counter()
     sub = store.select(
         source_depth=(9000.0, 11000.0), distance=np.column_stack([d - 200.0, d + 200.0])
@@ -145,7 +146,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
             source_depth=10000.0,
             receiver_depth=0.0,
             distance=d,
-            azimuth=rng.uniform(0, 360, n),
+            azimuth=az,
             moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
         )
     end = time.perf_counter()
@@ -156,7 +157,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
             source_depth=10000.0,
             receiver_depth=0.0,
             distance=d,
-            azimuth=rng.uniform(0, 360, n),
+            azimuth=az,
             moment_tensor=[1e15, -1e15, 0, 0, 0, 0],
         )
     last = time.perf_counter()
@@ -164,4 +165,6 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
         f"select {mid - start:.3f} s, seismograms {end - mid:.3f} s; "
         f"seismograms on the whole store {last - end:.3f} s"
     )
-    assert out["data"].shape[0] == direct["data"].shape[0] == n
+    assert out["data"].shape[0] == n
+    np.testing.assert_array_equal(out["data"], direct["data"])
+    np.testing.assert_array_equal(out["start"], direct["start"])

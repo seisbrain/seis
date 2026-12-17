@@ -54,8 +54,8 @@ impl Medium {
     /// values and a positive bulk modulus (vp² > 4/3 vs²).
     pub fn validate(&self) -> Result<()> {
         finite(&[self.vp, self.vs, self.density], "vp, vs and density")?;
-        if self.vs <= 0.0 || self.density <= 0.0 {
-            return Err(invalid("vs and density must be positive"));
+        if self.vp <= 0.0 || self.vs <= 0.0 || self.density <= 0.0 {
+            return Err(invalid("vp, vs and density must be positive"));
         }
         if 3.0 * self.vp * self.vp <= 4.0 * self.vs * self.vs {
             return Err(invalid(
@@ -175,18 +175,16 @@ fn near_integral(t: f64, tp: f64, ts: f64) -> f64 {
     }
 }
 
-/// The five time functions averaged over `[t - dt/2, t + dt/2]`.
-fn averages(t: f64, dt: f64, ray: &Ray) -> [f64; 5] {
-    let h = 0.5 * dt;
+/// The integrals from -∞ to `t` of the five time functions: the near
+/// field, the P and S steps and the P and S impulses.
+fn cumulative(t: f64, ray: &Ray) -> [f64; 5] {
     let (tp, ts) = (ray.tp, ray.ts);
-    let ramp = |a: f64| ((t + h - a) / dt).clamp(0.0, 1.0);
-    let pulse = |a: f64| (step(t + h - a) - step(t - h - a)) / dt;
     [
-        (near_integral(t + h, tp, ts) - near_integral(t - h, tp, ts)) / dt,
-        ramp(tp),
-        ramp(ts),
-        pulse(tp),
-        pulse(ts),
+        near_integral(t, tp, ts),
+        (t - tp).max(0.0),
+        (t - ts).max(0.0),
+        step(t - tp),
+        step(t - ts),
     ]
 }
 
@@ -201,8 +199,15 @@ pub fn static_displacement(terms: &Terms, ray: &Ray) -> [f64; 3] {
 /// sampling interval.
 pub fn displacement(terms: &Terms, ray: &Ray, t0: f64, dt: f64, n: usize) -> [Vec<f64>; 3] {
     let mut out = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    // Each interval's mean is the difference of the integrals at its two
+    // edges, each edge computed once: the means of a jump add up to it
+    // exactly, wherever it falls.
+    let edge = |k: usize| cumulative(t0 + (k as f64 - 0.5) * dt, ray);
+    let mut before = edge(0);
     for k in 0..n {
-        let f = averages(t0 + k as f64 * dt, dt, ray);
+        let after = edge(k + 1);
+        let f: [f64; 5] = std::array::from_fn(|i| (after[i] - before[i]) / dt);
+        before = after;
         for (c, trace) in out.iter_mut().enumerate() {
             trace[k] = terms.near[c] * f[0]
                 + terms.ip[c] * f[1]
@@ -214,15 +219,16 @@ pub fn displacement(terms: &Terms, ray: &Ray, t0: f64, dt: f64, n: usize) -> [Ve
     out
 }
 
-/// Samples before the P time in each trace of [`compute`]: `t0` is
-/// `tp - LEAD * dt`.
+/// Samples before the P time in each trace of [`compute`] by default:
+/// `t0` is `tp - LEAD * dt`.
 pub const LEAD: f64 = 2.0;
 
-/// The smallest number of samples that reaches the static displacement
-/// (the last sample after `ts + dt`) for a ray; at most
-/// [`MAX_SAMPLES`]` + 1`.
-pub fn samples_needed(ray: &Ray, dt: f64) -> usize {
-    let n = ((ray.ts - ray.tp) / dt + LEAD + 1.0).ceil() + 1.0;
+/// The smallest number of samples, from `lead` (s) before the P time,
+/// that reaches the static displacement (the last sample after
+/// `ts + dt`) for a ray; at most [`MAX_SAMPLES`]` + 1`.
+pub fn samples_needed(ray: &Ray, dt: f64, lead: f64) -> usize {
+    // Snapped: a quotient a rounding error above a whole number is it.
+    let n = ((ray.ts - ray.tp + lead) / dt + 1.0 - 1e-9).ceil() + 1.0;
     n.min((MAX_SAMPLES + 1) as f64) as usize
 }
 
@@ -241,6 +247,10 @@ pub struct Grid<'a> {
     pub dt: f64,
     /// Samples per trace; the fewest that reach every static if `None`.
     pub n: Option<usize>,
+    /// Time from each trace's first sample to its P time (s); `LEAD * dt`
+    /// if `None`. Interpolation aligns traces on their first samples, so
+    /// blocks at different rates should share one lead.
+    pub lead: Option<f64>,
 }
 
 /// The basis traces of a whole-space store.
@@ -321,11 +331,23 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
     if !(grid.dt.is_finite() && grid.dt > 0.0) {
         return Err(invalid("dt must be positive and finite"));
     }
+    let lead = grid.lead.unwrap_or(LEAD * grid.dt);
+    if !(lead.is_finite() && lead >= 0.0) {
+        return Err(invalid("lead must be finite and not negative"));
+    }
     let (ns, nr, nd) = (
         grid.source_depths.len(),
         grid.receiver_depths.len(),
         grid.distances.len(),
     );
+    let nodes = [ns, nr, nd, grid.slots.len()]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b));
+    if nodes.is_none_or(|v| v > MAX_SAMPLES) {
+        return Err(invalid(format!(
+            "the store would hold more than {MAX_SAMPLES} samples"
+        )));
+    }
     let nodes: Vec<(usize, usize, usize)> = (0..ns)
         .flat_map(|i| (0..nr).flat_map(move |j| (0..nd).map(move |k| (i, j, k))))
         .collect();
@@ -338,7 +360,7 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
         .collect::<Result<Vec<_>>>()?;
     let needed = rays
         .iter()
-        .map(|r| samples_needed(r, grid.dt))
+        .map(|r| samples_needed(r, grid.dt, lead))
         .max()
         .unwrap_or(1);
     let n = grid.n.unwrap_or(needed);
@@ -361,7 +383,7 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
     let traces: Vec<(f64, Vec<Vec<f64>>, Vec<f64>)> = rays
         .par_iter()
         .map(|ray| {
-            let t0 = ray.tp - LEAD * grid.dt;
+            let t0 = ray.tp - lead;
             let mut data = Vec::with_capacity(nc);
             let mut statics = Vec::with_capacity(nc);
             for &s in grid.slots {
@@ -408,6 +430,7 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
+    use proptest::prelude::prop;
 
     const MEDIUM: Medium = Medium {
         vp: 6000.0,
@@ -427,6 +450,7 @@ mod tests {
         assert!(bad(6000.0, 0.0, 2700.0));
         assert!(bad(6000.0, 3000.0, 0.0));
         assert!(bad(3000.0, 3000.0, 2700.0));
+        assert!(bad(-6000.0, 3000.0, 2700.0));
         assert!(Ray::new(&MEDIUM, [0.0; 3]).is_err());
         assert!(Ray::new(&MEDIUM, [f64::INFINITY, 0.0, 0.0]).is_err());
     }
@@ -524,7 +548,7 @@ mod tests {
         let ray = ray([5000.0, 0.0, 2000.0]);
         let terms = force_terms(&MEDIUM, &[0.0, 0.0, 1.0], &ray);
         let dt = 0.01;
-        let n = samples_needed(&ray, dt);
+        let n = samples_needed(&ray, dt, LEAD * dt);
         let t0 = ray.tp - LEAD * dt;
         let u = displacement(&terms, &ray, t0, dt, n);
         let s = static_displacement(&terms, &ray);
@@ -549,6 +573,47 @@ mod tests {
         assert_relative_eq!(near_integral(ray.tp - 1.0, ray.tp, ray.ts), 0.0);
     }
 
+    proptest::proptest! {
+        /// The impulses keep their area at any offset and sampling, an
+        /// arrival on an interval's edge included.
+        #[test]
+        fn impulses_keep_their_area(
+            r in 1.0f64..20_000.0,
+            rate in prop::sample::select(vec![10.0, 20.0, 40.0, 50.0, 100.0, 200.0]),
+            lead in 0usize..4,
+        ) {
+            let medium = Medium { vp: 6000.0, vs: 3000.0, density: 2700.0 };
+            let ray = Ray::new(&medium, [r, 0.0, 0.0]).unwrap();
+            let dt = 1.0 / rate;
+            let terms = Terms { fp: [1.0, 0.0, 0.0], fs: [0.0, 1.0, 0.0], ..Terms::default() };
+            let n = samples_needed(&ray, dt, lead as f64 * dt);
+            let u = displacement(&terms, &ray, ray.tp - lead as f64 * dt, dt, n);
+            for u in &u[..2] {
+                let area = u.iter().sum::<f64>() * dt;
+                proptest::prop_assert!((area - 1.0).abs() < 1e-9, "{area}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_s_impulse_between_samples_is_split() {
+        // ts = 2.1 s falls on an interval edge at 50 Hz (tp = 1.05 s).
+        let medium = Medium {
+            vp: 6000.0,
+            vs: 3000.0,
+            density: 2700.0,
+        };
+        let ray = Ray::new(&medium, [6300.0, 0.0, 0.0]).unwrap();
+        let dt = 0.02;
+        let terms = Terms {
+            fs: [1.0, 0.0, 0.0],
+            ..Terms::default()
+        };
+        let u = displacement(&terms, &ray, ray.tp - 2.0 * dt, dt, 60);
+        assert_relative_eq!(u[0].iter().sum::<f64>() * dt, 1.0, max_relative = 1e-12);
+        assert!(u[0].iter().filter(|v| **v != 0.0).count() <= 2);
+    }
+
     #[test]
     fn basis_combines_to_any_source() {
         use crate::basis::{force_weights, moment_weights, ne_to_rt};
@@ -559,6 +624,7 @@ mod tests {
             slots: &(0..N_SLOTS).collect::<Vec<_>>(),
             dt: 0.01,
             n: None,
+            lead: None,
         };
         let out = compute(&MEDIUM, &grid).unwrap();
         let az: f64 = 37.0;
@@ -592,6 +658,7 @@ mod tests {
             slots: &[0, 2, 9, 14],
             dt: 0.005,
             n: None,
+            lead: None,
         };
         let out = compute(&MEDIUM, &grid).unwrap();
         assert_eq!(out.data.shape()[..4], [2, 1, 3, 4]);

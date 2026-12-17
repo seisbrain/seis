@@ -153,8 +153,9 @@ impl Stf {
         if !dt.is_normal() {
             return Err(invalid(format!("dt {dt} is too small")));
         }
-        // The last edge, (n - 1/2) dt, reaches the duration.
-        let n = (self.duration() / dt + 0.5).ceil();
+        // The last edge, (n - 1/2) dt, reaches the duration (snapped: a
+        // quotient a rounding error above a whole number is it).
+        let n = (self.duration() / dt + 0.5 - 1e-9).ceil().max(1.0);
         if n > MAX_WEIGHTS as f64 {
             return Err(invalid(format!(
                 "the source time function lasts more than {MAX_WEIGHTS} samples"
@@ -220,6 +221,8 @@ mod tests {
         assert_relative_eq!(w[5], 0.19, max_relative = 1e-12);
         assert_eq!(Stf::Step.weights(0.1).unwrap(), vec![1.0]);
         assert_eq!(Stf::Step.duration(), 0.0);
+        // 1.11 / 0.02 + 0.5 is 56.000000000000007.
+        assert_eq!(Stf::Boxcar(1.11).weights(0.02).unwrap().len(), 56);
     }
 
     #[test]

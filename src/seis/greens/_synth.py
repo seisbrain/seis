@@ -11,6 +11,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import xarray as xr
+from obspy.core.event import Event
 
 from seis.core import warnings as aw
 from seis.core._params import Defaults
@@ -19,6 +20,7 @@ from seis.greens._source import (
     TENSOR_ELEMENTS,
     Source,
     as_sources,
+    event_origin,
     source,
 )
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
@@ -69,12 +71,13 @@ class _Plan:
                 "layered blocks (store.select(geometry='layered'))"
             )
         self.store = store
-        self.blocks = [store._block(i) for i in range(len(store))]
-        self.axes = [
-            tuple(np.asarray(b[d].values, dtype=np.float64) for d in _AXES)
-            for b in self.blocks
+        self._opened: dict[int, tuple[xr.DataArray, tuple]] = {}
+        index = store._index
+        bounds = [
+            tuple(index[f"{d}_{end}"].to_numpy() for end in ("min", "max"))
+            for d in _AXES
         ]
-        dt = store._index["time_step"].to_numpy()
+        dt = index["time_step"].to_numpy()
         dt = np.where(np.isnan(dt), np.inf, dt)  # (one sample: any rate)
         # Preferred blocks first: the highest rate, then store order.
         self.order = np.lexsort((np.arange(len(store)), dt))
@@ -84,11 +87,13 @@ class _Plan:
         self.weight = np.zeros((n, 8))
         done = np.zeros(n, dtype=bool)
         for b in self.order:
-            inside = ~done & _inside(self.axes[b], points)
+            # The index's bounds first: only blocks holding a point open.
+            box = [(lo[b], hi[b]) for lo, hi in bounds]
+            inside = ~done & _inside(box, points)
             if not inside.any():
                 continue
             c = _greens().corners(
-                *self.axes[b], np.ascontiguousarray(points[inside]), method
+                *self.axes(b), np.ascontiguousarray(points[inside]), method
             )
             self._fill(
                 np.flatnonzero(inside), c, lambda idx, b=b: (np.full(len(idx), b), idx)
@@ -96,6 +101,21 @@ class _Plan:
             done |= inside
         if not done.all():
             self._lattice(points, ~done, method)
+
+    def opened(self, b: int) -> xr.DataArray:
+        """Block ``b``, opened once."""
+        return self._open(b)[0]
+
+    def axes(self, b: int) -> tuple:
+        """Block ``b``'s source depths, receiver depths and distances."""
+        return self._open(b)[1]
+
+    def _open(self, b: int):
+        if b not in self._opened:
+            block = self.store._block(b)
+            axes = tuple(np.asarray(block[d].values, dtype=np.float64) for d in _AXES)
+            self._opened[b] = (block, axes)
+        return self._opened[b]
 
     def _fill(self, rows, c, owner) -> None:
         for k in range(8):
@@ -109,25 +129,44 @@ class _Plan:
             self.weight[r, k] = c["weight"][used, k]
 
     def _lattice(self, points: np.ndarray, rows: np.ndarray, method: str) -> None:
-        """Points between blocks: corners on the union of the blocks' axes,
-        each node read from the preferred block that holds it."""
-        axes = [np.unique(np.concatenate([a[d] for a in self.axes])) for d in range(3)]
+        """Points between blocks: corners on the union of the blocks' axes
+        around the points, each node read from the preferred block that
+        holds it."""
+        which = np.flatnonzero(rows)
+        near = points[which]
+        every = [self.axes(b) for b in self.order]
+        axes = []
+        for d in range(3):
+            union = np.unique(np.concatenate([a[d] for a in every]))
+            # The nodes around the points: one beyond them on each side.
+            lo = max(np.searchsorted(union, near[:, d].min(), side="right") - 1, 0)
+            hi = np.searchsorted(union, near[:, d].max(), side="left") + 1
+            axes.append(union[lo:hi])
+        cells = math.prod(len(a) for a in axes)
+        if cells > _MAX_LATTICE:
+            raise ValueError(
+                f"the points between the store's blocks span {cells} grid nodes "
+                f"(at most {_MAX_LATTICE}): select fewer points at a time"
+            )
         owner = np.full(tuple(len(a) for a in axes), -1, dtype=np.int64)
         local = np.zeros((*owner.shape, 3), dtype=np.int64)
         for b in self.order:
-            pos = [np.searchsorted(axes[d], self.axes[b][d]) for d in range(3)]
+            here = self.axes(b)
+            keep = [
+                (here[d] >= axes[d][0]) & (here[d] <= axes[d][-1]) for d in range(3)
+            ]
+            if not all(k.any() for k in keep):
+                continue
+            pos = [np.searchsorted(axes[d], here[d][keep[d]]) for d in range(3)]
             grid = np.ix_(*pos)
             free = owner[grid] == -1
             owner[grid] = np.where(free, b, owner[grid])
             for d in range(3):
                 shape = [1, 1, 1]
                 shape[d] = -1
-                here = np.broadcast_to(
-                    np.arange(len(pos[d])).reshape(shape), free.shape
-                )
-                local[(*grid, d)] = np.where(free, here, local[(*grid, d)])
-        which = np.flatnonzero(rows)
-        c = _greens().corners(*axes, np.ascontiguousarray(points[which]), method)
+                at = np.broadcast_to(np.flatnonzero(keep[d]).reshape(shape), free.shape)
+                local[(*grid, d)] = np.where(free, at, local[(*grid, d)])
+        c = _greens().corners(*axes, np.ascontiguousarray(near), method)
 
         def lookup(idx):
             b = owner[idx[:, 0], idx[:, 1], idx[:, 2]]
@@ -152,7 +191,7 @@ class _Plan:
             used = self.block == b
             keys = self.local[used]
             nodes, inverse = np.unique(keys, axis=0, return_inverse=True)
-            block = self.blocks[b]
+            block = self.opened(b)
             sel = {
                 d: xr.DataArray(nodes[:, j], dims="node") for j, d in enumerate(_AXES)
             }
@@ -190,12 +229,15 @@ class _Plan:
         """The components every block of ``blocks`` has."""
         names = None
         for b in blocks:
-            here = {str(c) for c in self.blocks[b]["component"].values}
+            here = {str(c) for c in self.opened(b)["component"].values}
             names = here if names is None else names & here
         return names or set()
 
 
 _AXES = ("source_depth", "receiver_depth", "distance")
+
+#: The most grid nodes of the lattice of points between blocks.
+_MAX_LATTICE = 1 << 24
 
 
 def _inside(axes, points: np.ndarray) -> np.ndarray:
@@ -215,7 +257,24 @@ def _max_frequency(plan: _Plan, used) -> float:
     return float(plan.store._index["max_frequency"].iloc[list(used)].min())
 
 
-def _warn_short(sources: list[Source], fmax: float) -> None:
+def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
+    fine = [
+        s
+        for s in sources
+        if (
+            isinstance(s.source_time_function, np.ndarray)
+            or (s.force is not None and s.force.ndim == 2)
+        )
+        and 1.0 / float(s.sampling_rate or math.inf) < dt * (1 - 1e-9)
+    ]
+    if fine:
+        aw.warn(
+            ShortSourceWarning,
+            f"{len(fine)} sources have time functions or force histories sampled "
+            f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
+            "an output sample is averaged (a force pulse that returns to zero "
+            "within one can vanish); ask for a higher sampling_rate",
+        )
     short = [s for s in sources if 0 < s.stf_duration() < 1.0 / fmax]
     if short:
         shortest = min(s.stf_duration() for s in short)
@@ -235,9 +294,11 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
     if not len(vs):
         return
     fmax = _max_frequency(plan, used)
-    durations = [s.stf_duration() for s in sources if s.stf_duration() > 0]
-    if durations:
-        fmax = min(fmax, 1.0 / min(durations))
+    # The source of the shortest time function sets the band (a step
+    # source the store's own).
+    shortest = min(s.stf_duration() for s in sources)
+    if shortest > 0:
+        fmax = min(fmax, 1.0 / shortest)
     quarter = vs.min() / fmax / 4.0
     worst = 0.0
     for k in range(8):
@@ -263,7 +324,7 @@ def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
     out = np.full(len(plan.block), np.nan)
     for b in np.unique(plan.block[:, k][plan.block[:, k] >= 0]):
         rows = plan.block[:, k] == b
-        out[rows] = plan.axes[b][d][plan.local[rows, k, d]]
+        out[rows] = plan.axes(b)[d][plan.local[rows, k, d]]
     return out
 
 
@@ -326,6 +387,13 @@ def _check_components(plan: _Plan, used, sources: list[Source]) -> None:
         raise ValueError("the store lacks force components for these points")
 
 
+def _rate(value) -> float:
+    rate = float(value)
+    if not (math.isfinite(rate) and rate > 0):
+        raise ValueError(f"sampling_rate must be positive, not {rate}")
+    return rate
+
+
 def _run(
     store: Store,
     sources: list[Source],
@@ -347,23 +415,35 @@ def _run(
         [rows["source_depth"], rows["receiver_depth"], rows["distance"]]
     ).astype(np.float64)
     if sampling_rate is not None:
-        sampling_rate = float(sampling_rate)
-        if not (math.isfinite(sampling_rate) and sampling_rate > 0):
-            raise ValueError(f"sampling_rate must be positive, not {sampling_rate}")
+        sampling_rate = _rate(sampling_rate)
     plan = _Plan(store, points, interpolation)
     dt_out = None if sampling_rate is None else 1.0 / sampling_rate
     sets, corner_set, corner_node, dt, used = plan.node_sets(dt_out)
     if check_components:
         _check_components(plan, used, sources)
-    _warn_short(sources, _max_frequency(plan, used))
+    _warn_short(sources, _max_frequency(plan, used), dt)
     _warn_coarse(plan, used, sources, interpolation)
     terms = _terms(sources, dt)
     n_groups = len(groups) - 1
+    # Times relative to the earliest origin: an epoch clock would cost
+    # the sample offsets their precision.
+    origin = np.asarray(rows["origin"], dtype=np.float64)
+    reference = float(origin.min()) if len(origin) else 0.0
+    relative = origin - reference
+    # Whole samples apart within the clock's own resolution are whole.
+    resolution = 2 * np.spacing(np.abs(origin).max()) if len(origin) else 0.0
+    whole = np.round(relative / dt) * dt
+    relative = np.where(np.abs(relative - whole) <= resolution, whole, relative)
+    start = (
+        np.full(n_groups, np.nan)
+        if start is None
+        else np.asarray(start, dtype=np.float64) - reference
+    )
     out = _greens().synthesize(
         sets,
         *terms,
         np.asarray(rows["source"], dtype=np.int64),
-        np.asarray(rows["origin"], dtype=np.float64),
+        relative,
         np.asarray(rows["azimuth"], dtype=np.float64),
         np.asarray(rows["back_azimuth"], dtype=np.float64),
         corner_set,
@@ -371,11 +451,12 @@ def _run(
         plan.weight,
         np.asarray(groups, dtype=np.int64),
         np.asarray(rotate, dtype=np.float64),
-        np.full(n_groups, np.nan) if start is None else np.asarray(start, float),
+        start,
         dt,
         quantity,
         n,
     )
+    out["start"] = out["start"] + reference
     out["sampling_rate"] = 1.0 / dt
     return out
 
@@ -571,6 +652,19 @@ def _array(value, name: str, n: int | None = None) -> np.ndarray:
     return arr if n is None else np.broadcast_to(arr, (n,))
 
 
+def _vectors(value, name: str, width: int) -> np.ndarray | None:
+    """``value`` as one row of ``width`` or ``(n, width)`` rows."""
+    if value is None:
+        return None
+    arr = np.asarray(value, dtype=np.float64)
+    if arr.ndim not in (1, 2) or arr.shape[-1] != width:
+        raise ValueError(
+            f"{name} must have {width} values, or one row of {width} per row, "
+            f"not shape {arr.shape}"
+        )
+    return arr
+
+
 def seismograms_arrays(
     store: Store,
     *,
@@ -637,9 +731,14 @@ def seismograms_arrays(
     quantity = _option("quantity", quantity, _QUANTITIES)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
-    lengths = {
-        len(np.atleast_1d(v)) for v in (source_depth, receiver_depth, distance, azimuth)
-    }
+    if moment_tensor is None and force is None:
+        raise ValueError("give a moment_tensor, a force or both")
+    m_rows = _vectors(moment_tensor, "moment_tensor", 6)
+    f_rows = _vectors(force, "force", 3)
+    per_row = [source_depth, receiver_depth, distance, azimuth]
+    per_row += [v for v in (back_azimuth, origin_time, group) if v is not None]
+    lengths = [len(np.atleast_1d(v)) for v in per_row]
+    lengths += [len(v) for v in (m_rows, f_rows) if v is not None and v.ndim == 2]
     n = max(lengths)
     sd = _array(source_depth, "source_depth", n)
     rd = _array(receiver_depth, "receiver_depth", n)
@@ -651,21 +750,14 @@ def seismograms_arrays(
     origin = (
         np.zeros(n) if origin_time is None else _array(origin_time, "origin_time", n)
     )
-    if moment_tensor is None and force is None:
-        raise ValueError("give a moment_tensor, a force or both")
-    mt = (
-        None
-        if moment_tensor is None
-        else np.broadcast_to(np.asarray(moment_tensor, dtype=np.float64), (n, 6))
-    )
-    f = (
-        None
-        if force is None
-        else np.broadcast_to(np.asarray(force, dtype=np.float64), (n, 3))
-    )
-    labels = np.zeros(n, dtype=np.int64) if group is None else np.asarray(group)
-    if group is None:
-        labels = np.arange(n)
+    try:
+        mt = None if m_rows is None else np.broadcast_to(m_rows, (n, 6))
+        f = None if f_rows is None else np.broadcast_to(f_rows, (n, 3))
+    except ValueError:
+        raise ValueError(
+            "moment_tensor and force need one row, or one row per row"
+        ) from None
+    labels = np.arange(n) if group is None else np.asarray(group)
     if labels.shape != (n,):
         raise ValueError("group must have one value per row")
     unique, inverse = np.unique(labels, return_inverse=True)
@@ -806,7 +898,10 @@ def basis_seismograms_arrays(
     quantity = _option("quantity", quantity, _QUANTITIES)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
-    sd = float(_array(source_depth, "source_depth")[0])
+    sd_all = _array(source_depth, "source_depth")
+    if len(sd_all) != 1:
+        raise ValueError("source_depth must be one depth (a design matrix per source)")
+    sd = float(sd_all[0])
     lengths = {len(np.atleast_1d(v)) for v in (receiver_depth, distance, azimuth)}
     n = max(lengths)
     rd = _array(receiver_depth, "receiver_depth", n)
@@ -849,7 +944,7 @@ def basis_seismograms_arrays(
     start = out["start"].reshape(n, ne)[:, 0]
     data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)
     return {
-        "data": np.ascontiguousarray(data),
+        "data": data,
         "t0": start,
         "elements": names,
         "components": components,
@@ -915,6 +1010,10 @@ def basis_seismograms(
             raise ValueError("location must be (latitude, longitude, depth)")
         lat, lon, depth = (float(v) for v in location)
         time = obspy.UTCDateTime(0)
+    elif isinstance(location, Event):
+        # Its origin only: a design matrix is for events without a mechanism.
+        o = event_origin(location)
+        lat, lon, depth, time = o.latitude, o.longitude, o.depth, o.time
     else:
         (src,) = as_sources(location)
         lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
@@ -981,7 +1080,7 @@ def point_traces(
         receiver_depth = float(depths[0])
     point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
     plan = _Plan(store, point, method)
-    dt_out = None if sampling_rate is None else 1.0 / float(sampling_rate)
+    dt_out = None if sampling_rate is None else 1.0 / _rate(sampling_rate)
     sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
     names = MOMENT_COMPONENTS + FORCE_COMPONENTS

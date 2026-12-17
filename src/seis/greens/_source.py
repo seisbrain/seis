@@ -259,6 +259,17 @@ def _moment_magnitude(event: Event) -> float | None:
     return None
 
 
+def event_origin(event: Event):
+    """An ObsPy event's preferred (else first) origin, which must have a
+    position and a depth."""
+    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
+    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
+        raise ValueError(
+            f"event {event.resource_id} has no origin with a position and depth"
+        )
+    return origin
+
+
 def event_source(event: Event) -> Source:
     """
     The source of an ObsPy event: its preferred (else first) origin, and
@@ -267,9 +278,7 @@ def event_source(event: Event) -> Source:
     source time function of the moment tensor is kept; otherwise a step.
     """
     name = str(event.resource_id)
-    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
-    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
-        raise ValueError(f"event {name} has no origin with a position and depth")
+    origin = event_origin(event)
     fm = event.preferred_focal_mechanism() or (
         event.focal_mechanisms[0] if event.focal_mechanisms else None
     )

@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use crate::basis::{COMPONENTS, Force, N_SLOTS, Tensor, Weights, force_weights, moment_weights};
 use crate::basis::{ne_to_rt, rt_to_ne};
 use crate::error::{Result, finite, invalid};
-use crate::resample::{Extended, LEAD, WHOLE, add_shifted, resample};
+use crate::resample::{Extended, WHOLE, add_shifted, lead_needed, resample};
 
 /// The most samples of one output trace (bounds memory).
 pub const MAX_SAMPLES: usize = 1 << 28;
@@ -165,13 +165,14 @@ pub struct Interpolated {
 }
 
 /// A node set at the output interval. Where any set used is resampled,
-/// every set's traces have [`LEAD`] samples before their first (zeros
-/// where not resampled), so that they all start alike, at `t0 - lead`.
+/// every set's traces have the same number of samples before their first
+/// (zeros where not resampled; see [`lead_needed`]), so that they all
+/// start alike, at `t0 - lead`.
 struct Resampled<'s, 'a> {
     set: &'s NodeSet<'a>,
     /// (node, component, time) at the output interval, if resampled.
     data: Option<Array3<f64>>,
-    /// Samples before `t0`: [`LEAD`] or 0.
+    /// Samples before `t0` (and after the last).
     pad: usize,
     /// Their duration (s).
     lead: f64,
@@ -229,11 +230,13 @@ fn resample_sets<'s, 'a>(
     used: &[bool],
     dt: f64,
 ) -> Result<Vec<Resampled<'s, 'a>>> {
-    let pad = if sets.iter().zip(used).any(|(s, &u)| u && !same_rate(s, dt)) {
-        LEAD
-    } else {
-        0
-    };
+    let pad = sets
+        .iter()
+        .zip(used)
+        .filter(|(s, u)| **u && !same_rate(s, dt))
+        .map(|(s, _)| lead_needed(s.dt, dt))
+        .max()
+        .unwrap_or(0);
     sets.iter()
         .zip(used)
         .map(|(s, &u)| resampled(s, if u { dt } else { s.dt }, pad))
@@ -261,7 +264,7 @@ fn resampled<'s, 'a>(set: &'s NodeSet<'a>, dt: f64, pad: usize) -> Result<Resamp
         .map(|i| {
             let (node, c) = (i / nc, i % nc);
             let x: Vec<f64> = (0..nt).map(|k| f64::from(set.data[[node, c, k]])).collect();
-            resample(&x, f64::from(set.statics[[node, c]]), set.dt, dt)
+            resample(&x, f64::from(set.statics[[node, c]]), set.dt, dt, pad)
         })
         .collect::<Result<_>>()?;
     let len = traces.first().map_or(0, Vec::len);

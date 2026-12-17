@@ -14,7 +14,7 @@ from __future__ import annotations
 import ast
 import functools
 import os
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -23,13 +23,27 @@ import xarray as xr
 if TYPE_CHECKING:
     import zarr
 
-from seis.greens._store import CONVENTIONS, MODEL_COLUMNS, Store, _index_columns
+from seis.greens._store import (
+    CONVENTIONS,
+    MODEL_COLUMNS,
+    Store,
+    _frozen,
+    _index_columns,
+)
 
 #: Blocks are chunked by one source depth (or source z) and this many
 #: distances (or source x), whole along the other dims.
 CHUNK_DISTANCES = 16
 
-_TEXT_COLUMNS = ("geometry", "quantity", "source", "station", "components", "location")
+_TEXT_COLUMNS = (
+    "geometry",
+    "quantity",
+    "source",
+    "station",
+    "components",
+    "grid_id",
+    "location",
+)
 
 
 def _require_zarr() -> None:
@@ -118,7 +132,16 @@ def write_greens(store: Store, path) -> None:
 
 
 def _open_block(path: str, group: str) -> xr.DataArray:
-    ds = xr.open_zarr(path, group=group, chunks=None, consolidated=False)
+    # Uncached: each read of the values is a new array, so no caller can
+    # change what the store reads next.
+    ds = xr.open_dataset(
+        path,
+        engine="zarr",
+        group=group,
+        chunks=None,
+        consolidated=False,
+        cache=False,
+    )
     block = ds["data"].rename(None)
     block.attrs = {
         k: (v.item() if isinstance(v, np.generic) else v)
@@ -129,7 +152,13 @@ def _open_block(path: str, group: str) -> xr.DataArray:
         for d in ("component", "source_component", "receiver_component")
         if d in block.dims
     ]
-    return block.assign_coords({d: block[d].values.astype(object) for d in names})
+    coords: dict[str, Any] = {d: block[d].values.astype(object) for d in names}
+    for name in ("t0", "static"):
+        coords[name] = (
+            block[name].dims,
+            _frozen(block[name].values, block[name].dtype),
+        )
+    return block.assign_coords(coords)
 
 
 def _column(root, group: str, name: str) -> np.ndarray:
@@ -165,7 +194,8 @@ def read_greens(path) -> Store:
     import zarr
 
     _require_zarr()
-    path = os.fspath(path)
+    # Absolute: blocks open later, whatever the working directory is then.
+    path = os.path.abspath(os.fspath(path))
     if not os.path.isdir(path):
         raise ValueError(f"a Green's-function store is a directory, not {path}")
     try:

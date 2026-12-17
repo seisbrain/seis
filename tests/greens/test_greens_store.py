@@ -192,7 +192,7 @@ def test_store_id_is_stable():
     # store: a change here means stored ids change too.
     a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
     b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "9996dae38757a133c3b41a82268acf8b"
+    assert a.store_id == b.store_id == "fc79444e1ee63addf7831fef4a8d9da1"
     c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
     assert c.store_id != a.store_id
 

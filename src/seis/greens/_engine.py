@@ -68,8 +68,10 @@ def rate_groups(
     Returns
     -------
     list of (numpy.ndarray, float, float or None)
-        One entry per distinct (rate, duration), in order of first
-        distance: the indices of its distances, the rate and the duration.
+        One entry per run of consecutive distances of one (rate,
+        duration), in order: the indices of its distances, the rate and
+        the duration. Runs do not interleave, so neither do the blocks
+        made from them.
     """
     d = np.asarray(distances, dtype=np.float64)
     if d.ndim != 1 or not len(d):
@@ -78,9 +80,13 @@ def rate_groups(
     if np.isnan(rates).any():
         raise ValueError("sampling_rate is required")
     durations = _per_distance(duration, d, "duration")
-    groups: dict[tuple[float, float | None], list[int]] = {}
+    runs: list[tuple[list[int], float, float | None]] = []
     for i, (rate, dur) in enumerate(
         zip(rates.tolist(), durations.tolist(), strict=True)
     ):
-        groups.setdefault((rate, None if math.isnan(dur) else dur), []).append(i)
-    return [(np.array(idx), rate, dur) for (rate, dur), idx in groups.items()]
+        key = (rate, None if math.isnan(dur) else dur)
+        if runs and runs[-1][1:] == key:
+            runs[-1][0].append(i)
+        else:
+            runs.append(([i], *key))
+    return [(np.array(idx), rate, dur) for idx, rate, dur in runs]

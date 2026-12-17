@@ -30,6 +30,10 @@ ENGINE = "wholespace"
 #: mean over a sampling interval attenuates it by less than 2%.
 MAX_FREQUENCY_FRACTION = 0.1
 
+#: Samples (of the store's coarsest rate) from each trace's first sample to
+#: its P arrival.
+LEAD_SAMPLES = 2
+
 
 def _axis(values, name: str) -> np.ndarray:
     arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
@@ -49,6 +53,7 @@ def compute_arrays(
     sampling_rate: float,
     duration: float | None = None,
     components=None,
+    lead: float | None = None,
 ) -> dict:
     """
     Compute the basis traces of a whole space at one sampling rate.
@@ -70,12 +75,15 @@ def compute_arrays(
         static displacement if None (``ValueError`` if shorter).
     components : sequence of str, optional
         Basis components to compute; all fifteen if None.
+    lead : float, optional
+        Time from each trace's first sample to its P arrival (s);
+        ``LEAD_SAMPLES / sampling_rate`` if None.
 
     Returns
     -------
     dict
         ``data`` (source depth, receiver depth, distance, component, time;
-        m per N·m or m per N, float64), ``t0`` (s; ``tp - 2 dt`` for each
+        m per N·m or m per N, float64), ``t0`` (s; ``tp - lead`` for each
         trace), ``static``, ``dt`` (s), and the grid: ``source_depths``,
         ``receiver_depths``, ``distances``, ``components``.
     """
@@ -98,7 +106,16 @@ def compute_arrays(
             raise ValueError(f"duration must be positive and finite, not {dur}")
         n = round(dur * rate) + 1
     out = _greens.wholespace(
-        float(vp), float(vs), float(density), sd, rd, d, names, dt, n
+        float(vp),
+        float(vs),
+        float(density),
+        sd,
+        rd,
+        d,
+        names,
+        dt,
+        n,
+        LEAD_SAMPLES * dt if lead is None else float(lead),
     )
     return {
         **out,
@@ -138,7 +155,9 @@ def compute(
         Receiver depths (m); ``[0.0]`` if None.
     sampling_rate : float, callable or table
         Hz: a number, a function of a distance array, or ``(from_distance,
-        rate)`` rows; distances of each rate (and duration) form one block.
+        rate)`` rows; each run of distances of one rate (and duration)
+        forms one block. Every trace starts ``LEAD_SAMPLES`` samples of the
+        lowest rate before its P arrival.
     duration : float, callable or table, optional
         Trace length (s), given the same ways; the shortest that reaches
         every static displacement if None.
@@ -175,7 +194,11 @@ def compute(
     """
     d = _axis(distances, "distances")
     blocks, groups = [], []
-    for idx, rate, dur in rate_groups(d, sampling_rate, duration):
+    rates = rate_groups(d, sampling_rate, duration)
+    # One lead for every block (seismograms align traces on their first
+    # samples when they interpolate).
+    lead = LEAD_SAMPLES / min(rate for _, rate, _ in rates)
+    for idx, rate, dur in rates:
         arrays = compute_arrays(
             vp=vp,
             vs=vs,
@@ -186,6 +209,7 @@ def compute(
             sampling_rate=rate,
             duration=dur,
             components=components,
+            lead=lead,
         )
         fmax = MAX_FREQUENCY_FRACTION * rate if max_frequency is None else max_frequency
         blocks.append(_block(arrays, fmax))

@@ -217,13 +217,14 @@ def test_mixed_rate_store_matches_a_single_rate_store():
     a = greens.seismograms_arrays(single, **args)
     b = greens.seismograms_arrays(mixed, **args)
     # Box means at 100 Hz resampled to 50 Hz, against box means at 50 Hz
-    # (whose traces start one sample earlier, at tp - 2 dt): after a 1 s
+    # (every trace of the mixed store starts two 50 Hz samples before its
+    # P time, one sample earlier than the single store's): after a 1 s
     # triangle (the discretizations differ by O((dt / duration)²)) both are
     # within 0.5% of the peak.
     dt = 1 / 50.0
     for i in range(2):
         shift = round((a["start"][i] - b["start"][i]) / dt)
-        assert shift == (1 if i else 0)
+        assert shift == 1
         assert abs(a["start"][i] - b["start"][i] - shift * dt) < 1e-9
         got = b["data"][i, :, shift : shift + a["n"][i]]
         _assert_close(got, a["data"][i, :, : got.shape[1]], rtol=5e-3)
@@ -245,19 +246,16 @@ def test_sources_sum():
         one = greens.seismograms(store, s1, sta)
         two = greens.seismograms(store, s2, sta)
     for c in range(3):
-        total = both[c].copy()
+        residual = np.array(both[c].data)
+        start, npts = both[c].stats.starttime, both[c].stats.npts
         for part in (one[c], two[c]):
-            offset = round(
-                (part.stats.starttime - total.stats.starttime) / part.stats.delta
-            )
-            x = np.full(total.stats.npts, part.data[-1])
+            offset = round((part.stats.starttime - start) / part.stats.delta)
+            x = np.full(npts, part.data[-1])
             x[:offset] = 0.0
-            x[offset : offset + part.stats.npts] = part.data[
-                : total.stats.npts - offset
-            ]
-            total.data = total.data - x
+            x[offset : offset + part.stats.npts] = part.data[: npts - offset]
+            residual -= x
         np.testing.assert_allclose(
-            total.data, 0.0, atol=1e-9 * np.abs(both[c].data).max()
+            residual, 0.0, atol=1e-9 * np.abs(both[c].data).max()
         )
 
 

@@ -174,10 +174,11 @@ def test_double_couple_tensor():
         tensor_from_planes(0.0, 90.0, 0.0, 1.0), [0, 0, 0, 0, 0, -1], atol=1e-15
     )
     # A 45° thrust striking north: Mrr = M0 (sin 2δ sin λ).
-    m = tensor_from_planes(0.0, 45.0, 90.0, 1.0)
-    np.testing.assert_allclose(m[0], 1.0)
-    np.testing.assert_allclose(m.sum(), m[0] + m[1] + m[2] + m[3] + m[4] + m[5])
-    assert abs(m[0] + m[1] + m[2]) < 1e-15
+    # A 45° thrust striking north: Mzz = M0, Myy = -M0 (A&R box 4.4), so
+    # Mrr = 1 and Mpp = -1.
+    np.testing.assert_allclose(
+        tensor_from_planes(0.0, 45.0, 90.0, 1.0), [1, 0, -1, 0, 0, 0], atol=1e-15
+    )
 
 
 def test_event_seismograms_equal_source_seismograms():
@@ -248,7 +249,7 @@ def test_options_and_errors():
     with pytest.raises(ValueError, match="finite"):
         _rows(store, azimuth=np.nan)
     with pytest.raises(ValueError, match="group"):
-        _rows(store, group=[0, 1])
+        _rows(store, group=[[0, 1]])
     with pytest.raises(ValueError, match="empty"):
         _rows(store.select(distance=(9e9, 9e9)))
     mt_only = small_store(components=greens.MOMENT_COMPONENTS)
@@ -355,6 +356,7 @@ def test_gaps_between_blocks():
     a = small_store(distances=[0.0, 1000.0])
     b = small_store(distances=[2000.0, 3000.0])
     c = small_store(distances=[0.0, 3000.0], source_depths=[3000.0])
+    whole = small_store(distances=[0.0, 1000.0, 2000.0, 3000.0])
     joined = greens.concat([a, b])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", greens.CoarseStoreWarning)
@@ -366,7 +368,10 @@ def test_gaps_between_blocks():
             interpolation="nearest",
             group=[0, 0],
         )
-    assert out["n"][0] > 0
+        want = _rows(whole, distance=1500.0, interpolation="linear")
+    # The same nodes, the same seismograms.
+    np.testing.assert_array_equal(out["data"], want["data"])
+    np.testing.assert_array_equal(out["start"], want["start"])
     assert both["data"].shape[0] == 1
     # A gap where a node is missing.
     holes = greens.concat([a.select(source_depth=(3000.0, 3000.0)), b])

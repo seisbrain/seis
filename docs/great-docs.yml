@@ -63,7 +63,7 @@ quarto:
     repo-actions: [edit]
   format:
     html:
-      css: [assets/seis.css]
+      css: [assets/seis.css, assets/programs.css]
       include-after-body: [assets/mobile-toc.html, assets/case-studies.html]
       toc-depth: 3
       # KaTeX pinned (Quarto's default loads katex@latest): a KaTeX release

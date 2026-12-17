@@ -466,7 +466,8 @@ def make_dvv_pair(
     Parameters
     ----------
     dvv : float or sequence of float, default 0.004
-        The velocity change of each current trace (a fraction).
+        The velocity change of each current trace (a fraction; positive
+        for faster, the current trace's waves arriving earlier).
     sampling_rate : float, default 20.0
         Samples per second (Hz).
     duration : float, default 80.0

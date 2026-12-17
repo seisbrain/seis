@@ -13,78 +13,19 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import importlib
 import inspect
 import logging
 import re
-from pathlib import Path
 
 import griffe
 import pytest
-
-GREAT_DOCS = Path(__file__).resolve().parents[2] / "docs" / "great-docs.yml"
+from shared import GREAT_DOCS, documented_objects
 
 FIELD_LIST = re.compile(r"^\s*:(param|type|returns?|rtype|raises?|yields?|ivar|var)\b")
 SPHINX_ROLE = re.compile(r":(?:py:)?[a-z]+:`")
 DIRECTIVE = re.compile(r"^\s*\.\. [a-z-]+::")
 LITERAL_MARKER = re.compile(r"\S::\s*$")
 PARAMETERS = re.compile(r"^Parameters\n-{3,}$", re.M)
-
-
-def reference_names() -> list[str]:
-    """The entries of the API reference (``reference: ... contents:``)."""
-    if not GREAT_DOCS.is_file():
-        pytest.skip(f"{GREAT_DOCS} is not here (the tests run outside the repository)")
-    text = GREAT_DOCS.read_text()
-    reference = text[text.index("\nreference:") :]
-    return re.findall(r"^\s+- ([A-Za-z_][\w.]*)\s*$", reference, re.M)
-
-
-def resolve(name: str):
-    """The object ``seis.<name>``: the longest importable module, then attributes."""
-    parts = f"seis.{name}".split(".")
-    for i in range(len(parts), 0, -1):
-        try:
-            obj = importlib.import_module(".".join(parts[:i]))
-        except ModuleNotFoundError:
-            continue
-        for part in parts[i:]:
-            obj = getattr(obj, part)
-        return obj
-    raise AssertionError(f"cannot import seis.{name}")
-
-
-def is_compiled(obj) -> bool:
-    """A class of the extension module: documented from the Python source by
-    static analysis, its constructor written out in the attribute docstring."""
-    return getattr(obj, "__module__", "").startswith("seis._seis")
-
-
-def documented_objects() -> list[tuple[str, object]]:
-    """The listed objects, and the public functions defined in each listed
-    class; a method with no docstring that overrides a base class method
-    keeps the base class documentation and is left out of the reference."""
-    out = []
-    for name in reference_names():
-        obj = resolve(name)
-        if is_compiled(obj):
-            continue
-        out.append((name, obj))
-        if not inspect.isclass(obj):
-            continue
-        for key, value in vars(obj).items():
-            if key.startswith("_"):
-                continue
-            func = getattr(value, "__func__", value)
-            if isinstance(value, property):
-                func = value.fget
-            if not inspect.isfunction(func):
-                continue
-            inherited = any(key in vars(base) for base in obj.__mro__[1:])
-            if func.__doc__ is None and inherited:
-                continue
-            out.append((f"{name}.{key}", value))
-    return out
 
 
 OBJECTS = documented_objects()

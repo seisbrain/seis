@@ -129,7 +129,7 @@ def first_arrival(
     the receiver at the surface counts twice, the usual $2 h_j$). It
     leaves the source at $\arcsin(v_s / v_n)$ downward or
     $180^\circ - \arcsin(v_s / v_n)$ upward. The smallest time wins. See
-    [About the shared methods](../about/conventions.qmd).
+    [About the shared methods](../about/shared_methods.qmd).
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)

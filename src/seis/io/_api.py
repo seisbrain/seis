@@ -105,9 +105,9 @@ def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataF
     -------
     DataFrame
         A channel table (`seis.core.stations.channel_table()`): network,
-        station, location, channel, latitude, longitude, elevation and depth
-        in m, and the epoch's start_date and end_date, one row per channel
-        epoch.
+        station, location, channel, latitude, longitude, elevation (m above
+        sea level) and depth (the burial depth, m below the ground surface),
+        and the epoch's start_date and end_date, one row per channel epoch.
 
     Raises
     ------
@@ -432,6 +432,10 @@ def read_grid(source, format=None, **options) -> xr.DataArray | xr.Dataset:
     xarray.DataArray or xarray.Dataset
         A DataArray, or a Dataset for a file of several grids (a travel-time
         grid with its take-off angles, a NetCDF file of several variables).
+        Coordinates are in m (``depth`` below sea level); values are as the
+        file holds them, in the units of the grid type (``attrs["units"]``:
+        km/s for a NonLinLoc ``VELOCITY`` grid, m/s for
+        ``VELOCITY_METERS``, s for travel times).
 
     Raises
     ------
@@ -639,7 +643,9 @@ def write_grid(grid, path, format=None, **options) -> None:
     Parameters
     ----------
     grid : xarray.DataArray or xarray.Dataset
-        A grid (DataArray) or a Dataset of grids.
+        A grid (DataArray) or a Dataset of grids: coordinates in m, values
+        in the units of the grid type, written as they are (see
+        `read_grid()`).
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

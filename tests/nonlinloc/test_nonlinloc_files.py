@@ -98,6 +98,24 @@ def test_hyp():
     assert nll.io.read_hyp(text="") == []
 
 
+def test_hyp_maximum_likelihood_and_sed_lines_in_metres():
+    """The MAXIMUM_LIKELIHOOD depth and the SED_Origin errors, which
+    NonLinLoc writes in km, are read in m like every other length
+    (docs/about/conventions.qmd, Units); -1 stays NonLinLoc's unknown."""
+    lines = (
+        "MAXIMUM_LIKELIHOOD  MaxLikeLat 39.96 Long -119.93 Depth 13.758398 OT 53.57\n"
+        "SED_Origin  errx 0.2  erry 0.198  errz -1  diffMaxLikeExpect 0.02"
+        "  quality A\n"
+    )
+    (h,) = nll.io.read_hyp(text=HYP.replace("TRANSFORM", lines + "TRANSFORM", 1))
+    v = h["values"]
+    assert v["MAXIMUM_LIKELIHOOD.Depth"] == pytest.approx(13758.398, rel=1e-15)
+    assert v["SED_Origin.errx"] == pytest.approx(200.0, rel=1e-15)
+    assert v["SED_Origin.erry"] == pytest.approx(198.0, rel=1e-15)
+    assert v["SED_Origin.errz"] == -1
+    assert v["SED_Origin.diffMaxLikeExpect"] == pytest.approx(20.0, rel=1e-15)
+
+
 def test_obs():
     obs = nll.io.read_obs(text=OBS)
     assert obs["public_id"] == ["1"] and list(obs["offsets"]) == [0, 8]

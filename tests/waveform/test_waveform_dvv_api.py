@@ -73,8 +73,7 @@ def test_zero_lag_after_the_start():
 
     def early(tr):
         out = tr.replace_stats(starttime=tr.stats.starttime - 5.0)
-        out.data = np.concatenate([pad, tr.data])
-        return out
+        return wf.Trace(np.concatenate([pad, tr.data]), out.stats)
 
     shifted = wf.stretching(
         early(reference),
@@ -94,15 +93,18 @@ def test_zero_lag_after_the_start():
 
 def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
     reference, current = examples.make_dvv_pair(dvv=[0.002, 0.002, 0.002, 0.002])
-    current = wf.Stream(
-        [current[0], current[1].replace_stats(sampling_rate=40.0), *current[2:]]
-    )
-    current[2].data = current[2].data[:-1]
     masked = np.ma.masked_array(
         current[3].data, mask=np.zeros(len(current[3].data), bool)
     )
     masked.mask[50] = True
-    current[3].data = masked
+    current = wf.Stream(
+        [
+            current[0],
+            current[1].replace_stats(sampling_rate=40.0),
+            wf.Trace(current[2].data[:-1], current[2].stats),
+            wf.Trace(masked, current[3].stats),
+        ]
+    )
     with pytest.warns(
         wf.DvvWarning, match=r"3 of 4 current trace\(s\) without a wcc dv/v"
     ):

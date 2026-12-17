@@ -55,9 +55,15 @@ announcement:
   dismissable: true
 
 quarto:
+  # "Edit this page" links to each page's source on GitHub (Great Docs points
+  # them at the authored .qmd; generated API pages get none).
+  website:
+    repo-url: https://github.com/seisbrain/seis
+    repo-branch: main
+    repo-actions: [edit]
   format:
     html:
-      css: [assets/seis.css]
+      css: [assets/seis.css, assets/programs.css]
       include-after-body: [assets/mobile-toc.html]
       toc-depth: 3
       # KaTeX pinned (Quarto's default loads katex@latest): a KaTeX release

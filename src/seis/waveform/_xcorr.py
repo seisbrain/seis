@@ -438,7 +438,7 @@ def correlation_differential_times(
     ```
 
     More in the
-    [Cross-correlate and cluster guide](../user-guide/xcorr.qmd#cross-correlation-differential-times).
+    [guide](../user-guide/xcorr.qmd#cross-correlation-differential-times).
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)

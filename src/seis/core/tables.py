@@ -1048,9 +1048,17 @@ def _read(
     """`to_tables()` of objects (``brief``: see ``_objects.read_events``)."""
     with _objects.paused_gc():  # many lists over a large heap of objects
         columns = _objects.read_events(events_of(obj), brief, read_picks)
-        bad = {n: cols.pop(_objects.OUT_OF_RANGE, {}) for n, cols in columns.items()}
-        arrival_origins = columns["arrivals"].pop(_objects.ORIGIN_ROW)
-        frames = {n: _frame(cols, n) for n, cols in columns.items()}
+        return tables_of_columns(columns, need_origin, read_picks)
+
+
+def tables_of_columns(
+    columns: dict, need_origin: bool = True, read_picks: bool = True
+) -> EventTables:
+    """The tables of the columns of ``_objects.read_events()`` (or columns
+    read as it reads them; changed)."""
+    bad = {n: cols.pop(_objects.OUT_OF_RANGE, {}) for n, cols in columns.items()}
+    arrival_origins = columns["arrivals"].pop(_objects.ORIGIN_ROW)
+    frames = {n: _frame(cols, n) for n, cols in columns.items()}
     unread = () if read_picks else PICK_TABLES
     return EventTables._trusted(
         _finish(frames, bad, arrival_origins, need_origin), unread
@@ -1807,6 +1815,28 @@ def _event_references(event, visit) -> None:
             _walk_references(obj, visit)
     for name, column in PREFERRED.items():
         visit(getattr(event, column), name)
+
+
+def _scope_references(event) -> None:
+    """Bind the references within ``event`` (arrivals' picks, preferred
+    ids, ...) to its objects of their ids, the last of those that repeat an
+    id, as ObsPy's ``Event.scope_resource_ids`` scopes them, so that they
+    never resolve to an object of another catalog."""
+    lookup: dict = {}
+
+    def bind(rid, attr):
+        if rid is None:
+            return
+        table = lookup.get(attr)
+        if table is None:
+            table = lookup[attr] = {
+                o.resource_id.id: o for o in getattr(event, attr) if o.resource_id
+            }
+        obj = table.get(rid.id)
+        if obj is not None:
+            _objects.obspy_bind(rid, obj)
+
+    _event_references(event, bind)
 
 
 def _pin_references(event) -> None:

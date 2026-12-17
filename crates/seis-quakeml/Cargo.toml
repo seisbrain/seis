@@ -1,0 +1,18 @@
+[package]
+name = "seis-quakeml"
+description = "QuakeML 1.2 reader and writer (ObsPy semantics), parsed in parallel over events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+seis-stationxml = { path = "../seis-stationxml" }
+quick-xml.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

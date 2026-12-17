@@ -456,6 +456,15 @@ class TestCatalogMethods:
 
 
 class TestObsPyAndObsplus:
+    def test_thaw_keeps_plain_mappings(self, located, tmp_path):
+        # A catalog ObsPy read holds its namespaces in a dict (None: the
+        # default namespace), which an ordinary copy copies.
+        path = tmp_path / "located.xml"
+        located.write(path, format="QUAKEML")
+        plain = obspy.read_events(path)
+        assert isinstance(plain.nsmap, dict)
+        assert dict(core.to_obspy(plain).nsmap) == plain.nsmap
+
     def test_quakeml_round_trip(self, located, tmp_path):
         path = tmp_path / "located.xml"
         located.write(path, format="QUAKEML", validate=True)

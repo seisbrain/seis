@@ -16,8 +16,8 @@ Two layers:
   `write_greens()`.
 - **Format modules** read and write each format losslessly:
   `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF,
-  zarr), `seis.io.stationxml` and `seis.io.grid` (NonLinLoc
-  grid files).
+  zarr), `seis.io.stationxml`, `seis.io.quakeml` (QuakeML as frozen
+  ObsPy catalogs) and `seis.io.grid` (NonLinLoc grid files).
 
 `formats()` lists the formats; `detect_format()` names the format
 of a file. A function's return type never depends on a keyword: where a

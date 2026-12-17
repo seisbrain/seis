@@ -62,7 +62,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | opened lazily; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
-| `quakeml` | events | through ObsPy |
+| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it; `legacy_obspy=True` runs ObsPy |
 | `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs=` or a second CRH file (`s_source=`) |
 | `growclust.vzmodel` | 1D velocity models | `datum=`, `vpvs_factor=`, `gradient_step=` (default 250 m) |
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
@@ -146,6 +146,13 @@ catalog = examples.make_synthetic(n_events=3).catalog
 sio.write_events(catalog, folder / "catalog.xml")
 tables = sio.read_events(folder / "catalog.xml")
 print(tables)
+```
+
+QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`, which returns it frozen:
+
+```{python}
+events = sio.quakeml.read_quakeml(folder / "catalog.xml")
+print(events[0].preferred_origin().latitude)
 ```
 
 ## Differential times {#differential-times}

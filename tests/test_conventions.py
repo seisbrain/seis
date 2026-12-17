@@ -86,7 +86,7 @@ QUANTITIES = frozenset(
         "lag",
         "delay",
         "frequency",
-    "freq",
+        "freq",
         "freqmin",
         "freqmax",
         "moment",

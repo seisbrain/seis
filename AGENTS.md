@@ -18,6 +18,7 @@ The public namespaces, by task:
 | `seis.examples` | every example and synthetic dataset |
 | `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
 | `seis.benchmark` | the benchmarks against the originals (`seis benchmark`); `run` and `PROGRAMS` only, the harness is private |
+| `seis.citations` | what users should cite: the marks (`cite`), `of`, `scan` and `format` (`seis citations`) |
 
 A task namespace holds its program subpackages and the code they share (such as `seis.locate.catalog_differential_times`), never a dispatch function (`locate(method=...)`).
 
@@ -47,6 +48,7 @@ The programs:
 - `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
+- `src/seis/citations/`: `references.bib`, the one bibliography (the docs cite its keys; `docs/great-docs.yml` points at it), and the marks that say what each function, class or module cites, read by `seis.citations` and `seis citations`.
 - `src/seis/_cli/`: the `seis` console script, one module per subcommand, registered in `COMMANDS`.
 - `src/seis/benchmark/`: the benchmark harness against the originals, installed with seis (`seis benchmark`, `--help` for the options). `_programs/<name>.py` describes one comparison; a missing original is reported and seis is timed alone. `seis benchmark --out docs/benchmarks/data` regenerates the data the Benchmarks pages draw their graphs from (`docs/benchmarks/_plots.py`).
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
@@ -59,6 +61,7 @@ The programs:
 - Remove fixed array limits; validate inputs and return typed errors (`thiserror`) instead of panicking. Never panic across the FFI boundary on user input.
 - Parallelize with rayon where it pays (independent events, grid searches, bootstrap). Results must be identical for any thread count: derive random streams from `seis_core::rng::Rng::for_stream(seed, stream_id)` per independent unit, never from a shared generator. Test `RAYON_NUM_THREADS=1` against the default.
 - Prefer pure-Rust dependencies (e.g. `faer` or `nalgebra` for linear algebra) so wheels need no system libraries.
+- Mark every new function, class or module that implements a published method or program with what its users should cite: `@cite("key", ...)` (`from seis.citations import cite`) on a function or class, `__cite__ = ("key", ...)` in a package's `__init__.py` for everything in it (each program package carries its program's papers). Where a keyword chooses between methods, the function carries the papers of all of them. Mark only what has something to cite. Each key is an entry of `src/seis/citations/references.bib`, complete, with a DOI checked at doi.org where one exists; `tests/citations/` checks the keys.
 - No coverage exclusions (`# pragma: no cover`, `#[coverage(off)]`). Use `assert!`/`debug_assert!` for internal invariants that cannot be reached.
 - Every command-line tool is a subcommand of `seis`; no other console scripts and no `python -m` entry points besides `python -m seis` (the same command line).
 - Docstrings are numpydoc with Markdown: a one-line summary, then `Parameters`, `Returns` and the other numpydoc sections, code in backticks and examples in ```` ```python ```` fences. No reST field lists (`:param x:`), Sphinx roles (`:func:`), directives or `::` blocks: great-docs prints them as raw text. A code span naming a documented object (`` `seis.core.velocity.layered_model()` ``) links to it. `tests/core/test_docstrings.py` checks the API reference.
@@ -122,6 +125,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.source` | `from seis import source` |
 | `seis.greens` | `from seis import greens` |
 | `seis.pick.seisbench` | `from seis.pick import seisbench` |
+| `seis.citations` | `from seis import citations` |
 | `seis.core`, `seis.examples`, `seis.locate`, `seis.test` | `from seis import core, examples, locate, test`, then `core.to_tables(...)`, `examples.load()`, `locate.catalog_differential_times(...)` |
 | `seis.core` submodules | by module name: `from seis.core import grid, proj, velocity`, then `proj.Projection(...)` |
 | a program's file readers and writers | through the alias: `grow.io.read_evlist_inputs(...)`, `hdd.io.read_inputs(...)`, `hash.io.read_fpfit_phase(...)` |

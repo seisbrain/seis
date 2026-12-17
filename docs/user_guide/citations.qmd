@@ -1,0 +1,39 @@
+---
+title: "Cite what you use"
+---
+
+seis rewrites programs and methods that other people published. When your work uses them, cite their authors: the original program, its papers and the method papers of each function. seis knows which these are, and finds them for your code.
+
+## List the citations of a project
+
+```bash
+seis citations                                  # every .py and .ipynb under the current directory
+seis citations analysis/ notebooks/*.ipynb      # files, directories and glob patterns
+seis citations analysis/ --format bibtex --output references.bib
+```
+
+seis reads Python files (marimo notebooks included) and Jupyter notebooks without running them, and lists each reference with the seis functions and the `file:line` of the uses that need it, seis's own citation first.
+
+| Option | Meaning |
+|---|---|
+| `--format` | `text` (default), `markdown`, `bibtex` or `json` (the references with their uses) |
+| `--output FILE` | write to `FILE` instead of the terminal |
+
+## In Python
+
+```{python}
+from seis import citations
+import seis.locate.nonlinloc as nll
+
+print(citations.format(citations.of(nll.locate)))
+```
+
+`citations.scan(paths)` gives the uses of a project as a table, one row per use and reference, and `citations.format(table, style="bibtex")` writes its references. Each entry of the [API reference](../reference/index.qmd) lists what it cites.
+
+## What counts as a use
+
+- **Imports and names:** importing a seis module or function, and every name or attribute that leads to one through the imports, whatever the aliases (`import seis.locate.hypoinverse as hypo`, then `hypo.locate(...)`). A variable or parameter of the same name hides the alias, as in Python.
+- **Programs:** anything used from a program's package cites the program's papers (`seis.locate.nonlinloc` for NonLinLoc); a function adds the papers of its own method.
+- **Methods on objects** (`st.filter(...)`) are not followed: the function or class that made the object is the use, and it carries the papers of its methods (`seis.read` and `seis.Stream` cite ObsPy, and SciPy for the filters). Importing ObsPy cites ObsPy too.
+- **Choices by keyword:** a function cites the papers of every method it can run (the travel-time solvers of `nll.locate`, the characteristic functions of `pick.trigger`); cite the ones your settings use.
+- **SeisBench:** cite also the paper of each model you run (its `citation` attribute).

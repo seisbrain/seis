@@ -13,6 +13,7 @@ import obspy
 import pandas as pd
 
 from seis._seis import dvv as _dvv
+from seis.citations import cite
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.waveform._warnings import CycleSkippingWarning, DvvWarning
@@ -176,6 +177,7 @@ def _warn_failed(status: np.ndarray, method: str) -> None:
         )
 
 
+@cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
 def stretching_arrays(
     reference,
     current,
@@ -250,6 +252,7 @@ def stretching_arrays(
     )
 
 
+@cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
 def stretching(
     reference,
     current,
@@ -368,6 +371,7 @@ def stretching(
     return _measure("stretching", reference, current, zero_lag, params)
 
 
+@cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
 def mwcs_arrays(
     reference,
     current,
@@ -451,6 +455,7 @@ def mwcs_arrays(
     )
 
 
+@cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
 def mwcs(
     reference,
     current,
@@ -576,6 +581,7 @@ def mwcs(
     return _measure("mwcs", reference, current, zero_lag, params)
 
 
+@cite("snieder2002", "mikesell2015", "cespedes1995")
 def wcc_arrays(
     reference,
     current,
@@ -663,6 +669,7 @@ def wcc_arrays(
     )
 
 
+@cite("snieder2002", "mikesell2015", "cespedes1995")
 def wcc(
     reference,
     current,
@@ -786,6 +793,7 @@ def wcc(
     return _measure("wcc", reference, current, zero_lag, params)
 
 
+@cite("snieder2002", "hale2013", "mikesell2015")
 def dtw_arrays(
     reference,
     current,
@@ -861,6 +869,7 @@ def dtw_arrays(
     )
 
 
+@cite("snieder2002", "hale2013", "mikesell2015")
 def dtw(
     reference,
     current,

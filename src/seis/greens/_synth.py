@@ -13,6 +13,7 @@ import pandas as pd
 import xarray as xr
 from obspy.core.event import Event
 
+from seis.citations import cite
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.greens._source import (
@@ -529,6 +530,7 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
     return dist, az, baz  # (station, source)
 
 
+@cite("brune1970")
 def seismograms(
     store: Store,
     sources,
@@ -710,6 +712,7 @@ def _vectors(value, name: str, width: int) -> np.ndarray | None:
     return arr
 
 
+@cite("brune1970")
 def seismograms_arrays(
     store: Store,
     *,
@@ -890,6 +893,7 @@ def _unit(element: str, stf, duration, sampling_rate) -> Source:
     )
 
 
+@cite("brune1970")
 def basis_seismograms_arrays(
     store: Store,
     *,
@@ -993,6 +997,7 @@ def basis_seismograms_arrays(
     }
 
 
+@cite("brune1970")
 def basis_seismograms(
     store: Store,
     location,

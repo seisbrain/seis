@@ -13,6 +13,7 @@ import obspy
 import pandas as pd
 
 from seis._seis import xcorr as _xcorr
+from seis.citations import cite
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core._relative import dt_table, pick_pairs
@@ -65,6 +66,7 @@ def _array_traces(data) -> list[np.ndarray]:
     ]
 
 
+@cite("schaff2004", "cespedes1995")
 def correlation_differential_times_arrays(
     data,
     sampling_rate,
@@ -269,6 +271,7 @@ class _Lookup:
         return best
 
 
+@cite("schaff2004", "cespedes1995")
 def correlation_differential_times(
     catalog,
     stream,

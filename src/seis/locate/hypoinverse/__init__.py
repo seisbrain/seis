@@ -34,6 +34,9 @@ from seis.locate.hypoinverse.core import (
     origin_table,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("klein2002",)
+
 __all__ = [
     "DEFAULTS",
     "HYPOINVERSE_DEFAULTS",

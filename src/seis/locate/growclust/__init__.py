@@ -38,6 +38,9 @@ from seis.locate.growclust.core import (
     travel_time_tables,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("trugman2017", "trugman2023")
+
 __all__ = [
     "DEFAULTS",
     "LIMITS",

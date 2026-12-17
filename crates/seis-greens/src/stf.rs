@@ -135,10 +135,10 @@ impl Stf {
             }
             Self::History { values, dt } => {
                 let x = t / dt;
-                let i = x.floor() as usize;
-                if i + 1 >= values.len() {
+                if x >= (values.len() - 1) as f64 {
                     return values[values.len() - 1];
                 }
+                let i = x.floor() as usize;
                 let f = x - i as f64;
                 values[i] * (1.0 - f) + values[i + 1] * f
             }

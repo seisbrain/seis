@@ -34,5 +34,6 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(out.data.shape()[..4], shape);
         assert_eq!(out.statics.shape(), &shape);
         assert!(out.t0.iter().all(|t| t.is_finite()));
+        assert!(out.data.iter().all(|v| v.is_finite()));
     }
 });

@@ -393,6 +393,14 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
             }
         }
     }
+    // Extreme media or nodes very close to the source overflow; stores
+    // hold float32.
+    let fits = |v: &f64| v.abs() <= f64::from(f32::MAX);
+    if !(t0.iter().all(|t| t.is_finite()) && data.iter().all(fits) && statics.iter().all(fits)) {
+        return Err(invalid(
+            "the response overflows for this medium and grid (a node too close to the source?)",
+        ));
+    }
     Ok(Output { data, t0, statics })
 }
 
@@ -598,6 +606,11 @@ mod tests {
         };
         assert!(compute(&MEDIUM, &short).is_err());
         let bad = |g: Grid<'_>| compute(&MEDIUM, &g).is_err();
+        assert!(bad(Grid {
+            source_depths: &[0.0],
+            distances: &[1e-200],
+            ..grid.clone()
+        }));
         assert!(bad(Grid {
             n: Some(MAX_SAMPLES),
             ..grid.clone()

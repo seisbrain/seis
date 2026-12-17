@@ -196,6 +196,7 @@ reference:
         - waveform.DVV_DEFAULTS
         - waveform.DVV_LIMITS
         - waveform.DVV_STATUS
+        - waveform.CycleSkippingWarning
         - waveform.DvvWarning
         - waveform.MissingWaveformWarning
         - waveform.MissingWindowWarning

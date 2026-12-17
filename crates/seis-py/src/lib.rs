@@ -14,6 +14,53 @@
 
 use pyo3::prelude::*;
 
+/// Rust's allocations in the extension (not Python's or numpy's) come from
+/// mimalloc, compiled into it (no system library). Every call returns new
+/// arrays: glibc's malloc hands large freed blocks back to the OS and pays
+/// page faults on each new one, while mimalloc keeps and reuses them
+/// (measured: taper of 100 traces of 1e5 samples on one thread, 41 ms to
+/// 15 ms). The cost is memory kept resident after a call until mimalloc
+/// reuses or purges it (measured: about one call's output). Arrays moved
+/// into numpy are freed by Rust's drop of their `PySliceContainer` base,
+/// capsules and Arrow exports by Rust destructors, so every block returns
+/// to the allocator that made it. `local_dynamic_tls` asks for the ELF
+/// thread-local model of a library loaded with dlopen, as Python loads
+/// extensions. Not on macOS, where mimalloc 3 keeps its thread state in
+/// fixed TLS slots that another mimalloc in the process (pyarrow's) uses
+/// too.
+#[cfg(not(target_os = "macos"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// mimalloc reserves address space for its arenas 1 GiB at a time. Under an
+/// address-space limit (``RLIMIT_AS``: ``ulimit -v``, a batch system's
+/// ``h_vmem``) the reservation counts against the limit and leaves seis's
+/// pool (`common::pool`) little room, so there arenas are reserved 64 MiB at
+/// a time (mimalloc doubles the size every 8 arenas). Called before the
+/// module allocates anything.
+#[cfg(target_os = "linux")]
+fn limit_arena_reserve() {
+    use std::ffi::{c_int, c_long};
+    unsafe extern "C" {
+        fn mi_option_set(option: c_int, value: c_long);
+    }
+    /// `mi_option_arena_reserve` of `mi_option_e` in mimalloc.h (3.3).
+    const ARENA_RESERVE: c_int = 23;
+    /// KiB.
+    const RESERVE: c_long = 64 << 10;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only the struct it is given.
+    let found = unsafe { libc::getrlimit(libc::RLIMIT_AS, &raw mut limit) } == 0;
+    if found && limit.rlim_cur != libc::RLIM_INFINITY {
+        // SAFETY: sets one option of the mimalloc linked into this library;
+        // it allocates nothing.
+        unsafe { mi_option_set(ARENA_RESERVE, RESERVE) };
+    }
+}
+
 mod common;
 mod dvv;
 mod growclust;
@@ -47,6 +94,8 @@ fn add_submodule(
 
 #[pymodule]
 fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(target_os = "linux")]
+    limit_arena_reserve();
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     add_submodule(m, "common", common::register)?;
     add_submodule(m, "dvv", dvv::register)?;

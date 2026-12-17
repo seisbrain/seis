@@ -15,7 +15,7 @@ import pandas as pd
 from seis._seis import dvv as _dvv
 from seis.core import warnings as aw
 from seis.core._params import Defaults
-from seis.waveform._warnings import DvvWarning
+from seis.waveform._warnings import CycleSkippingWarning, DvvWarning
 
 DVV_DEFAULTS = Defaults(_dvv.DEFAULTS)
 """
@@ -23,7 +23,9 @@ Defaults of the keywords of each method (``"stretching"``, ``"mwcs"``,
 ``"wcc"``, ``"dtw"``), for its trace and array functions. ``None``
 marks a keyword the caller must give (``lag_window`` and, where the
 method takes them, ``window_length``, ``freqmin`` and ``freqmax``),
-except ``window_step``, which defaults to half ``window_length``.
+except ``window_step``, which defaults to half ``window_length``, and
+WCC's ``max_dvv``, which comes from the reference's frequency content
+(see `wcc()`).
 """
 
 DVV_STATUS = MappingProxyType(dict(_dvv.STATUS))
@@ -74,13 +76,32 @@ def _arrays(method, reference, current, sampling_rate, start_lag, params, debug)
     if params.get("lag_window") is not None:
         params["lag_window"] = tuple(float(v) for v in params["lag_window"])
     function = getattr(_dvv, method)
-    return function(
+    out = function(
         reference,
         np.ascontiguousarray(current),
         float(sampling_rate),
         float(start_lag),
         _debug_input_addresses=debug,
         **params,
+    )
+    if method == "wcc" and out["max_dvv"] > out["default_max_dvv"]:
+        _warn_cycle_skipping(out)
+    return out
+
+
+def _warn_cycle_skipping(out: dict) -> None:
+    """One `CycleSkippingWarning` for a WCC ``max_dvv`` above the default,
+    naming the window whose search reaches farthest past half a period."""
+    lag, freq = np.abs(out["window_lag"]), out["window_frequency"]
+    k = int(np.nanargmax(np.where(lag * freq > 0, lag * freq, np.nan)))
+    aw.warn(
+        CycleSkippingWarning,
+        f"max_dvv={out['max_dvv']:g} allows cycle skipping: the window at lag "
+        f"{lag[k]:g} s, of dominant frequency {freq[k]:.3g} Hz, is searched up to "
+        f"{out['max_dvv'] * lag[k]:.3g} s, beyond half its period "
+        f"({0.5 / freq[k]:.3g} s), so it can take a correlation peak a period "
+        f"away; the default max_dvv ({out['default_max_dvv']:.3g} here) keeps "
+        f"every window within half a period",
     )
 
 
@@ -607,13 +628,22 @@ def wcc_arrays(
         ``at_bound`` (bool, the delay lies beyond the window's search
         bound, ``max_dvv`` times ``window_lag``, so the peak within it sits
         at the bound) and ``used`` (bool, the window was fitted: a finite
-        delay not ``at_bound``, of a measured trace).
+        delay not ``at_bound``, of a measured trace). Per window:
+        ``window_frequency`` (Hz, the mean frequency of the power spectrum
+        of the reference's tapered window; NaN without energy). Floats:
+        ``max_dvv`` (the bound searched: the keyword, or
+        ``default_max_dvv``) and ``default_max_dvv`` (see `wcc()`).
 
     Raises
     ------
     ValueError
         Invalid parameters or inputs. Bad data in a current trace fails that
         trace only (``status``).
+
+    Warns
+    -----
+    CycleSkippingWarning
+        ``max_dvv`` is above ``default_max_dvv``.
 
     Notes
     -----
@@ -672,13 +702,13 @@ def wcc(
         Length of the moving windows (s), required.
     window_step : float, optional
         Step between windows (s); half ``window_length`` by default.
-    max_dvv : float, default 0.1
+    max_dvv : float, optional
         The largest ``|dv/v|`` sought: each window's delay is searched
         within ``max_dvv`` times its central lag (``inf``: every lag of the
         window), and a window whose delay exceeds that bound is not
-        fitted. Set it to the largest change you expect, as for
-        `stretching()`; it keeps windows from jumping to a peak a whole
-        period away (cycle skipping).
+        fitted. By default the largest value that keeps every window's
+        search within half a period of its dominant frequency (see Notes);
+        a larger one warns.
     fit_intercept : bool, default True
         Fit the delays with an intercept, or through the origin.
 
@@ -695,6 +725,8 @@ def wcc(
     -----
     DvvWarning
         Current traces not measured, counted by status.
+    CycleSkippingWarning
+        ``max_dvv`` lets a window's search reach a peak a period away.
 
     Notes
     -----
@@ -704,6 +736,23 @@ def wcc(
     ``max_dvv`` times its central lag $|t_k|$; a window whose delay exceeds
     it (``at_bound`` in `wcc_arrays()`) is left out of the fit, as `mwcs()`
     leaves out windows whose delay exceeds ``max_dvv`` times their lag.
+
+    The cross-correlation of two windows oscillates at about their
+    dominant frequency $f_k$, so its other peaks lie about whole periods
+    $1/f_k$ from the main one. They stay outside the search when every
+    bound is below half a period; the default ``max_dvv`` is the largest
+    such value,
+
+    $$
+    \varepsilon_{\text{default}} = \min_k \frac{1}{2 f_k\, |t_k|},
+    $$
+
+    with $f_k$ (Hz, ``window_frequency``) the mean frequency of the power
+    spectrum of the reference's tapered window $k$. This is a rule of
+    thumb, not a guarantee: a change larger than it can still come out
+    with a wrong sign, through a peak a period away that falls inside the
+    bound, so check the per-window delays (`wcc_arrays()`); measure large
+    changes with `dtw()`, at earlier lags or at lower frequencies.
 
     With $\tilde r$ and $\tilde u$ the tapered windows $k$ of the reference
     and the current trace,

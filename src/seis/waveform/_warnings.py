@@ -27,6 +27,16 @@ class DvvWarning(WaveformWarning):
     """
 
 
+class CycleSkippingWarning(WaveformWarning):
+    """
+    A WCC search bound wide enough to reach a correlation peak a whole
+    period away (cycle skipping): in some window, ``max_dvv`` times its
+    central lag exceeds half a period of the reference's dominant
+    frequency there (see `seis.waveform.wcc()`). The measurement is made as
+    asked; the default ``max_dvv`` lowers the risk.
+    """
+
+
 class MissingWindowWarning(WaveformWarning):
     """
     Traces left out of `seis.waveform.trim_to()`: without a pick of the
@@ -36,6 +46,7 @@ class MissingWindowWarning(WaveformWarning):
 
 
 __all__ = [
+    "CycleSkippingWarning",
     "DvvWarning",
     "MissingWaveformWarning",
     "MissingWindowWarning",

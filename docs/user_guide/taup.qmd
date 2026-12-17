@@ -48,7 +48,7 @@ print(table.time.sel(phase="P", distance=50000.0, depth=10000.0).item())
 | Octo | `octo.TravelTimeTable.from_times(table.time.sel(phase="P").values, table.time.sel(phase="S").values, 1000.0)` as the velocity model |
 | NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
 
-`travel_time_grids` gives one `TIME2D` grid per station and phase, the table's times at the station's depth. NonLinLoc needs grids that reach the far corners of its search from every station: keep `max_distance` (default 300 km) beyond them.
+`travel_time_grids` gives one `TIME2D` grid per station and phase, the table's times at the station's depth (a borehole station gets the ray straight down to it from the nodes above it, by reciprocity). NonLinLoc needs grids that reach the far corners of its search from every station: keep `max_distance` (default 300 km) beyond them.
 
 ## Choose a model
 

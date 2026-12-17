@@ -36,6 +36,10 @@ def _name(source) -> str:
 
 
 def _profile(points: dict, name: str) -> xr.Dataset:
+    """The profile Dataset of the binding's points, its arrays read-only."""
+    for k in ("depth", "vp", "vs", "density", "qp", "qs"):
+        if k in points:
+            points[k].flags.writeable = False
     data = {}
     for k in ("vp", "vs", "density", "qp", "qs"):
         if k in points:

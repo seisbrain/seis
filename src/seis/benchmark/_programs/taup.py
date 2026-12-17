@@ -6,11 +6,13 @@ prebuilt (``.npz``), seis builds them from the model files (as it does on
 the first use of a bundled model). ``build`` builds tau models from model
 files in both: ObsPy's ``build_taup_model`` (which writes the ``.npz``
 that ``TauPyModel`` then loads) against seis's reader and build. ``table``
-computes the first P and S times of iasp91 on a grid of distances (0 to
-100 degrees) by 100 source depths (0 to 99 km), the table of
-`seis.taup.travel_time_table`: ObsPy with ``get_travel_times`` per
-distance and depth (one depth-corrected model per depth), seis with
-`seis.taup.travel_times_arrays` over the whole grid at once."""
+computes every arrival of the phases P and S in iasp91 on a grid of
+distances (0 to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
+with ``get_travel_times`` per distance and depth (one depth-corrected
+model per depth), seis with `seis.taup.travel_times_arrays` over the
+whole grid at once. Both compute the same arrivals; neither picks the
+first (`seis.taup.travel_time_table` does that, with its own phase
+groups, which ObsPy has no counterpart of)."""
 
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ CASES = {
         (1_000, 10_000, 100_000),
         quick=(1_000,),
         realistic=100_000,
-        label="P and S table, 100 depths",
+        label="P and S arrivals, 100 depths",
     ),
 }
 MODELS = ("iasp91.tvel", "ak135.tvel", "prem.nd")

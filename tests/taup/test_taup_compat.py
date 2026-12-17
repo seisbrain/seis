@@ -36,6 +36,7 @@ def test_obspy_code_runs_unchanged(model):
             "purist_distance",
         ):
             assert getattr(a, attr) == pytest.approx(getattr(b, attr), rel=1e-9), attr
+        assert a.ray_param_index == b.ray_param_index
         assert a.phase.name == b.phase.name and str(a) == str(b)
         assert a.purist_name == b.purist_name
         assert a.pierce is None and a.path is None
@@ -51,21 +52,103 @@ def test_geo(model):
     assert ours[0].distance == pytest.approx(theirs[0].distance, abs=1e-12)
 
 
+def _list_ops(arrivals, arrival_type):
+    """What ObsPy's list operations of Arrivals give: (type, length) or the
+    exception's type."""
+
+    def run(op):
+        try:
+            out = op()
+        except Exception as e:
+            return type(e).__name__
+        return (type(out).__name__, len(out)) if hasattr(out, "__len__") else out
+
+    one = arrivals[2]
+    ops = {
+        "slice": lambda: arrivals[:2],
+        "copy": lambda: arrivals.copy(),
+        "add arrival": lambda: arrivals[:2] + one,
+        "add arrivals": lambda: arrivals[:2] + arrivals[2:],
+        "add list": lambda: arrivals[:2] + list(arrivals[2:]),
+        "add int": lambda: arrivals[:2] + 1,
+        "times 2": lambda: arrivals * 2,
+        "times float": lambda: arrivals * 2.0,
+    }
+
+    def iadd(x):
+        a = arrivals.copy()
+        a += x
+        return a
+
+    def imul(x):
+        a = arrivals.copy()
+        a *= x
+        return a
+
+    def setitem(i, x):
+        a = arrivals.copy()
+        a[i] = x
+        return a
+
+    def append(x):
+        a = arrivals.copy()
+        a.append(x)
+        return a
+
+    ops |= {
+        "iadd arrival": lambda: iadd(one),
+        "iadd list": lambda: iadd([one]),
+        "imul 3": lambda: imul(3),
+        "imul float": lambda: imul(1.5),
+        "set arrival": lambda: setitem(0, one),
+        "set slice": lambda: setitem(slice(0, 1), [one, one]),
+        "set other": lambda: setitem(0, 1),
+        "set slice other": lambda: setitem(slice(0, 1), [1]),
+        "append arrival": lambda: append(one),
+        "append other": lambda: append(1),
+    }
+    out = {k: run(op) for k, op in ops.items()}
+    out["item"] = isinstance(arrivals[0], arrival_type)
+    out["model kept"] = arrivals[:2].model is arrivals.model
+    return out
+
+
 def test_arrivals_list(model):
-    arrivals = model.get_travel_times(100.0, 50.0, ["P", "pP", "S"])
-    head = arrivals[:2]
-    assert isinstance(head, Arrivals) and head.model is arrivals.model
-    assert isinstance(arrivals[0], Arrival)
-    assert isinstance(arrivals.copy(), Arrivals) and len(arrivals.copy()) == 3
-    both = head + arrivals[2]
-    assert isinstance(both, Arrivals) and len(both) == 3
-    assert len(head + list(arrivals[2:])) == 3
-    with pytest.raises(TypeError):
-        _ = head + 1
+    """The list operations of Arrivals give what ObsPy's give."""
+    args = (100.0, 50.0, ["P", "pP", "S"])
+    ours = _list_ops(model.get_travel_times(*args), Arrival)
+    theirs = _list_ops(
+        obspy.taup.TauPyModel("iasp91").get_travel_times(*args),
+        obspy.taup.helper_classes.Arrival,
+    )
+    assert ours == theirs
+    assert ours["times 2"] == ("Arrivals", 6) and ours["add list"] == "TypeError"
+    arrivals = model.get_travel_times(*args)
     assert repr(arrivals).startswith("[Arrival('P'")
     assert (
         repr(SeismicPhase("P")) == "SeismicPhase('P')" and str(SeismicPhase("P")) == "P"
     )
+    # an empty phase list: no arrivals, as ObsPy
+    empty = model.get_travel_times(10.0, 30.0, [])
+    assert isinstance(empty, Arrivals) and len(empty) == 0
+    theirs = obspy.taup.TauPyModel("iasp91").get_travel_times(10.0, 30.0, [])
+    assert len(theirs) == 0
+    for plot in (arrivals.plot_times, arrivals.plot_rays, arrivals.plot):
+        with pytest.raises(NotImplementedError, match="not ported"):
+            plot()
+
+
+def test_arrival_checks_as_obspy(model):
+    a = model.get_travel_times(10.0, 30.0, ["P"])[0]
+    args = (a.phase, 30.0, a.time, a.purist_dist, a.ray_param)
+    tail = ("P", "P", 10.0, 0.0, a.takeoff_angle, a.incident_angle)
+    assert Arrival(*args, a.ray_param_index, *tail).ray_param_index == 175
+    with pytest.raises(ValueError, match="NaN"):
+        Arrival(a.phase, 30.0, float("nan"), 0.0, 0.0, 0, *tail)
+    with pytest.raises(ValueError, match="negative"):
+        Arrival(*args, -1, *tail)
+    with pytest.raises(NotImplementedError, match="angles"):
+        Arrival(*args, 0, "P", "P", 10.0, 0.0)
 
 
 def test_skipped_phases_warn(model):

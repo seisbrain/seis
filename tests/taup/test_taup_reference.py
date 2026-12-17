@@ -138,20 +138,23 @@ def test_obspy_dense_first_arrivals():
         max_distance=20.0e6,
         max_depth=700000.0,
     )
+    depths = table.depth.values
+    assert len(depths) == 3 and depths[1] > 0  # (0, 361 and 723 km)
+    compared = 0
     for p, group in (("P", "ttp"), ("S", "tts")):
         t = table.sel(phase=p)
         for i, d in enumerate(t.distance.values):
-            for j, z in enumerate(t.depth.values[::3]):
+            for j, z in enumerate(depths):
                 deg = math.degrees(d / 6371000.0)
                 ref = _quiet(theirs.get_travel_times, z / 1000.0, deg, [group])
-                assert abs(t.time.values[i, 3 * j] - ref[0].time) <= 1e-7
-                assert (
-                    abs(t.takeoff_angle.values[i, 3 * j] - ref[0].takeoff_angle) <= 1e-6
-                )
+                assert abs(t.time.values[i, j] - ref[0].time) <= 1e-7
+                assert abs(t.takeoff_angle.values[i, j] - ref[0].takeoff_angle) <= 1e-6
                 want = ref[0].ray_param / 6371000.0
                 assert math.isclose(
-                    t.ray_parameter.values[i, 3 * j], want, rel_tol=1e-8, abs_tol=1e-15
+                    t.ray_parameter.values[i, j], want, rel_tol=1e-8, abs_tol=1e-15
                 )
+                compared += 1
+    assert compared == 2 * table.sizes["distance"] * 3
 
 
 def _built(tmp_path, model):

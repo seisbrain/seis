@@ -76,6 +76,18 @@ def test_shape_errors():
         _taup.Model.builtin("nope")
     with pytest.raises(ValueError):
         _taup.Model.from_profile("x", np.zeros(1), np.zeros(1), np.zeros(1))
+    # a 2D array or another dtype is a ValueError, not pyo3's TypeError
+    two = np.zeros((2, 2))
+    with pytest.raises(ValueError, match="dimension"):
+        MODEL.travel_times(two, np.zeros(2), np.zeros(2), ["P"])
+    with pytest.raises(ValueError, match="dimension"):
+        MODEL.first_arrivals(np.zeros(2), two, 0.0, ["P"])
+    with pytest.raises(ValueError, match="dtype"):
+        _taup.Model.from_profile("x", np.zeros(2, "i8"), np.zeros(2), np.zeros(2))
+    with pytest.raises(ValueError, match=r"receiver_depth must be .* not -1"):
+        MODEL.first_arrivals(np.zeros(2), np.zeros(2), -1.0, ["P"])
+    with pytest.raises(ValueError, match=r"distance\[1\] must be finite"):
+        MODEL.first_arrivals(np.array([0.0, np.inf]), np.zeros(2), 0.0, ["P"])
 
 
 finite = st.one_of(

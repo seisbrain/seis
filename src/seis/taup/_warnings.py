@@ -15,8 +15,9 @@ class TaupWarning(aw.SeisWarning):
 
 class PhaseSkippedWarning(TaupWarning):
     """
-    Phases the model cannot have (a ``Pn`` in a model without a Moho, a
-    reflection at a depth with no discontinuity), left out.
+    Phases the model cannot have (a reflection or conversion at a depth
+    with no discontinuity, such as ``Pv410p`` in a crustal model or ``Pb``
+    without a Conrad, or a surface wave of no speed, ``0kmps``), left out.
     """
 
 

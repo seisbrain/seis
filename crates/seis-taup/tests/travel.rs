@@ -515,6 +515,16 @@ fn every_short_phase_name() {
         ] {
             let tt = travel_times(m, &[s, s], &[r, r], &[30.0, 150.0], &readable).unwrap();
             assert!(tt.rows.iter().all(|row| row.time.is_finite()));
+            assert!(!tt.rows.is_empty());
+            // no phase's arrivals fail to compute (travel_times would drop
+            // them; PORTING.md deviation 8)
+            let (phases, _) = m.phases(&readable, s, r).unwrap();
+            for ph in phases.iter().filter(|p| p.exists()) {
+                for d in [30.0, 150.0] {
+                    let got = ph.calc_time(d, seis_taup::RAY_PARAM_TOL);
+                    assert!(got.is_ok(), "{} {s} {r} {d}: {got:?}", ph.name);
+                }
+            }
         }
     }
 }

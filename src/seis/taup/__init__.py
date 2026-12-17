@@ -25,6 +25,7 @@ from seis.taup._warnings import (
 )
 from seis.taup.core import (
     DEFAULTS,
+    LIMITS,
     MODELS,
     PROFILE_DIM,
     is_profile,
@@ -42,6 +43,7 @@ __cite__ = ("buland1983", "crotwell1999", "krischer2015")
 
 __all__ = [
     "DEFAULTS",
+    "LIMITS",
     "MODELS",
     "PROFILE_DIM",
     "DepthClampedWarning",

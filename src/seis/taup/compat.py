@@ -15,7 +15,8 @@ arrivals = model.get_travel_times(source_depth_in_km=10.0, distance_in_degree=30
 ```
 
 Ray paths and pierce points (``get_ray_paths``, ``get_pierce_points`` and
-their ``_geo`` forms) and the plots are not ported yet and raise
+their ``_geo`` forms) and the plots (``Arrivals.plot_times``,
+``Arrivals.plot_rays``, ``Arrivals.plot``) are not ported yet and raise
 ``NotImplementedError``. Phases the model cannot have are left out with a
 `seis.taup.PhaseSkippedWarning` (ObsPy prints a line instead).
 """
@@ -70,6 +71,8 @@ class Arrival:
         Distance the ray travels (radians).
     ray_param : float
         Ray parameter (s/rad).
+    ray_param_index : int
+        The interval of the phase's sampled rays the arrival was found in.
     name : str
         Phase name.
     purist_name : str
@@ -78,12 +81,13 @@ class Arrival:
         Source depth (km).
     receiver_depth : float
         Receiver depth (km).
-    takeoff_angle : float
+    takeoff_angle : float, optional
         Angle (degrees) at which the ray leaves the source, from the
-        downward vertical.
-    incident_angle : float
+        downward vertical (ObsPy computes it from the phase when not given;
+        here it is required).
+    incident_angle : float, optional
         Angle (degrees) at which the ray arrives at the receiver, from the
-        vertical (0 from straight below).
+        vertical (0 from straight below); required as ``takeoff_angle``.
     """
 
     def __init__(
@@ -93,18 +97,29 @@ class Arrival:
         time,
         purist_dist,
         ray_param,
+        ray_param_index,
         name,
         purist_name,
         source_depth,
         receiver_depth,
-        takeoff_angle,
-        incident_angle,
+        takeoff_angle=None,
+        incident_angle=None,
     ):
+        if np.isnan(time):
+            raise ValueError("Time cannot be NaN")
+        if ray_param_index < 0:
+            raise ValueError(f"ray_param_index cannot be negative: {ray_param_index}")
+        if takeoff_angle is None or incident_angle is None:
+            raise NotImplementedError(
+                "computing the angles of an Arrival from its phase is not ported; "
+                "give takeoff_angle and incident_angle"
+            )
         self.phase = phase
         self.distance = distance
         self.time = time
         self.purist_dist = purist_dist
         self.ray_param = ray_param
+        self.ray_param_index = ray_param_index
         self.name = name
         self.purist_name = purist_name
         self.source_depth = source_depth
@@ -144,25 +159,53 @@ class Arrivals(list):
     """
 
     def __init__(self, arrivals, model):
-        super().__init__(arrivals)
+        super().__init__()
         self.model = model
-
-    def __getitem__(self, index):
-        out = super().__getitem__(index)
-        if isinstance(index, slice):
-            return type(self)(out, self.model)
-        return out
-
-    def copy(self) -> Arrivals:
-        """A shallow copy, of the same model."""
-        return type(self)(self, self.model)
+        self.extend(arrivals)
 
     def __add__(self, other):
         if isinstance(other, Arrival):
-            other = [other]
-        if not isinstance(other, list):
-            return NotImplemented
-        return type(self)([*self, *other], self.model)
+            other = Arrivals([other], model=self.model)
+        if not isinstance(other, Arrivals):
+            raise TypeError
+        return self.__class__(super().__add__(other), model=self.model)
+
+    def __iadd__(self, other):
+        if isinstance(other, Arrival):
+            other = Arrivals([other], model=self.model)
+        if not isinstance(other, Arrivals):
+            raise TypeError
+        self.extend(other)
+        return self
+
+    def __mul__(self, num):
+        if not isinstance(num, int):
+            raise TypeError("Integer expected")
+        arr = self.copy()
+        for _ in range(num - 1):
+            arr += self.copy()
+        return arr
+
+    def __imul__(self, num):
+        if not isinstance(num, int):
+            raise TypeError("Integer expected")
+        arr = self.copy()
+        for _ in range(num - 1):
+            self += arr
+        return self
+
+    def __setitem__(self, index, arrival):
+        if (
+            isinstance(index, slice) and all(isinstance(x, Arrival) for x in arrival)
+        ) or isinstance(arrival, Arrival):
+            super().__setitem__(index, arrival)
+        else:
+            raise TypeError("Only Arrival objects can be assigned.")
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self.__class__(super().__getitem__(index), model=self.model)
+        return super().__getitem__(index)
 
     def __str__(self) -> str:
         lines = "\n\t".join(str(a) for a in self)
@@ -170,6 +213,28 @@ class Arrivals(list):
 
     def __repr__(self) -> str:
         return "[" + ", ".join(repr(a) for a in self) + "]"
+
+    def append(self, arrival):
+        """Append one `Arrival` (anything else raises ``TypeError``)."""
+        if not isinstance(arrival, Arrival):
+            raise TypeError("Append only supports a single Arrival object as argument.")
+        super().append(arrival)
+
+    def copy(self) -> Arrivals:
+        """A shallow copy, of the same model."""
+        return self.__class__(super().copy(), model=self.model)
+
+    def plot_times(self, *args, **kwargs):
+        """Not ported yet: raises ``NotImplementedError``."""
+        _not_ported("plots")
+
+    def plot_rays(self, *args, **kwargs):
+        """Not ported yet: raises ``NotImplementedError``."""
+        _not_ported("plots")
+
+    def plot(self, *args, **kwargs):
+        """Not ported yet: raises ``NotImplementedError``."""
+        _not_ported("plots")
 
 
 def _central_angle(lat1, lon1, lat2, lon2) -> float:
@@ -263,6 +328,8 @@ class TauPyModel:
             )
         if distance_in_degree is None:
             raise ValueError("distance_in_degree is required")
+        if isinstance(phase_list, list | tuple) and not phase_list:
+            return Arrivals([], self.model)
         names = _phase_list(phase_list)
         source, receiver = float(source_depth_in_km), float(receiver_depth_in_km)
         distance = float(distance_in_degree)
@@ -270,6 +337,7 @@ class TauPyModel:
         _warn_skipped(out["skipped"])
         phase = out["phase"].to_pylist()
         purist = out["purist_name"].to_pylist()
+        index = out["ray_param_index"].tolist()
         columns = [
             np.asarray(out[k]).tolist()
             for k in (
@@ -287,6 +355,7 @@ class TauPyModel:
                 t,
                 pd_,
                 p,
+                k,
                 name,
                 pn,
                 source,
@@ -294,8 +363,8 @@ class TauPyModel:
                 to,
                 inc,
             )
-            for name, pn, t, pd_, p, to, inc in zip(
-                phase, purist, *columns, strict=True
+            for name, pn, k, t, pd_, p, to, inc in zip(
+                phase, purist, index, *columns, strict=True
             )
         ]
         return Arrivals(arrivals, self.model)

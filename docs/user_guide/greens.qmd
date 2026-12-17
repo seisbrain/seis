@@ -85,7 +85,8 @@ st.plot();
 | `components` | `"ZNE"` (default) or `"ZRT"` (R away from the source) |
 | `sampling_rate` | output rate (Hz); traces at other rates are resampled |
 | `interpolation` | `"linear"` (default) between grid nodes, or `"nearest"` |
-| `receiver_depth` | depth of every receiver (m); each station's burial depth by default |
+| `receiver_depth` | depth of every receiver below the model's top (m); from the station's elevation and burial depth by default |
+| `datum` | elevation of the model's top (m above sea level); each station's ground by default, so the model hangs below every station and a source's store depth is its depth plus the station's elevation |
 
 : Seismogram keywords {tbl-colwidths="[25,75]"}
 

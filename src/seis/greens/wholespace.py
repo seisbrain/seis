@@ -139,6 +139,7 @@ def compute(
     duration=None,
     components=None,
     max_frequency: float | None = None,
+    lead: float | None = None,
 ) -> Store:
     """
     Compute a whole-space Green's-function store.
@@ -156,8 +157,7 @@ def compute(
     sampling_rate : float, callable or table
         Hz: a number, a function of a distance array, or ``(from_distance,
         rate)`` rows; each run of distances of one rate (and duration)
-        forms one block. Every trace starts ``LEAD_SAMPLES`` samples of the
-        lowest rate before its P arrival.
+        forms one block.
     duration : float, callable or table, optional
         Trace length (s), given the same ways; the shortest that reaches
         every static displacement if None.
@@ -167,6 +167,10 @@ def compute(
     max_frequency : float, optional
         Recorded in each block; a tenth of its sampling rate if None (the
         mean over a sample attenuates it by under 2%).
+    lead : float, optional
+        Time from each trace's first sample to its P arrival (s);
+        ``LEAD_SAMPLES`` samples of the lowest rate if None. Stores to be
+        joined by `seis.greens.concat()` need the same lead.
 
     Returns
     -------
@@ -197,7 +201,9 @@ def compute(
     rates = rate_groups(d, sampling_rate, duration)
     # One lead for every block (seismograms align traces on their first
     # samples when they interpolate).
-    lead = LEAD_SAMPLES / min(rate for _, rate, _ in rates)
+    if lead is None:
+        lead = LEAD_SAMPLES / min(rate for _, rate, _ in rates)
+    lead = float(lead)
     for idx, rate, dur in rates:
         arrays = compute_arrays(
             vp=vp,
@@ -212,7 +218,7 @@ def compute(
             lead=lead,
         )
         fmax = MAX_FREQUENCY_FRACTION * rate if max_frequency is None else max_frequency
-        blocks.append(_block(arrays, fmax))
+        blocks.append(_block(arrays, fmax, lead))
         groups.append(
             {"distances": d[idx].tolist(), "sampling_rate": rate, "duration": dur}
         )
@@ -232,12 +238,13 @@ def compute(
         "density": float(density),
         "blocks": groups,
         "max_frequency": max_frequency,
+        "lead": lead,
     }
     json.dumps(parameters)
     return Store(blocks, model=model, engine=ENGINE, parameters=parameters)
 
 
-def _block(arrays: dict, max_frequency: float):
+def _block(arrays: dict, max_frequency: float, lead: float):
     return layered_block(
         arrays["data"],
         source_depths=arrays["source_depths"],
@@ -248,4 +255,5 @@ def _block(arrays: dict, max_frequency: float):
         t0=arrays["t0"],
         static=arrays["static"],
         max_frequency=max_frequency,
+        lead=lead,
     )

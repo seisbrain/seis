@@ -5,8 +5,9 @@ ObsPy events.
 
 from __future__ import annotations
 
+import dataclasses
 import math
-from typing import NamedTuple
+from dataclasses import dataclass
 
 import numpy as np
 import obspy
@@ -23,11 +24,12 @@ TENSOR_ELEMENTS = ("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp")
 FORCE_ELEMENTS = ("Fe", "Fn", "Fz")
 
 
-class Source(NamedTuple):
+@dataclass(frozen=True)
+class Source:
     """
     A point source (built by `source()`).
 
-    Attributes
+    Parameters
     ----------
     latitude, longitude : float
         Position (degrees).
@@ -59,6 +61,39 @@ class Source(NamedTuple):
     source_time_function: str | np.ndarray
     duration: float | None
     sampling_rate: float | None
+
+    def replace(self, **changes) -> Source:
+        """
+        Return a new source with some attributes changed.
+
+        The new source is built by `source()`, so new values are checked
+        and converted as there; this one is unchanged.
+
+        Parameters
+        ----------
+        **changes
+            New values of attributes of the source, by name.
+
+        Returns
+        -------
+        Source
+            The new source.
+
+        Examples
+        --------
+        ```python
+        from seis import greens
+
+        src = greens.source(0.0, 0.0, 5000.0, "2020-01-01", moment_tensor=[1e15] * 6)
+        deeper = src.replace(depth=8000.0)
+        ```
+        """
+        names = [f.name for f in dataclasses.fields(self)]
+        unknown = sorted(set(changes) - set(names))
+        if unknown:
+            raise TypeError(f"Source has no attribute {', '.join(unknown)}")
+        values = {name: getattr(self, name) for name in names}
+        return source(**{**values, **changes})
 
     def stf_duration(self) -> float:
         """The duration of the source time function (s; 0 for a step)."""

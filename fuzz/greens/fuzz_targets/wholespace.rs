@@ -21,6 +21,11 @@ fuzz_target!(|data: &[u8]| {
     let slots: Vec<usize> = (0..b.below(4)).map(|_| b.below(17)).collect();
     let dt = b.f64(1e-3, 0.5);
     let n = if b.bool() { Some(b.below(400)) } else { None };
+    let lead = if b.bool() {
+        Some(b.f64(-0.1, 1.0))
+    } else {
+        None
+    };
     let grid = Grid {
         source_depths: &sd,
         receiver_depths: &rd,
@@ -28,6 +33,7 @@ fuzz_target!(|data: &[u8]| {
         slots: &slots,
         dt,
         n,
+        lead,
     };
     if let Ok(out) = compute(&medium, &grid) {
         let shape = [sd.len(), rd.len(), d.len(), slots.len()];

@@ -329,6 +329,7 @@ def test_one_sample_stores_need_a_rate():
         t0=np.zeros((1, 1, 2)),
         static=np.ones((1, 1, 2, 2)),
         max_frequency=0.5,
+        lead=0.0,
     )
     statics = greens.Store([b], engine="okada")
     iso = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
@@ -461,3 +462,18 @@ def test_wholespace_options():
     )
     assert s.index["max_frequency"].iloc[0] == 2.0
     assert np.isneginf(s.model["top"].iloc[0])
+
+
+def test_source_replace():
+    src = greens.source(
+        1.0, 2.0, 5000.0, "2020-01-01", moment_tensor=[1e15, -1e15, 0, 0, 0, 0]
+    )
+    deeper = src.replace(depth=8000.0, source_time_function="triangle", duration=1.0)
+    assert deeper.depth == 8000.0 and deeper.duration == 1.0
+    assert src.depth == 5000.0 and src.source_time_function == "step"
+    np.testing.assert_array_equal(deeper.moment_tensor, src.moment_tensor)
+    # New values are checked as in source().
+    with pytest.raises(ValueError):
+        src.replace(duration=-1.0, source_time_function="triangle")
+    with pytest.raises(TypeError, match="no attribute mass"):
+        src.replace(mass=1.0)

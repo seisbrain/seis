@@ -1,0 +1,568 @@
+//! Green's functions of a layered earth by wavenumber integration: a Rust
+//! port of `hspec96` (with the parts of `hprep96` and `hpulse96` it needs)
+//! from Computer Programs in Seismology by Robert B. Herrmann.
+//!
+//! Herrmann, R. B. (2013). Computer Programs in Seismology: An evolving
+//! tool for instruction and research. Seismological Research Letters, 84,
+//! 1081-1088, doi:10.1785/0220110096.
+//!
+//! The original is distributed under the MIT License
+//! (<https://github.com/rbherrmann/ComputerProgramsSeismology>), whose
+//! notice is kept here and in `LICENSE-CPS`:
+//!
+//! > Copyright (c) 2024 Robert B. Herrmann
+//! >
+//! > Permission is hereby granted, free of charge, to any person obtaining
+//! > a copy of this software and associated documentation files (the
+//! > "Software"), to deal in the Software without restriction, including
+//! > without limitation the rights to use, copy, modify, merge, publish,
+//! > distribute, sublicense, and/or sell copies of the Software, and to
+//! > permit persons to whom the Software is furnished to do so, subject to
+//! > the following conditions:
+//! >
+//! > The above copyright notice and this permission notice shall be
+//! > included in all copies or substantial portions of the Software.
+//! >
+//! > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+//! > EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+//! > MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+//! > IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+//! > CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+//! > TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+//! > SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+//!
+//! The rest of seis is GPL-3.0-only, and so is this crate as a whole.
+//!
+//! The Bessel functions, the FFT and the first-arrival times are not ported
+//! (hspec96's Bessel functions are Abramowitz and Stegun's polynomial
+//! approximations, its FFT is Brenner's routine): they are written from the
+//! mathematics or come from `realfft`. See `PORTING.md`.
+//!
+//! [`compute`] returns, for every (source depth, receiver depth, distance),
+//! the displacement for a unit step source in seis's basis convention (see
+//! [`Component`]), in m per N·m or m per N.
+
+mod bessel;
+mod integrate;
+mod kernel;
+mod model;
+mod traveltime;
+
+use rayon::prelude::*;
+use realfft::RealFftPlanner;
+use realfft::num_complex::Complex64 as C;
+use std::f64::consts::PI;
+
+pub use kernel::Boundary;
+pub use model::Model;
+
+use integrate::{PairModel, Plan};
+use model::{Layer, insert, layer_index, slowest};
+
+/// Errors of [`compute`].
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum Error {
+    /// The velocity model is invalid.
+    #[error("{0}")]
+    Model(String),
+    /// A request or parameter is invalid.
+    #[error("{0}")]
+    Input(String),
+}
+
+/// One basis trace: the response at azimuth 0 (north) to one elementary
+/// source, with Z up, R away from the source and T 90° clockwise from R
+/// seen from above. Moment tensors are in x north, y east, z down.
+///
+/// | Basis | Response |
+/// |---|---|
+/// | ZSS, RSS | to Mxx = 1, Myy = -1 |
+/// | TSS | T to Mxy = -1 |
+/// | ZDS, RDS | to Mxz = 1 |
+/// | TDS | T to Myz = -1 |
+/// | ZDD, RDD | to Mzz = 2, Mxx = Myy = -1 |
+/// | ZEX, REX | to Mxx = Myy = Mzz = 1 |
+/// | ZVF, RVF | to a unit upward force |
+/// | ZHF, RHF | to a unit force along R (north) |
+/// | THF | to a unit force along T (east) |
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[allow(missing_docs)]
+pub enum Component {
+    Zss,
+    Rss,
+    Tss,
+    Zds,
+    Rds,
+    Tds,
+    Zdd,
+    Rdd,
+    Zex,
+    Rex,
+    Zvf,
+    Rvf,
+    Zhf,
+    Rhf,
+    Thf,
+}
+
+impl Component {
+    /// Every component, in seis's order.
+    pub const ALL: [Component; 15] = [
+        Component::Zss,
+        Component::Rss,
+        Component::Tss,
+        Component::Zds,
+        Component::Rds,
+        Component::Tds,
+        Component::Zdd,
+        Component::Rdd,
+        Component::Zex,
+        Component::Rex,
+        Component::Zvf,
+        Component::Rvf,
+        Component::Zhf,
+        Component::Rhf,
+        Component::Thf,
+    ];
+
+    /// The name, e.g. `"ZSS"`.
+    pub fn name(self) -> &'static str {
+        NAMES[self as usize]
+    }
+
+    /// The component named `name` (upper case).
+    pub fn from_name(name: &str) -> Option<Component> {
+        NAMES
+            .iter()
+            .position(|n| *n == name)
+            .map(|i| Component::ALL[i])
+    }
+
+    /// Where hspec96 puts it (its order ZDD RDD ZDS RDS TDS ZSS RSS TSS ZEX
+    /// REX ZVF RVF ZHF RHF THF) and the factor from hspec96's units (cm for
+    /// 1e20 dyne-cm or 1e15 dyne, with a model in km, km/s and g/cm³) and
+    /// signs (a downward vertical force; T for a force along +T is -THF) to
+    /// seis's.
+    fn from_cps(self) -> (usize, f64) {
+        const M: f64 = 1.0e-15;
+        const F: f64 = 1.0e-12;
+        match self {
+            Component::Zdd => (0, M),
+            Component::Rdd => (1, M),
+            Component::Zds => (2, M),
+            Component::Rds => (3, M),
+            Component::Tds => (4, M),
+            Component::Zss => (5, M),
+            Component::Rss => (6, M),
+            Component::Tss => (7, M),
+            Component::Zex => (8, M),
+            Component::Rex => (9, M),
+            Component::Zvf => (10, -F),
+            Component::Rvf => (11, -F),
+            Component::Zhf => (12, F),
+            Component::Rhf => (13, F),
+            Component::Thf => (14, -F),
+        }
+    }
+}
+
+const NAMES: [&str; 15] = [
+    "ZSS", "RSS", "TSS", "ZDS", "RDS", "TDS", "ZDD", "RDD", "ZEX", "REX", "ZVF", "RVF", "ZHF", "RHF",
+    "THF",
+];
+
+/// The controls of the computation (hprep96's and hspec96's options), in SI
+/// units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Params {
+    /// Time-domain damping: the imaginary frequency is `alp / T`, T the FFT
+    /// window (hprep96 `-ALP`).
+    pub alp: f64,
+    /// Bouchon's source spacing L in m: the wavenumber step is 2π/L
+    /// (hprep96 `-XL`); `None` to choose it from the distances and the
+    /// window (hprep96's `estlen`).
+    pub xleng: Option<f64>,
+    /// The upper wavenumber at high frequency, as a multiple of ω/vmin
+    /// (hprep96 `-XF`).
+    pub xfac: f64,
+    /// The highest frequency computed, in Hz; `None` for the Nyquist
+    /// frequency.
+    pub max_frequency: Option<f64>,
+    /// Futterman's causal attenuation; false for the non-causal operator
+    /// (hspec96 `-N`).
+    pub causal_q: bool,
+    /// The reference frequency of the causal attenuation, in Hz.
+    pub reference_frequency: f64,
+    /// The boundary condition at the top of the model (hprep96 `-TF`,
+    /// `-TH`, `-TR`).
+    pub top: Boundary,
+    /// The boundary condition at the bottom (hprep96 `-BH`, `-BF`, `-BR`).
+    pub bottom: Boundary,
+    /// The start of each trace (s), relative to the first P arrival, or to
+    /// distance / `reduction_velocity` when that is set; `None` for -5 % of
+    /// the window.
+    pub time_shift: Option<f64>,
+    /// The reduction velocity in m/s (hprep96's `VRED`; infinity for traces
+    /// that all start at `time_shift`), `None` to start at the first P
+    /// arrival.
+    pub reduction_velocity: Option<f64>,
+    /// Keep hpulse96's step response, whose static offset is aliased from
+    /// the following FFT windows (see `PORTING.md`).
+    pub legacy_hspec96: bool,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            alp: 2.5,
+            xleng: None,
+            xfac: 4.0,
+            max_frequency: None,
+            causal_q: true,
+            reference_frequency: 1.0,
+            top: Boundary::Free,
+            bottom: Boundary::Halfspace,
+            time_shift: None,
+            reduction_velocity: None,
+            legacy_hspec96: false,
+        }
+    }
+}
+
+impl Params {
+    /// Check the values.
+    pub fn validate(&self) -> Result<(), Error> {
+        let positive = |v: f64, name: &str| {
+            if v.is_finite() && v > 0.0 {
+                Ok(())
+            } else {
+                Err(Error::Input(format!("{name} must be finite and positive")))
+            }
+        };
+        positive(self.alp, "alp")?;
+        positive(self.xfac, "xfac")?;
+        positive(self.reference_frequency, "reference_frequency")?;
+        if let Some(v) = self.xleng {
+            positive(v, "xleng")?;
+        }
+        if let Some(v) = self.max_frequency {
+            positive(v, "max_frequency")?;
+        }
+        if let Some(v) = self.reduction_velocity
+            && !(v > 0.0)
+        {
+            return Err(Error::Input(
+                "reduction_velocity must be positive (infinity: t0 = time_shift)".into(),
+            ));
+        }
+        if let Some(v) = self.time_shift
+            && !v.is_finite()
+        {
+            return Err(Error::Input("time_shift must be finite".into()));
+        }
+        Ok(())
+    }
+}
+
+/// What to compute: the grid, the sampling and the components.
+#[derive(Clone, Debug)]
+pub struct Request<'a> {
+    /// Source depths in m below the model top.
+    pub source_depths: &'a [f64],
+    /// Receiver depths in m below the model top.
+    pub receiver_depths: &'a [f64],
+    /// Horizontal distances in m.
+    pub distances: &'a [f64],
+    /// Sampling interval in s.
+    pub dt: f64,
+    /// Samples per trace.
+    pub n: usize,
+    /// The components, in output order.
+    pub components: &'a [Component],
+}
+
+/// The largest grid and trace accepted (a guard against requests that
+/// cannot fit in memory).
+pub const MAX_SAMPLES: usize = 1 << 24;
+
+/// The result of [`compute`].
+#[derive(Clone, Debug)]
+pub struct Output {
+    /// The step-response displacement, shape `(ns, nr, nd, nc, n)`.
+    pub data: Vec<f64>,
+    /// The time of sample 0 after the origin time, shape `(ns, nr, nd)`.
+    pub t0: Vec<f64>,
+    /// The displacement after the window, shape `(ns, nr, nd, nc)`.
+    pub static_: Vec<f64>,
+    /// The highest frequency in the traces (Hz).
+    pub max_frequency: f64,
+    /// The wavenumber spacing parameter used (m).
+    pub xleng: f64,
+    /// The FFT length (a power of two, at least `n`).
+    pub nfft: usize,
+    /// The damping (1/s).
+    pub alpha: f64,
+}
+
+fn check_request(req: &Request) -> Result<(), Error> {
+    let depth_ok = |d: &f64| d.is_finite() && *d >= 0.0;
+    if req.source_depths.is_empty() || req.receiver_depths.is_empty() || req.distances.is_empty()
+    {
+        return Err(Error::Input(
+            "source_depths, receiver_depths and distances must not be empty".into(),
+        ));
+    }
+    if !req.source_depths.iter().all(depth_ok) || !req.receiver_depths.iter().all(depth_ok) {
+        return Err(Error::Input(
+            "depths must be finite and not above the model top".into(),
+        ));
+    }
+    if !req.distances.iter().all(depth_ok) {
+        return Err(Error::Input("distances must be finite and non-negative".into()));
+    }
+    if !(req.dt.is_finite() && req.dt > 0.0) {
+        return Err(Error::Input("dt must be finite and positive".into()));
+    }
+    if req.n < 2 || req.n > MAX_SAMPLES {
+        return Err(Error::Input(format!(
+            "a trace needs 2 to {MAX_SAMPLES} samples, not {}",
+            req.n
+        )));
+    }
+    if req.components.is_empty() {
+        return Err(Error::Input("no components requested".into()));
+    }
+    let traces = req.source_depths.len() as f64
+        * req.receiver_depths.len() as f64
+        * req.distances.len() as f64
+        * req.components.len() as f64;
+    if traces * req.n.next_power_of_two() as f64 > 2.0e9 {
+        return Err(Error::Input(
+            "the request is too large: split it into several calls".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// hprep96's `estlen`: the smallest L >= 2 r_max for which the first
+/// arrival from the nearest periodic image (at L - r_max) comes after the
+/// last sample of every trace.
+fn estimate_xleng(layers: &[Layer], sd: &[f64], rd: &[f64], rmax: f64, tmax: f64) -> f64 {
+    let vmax = layers.iter().map(|l| l.a).fold(0.0, f64::max);
+    let mut xleng = (2.0 * rmax).max(tmax * vmax);
+    for _ in 0..200 {
+        let mut tfirst = f64::INFINITY;
+        for &hs in sd {
+            for &hr in rd {
+                tfirst = tfirst.min(traveltime::first_p(layers, hs, hr, xleng - rmax));
+            }
+        }
+        if tfirst >= tmax {
+            break;
+        }
+        xleng *= 1.25;
+    }
+    xleng.max(2.0 * rmax)
+}
+
+/// Compute the step-response basis traces of a layered model.
+///
+/// Parallel over frequencies, then over traces; the result does not depend
+/// on the number of threads.
+pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, Error> {
+    model.validate()?;
+    params.validate()?;
+    check_request(req)?;
+    let base = model.layers();
+    // working units: km and s
+    let sd: Vec<f64> = req.source_depths.iter().map(|d| d / 1000.0).collect();
+    let rd: Vec<f64> = req.receiver_depths.iter().map(|d| d / 1000.0).collect();
+    let dist: Vec<f64> = req.distances.iter().map(|d| d / 1000.0).collect();
+    let (ns, nr, nd, nc, n) = (
+        sd.len(),
+        rd.len(),
+        dist.len(),
+        req.components.len(),
+        req.n,
+    );
+    let dt = req.dt;
+    let nfft = n.next_power_of_two();
+    let window = nfft as f64 * dt;
+    let alpha = params.alp / window;
+    let df = 1.0 / window;
+    let nyq = nfft / 2 + 1;
+    let n2 = match params.max_frequency {
+        Some(f) => ((f / df).floor() as usize + 1).min(nyq),
+        None => nyq,
+    };
+    let fu = (n2 - 1) as f64 * df;
+    // trace start times
+    let shift = params.time_shift.unwrap_or(-0.05 * (n as f64 - 1.0) * dt);
+    let mut t0 = Vec::with_capacity(ns * nr * nd);
+    for &hs in &sd {
+        for &hr in &rd {
+            for &r in &dist {
+                let base_time = match params.reduction_velocity {
+                    Some(v) => r / (v / 1000.0),
+                    None => traveltime::first_p(&base, hs, hr, r),
+                };
+                t0.push(base_time + shift);
+            }
+        }
+    }
+    let rmax = dist.iter().copied().fold(0.0, f64::max);
+    let xleng = match params.xleng {
+        Some(x) => x / 1000.0,
+        None => {
+            let tmax = t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (nfft - 1) as f64 * dt;
+            estimate_xleng(&base, &sd, &rd, rmax, tmax)
+        }
+    };
+    // the models of each pair, and the average thickness of the model with
+    // every depth inserted (`deep` of wvlimit)
+    let mut all = base.clone();
+    for &d in sd.iter().chain(&rd) {
+        insert(&mut all, d);
+    }
+    let deep = all.iter().map(|l| l.d).sum::<f64>() / all.len() as f64;
+    let mut pairs = Vec::with_capacity(ns * nr);
+    for &hs in &sd {
+        for &hr in &rd {
+            let mut layers = base.clone();
+            insert(&mut layers, hs);
+            insert(&mut layers, hr);
+            let ls = layer_index(&layers, hs);
+            let lr = layer_index(&layers, hr);
+            pairs.push(PairModel {
+                layers,
+                ls,
+                lr,
+                z: (hs - hr).abs(),
+            });
+        }
+    }
+    let plan = Plan {
+        pairs: &pairs,
+        distances: &dist,
+        dk: 2.0 * PI / xleng,
+        xfac: params.xfac,
+        deep,
+        vmin: slowest(&base),
+        fu,
+        df,
+        att: kernel::Attenuation {
+            causal: params.causal_q,
+            reference_frequency: params.reference_frequency,
+            alpha,
+        },
+        bounds: (params.top, params.bottom),
+    };
+    let spectra: Vec<Vec<[C; 15]>> = (1..=n2)
+        .into_par_iter()
+        .map(|ii| integrate::frequency(&plan, ii))
+        .collect();
+    let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.from_cps()).collect();
+    let q = (-alpha * window).exp();
+    let legacy = params.legacy_hspec96;
+    let ntr = ns * nr * nd;
+    let mut data = vec![0.0; ntr * nc * n];
+    let mut statics = vec![0.0; ntr * nc];
+    let planner = RealFftPlanner::<f64>::new().plan_fft_inverse(nfft);
+    data.par_chunks_mut(nc * n)
+        .zip(statics.par_chunks_mut(nc))
+        .enumerate()
+        .for_each_init(
+            || (planner.make_input_vec(), planner.make_output_vec(), planner.make_scratch_vec()),
+            |(spec, out, scratch), (it, (traces, stat))| {
+                let tt0 = t0[it];
+                let (pair, d) = (it / nd, it % nd);
+                for (ic, &(idx, scale)) in map.iter().enumerate() {
+                    for (i, z) in spec.iter_mut().enumerate() {
+                        *z = C::new(0.0, 0.0);
+                        if i >= n2 {
+                            continue;
+                        }
+                        let mut freq = i as f64 * df;
+                        let omega = 2.0 * PI * freq;
+                        if freq < df {
+                            freq = 0.01 * df;
+                        }
+                        let shift = C::from_polar(1.0, 2.0 * PI * freq * tt0);
+                        let g = spectra[i][pair * nd + d][idx] * shift;
+                        *z = g / C::new(alpha, omega);
+                    }
+                    spec[0].im = 0.0;
+                    spec[nfft / 2].im = 0.0;
+                    planner
+                        .process_with_scratch(spec, out, scratch)
+                        .expect("FFT lengths match the plan");
+                    let fac0 = (alpha * tt0).exp() * df * scale;
+                    let step = (alpha * dt).exp();
+                    let mut fac = fac0;
+                    for x in out.iter_mut() {
+                        *x *= fac;
+                        fac *= step;
+                    }
+                    let last = out[nfft - 1];
+                    let correction = if legacy { 0.0 } else { q * last };
+                    let trace = &mut traces[ic * n..(ic + 1) * n];
+                    for (t, x) in trace.iter_mut().zip(out.iter()) {
+                        *t = x - correction;
+                    }
+                    stat[ic] = last - correction;
+                }
+            },
+        );
+    Ok(Output {
+        data,
+        t0,
+        static_: statics,
+        max_frequency: fu,
+        xleng: xleng * 1000.0,
+        nfft,
+        alpha,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn component_names_round_trip() {
+        for c in Component::ALL {
+            assert_eq!(Component::from_name(c.name()), Some(c));
+        }
+        assert_eq!(Component::from_name("ZZZ"), None);
+    }
+
+    #[test]
+    fn params_validation() {
+        assert!(Params::default().validate().is_ok());
+        let bad = [
+            Params {
+                alp: 0.0,
+                ..Params::default()
+            },
+            Params {
+                xleng: Some(-1.0),
+                ..Params::default()
+            },
+            Params {
+                max_frequency: Some(f64::NAN),
+                ..Params::default()
+            },
+            Params {
+                reduction_velocity: Some(0.0),
+                ..Params::default()
+            },
+            Params {
+                time_shift: Some(f64::INFINITY),
+                ..Params::default()
+            },
+        ];
+        for p in bad {
+            assert!(p.validate().is_err());
+        }
+    }
+}

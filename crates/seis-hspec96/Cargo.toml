@@ -1,0 +1,18 @@
+[package]
+name = "seis-hspec96"
+description = "Layered-earth Green's functions by wavenumber integration (Herrmann's hspec96)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rayon.workspace = true
+realfft.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true
+seis-core = { path = "../seis-core" }

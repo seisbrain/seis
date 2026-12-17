@@ -9,6 +9,7 @@ option(SEIS_HASH "Build HASH" ON)
 option(SEIS_HYPOINVERSE "Build Hypoinverse" ON)
 option(SEIS_NONLINLOC "Build NonLinLoc" ON)
 option(SEIS_GROWCLUST "Build GrowClust" ON)
+option(SEIS_CPS "Build hprep96, hspec96 and hpulse96 (Computer Programs in Seismology)" ON)
 # HypoDD has no redistribution license, so it is fetched from its upstream
 # repository and built only on request. Wheels built with this option must
 # not be redistributed.
@@ -31,6 +32,9 @@ if(SEIS_NONLINLOC)
 endif()
 if(SEIS_GROWCLUST)
   add_subdirectory(vendor/growclust)
+endif()
+if(SEIS_CPS)
+  add_subdirectory(vendor/cps)
 endif()
 if(SEIS_HYPODD)
   add_subdirectory(cmake/hypodd)

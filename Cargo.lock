@@ -1004,6 +1004,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-hspec96"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-core",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-hypodd"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,361 @@
+//! The wavenumber integration at one frequency: the upper wavenumber limit
+//! and the asymptotic removal of the static trend (`wvlimit`, `solu`,
+//! `gasym`, `setup`, `intini`), and the Bessel sums (`wvint`, `wwint`),
+//! as in `hspec96.f`. Bouchon's discrete wavenumber sampling
+//! k = (i - 1 + 0.218) dk is summed from the largest wavenumber down.
+
+use realfft::num_complex::Complex64 as C;
+use std::f64::consts::PI;
+
+use crate::bessel::j0_j1;
+use crate::kernel::{Attenuation, Boundary, Pair, Scratch, kernel};
+use crate::model::Layer;
+
+/// A distance below this (km) is zero (`rlim`).
+pub(crate) const RLIM: f64 = 1.0e-7;
+
+const ZERO: C = C::new(0.0, 0.0);
+
+/// The fit of each kernel used for the asymptotic trend (`imap` of
+/// `solu`): 2 for (a + b k) exp(-k h), 3 for (b + c k) k exp(-k h).
+const FIT: [u8; 15] = [2, 2, 3, 2, 3, 3, 2, 3, 2, 2, 2, 3, 2, 2, 3];
+
+/// One source-receiver depth pair on its own layered model (both depths
+/// inserted as layer tops).
+pub(crate) struct PairModel {
+    pub layers: Vec<Layer>,
+    pub ls: usize,
+    pub lr: usize,
+    /// |source depth - receiver depth| in km.
+    pub z: f64,
+}
+
+/// Everything the frequency loop needs.
+pub(crate) struct Plan<'a> {
+    pub pairs: &'a [PairModel],
+    /// Distances in km.
+    pub distances: &'a [f64],
+    pub dk: f64,
+    pub xfac: f64,
+    /// Average layer thickness of the model with every depth inserted.
+    pub deep: f64,
+    /// The slowest velocity (km/s).
+    pub vmin: f64,
+    /// The highest frequency computed (Hz).
+    pub fu: f64,
+    pub df: f64,
+    pub att: Attenuation,
+    pub bounds: (Boundary, Boundary),
+}
+
+/// The analytic integrals int exp(-k z) k^m J_n(k r) dk (`setup`).
+#[derive(Clone, Copy, Default)]
+struct Jnk {
+    j0k0: f64,
+    j0k1: f64,
+    j0k2: f64,
+    j0k3: f64,
+    j1k1: f64,
+    j1k2: f64,
+    j1k3: f64,
+    j1km1r: f64,
+    j1k0r: f64,
+    j1k1r: f64,
+    j1k2r: f64,
+    j2k0: f64,
+    j2k1: f64,
+    j2k2: f64,
+    j2k3: f64,
+}
+
+fn setup(r: f64, z: f64) -> Jnk {
+    let mut dist = (r * r + z * z).sqrt();
+    if dist <= RLIM {
+        dist = RLIM;
+    }
+    let (dist3, dist5, dist7) = (dist.powi(3), dist.powi(5), dist.powi(7));
+    let zdist = z + dist;
+    let (z2, r2) = (z * z, r * r);
+    let z3 = z * z2;
+    let zor = z / dist;
+    let mut j = Jnk {
+        j0k0: 1.0 / dist,
+        j0k1: z / dist3,
+        j0k2: (2.0 * z2 - r2) / dist5,
+        j0k3: (6.0 * z3 - 9.0 * z * r2) / dist7,
+        j2k2: 3.0 * r2 / dist5,
+        j2k3: 15.0 * z * r2 / dist7,
+        ..Jnk::default()
+    };
+    if r <= RLIM {
+        if z <= RLIM {
+            j.j1km1r = 1.0 / zdist;
+            j.j1k0r = 0.5 / (dist * dist);
+        } else {
+            j.j1km1r = 0.5 / z;
+            j.j1k0r = 0.5 / z2;
+        }
+        j.j1k1r = 1.0 / dist3;
+        j.j1k2r = 3.0 * z / dist5;
+    } else {
+        j.j1k1 = r / dist3;
+        j.j1k2 = 3.0 * z * r / dist5;
+        j.j1k3 = 3.0 * r * (4.0 * z2 - r2) / dist7;
+        j.j1km1r = 1.0 / zdist;
+        j.j1k0r = 1.0 / (dist * zdist);
+        j.j1k1r = j.j1k1 / r;
+        j.j1k2r = j.j1k2 / r;
+        j.j2k0 = (1.0 - zor) * (1.0 - zor) * (dist / r2);
+        j.j2k1 = (1.0 - zor) * (1.0 - zor) * (2.0 + zor) / r2;
+    }
+    j
+}
+
+/// The asymptotic trend (a + b k + c k^2) exp(-k h) of each kernel.
+#[derive(Clone, Copy)]
+struct Trend {
+    a: [C; 15],
+    b: [C; 15],
+    c: [C; 15],
+}
+
+/// `solu`: fit the trend through the kernel values `y1`, `y2` at `x1`,
+/// `x2`.
+fn solu(y1: &[C; 15], y2: &[C; 15], x1: f64, x2: f64, h: f64) -> Trend {
+    let mut t = Trend {
+        a: [ZERO; 15],
+        b: [ZERO; 15],
+        c: [ZERO; 15],
+    };
+    let (e1, e2) = ((x1 * h).exp(), (x2 * h).exp());
+    let det = x2 - x1;
+    for j in 0..15 {
+        let (u1, u2) = (y1[j] * e1, y2[j] * e2);
+        if FIT[j] == 2 {
+            t.a[j] = (x2 * u1 - x1 * u2) / det;
+            t.b[j] = (u2 - u1) / det;
+        } else {
+            t.b[j] = (x2 * u1 / x1 - x1 * u2 / x2) / det;
+            t.c[j] = (u2 / x2 - u1 / x1) / det;
+        }
+    }
+    t
+}
+
+/// The sums of one (pair, distance) at one frequency, in output order:
+/// ZDD RDD ZDS RDS TDS ZSS RSS TSS ZEX REX ZVF RVF ZHF RHF THF.
+type Sums = [C; 15];
+
+/// `intini`: start the sums at the analytic integrals of the trend.
+fn initial(t: &Trend, j: &Jnk, r: f64) -> Sums {
+    let (a, b, c) = (&t.a, &t.b, &t.c);
+    let j0 = |i: usize| a[i] * j.j0k1 + b[i] * j.j0k2 + c[i] * j.j0k3;
+    let j1 = |i: usize| a[i] * j.j1k1 + b[i] * j.j1k2 + c[i] * j.j1k3;
+    let mut s = [ZERO; 15];
+    s[0] = j0(0);
+    s[1] = j1(1);
+    s[2] = j1(2);
+    let near = -((a[3] + a[12]) * j.j1k0r + (b[3] + b[12]) * j.j1k1r + (c[3] + c[12]) * j.j1k2r);
+    s[3] = near + j0(3);
+    s[4] = near + j0(12);
+    s[5] = a[4] * j.j2k1 + b[4] * j.j2k2 + c[4] * j.j2k3;
+    let near = if r > RLIM {
+        -2.0 * ((a[5] + a[13]) * j.j2k0 + (b[5] + b[13]) * j.j2k1 + (c[5] + c[13]) * j.j2k2) / r
+    } else {
+        ZERO
+    };
+    s[6] = near + j1(5);
+    s[7] = near + j1(13);
+    s[8] = j0(6);
+    s[9] = j1(7);
+    s[10] = j0(8);
+    s[11] = j1(9);
+    s[12] = j1(10);
+    let near =
+        -((a[11] + a[14]) * j.j1km1r + (b[11] + b[14]) * j.j1k0r + (c[11] + c[14]) * j.j1k1r);
+    s[13] = near + a[11] * j.j0k0 + b[11] * j.j0k1 + c[11] * j.j0k2;
+    s[14] = near + a[14] * j.j0k0 + b[14] * j.j0k1 + c[14] * j.j0k2;
+    s
+}
+
+/// One term of `wvint` (`wwint`, the Bessel branch) added to the sums.
+fn accumulate(s: &mut Sums, g: &[C; 15], k: f64, dk: f64, r: f64, j0: f64, j1: f64) {
+    let t = k * r;
+    let j2 = if t == 0.0 { 0.0 } else { 2.0 * j1 / t - j0 };
+    let kg = |i: usize| g[i] * k * dk;
+    s[0] += kg(0) * j0;
+    s[1] += kg(1) * j1;
+    s[2] += kg(2) * j1;
+    let gds = (g[3] + g[12]) * dk;
+    let near = if r <= RLIM {
+        -(gds * 0.5) * k
+    } else {
+        -(gds * j1) / r
+    };
+    s[3] += kg(3) * j0;
+    s[3] += near;
+    s[4] += kg(12) * j0;
+    s[4] += near;
+    s[5] += kg(4) * j2;
+    let gss = (g[5] + g[13]) * dk;
+    let near = if r <= RLIM {
+        ZERO
+    } else {
+        -2.0 * (gss * j2) / r
+    };
+    s[6] += kg(5) * j1;
+    s[6] += near;
+    s[7] += kg(13) * j1;
+    s[7] += near;
+    s[8] += kg(6) * j0;
+    s[9] += kg(7) * j1;
+    s[10] += kg(8) * j0;
+    s[11] += kg(9) * j1;
+    s[12] += kg(10) * j1;
+    let ghf = (g[11] + g[14]) * dk;
+    let near = if r <= RLIM {
+        -(ghf * 0.5)
+    } else {
+        -(ghf * j1) / (r * k)
+    };
+    s[13] += g[11] * dk * j0;
+    s[13] += near;
+    s[14] += g[14] * dk * j0;
+    s[14] += near;
+}
+
+/// The spectra of every (pair, distance) at frequency index `ii` (1-based,
+/// f = (ii - 1) df, the zero frequency replaced by 0.01 df), before the
+/// time shift: `[pair][distance]` sums in output order.
+pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
+    let mut freq = (ii - 1) as f64 * plan.df;
+    if freq < plan.df {
+        freq = 0.01 * plan.df;
+    }
+    let omega = 2.0 * PI * freq;
+    let om = C::new(omega, -plan.att.alpha);
+    let dk = plan.dk;
+    let wvfu = 2.0 * PI * plan.fu / plan.vmin;
+    let wvbm = omega / plan.vmin;
+    let mut scratch = Scratch::default();
+    let pairs: Vec<Pair> = plan
+        .pairs
+        .iter()
+        .map(|p| Pair {
+            layers: &p.layers,
+            ls: p.ls,
+            lr: p.lr,
+        })
+        .collect();
+    // wvlimit: the number of wavenumbers and the trend of each pair
+    let mut mk = Vec::with_capacity(pairs.len());
+    let mut trends: Vec<Option<Trend>> = Vec::with_capacity(pairs.len());
+    for (pm, pair) in plan.pairs.iter().zip(&pairs) {
+        let depth = pm.z;
+        let dpth = if depth < plan.deep { plan.deep } else { depth };
+        let wvmm = 5.0 / dpth + plan.xfac * wvbm;
+        let (wave1, wave2, m) = if wvmm * depth > 5.0 {
+            (6.0 / depth, 2.5 / depth, (wvmm / dk) as usize)
+        } else {
+            let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
+            if w1 * depth > 5.0 {
+                w1 = 6.0 / depth;
+                w2 = 5.0 / dpth + 4.0 * wvbm;
+            }
+            (w1, w2, (w2 / dk) as usize)
+        };
+        let m = m.max(1);
+        let wv = (m as f64 - 1.0) * dk + 0.218 * dk;
+        let trend = (wv <= wave1).then(|| {
+            let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);
+            let g2 = kernel(pair, wave2, om, &plan.att, plan.bounds, &mut scratch);
+            solu(&g1, &g2, wave1, wave2, depth)
+        });
+        mk.push(m);
+        trends.push(trend);
+    }
+    let nk = mk.iter().copied().max().unwrap_or(0);
+    let nd = plan.distances.len();
+    let mut sums: Vec<Sums> = Vec::with_capacity(pairs.len() * nd);
+    for (pm, trend) in plan.pairs.iter().zip(&trends) {
+        for &r in plan.distances {
+            sums.push(match trend {
+                Some(t) => initial(t, &setup(r, pm.z), r),
+                None => [ZERO; 15],
+            });
+        }
+    }
+    let mut g = vec![[ZERO; 15]; pairs.len()];
+    for ik in (1..=nk).rev() {
+        let k = (ik as f64 - 1.0) * dk + 0.218 * dk;
+        for (p, pair) in pairs.iter().enumerate() {
+            if ik > mk[p] {
+                continue;
+            }
+            g[p] = kernel(pair, k, om, &plan.att, plan.bounds, &mut scratch);
+            if let Some(t) = &trends[p] {
+                let ex = (-k * plan.pairs[p].z).exp();
+                for j in 0..15 {
+                    g[p][j] -= ex * (t.a[j] + k * (t.b[j] + k * t.c[j]));
+                }
+            }
+        }
+        for (d, &r) in plan.distances.iter().enumerate() {
+            let (j0, j1) = j0_j1(k * r);
+            for p in 0..pairs.len() {
+                if ik <= mk[p] {
+                    accumulate(&mut sums[p * nd + d], &g[p], k, dk, r, j0, j1);
+                }
+            }
+        }
+    }
+    // the sign of the k J(-1) terms (`smmflp`)
+    for s in &mut sums {
+        for i in [1, 9, 11] {
+            s[i] = -s[i];
+        }
+    }
+    sums
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analytic_integrals_at_zero_distance() {
+        for z in [0.0, 2.0] {
+            let j = setup(0.0, z);
+            assert_eq!(j.j1k1, 0.0);
+            assert_eq!(j.j2k0, 0.0);
+            assert!(j.j1km1r > 0.0 && j.j1k0r > 0.0);
+        }
+        // int_0^inf exp(-k z) J0(k r) dk = 1/sqrt(r^2 + z^2)
+        let j = setup(3.0, 4.0);
+        assert!((j.j0k0 - 0.2).abs() < 1e-15);
+    }
+
+    #[test]
+    fn trend_fit_reproduces_its_points() {
+        let y1 = [C::new(1.0, 0.5); 15];
+        let y2 = [C::new(0.3, -0.2); 15];
+        let (x1, x2, h) = (2.0, 1.0, 0.5);
+        let t = solu(&y1, &y2, x1, x2, h);
+        for j in 0..15 {
+            for (x, y) in [(x1, y1[j]), (x2, y2[j])] {
+                let v = (-x * h).exp() * (t.a[j] + x * (t.b[j] + x * t.c[j]));
+                assert!((v - y).norm() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn near_field_terms_at_zero_distance() {
+        let g = [C::new(1.0, 0.0); 15];
+        let mut s = [ZERO; 15];
+        accumulate(&mut s, &g, 2.0, 0.1, 0.0, 1.0, 0.0);
+        assert!((s[3] - C::new(0.2 * 1.0 + -0.1 * 2.0, 0.0)).norm() < 1e-15);
+        assert_eq!(s[6], ZERO);
+        assert!((s[13] - C::new(0.1 - 0.1, 0.0)).norm() < 1e-15);
+    }
+}

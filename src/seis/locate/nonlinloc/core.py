@@ -53,6 +53,7 @@ from seis.locate.nonlinloc._warnings import (
     GridFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
+    SearchEdgeWarning,
 )
 
 DEFAULTS = Defaults(
@@ -1578,6 +1579,11 @@ def locate(
         Picks dropped as duplicates.
     EventSkippedWarning
         Events without usable picks.
+    SearchEdgeWarning
+        Located events whose maximum likelihood is within half a node
+        spacing of an edge of the search grid: one warning for the top
+        (which the oct-tree search, as NonLinLoc, does not reject), one for
+        the other edges.
 
     Notes
     -----
@@ -1814,6 +1820,7 @@ def locate(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )
     located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
+    _warn_edges(ev["event_id"].to_numpy(dtype=object)[order], result, search_grid)
     results = result_rows(tables, picks, order, result, projection, located)
     return T.output_results(catalog, tables, results)
 
@@ -1832,6 +1839,47 @@ def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
         failed.append(f"{ids[k]} ({why})")
     aw.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
     return located
+
+
+def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
+    """
+    One `SearchEdgeWarning` for the located events whose maximum-likelihood
+    hypocentre lies within half a node spacing of an edge of
+    ``search_grid``, naming the edges; one for the top, where the grid
+    bounds the depth from above.
+    """
+    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
+    lo = origin
+    hi = origin + (shape - 1) * spacing
+    hypo = np.asarray(result["hypocenter"], dtype=np.float64)
+    near_lo = hypo <= lo + spacing / 2
+    near_hi = hypo >= hi - spacing / 2
+    located = np.asarray(result["status"]) == 0
+    top = located & near_lo[:, 2]
+    names = (("west", "east"), ("south", "north"), (None, "bottom"))
+    sides = []
+    for k in np.flatnonzero(located & (near_lo | near_hi).any(axis=1) & ~top):
+        edges = [
+            names[a][int(hi_side)]
+            for a in range(3)
+            for hi_side, near in ((False, near_lo), (True, near_hi))
+            if near[k, a]
+        ]
+        sides.append(f"{ids[k]} ({', '.join(edges)})")
+    aw.warn_events(
+        SearchEdgeWarning,
+        f"with the maximum likelihood at the top of the search grid "
+        f"({lo[2]:g} m below sea level), where the grid bounds the depth: "
+        "often a sign of missing station terms (delays) or a near-surface "
+        "model that does not fit the data, not of a shallow source",
+        ids[top].tolist(),
+    )
+    aw.warn_events(
+        SearchEdgeWarning,
+        "with the maximum likelihood on an edge of the search grid, which "
+        "bounds it: widen the grid (margin, max_depth or search_grid)",
+        sides,
+    )
 
 
 def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.DataArray:

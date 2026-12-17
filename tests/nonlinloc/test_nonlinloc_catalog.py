@@ -11,6 +11,7 @@ import copy
 import math
 import warnings
 
+import numpy as np
 import pandas as pd
 import pytest
 from nll_helpers import with_arrays
@@ -559,3 +560,51 @@ def test_delays_are_checked_before_the_catalog_is_read(synthetic):
     ):
         with pytest.raises(ValueError, match=match):
             nll.locate(Unreadable(), ds.inventory, ds.model, delays=delays)
+
+
+def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
+    """A maximum likelihood pinned by the search grid warns, naming the
+    edge (Green River case study: without station terms it went to the
+    grid top, 0.55 km above the ground, silently)."""
+    with pytest.warns(nll.SearchEdgeWarning, match="edge of the search grid") as got:
+        out = nll.locate(
+            two,
+            synthetic.inventory,
+            synthetic.model,
+            max_depth=4000.0,
+            search="grid",
+            **KW,
+        )
+    depths = [e.preferred_origin().depth for e in out]
+    bottom = [
+        str(e.resource_id)
+        for e, d in zip(two, depths, strict=True)
+        if d == max(depths) == 4000.0
+    ]
+    assert len(got) == 1 and bottom
+    assert str(got[0].message).endswith(", ".join(f"{e} (bottom)" for e in bottom))
+
+
+def test_maximum_likelihood_at_the_search_grid_top_warns():
+    from seis.locate.nonlinloc.core import _warn_edges
+
+    grid = ([5, 5, 5], [0.0, 0.0, -1000.0], [1000.0, 1000.0, 1000.0])
+    result = {
+        "status": np.array([0, 0, 0, 1]),
+        "hypocenter": np.array(
+            [
+                [2000.0, 2000.0, -900.0],  # top
+                [100.0, 3900.0, 1000.0],  # west and north
+                [2000.0, 2000.0, 1000.0],  # inside
+                [2000.0, 2000.0, -1000.0],  # not located
+            ]
+        ),
+    }
+    ids = np.array(["a", "b", "c", "d"], dtype=object)
+    with pytest.warns(nll.SearchEdgeWarning) as got:
+        _warn_edges(ids, result, grid)
+    messages = [str(w.message) for w in got]
+    assert len(messages) == 2
+    assert "top of the search grid (-1000 m below sea level)" in messages[0]
+    assert messages[0].endswith(": a")
+    assert messages[1].endswith(": b (west, north)")

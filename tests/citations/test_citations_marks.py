@@ -129,7 +129,22 @@ def test_the_docs_read_the_packaged_bibliography():
     entries = re.findall(r"^bibliography:\n((?:  - .*\n)+)", config, re.M)
     assert entries, "great-docs.yml has no bibliography"
     paths = re.findall(r"  - (.*)", entries[0])
-    assert [(DOCS / p).resolve() for p in paths] == [BIB.resolve()]
+    assert paths == ["../src/seis/citations/references.bib"]
+
+
+def test_an_object_and_its_public_name_cite_the_same():
+    """``of(obj)`` follows the module defining ``obj`` (``seis._seis`` for
+    the classes of the bindings), ``of(name)`` the package exporting it."""
+    differ = []
+    for mod in seis_modules():
+        for name in getattr(mod, "__all__", ()):
+            obj = getattr(mod, name)
+            if not (inspect.isclass(obj) or inspect.isfunction(obj)):
+                continue
+            by_name = {r.key for r in citations.of(f"{mod.__name__}.{name}")}
+            if {r.key for r in citations.of(obj)} != by_name:
+                differ.append(f"{mod.__name__}.{name}")
+    assert not differ
 
 
 def test_every_program_of_agents_md_carries_its_papers():
@@ -280,7 +295,10 @@ def test_format_styles():
     assert _bib.parse(bib).keys() == {"seis", "woollam2022seisbench"}
     data = json.loads(citations.format(refs, style="json"))
     assert [d["key"] for d in data] == ["seis", "woollam2022seisbench"]
-    assert data[1]["doi"] == "10.1785/0220210324" and "remark" in data[1]
+    assert data[1]["fields"]["doi"] == "10.1785/0220210324" and "remark" in data[1]
+    # the BibTeX type is kept beside a field named type
+    (report,) = json.loads(citations.format(["klein2002"], style="json"))
+    assert report["type"] == "techreport" and "type" in report["fields"]
     assert citations.format([]) == ""
 
 
@@ -381,6 +399,13 @@ def test_parse_bibtex():
         "year": "2000",
     }
     assert entries["b"].kind == "book"
+    quoted = _bib.parse('@misc{q, title = "A {"}quoted{"} title", year = 2000}')
+    assert quoted["q"].fields["title"] == 'A {"}quoted{"} title'
+    with pytest.raises(ValueError, match="unclosed quote"):
+        _bib.parse('@misc{q, title = "open}')
+    # BibTeX's month macros stay bare, so the entry reads back the same
+    again = _bib.parse(_bib.bibtex(entries["a"]))
+    assert again["a"] == entries["a"] and "month = jan," in _bib.bibtex(entries["a"])
     with pytest.raises(ValueError, match="duplicate"):
         _bib.parse("@misc{a, title={x}}\n@misc{a, title={y}}")
     with pytest.raises(ValueError, match="unbalanced"):

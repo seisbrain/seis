@@ -12,6 +12,10 @@ from types import MappingProxyType
 #: The ObsPy papers its developers ask users to cite.
 OBSPY = ("beyreuther2010", "megies2011", "krischer2015")
 
+#: seis's eikonal solvers: Podvin-Lecomte ("plfd") and factored fast
+#: marching ("fmm"), for the functions that take ``solver=``.
+EIKONAL = ("podvin1991", "sethian1996", "fomel2009", "treister2016")
+
 #: The key of seis's own entry; its version is the installed one.
 SEIS = "seis"
 
@@ -68,6 +72,25 @@ def _braced(text: str, start: int) -> tuple[str, int]:
     raise ValueError(f"unbalanced braces after character {start}")
 
 
+def _quoted(text: str, start: int) -> tuple[str, int]:
+    """The text inside the double quotes opening at ``start`` (braces in it
+    may hold quotes), and the index after the closing quote."""
+    depth = 0
+    for i in range(start + 1, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+        elif text[i] == '"' and depth == 0:
+            return text[start + 1 : i], i + 1
+    raise ValueError(f"unclosed quote after character {start}")
+
+
+#: BibTeX's month macros, written without braces (``month = jan``).
+MONTHS = frozenset(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+)
+
 ENTRY = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,")
 FIELD = re.compile(r"\s*(\w+)\s*=\s*")
 BARE = re.compile(r"[^,\s}]*")  # always matches
@@ -86,6 +109,8 @@ def parse(text: str) -> dict[str, Reference]:
             j = f.end()
             if body[j] == "{":
                 value, i = _braced(body, j)
+            elif body[j] == '"':
+                value, i = _quoted(body, j)
             else:  # a bare word or number (month = jan)
                 end = BARE.match(body, j)
                 assert end is not None  # BARE matches the empty string
@@ -225,7 +250,10 @@ def _text(ref: Reference) -> str:
 def bibtex(ref: Reference) -> str:
     """The reference as a BibTeX entry."""
     width = max(len(k) for k in ref.fields)
-    lines = [f"  {k:<{width}} = {{{v}}}" for k, v in ref.fields.items()]
+    lines = [
+        f"  {k:<{width}} = {v if v in MONTHS else f'{{{v}}}'}"
+        for k, v in ref.fields.items()
+    ]
     return f"@{ref.kind}{{{ref.key},\n" + ",\n".join(lines) + "\n}"
 
 
@@ -239,14 +267,14 @@ def markdown(ref: Reference) -> str:
 
 
 def as_json(refs) -> list[dict]:
-    """The references as JSON-ready dicts: key, type, text, remark (where
-    there is one) and fields."""
+    """The references as JSON-ready dicts: key, type (BibTeX's), text,
+    remark (where there is one) and fields (BibTeX's)."""
     out = []
     for r in refs:
         entry = {"key": r.key, "type": r.kind, "text": _text(r)}
         if r.key in REMARKS:
             entry["remark"] = REMARKS[r.key]
-        out.append(entry | dict(r.fields))
+        out.append(entry | {"fields": dict(r.fields)})
     return out
 
 

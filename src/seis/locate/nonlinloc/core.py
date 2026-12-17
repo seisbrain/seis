@@ -25,6 +25,7 @@ import xarray as xr
 import seis.io as sio
 from seis._seis import nonlinloc as _nll
 from seis.citations import cite
+from seis.citations._bib import EIKONAL
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
@@ -320,7 +321,7 @@ def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
     return models, origin, spacing, frame
 
 
-@cite("podvin1991", "sethian1996", "fomel2009", "treister2016")
+@cite(*EIKONAL)
 def travel_time_grids(
     stations: StationsLike,
     velocity_model: xr.Dataset | str | os.PathLike,
@@ -477,7 +478,7 @@ def travel_time_grids(
     )
 
 
-@cite("podvin1991", "sethian1996", "fomel2009", "treister2016")
+@cite(*EIKONAL)
 def travel_time_angle_grids(
     stations: StationsLike,
     velocity_model: xr.Dataset | str | os.PathLike,
@@ -1394,7 +1395,7 @@ def _check_sources(velocity_model, grids, **grid_options) -> None:
         )
 
 
-@cite("tarantola1982", "podvin1991", "sethian1996", "fomel2009", "treister2016")
+@cite("tarantola1982", *EIKONAL)
 def locate(
     catalog,
     stations: StationsLike,

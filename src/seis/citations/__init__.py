@@ -122,8 +122,9 @@ def scan(paths=".", *, root: str | None = None):
     Warns
     -----
     ScanWarning
-        Files or notebook cells that could not be parsed (a syntax error),
-        listed and left out; the rest are scanned.
+        Files or notebook cells that could not be read (a syntax error, a
+        file that is not a notebook), listed and left out; the rest are
+        scanned.
 
     Examples
     --------
@@ -143,15 +144,11 @@ def scan(paths=".", *, root: str | None = None):
     from seis.citations import _scan
     from seis.citations._warnings import ScanWarning
 
-    uses, errors = [], []
-    for path in _scan.files(paths):
-        found, problems = _scan.scan_file(path)
-        uses += found
-        errors += problems
+    _, uses, errors = _scan.scan_paths(paths)
     if errors:
         listed = "; ".join(f"{where}: {message}" for where, message in errors)
         warnings.warn(
-            f"{len(errors)} files or cells could not be parsed and were left "
+            f"{len(errors)} files or cells could not be read and were left "
             f"out: {listed}",
             ScanWarning,
             stacklevel=2,
@@ -178,7 +175,8 @@ def format(entries, style: str = "text") -> str:
         ``key`` column, each once in the order found).
     style : {"text", "markdown", "bibtex", "json"}, default "text"
         Plain text (author-year, with the DOI), a Markdown list, BibTeX
-        entries, or a JSON list of the entries' fields.
+        entries, or a JSON list (each entry's key, BibTeX type, text and
+        BibTeX fields).
 
     Returns
     -------

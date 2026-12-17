@@ -70,7 +70,7 @@ def _origin_ns(tr: obspy.Trace) -> int:
     return tr.stats.starttime.ns
 
 
-@cite("harris2006", "virtanen2020")
+@cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
 def cluster_arrays(
     data,
     sampling_rate,
@@ -172,7 +172,7 @@ def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
     return out
 
 
-@cite("harris2006", "virtanen2020")
+@cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
 def cluster(
     stream,
     *,

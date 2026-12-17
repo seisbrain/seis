@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-STYLES = ("text", "markdown", "bibtex", "json")
+from seis.citations._bib import STYLES
 
 
 def add(commands) -> None:
@@ -46,12 +46,7 @@ def report(paths, style: str = "text") -> str:
     from seis.citations import _bib, _scan
     from seis.citations._marks import keys_of
 
-    found = _scan.files(paths)
-    uses, errors = [], []
-    for path in found:
-        u, e = _scan.scan_file(path)
-        uses += u
-        errors += e
+    found, uses, errors = _scan.scan_paths(paths)
     by_key: dict[str, dict[str, list[str]]] = {}
     for use in uses:
         for key in keys_of(use.name):
@@ -63,6 +58,7 @@ def report(paths, style: str = "text") -> str:
     order = sorted(by_key, key=lambda key: key != _bib.SEIS)  # seis first
     refs = _bib.lookup(order)
     files = sorted({os.fspath(u.path) for u in uses})
+    seis_files = sorted({u.path for u in uses if u.name.split(".")[0] == "seis"})
     summary = (
         f"{len(uses)} uses in {len(files)} of {len(found)} files; "
         f"cite {len(refs)} references."
@@ -72,7 +68,7 @@ def report(paths, style: str = "text") -> str:
 
     def listed(key: str) -> list[tuple[str, list[str]]]:
         if key == _bib.SEIS:
-            return [("every use of seis", files)]
+            return [("every use of seis", seis_files)]
         return list(by_key[key].items())
 
     if style == "json":
@@ -108,9 +104,10 @@ def report(paths, style: str = "text") -> str:
             "or class that made the object is cited."
         )
     if errors:
+        mark = "% " if style == "bibtex" else ""
         lines.append("")
-        lines.append("Not read (syntax errors), left out:")
-        lines += [f"    {where}: {message}" for where, message in errors]
+        lines.append(f"{mark}Not read, left out:")
+        lines += [f"{mark}    {where}: {message}" for where, message in errors]
     return "\n".join(lines) + "\n"
 
 
@@ -124,6 +121,9 @@ def run(args) -> int:
     else:
         from pathlib import Path
 
-        Path(args.output).write_text(text, encoding="utf-8")
+        try:
+            Path(args.output).write_text(text, encoding="utf-8")
+        except OSError as e:
+            args.parser.error(f"--output: cannot write {args.output}: {e.strerror}")
         print(f"seis citations: wrote {args.output}")
     return 0

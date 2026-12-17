@@ -4,8 +4,12 @@ The code is parsed with `ast`, never imported or run. Imports of seis and
 ObsPy are followed through aliases (``import seis.locate.nonlinloc as
 nll``, ``from seis import pick``, star imports, ``x = nll``) with Python's
 scoping: a name assigned, a parameter or a loop variable shadows an alias
-from where it is bound, and the branches of ``if``, ``try`` and loops each
-keep the aliases they may bind. A use is an import of a seis module or
+from where it is bound (class bodies and type parameters included), and
+the branches of ``if``, ``try``, ``match`` and loops each keep the aliases
+they may bind, unless they end in ``return``, ``raise``, ``break`` or
+``continue``. Jupyter cells run as one module, with the Python under
+``%time``, ``%timeit``, ``%%time`` and the like; marimo cells take the
+names other cells define. A use is an import of a seis module or
 name, or a name or attribute chain that resolves to one. Method calls on
 objects (``st.filter()``) are not followed: the import or call that made
 the object is the use.
@@ -18,6 +22,7 @@ import glob
 import importlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +51,8 @@ def _tracked(module: str | None) -> bool:
 def star_names(module: str) -> list[str]:
     """The names ``from <module> import *`` binds: the module's
     ``__all__``, else its public names (seis modules only)."""
-    if module.split(".")[0] != "seis":
+    parts = module.split(".")
+    if parts[0] != "seis" or "__main__" in parts:  # it would run the CLI
         return []
     try:
         mod = importlib.import_module(module)
@@ -157,7 +163,15 @@ def _is_marimo_cell(node: ast.AST) -> bool:
 
 
 class Analyzer:
-    """The uses of seis and ObsPy in one module or notebook."""
+    """The uses of seis and ObsPy in one module or notebook.
+
+    Statements run in order on an environment of aliases (a name to the
+    dotted names it may stand for). A statement that does not fall through
+    (``return``, ``raise``, ``break``, ``continue``) gives None; branches
+    merge the environments of the paths that reach the next statement.
+    Function bodies run after the scope that defines them, as they are
+    called later, with the aliases the scope ends with.
+    """
 
     def __init__(self, path: str, marimo: bool = False):
         self.path = path
@@ -167,6 +181,9 @@ class Analyzer:
         self.record = True
         self.cells: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, int | None]] = []
         self.globals: Env = {}  # the module's aliases, for `global` names
+        self._returns: list[list[Env]] = []  # per function being run
+        self._loops: list[tuple[list[Env], list[Env]]] = []  # breaks, continues
+        self._enclosing: Env | None = None  # in a class body: the scope around
 
     # --- uses --------------------------------------------------------
 
@@ -201,22 +218,18 @@ class Analyzer:
                 self.expr(node.value, env)
             return
         if isinstance(node, ast.Lambda):
-            inner = {k: v for k, v in env.items() if k not in _locals([], node.args)}
             for default in [*node.args.defaults, *node.args.kw_defaults]:
                 self.expr(default, env)
-            self.expr(node.body, inner)
+            outer = env if self._enclosing is None else self._enclosing
+            shadow = _locals([], node.args)
+            saved, self._enclosing = self._enclosing, None
+            self.expr(node.body, {k: v for k, v in outer.items() if k not in shadow})
+            self._enclosing = saved
             return
         if isinstance(
             node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
         ):
-            bound = set().union(*(_target_names(g.target) for g in node.generators))
-            inner = {k: v for k, v in env.items() if k not in bound}
-            for i, gen in enumerate(node.generators):
-                self.expr(gen.iter, env if i == 0 else inner)
-                for cond in gen.ifs:
-                    self.expr(cond, inner)
-            for part in ("elt", "key", "value"):
-                self.expr(getattr(node, part, None), inner)
+            self._comprehension(node, env)
             return
         if isinstance(node, ast.NamedExpr):
             self.expr(node.value, env)
@@ -229,20 +242,54 @@ class Analyzer:
                 for grand in ast.iter_child_nodes(child):
                     self.expr(grand, env)
 
+    def _comprehension(self, node, env: Env) -> None:
+        """A comprehension's own scope: its first iterable is read where it
+        stands; the rest sees the enclosing function or module (not a class
+        body) less its loop variables. ``:=`` binds in the scope around."""
+        outer = env if self._enclosing is None else self._enclosing
+        bound = set().union(*(_target_names(g.target) for g in node.generators))
+        inner = {k: v for k, v in outer.items() if k not in bound}
+        saved, self._enclosing = self._enclosing, None
+        for i, gen in enumerate(node.generators):
+            self.expr(gen.iter, env if i == 0 else inner)
+            for cond in gen.ifs:
+                self.expr(cond, inner)
+        for part in ("elt", "key", "value"):
+            self.expr(getattr(node, part, None), inner)
+        self._enclosing = saved
+        for walrus in ast.walk(node):
+            if isinstance(walrus, ast.NamedExpr):
+                name = walrus.target.id
+                self._bind(env, [name], inner.get(name, frozenset()))
+
     # --- statements --------------------------------------------------
 
-    def block(self, body: list[ast.stmt], env: Env, top: bool = False) -> Env:
-        """Run ``body`` from ``env``; the aliases bound after it. The
-        functions defined in it run after it, as they are called later."""
-        env = dict(env)
-        deferred: list = []
+    def run(self, body: list[ast.stmt], env: Env, deferred: list, trace=None):
+        """Run ``body`` from ``env``: the aliases bound after it, or None if
+        it does not fall through. ``trace`` collects the aliases after each
+        statement (for the handlers of a ``try``)."""
+        out: Env | None = dict(env)
         for stmt in body:
-            env = self.stmt(stmt, env, deferred)
+            assert out is not None
+            out = self.stmt(stmt, out, deferred)
+            if out is None:
+                return None
+            if trace is not None:
+                trace.append(out)
+        return out
+
+    def scope(self, body: list[ast.stmt], env: Env, top: bool = False) -> Env:
+        """Run a module or function body, then the functions it defines."""
+        deferred: list = []
+        self._returns.append([])
+        out = self.run(body, env, deferred)
+        returned = self._returns.pop()
+        final = _merge(*(e for e in [out, *returned] if e is not None))
         if top:
-            self.globals = env
+            self.globals = final
         for item in deferred:
-            self.function(item, env)
-        return env
+            self.function(item, final)
+        return final
 
     def _bind(self, env: Env, names, targets: frozenset[str] = frozenset()) -> None:
         for name in names:
@@ -251,7 +298,7 @@ class Analyzer:
             else:
                 env.pop(name, None)
 
-    def stmt(self, node: ast.stmt, env: Env, deferred: list) -> Env:
+    def stmt(self, node: ast.stmt, env: Env, deferred: list) -> Env | None:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if _tracked(alias.name):
@@ -284,12 +331,13 @@ class Analyzer:
             for dec in node.decorator_list:
                 self.expr(dec, env)
             args = node.args
+            for default in [*args.defaults, *args.kw_defaults]:
+                self.expr(default, env)
+            typed = _without(env, _type_params(node))  # the annotation scope
             every = [*args.posonlyargs, *args.args, *args.kwonlyargs]
             every += [a for a in (args.vararg, args.kwarg) if a is not None]
-            for part in [*args.defaults, *args.kw_defaults, node.returns]:
-                self.expr(part, env)
-            for arg in every:
-                self.expr(arg.annotation, env)
+            for part in [*(a.annotation for a in every), node.returns]:
+                self.expr(part, typed)
             if self.marimo and _is_marimo_cell(node):
                 self.cells.append((node, self.cell))
             else:
@@ -297,22 +345,36 @@ class Analyzer:
             self._bind(env, [node.name])
             return env
         if isinstance(node, ast.ClassDef):
-            for part in [*node.decorator_list, *node.bases, *node.keywords]:
-                self.expr(part, env)
+            for dec in node.decorator_list:
+                self.expr(dec, env)
+            typed = _without(env, _type_params(node))
+            for part in [*node.bases, *node.keywords]:
+                self.expr(part, typed)
+            saved = self._enclosing
+            if saved is None:
+                self._enclosing = env
             inner: list = []
-            class_env = dict(env)
-            for stmt in node.body:
-                class_env = self.stmt(stmt, class_env, inner)
-            deferred.extend(inner)  # methods see the module, not the class
+            self.run(node.body, typed, inner)
+            self._enclosing = saved
+            deferred.extend(inner)  # methods see the scope around, not the class
             self._bind(env, [node.name])
+            return env
+        if isinstance(node, ast.TypeAlias):
+            self.expr(node.value, _without(env, _type_params(node)))
+            self._bind(env, [node.name.id])
             return env
         if isinstance(node, ast.Assign):
             self.expr(node.value, env)
-            targets = self._resolve(node.value, env)
             for target in node.targets:
-                self._store(target, env, targets)
+                self._assign(target, node.value, env)
             return env
-        if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        if isinstance(node, ast.AnnAssign):
+            self.expr(node.annotation, env)
+            if node.value is not None:  # `x: int` alone binds nothing
+                self.expr(node.value, env)
+                self._assign(node.target, node.value, env)
+            return env
+        if isinstance(node, ast.AugAssign):
             self.expr(node.value, env)
             self._store(node.target, env, frozenset())
             return env
@@ -320,50 +382,95 @@ class Analyzer:
             for target in node.targets:
                 self._store(target, env, frozenset())
             return env
+        if isinstance(node, (ast.Return, ast.Raise)):
+            for child in ast.iter_child_nodes(node):
+                self.expr(child, env)
+            if isinstance(node, ast.Return) and self._returns:
+                self._returns[-1].append(env)
+            return None
+        if isinstance(node, (ast.Break, ast.Continue)):
+            if self._loops:
+                breaks, continues = self._loops[-1]
+                (continues if isinstance(node, ast.Continue) else breaks).append(env)
+            return None
         if isinstance(node, ast.If):
             self.expr(node.test, env)
-            return _merge(self.block(node.body, env), self.block(node.orelse, env))
-        if isinstance(node, ast.While):
-            self.expr(node.test, env)
-            looped = self.block(node.body, env)
-            return _merge(env, looped, self.block(node.orelse, _merge(env, looped)))
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            self.expr(node.iter, env)
+            body = self.run(node.body, env, deferred)
+            return _join(body, self.run(node.orelse, env, deferred))
+        if isinstance(node, (ast.While, ast.For, ast.AsyncFor)):
             inner = dict(env)
-            self._store(node.target, inner, frozenset())
-            looped = self.block(node.body, inner)
-            return _merge(env, looped, self.block(node.orelse, _merge(env, looped)))
+            if isinstance(node, ast.While):
+                self.expr(node.test, env)
+            else:
+                self.expr(node.iter, env)
+                self._store(node.target, inner, frozenset())
+            self._loops.append(([], []))
+            looped = self.run(node.body, inner, deferred)
+            breaks, continues = self._loops.pop()
+            # the loop ends (or never starts) at its test, then runs `else`
+            ended = _join(env, looped, *continues)
+            assert ended is not None
+            return _join(self.run(node.orelse, ended, deferred), *breaks)
         if isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
                 self.expr(item.context_expr, env)
                 if item.optional_vars is not None:
                     self._store(item.optional_vars, env, frozenset())
-            return self.block(node.body, env)
+            return self.run(node.body, env, deferred)
         if isinstance(node, (ast.Try, ast.TryStar)):
-            body = self.block(node.body, env)
-            start = _merge(env, body)
-            branches = [self.block(node.orelse, body)]
+            trace: list[Env] = []
+            body = self.run(node.body, env, deferred, trace)
+            start = _merge(env, *trace)  # where the body may have raised
+            branches = [None if body is None else self.run(node.orelse, body, deferred)]
             for handler in node.handlers:
                 self.expr(handler.type, start)
                 inner = dict(start)
                 if handler.name:
                     inner.pop(handler.name, None)
-                branches.append(self.block(handler.body, inner))
-            return self.block(node.finalbody, _merge(*branches))
+                branches.append(self.run(handler.body, inner, deferred))
+            after = _join(*branches)
+            final = self.run(
+                node.finalbody, start if after is None else after, deferred
+            )
+            return None if after is None else final
         if isinstance(node, ast.Match):
             self.expr(node.subject, env)
             branches = []
             for case in node.cases:
+                for part in ast.walk(case.pattern):  # values and classes matched
+                    if isinstance(part, ast.MatchValue):
+                        self.expr(part.value, env)
+                    elif isinstance(part, ast.MatchClass):
+                        self.expr(part.cls, env)
+                    elif isinstance(part, ast.MatchMapping):
+                        for key in part.keys:
+                            self.expr(key, env)
                 inner = dict(env)
                 self._bind(inner, _pattern_names(case.pattern))
                 self.expr(case.guard, inner)
-                branches.append(self.block(case.body, inner))
-            return _merge(env, *branches)
-        # Expr, Return, Raise, Assert, ...: their expressions
+                branches.append(self.run(case.body, inner, deferred))
+            last = node.cases[-1]
+            catch_all = (
+                isinstance(last.pattern, ast.MatchAs)
+                and last.pattern.pattern is None
+                and last.guard is None
+            )
+            return _join(*branches) if catch_all else _join(env, *branches)
+        # Expr, Assert, Global, Pass, ...: their expressions
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.expr):
                 self.expr(child, env)
         return env
+
+    def _assign(self, target: ast.AST, value: ast.expr, env: Env) -> None:
+        """Bind ``target = value``, pairing the items of tuples and lists
+        written out on both sides (``a, b = seis.pick, seis.waveform``)."""
+        pairs = list(_pairs(target, value))
+        resolved = [
+            (t, frozenset() if v is None else self._resolve(v, env)) for t, v in pairs
+        ]
+        for t, targets in resolved:
+            self._store(t, env, targets)
 
     def _store(self, target: ast.AST, env: Env, targets: frozenset[str]) -> None:
         """Bind an assignment target: a name to ``targets`` (an alias of an
@@ -379,38 +486,96 @@ class Analyzer:
 
     def function(self, item, outer: Env, params: Env | None = None) -> Env:
         """Run a function body: its locals shadow ``outer``; ``params``
-        binds parameters (a marimo cell's, to other cells' names)."""
+        binds parameters (a marimo cell's, to other cells' names). The
+        aliases at its ends (returns included)."""
         node, cell = item
-        saved, self.cell = self.cell, cell
+        saved = self.cell, self._loops, self._enclosing
+        self.cell, self._loops, self._enclosing = cell, [], None
         scope = _scope(node.body, node.args)
-        env = {k: v for k, v in outer.items() if k not in scope.names}
+        hidden = scope.names | _type_params(node)
+        env = {k: v for k, v in outer.items() if k not in hidden}
         for name in scope.globals:
             env.pop(name, None)
             if name in self.globals:
                 env[name] = self.globals[name]
         env.update(params or {})
-        out = self.block(node.body, env)
-        self.cell = saved
+        out = self.scope(node.body, env)
+        self.cell, self._loops, self._enclosing = saved
         return out
 
     def module(self, body: list[ast.stmt]) -> None:
         """Run a module; then a marimo app's cells, whose parameters are
-        the names the other cells define."""
-        env = self.block(body, {}, top=True)
+        the names the other cells define (found by running the cells until
+        they bind nothing new)."""
+        env = self.scope(body, {}, top=True)
         if not self.cells:
             return
         self.record = False
-        defined: list[Env] = []
-        for node, cell in self.cells:
-            bound = _locals(node.body, None)
-            out = self.function((node, cell), env)
-            defined.append({k: v for k, v in out.items() if k in bound})
+        shared: Env = {}
+        for _ in range(len(self.cells)):
+            defined = []
+            for node, cell in self.cells:
+                out = self.function((node, cell), env, self._params(node, shared))
+                bound = _locals(node.body, None)
+                defined.append({k: v for k, v in out.items() if k in bound})
+            if _merge(*defined) == shared:
+                break
+            shared = _merge(*defined)
         self.record = True
-        shared = _merge(*defined)
         for node, cell in self.cells:
-            names = {a.arg for a in node.args.args}
-            params = {k: v for k, v in shared.items() if k in names}
-            self.function((node, cell), env, params)
+            self.function((node, cell), env, self._params(node, shared))
+
+    @staticmethod
+    def _params(node, shared: Env) -> Env:
+        names = {a.arg for a in node.args.args}
+        return {k: v for k, v in shared.items() if k in names}
+
+    def notebook(self, cells) -> None:
+        """Run a Jupyter notebook's cells (``(number, tree)``) as one
+        module: functions run after the last cell."""
+        env: Env = {}
+        deferred: list = []
+        for number, tree in cells:
+            self.cell = number
+            out = self.run(tree.body, env, deferred)
+            env = env if out is None else out
+        self.globals = env
+        for item in deferred:
+            self.function(item, env)
+
+
+def _join(*envs: Env | None) -> Env | None:
+    """The aliases the paths that fall through may bind; None if none does."""
+    reached = [e for e in envs if e is not None]
+    return _merge(*reached) if reached else None
+
+
+def _without(env: Env, names: set[str]) -> Env:
+    return {k: v for k, v in env.items() if k not in names} if names else env
+
+
+def _type_params(node) -> set[str]:
+    """The type parameters of a generic function, class or alias."""
+    return {p.name for p in getattr(node, "type_params", ())}
+
+
+def _pairs(target: ast.AST, value: ast.expr | None):
+    """``(target, value)`` pairs of an assignment, item by item where both
+    sides are tuples or lists of the same length (no ``*``); the value is
+    None where it is not known."""
+    sides = (ast.Tuple, ast.List)
+    if (
+        isinstance(target, sides)
+        and isinstance(value, sides)
+        and len(target.elts) == len(value.elts)
+        and not any(isinstance(e, ast.Starred) for e in [*target.elts, *value.elts])
+    ):
+        for t, v in zip(target.elts, value.elts, strict=True):
+            yield from _pairs(t, v)
+    elif isinstance(target, sides):
+        yield target, None
+    else:
+        yield target, value
 
 
 def _pattern_names(pattern: ast.AST) -> set[str]:
@@ -431,25 +596,53 @@ def _is_marimo(tree: ast.Module) -> bool:
     return imports and any(_is_marimo_cell(n) for n in tree.body)
 
 
+#: Cell magics whose cell is Python (the rest, like ``%%bash``, are not).
+PYTHON_CELL_MAGICS = ("time", "timeit", "capture", "prun")
+#: Line magics followed by Python (``%time x = f()``, ``%timeit -n 10 f()``).
+LINE_MAGIC = re.compile(r"(\s*)%(?:time|timeit|prun)((?:\s+-[A-Za-z]\s*\d*)*)\s+")
+
+
+def _python_lines(source: str) -> str | None:
+    """A cell's source as Python, line for line: IPython magics and shell
+    lines blanked, the code after ``%time`` and its kind kept; None for a
+    cell of another language (``%%bash``)."""
+    lines = source.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None and lines[first].lstrip().startswith("%%"):
+        magic = lines[first].lstrip()[2:].split(maxsplit=1)
+        if not magic or magic[0] not in PYTHON_CELL_MAGICS:
+            return None
+        lines[first] = ""
+    out = []
+    for line in lines:
+        timed = LINE_MAGIC.match(line)
+        if timed is not None:
+            line = timed.group(1) + line[timed.end() :]
+        elif line.lstrip().startswith(("%", "!")):
+            line = ""
+        out.append(line)
+    return "\n".join(out)
+
+
 def _code_cells(path: Path) -> list[tuple[int, str]]:
-    """The code cells of a Jupyter notebook, numbered from 1, with IPython
-    magics and shell lines blanked; cells of a cell magic (``%%bash``) are
-    left out."""
+    """The code cells of a Jupyter notebook, numbered from 1, as Python
+    (`_python_lines`); cells of another language are left out."""
     notebook = json.loads(path.read_text(encoding="utf-8"))
-    cells = []
-    for i, cell in enumerate(notebook.get("cells", []), start=1):
+    cells = notebook.get("cells") if isinstance(notebook, dict) else None
+    if not isinstance(cells, list) or not all(isinstance(c, dict) for c in cells):
+        raise ValueError("not a Jupyter notebook: no list of cells")
+    out = []
+    for i, cell in enumerate(cells, start=1):
         if cell.get("cell_type") != "code":
             continue
         source = cell.get("source", "")
         source = "".join(source) if isinstance(source, list) else source
-        if source.lstrip().startswith("%%"):
-            continue
-        lines = [
-            "" if line.lstrip().startswith(("%", "!")) else line
-            for line in source.splitlines()
-        ]
-        cells.append((i, "\n".join(lines)))
-    return cells
+        if not isinstance(source, str):
+            raise ValueError(f"not a Jupyter notebook: cell {i} has no source text")
+        python = _python_lines(source)
+        if python is not None:
+            out.append((i, python))
+    return out
 
 
 def scan_file(path: Path) -> tuple[list[Use], list[tuple[str, str]]]:
@@ -460,24 +653,37 @@ def scan_file(path: Path) -> tuple[list[Use], list[tuple[str, str]]]:
     try:
         if path.suffix == ".ipynb":
             analyzer = Analyzer(name)
-            env: Env = {}
+            trees = []
             for number, source in _code_cells(path):
                 try:
-                    tree = ast.parse(source)
+                    trees.append((number, ast.parse(source)))
                 except SyntaxError as e:
                     errors.append((f"{name}[cell {number}]:{e.lineno}", e.msg))
-                    continue
-                analyzer.cell = number
-                env = analyzer.block(tree.body, env, top=True)
-            return analyzer.uses, errors
-        tree = ast.parse(path.read_bytes(), filename=name)
+            analyzer.notebook(trees)
+        else:
+            tree = ast.parse(path.read_bytes(), filename=name)
+            analyzer = Analyzer(name, marimo=_is_marimo(tree))
+            analyzer.module(tree.body)
     except SyntaxError as e:
         return [], [(f"{name}:{e.lineno}", e.msg)]
     except (OSError, ValueError) as e:
         return [], [(name, str(e))]
-    analyzer = Analyzer(name, marimo=_is_marimo(tree))
-    analyzer.module(tree.body)
+    except RecursionError:
+        return [], [(name, "nested too deeply to analyse")]
     return analyzer.uses, errors
+
+
+def scan_paths(paths) -> tuple[list[Path], list[Use], list[tuple[str, str]]]:
+    """The files of ``paths``, the uses in them, and the problems that kept
+    files or cells from being read."""
+    found = files(paths)
+    uses: list[Use] = []
+    errors: list[tuple[str, str]] = []
+    for path in found:
+        more, problems = scan_file(path)
+        uses += more
+        errors += problems
+    return found, uses, errors
 
 
 def _skip_dir(path: Path) -> bool:

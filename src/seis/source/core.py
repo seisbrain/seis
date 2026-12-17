@@ -38,6 +38,31 @@ from seis.source._warnings import (
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
 
+# Citations shared by the functions that use the same equations
+# (docs/about/source.qmd).
+_CITE_SPECTRUM = ("prieto2004", "brune1970", "boatwright1980")
+_CITE_MOMENT = ("hanks1979", "iaspei2013")
+_CITE_ENERGY_MAGNITUDE = ("choy1995", "choy2012", "digiacomo2010")
+_CITE_FIT = (
+    "satriano2024sourcespec",
+    *_CITE_SPECTRUM,
+    "aki2002",
+    "boore1984",
+    *_CITE_MOMENT,
+    "kaneko2014",
+    "madariaga1976",
+    "eshelby1957",
+    "lancieri2012",
+    "boatwright2002",
+    "boatwright1984",
+    "boatwright1986",
+    "dibona1988",
+    "ide2001",
+    "wyss1968",
+    *_CITE_ENERGY_MAGNITUDE,
+)
+_CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
+
 #: Samples at a record's largest or smallest value that make it
 #: flat-topped (clipped): the default ``clip_samples``.
 CLIP_SAMPLES = 10
@@ -282,7 +307,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 # -------------------------------------------------------------- conversions
 
 
-@cite("hanks1979", "iaspei2013")
+@cite(*_CITE_MOMENT)
 def moment_magnitude(m0):
     r"""
     Moment magnitude of seismic moments (IASPEI, 2013).
@@ -318,7 +343,7 @@ def moment_magnitude(m0):
     return _elementwise(_src.moment_magnitude, m0)
 
 
-@cite("hanks1979", "iaspei2013")
+@cite(*_CITE_MOMENT)
 def seismic_moment(mw):
     """
     Seismic moment of moment magnitudes, the inverse of
@@ -345,7 +370,7 @@ def seismic_moment(mw):
     return _elementwise(_src.seismic_moment, mw)
 
 
-@cite("choy1995", "choy2012")
+@cite(*_CITE_ENERGY_MAGNITUDE)
 def energy_magnitude(energy):
     r"""
     Energy magnitude of radiated energies (Choy & Boatwright, 1995).
@@ -376,7 +401,7 @@ def energy_magnitude(energy):
     return _elementwise(_src.energy_magnitude, energy)
 
 
-@cite("brune1970", "boatwright1980")
+@cite(*_CITE_SPECTRUM)
 def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
     r"""
     The source spectrum with whole-path attenuation, in moment-magnitude
@@ -514,7 +539,7 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     )
 
 
-@cite("hutton1987", "bakun1984", "iaspei2013")
+@cite(*_CITE_LOCAL)
 def local_magnitude(amplitude, distance, *, distance_correction=None):
     r"""
     Local magnitude of peak Wood-Anderson amplitudes.
@@ -977,22 +1002,7 @@ def _fit_rows(spec: xr.Dataset) -> pd.DataFrame:
     return table[np.asarray(spec["combined"], dtype=bool)].reset_index(drop=True)
 
 
-@cite(
-    "satriano2024sourcespec",
-    "brune1970",
-    "boatwright1980",
-    "prieto2004",
-    "boore1984",
-    "boatwright2002",
-    "hanks1979",
-    "iaspei2013",
-    "kaneko2014",
-    "madariaga1976",
-    "eshelby1957",
-    "lancieri2012",
-    "boatwright1984",
-    "dibona1988",
-)
+@cite(*_CITE_FIT)
 def fit_spectra_arrays(
     frequency,
     signal,
@@ -1089,22 +1099,7 @@ def fit_spectra_arrays(
     return _src.fit_spectra(*f64, **params)
 
 
-@cite(
-    "satriano2024sourcespec",
-    "brune1970",
-    "boatwright1980",
-    "prieto2004",
-    "boore1984",
-    "boatwright2002",
-    "hanks1979",
-    "iaspei2013",
-    "kaneko2014",
-    "madariaga1976",
-    "eshelby1957",
-    "lancieri2012",
-    "boatwright1984",
-    "dibona1988",
-)
+@cite(*_CITE_FIT)
 def fit_spectra(
     catalog,
     stations,
@@ -1369,7 +1364,7 @@ def fit_spectra(
 # ----------------------------------------------------------------- averages
 
 
-@cite("satriano2024sourcespec")
+@cite("satriano2024sourcespec", *_CITE_ENERGY_MAGNITUDE)
 def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     r"""
     Event source parameters: the averages of the station fits, as
@@ -1593,7 +1588,7 @@ def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
             raise ValueError(differ.format(name))
 
 
-@cite("satriano2024sourcespec", "hanks1979", "iaspei2013", "choy1995", "choy2012")
+@cite("satriano2024sourcespec", *_CITE_MOMENT, *_CITE_ENERGY_MAGNITUDE)
 def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
@@ -1954,7 +1949,7 @@ def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
     )
 
 
-@cite("hutton1987", "bakun1984", "iaspei2013", "uhrhammer1990", *OBSPY)
+@cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes_arrays(
     traces, sampling_rate, trace, start, end, distance, *, distance_correction=None
 ) -> dict[str, np.ndarray]:
@@ -1995,7 +1990,7 @@ def local_magnitudes_arrays(
     )
 
 
-@cite("hutton1987", "bakun1984", "iaspei2013", "uhrhammer1990", *OBSPY)
+@cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
     stations,

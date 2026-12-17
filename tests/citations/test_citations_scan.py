@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import os
 
-import citation_project as _project
+import citations_helpers as _project
 import pytest
 
 from seis import _cli, citations
@@ -82,6 +82,47 @@ def test_marimo_cells_share_their_names(project):
         (8, "seis.locate.hypodd"),
         (10, "seis.locate.hypodd"),
         (15, "seis.locate.hypodd.relocate"),
+        (28, "seis.locate.hypodd"),  # an alias of a parameter, two cells on
+        (29, "seis.locate.hypodd"),
+        (34, "seis.locate.hypodd.relocate"),
+    }
+
+
+def test_flow(project):
+    """Annotations, unpacking, patterns, class bodies and type parameters;
+    no use on a path where the alias is gone (p.baer(5), r.baer(4)), nor of
+    a type parameter named seis (line 55)."""
+    pick = "seis.pick"
+    assert uses_of(project, "flow.py") == {
+        (3, "seis"),
+        (4, pick),
+        (6, "seis.Trace"),  # an annotation alone
+        (7, pick),
+        (8, f"{pick}.baer"),  # q: object = seis.pick
+        (9, pick),
+        (9, "seis.waveform"),
+        (10, f"{pick}.ar_aic"),  # unpacked
+        (11, "seis.waveform.read"),
+        (16, pick),
+        (17, f"{pick}.baer"),
+        (22, "seis.Stream"),  # matched classes and values
+        (22, "seis.Trace"),
+        (24, "seis.waveform.Trace"),
+        (31, pick),
+        (35, f"{pick}.baer"),  # bound before the break
+        (39, f"{pick}.baer"),  # a function in a branch sees the later import
+        (42, pick),
+        (43, pick),
+        (48, f"{pick}.baer"),  # comprehensions and lambdas skip the class body
+        (49, f"{pick}.ar_aic"),
+        (57, "seis.Stream"),
+        (62, pick),
+        (65, f"{pick}.baer"),  # bound in the try before the raise
+        (67, "seis.read"),
+        (72, pick),
+        (74, f"{pick}.baer"),  # bound before the continue
+        (78, pick),
+        (79, f"{pick}.baer"),  # := in a comprehension binds in the function
     }
 
 
@@ -116,6 +157,8 @@ def test_every_statement_kind(project):
         (82, f"{hypo}.CrustModel"),  # annotations
         (82, f"{hypo}.REMARKS"),
         (84, f"{hypo}.locate"),  # the comprehension's own hypo hides nothing here
+        (87, hypo),  # *rest is not an alias
+        (90, f"{hypo}.CrustModel"),  # a class decorator
     }
     assert found == expected
 
@@ -136,6 +179,11 @@ def test_scan_table(project):
     assert set(zip(nb["cell"], nb["line"], nb["name"], strict=True)) == {
         (2, 3, "seis.associate.octo"),
         (4, 1, "seis.associate.octo.associate"),
+        (6, 3, "seis.associate.octo.travel_time_table"),  # under %%time
+        (7, 1, "seis.associate.octo.station_tables"),  # after %time
+        (7, 2, "seis.associate.octo.resolve_model"),  # after %timeit -n 10 ...
+        (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
+        (8, 1, "seis.locate.growclust"),
     }
     assert "munchmeyer2024pyocto" in set(nb["key"])
     assert set(table.loc[table["name"] == "obspy.read", "key"]) == set(_bib.OBSPY)
@@ -177,13 +225,33 @@ def test_scan_refuses_bad_paths(project, name):
         citations.scan(project / name)
 
 
-def test_unreadable_files_are_reported(tmp_path):
+@pytest.mark.parametrize(
+    "text",
+    ["{not json", '{"cells": null}', "[]", '{"cells": [{"cell_type": "code"}, 1]}'],
+)
+def test_unreadable_notebooks_are_reported(tmp_path, text):
     bad = tmp_path / "bad.ipynb"
-    bad.write_text("{not json")
+    bad.write_text(text)
     found, errors = _scan.scan_file(bad)
     assert found == [] and errors[0][0] == str(bad)
+    cell = {"cell_type": "code", "source": 3}
+    bad.write_text(json.dumps({"cells": [cell]}))
+    assert "cell 1 has no source text" in _scan.scan_file(bad)[1][0][1]
+
+
+def test_unreadable_files_are_reported(tmp_path):
+    deep = tmp_path / "deep.py"
+    deep.write_text("import seis\nx = " + " + ".join(["seis.read"] * 5000) + "\n")
+    found, errors = _scan.scan_file(deep)
+    assert found == [] and errors == [(str(deep), "nested too deeply to analyse")]
     found, errors = _scan.scan_file(tmp_path / "gone.py")
     assert found == [] and errors[0][0] == str(tmp_path / "gone.py")
+
+
+def test_main_is_never_imported():
+    # importing seis.__main__ would run the command line
+    assert _scan.star_names("seis.__main__") == []
+    assert citations._marks.keys_of("seis.__main__") == ("seis",)
 
 
 def test_star_names():
@@ -208,28 +276,37 @@ def test_cli_text(project, capsys):
     assert "Lomax, A., Virieux, J." in out
     assert f"seis.locate.nonlinloc.locate: {project / 'imports.py'}:8, " in out
     assert "Method calls on objects" in out
-    assert f"Not read (syntax errors), left out:\n    {project / 'broken.py'}:3" in out
+    assert f"Not read, left out:\n    {project / 'broken.py'}:3" in out
 
 
 def test_cli_formats(project, capsys, tmp_path):
     nb = project / "notebook.ipynb"
+    octo = [r.key for r in citations.of("seis.associate.octo.associate")]
+    assert octo[:2] == ["seis", "munchmeyer2024pyocto"]
+    grow = [r.key for r in citations.of("seis.locate.growclust.relocate")]
+    octo = list(dict.fromkeys(octo + grow))  # in the order of first use
     status, out = run(capsys, nb, "--format", "markdown")
     assert status == 0 and "- Münchmeyer, J. (2024)." in out
     assert f"    - `seis.associate.octo.associate`: {nb}[cell 4]:1" in out
     status, out = run(capsys, nb, "--format", "bibtex")
     assert out.startswith("% seis citations: ")
-    assert set(_bib.parse(out)) == {"seis", "munchmeyer2024pyocto"}
+    assert list(_bib.parse(out)) == octo
     assert f"% seis.associate.octo: {nb}[cell 2]:3" in out
+    assert f"% Not read, left out:\n%     {nb}[cell 3]:1: invalid syntax" in out
     status, out = run(capsys, nb, "--format", "json")
     data = json.loads(out)
     assert data["files"] == [str(nb)]
-    assert [r["key"] for r in data["references"]] == ["seis", "munchmeyer2024pyocto"]
+    assert [r["key"] for r in data["references"]] == octo
     assert data["references"][1]["uses"]["seis.associate.octo"] == [f"{nb}[cell 2]:3"]
     assert data["errors"] == [{"where": f"{nb}[cell 3]:1", "message": "invalid syntax"}]
     target = tmp_path / "refs.bib"
     status, out = run(capsys, nb, "--format", "bibtex", "--output", target)
     assert status == 0 and out == f"seis citations: wrote {target}\n"
-    assert set(_bib.parse(target.read_text())) == {"seis", "munchmeyer2024pyocto"}
+    assert list(_bib.parse(target.read_text())) == octo
+    with pytest.raises(SystemExit) as exit_:
+        run(capsys, nb, "--output", tmp_path / "missing" / "refs.txt")
+    assert exit_.value.code == 2
+    assert "--output: cannot write" in capsys.readouterr().err
 
 
 def test_cli_finds_nothing(tmp_path, capsys):

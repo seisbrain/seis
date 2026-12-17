@@ -17,6 +17,17 @@ from seis.citations._bib import OBSPY
 #: Citations of packages other than seis, by top-level module name.
 EXTERNAL = {"obspy": OBSPY}
 
+#: The program packages of the binding modules whose classes they export
+#: (``hypo.CrustModel`` is defined in ``seis._seis.hypoinverse``).
+BINDINGS = {
+    "seis._seis.octo": "seis.associate.octo",
+    "seis._seis.growclust": "seis.locate.growclust",
+    "seis._seis.hypodd": "seis.locate.hypodd",
+    "seis._seis.hypoinverse": "seis.locate.hypoinverse",
+    "seis._seis.nonlinloc": "seis.locate.nonlinloc",
+    "seis._seis.hash": "seis.source.hash",
+}
+
 
 def cite(*keys: str):
     """
@@ -77,7 +88,7 @@ def _child(obj, part: str):
         return getattr(obj, part)
     except AttributeError:
         pass
-    if inspect.ismodule(obj):
+    if inspect.ismodule(obj) and part != "__main__":  # it would run the CLI
         try:
             return importlib.import_module(f"{obj.__name__}.{part}")
         except ImportError:
@@ -123,6 +134,9 @@ def _defining_modules(obj) -> list[str]:
     if inspect.ismodule(obj) or not isinstance(module, str):
         return []
     keys: list[str] = []
+    if module in BINDINGS:
+        module = BINDINGS[module]
+        importlib.import_module(module)
     parts = module.split(".")
     if parts[0] != "seis":
         return list(EXTERNAL.get(parts[0], ()))

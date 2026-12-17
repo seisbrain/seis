@@ -94,6 +94,95 @@ def outer(flag=hypo.REMARKS):
 def comprehension_only(model: hypo.CrustModel, *rest: int) -> hypo.REMARKS:
     names = [hypo for hypo in range(2)]
     return hypo.locate, names
+
+
+*rest, last = hypo, hypo
+
+
+@hypo.CrustModel
+class Decorated:
+    rest.locate
+""",
+    "flow.py": """\
+# Aliases through annotations, unpacking, patterns, type parameters,
+# class bodies, and paths that end early (see test_citations_scan.py).
+import seis
+from seis import pick as p
+
+trace: seis.Trace
+q: object = seis.pick
+q.baer(1)
+a, (b, c) = seis.pick, (seis.waveform, 3)
+a.ar_aic(1)
+b.read(1)
+
+
+def early(flag, r=None):
+    if flag:
+        r = seis.pick
+        return r.baer(3)
+    return r.baer(4)
+
+
+match early:
+    case seis.Stream(stats={"a": seis.Trace}):
+        p = None
+    case 3.0 | seis.waveform.Trace:
+        p = None
+    case _:
+        p = None
+
+p.baer(5)
+for item in range(3):
+    s = seis.pick
+    break
+else:
+    s = None
+s.baer(6)
+if early:
+
+    def process(stream):
+        return pick.baer(stream)
+
+
+from seis import pick as p
+from seis import pick
+
+
+class Analysis:
+    p = None
+    results = [p.baer(x) for x in range(2)]
+    fn = lambda: p.ar_aic(0)  # noqa: E731
+
+
+def generic[seis](x: seis) -> seis:
+    return seis.Stream
+
+
+type Alias[seis] = seis.Stream
+type Other = seis.Stream
+
+
+def raises():
+    try:
+        z = seis.pick
+        raise ValueError
+    except ValueError:
+        return z.baer(7)
+    finally:
+        seis.read
+
+
+def loops():
+    for i in range(2):
+        w = seis.pick
+        continue
+    return w.baer(8)
+
+
+def walrus():
+    [y := p for _ in range(1)]
+    return y.baer(9)
 """,
     "imports.py": """\
 # Every form of import of seis (see test_scan.py for the expected uses).
@@ -203,6 +292,18 @@ def _():
     return
 
 
+@app.cell
+def _(hdd):
+    again = hdd
+    return (again,)
+
+
+@app.cell
+def _(again):
+    again.relocate(3)
+    return
+
+
 if __name__ == "__main__":
     app.run()
 """,
@@ -254,6 +355,32 @@ NOTEBOOK = [
         "execution_count": None,
         "outputs": [],
         "source": ["%%bash\n", "import seis.locate.hypodd as hdd\n"],
+    },
+    {
+        "cell_type": "code",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": ["\n", "%%time\n", "octo.travel_time_table\n"],
+    },
+    {
+        "cell_type": "code",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": [
+            "%time octo.station_tables\n",
+            "%timeit -n 10 -r2 -q octo.resolve_model\n",
+            "def later():\n",
+            "    return grow.relocate\n",
+        ],
+    },
+    {
+        "cell_type": "code",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": "import seis.locate.growclust as grow\n",
     },
 ]
 

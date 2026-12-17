@@ -11,34 +11,10 @@
 
 **seis: the Seismic Environment of Integrated Software.**
 
-Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays.
-
 **Documentation:** <https://seisbrain.github.io/seis/>
 
 > [!WARNING]
 > **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/seis/about/seis.html#validation-and-limits).
-
-## Install
-
-```bash
-pip install "seis>=0.1"
-```
-
-Python 3.14 or newer. 
-
-## Example
-
-```python
-import seis.locate.hypoinverse as hypo
-from seis import examples
-
-ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-depth = located[0].preferred_origin().depth  # m below sea level
-print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
-```
-
-## Steps
 
 | Step | Program | Docs |
 |---|---|---|

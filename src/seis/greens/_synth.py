@@ -5,7 +5,6 @@ Synthetic seismograms from a layered store: `seismograms()`,
 
 from __future__ import annotations
 
-import dataclasses
 import math
 
 import numpy as np
@@ -1020,9 +1019,7 @@ def basis_seismograms(
         lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
     table, rdepth = _stations(stations, receiver_depth)
     probe = _row_source(np.zeros(6), None, None, None, None)
-    dist, az, baz = _geometry(
-        [dataclasses.replace(probe, latitude=lat, longitude=lon)], table
-    )
+    dist, az, baz = _geometry([probe.replace(latitude=lat, longitude=lon)], table)
     out = basis_seismograms_arrays(
         store,
         source_depth=depth,

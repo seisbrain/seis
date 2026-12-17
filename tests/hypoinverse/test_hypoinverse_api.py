@@ -844,6 +844,6 @@ def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
 
 def test_station_delays_of_unpicked_stations_are_fine(dataset):
     # The keys are checked against every station given, picked or not.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[0].picks = [p for p in cat[0].picks if p.waveform_id.station_code != "S000"]
     locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])

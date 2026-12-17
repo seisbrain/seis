@@ -507,7 +507,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     """Relocated events above the model top (here the datum, sea level)
     warn, where HypoDD leaves such airquakes out (Green River case
     study: 8 events up to 690 m above the top, silently)."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     for event in cat:
         event.preferred_origin().depth -= 9000.0
     with pytest.warns(TravelTimeWarning) as caught:

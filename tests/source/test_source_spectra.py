@@ -281,7 +281,7 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     from obspy.core.event import Arrival
 
     d = dataset()
-    bare = d.catalog.copy()
+    bare = to_obspy(d.catalog)
     for event in bare:
         event.preferred_origin().arrivals = [
             Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks

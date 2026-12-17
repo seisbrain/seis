@@ -1127,7 +1127,7 @@ def test_one_sided_polarities_warn():
     with warnings.catch_warnings():
         warnings.simplefilter("error", PolarityCoverageWarning)
         focal_mechanisms(ds.catalog, ds.inventory, ds.model)
-    implosion = ds.catalog.copy()
+    implosion = to_obspy(ds.catalog)
     for event in implosion:
         for p in event.picks:
             if p.phase_hint == "P":

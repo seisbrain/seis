@@ -549,7 +549,7 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     noisy, st, _, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
     from obspy.core.event import Arrival
 
-    bare = noisy.copy()
+    bare = to_obspy(noisy)
     for event in bare:
         event.preferred_origin().arrivals = [
             Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks

@@ -9,7 +9,8 @@ stress), event averages (`source_parameters()`) written to catalogs as
 ``Mw`` and ``Me`` magnitudes (`spectral_magnitudes()`), peak ground
 motion (`peak_ground_motion()`, `horizontal_peaks()`), and local
 magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
-`local_magnitudes()`). The spectral method follows SourceSpec (Satriano,
+`local_magnitudes()`), and the Kagan angle between focal mechanisms
+(`kagan_angle()`). The spectral method follows SourceSpec (Satriano,
 2025). Every quantity is in SI base units.
 
 ```python
@@ -41,6 +42,7 @@ from seis.source.core import (
     fit_spectra_arrays,
     horizontal_peaks,
     horizontal_peaks_arrays,
+    kagan_angle,
     local_magnitude,
     local_magnitudes,
     local_magnitudes_arrays,
@@ -81,6 +83,7 @@ __all__ = [
     "fit_spectra_arrays",
     "horizontal_peaks",
     "horizontal_peaks_arrays",
+    "kagan_angle",
     "local_magnitude",
     "local_magnitudes",
     "local_magnitudes_arrays",

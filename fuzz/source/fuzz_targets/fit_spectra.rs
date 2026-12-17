@@ -55,6 +55,11 @@ fuzz_target!(|data: &[u8]| {
         station_velocity: vr.view(),
         radiation: radiation.view(),
     };
+    // Now and then a fixed t* or fc (equal bounds).
+    let t_star_min = b.f64(0.0, 0.05);
+    let t_star_max = if b.bool() { t_star_min } else { b.f64(0.05, 0.3) };
+    let fc_min = b.bool().then(|| b.f64(0.01, 5.0));
+    let fc_max = if b.bool() { fc_min } else { b.bool().then(|| b.f64(5.0, 100.0)) };
     let p = FitParams {
         phase: if b.bool() { Phase::P } else { Phase::S },
         weighting: if b.bool() {
@@ -67,10 +72,10 @@ fuzz_target!(|data: &[u8]| {
         } else {
             SpreadingModel::Boatwright
         },
-        t_star_min: b.f64(0.0, 0.05),
-        t_star_max: b.f64(0.05, 0.3),
-        fc_min: b.bool().then(|| b.f64(0.01, 5.0)),
-        fc_max: b.bool().then(|| b.f64(5.0, 100.0)),
+        t_star_min,
+        t_star_max,
+        fc_min,
+        fc_max,
         max_misfit: b.bool().then(|| b.f64(0.0, 1.0)),
         energy_freq_min: b.bool().then(|| b.f64(0.0, 5.0)),
         n: if b.bool() { 2.0 } else { b.f64(0.0, 6.0) },
@@ -94,6 +99,15 @@ fuzz_target!(|data: &[u8]| {
             assert!(
                 f.t_star.value >= p.t_star_min - 1e-12 && f.t_star.value <= p.t_star_max + 1e-12
             );
+            // A fixed parameter keeps its value, with no error.
+            if p.t_star_min == p.t_star_max {
+                assert_eq!((f.t_star.value, f.t_star.lower), (p.t_star_min, 0.0));
+            }
+            if let (Some(lo), Some(hi)) = (p.fc_min, p.fc_max)
+                && lo == hi
+            {
+                assert_eq!((f.fc.value, f.fc.lower), (lo, 0.0));
+            }
         }
     }
 });

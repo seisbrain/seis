@@ -1090,18 +1090,19 @@ def test_invalid_arguments(synthetic):
         nll.locate(ds.catalog, ds.inventory, ds.model, solver="podvin")
     with pytest.raises(TypeError):
         nll.locate(ds.catalog, ds.inventory, ds.model, nonsense=1)
-    # keywords of seis.test.reference.nonlinloc.locate, some former, name their
-    # replacement
+    # keywords of seis.test.reference.nonlinloc.locate name their replacement;
+    # names seis never released are plain unknown keywords
+    for old in ("margin_km", "max_depth_km"):
+        with pytest.raises(TypeError, match=f"argument '{old}'$"):
+            nll.locate(ds.catalog, ds.inventory, ds.model, **{old: 1})
     for old, new in [
-        ("margin_km", "margin"),
-        ("max_depth_km", "max_depth"),
         ("octtree", "octree"),
         ("default_uncertainty", "pick_uncertainty"),
     ]:
         match = f"unexpected keyword argument '{old}': {new}"
         with pytest.raises(TypeError, match=match):
             nll.locate(ds.catalog, ds.inventory, ds.model, **{old: 1})
-    # the 6th octree value is the stop flag (the old scatter count is refused)
+    # the 6th octree value is the stop flag (NonLinLoc's scatter count is refused)
     for bad in [(10, 10, 5, 0.01, 20000, 1), (10, 10, 5, 0.01, 20000, 1000), (1, 2)]:
         with pytest.raises(TypeError, match="bool last"):
             nll.locate(ds.catalog, ds.inventory, ds.model, octree=bad)

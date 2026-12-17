@@ -389,3 +389,7 @@ Each of these source mutations was applied in turn and made at least the listed 
 Python API change; the crate is unchanged. HypoDD's own outputs have no arrivals.
 
 - **Relocated origins carry the arrivals** of the origin they started from (`seis.locate._relocated.carried_arrivals`, shared with GrowClust): pick, phase and time weight, with the epicentral distance and azimuth recomputed from the new epicentre; no takeoff angle or residual, which belong to the old hypocentre. `relocate` now reads the picks of object catalogs too. Events without a depth were already skipped with an `EventSkippedWarning`; GrowClust now does the same. Test: `tests/hypodd/test_hypodd_api.py::test_relocated_origins_carry_the_arrivals`.
+
+## Relocated origins carry the cluster (Trona case study, 2026-12-17)
+
+`relocate_tables` adds `cluster_size` (the number of relocated events in the event's cluster, 0 without one), and `relocate` gives each new origin seis's own fields `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (event-table columns; ObsPy `extra`, pydantic tagged comments), as GrowClust's do. The `PickWeightChangeWarning`, a notice about the pick weights of an unreleased version, is gone. Test: `tests/hypodd/test_hypodd_api.py::test_tables_in_and_out`, `::test_pick_uncertainties_raise_no_migration_notice`.

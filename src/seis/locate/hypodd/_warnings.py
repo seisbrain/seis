@@ -28,16 +28,6 @@ class MissingStationWarning(HypoddWarning, aw.MissingStationWarning):
     dropped."""
 
 
-class PickWeightChangeWarning(HypoddWarning, FutureWarning):
-    """
-    Shown once per session: pick weights now follow seis's catalog rule
-    (`seis.core.select.pick_weights()`), and some picks of the
-    catalog weigh otherwise than under the rule before (1 up to 0.05 s of
-    pick uncertainty, then ``(0.05 / uncertainty)**2``; the
-    ``reference_uncertainty`` keyword).
-    """
-
-
 class NotRelocatedWarning(HypoddWarning, aw.LocationFailedWarning):
     """Events that kept their origins because HypoDD did not relocate them."""
 
@@ -48,5 +38,4 @@ __all__ = [
     "HypoddWarning",
     "MissingStationWarning",
     "NotRelocatedWarning",
-    "PickWeightChangeWarning",
 ]

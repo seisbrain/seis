@@ -15,6 +15,7 @@
 
 use rayon::prelude::*;
 use seis_core::geom;
+use seis_core::units::in_m;
 
 use crate::cluster::{DataTypes, cluster_events};
 use crate::data::{
@@ -1347,9 +1348,11 @@ fn relocate_cluster(
                 let cnd = solve_iteration(&obs, &ray_of, &rays, &w, &mut state, set, cfg)?;
                 if let Some(k) = (0..n).find(|&k| state.active[k] && !frame.maps(state.pos[k])) {
                     return Err(Error::Numerical(format!(
-                        "event {} moved to ({:.0}, {:.0}) km, beyond the range of the local \
+                        "event {} moved to ({:.0}, {:.0}) m, beyond the range of the local \
                          projection",
-                        ev.id[members[k]], state.pos[k][0], state.pos[k][1]
+                        ev.id[members[k]],
+                        in_m(state.pos[k][0]),
+                        in_m(state.pos[k][1])
                     )));
                 }
                 // Air quakes.
@@ -2758,8 +2761,11 @@ mod tests {
             }
         }
         assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
+        // positions in m, as everywhere in seis's API
+        let message = &r.clusters.message[0];
         assert!(
-            r.clusters.message[0].contains("local projection"),
+            message.starts_with("numerical failure: event 1 moved to (")
+                && message.ends_with(") m, beyond the range of the local projection"),
             "{:?}",
             r.clusters
         );

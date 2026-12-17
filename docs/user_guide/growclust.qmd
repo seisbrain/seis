@@ -43,6 +43,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 
 The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
 
+- **Large catalogs:** the rows grow with the square of the event density (pairs within `max_separation` times the picks they share), and GrowClust's run time with them. Lower `max_separation`, raise `min_links` (`locate.catalog_differential_times(located, max_separation=3000.0, min_links=8)`) and check `len(dt)` on a subset first; `hdd.ph2dt_differential_times` instead stops each event's own search for neighbours at `max_neighbors` (an event can still have more partners, which chose it in their searches).
 - **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
 - **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Both kinds for one station and phase:** both are used, and the catalog one counts as fully correlated in the pair's similarity. To rank pairs by measured correlations alone, drop the catalog rows that a cross-correlation row duplicates, or give them a lower `cc`.
@@ -165,7 +166,7 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 ## Read the results
 
 - Clustered events get a new preferred origin; others are unchanged.
-- `quality.standard_error`: RMS residual (s); a comment gives the cluster, counts and P and S RMS.
+- `quality.standard_error`: RMS residual (s); seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), so one `relocate` call gives what `relocate_tables` does; a comment repeats them with the pair count and P and S RMS.
 - `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs (median absolute deviations of the resampled locations) in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
 - The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
 - `relocate_tables(locate.events_table(catalog), ...)`: one row per event.

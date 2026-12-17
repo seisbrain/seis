@@ -84,7 +84,7 @@ A trace belongs to a pick if it matches its network, station and component lette
 
 ### Find the pairs left out
 
-The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (no trace of the channels at both events, a window that leaves a trace or crosses a gap, different sampling rates); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no trace in the stream at all, counted apart with their stations, as for stations you did not fetch; no trace of the channels at one or both events; a window that leaves a trace or crosses a gap; different sampling rates); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings

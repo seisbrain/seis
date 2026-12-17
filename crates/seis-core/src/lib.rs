@@ -18,6 +18,7 @@
 //!   headers and `.buf` files, trilinear interpolation and packed take-off
 //!   angles.
 //! * [`text`]: decoding and line endings of text files, and atomic writes.
+//! * [`units`]: lengths in messages, in seis's metres.
 
 pub mod env;
 pub mod geo;
@@ -30,3 +31,4 @@ pub mod rng;
 pub mod stats;
 pub mod text;
 pub mod time;
+pub mod units;

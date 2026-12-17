@@ -221,6 +221,14 @@ def full_event(k: int) -> ev.Event:
         )
         for j in range(3)
     ]
+    # seis's own fields (a relocation's cluster and counts), in ObsPy's extra.
+    for o in origins:
+        o.extra = AttribDict(
+            {
+                name: {"value": d.f(), "namespace": schema.NAMESPACE}
+                for name in schema.OWN_FIELDS["origins"]
+            }
+        )
     station_magnitudes = [
         ev.StationMagnitude(
             resource_id=d.rid("sm"), mag=d.f(), station_magnitude_type="ML"
@@ -259,6 +267,13 @@ def full_event(k: int) -> ev.Event:
         )
         for m in range(3)
     ]
+    # seis's own fields (HASH's grade, probability and count).
+    for m, fm in enumerate(mechanisms):
+        fm.extra = AttribDict(
+            quality={"value": "ABC"[m], "namespace": schema.NAMESPACE},
+            probability={"value": d.f(), "namespace": schema.NAMESPACE},
+            n_acceptable={"value": d.f(), "namespace": schema.NAMESPACE},
+        )
     magnitudes = [
         ev.Magnitude(
             resource_id=ev.ResourceIdentifier(f"{rid}/magnitude/{m}"),
@@ -482,6 +497,7 @@ COLUMN_PATHS = {
             )
         },
         "composite_times": "composite_times|second",
+        **{name: f"extra.{name}.value" for name in schema.OWN_FIELDS["origins"]},
         **_CREATION_PATHS,
     },
     "picks": {
@@ -578,6 +594,11 @@ COLUMN_PATHS = {
         "station_polarity_count": "station_polarity_count",
         "misfit": "misfit",
         "station_distribution_ratio": "station_distribution_ratio",
+        **{
+            name: f"extra.{name}.value"
+            for name in schema.OWN_FIELDS["focal_mechanisms"]
+            if name not in schema.AXIS_FIELDS
+        },
         "method_id": "method_id",
         "evaluation_mode": "evaluation_mode",
         "evaluation_status": "evaluation_status",
@@ -721,7 +742,14 @@ class TestRoundTrip:
         # (obsplus's to_obspy keeps seis's own fields as the pydantic
         # comments that hold them, not in ``extra``: compared without them.)
         tables = full_tables.as_dict()
-        tables["arrivals"] = tables["arrivals"].assign(takeoff_azimuth=np.nan)
+        for table, names in schema.OWN_FIELDS.items():
+            tables[table] = tables[table].assign(
+                **{
+                    n: "" if schema.SCHEMAS[table][n] == "str" else np.nan
+                    for n in names
+                    if n not in schema.AXIS_FIELDS
+                }
+            )
         direct = T.to_obspy(tables)
         via = T.to_pydantic(tables).to_obspy()
         for a, b in zip(direct.events, via.events, strict=True):
@@ -1454,20 +1482,24 @@ EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
 
 
 def _without_own_fields(cat):
-    """A pydantic catalog without the comments that hold seis's own arrival
-    fields (which obsplus's conversion of ObsPy's ``extra`` drops), and the
-    number of comments removed."""
+    """A pydantic catalog without the comments that hold seis's own fields
+    (which obsplus's conversion of ObsPy's ``extra`` drops), and the number
+    of arrival comments removed."""
     removed = 0
+
+    def strip(obj) -> int:
+        kept = [c for c in obj.comments if not c.text.startswith(schema.OWN_FIELD_TAG)]
+        n = len(obj.comments) - len(kept)
+        obj.comments = kept
+        return n
+
     for event in cat.events:
         for origin in event.origins:
+            strip(origin)
             for arrival in origin.arrivals:
-                kept = [
-                    c
-                    for c in arrival.comments
-                    if not c.text.startswith(schema.OWN_FIELD_TAG)
-                ]
-                removed += len(arrival.comments) - len(kept)
-                arrival.comments = kept
+                removed += strip(arrival)
+        for fm in event.focal_mechanisms:
+            strip(fm)
     return cat, removed
 
 
@@ -1630,6 +1662,81 @@ class TestOwnFields:
         assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
         arrival = T.to_obspy(T.to_pydantic(mixed)).origins[0].arrivals[0]
         assert arrival.extra.takeoff_azimuth.value == 10.0
+
+    def test_origin_and_mechanism_fields_of_every_kind(self, tmp_path):
+        # A relocation's cluster on its origin, HASH's grade (text) on its
+        # mechanism: columns in the tables, tagged comments in pydantic,
+        # ObsPy extra, and QuakeML elements.
+        origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
+        origin.extra = AttribDict(cluster={"value": "3", "namespace": schema.NAMESPACE})
+        fm = ev.FocalMechanism(comments=[ev.Comment(text="seis:quality=B")])
+        fm.extra = AttribDict(
+            n_acceptable={"value": 12.0, "namespace": schema.NAMESPACE},
+            quality={"value": None, "namespace": schema.NAMESPACE},
+        )
+        event = ev.Event(origins=[origin], focal_mechanisms=[fm])
+        t = T.to_tables(event)
+        assert t.origins["cluster"].tolist() == [3.0]
+        assert np.isnan(t.origins["cluster_size"]).all()
+        assert t.focal_mechanisms[["quality", "n_acceptable"]].values.tolist() == [
+            ["B", 12.0]
+        ]
+        assert t.focal_mechanisms["comments"].tolist() == [()]
+        pyd = T.to_pydantic(t)
+        texts = [c.text for c in pyd.events[0].focal_mechanisms[0].comments]
+        assert texts == ["seis:quality=B", "seis:n_acceptable=12.0"]
+        assert [c.text for c in pyd.events[0].origins[0].comments] == [
+            "seis:cluster=3.0"
+        ]
+        obs = T.to_obspy(pyd)
+        assert obs[0].focal_mechanisms[0].extra.quality.value == "B"
+        assert obs[0].focal_mechanisms[0].comments == []
+        path = tmp_path / "own.xml"
+        obs.write(str(path), format="QUAKEML")
+        for kind in (pyd, obs, obspy.read_events(str(path))):
+            back = T.to_tables(kind)
+            assert back.focal_mechanisms["quality"].tolist() == ["B"]
+            assert back.focal_mechanisms["n_acceptable"].tolist() == [12.0]
+            assert back.origins["cluster"].tolist() == [3.0]
+
+    @pytest.mark.parametrize("n_length", [np.nan, 4.0])
+    def test_axes_without_a_length_are_own_fields(self, tmp_path, n_length):
+        """QuakeML's principal axes need T and P with azimuth, plunge and
+        length: axes without a length (HASH's) are own fields, so the
+        QuakeML validates, and every kind gives the table columns back."""
+        axes = {"t_azimuth": 10.0, "t_plunge": 20.0, "p_azimuth": 100.0}
+        axes |= {"p_plunge": 30.0, "n_azimuth": 200.0, "n_plunge": 50.0}
+        origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
+        t = T.to_tables(ev.Event(origins=[origin]))
+        fm = T.empty_table("focal_mechanisms").reindex([0])
+        fm = fm.assign(
+            event_id=t.events["event_id"], resource_id="smi:local/fm", **axes
+        )
+        t = T.EventTables(**{**t.as_dict(), "focal_mechanisms": fm})
+        cat = T.to_obspy(t)
+        mechanism = cat[0].focal_mechanisms[0]
+        assert mechanism.principal_axes is None
+        assert mechanism.extra.t_azimuth.value == 10.0
+        path = tmp_path / "axes.xml"
+        cat.write(str(path), format="QUAKEML", validate=True)
+        # T and P complete: QuakeML holds them, an N without length is own.
+        full = fm.assign(t_length=1.0, p_length=-1.0, n_length=n_length)
+        both = T.to_obspy(T.EventTables(**{**t.as_dict(), "focal_mechanisms": full}))
+        held = both[0].focal_mechanisms[0]
+        assert held.principal_axes.t_axis.length == 1.0
+        assert (held.principal_axes.n_axis is None) == np.isnan(n_length)
+        assert ("n_azimuth" in held.__dict__.get("extra", {})) == np.isnan(n_length)
+        both.write(str(tmp_path / "both.xml"), format="QUAKEML", validate=True)
+        for kind in (cat, T.to_pydantic(t), obspy.read_events(str(path))):
+            back = T.to_tables(kind).focal_mechanisms
+            assert back[list(axes)].values.tolist() == [list(axes.values())]
+            assert back[["t_length", "p_length", "n_length"]].isna().all().all()
+        back = T.to_tables(obspy.read_events(str(tmp_path / "both.xml")))
+        cols = [*axes, "t_length", "p_length", "n_length"]
+        np.testing.assert_array_equal(
+            back.focal_mechanisms[cols].to_numpy(dtype=float),
+            full[cols].to_numpy(dtype=float),
+        )
 
 
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its
@@ -2999,3 +3106,56 @@ def test_copies_and_attached_tables_own_their_frames():
         other.picks.loc[0, "station"] = "CHANGED"
         other.events["extra"] = 1
     assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events
+
+
+class TestConcatAndSelect:
+    """Join the tables of several catalogs, and keep some events."""
+
+    def test_concat_is_the_whole_catalog(self, full, full_tables):
+        parts = [ev.Catalog(full.events[:1]), T.to_tables(ev.Catalog(full.events[1:]))]
+        both = T.concat_tables(parts)
+        assert isinstance(both, T.EventTables)
+        assert_tables_equal(both, full_tables)
+        assert T.concat_tables([full_tables]).origins is not full_tables.origins
+        empty = T.concat_tables([])
+        assert all(len(df) == 0 for df in empty.as_dict().values())
+        assert_tables_equal(empty, T.EventTables())
+        unread = T.to_tables(ev.Catalog(full.events[:1]), read_picks=False)
+        assert T.concat_tables([unread, parts[1]]).unread == unread.unread
+
+    def test_concat_keeps_events_without_a_usable_origin(self):
+        """An event whose only origin is out of range keeps its pick."""
+        event = ev.Event(
+            origins=[ev.Origin(time=UTCDateTime(2500, 1, 1))],
+            picks=[ev.Pick(time=T0)],
+        )
+        with pytest.warns(aw.TimeOutOfRangeWarning):
+            both = T.concat_tables([ev.Catalog([event])])
+        assert len(both.events) == 1 and len(both.picks) == 1
+        assert both.origins.empty
+
+    def test_concat_refuses_repeated_events(self, full):
+        with pytest.raises(ValueError, match=r"1 event id.* more than one input: smi"):
+            T.concat_tables([ev.Catalog(full.events[:2]), ev.Catalog(full.events[1:])])
+
+    def test_select_is_the_sub_catalog(self, full, full_tables):
+        ids = full_tables.events["event_id"]
+        # The tables' order, whatever the order of the ids; repeats once.
+        some = full_tables.select([ids[2], ids[0], ids[2]])
+        assert_tables_equal(
+            some, T.to_tables(ev.Catalog([full.events[0], full.events[2]]))
+        )
+        assert_tables_equal(
+            full_tables.select(ids[1]), T.to_tables(ev.Catalog(full.events[1:2]))
+        )
+        assert_tables_equal(full_tables.select(ids), full_tables)
+        assert len(full_tables.select([]).events) == 0
+        assert len(full_tables.events) == len(full.events)
+        with pytest.raises(
+            ValueError, match=r"1 event id.* not events of the tables: x"
+        ):
+            full_tables.select([ids[0], "x"])
+        with pytest.raises(ValueError, match=r"6 event id.*: a, b, c, d, e \.\.\."):
+            full_tables.select(list("abcdef"))
+        unread = T.to_tables(full, read_picks=False)
+        assert unread.select(ids[:1]).unread == unread.unread

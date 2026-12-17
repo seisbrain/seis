@@ -9,8 +9,11 @@ use std::sync::OnceLock;
 pub const SP_RATIO_P_NODAL: f64 = 4.0;
 /// log10 S/P ratio used when the predicted S amplitude is zero.
 pub const SP_RATIO_S_NODAL: f64 = -2.0;
-/// Factor of the predicted S/P amplitude ratio (HASH's 4.9, roughly the
-/// cube of Vp/Vs times the ratio of the radiation-pattern averages).
+/// Factor of the predicted S/P amplitude ratio: HASH's 4.9
+/// (`fmamp_subs.f`), `(Vp/Vs)^3` for `Vp/Vs` of about 1.70, since far-field
+/// P and S displacements scale as `1/α^3` and `1/β^3` (Aki & Richards,
+/// 2002, eq. 4.32); the radiation patterns enter unaveraged. Hardebeck &
+/// Shearer (2003) do not state the value.
 const SP_FACTOR: f64 = 4.9;
 /// Amplitudes (at most 1) at or below this count as exactly zero: rays
 /// computed from angles in degrees miss a nodal plane by rounding residuals

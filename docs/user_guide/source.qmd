@@ -117,13 +117,26 @@ qc["fc_weight"] = [
 ]
 qc = qc.assign(
     fc_at_bound=qc.status.isin([3, 4]),
-    t_star_at_bound=np.isclose(qc.t_star, t_min, atol=1e-6)
-    | np.isclose(qc.t_star, t_max, atol=1e-6),
+    t_star_at_bound=(t_min < t_max)  # a fixed t* is not at a bound
+    & (np.isclose(qc.t_star, t_min, atol=1e-6) | np.isclose(qc.t_star, t_max, atol=1e-6)),
 )
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
-The band can have gaps, so a corner between its ends is not necessarily well recorded. The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations):
+The band can have gaps, so a corner between its ends is not necessarily well recorded.
+
+**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
+
+```{python}
+q = 600.0  # a regional S-wave Q (assumed)
+t_fixed = float(fits.travel_time.median() / q)
+fixed = asrc.fit_spectra(
+    data.catalog, data.inventory, data.model, spec, t_star_min=t_fixed, t_star_max=t_fixed
+)
+pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
+```
+
+The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations):
 
 ```{python}
 params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")

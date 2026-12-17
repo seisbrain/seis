@@ -13,7 +13,7 @@
 
 Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays.
 
-**Documentation: <https://seisbrain.github.io/seis/>**
+**Documentation:** <https://seisbrain.github.io/seis/>
 
 > [!WARNING]
 > **Warning: Highly experimental software.** Validate before serious use. See [Validation and limits](https://seisbrain.github.io/seis/about/seis.html#validation-and-limits).

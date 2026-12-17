@@ -50,7 +50,7 @@ $$
 \hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
 $$
 
-minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $(M_w, f_c, t^*)$ within their bounds, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - 3)$, with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt rather than SourceSpec's TNC ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
+minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $(M_w, f_c, t^*)$ within their bounds, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, whose uncertainty is then 0), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt rather than SourceSpec's TNC ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
 
 **Moment and moment magnitude** (IASPEI, 2013, eq. 7a):
 

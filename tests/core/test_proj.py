@@ -122,6 +122,10 @@ def test_transverse_mercator_scale_and_false_easting():
     assert nll != p and nll.a == p.a and nll.f != p.f
     with pytest.raises(ValueError, match="tmerc"):
         Projection.from_proj("aeqd", "WGS84", 0, 0, scale=0.9)
+    with pytest.raises(
+        ValueError, match="at most 10000000 m in magnitude, got 20000000 m"
+    ):
+        Projection.from_proj("tmerc", "WGS84", 0, 0, false_easting=2e7)
 
 
 def test_text_form_is_lossless_and_projections_pickle():

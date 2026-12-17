@@ -190,7 +190,10 @@ def test_stations_outside_the_model(ex):
     """A station outside the model has no grid (``GridFailedWarning``); its
     picks are dropped and the events are located from the others."""
     small = ex.model.isel(x=slice(30, 61), y=slice(30, 61))  # -15 to 15 km
-    with pytest.warns(nll.GridFailedWarning, match="not inside the model grid"):
+    with pytest.warns(
+        nll.GridFailedWarning,
+        match=r"at \[-?\d+\.\d+, -?\d+\.\d+, -?\d+\.\d+\] m is not inside the model",
+    ):
         grids = nll.travel_time_angle_grids(ex.inventory, small, phases=["P"])
     assert 0 < len(grids) < 16
     with (

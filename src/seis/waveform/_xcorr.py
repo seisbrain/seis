@@ -43,9 +43,10 @@ CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
 #: The keywords passed to the binding.
 _KEYWORDS = tuple(_xcorr.DEFAULTS)
 
-#: Statuses that mean the waveforms did not cover a pair.
+#: Statuses that mean the waveforms did not cover a pair (status 1 of a
+#: pick whose channel has no trace in the stream at all is counted apart).
 _MISSING = {
-    1: "without a trace of the channels at both events",
+    1: "without a trace of the channels at one or both events",
     2: "with a window outside its trace",
     3: "with traces of different sampling rates",
     4: "with non-finite samples",
@@ -231,26 +232,36 @@ class _Lookup:
             self.by_station.setdefault(key, []).append(k)
         self.start = [tr.stats.starttime.ns for tr in traces]
 
-    def find(
+    def channel(
         self, pick: tuple, letter: str, exact_location: bool = False
-    ) -> tuple[int, float]:
-        """The trace of the pick's station, its location and band and
+    ) -> list[int]:
+        """The traces of the pick's station, its location and band and
         instrument codes where the pick has them, and component
-        ``letter``, that holds the pick's time farthest from its ends
-        (overlapping traces: the one most likely to hold the windows; the
-        first in stream order of equals); and the pick's sample position
-        in it. With ``exact_location`` an empty location matches only an
-        empty one. (-1, NaN) if none."""
-        net, sta, loc, cha, time = pick
-        best, margin = (-1, np.nan), -1.0
+        ``letter``, at any time. With ``exact_location`` an empty
+        location matches only an empty one."""
+        net, sta, loc, cha, _ = pick
+        out = []
         for k in self.by_station.get((net, sta), ()):
             s = self.traces[k].stats
             if ((loc or exact_location) and s.location != loc) or (
                 len(cha) >= 2 and s.channel[:2] != cha[:2]
             ):
                 continue
-            if s.channel[-1:].upper() != letter:
-                continue
+            if s.channel[-1:].upper() == letter:
+                out.append(k)
+        return out
+
+    def find(
+        self, pick: tuple, letter: str, exact_location: bool = False
+    ) -> tuple[int, float]:
+        """The trace of `channel()` that holds the pick's time farthest
+        from its ends (overlapping traces: the one most likely to hold the
+        windows; the first in stream order of equals); and the pick's
+        sample position in it. (-1, NaN) if none."""
+        time = pick[-1]
+        best, margin = (-1, np.nan), -1.0
+        for k in self.channel(pick, letter, exact_location):
+            s = self.traces[k].stats
             index = (time - self.start[k]) * s.sampling_rate / 1e9
             room = min(index, s.npts - 1 - index) / s.sampling_rate
             if room >= 0.0 and room > margin:
@@ -345,9 +356,12 @@ def correlation_differential_times(
     Warns
     -----
     MissingWaveformWarning
-        Pairs not measured for lack of usable waveforms (no trace of the
-        channels at one event, a window outside its trace, different
-        sampling rates, non-finite samples), counted by reason. Pairs
+        Pairs not measured for lack of usable waveforms, counted by
+        reason: a pick on a channel with no trace in the stream at all
+        (counted apart and its stations named: expected for the stations
+        whose waveforms were not fetched), no trace of the channels at one
+        or both events, a window outside its trace, different sampling
+        rates, non-finite samples. Pairs
         whose correlation has no peak inside ``max_lag``, or no positive
         one, and pairs of picks on one trace so close that the search
         reaches the first window's own samples, are left out without a
@@ -465,9 +479,15 @@ def correlation_differential_times(
     )
     trace = np.full((len(used), width), -1, np.int64)
     index = np.full((len(used), width), np.nan)
+    # Picks on channels with no trace in the stream at all (stations not
+    # downloaded), counted apart in the warning.
+    absent = np.zeros(len(used), dtype=bool)
     for row, (pick, components) in enumerate(zip(nslc, letters, strict=True)):
         for j, letter in enumerate(components):
             trace[row, j], index[row, j] = lookup.find(pick, letter)
+        absent[row] = trace[row].max() < 0 and not any(
+            lookup.channel(pick, letter) for letter in components
+        )
     kept = np.unique(trace[trace >= 0])
     trace = np.where(trace >= 0, np.searchsorted(kept, trace), -1)
     data = [np.ascontiguousarray(traces[k].data, dtype=np.float64) for k in kept]
@@ -486,7 +506,10 @@ def correlation_differential_times(
         **params,
     )
     status = out["status"]
-    _warn_missing(status)
+    stations = _text(picks["network"] + "." + picks["station"])
+    _warn_missing(
+        status, absent[at_1] | absent[at_2], [stations[p] for p in used[absent]]
+    )
     ok = status == 0
     cc = out["cc"][ok]
     table = dt_table(picks, travel, links.pick_1[ok], links.pick_2[ok], weight=cc**2)
@@ -499,17 +522,30 @@ def correlation_differential_times(
     )
 
 
-def _warn_missing(status: np.ndarray) -> None:
+def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:
     """One `MissingWaveformWarning` counting the pairs not measured for
-    lack of waveforms, by reason."""
+    lack of waveforms, by reason: the pairs with a pick on a channel with
+    no trace in the stream at all (``absent``, at ``stations``, NET.STA)
+    apart from the other pairs of status 1."""
     counts = {code: int((status == code).sum()) for code in _MISSING}
-    missing = sum(counts.values())
-    if missing:
-        reasons = "; ".join(f"{n} {_MISSING[c]}" for c, n in counts.items() if n)
-        aw.warn(
-            MissingWaveformWarning,
-            f"{missing} of {len(status)} pick pair(s) not measured: {reasons}",
+    n_absent = int(np.count_nonzero(absent))
+    counts[1] -= n_absent
+    missing = n_absent + sum(counts.values())
+    if not missing:
+        return
+    reasons = [f"{n} {_MISSING[c]}" for c, n in counts.items() if n]
+    if n_absent:
+        # Last: the station list ends the message.
+        where = aw.warning_message(
+            "without a trace of the picked channel in the stream",
+            stations,
+            noun="station(s)",
         )
+        reasons.append(f"{n_absent} with a pick at {where}")
+    aw.warn(
+        MissingWaveformWarning,
+        f"{missing} of {len(status)} pick pair(s) not measured: {'; '.join(reasons)}",
+    )
 
 
 __all__ = [

@@ -15,13 +15,15 @@
 //!    maximum of the weight above 0.5, `Mw0` the mean of `Y` from the
 //!    first weight above 0.5 up to it (bounds the extremes there widened by
 //!    `mw_variability`), `fc` within a decade of `fc0`, `t*` within
-//!    `[t_star_min, t_star_max]`. The minimum is found by a grid search
+//!    `[t_star_min, t_star_max]`; equal bounds fix a parameter, which
+//!    the fit then leaves out. The minimum is found by a grid search
 //!    over `(fc, t*)`, `Mw` solved in closed form, refined by bounded
 //!    Levenberg-Marquardt; SourceSpec uses SciPy's truncated Newton from
 //!    the initial values.
 //! 3. Uncertainties are the square roots of the diagonal of SciPy
 //!    ``curve_fit``'s covariance (`sigma = 1/sqrt(weight)`, not absolute),
-//!    `(Jᵀ W J)⁻¹ Σ w r² / (n - 3)`, as SourceSpec reports them.
+//!    `(Jᵀ W J)⁻¹ Σ w r² / (n - p)` over the `p` free parameters, as
+//!    SourceSpec reports them (`p = 3`); a fixed parameter's is 0.
 //! 4. Derived parameters: `M0`, the source radius, the static stress drop,
 //!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
 //!    2002; Lancieri et al. 2012) with the finite-bandwidth correction, the
@@ -132,11 +134,12 @@ pub struct FitParams {
     /// Constant `k` of the source radius `k β / fc`; `None`: 0.38 for P
     /// (Kaneko & Shearer, 2014) and 0.3724 for S (Brune, 1970).
     pub radius_constant: Option<f64>,
-    /// Lower bound of t* (s).
+    /// Lower bound of t* (s); equal to `t_star_max` it fixes t*.
     pub t_star_min: f64,
     /// Upper bound of t* (s).
     pub t_star_max: f64,
-    /// Lower bound of fc (Hz); `None`: a decade below its initial value.
+    /// Lower bound of fc (Hz); `None`: a decade below its initial value;
+    /// equal to `fc_max` it fixes fc.
     pub fc_min: Option<f64>,
     /// Upper bound of fc (Hz); `None`: a decade above its initial value.
     pub fc_max: Option<f64>,
@@ -195,9 +198,11 @@ impl FitParams {
             positive("radius_constant", k)?;
         }
         non_negative("t_star_min", self.t_star_min)?;
-        positive("t_star_max", self.t_star_max)?;
-        if self.t_star_max <= self.t_star_min {
-            return Err(SourceError::invalid("t_star_max must be above t_star_min"));
+        non_negative("t_star_max", self.t_star_max)?;
+        if self.t_star_max < self.t_star_min {
+            return Err(SourceError::invalid(
+                "t_star_max must be at least t_star_min",
+            ));
         }
         for (name, v) in [("fc_min", self.fc_min), ("fc_max", self.fc_max)] {
             if let Some(v) = v {
@@ -205,9 +210,9 @@ impl FitParams {
             }
         }
         if let (Some(a), Some(b)) = (self.fc_min, self.fc_max)
-            && b <= a
+            && b < a
         {
-            return Err(SourceError::invalid("fc_max must be above fc_min"));
+            return Err(SourceError::invalid("fc_max must be at least fc_min"));
         }
         self.shape().validate()?;
         non_negative("mw_variability", self.mw_variability)?;
@@ -439,13 +444,14 @@ fn solve(a: &[[f64; 3]; 3], b: &[f64; 3], free: &[bool; 3]) -> Option<[f64; 3]> 
     Some(x)
 }
 
-/// The inverse of a symmetric 3x3 matrix, or `None` if singular.
-fn invert(a: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+/// The inverse of the block of the free parameters (`free[i]`) of a
+/// symmetric 3x3 matrix, 0 elsewhere, or `None` if singular.
+fn invert(a: &[[f64; 3]; 3], free: &[bool; 3]) -> Option<[[f64; 3]; 3]> {
     let mut inv = [[0.0; 3]; 3];
-    for k in 0..3 {
+    for k in (0..3).filter(|&k| free[k]) {
         let mut e = [0.0; 3];
         e[k] = 1.0;
-        let col = solve(a, &e, &[true; 3])?;
+        let col = solve(a, &e, free)?;
         for i in 0..3 {
             inv[i][k] = col[i];
         }
@@ -483,7 +489,9 @@ fn normal(
 /// The weighted least-squares fit of the `shape` ([`Shape::magnitude`])
 /// to `(f, y, w)` within `bounds` (`[(Mw), (fc), (t*)]`, fc bounds
 /// positive): a grid search over `(fc, t*)` with the best `Mw` in closed
-/// form, refined by bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`.
+/// form, refined by bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`. A
+/// parameter with equal bounds is fixed: it has no grid, no step and an
+/// error of 0, and it does not count in the degrees of freedom.
 #[must_use]
 pub fn fit_shape(
     f: &[f64],
@@ -494,13 +502,21 @@ pub fn fit_shape(
 ) -> Optimum {
     let [(m_lo, m_hi), (f_lo, f_hi), (t_lo, t_hi)] = bounds;
     let total: f64 = w.iter().sum();
-    let n_grid = 80;
+    let fixed = bounds.map(|(lo, hi)| lo == hi);
+    // Grid fractions of a parameter's range: none for a fixed one.
+    let steps = |fixed: bool| -> Vec<f64> {
+        let n_grid = if fixed { 1 } else { 80 };
+        (0..n_grid)
+            .map(|a| a as f64 / (n_grid - 1).max(1) as f64)
+            .collect()
+    };
     let mut best = (f64::INFINITY, [m_lo, f_lo, t_lo]);
     let mut g = vec![0.0; f.len()];
-    for a in 0..n_grid {
-        let fc = f_lo * (f_hi / f_lo).powf(a as f64 / (n_grid - 1) as f64);
-        for b in 0..n_grid {
-            let ts = t_lo + (t_hi - t_lo) * b as f64 / (n_grid - 1) as f64;
+    let t_steps = steps(fixed[2]);
+    for a in steps(fixed[1]) {
+        let fc = f_lo * (f_hi / f_lo).powf(a);
+        for &b in &t_steps {
+            let ts = t_lo + (t_hi - t_lo) * b;
             let mut num = 0.0;
             for (k, &fk) in f.iter().enumerate() {
                 g[k] = shape.magnitude(fk, 0.0, fc, ts);
@@ -524,9 +540,10 @@ pub fn fit_shape(
     for _ in 0..200 {
         let q = [x[0], x[1].exp(), x[2]];
         let (a, b) = normal(f, y, w, q, true, shape);
-        // Parameters at a bound with the descent pointing out stay there.
+        // Fixed parameters, and those at a bound with the descent pointing
+        // out, stay there.
         let free: [bool; 3] = std::array::from_fn(|i| {
-            !((x[i] <= lower[i] && b[i] < 0.0) || (x[i] >= upper[i] && b[i] > 0.0))
+            !(fixed[i] || (x[i] <= lower[i] && b[i] < 0.0) || (x[i] >= upper[i] && b[i] > 0.0))
         });
         let mut improved = false;
         while lambda < 1e12 {
@@ -555,15 +572,18 @@ pub fn fit_shape(
             break;
         }
     }
-    let params = [x[0], x[1].exp(), x[2]];
+    // exp(ln fc) can round past a bound (or off a fixed fc).
+    let params = [x[0], x[1].exp().clamp(f_lo, f_hi), x[2]];
     let n = f.len();
+    let free = fixed.map(|v| !v);
+    let n_free = free.iter().filter(|&&v| v).count();
     let (a, _) = normal(f, y, w, params, false, shape);
-    let errors = match invert(&a) {
-        Some(inv) if n > 3 => {
-            let s2 = s / (n - 3) as f64;
+    let errors = match invert(&a, &free) {
+        Some(inv) if n > n_free => {
+            let s2 = s / (n - n_free) as f64;
             std::array::from_fn(|i| (inv[i][i] * s2).max(0.0).sqrt())
         }
-        _ => [f64::INFINITY; 3],
+        _ => free.map(|v| if v { f64::INFINITY } else { 0.0 }),
     };
     Optimum {
         params,
@@ -698,10 +718,12 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let opt = fit_shape(&f, &y, &w, bounds, shape);
     let [mw, fc, ts] = opt.params;
     let [e_mw, e_fc, e_ts] = opt.errors;
+    // A fixed fc (equal bounds) is not at a bound.
     let (fc_lo, fc_hi) = bounds[1];
-    let status = if (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
+    let fc_free = fc_lo < fc_hi;
+    let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
-    } else if (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
+    } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
     } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
         5
@@ -720,11 +742,20 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     );
     let ts_low = if ts - e_ts <= 0.0 { 0.001 } else { ts - e_ts };
     let tt = x.travel_time[i];
-    let quality = Bounded::new(
-        quality_factor(tt, ts),
-        quality_factor(tt, ts + e_ts),
-        quality_factor(tt, ts_low),
-    );
+    // A fixed t* (equal bounds, 0 included: Q infinite) fixes Q.
+    let quality = if bounds[2].0 == bounds[2].1 {
+        Bounded {
+            value: quality_factor(tt, ts),
+            lower: 0.0,
+            upper: 0.0,
+        }
+    } else {
+        Bounded::new(
+            quality_factor(tt, ts),
+            quality_factor(tt, ts + e_ts),
+            quality_factor(tt, ts_low),
+        )
+    };
     // Radiated energy, with the noise energy subtracted.
     let (e_lo, e_hi) = (
         p.energy_freq_min.unwrap_or(f64::NEG_INFINITY),
@@ -923,7 +954,7 @@ mod tests {
     fn solve_detects_singular_matrices() {
         let a = [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         assert!(solve(&a, &[1.0, 1.0, 1.0], &[true; 3]).is_none());
-        assert!(invert(&a).is_none());
+        assert!(invert(&a, &[true; 3]).is_none());
         let x = solve(&a, &[2.0, 0.0, 3.0], &[true, false, true]).unwrap();
         assert_eq!(x, [2.0, 0.0, 3.0]);
     }
@@ -1029,6 +1060,123 @@ mod tests {
     }
 
     #[test]
+    fn equal_bounds_fix_a_parameter() {
+        let c = case(3.0, 6.0, 0.02, 1e4, 1);
+        let fit_with = |p: FitParams| fit_spectra(&inputs(&c), &p).unwrap()[0];
+        // t* fixed at the truth: fc recovered, t* exact with no error, its Q
+        // with no interval, the free parameters' errors finite.
+        let fit = fit_with(FitParams {
+            t_star_min: 0.02,
+            t_star_max: 0.02,
+            ..FitParams::default()
+        });
+        assert_eq!(fit.status, 0);
+        assert_eq!(fit.t_star.value, 0.02);
+        assert_eq!((fit.t_star.lower, fit.t_star.upper), (0.0, 0.0));
+        assert_eq!(fit.quality_factor.lower, 0.0);
+        assert_eq!(fit.quality_factor.upper, 0.0);
+        assert_relative_eq!(fit.fc.value, 6.0, max_relative = 1e-6);
+        assert!(fit.mw.lower.is_finite() && fit.fc.lower.is_finite());
+        // t* fixed below the truth: fc drops to take up the high-frequency
+        // decay (the fc-t* trade-off).
+        let low = fit_with(FitParams {
+            t_star_min: 0.005,
+            t_star_max: 0.005,
+            ..FitParams::default()
+        });
+        assert_eq!(low.t_star.value, 0.005);
+        assert!(low.fc.value < 6.0, "{}", low.fc.value);
+        // No attenuation: t* fixed at 0, Q infinite with no interval.
+        let none = fit_spectra(
+            &inputs(&case(3.0, 6.0, 0.0, 1e4, 1)),
+            &FitParams {
+                t_star_min: 0.0,
+                t_star_max: 0.0,
+                ..FitParams::default()
+            },
+        )
+        .unwrap()[0];
+        assert_eq!(none.status, 0);
+        assert_eq!(none.t_star.value, 0.0);
+        assert_relative_eq!(none.fc.value, 6.0, max_relative = 1e-6);
+        assert_eq!(none.quality_factor.value, f64::INFINITY);
+        assert_eq!(
+            (none.quality_factor.lower, none.quality_factor.upper),
+            (0.0, 0.0)
+        );
+        // fc fixed: neither status 3 nor 4 (at a bound), t* recovered.
+        for fc in [6.0, 2.0, 20.0] {
+            let fit = fit_with(FitParams {
+                fc_min: Some(fc),
+                fc_max: Some(fc),
+                ..FitParams::default()
+            });
+            assert_eq!(fit.status, 0, "{fc}");
+            assert_eq!(fit.fc.value, fc);
+            assert_eq!((fit.fc.lower, fit.fc.upper), (0.0, 0.0));
+            assert_eq!(fit.radius.lower, 0.0);
+        }
+        // Both fixed: Mw alone is fitted.
+        let fit = fit_with(FitParams {
+            t_star_min: 0.02,
+            t_star_max: 0.02,
+            fc_min: Some(6.0),
+            fc_max: Some(6.0),
+            ..FitParams::default()
+        });
+        assert_relative_eq!(fit.mw.value, 3.0, epsilon = 1e-9);
+        // Reversed bounds are still refused.
+        for p in [
+            FitParams {
+                t_star_min: 0.03,
+                t_star_max: 0.02,
+                ..FitParams::default()
+            },
+            FitParams {
+                fc_min: Some(3.0),
+                fc_max: Some(2.0),
+                ..FitParams::default()
+            },
+        ] {
+            assert!(fit_spectra(&inputs(&c), &p).is_err());
+        }
+    }
+
+    #[test]
+    fn fixed_parameters_leave_the_degrees_of_freedom() {
+        // With t* fixed the covariance is that of the 2-parameter problem,
+        // s² = Σ w r² / (n - 2), and t*'s error is 0.
+        let f = grid();
+        let y: Vec<f64> = f
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| {
+                brune_magnitude(f, 2.5, 4.0, 0.02) + if k % 2 == 0 { 0.01 } else { -0.01 }
+            })
+            .collect();
+        let w = vec![1.0; f.len()];
+        let bounds = [(2.0, 3.0), (0.4, 40.0), (0.02, 0.02)];
+        let o = fit_shape(&f, &y, &w, bounds, Shape::BRUNE);
+        assert_eq!(o.params[2], 0.02);
+        assert_eq!(o.errors[2], 0.0);
+        let (a, _) = normal(&f, &y, &w, o.params, false, Shape::BRUNE);
+        let free = [true, true, false];
+        let inv = invert(&a, &free).unwrap();
+        let s = cost(&f, &y, &w, o.params, Shape::BRUNE);
+        let n = f.len() as f64;
+        for i in 0..2 {
+            assert_relative_eq!(
+                o.errors[i],
+                (inv[i][i] * s / (n - 2.0)).sqrt(),
+                max_relative = 1e-12
+            );
+        }
+        // Too few points: the free parameters' errors are infinite.
+        let o = fit_shape(&f[..2], &y[..2], &w[..2], bounds, Shape::BRUNE);
+        assert_eq!(o.errors, [f64::INFINITY, f64::INFINITY, 0.0]);
+    }
+
+    #[test]
     fn overflowing_coefficients_fail_the_fit() {
         // Found by fuzzing: an infinite moment coefficient gave NaN bounds.
         let mut c = case(3.0, 4.0, 0.02, 1e4, 1);
@@ -1065,8 +1213,9 @@ mod tests {
         );
         // The energy of the band, corrected for its finite width, is the
         // closed form of the whole ω² spectrum: S waves, 8π C² ρ β (1 + 1/15.6) π³ Ω0² fc³
-        // (C = 1 for the average radiation pattern over F = 2, Ω0 the distance-
-        // corrected plateau), less the 1e-12 noise energy.
+        // (C = 1/2: the average radiation pattern over the ray's, both 0.62,
+        // divided by F = 2, so C² = 0.25; Ω0 the distance-corrected
+        // plateau), less the 1e-12 noise energy.
         let omega0 =
             seismic_moment(2.8) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
         let closed = 8.0

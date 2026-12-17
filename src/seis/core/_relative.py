@@ -626,6 +626,22 @@ def catalog_differential_times(
     the origin times from the catalog's. See
     [About the shared methods](../about/conventions.qmd).
 
+    The table has one row per pick shared by a pair: about the number of
+    pairs within ``max_separation`` times the stations and phases they
+    share. The pairs grow with the square of the event density (all
+    $N (N - 1) / 2$ pairs of $N$ events within ``max_separation`` of each
+    other), and so do the table and the relocation's run time: 2,658
+    aftershocks with ``max_separation=5000.0`` and ``min_links=8`` gave
+    306,705 pairs and 7.9 million rows, and GrowClust took about 40 s per
+    bootstrap resample. For a large catalog, lower ``max_separation``
+    (pairs farther apart than a few location errors add little), raise
+    ``min_links`` (8, ph2dt's default) and check ``len()`` on a subset
+    first. There is no neighbour limit here:
+    `seis.locate.hypodd.ph2dt_differential_times()` stops each event's own
+    search at ``max_neighbors`` strong neighbours, nearest first, as ph2dt
+    does (an event can still have more partners: the events that chose it
+    in their own searches).
+
     Examples
     --------
     Compute the differential times from the catalog that is relocated, after

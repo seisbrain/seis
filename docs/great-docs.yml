@@ -467,6 +467,7 @@ reference:
         - source.energy_magnitude
         - source.source_spectrum
         - source.radiation_pattern
+        - source.kagan_angle
         - source.DEFAULTS
         - source.LIMITS
         - source.PHASE
@@ -526,6 +527,7 @@ reference:
         - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables
+        - core.concat_tables
         - core.to_obspy
         - core.to_pydantic
         - core.station_table

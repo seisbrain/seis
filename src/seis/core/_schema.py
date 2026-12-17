@@ -137,7 +137,10 @@ def _nested(names) -> dict:
 #: One row per origin. Errors come from the QuantityErrors (``<x>_uncertainty``,
 #: ``<x>_lower_uncertainty``, ``<x>_upper_uncertainty``,
 #: ``<x>_confidence_level``), OriginQuality, OriginUncertainty and its
-#: ConfidenceEllipsoid.
+#: ConfidenceEllipsoid. ``cluster``, ``cluster_size``, ``n_dt_p`` and
+#: ``n_dt_s`` are seis's own (`OWN_FIELDS`): a relocation's cluster, the
+#: number of events in it, and the numbers of P and S differential times
+#: used, NaN for other origins.
 ORIGIN_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -163,6 +166,10 @@ ORIGIN_SCHEMA = MappingProxyType(
         "evaluation_status": "str",
         **_nested(_QUALITY_COUNTS + _QUALITY_OTHER + _UNCERTAINTY + _ELLIPSOID),
         "composite_times": "objects",
+        "cluster": "float",
+        "cluster_size": "float",
+        "n_dt_p": "float",
+        "n_dt_s": "float",
         **_CREATION,
     }
 )
@@ -196,7 +203,7 @@ PICK_SCHEMA = MappingProxyType(
 )
 
 #: One row per arrival (obsplus ``arrivals_to_df`` names), linked to its
-#: origin and pick. ``takeoff_azimuth`` is seis's own (`OWN_ARRIVAL_FIELDS`):
+#: origin and pick. ``takeoff_azimuth`` is seis's own (`OWN_FIELDS`):
 #: the azimuth (degrees clockwise from north) in which the ray leaves the
 #: source, where a program traces rays (NonLinLoc in 3D models); QuakeML's
 #: ``azimuth`` is the geographic azimuth from the source to the station.
@@ -259,7 +266,9 @@ AMPLITUDE_SCHEMA = MappingProxyType(
 )
 
 #: One row per focal mechanism: both nodal planes, the principal axes and
-#: the quality attributes.
+#: the quality attributes. ``quality`` (a grade, "A" best), ``probability``
+#: and ``n_acceptable`` (the number of acceptable mechanisms) are seis's own
+#: (`OWN_FIELDS`), filled by programs that grade their mechanisms (HASH).
 FOCAL_MECHANISM_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -286,6 +295,9 @@ FOCAL_MECHANISM_SCHEMA = MappingProxyType(
         "station_polarity_count": "float",
         "misfit": "float",
         "station_distribution_ratio": "float",
+        "quality": "str",
+        "probability": "float",
+        "n_acceptable": "float",
         "method_id": "str",
         "evaluation_mode": "str",
         "evaluation_status": "str",
@@ -347,10 +359,35 @@ UNREPRESENTED = (
 #: ``extra`` under it (QuakeML writes them as elements of this namespace).
 NAMESPACE = "https://seisbrain.github.io/seis"
 
-#: seis's own arrival fields, which QuakeML lacks: ObsPy arrivals hold them
-#: in ``extra`` (`NAMESPACE`), obsplus pydantic arrivals (which have no
-#: ``extra``) as a comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
-OWN_ARRIVAL_FIELDS = ("takeoff_azimuth",)
+#: The principal-axis columns of the focal mechanisms table, which are
+#: also seis's own fields (`OWN_FIELDS`): QuakeML's ``principalAxes``
+#: needs the T and P axes, each with azimuth, plunge and length (the
+#: eigenvalue, N·m), so an object holds the axes there only when they are
+#: complete, and otherwise (such as HASH's double couples, which have no
+#: moment) as own fields.
+AXIS_FIELDS = tuple(f"{a}_{n}" for a in "tpn" for n in ("azimuth", "plunge", "length"))
+
+#: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers,
+#: or text where the schema says ``"str"``): ObsPy objects hold them in ``extra``
+#: (`NAMESPACE`), obsplus pydantic objects (which have no ``extra``) as a
+#: comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
+OWN_FIELDS = MappingProxyType(
+    {
+        "arrivals": ("takeoff_azimuth",),
+        "origins": ("cluster", "cluster_size", "n_dt_p", "n_dt_s"),
+        "focal_mechanisms": (
+            "quality",
+            "probability",
+            "n_acceptable",
+            *AXIS_FIELDS,
+        ),
+    }
+)
+
+#: The table of the objects of each class that have own fields.
+OWN_FIELD_CLASSES = MappingProxyType(
+    {"Arrival": "arrivals", "Origin": "origins", "FocalMechanism": "focal_mechanisms"}
+)
 
 #: The start of the text of a comment that holds one of seis's own fields
 #: in an obsplus pydantic object.
@@ -526,6 +563,7 @@ def _empty_column(kind: str):
 __all__ = [
     "AMPLITUDE_SCHEMA",
     "ARRIVAL_SCHEMA",
+    "AXIS_FIELDS",
     "ENUMS",
     "EVENT_SCHEMA",
     "FOCAL_MECHANISM_SCHEMA",
@@ -533,7 +571,8 @@ __all__ = [
     "NAMESPACE",
     "OBJECT_CLASSES",
     "ORIGIN_SCHEMA",
-    "OWN_ARRIVAL_FIELDS",
+    "OWN_FIELDS",
+    "OWN_FIELD_CLASSES",
     "OWN_FIELD_TAG",
     "PICK_SCHEMA",
     "SCHEMAS",

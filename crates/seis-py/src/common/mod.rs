@@ -1231,6 +1231,70 @@ fn auxiliary_plane<'py>(
     Ok((a.into_pyarray(py), b.into_pyarray(py), c.into_pyarray(py)))
 }
 
+/// The T, P and N axes of mechanisms (``seis_core::geom::principal_axes``):
+/// an (n, 6) array of T azimuth, T plunge, P azimuth, P plunge, N azimuth
+/// and N plunge (degrees), moved into numpy without copying.
+#[pyfunction]
+fn principal_axes<'py>(
+    py: Python<'py>,
+    strike: PyReadonlyArray1<'py, f64>,
+    dip: PyReadonlyArray1<'py, f64>,
+    rake: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (s, d, r) = (
+        view(&strike, "strike")?,
+        view(&dip, "dip")?,
+        view(&rake, "rake")?,
+    );
+    let n = same_len(
+        &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
+        MAX_ROWS,
+    )?;
+    let axes: Vec<[f64; 6]> = detach(py, || {
+        (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let [t, p, b] = geom::principal_axes(s[i], d[i], r[i]);
+                [t.0, t.1, p.0, p.1, b.0, b.1]
+            })
+            .collect()
+    })?;
+    let out = Array2::from_shape_vec((n, 6), axes.into_flattened()).map_err(value_error)?;
+    Ok(out.into_pyarray(py))
+}
+
+/// Kagan angles (degrees) between mechanisms 1 and 2, row by row
+/// (``seis_core::geom::kagan_angle``): six arrays of one length (strike,
+/// dip and rake of each), NaN where an angle is not finite.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn kagan_angle<'py>(
+    py: Python<'py>,
+    strike_1: PyReadonlyArray1<'py, f64>,
+    dip_1: PyReadonlyArray1<'py, f64>,
+    rake_1: PyReadonlyArray1<'py, f64>,
+    strike_2: PyReadonlyArray1<'py, f64>,
+    dip_2: PyReadonlyArray1<'py, f64>,
+    rake_2: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let names = ["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"];
+    let arrays = [&strike_1, &dip_1, &rake_1, &strike_2, &dip_2, &rake_2];
+    let v = arrays
+        .iter()
+        .zip(names)
+        .map(|(a, name)| view(a, name))
+        .collect::<PyResult<Vec<_>>>()?;
+    let lens: Vec<(&str, usize)> = names.iter().zip(&v).map(|(k, a)| (*k, a.len())).collect();
+    let n = same_len(&lens, MAX_ROWS)?;
+    let out: Vec<f64> = detach(py, || {
+        (0..n)
+            .into_par_iter()
+            .map(|i| geom::kagan_angle((v[0][i], v[1][i], v[2][i]), (v[3][i], v[4][i], v[5][i])))
+            .collect()
+    })?;
+    Ok(out.into_pyarray(py))
+}
+
 /// Distances (m), azimuths and back azimuths (degrees) on the WGS84
 /// ellipsoid between points 1 and 2 (latitude and longitude in degrees;
 /// ``seis_core::geo::wgs84_inverse``, Karney's algorithm) as
@@ -1570,6 +1634,8 @@ mod testing {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sdr_to_vectors, m)?)?;
     m.add_function(wrap_pyfunction!(auxiliary_plane, m)?)?;
+    m.add_function(wrap_pyfunction!(principal_axes, m)?)?;
+    m.add_function(wrap_pyfunction!(kagan_angle, m)?)?;
     m.add_function(wrap_pyfunction!(wgs84_inverse, m)?)?;
     m.add_function(wrap_pyfunction!(_data_address, m)?)?;
     m.add("MAX_ROWS", MAX_ROWS)?;

@@ -97,13 +97,27 @@ plt.show()
 
 Every option, with its unit, is in [`seis.source.hash.focal_mechanisms`](../reference/source.hash.focal_mechanisms.qmd).
 
+The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen `max_azimuthal_gap` and `max_takeoff_gap` and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
+
 ## Read the results
 
 - **Mechanisms:** one `FocalMechanism` per solution, the likeliest preferred. Nodal plane 1 is the solution, plane 2 its auxiliary plane (polarities cannot tell which is the fault).
-- **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction), `station_distribution_ratio`.
-- **Comment:** quality grade (A–D), probability, plane uncertainties (°), takeoff gap, number of acceptable mechanisms, and with S/P ratios their count and misfit.
+- **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
+- **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
 - **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, all subclasses of `seis.source.hash.HashWarning` ([Warnings](basics.qmd#warnings)).
+
+## Compare mechanisms
+
+`seis.source.kagan_angle` is the smallest rotation between two mechanisms (0° to 120°), from either nodal plane of each:
+
+```{python}
+import seis.source as asrc
+from seis import core
+
+fms = core.to_tables(cat).focal_mechanisms.query("preferred")
+asrc.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
+```
 
 ## Get the statistics as numbers
 

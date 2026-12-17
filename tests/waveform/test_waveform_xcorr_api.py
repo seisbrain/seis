@@ -232,6 +232,44 @@ def test_missing_and_partial_waveforms():
     assert len(empty) == 0
 
 
+def test_missing_stations_are_counted_apart_from_missing_event_traces():
+    """A station with no trace in the stream (not downloaded) and a station
+    without the traces of one event: two counts in one warning, the first
+    naming the missing station."""
+    noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
+    full = wf.correlation_differential_times(noisy, st)
+    lost, gap = sorted({tr.stats.station for tr in st})[:2]
+    first = min(tr.stats.starttime for tr in st)
+    partial = obspy.Stream(
+        [
+            tr
+            for tr in st
+            if tr.stats.station != lost
+            and not (tr.stats.station == gap and tr.stats.starttime == first)
+        ]
+    )
+    with pytest.warns(wf.MissingWaveformWarning) as rec:
+        out = wf.correlation_differential_times(noisy, partial)
+    assert len(rec) == 1
+    message = str(rec[0].message)
+    n_lost = int((full.station == lost).sum())
+    first_id = str(noisy[0].resource_id)
+    n_gap = int(
+        (
+            (full.station == gap)
+            & (full[["event_id_1", "event_id_2"]] == first_id).any(axis=1)
+        ).sum()
+    )
+    assert n_lost and n_gap
+    assert f"{n_lost + n_gap} of {len(full)} pick pair(s) not measured" in message
+    assert f"{n_gap} without a trace of the channels at one or both events" in message
+    assert (
+        f"{n_lost} with a pick at 1 station(s) without a trace of the picked "
+        f"channel in the stream: XX.{lost}"
+    ) in message
+    assert len(out) == len(full) - n_lost - n_gap
+
+
 def test_negative_peaks_and_failures_left_out_quietly():
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     flipped = st.copy()

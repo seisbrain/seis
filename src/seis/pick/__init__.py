@@ -18,6 +18,7 @@ and picks run in parallel; results do not depend on the number of threads.
 from seis import _lazy
 from seis.pick._warnings import (
     PickSkippedWarning,
+    PickUncertaintyWarning,
     PickWarning,
     StationSkippedWarning,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "POLARITY_METHODS",
     "POLARITY_STATUS",
     "PickSkippedWarning",
+    "PickUncertaintyWarning",
     "PickWarning",
     "StationSkippedWarning",
     "ar_aic",

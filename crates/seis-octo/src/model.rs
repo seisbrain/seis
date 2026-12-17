@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::error::{PyOctoError, Result};
 use crate::table::TravelTimeTable;
 use crate::volume::{Volume, min_max_dist};
+use seis_core::units::in_m;
 
 /// The phase of a pick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -182,22 +183,27 @@ impl PickSet {
 /// The original's cutoff when none is given (km).
 pub(crate) const NO_CUTOFF: f64 = 1e9;
 
+/// Check a velocity (km/s; the message in seis's m/s: models are built
+/// from m/s in Python, the compatibility layer's km/s converted).
 fn positive(name: &str, v: f64) -> Result<()> {
     if v.is_finite() && v > 0.0 {
         Ok(())
     } else {
         Err(PyOctoError::Config(format!(
-            "{name} must be positive and finite, not {v}"
+            "{name} must be positive and finite, not {} m/s",
+            in_m(v)
         )))
     }
 }
 
+/// Check a distance (km; the message in m, as [`positive`]).
 fn non_negative(name: &str, v: f64) -> Result<()> {
     if v >= 0.0 && !v.is_nan() {
         Ok(())
     } else {
         Err(PyOctoError::Config(format!(
-            "{name} must not be negative or NaN, not {v}"
+            "{name} must not be negative or NaN, not {} m",
+            in_m(v)
         )))
     }
 }

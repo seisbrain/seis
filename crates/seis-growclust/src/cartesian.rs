@@ -25,6 +25,7 @@ use crate::stats::{mad, mean};
 use crate::velocity::{Phase, TableLookup, TravelTimeTables};
 use seis_core::geo::wrap_dlon;
 use seis_core::proj::{Projection, ProjectionKind};
+use seis_core::units::in_m;
 
 /// Fewest bootstrap resamples for which uncertainties are computed
 /// (`compute_bootstats` requires `nboot > 1`; the Fortran program 3).
@@ -662,7 +663,7 @@ pub(crate) fn relocate_3d_cancellable(
     if projection.kind() == ProjectionKind::Identity {
         return Err(GrowClustError::param(
             "projection",
-            "NONE (x longitude, y latitude in degrees) is not a frame in km",
+            "NONE (x and y are longitude and latitude in degrees) is not a map projection",
         ));
     }
     check_run_inputs(events, stations, dts, cfg)?;
@@ -759,9 +760,10 @@ pub(crate) fn relocate_3d_cancellable(
                     let top = grid.origin[1] + grid.spacing[1] * (shape[1] - 1) as f64;
                     if pairs.obs.dist[k] > top {
                         return Err(GrowClustError::Inconsistent(format!(
-                            "station distance {:.3} km exceeds the maximum distance {top} km of \
-                             the grid of station {s}",
-                            pairs.obs.dist[k]
+                            "station distance {} m exceeds the maximum distance {} m of the \
+                             grid of station {s}",
+                            in_m(pairs.obs.dist[k]),
+                            in_m(top)
                         )));
                     }
                 }
@@ -1027,6 +1029,12 @@ mod tests {
                 Err(e) => {
                     assert!(!ok, "depth {depth}");
                     assert!(matches!(e, GrowClustError::OutsideGrid { .. }), "{e}");
+                    assert_eq!(
+                        e.to_string(),
+                        "no travel time for station 0 at x 1364.758 m, y 1610.961 m, depth \
+                         21150 m (above the grid with shallow mode 'throw', or outside the \
+                         table)"
+                    );
                 }
             }
             assert_eq!(cancel.started(), started, "depth {depth}");

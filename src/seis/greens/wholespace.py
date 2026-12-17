@@ -168,8 +168,8 @@ def compute(
         Basis components (``ZSS`` ... ``REX``, ``ZVF`` ... ``THF``); all
         fifteen if None.
     max_frequency : float, optional
-        Recorded in each block; a tenth of its sampling rate if None (the
-        mean over a sample attenuates it by under 2%).
+        Recorded in each block (Hz); a tenth of its sampling rate if None
+        (the mean over a sample attenuates it by under 2%).
     lead : float, optional
         Time from each trace's first sample to its P arrival (s);
         ``LEAD_SAMPLES`` samples of the lowest rate if None. Stores to be

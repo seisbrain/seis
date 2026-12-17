@@ -1,13 +1,16 @@
 """
 The conventions of ``docs/about/conventions.qmd`` that can be checked
 mechanically, over the public API the API reference documents (the walk of
-``tests/core/test_docstrings.py``, `shared.documented_objects`):
+``tests/core/test_docstrings.py``, `shared.documented_objects`, and the
+constructors of the extension's documented classes):
 
-- no parameter, ``DEFAULTS`` entry or returned column names its unit
-  (``_km``, ``_deg``, ``_ms``);
+- no parameter, ``DEFAULTS`` entry, shared table column or column of the
+  locators' and HASH's array results names its unit (``_km``, ``_deg``,
+  ``_ms``);
 - a documented parameter named for a physical quantity (distance, depth,
-  elevation, velocity, time, frequency, moment, angle) states its unit, or
-  refers to the function that does;
+  elevation, velocity, density, time, period, frequency, moment, angle)
+  states a unit, or refers to the function that does (which unit is right
+  is for the review);
 - a ``compat`` module says that it follows the original's conventions.
 
 The only exemptions are the page's: ``compat`` modules and
@@ -27,7 +30,7 @@ from collections.abc import Mapping
 import griffe
 import pandas as pd
 import pytest
-from shared import documented_objects, spy_arrays
+from shared import documented_objects, is_compiled, reference_names, resolve, spy_arrays
 
 import seis
 from seis.core import _schema
@@ -79,6 +82,10 @@ QUANTITIES = frozenset(
     [
         "distance",
         "depth",
+        "vp",
+        "vs",
+        "density",
+        "period",
         "elevation",
         "velocity",
         "time",
@@ -117,6 +124,13 @@ def is_compat(name: str) -> bool:
 
 
 OBJECTS = [(n, o) for n, o in documented_objects() if not is_compat(n)]
+#: The documented classes of the extension module, whose constructor
+#: signatures are inspectable but whose docstrings the walk leaves out.
+COMPILED = [
+    (n, o)
+    for n in reference_names()
+    if is_compiled(o := resolve(n)) and not is_compat(n)
+]
 
 
 def unit_parts(name: str) -> set[str]:
@@ -154,7 +168,9 @@ def test_unit_parts_rule():
     assert not unit_parts("max_station_distance")
 
 
-@pytest.mark.parametrize(("name", "obj"), OBJECTS, ids=[n for n, _ in OBJECTS])
+@pytest.mark.parametrize(
+    ("name", "obj"), OBJECTS + COMPILED, ids=[n for n, _ in OBJECTS + COMPILED]
+)
 def test_names_carry_no_units(name, obj):
     """Parameters and ``DEFAULTS`` entries are named without their unit."""
     names = parameter_names(obj)
@@ -259,6 +275,8 @@ def test_table_columns_carry_no_units():
 def quantity(name: str) -> bool:
     """Whether a parameter is named for a physical quantity."""
     parts = [p for p in name.lstrip("*").lower().split("_") if p not in ("min", "max")]
+    if {"vp", "vs"} <= set(parts):  # a Vp/Vs ratio
+        return False
     return bool(parts) and parts[-1] in QUANTITIES
 
 

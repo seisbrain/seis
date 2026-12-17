@@ -1016,8 +1016,9 @@ def pack_angles(azimuth, dip, quality) -> np.ndarray:
     Parameters
     ----------
     azimuth : array_like
-        Azimuths in degrees clockwise from the grid's north (y), an array of
-        2D or 3D shape.
+        Azimuths in degrees clockwise from the grid's north (y) for a 3D
+        grid, or the direction flags of a 2D grid (+1 or -1, as
+        `unpack_angles()` returns them); an array of 2D or 3D shape.
     dip : array_like
         Take-off angles in degrees from the downward vertical, of the same
         shape (as `unpack_angles()` returns them).

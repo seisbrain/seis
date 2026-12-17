@@ -340,7 +340,10 @@ GREAT_DOCS = Path(__file__).resolve().parents[1] / "docs" / "great-docs.yml"
 def reference_names() -> list[str]:
     """The entries of the API reference (``reference: ... contents:``)."""
     if not GREAT_DOCS.is_file():
-        pytest.skip(f"{GREAT_DOCS} is not here (the tests run outside the repository)")
+        pytest.skip(
+            f"{GREAT_DOCS} is not here (the tests run outside the repository)",
+            allow_module_level=True,
+        )
     text = GREAT_DOCS.read_text()
     reference = text[text.index("\nreference:") :]
     return re.findall(r"^\s+- ([A-Za-z_][\w.]*)\s*$", reference, re.M)

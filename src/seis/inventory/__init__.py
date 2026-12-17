@@ -104,9 +104,8 @@ def response_spectrum(
     -------
     numpy.ndarray
         The complex128 response, one-dimensional for one ``Response``, else
-        one row per response: counts per m, m/s or m/s² of ground motion for
-        ``"DISP"``, ``"VEL"`` or ``"ACC"`` (a response in cm, mm or nm is
-        scaled to m), per the response's own input unit for ``"DEF"``.
+        one row per response, as ObsPy computes it: the response's output
+        units per unit of ``output`` ground motion.
 
     Raises
     ------

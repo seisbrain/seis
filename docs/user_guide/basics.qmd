@@ -123,7 +123,7 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 - **Signs:** residual = observed − predicted; a differential time is event 1 − event 2.
 - **Files:** readers return these units and writers take them, whatever the file holds.
 
-[Conventions](../about/conventions.qmd) is the full rule, with the exceptions (QuakeML's arrival `distance` in degrees, the `compat` modules). How receivers are placed, how uncertainties become standard deviations and how differential times are formed are in [About the shared methods](../about/shared_methods.qmd).
+[Conventions](../about/conventions.qmd) is the full rule, with its exceptions (QuakeML's distances in degrees, the `compat` modules) and the known departures (the values of a NonLinLoc grid read with `sio.read_grid` stay in the grid type's units, `attrs["units"]`). How receivers are placed, how uncertainties become standard deviations and how differential times are formed are in [About the shared methods](../about/shared_methods.qmd).
 
 ## Results
 

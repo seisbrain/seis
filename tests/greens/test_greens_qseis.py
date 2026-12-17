@@ -139,7 +139,9 @@ def test_p_times():
     )
     np.testing.assert_allclose(sampled, flat, rtol=0.01)
     with pytest.raises(ValueError, match="sampling_rate must be positive"):
-        greens.qseis.p_times(MODEL, source_depths=[0.0], distances=[1.0], sampling_rate=0)
+        greens.qseis.p_times(
+            MODEL, source_depths=[0.0], distances=[1.0], sampling_rate=0
+        )
     with pytest.raises(ValueError, match="first P times"):
         many = np.arange(1000.0)
         greens.qseis.p_times(

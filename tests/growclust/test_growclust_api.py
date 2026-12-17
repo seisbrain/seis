@@ -522,6 +522,29 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     assert message.count(" m)") == int((depths < 0).sum()) > 0
 
 
+def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
+    """With grids, the top is the highest grid top: S grids starting at
+    12 km, unused by P-only times, do not put events at 8-10 km above
+    the model."""
+    import seis.locate.nonlinloc as nll
+    from seis.locate.growclust import relocate_tables
+
+    grids = nll.travel_time_grids(dataset.inventory, dataset.model)
+    deep = {
+        k: g.assign_coords(depth=g.depth + 12500.0) if k[1] == "S" else g
+        for k, g in grids.items()
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", TravelTimeWarning)
+        table = relocate_tables(
+            locate.events_table(dataset.catalog),
+            dataset.inventory,
+            differential_times=dts[dts["phase"] == "P"],
+            grids=deep,
+        )
+    assert table["relocated"].sum() > 5
+
+
 def test_empty_catalog(dataset, dts):
 
     assert (

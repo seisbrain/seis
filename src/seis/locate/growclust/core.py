@@ -1551,8 +1551,9 @@ def relocate_tables(
             projection=projection,
             **config,
         )
-        # an event above the top of a grid it uses is outside the model
-        top = max((float(g["depth"].min()) for g in unique), default=-math.inf)
+        # above every grid's top, an event is outside the model whatever
+        # stations it uses
+        top = min((float(g["depth"].min()) for g in unique), default=-math.inf)
     else:
         assert is_layered(velocity_model)  # (checked above)
         max_depth = float(arrays["depth"].max()) if len(rows) else 10000.0

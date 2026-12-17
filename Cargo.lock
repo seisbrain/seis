@@ -1077,6 +1077,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-data",
  "arrow-schema",
+ "libc",
  "mimalloc",
  "ndarray",
  "numpy",

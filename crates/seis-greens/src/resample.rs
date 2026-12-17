@@ -1,0 +1,220 @@
+//! Band-limited resampling and fractional shifts of step-response traces.
+//!
+//! A stored trace is 0 before its first sample and its static value after
+//! its last, so every operation here reads samples through that extension
+//! ([`Extended`]). Downsampling low-passes at 0.45 times the new sampling
+//! rate (a zero-phase Butterworth filter of order 8, as seis's
+//! cross-correlation does) and interpolates with a Lanczos kernel
+//! (a = 20); upsampling and shifts interpolate only.
+
+use seis_waveform::filter::{Band, Butterworth, apply, design};
+
+use crate::error::{Result, invalid};
+
+/// The half width of the Lanczos kernel, in samples.
+pub const LANCZOS_A: usize = 20;
+
+/// Corner of the anti-alias filter, as a fraction of the new sampling
+/// rate.
+pub const ANTI_ALIAS: f64 = 0.45;
+
+/// The order of the anti-alias filter.
+pub const ORDER: usize = 8;
+
+/// Offsets closer than this (in samples) to a whole number of samples are
+/// taken as whole: no interpolation.
+pub const WHOLE: f64 = 1e-6;
+
+/// A trace extended with 0 before its first sample and its static value
+/// after its last.
+#[derive(Debug, Clone, Copy)]
+pub struct Extended<'a> {
+    /// The samples.
+    pub data: &'a [f64],
+    /// The value after the last sample.
+    pub last: f64,
+}
+
+impl Extended<'_> {
+    /// Sample `i` of the extended trace.
+    pub fn at(&self, i: i64) -> f64 {
+        if i < 0 {
+            0.0
+        } else if (i as usize) < self.data.len() {
+            self.data[i as usize]
+        } else {
+            self.last
+        }
+    }
+
+    /// The extended trace at `x` samples (Lanczos interpolation).
+    pub fn interpolate(&self, x: f64) -> f64 {
+        let base = x.floor();
+        let frac = x - base;
+        if frac.abs() < WHOLE {
+            return self.at(base as i64);
+        }
+        if 1.0 - frac < WHOLE {
+            return self.at(base as i64 + 1);
+        }
+        let a = LANCZOS_A as i64;
+        let base = base as i64;
+        (base - a + 1..=base + a)
+            .map(|i| self.at(i) * lanczos(x - i as f64))
+            .sum()
+    }
+}
+
+/// The Lanczos kernel, `sinc(u) sinc(u / a)` for `|u| < a`.
+pub fn lanczos(u: f64) -> f64 {
+    let a = LANCZOS_A as f64;
+    if u == 0.0 {
+        return 1.0;
+    }
+    if u.abs() >= a {
+        return 0.0;
+    }
+    let p = std::f64::consts::PI * u;
+    a * p.sin() * (p / a).sin() / (p * p)
+}
+
+/// A trace of interval `dt_in` at interval `dt_out` from the same first
+/// sample, through its last sample's time.
+pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64) -> Result<Vec<f64>> {
+    if !(dt_in.is_finite() && dt_in > 0.0 && dt_out.is_finite() && dt_out > 0.0) {
+        return Err(invalid("sampling intervals must be positive and finite"));
+    }
+    if data.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ratio = dt_out / dt_in;
+    let n = ((data.len() - 1) as f64 / ratio + 1e-9).floor() as usize + 1;
+    if (ratio - 1.0).abs() < 1e-12 {
+        return Ok(data.to_vec());
+    }
+    if ratio < 1.0 {
+        let x = Extended { data, last };
+        return Ok((0..n).map(|m| x.interpolate(m as f64 * ratio)).collect());
+    }
+    // Downsampling: pad with the extension, filter, interpolate.
+    let spec = Butterworth {
+        band: Band::Lowpass(ANTI_ALIAS / dt_out),
+        corners: ORDER,
+        zerophase: true,
+    };
+    let sos = design(&spec, 1.0 / dt_in)
+        .map_err(|e| invalid(format!("anti-alias filter: {e}")))?
+        .sos;
+    let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A;
+    let mut padded = vec![0.0; pad];
+    padded.extend_from_slice(data);
+    padded.extend(std::iter::repeat_n(last, pad));
+    apply(&sos, &mut padded, true);
+    let x = Extended {
+        data: &padded,
+        last,
+    };
+    Ok((0..n)
+        .map(|m| x.interpolate(pad as f64 + m as f64 * ratio))
+        .collect())
+}
+
+/// Adds `src` (extended) to `dst` delayed by `offset` samples
+/// (`dst[k] += src(k - offset)`).
+pub fn add_shifted(dst: &mut [f64], src: Extended<'_>, offset: f64) {
+    let whole = offset.round();
+    if (offset - whole).abs() < WHOLE {
+        let o = whole as i64;
+        for (k, d) in dst.iter_mut().enumerate() {
+            *d += src.at(k as i64 - o);
+        }
+        return;
+    }
+    for (k, d) in dst.iter_mut().enumerate() {
+        *d += src.interpolate(k as f64 - offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use approx::assert_relative_eq;
+
+    fn smooth(t: f64) -> f64 {
+        // A smooth step: 0 before 1 s, 2 after 3 s.
+        if t <= 1.0 {
+            0.0
+        } else if t >= 3.0 {
+            2.0
+        } else {
+            1.0 - (std::f64::consts::PI * (t - 1.0) / 2.0).cos()
+        }
+    }
+
+    fn sampled(dt: f64, n: usize) -> Vec<f64> {
+        (0..n).map(|k| smooth(k as f64 * dt)).collect()
+    }
+
+    #[test]
+    fn kernel() {
+        assert_eq!(lanczos(0.0), 1.0);
+        assert_eq!(lanczos(20.0), 0.0);
+        assert_relative_eq!(lanczos(1.0), 0.0, epsilon = 1e-15);
+        assert!(lanczos(0.5) > 0.6);
+    }
+
+    #[test]
+    fn extension() {
+        let x = Extended {
+            data: &[1.0, 2.0],
+            last: 5.0,
+        };
+        assert_eq!((x.at(-1), x.at(1), x.at(7)), (0.0, 2.0, 5.0));
+        assert_eq!(x.interpolate(1.0 + 1e-9), 2.0);
+        assert_eq!(x.interpolate(1.0 - 1e-9), 2.0);
+    }
+
+    #[test]
+    fn same_rate_is_a_copy() {
+        let d = sampled(0.1, 50);
+        assert_eq!(resample(&d, 2.0, 0.1, 0.1).unwrap(), d);
+        assert!(resample(&[], 0.0, 0.1, 0.2).unwrap().is_empty());
+        assert!(resample(&d, 2.0, 0.0, 0.2).is_err());
+    }
+
+    #[test]
+    fn up_and_down() {
+        let fine = sampled(0.01, 501);
+        let coarse = resample(&fine, 2.0, 0.01, 0.05).unwrap();
+        assert_eq!(coarse.len(), 101);
+        let want = sampled(0.05, 101);
+        for (a, b) in coarse.iter().zip(&want) {
+            assert_relative_eq!(a, b, epsilon = 2e-3);
+        }
+        let back = resample(&want, 2.0, 0.05, 0.01).unwrap();
+        assert_eq!(back.len(), 501);
+        for (a, b) in back.iter().zip(&fine) {
+            assert_relative_eq!(a, b, epsilon = 5e-3);
+        }
+        // The static value holds at the end.
+        assert_relative_eq!(*coarse.last().unwrap(), 2.0, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn shifts() {
+        let d = sampled(0.05, 100);
+        let src = Extended {
+            data: &d,
+            last: 2.0,
+        };
+        let mut whole = vec![0.0; 110];
+        add_shifted(&mut whole, src, 3.0);
+        assert_eq!(whole[3..103], d[..]);
+        assert_eq!(whole[109], 2.0);
+        let mut half = vec![0.0; 110];
+        add_shifted(&mut half, src, 2.5);
+        for (k, v) in half.iter().enumerate() {
+            assert_relative_eq!(*v, smooth((k as f64 - 2.5) * 0.05), epsilon = 2e-3);
+        }
+    }
+}

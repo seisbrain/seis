@@ -1,0 +1,300 @@
+//! Source time functions as discrete convolution weights.
+//!
+//! A store holds the response to a step. A source whose moment (or force)
+//! grows as M(t) from 0 at the origin time gives the step response
+//! convolved with dM/dt; on a grid of interval dt, the weight of lag j is
+//! the growth of M over that sample's interval,
+//! `w_j = M(j dt + dt/2) - M(j dt - dt/2)`, so the weights of a unit
+//! moment sum to 1 exactly and the static displacement is kept.
+
+use crate::error::{Result, finite, invalid};
+
+/// The most weights of one source time function (bounds memory).
+pub const MAX_WEIGHTS: usize = 1 << 24;
+
+/// A source time function: how the moment (or force) grows from 0 at the
+/// origin time to its final value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stf {
+    /// A step at the origin time.
+    Step,
+    /// A symmetric triangle of moment rate lasting the duration (s).
+    Triangle(f64),
+    /// A constant moment rate lasting the duration (s).
+    Boxcar(f64),
+    /// Brune's ω² moment rate, `t/τ² exp(-t/τ)` with `τ = duration / 2π`
+    /// (the duration is the inverse corner frequency), cut where its
+    /// moment is within 1e-12 of the final one.
+    Brune(f64),
+    /// A moment rate of unit area: sample `i` is the mean rate over
+    /// `[i dt, (i + 1) dt)` after the origin time.
+    Rate {
+        /// The rate (1/s).
+        values: Vec<f64>,
+        /// Its sampling interval (s).
+        dt: f64,
+    },
+    /// A history of the source's value (a force in N): sample `i` is the
+    /// value at `i dt` after the origin time, linear in between, 0 before
+    /// the origin time and the last value after the end.
+    History {
+        /// The values.
+        values: Vec<f64>,
+        /// Its sampling interval (s).
+        dt: f64,
+    },
+}
+
+/// The largest relative misfit of a moment rate's area to 1.
+pub const RATE_AREA_TOLERANCE: f64 = 1e-3;
+
+const BRUNE_CUT: f64 = 31.0;
+
+fn positive(value: f64, name: &str) -> Result<()> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "{name} must be positive and finite, not {value}"
+        )))
+    }
+}
+
+impl Stf {
+    /// The time (s) after which the function has reached its final value.
+    pub fn duration(&self) -> f64 {
+        match self {
+            Self::Step => 0.0,
+            Self::Triangle(d) | Self::Boxcar(d) => *d,
+            Self::Brune(d) => BRUNE_CUT * d / (2.0 * std::f64::consts::PI),
+            Self::Rate { values, dt } => values.len() as f64 * dt,
+            Self::History { values, dt } => values.len().saturating_sub(1) as f64 * dt,
+        }
+    }
+
+    /// Checks the parameters.
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Step => Ok(()),
+            Self::Triangle(d) | Self::Boxcar(d) | Self::Brune(d) => positive(*d, "duration"),
+            Self::Rate { values, dt } => {
+                positive(*dt, "the moment rate's sampling interval")?;
+                if values.is_empty() {
+                    return Err(invalid("the moment rate must not be empty"));
+                }
+                finite(values, "the moment rate")?;
+                let area = values.iter().sum::<f64>() * dt;
+                if (area - 1.0).abs() > RATE_AREA_TOLERANCE {
+                    return Err(invalid(format!(
+                        "the moment rate must have unit area (sum * dt = 1), not {area}"
+                    )));
+                }
+                Ok(())
+            }
+            Self::History { values, dt } => {
+                positive(*dt, "the history's sampling interval")?;
+                if values.is_empty() {
+                    return Err(invalid("the history must not be empty"));
+                }
+                finite(values, "the history")
+            }
+        }
+    }
+
+    /// The cumulative function at `t` (s after the origin time);
+    /// `prefix` holds the running sums of a [`Stf::Rate`] (`prefix[i]`
+    /// the sum of its first `i` values).
+    fn cumulative(&self, t: f64, prefix: &[f64]) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        match self {
+            Self::Step => 1.0,
+            Self::Boxcar(d) => (t / d).min(1.0),
+            Self::Triangle(d) => {
+                let x = (t / d).min(1.0);
+                if x <= 0.5 {
+                    2.0 * x * x
+                } else {
+                    1.0 - 2.0 * (1.0 - x) * (1.0 - x)
+                }
+            }
+            Self::Brune(d) => {
+                let x = t * 2.0 * std::f64::consts::PI / d;
+                if x >= BRUNE_CUT {
+                    1.0
+                } else {
+                    1.0 - (1.0 + x) * (-x).exp()
+                }
+            }
+            Self::Rate { values, dt } => {
+                let x = t / dt;
+                let i = x.floor() as usize;
+                if i >= values.len() {
+                    return 1.0;
+                }
+                (prefix[i] + values[i] * (x - i as f64)) / prefix[values.len()]
+            }
+            Self::History { values, dt } => {
+                let x = t / dt;
+                let i = x.floor() as usize;
+                if i + 1 >= values.len() {
+                    return values[values.len() - 1];
+                }
+                let f = x - i as f64;
+                values[i] * (1.0 - f) + values[i + 1] * f
+            }
+        }
+    }
+
+    /// The convolution weights on a grid of interval `dt` (see the module
+    /// docs); they sum to the final value (1 for a moment).
+    pub fn weights(&self, dt: f64) -> Result<Vec<f64>> {
+        self.validate()?;
+        positive(dt, "dt")?;
+        if let Self::Step = self {
+            return Ok(vec![1.0]);
+        }
+        let n = (self.duration() / dt + 0.5).ceil() + 1.0;
+        if n > MAX_WEIGHTS as f64 {
+            return Err(invalid(format!(
+                "the source time function lasts more than {MAX_WEIGHTS} samples"
+            )));
+        }
+        let n = n as usize;
+        let prefix: Vec<f64> = match self {
+            Self::Rate { values, .. } => std::iter::once(0.0)
+                .chain(values.iter().scan(0.0, |acc, v| {
+                    *acc += v;
+                    Some(*acc)
+                }))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let edge = |j: usize| self.cumulative((j as f64 + 0.5) * dt, &prefix);
+        let mut out = Vec::with_capacity(n);
+        let mut previous = 0.0;
+        for j in 0..n {
+            let next = edge(j);
+            out.push(next - previous);
+            previous = next;
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use approx::assert_relative_eq;
+
+    fn total(w: &[f64]) -> f64 {
+        w.iter().sum()
+    }
+
+    #[test]
+    fn unit_area_shapes() {
+        for stf in [
+            Stf::Step,
+            Stf::Boxcar(0.33),
+            Stf::Triangle(1.0),
+            Stf::Brune(0.5),
+            Stf::Rate {
+                values: vec![2.0, 4.0, 4.0],
+                dt: 0.1,
+            },
+        ] {
+            let w = stf.weights(0.01).unwrap();
+            assert_relative_eq!(total(&w), 1.0, max_relative = 1e-12);
+            assert!(w.iter().all(|v| *v >= -1e-15));
+        }
+    }
+
+    #[test]
+    fn triangle_is_symmetric() {
+        let w = Stf::Triangle(1.0).weights(0.1).unwrap();
+        // Lags 0..=10; the first and last intervals hold half a sample.
+        assert_eq!(w.len(), 12);
+        for j in 0..=10 {
+            assert_relative_eq!(w[j], w[10 - j], epsilon = 1e-15);
+        }
+        assert_relative_eq!(w[5], 0.19, max_relative = 1e-12);
+        assert_eq!(w[11], 0.0);
+    }
+
+    #[test]
+    fn boxcar_and_rate_agree() {
+        let a = Stf::Boxcar(0.3).weights(0.05).unwrap();
+        let b = Stf::Rate {
+            values: vec![1.0 / 0.3; 3],
+            dt: 0.1,
+        }
+        .weights(0.05)
+        .unwrap();
+        for (x, y) in a.iter().zip(&b) {
+            assert_relative_eq!(x, y, epsilon = 1e-12);
+        }
+    }
+
+    #[test]
+    fn history_increments() {
+        let stf = Stf::History {
+            values: vec![2.0, 2.0, 5.0],
+            dt: 1.0,
+        };
+        let w = stf.weights(1.0).unwrap();
+        // Jumps to 2 at the origin, then grows to 5 between 1 and 2 s
+        // (half of it in each of the intervals around 1 s and 2 s).
+        assert_relative_eq!(w[0], 2.0);
+        assert_relative_eq!(w[1], 1.5);
+        assert_relative_eq!(w[2], 1.5);
+        assert_relative_eq!(total(&w), 5.0);
+        assert_relative_eq!(stf.duration(), 2.0);
+        let one = Stf::History {
+            values: vec![-3.0],
+            dt: 1.0,
+        };
+        assert_eq!(one.weights(0.5).unwrap(), vec![-3.0, 0.0]);
+    }
+
+    #[test]
+    fn brune_reaches_one() {
+        let stf = Stf::Brune(2.0);
+        assert_relative_eq!(stf.cumulative(1e6, &[]), 1.0);
+        assert!(stf.cumulative(0.1, &[]) < 0.05);
+    }
+
+    #[test]
+    fn invalid_functions() {
+        let bad = |s: Stf| s.weights(0.1).is_err();
+        assert!(bad(Stf::Triangle(0.0)));
+        assert!(bad(Stf::Boxcar(f64::NAN)));
+        assert!(bad(Stf::Brune(-1.0)));
+        assert!(bad(Stf::Rate {
+            values: vec![],
+            dt: 0.1
+        }));
+        assert!(bad(Stf::Rate {
+            values: vec![1.0],
+            dt: 0.1
+        }));
+        assert!(bad(Stf::Rate {
+            values: vec![f64::NAN],
+            dt: 0.1
+        }));
+        assert!(bad(Stf::Rate {
+            values: vec![1.0],
+            dt: 0.0
+        }));
+        assert!(bad(Stf::History {
+            values: vec![],
+            dt: 0.1
+        }));
+        assert!(bad(Stf::History {
+            values: vec![1.0],
+            dt: -1.0
+        }));
+        assert!(bad(Stf::Boxcar(1e9)));
+        assert!(Stf::Step.weights(0.0).is_err());
+    }
+}

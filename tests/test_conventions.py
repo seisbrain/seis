@@ -422,7 +422,7 @@ def test_compat_modules_say_whose_conventions(module):
 
 def _double_couple_rtp(strike, dip, rake):
     """A unit double couple, M = n s + s n with the fault normal n and the
-    slip s (Aki & Richards, 2002, box 4.4), as a 3 x 3 matrix in r (up), t
+    slip s (Aki & Richards, 2002, ch. 4), as a 3 x 3 matrix in r (up), t
     (south), p (east): written from the vectors, independent of
     `seis.examples.double_couple_tensor`."""
     st, dp, rk = np.radians([strike, dip, rake])

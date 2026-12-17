@@ -8,7 +8,7 @@ import seis.locate.hypodd
 import seis.locate.hypoinverse
 import seis.locate.nonlinloc
 import seis.source.hash
-from seis import examples
+from seis import examples, source
 from seis.core import grid as G
 from seis.core.velocity import check_velocity_grid
 
@@ -44,12 +44,14 @@ def test_loads_are_independent():
 
 
 def test_radiation_of_a_double_couple():
-    """The signed P radiation of `double_couple_tensor` (QuakeML's order)
-    along a ray is Aki & Richards' (2002) eq. 4.89."""
+    """The radiation of `double_couple_tensor` (QuakeML's order) along a
+    ray is Aki & Richards' (2002) closed form in strike, dip, rake, azimuth
+    and takeoff angle: signed for P, and as `source.radiation_pattern`
+    gives it for S."""
     rng = np.random.default_rng(1)
-    for strike, dip, rake, azimuth, takeoff in rng.uniform(
-        [0, 0, -180, 0, 0], [360, 90, 180, 360, 180], (200, 5)
-    ):
+    rays = rng.uniform([0, 0, -180, 0, 0], [360, 90, 180, 360, 180], (200, 5))
+    s_want = source.radiation_pattern(*rays.T[:3], rays[:, 4], rays[:, 3])["s"]
+    for (strike, dip, rake, azimuth, takeoff), s_ray in zip(rays, s_want, strict=True):
         lam, d, i, f = np.radians([rake, dip, takeoff, azimuth - strike])
         want = (
             np.cos(lam) * np.sin(d) * np.sin(i) ** 2 * np.sin(2 * f)
@@ -60,8 +62,9 @@ def test_radiation_of_a_double_couple():
             + np.sin(lam) * np.cos(2 * d) * np.sin(2 * i) * np.sin(f)
         )
         tensor = examples.double_couple_tensor(strike, dip, rake)
-        p, _ = examples.radiation(tensor, azimuth, takeoff)
+        p, s = examples.radiation(tensor, azimuth, takeoff)
         assert p == pytest.approx(want, abs=1e-12)
+        assert s == pytest.approx(s_ray, abs=1e-12)
 
 
 def test_radiation_takes_the_six_elements():
@@ -72,10 +75,21 @@ def test_radiation_takes_the_six_elements():
     np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1], atol=1e-15)
     assert examples.radiation(tensor, 45.0, 90.0)[0] == pytest.approx(1.0)
     assert examples.radiation(tensor, 135.0, 90.0)[0] == pytest.approx(-1.0)
+    p, s = examples.radiation(tensor, 0.0, 90.0)  # along the fault: S only
+    assert p == pytest.approx(0.0, abs=1e-15) and s == pytest.approx(1.0)
     p, s = examples.radiation([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], 37.0, 123.0)
     assert p == pytest.approx(1.0) and s == pytest.approx(0.0, abs=1e-15)
-    with pytest.raises(ValueError, match="6 elements"):
+    with pytest.raises(ValueError, match=r"shape \(6,\)"):
         examples.radiation(np.eye(3), 0.0, 90.0)
+
+
+def test_double_couple_tensor_is_float64():
+    """Angles of a small NumPy type give the same double-precision tensor
+    (no float16 overflow when scaled by a seismic moment)."""
+    want = examples.double_couple_tensor(30.0, 60.0, 90.0)
+    got = examples.double_couple_tensor(*np.array([30, 60, 90], dtype=np.int8))
+    assert got.dtype == np.float64
+    np.testing.assert_array_equal(1e15 * got, 1e15 * want)
 
 
 def test_every_program_runs_on_the_synthetic_example():

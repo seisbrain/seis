@@ -93,14 +93,14 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 A tensor in Aki & Richards' north, east, down frame, as their formulas give it, converts as $m_{rr} = M_{dd}$, $m_{tt} = M_{nn}$, $m_{pp} = M_{ee}$, $m_{rt} = M_{nd}$, $m_{rp} = -M_{ed}$, $m_{tp} = -M_{ne}$.
 
-Two sources of seismic moment 1e15 N·m:
+Two moment tensors, in N·m:
 
 | Source | `m_rr` | `m_tt` | `m_pp` | `m_rt` | `m_rp` | `m_tp` | P first motions |
 |---|---|---|---|---|---|---|---|
 | An explosion | 1e15 | 1e15 | 1e15 | 0 | 0 | 0 | compression everywhere |
-| A left-lateral strike-slip on a vertical fault striking north (strike 0, dip 90, rake 0) | 0 | 0 | 0 | 0 | 0 | −1e15 | compression to the north-east and south-west, dilatation to the south-east and north-west |
+| A left-lateral strike-slip of seismic moment 1e15 N·m on a vertical fault striking north (strike 0, dip 90, rake 0) | 0 | 0 | 0 | 0 | 0 | −1e15 | compression to the north-east and south-west, dilatation to the south-east and north-west |
 
-The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points south, so $m_{tp} = -M_{ne}$. `1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)` returns it (to round-off), and `examples.radiation` its first motions.
+The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points south, so $m_{tp} = -M_{ne}$. `1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)` returns it (to round-off), and `examples.radiation` gives its P and S amplitudes.
 
 ## Time
 

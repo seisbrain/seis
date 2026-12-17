@@ -99,9 +99,9 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
 
     Parameters
     ----------
-    tensor : array_like
-        The moment tensor's 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp,
-        m_tp)``, r up, t south, p east (`double_couple_tensor()`).
+    tensor : array_like, shape (6,)
+        The moment tensor ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m), r
+        up, t south, p east (`double_couple_tensor()`).
     azimuth : float
         Ray azimuth (degrees clockwise from north).
     takeoff : float
@@ -111,18 +111,18 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     -------
     tuple of float
         The P amplitude (signed, positive is compression) and the S
-        amplitude, in the tensor's unit.
+        amplitude, in the tensor's unit (N·m; 1 for a unit tensor).
 
     Raises
     ------
     ValueError
-        If ``tensor`` does not have 6 elements.
+        If ``tensor`` is not of shape (6,).
     """
     m = np.asarray(tensor, dtype=np.float64)
     if m.shape != (6,):
         raise ValueError(
-            "tensor: needs the 6 elements (m_rr, m_tt, m_pp, m_rt, m_rp, m_tp), "
-            f"not shape {m.shape}"
+            "tensor: needs shape (6,), (m_rr, m_tt, m_pp, m_rt, m_rp, m_tp), "
+            f"not {m.shape}"
         )
     matrix = m[[[0, 3, 4], [3, 1, 5], [4, 5, 2]]]  # rows and columns r, t, p
     i, a = math.radians(takeoff), math.radians(azimuth)

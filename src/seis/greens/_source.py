@@ -265,7 +265,7 @@ def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.
     The moment tensor (N·m, ObsPy's order) of a double couple (Aki and
     Richards, 2002, box 4.4).
     """
-    s, d, r = np.radians([strike, dip, rake])
+    s, d, r = np.radians(np.array([strike, dip, rake], dtype=np.float64))
     xx = -m0 * (
         np.sin(d) * np.cos(r) * np.sin(2 * s)
         + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2

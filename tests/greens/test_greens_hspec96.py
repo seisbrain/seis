@@ -397,3 +397,23 @@ def test_runs_on_the_seis_pool():
         " c(5000.0), c(0.0), c(8000.0), 0.05, 512, ['ZSS'])\n",
         threads=3,
     )
+
+
+def test_one_lead_for_every_block():
+    """Every trace starts the same time before its first P arrival (a
+    direct wave in this one-layer model), in every block."""
+    store = hspec96.compute(
+        whole_space_model(),
+        source_depths=[5000.0],
+        distances=[2000.0, 30000.0],
+        sampling_rate=[(0.0, 8.0), (10000.0, 2.0)],
+        duration=[(0.0, 10.0), (10000.0, 30.0)],
+        components=["ZEX"],
+    )
+    leads = [
+        np.hypot(b["distance"].values, 5000.0) / MEDIUM["vp"] - b["t0"].values.ravel()
+        for b in store.blocks()
+    ]
+    np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_FRACTION * 30.0)
+    with pytest.raises(ValueError, match="sampling_rate is required"):
+        hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])

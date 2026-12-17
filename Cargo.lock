@@ -1140,6 +1140,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-real"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-response"
 version = "0.1.0"
 dependencies = [

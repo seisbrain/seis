@@ -12,6 +12,7 @@ members = [
   "crates/seis-nonlinloc",
   "crates/seis-pick",
   "crates/seis-quakeml",
+  "crates/seis-real",
   "crates/seis-octo",
   "crates/seis-py",
   "crates/seis-response",

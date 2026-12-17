@@ -22,6 +22,7 @@ seis-hypoinverse = { path = "../seis-hypoinverse" }
 seis-nonlinloc = { path = "../seis-nonlinloc" }
 seis-pick = { path = "../seis-pick" }
 seis-octo = { path = "../seis-octo" }
+seis-quakeml = { path = "../seis-quakeml" }
 seis-response = { path = "../seis-response" }
 seis-source = { path = "../seis-source" }
 seis-stationxml = { path = "../seis-stationxml" }

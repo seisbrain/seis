@@ -16,7 +16,7 @@ import functools
 import pandas as pd
 
 from seis.core._params import reject_unknown
-from seis.io import _models, _obspy, grid, stationxml, table, xarray
+from seis.io import _models, _obspy, grid, quakeml, stationxml, table, xarray
 from seis.io._format import KINDS, Format, FormatError
 from seis.io._source import Source
 
@@ -33,7 +33,7 @@ def all_formats() -> tuple[Format, ...]:
         *grid._FORMATS,
         *_models.FORMATS,
         *stationxml._FORMATS,
-        *_obspy.FORMATS,
+        *quakeml._FORMATS,
         *hash_io._FORMATS,
     )
 

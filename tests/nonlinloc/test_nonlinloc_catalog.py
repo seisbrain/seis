@@ -593,7 +593,7 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
         "status": np.array([0, 0, 0, 1]),
         "hypocenter": np.array(
             [
-                [2000.0, 2000.0, -900.0],  # top
+                [2000.0, 4000.0, -900.0],  # top and north
                 [100.0, 3900.0, 1000.0],  # west and north
                 [2000.0, 2000.0, 1000.0],  # inside
                 [2000.0, 2000.0, -1000.0],  # not located
@@ -607,4 +607,4 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
     assert len(messages) == 2
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
     assert messages[0].endswith(": a")
-    assert messages[1].endswith(": b (west, north)")
+    assert messages[1].endswith(": a (north), b (west, north)")

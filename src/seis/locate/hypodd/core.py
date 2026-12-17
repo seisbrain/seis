@@ -338,8 +338,9 @@ def relocate_arrays(
         cluster centroid) and their initial values; errors ``x_error``,
         ``y_error``, ``z_error`` (m) and ``time_error`` (s), each 1.96
         standard deviations (the half-width of a 95 % interval); the numbers
-        of differential times used and their RMS residuals (s); NaN for events not relocated), ``clusters`` (one row per cluster,
-        largest first: ``number`` (1-based), ``n_events``, ``status`` (see
+        of differential times used and their RMS residuals (s); NaN for
+        events not relocated), ``clusters`` (one row per cluster, largest
+        first: ``number`` (1-based), ``n_events``, ``status`` (see
         `CLUSTER_STATUS`), the ``latitude``, ``longitude`` and ``depth`` (m) of
         its centroid (NaN unless relocated), and ``message``, why it failed or was not
         selected (empty if relocated)), ``stations`` (residuals per station),

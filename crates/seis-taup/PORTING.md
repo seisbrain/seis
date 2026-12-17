@@ -53,6 +53,8 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 9. **Depths outside the model are input errors.** ObsPy fails on a negative source or receiver depth while splitting the model (`SlownessModelError: No layer contains this depth`). The rewrite refuses a depth that is not finite or not in [0, radius) with an input error before any work (and `seis.taup` clamps negative catalog depths to 0 with `DepthClampedWarning`). Test: `tests/travel.rs::bad_inputs_are_errors`.
 
+10. **Sampling is limited to 20 000 slowness layers per wave.** `slowness_model.py` `ray_param_inc_check`, `depth_inc_check` and `distance_check` add layers until the sampling criteria hold, however many that takes: a model file in m read as km (a planet of 6.4 million km) needs some 55 000 layers from the 115 km depth criterion alone, each insertion copying the arrays, and a fuzzed `.tvel` with a depth of 2e99 km asked for 1e97 and filled memory. The rewrite counts the samples a pass will add before adding them, and checks the count at each addition, and refuses a model that needs more than `slowness::MAX_LAYERS` (20 000; the bundled models need about 600) with a slowness error (`ValueError` in Python). Tests: `tests/travel.rs::huge_models_are_refused`, `tests/taup/test_taup_api.py::test_a_model_in_metres_is_refused`.
+
 ## Quirks kept
 
 - `bullen_depth_for`'s fallback for layers thicker than 5 km with `check=False` assigns NaN through chained indexing (`temp_depth[mask2][small_layer] = np.nan`), which changes a copy, and its test `linear < 0 | np.isnan(linear) | ...` binds `|` before `<`; both have no effect, and the rewrite reproduces the effective behaviour (linear interpolation).

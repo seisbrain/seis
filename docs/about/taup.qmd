@@ -42,7 +42,7 @@ The Rust crate `seis-taup` translates ObsPy's Python and C (`slowness_model.py`,
 - `P'` and `S'` read as `PKP` and `SKS` (`P'P'`, `S'S'`), which ObsPy refuses.
 - Inputs that make ObsPy fail are handled: a source or receiver just below the surface or just above the centre, a surface wave of speed 0 (skipped), a phase with more than 100 arrivals (ObsPy's C loop writes past its buffer), and the branch at the centre (ObsPy takes the second branch).
 - An arrival whose refinement fails keeps its interpolated estimate, where ObsPy fails the whole call.
-- Depths outside the model are refused before any work.
+- Depths outside the model are refused before any work, and so is a model whose sampling needs more than 20 000 slowness layers (the bundled ones need about 600; a model file in m read as km needs 55 000), where ObsPy samples without bound.
 - Not ported yet: ray paths and pierce points, planet flattening, the other model files ObsPy bundles (they read from their files).
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-taup/PORTING.md).

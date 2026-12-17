@@ -19,7 +19,7 @@ seis against ObsPy 1.5.2's `obspy.taup` on iasp91, ak135 and PREM: getting the m
 
 ObsPy loads the tau models it ships prebuilt; seis builds them from the model files on first use. ObsPy computes the table one distance and depth at a time with `get_travel_times`; seis computes the whole grid in one call.
 
-seis also fixes 6 failures of ObsPy's TauP; see [Differences from ObsPy](../about/taup.qmd#differences-from-obspy).
+seis also handles inputs on which ObsPy's TauP fails; see [Differences from ObsPy](../about/taup.qmd#differences-from-obspy).
 
 ```{python}
 #| echo: false

@@ -38,16 +38,17 @@ extra.stats.station = "XYZ"      # a station the inventory lacks
 mixed = st + seis.Stream([extra])
 
 
-def in_inventory(tr):
+def has_response(tr):
+    """Whether the inventory has a response of the trace's channel at its start."""
     s = tr.stats
     found = inv.select(network=s.network, station=s.station, location=s.location,
                        channel=s.channel, time=s.starttime)
-    return len(found) > 0
+    return any(cha.response is not None for net in found for sta in net for cha in sta)
 
 
-kept = seis.Stream([tr for tr in mixed if in_inventory(tr)])
+kept = seis.Stream([tr for tr in mixed if has_response(tr)])
 print(f"{len(mixed) - len(kept)} trace(s) left out:",
-      [tr.id for tr in mixed if not in_inventory(tr)])
+      [tr.id for tr in mixed if not has_response(tr)])
 out = kept.remove_response(inv, output="VEL", water_level=60)
 ```
 

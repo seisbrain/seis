@@ -421,7 +421,8 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
                 ""
                 if len(missing) == 1
                 else " Leave out the traces without one first: keep those "
-                "that inventory.select(...) finds at their start."
+                "whose channel inventory.select(...) finds at their start "
+                "with a response."
             )
         )
     return responses, which, several

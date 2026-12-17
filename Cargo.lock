@@ -1016,6 +1016,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-hspec96"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-core",
+ "seis-greens",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-hypodd"
 version = "0.1.0"
 dependencies = [
@@ -1100,6 +1113,7 @@ dependencies = [
  "seis-greens",
  "seis-growclust",
  "seis-hash",
+ "seis-hspec96",
  "seis-hypodd",
  "seis-hypoinverse",
  "seis-nonlinloc",

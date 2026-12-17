@@ -9,7 +9,8 @@
 //! turns stored traces into seismograms ([`synth`]): interpolation
 //! ([`interp`]), resampling ([`resample`]), combination for a moment
 //! tensor or force at an azimuth, convolution with a source time function
-//! ([`stf`]), differentiation and rotation. The store itself (blocks, index,
+//! ([`stf`]), differentiation and rotation. Engines share first-arrival
+//! times ([`traveltime`]). The store itself (blocks, index,
 //! files) lives in Python (``seis.greens``).
 //!
 //! Reference: Aki, K. and Richards, P. G. (2002). Quantitative
@@ -21,6 +22,7 @@ pub mod interp;
 pub mod resample;
 pub mod stf;
 pub mod synth;
+pub mod traveltime;
 pub mod wholespace;
 
 pub use error::{GreensError, Result};

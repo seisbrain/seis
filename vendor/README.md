@@ -8,6 +8,7 @@ These are the original programs that seis rewrites in Rust. They are kept only a
 | `hypoinverse/` | Hypoinverse | Klein, USGS; copy from https://github.com/niosh-mining/pypoinverse (`hyp1.41`) | 1.41 | US Government work, public domain |
 | `nonlinloc/` | NonLinLoc | https://github.com/ut-beg-texnet/NonLinLoc (formerly alomax/NonLinLoc) | commit 3eb0c1e5be11e3cc4229f1130d4d11c4699b31da | GPL-3 |
 | `growclust/` | GrowClust | https://github.com/dttrugman/GrowClust | commit 53226cf7662ab5bab5db87138d1ae63227d4ba63 | GPL-3 |
+| `cps/` | hprep96, hspec96, hpulse96 (Computer Programs in Seismology) | Robert B. Herrmann; https://github.com/rbherrmann/ComputerProgramsSeismology, from `NP330.Oct-12-2026.tgz` (`PROGRAMS.330/VOLVI/src`, `PROGRAMS.330/SUBS`) | commit 4ab6aa02bd286aab88c043053bef5250b1e251c6 (3.30, 2026-10-12) | MIT (`cps/LICENSE`) |
 | (not vendored) | HypoDD | https://github.com/fwaldhauser/HypoDD, downloaded at build time by `cmake/hypodd` | commit fb40407fb768cbdc23a11e27bc841f5d4a98abb7 | none; the author asks that modified code not be redistributed |
 
 Removed from the upstream copies: object files, executables, archives (`.tgz`, `.zip`) and files marked `OLD`.
@@ -33,6 +34,10 @@ Removed from the upstream copies: object files, executables, archives (`.tgz`, `
 ### NonLinLoc
 
 None.
+
+### Computer Programs in Seismology
+
+Only the ten files that build `hprep96`, `hspec96` and `hpulse96` are copied, unchanged; `cps/CMakeLists.txt` (new) builds them as the original Makefile does.
 
 ### HypoDD
 

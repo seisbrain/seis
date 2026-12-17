@@ -103,6 +103,7 @@ user_guide:
   - section: Synthetics
     contents:
       - greens.qmd
+      - hspec96.qmd
   - section: Reference
     contents:
       - cli.qmd
@@ -150,6 +151,7 @@ sections:
       - section: Synthetics
         contents:
           - greens.qmd
+          - hspec96.qmd
   # Benchmarks: timings against the originals, next to About; its pages in
   # docs/benchmarks (numeric prefixes set the sidebar order).
   - title: Benchmarks
@@ -561,6 +563,12 @@ reference:
         - greens.GreensWarning
         - greens.CoarseStoreWarning
         - greens.ShortSourceWarning
+    - subtitle: hspec96
+      desc: Basis traces of layered models by wavenumber integration (Herrmann's hspec96).
+      contents:
+        - greens.hspec96.compute
+        - greens.hspec96.compute_arrays
+        - greens.hspec96.DEFAULTS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

@@ -3,26 +3,30 @@
    (docs/benchmarks/_plots.py), and pages may use the variables, e.g.
    `border-color: var(--program-hash)`.
 
-   Each value is a line colour for the page background (#ffffff light,
+   Each value is a line colour for the page background (#fcfeff light,
    #1a1a1a dark), checked with the dataviz palette validator: OKLCH
    lightness 0.43-0.78 (light) or 0.48-0.70 (dark), chroma at least 0.10,
    contrast at least 3:1, and against seis (the programs share a figure
    only with seis) a colour difference of at least 15 (OKLab x100) for
-   normal vision and 8 under simulated protanopia and deuteranopia.
+   normal vision and 8 under simulated protanopia, deuteranopia and
+   tritanopia. The figures also give seis and the original different
+   marker shapes, so colour is never the only cue.
 
    seis is the site's terracotta accent. Its dark value is deeper than the
    dark accent (#ef9474, too light for a line) so that it stays apart from
-   ObsPy's yellow. SeisDvv.jl's light value is Julia's purple. The others
-   have no brand colour that passes, so they take free hues, the location
-   programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD) each a different
-   one. SciPy and SeisBench are not yet in a benchmark figure. */
+   ObsPy's yellow. SciPy takes a blue like its logo's, and SeisDvv.jl's
+   light value is Julia's purple. The others have no recognisable brand
+   colour, so they take free hues, the location programs (Hypoinverse,
+   NonLinLoc, GrowClust, HypoDD) each a different one. No figure uses the
+   SciPy and SeisBench colours yet (the clustering benchmark, ObsPy with
+   SciPy, takes ObsPy's). */
 :root {
   --program-seis: #b4441f;
   --program-obspy: #b08e15;
   --program-scipy: #1f68bc;
   --program-hypoinverse: #0f84a6;
   --program-nonlinloc: #3f9b65;
-  --program-growclust: #a44393;
+  --program-growclust: #ce54a7;
   --program-hypodd: #5847b7;
   --program-hash: #1c7abb;
   --program-pyocto: #049182;

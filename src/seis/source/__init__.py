@@ -9,7 +9,8 @@ stress), event averages (`source_parameters()`) written to catalogs as
 ``Mw`` and ``Me`` magnitudes (`spectral_magnitudes()`), peak ground
 motion (`peak_ground_motion()`, `horizontal_peaks()`), and local
 magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
-`local_magnitudes()`), and the Kagan angle between focal mechanisms
+`local_magnitudes()`), flat-topped (clipped) records
+(`clipped_traces()`), and the Kagan angle between focal mechanisms
 (`kagan_angle()`). The spectral method follows SourceSpec (Satriano,
 2025). Every quantity is in SI base units.
 
@@ -20,6 +21,7 @@ import seis.source as asrc
 
 from seis import _lazy
 from seis.source._warnings import (
+    ClippedWarning,
     EnergyFailedWarning,
     EventSkippedWarning,
     FitFailedWarning,
@@ -38,6 +40,7 @@ from seis.source.core import (
     SPECTRUM_STATUS,
     STATUS,
     averaged_fits,
+    clipped_traces,
     energy_magnitude,
     fit_spectra,
     fit_spectra_arrays,
@@ -71,6 +74,7 @@ __all__ = [
     "PHASE",
     "SPECTRUM_STATUS",
     "STATUS",
+    "ClippedWarning",
     "EnergyFailedWarning",
     "EventSkippedWarning",
     "FitFailedWarning",
@@ -80,6 +84,7 @@ __all__ = [
     "SourceWarning",
     "SpectrumSkippedWarning",
     "averaged_fits",
+    "clipped_traces",
     "energy_magnitude",
     "fit_spectra",
     "fit_spectra_arrays",

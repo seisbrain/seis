@@ -149,6 +149,9 @@ def test_single_trace_input():
         (dict(noise_pre_time=np.nan), "noise_pre_time"),
         (dict(freq_min=10.0, freq_max=5.0), "freq"),
         (dict(motion="jerk"), "motion"),
+        (dict(clip_samples=-1), "clip_samples"),
+        (dict(clip_samples=2.5), "clip_samples"),
+        (dict(clip_samples=True), "clip_samples"),
     ],
 )
 def test_bad_parameters_raise_before_reading(kw, match):
@@ -177,3 +180,78 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
     spec = asrc.spectra(tables, d.stream)
     assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0
+
+
+def _clipped(stream, station: str, fraction: float = 0.02) -> Stream:
+    """``stream`` with the traces of ``station`` clipped at ``fraction`` of
+    their peak, as a saturated digitizer does."""
+    out = []
+    for tr in stream:
+        tr = tr.copy()
+        if tr.stats.station == station:
+            limit = fraction * np.abs(tr.data).max()
+            tr.data = np.clip(tr.data, -limit, limit)
+        out.append(tr)
+    return Stream(out)
+
+
+def test_clipped_traces():
+    """Flat-topped records are found by the samples at their extreme
+    (Green River B3: 12-bit telemetry at its full scale for hundreds of
+    samples)."""
+    d = dataset()
+    table = asrc.clipped_traces(_clipped(d.stream, "S001"))
+    assert list(table.columns) == [
+        "network",
+        "station",
+        "location",
+        "channel",
+        "starttime",
+        "flat_samples",
+        "clipped",
+    ]
+    assert set(table.loc[table.clipped, "station"]) == {"S001"}
+    assert (table.loc[~table.clipped, "flat_samples"] <= 2).all()
+    assert not asrc.clipped_traces(
+        _clipped(d.stream, "S001"), clip_samples=0
+    ).clipped.any()
+    # a dead (constant) record and one without finite samples are not clipped
+    dead = d.stream[0].copy()
+    dead.data = np.zeros(100)
+    nan = d.stream[0].copy()
+    nan.data = np.full(100, np.nan)
+    table = asrc.clipped_traces(Stream([dead, nan]))
+    assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
+    with pytest.raises(ValueError, match="clip_samples"):
+        asrc.clipped_traces(d.stream, clip_samples=-3)
+
+
+def test_spectra_leave_out_clipped_instruments():
+    d = dataset()
+    st = _clipped(d.stream, "S001")
+    with pytest.warns(asrc.ClippedWarning, match="S001") as caught:
+        spec = asrc.spectra(d.catalog, st)
+    assert "S001" not in caught[0].message.args[0].replace("XX.S001", "")
+    assert "S001" not in spec.station.values
+    assert set(spec.station.values) == set(s_spectra().station.values) - {"S001"}
+    # the combined spectra of the others are unchanged
+    combined = s_spectra().where(
+        s_spectra().combined & (s_spectra().station != "S001"), drop=True
+    )
+    np.testing.assert_array_equal(
+        spec.where(spec.combined, drop=True).signal.values, combined.signal.values
+    )
+    kept = asrc.spectra(d.catalog, st, clip_samples=0)
+    assert "S001" in kept.station.values
+
+
+def test_wood_anderson_leaves_out_clipped_traces():
+    d = dataset()
+    st = _clipped(d.stream, "S001")
+    with pytest.warns(asrc.ClippedWarning, match="3 record") as caught:
+        wa = asrc.wood_anderson(st)
+    assert "XX.S001..HHZ" in str(caught[0].message)
+    assert {tr.stats.station for tr in wa} == {tr.stats.station for tr in d.stream} - {
+        "S001"
+    }
+    assert len(asrc.wood_anderson(st, clip_samples=0)) == len(d.stream)

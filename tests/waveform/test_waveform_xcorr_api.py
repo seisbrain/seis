@@ -232,6 +232,37 @@ def test_missing_and_partial_waveforms():
     assert len(empty) == 0
 
 
+def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
+    """A pair of traces at 100 and 40 Hz is measured with the faster one
+    resampled to 40 Hz, not skipped (Green River: 114 pairs of 100 and
+    40 Hz records); the input stream is unchanged."""
+    noisy, st, exact, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
+    first = str(noisy[0].resource_id)
+    start = noisy[0].preferred_origin().time - 5.0
+    mixed = st.copy()
+    for k, tr in enumerate(mixed):
+        if tr.stats.starttime == start:
+            mixed[k] = tr.copy().resample(40.0)
+    before = [tr.copy() for tr in mixed]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", wf.MissingWaveformWarning)
+        out = wf.correlation_differential_times(noisy, mixed)
+    assert [tr.stats.sampling_rate for tr in mixed] == [
+        tr.stats.sampling_rate for tr in before
+    ]
+    assert all(
+        np.array_equal(a.data, b.data) for a, b in zip(mixed, before, strict=True)
+    )
+    truth = catalog_differential_times(exact)
+    assert len(out) == len(truth)
+    m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
+    mixed_rows = (m["event_id_1"] == first) | (m["event_id_2"] == first)
+    assert mixed_rows.sum() > 10
+    # within a tenth of a 40 Hz sample
+    assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.0025
+    assert (m.loc[mixed_rows, "cc"] > 0.9).all()
+
+
 def test_missing_stations_are_counted_apart_from_missing_event_traces():
     """A station with no trace in the stream (not downloaded) and a station
     without the traces of one event: two counts in one warning, the first

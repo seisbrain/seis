@@ -27,6 +27,7 @@ from seis.core._traces import split_traces
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 from seis.source._warnings import (
+    ClippedWarning,
     EnergyFailedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
@@ -35,7 +36,16 @@ from seis.source._warnings import (
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
 
-DEFAULTS = Defaults({k: v for k, v in _src.DEFAULTS.items() if k != "phase"})
+#: Samples at a record's largest or smallest value that make it
+#: flat-topped (clipped): the default ``clip_samples``.
+CLIP_SAMPLES = 10
+
+DEFAULTS = Defaults(
+    {
+        **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
+        "clip_samples": CLIP_SAMPLES,
+    }
+)
 """
 Defaults of the parameters left ``None``, from the Rust binding: the
 windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
@@ -47,8 +57,10 @@ m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
 ``mw_variability``, ``max_misfit``, ``energy_freq_min``,
 ``energy_freq_max`` in Hz), the averages (``n_iqr``) and local
-magnitudes (``distance_correction``, ``ml_window_length`` in s).
-``phase`` is the default phase of `spectra()`.
+magnitudes (``distance_correction``, ``ml_window_length`` in s), and
+``clip_samples``, the samples at the extreme that make a record
+flat-topped (`clipped_traces()`). ``phase`` is the default phase of
+`spectra()`.
 """
 
 PHASE = "S"
@@ -160,6 +172,104 @@ def _elementwise(function, *arrays):
 def _trace_inputs(traces: list[Trace]) -> tuple[list[np.ndarray], np.ndarray]:
     return [C.data(tr) for tr in traces], np.array(
         [tr.stats.sampling_rate for tr in traces], dtype=np.float64
+    )
+
+
+def _clip_samples(value) -> int:
+    """``clip_samples`` checked: an integer of at least 0 (0: no check)."""
+    value = DEFAULTS.value("clip_samples", value)
+    if isinstance(value, bool) or not isinstance(value, int | np.integer) or value < 0:
+        raise ValueError(f"clip_samples must be an integer >= 0, not {value!r}")
+    return int(value)
+
+
+def _flat_samples(data: np.ndarray) -> int:
+    """
+    The samples of ``data`` at its largest value or at its smallest
+    (within 1e-9 of the peak, for records scaled by a gain), whichever are
+    more; 0 for a constant record or one with non-finite samples only.
+    """
+    data = data[np.isfinite(data)]
+    if not len(data):
+        return 0
+    hi, lo = data.max(), data.min()
+    if hi == lo:  # a dead (constant) record is not clipped
+        return 0
+    tol = 1e-9 * max(abs(hi), abs(lo))
+    return int(max((data >= hi - tol).sum(), (data <= lo + tol).sum()))
+
+
+def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
+    aw.warn_events(
+        ClippedWarning,
+        f"flat-topped (at least {clip_samples} samples at their largest or "
+        f"smallest value: clipped?) left out{what}",
+        names,
+        noun="record(s)",
+    )
+
+
+def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
+    """
+    Find flat-topped (clipped) records.
+
+    A digitizer that saturates repeats its full-scale value, so a clipped
+    record has many samples at its largest or smallest value, where an
+    unclipped one has one or a few. Run it on the raw records (counts):
+    removing the response (a deconvolution with a high-pass) bends the
+    flat tops, so response-removed records hide most clipping.
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Records, best the raw counts.
+    clip_samples : int, default 10
+        Samples at the largest or the smallest value that make a record
+        clipped (`DEFAULTS`); 0 marks none.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per trace (a trace with gaps per segment): ``network``,
+        ``station``, ``location``, ``channel``, ``starttime``,
+        ``flat_samples`` (samples at the largest value, or at the
+        smallest, whichever are more) and ``clipped``.
+
+    Notes
+    -----
+    A record of a few counts (a quiet channel) can also sit at its
+    extreme for many samples. `spectra()` and `wood_anderson()` apply the
+    same test to the records they are given and leave the flat-topped
+    ones out with a `ClippedWarning`. SourceSpec detects clipping from
+    the shape of the amplitude distribution instead (About source
+    parameters).
+
+    Examples
+    --------
+    ```python
+    import seis.source as asrc
+    from seis import examples
+
+    data = examples.make_source(n_events=1, n_stations=2)
+    table = asrc.clipped_traces(data.stream)
+    keep = [tr for tr, bad in zip(data.stream, table.clipped) if not bad]
+    ```
+    """
+    n = _clip_samples(clip_samples)
+    traces = split_traces(stream)
+    flat = [_flat_samples(C.data(tr)) for tr in traces]
+    return pd.DataFrame(
+        {
+            "network": pd.array([tr.stats.network for tr in traces], dtype="str"),
+            "station": pd.array([tr.stats.station for tr in traces], dtype="str"),
+            "location": pd.array([tr.stats.location for tr in traces], dtype="str"),
+            "channel": pd.array([tr.stats.channel for tr in traces], dtype="str"),
+            "starttime": pd.to_datetime(
+                [tr.stats.starttime.ns for tr in traces], unit="ns"
+            ),
+            "flat_samples": np.array(flat, dtype=np.int64),
+            "clipped": np.array([n > 0 and f >= n for f in flat], dtype=bool),
+        }
     )
 
 
@@ -610,6 +720,7 @@ def spectra(
     freq_min=None,
     freq_max=None,
     motion=None,
+    clip_samples=None,
     **kwargs,
 ) -> xr.Dataset:
     """
@@ -630,6 +741,9 @@ def spectra(
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
     ``stream.select()`` first (SourceSpec's default combines all three).
+    An instrument with a flat-topped (clipped) signal window is left out
+    with a `ClippedWarning` (`clipped_traces()`; check the raw records
+    too, as removing the response hides most clipping).
 
     Parameters
     ----------
@@ -655,6 +769,9 @@ def spectra(
     motion : str, optional
         The stream's ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
+    clip_samples : int, optional
+        Samples at the largest or smallest value of a signal window that
+        make it clipped (default 10; 0: no check).
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -696,11 +813,14 @@ def spectra(
     noise_pre = _positive(
         "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time), zero=True
     )
+    clip = _clip_samples(clip_samples)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     traces = split_traces(stream)
     rows = _spectra_rows(tables, traces, phase, window_length, pre, noise_pre)
     data, rates = _trace_inputs(traces)
+    if clip:
+        rows = _unclipped(rows, data, rates, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     out = _src.spectra(
         data,
@@ -714,6 +834,28 @@ def spectra(
         **params,
     )
     return _spectra_dataset(rows, out, phase)
+
+
+def _unclipped(rows: list[dict], data, rates, clip: int) -> list[dict]:
+    """
+    The rows of `spectra()` without the instruments (groups) of which a
+    channel's signal window is flat-topped, with one `ClippedWarning`;
+    the groups renumbered.
+    """
+    clipped, names = set(), []
+    for r in rows:
+        d, rate = data[r["trace"]], rates[r["trace"]]
+        start, end = (round(t * rate) for t in r["relative"][:2])
+        if _flat_samples(d[max(start, 0) : max(end + 1, 0)]) >= clip:
+            clipped.add(r["group"])
+            names.append(
+                f"{r['event_id']}:{r['network']}.{r['station']}."
+                f"{r['location']}.{r['channel']}"
+            )
+    _warn_clipped(names, clip, " with their instrument's other channels")
+    kept = [r for r in rows if r["group"] not in clipped]
+    groups = {g: k for k, g in enumerate(dict.fromkeys(r["group"] for r in kept))}
+    return [dict(r, group=groups[r["group"]]) for r in kept]
 
 
 def _spectra_dataset(rows, out, phase) -> xr.Dataset:
@@ -1698,7 +1840,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 # --------------------------------------------------------- local magnitude
 
 
-def wood_anderson(stream, *, motion=None) -> SeisStream:
+def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -1715,14 +1857,28 @@ def wood_anderson(stream, *, motion=None) -> SeisStream:
     motion : str, optional
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).
+    clip_samples : int, optional
+        Samples at the largest or smallest value that make a trace
+        clipped (default 10; 0: no check).
 
     Returns
     -------
     seis.Stream
         New traces of Wood-Anderson displacement (m), the stats copied.
+        Flat-topped (clipped) traces are left out with a
+        `ClippedWarning` (`clipped_traces()`; check the raw records too,
+        as removing the response hides most clipping), so
+        `local_magnitudes()` uses none.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
+    clip = _clip_samples(clip_samples)
     traces = split_traces(stream)
+    if clip:
+        flat = [_flat_samples(C.data(tr)) >= clip for tr in traces]
+        _warn_clipped(
+            [tr.id for tr, bad in zip(traces, flat, strict=True) if bad], clip, ""
+        )
+        traces = [tr for tr, bad in zip(traces, flat, strict=True) if not bad]
     data, rates = _trace_inputs(traces)
     out = _src.wood_anderson(data, rates, **params)
     return SeisStream(

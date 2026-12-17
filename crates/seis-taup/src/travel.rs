@@ -66,7 +66,10 @@ impl Model {
         check_depth(source_depth, self.radius(), "source")?;
         check_depth(receiver_depth, self.radius(), "receiver")?;
         // (-0.0 is 0.0)
-        let key = ((source_depth + 0.0).to_bits(), (receiver_depth + 0.0).to_bits());
+        let key = (
+            (source_depth + 0.0).to_bits(),
+            (receiver_depth + 0.0).to_bits(),
+        );
         {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(k) = cache.iter().position(|(c, _)| *c == key) {
@@ -142,7 +145,11 @@ pub fn builtin(name: &str) -> Result<Arc<Model>> {
     if let Some(m) = models.lock().unwrap_or_else(|e| e.into_inner()).get(key) {
         return Ok(Arc::clone(m));
     }
-    let profile = if nd { parse_nd(text)? } else { parse_tvel(text)? };
+    let profile = if nd {
+        parse_nd(text)?
+    } else {
+        parse_tvel(text)?
+    };
     let model = Arc::new(Model::from_profile(key, &profile)?);
     let mut map = models.lock().unwrap_or_else(|e| e.into_inner());
     Ok(Arc::clone(map.entry(key).or_insert(model)))
@@ -182,14 +189,35 @@ pub fn phase_names<S: AsRef<str>>(list: &[S]) -> Vec<String> {
         }
         if ["ttbasic", "ttall"].contains(&l) {
             add(&[
-                "ScP", "SKP", "SKIKP", "PKKP", "PKIKKIKP", "SKKP", "SKIKKIKP", "PP", "PKPPKP",
+                "ScP",
+                "SKP",
+                "SKIKP",
+                "PKKP",
+                "PKIKKIKP",
+                "SKKP",
+                "SKIKKIKP",
+                "PP",
+                "PKPPKP",
                 "PKIKPPKIKP",
             ]);
         }
         if l == "ttall" {
             add(&[
-                "SKiKP", "PP", "ScS", "PcS", "PKS", "PKIKS", "PKKS", "PKIKKIKS", "SKKS",
-                "SKIKKIKS", "SKSSKS", "SKIKSSKIKS", "SS", "SP", "PS",
+                "SKiKP",
+                "PP",
+                "ScS",
+                "PcS",
+                "PKS",
+                "PKIKS",
+                "PKKS",
+                "PKIKKIKS",
+                "SKKS",
+                "SKIKKIKS",
+                "SKSSKS",
+                "SKIKSSKIKS",
+                "SS",
+                "SP",
+                "PS",
             ]);
         }
     }
@@ -252,7 +280,9 @@ pub fn travel_times(
         ));
     }
     if let Some(d) = distance.iter().find(|d| !d.is_finite()) {
-        return Err(TaupError::Input(format!("distance must be finite, not {d}")));
+        return Err(TaupError::Input(format!(
+            "distance must be finite, not {d}"
+        )));
     }
     let names = phase_names(names);
     for name in &names {
@@ -273,7 +303,11 @@ pub fn travel_times(
         .par_iter()
         .map(|&(s, r)| model.phases(&names, s, r))
         .collect::<Result<_>>()?;
-    let phase_index: HashMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+    let phase_index: HashMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
     let per: Vec<Vec<(usize, crate::phase::Arrival, &str)>> = (0..n)
         .into_par_iter()
         .map(|k| {
@@ -361,7 +395,9 @@ pub fn first_arrivals(
     names: &[String],
 ) -> Result<FirstArrivals> {
     if let Some(d) = distance.iter().find(|d| !d.is_finite()) {
-        return Err(TaupError::Input(format!("distance must be finite, not {d}")));
+        return Err(TaupError::Input(format!(
+            "distance must be finite, not {d}"
+        )));
     }
     let names = phase_names(names);
     for name in &names {

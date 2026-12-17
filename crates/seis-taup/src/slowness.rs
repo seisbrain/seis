@@ -85,12 +85,20 @@ pub(crate) fn pymin(a: f64, b: f64) -> f64 {
 
 /// `numpy.minimum`: NaN if either is NaN.
 fn np_minimum(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.min(b)
+    }
 }
 
 /// `numpy.maximum`: NaN if either is NaN.
 fn np_maximum(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
 }
 
 /// The slowness layer of a velocity layer (`create_from_vlayer`).
@@ -398,7 +406,12 @@ impl SlownessModel {
 
     /// The high-slowness zone containing `depth` for ray parameter
     /// `ray_param` (`depth_in_high_slowness`).
-    pub fn depth_in_high_slowness(&self, depth: f64, ray_param: f64, wave: Wave) -> Option<DepthRange> {
+    pub fn depth_in_high_slowness(
+        &self,
+        depth: f64,
+        ray_param: f64,
+        wave: Wave,
+    ) -> Option<DepthRange> {
         self.high_slowness(wave).iter().copied().find(|r| {
             r.top_depth <= depth
                 && depth <= r.bot_depth
@@ -509,7 +522,8 @@ impl SlownessModel {
                 from_velocity_layer(&curr_v, Wave::S, r)
             };
             if prev_s.bot_p != curr_s.top_p || prev_p.bot_p != curr_p.top_p {
-                self.critical_depths.push(critical(curr_s.top_depth, layer_num));
+                self.critical_depths
+                    .push(critical(curr_s.top_depth, layer_num));
                 if in_hsz_s && curr_s.top_p < min_s {
                     hsz_s.bot_depth = curr_s.top_depth;
                     self.high_slowness_s.push(hsz_s);
@@ -537,7 +551,8 @@ impl SlownessModel {
             } else if (prev_s.top_p - prev_s.bot_p) * (prev_s.bot_p - curr_s.bot_p) < 0.0
                 || (prev_p.top_p - prev_p.bot_p) * (prev_p.bot_p - curr_p.bot_p) < 0.0
             {
-                self.critical_depths.push(critical(curr_s.top_depth, layer_num));
+                self.critical_depths
+                    .push(critical(curr_s.top_depth, layer_num));
                 if !in_hsz_p && curr_p.top_p < curr_p.bot_p {
                     in_hsz_p = true;
                     hsz_p = DepthRange::top(curr_p.top_depth, min_p);
@@ -548,7 +563,8 @@ impl SlownessModel {
                 }
             }
             if in_hsz_p && curr_p.bot_p < min_p {
-                hsz_p.bot_depth = self.find_depth_from_layers(min_p, layer_num, layer_num, Wave::P)?;
+                hsz_p.bot_depth =
+                    self.find_depth_from_layers(min_p, layer_num, layer_num, Wave::P)?;
                 self.high_slowness_p.push(hsz_p);
                 in_hsz_p = false;
             }
@@ -589,7 +605,13 @@ impl SlownessModel {
 
     /// The depth of slowness `p` between two velocity layers
     /// (`find_depth_from_layers`).
-    fn find_depth_from_layers(&self, p: f64, top_layer: usize, bot_layer: usize, wave: Wave) -> Result<f64> {
+    fn find_depth_from_layers(
+        &self,
+        p: f64,
+        top_layer: usize,
+        bot_layer: usize,
+        wave: Wave,
+    ) -> Result<f64> {
         if top_layer > bot_layer {
             return slowness_err("find_depth: no layers to search");
         }
@@ -633,10 +655,16 @@ impl SlownessModel {
         let v = Arc::clone(&self.v_mod);
         let r = self.radius;
         let allow_s = self.sampling.allow_inner_core_s;
-        let mut p_layers: Vec<SlownessLayer> =
-            v.layers.iter().map(|l| from_velocity_layer(l, Wave::P, r)).collect();
-        let mut s_layers: Vec<SlownessLayer> =
-            v.layers.iter().map(|l| from_velocity_layer(l, Wave::S, r)).collect();
+        let mut p_layers: Vec<SlownessLayer> = v
+            .layers
+            .iter()
+            .map(|l| from_velocity_layer(l, Wave::P, r))
+            .collect();
+        let mut s_layers: Vec<SlownessLayer> = v
+            .layers
+            .iter()
+            .map(|l| from_velocity_layer(l, Wave::S, r))
+            .collect();
         for (k, l) in v.layers.iter().enumerate() {
             if self.depth_in_fluid(l.top_depth) || (!allow_s && l.top_depth >= v.iocb_depth) {
                 s_layers[k] = p_layers[k];
@@ -652,8 +680,16 @@ impl SlownessModel {
                 if above.bot_vp != below.top_vp
                     || (above.bot_vs != below.top_vs && (allow_s || below.top_depth < v.iocb_depth))
                 {
-                    let top_s = if above.bot_vs == 0.0 { above.bot_vp } else { above.bot_vs };
-                    let bot_s = if below.top_vs == 0.0 { below.top_vp } else { below.top_vs };
+                    let top_s = if above.bot_vs == 0.0 {
+                        above.bot_vp
+                    } else {
+                        above.bot_vs
+                    };
+                    let bot_s = if below.top_vs == 0.0 {
+                        below.top_vp
+                    } else {
+                        below.top_vs
+                    };
                     let d = above.bot_depth;
                     let zl = VelocityLayer {
                         top_depth: d,
@@ -665,7 +701,9 @@ impl SlownessModel {
                     };
                     let pl = from_velocity_layer(&zl, Wave::P, r);
                     let mut sl = from_velocity_layer(&zl, Wave::S, r);
-                    if (above.bot_vs == 0.0 && below.top_vs == 0.0) || (!allow_s && d >= v.iocb_depth) {
+                    if (above.bot_vs == 0.0 && below.top_vs == 0.0)
+                        || (!allow_s && d >= v.iocb_depth)
+                    {
                         sl = pl;
                     }
                     new_p.push(pl);
@@ -691,10 +729,9 @@ impl SlownessModel {
                     && (l.top_p - zone.ray_param) * (zone.ray_param - l.bot_p) < 0.0
                 {
                     k += 1;
-                    l = *self
-                        .layers(wave)
-                        .get(k)
-                        .ok_or_else(|| TaupError::Slowness("high-slowness zone past the model".into()))?;
+                    l = *self.layers(wave).get(k).ok_or_else(|| {
+                        TaupError::Slowness("high-slowness zone past the model".into())
+                    })?;
                 }
                 if zone.ray_param != l.bot_p {
                     self.add_slowness(zone.ray_param, wave)?;
@@ -738,7 +775,11 @@ impl SlownessModel {
             let nonzero = l.top_depth != l.bot_depth;
             let above = self.v_mod.evaluate_above(l.bot_depth, wave)?;
             let below = self.v_mod.evaluate_below(l.top_depth, wave)?;
-            let (tv, bv) = if nonzero { (below, above) } else { (above, below) };
+            let (tv, bv) = if nonzero {
+                (below, above)
+            } else {
+                (above, below)
+            };
             if wave == Wave::S {
                 if tv == 0.0 {
                     continue;
@@ -805,7 +846,8 @@ impl SlownessModel {
                     value: split[m].3,
                 });
             }
-            let mut inserts: Vec<(usize, SlownessLayer)> = pairs.iter().map(|&(j, m)| (j, split[m].2)).collect();
+            let mut inserts: Vec<(usize, SlownessLayer)> =
+                pairs.iter().map(|&(j, m)| (j, split[m].2)).collect();
             inserts.sort_by_key(|x| x.0);
             let mut out = Vec::with_capacity(written.len() + inserts.len());
             let mut it = inserts.into_iter().peekable();
@@ -893,7 +935,8 @@ impl SlownessModel {
                     let depth = l.top_depth + j as f64 * step;
                     let mut vel = v.evaluate_above(depth, wave)?;
                     if wave == Wave::S
-                        && (vel == 0.0 || (!self.sampling.allow_inner_core_s && depth >= v.iocb_depth))
+                        && (vel == 0.0
+                            || (!self.sampling.allow_inner_core_s && depth >= v.iocb_depth))
                     {
                         vel = v.evaluate_above(depth, Wave::P)?;
                     }
@@ -932,8 +975,12 @@ impl SlownessModel {
                 let mut prev_s_layer = s_layer;
                 s_layer = self.view(wave, j);
                 let sl = s_layer.value;
-                if self.depth_in_high_slowness(sl.bot_depth, sl.bot_p, wave).is_none()
-                    && self.depth_in_high_slowness(sl.top_depth, sl.top_p, wave).is_none()
+                if self
+                    .depth_in_high_slowness(sl.bot_depth, sl.bot_p, wave)
+                    .is_none()
+                    && self
+                        .depth_in_high_slowness(sl.top_depth, sl.top_p, wave)
+                        .is_none()
                 {
                     if is_curr_ok && curr_td.is_some() {
                         prev_prev = if is_prev_ok { prev_td } else { None };
@@ -973,7 +1020,8 @@ impl SlownessModel {
                         let split_time = all_but.time + 2.0 * just.time;
                         let split_dist = all_but.dist + 2.0 * just.dist;
                         let diff = curr.time
-                            - ((split_time - prev.time) * ((curr.dist - prev.dist) / (split_dist - prev.dist))
+                            - ((split_time - prev.time)
+                                * ((curr.dist - prev.dist) / (split_dist - prev.dist))
                                 + prev.time);
                         if diff.abs() > s.max_interp_error {
                             let p1 = (prev_s_layer.value.top_p + prev_s_layer.value.bot_p) / 2.0;
@@ -1037,14 +1085,25 @@ impl SlownessModel {
     /// `k` of `wave` (`layer_time_dist`), half of a round trip. A ray
     /// turning in the layer (allowed without `check`) turns at the depth
     /// of `p`.
-    pub(crate) fn layer_time_dist(&self, p: f64, k: usize, wave: Wave, check: bool, allow_turn: bool) -> Result<TimeDist> {
+    pub(crate) fn layer_time_dist(
+        &self,
+        p: f64,
+        k: usize,
+        wave: Wave,
+        check: bool,
+        allow_turn: bool,
+    ) -> Result<TimeDist> {
         let mut l = self.layers(wave)[k];
         if check {
             if !allow_turn && p > np_minimum(l.top_p, l.bot_p) {
-                return slowness_err(format!("ray turns in the middle of this layer! layer_num = {k}"));
+                return slowness_err(format!(
+                    "ray turns in the middle of this layer! layer_num = {k}"
+                ));
             }
             if p > l.top_p {
-                return slowness_err("ray cannot propagate within this layer, given ray param too large");
+                return slowness_err(
+                    "ray cannot propagate within this layer, given ray param too large",
+                );
             }
         }
         if p < 0.0 {
@@ -1056,7 +1115,9 @@ impl SlownessModel {
             l.bot_depth = turn;
         }
         if check && p > np_maximum(l.top_p, l.bot_p) {
-            return slowness_err("ray cannot propagate within this layer, given ray param too large");
+            return slowness_err(
+                "ray cannot propagate within this layer, given ray param too large",
+            );
         }
         if l.top_depth == l.bot_depth {
             return Ok(TimeDist::default());
@@ -1132,7 +1193,9 @@ impl SlownessModel {
                 if z.top_depth >= z.bot_depth {
                     return slowness_err("high slowness zone has zero or negative thickness");
                 }
-                if z.top_depth < prev || (z.top_depth == prev && !self.v_mod.is_discontinuity(z.top_depth)) {
+                if z.top_depth < prev
+                    || (z.top_depth == prev && !self.v_mod.is_discontinuity(z.top_depth))
+                {
                     return slowness_err("high slowness zone overlaps previous zone");
                 }
                 prev = z.bot_depth;
@@ -1236,8 +1299,14 @@ impl SlownessModel {
                 Wave::P => &mut out.p_layers,
                 Wave::S => &mut out.s_layers,
             };
-            layers[k] = SlownessLayer { top_depth: depth, ..l };
-            layers[k - 1] = SlownessLayer { bot_depth: depth, ..above };
+            layers[k] = SlownessLayer {
+                top_depth: depth,
+                ..l
+            };
+            layers[k - 1] = SlownessLayer {
+                bot_depth: depth,
+                ..above
+            };
             return Ok((out, false, true, above.bot_p));
         }
         if (depth - l.bot_depth).abs() < 0.000001 && k + 1 < self.layers(wave).len() {
@@ -1246,8 +1315,14 @@ impl SlownessModel {
                 Wave::P => &mut out.p_layers,
                 Wave::S => &mut out.s_layers,
             };
-            layers[k] = SlownessLayer { bot_depth: depth, ..l };
-            layers[k + 1] = SlownessLayer { top_depth: depth, ..below };
+            layers[k] = SlownessLayer {
+                bot_depth: depth,
+                ..l
+            };
+            layers[k + 1] = SlownessLayer {
+                top_depth: depth,
+                ..below
+            };
             return Ok((out, false, true, below.bot_p));
         }
         let p = evaluate_at_bullen(&l, depth, self.radius)?;

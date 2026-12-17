@@ -67,7 +67,8 @@ impl TauBranch {
         if top.top_depth != b.top_depth || bot.bot_depth != b.bot_depth {
             if top.top_depth != b.top_depth && (top.top_depth - b.top_depth).abs() < 0.000001 {
                 b.top_depth = top.top_depth;
-            } else if bot.bot_depth != b.bot_depth && (bot.bot_depth - b.bot_depth).abs() < 0.000001 {
+            } else if bot.bot_depth != b.bot_depth && (bot.bot_depth - b.bot_depth).abs() < 0.000001
+            {
                 b.bot_depth = bot.bot_depth;
             } else {
                 return tau_err(format!(
@@ -136,7 +137,9 @@ impl TauBranch {
         let top_num = s_mod.layer_number_below(self.top_depth, self.wave)?;
         let bot_num = s_mod.layer_number_above(self.bot_depth, self.wave)?;
         let layers = s_mod.layers(self.wave);
-        if layers[top_num].top_depth != self.top_depth || layers[bot_num].bot_depth != self.bot_depth {
+        if layers[top_num].top_depth != self.top_depth
+            || layers[bot_num].bot_depth != self.bot_depth
+        {
             return tau_err("branch depths not compatible with the slowness sampling");
         }
         Ok((top_num, bot_num))
@@ -200,9 +203,9 @@ impl TauBranch {
         let mut bot_num = s_mod.layer_number_below(self.bot_depth, wave)?;
         let mut bot = layers[bot_num];
         if bot.top_depth == self.bot_depth && bot.bot_depth > self.bot_depth {
-            bot_num = bot_num
-                .checked_sub(1)
-                .ok_or_else(|| crate::error::TaupError::Tau("no layer above the branch bottom".into()))?;
+            bot_num = bot_num.checked_sub(1).ok_or_else(|| {
+                crate::error::TaupError::Tau("no layer above the branch bottom".into())
+            })?;
             bot = layers[bot_num];
         }
         if layers[top_num].top_depth != top_branch.bot_depth || bot.bot_depth != self.bot_depth {
@@ -222,7 +225,11 @@ impl TauBranch {
         out.max_ray_param = top_branch.min_ray_param;
         out.min_turn_ray_param = self.min_turn_ray_param;
         out.min_ray_param = self.min_ray_param;
-        let index_s = if index_s != -1 && index_s != index_p { index_s } else { -1 };
+        let index_s = if index_s != -1 && index_s != index_p {
+            index_s
+        } else {
+            -1
+        };
         let mut new: Vec<(usize, TimeDist, f64)> = vec![];
         for idx in [index_p, index_s] {
             if idx != -1 {

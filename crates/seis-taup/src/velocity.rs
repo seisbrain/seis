@@ -68,9 +68,8 @@ fn numbers(fields: &[&str], line_no: usize) -> Result<Vec<f64>> {
     fields
         .iter()
         .map(|f| {
-            f.parse::<f64>().map_err(|_| {
-                TaupError::Parse(format!("line {line_no}: {f:?} is not a number"))
-            })
+            f.parse::<f64>()
+                .map_err(|_| TaupError::Parse(format!("line {line_no}: {f:?} is not a number")))
         })
         .collect()
 }
@@ -189,14 +188,19 @@ pub fn check_points(p: &Profile) -> Result<()> {
         ));
     }
     let extra = [&p.density, &p.qp, &p.qs];
-    if extra.iter().any(|c| c.as_ref().is_some_and(|c| c.len() != n)) {
+    if extra
+        .iter()
+        .any(|c| c.as_ref().is_some_and(|c| c.len() != n))
+    {
         return Err(TaupError::Parse(
             "every column must have a value at every point".into(),
         ));
     }
     let all = p.depth.iter().chain(&p.vp).chain(&p.vs);
     if all.clone().any(|v| !v.is_finite()) {
-        return Err(TaupError::Parse("depths and velocities must be finite".into()));
+        return Err(TaupError::Parse(
+            "depths and velocities must be finite".into(),
+        ));
     }
     if p.depth[0] != 0.0 {
         return Err(TaupError::Parse(format!(
@@ -322,7 +326,10 @@ impl VelocityModel {
     pub fn validate(&self) -> Result<()> {
         let bad = |m: String| Err(TaupError::Model(m));
         if self.radius <= 0.0 {
-            return bad(format!("radius of the planet is not positive: {}", self.radius));
+            return bad(format!(
+                "radius of the planet is not positive: {}",
+                self.radius
+            ));
         }
         if self.moho_depth < 0.0 {
             return bad(format!("moho depth is negative: {}", self.moho_depth));

@@ -61,7 +61,11 @@ pub(crate) fn brentq<E>(
                 -fcur * (fblk * dblk - fpre * dpre) / (dblk * dpre * (fblk - fpre))
             };
             let bound = 3.0 * sbis.abs() - delta;
-            let lim = if spre.abs() < bound { spre.abs() } else { bound };
+            let lim = if spre.abs() < bound {
+                spre.abs()
+            } else {
+                bound
+            };
             if 2.0 * stry.abs() < lim {
                 spre = scur;
                 scur = stry;
@@ -108,9 +112,30 @@ mod tests {
 
     #[test]
     fn errors_end_the_search() {
-        let r = brentq(|x: f64| if x > 0.5 { Err("no") } else { Ok(x) }, 0.0, 1.0, 1e-3, 10);
+        // both ends are evaluated first, as SciPy does
+        let r = brentq(
+            |x: f64| if x > 0.5 && x < 1.0 { Err("no") } else { Ok(x) },
+            0.0,
+            1.0,
+            1e-3,
+            10,
+        );
         assert_eq!(r, Ok(Some(0.0)));
-        let r = brentq(|x: f64| if x == 1.0 { Err("no") } else { Ok(x - 0.5) }, 0.0, 1.0, 1e-3, 10);
+        let r = brentq(
+            |x: f64| if x > 0.9 { Err("no") } else { Ok(x) },
+            0.0,
+            1.0,
+            1e-3,
+            10,
+        );
+        assert_eq!(r, Err("no"));
+        let r = brentq(
+            |x: f64| if x == 1.0 { Err("no") } else { Ok(x - 0.5) },
+            0.0,
+            1.0,
+            1e-3,
+            10,
+        );
         assert_eq!(r, Err("no"));
     }
 }

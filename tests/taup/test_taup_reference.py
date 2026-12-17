@@ -99,6 +99,7 @@ def _assert_same(ours, theirs, where):
             assert abs(x.purist_dist - y.purist_dist) <= 1e-12, (where, name)
 
 
+@pytest.mark.filterwarnings("ignore::seis.taup.PhaseSkippedWarning")
 @pytest.mark.parametrize(
     ("name", "phases", "sources", "receivers"),
     [

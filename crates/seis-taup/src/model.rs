@@ -159,7 +159,9 @@ impl TauModel {
             return tau_err("cannot depth correct a model that is not for a surface source");
         }
         if depth > self.radius {
-            return tau_err("cannot depth correct to a source deeper than the radius of the planet");
+            return tau_err(
+                "cannot depth correct to a source deeper than the radius of the planet",
+            );
         }
         let mut m = self.split_branch(depth)?;
         m.source_depth = depth;
@@ -224,7 +226,14 @@ impl TauModel {
                 out[w].push(b);
             }
             let orig = &old[split];
-            let top = TauBranch::create(&s_mod, orig.top_depth, depth, wave, orig.max_ray_param, &ray_params)?;
+            let top = TauBranch::create(
+                &s_mod,
+                orig.top_depth,
+                depth,
+                wave,
+                orig.max_ray_param,
+                &ray_params,
+            )?;
             let bot = orig.difference(&top, index_p, index_s, &s_mod, &ray_params)?;
             out[w].push(top);
             out[w].push(bot);

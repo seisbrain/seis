@@ -98,12 +98,20 @@ pub fn tokenize(name: &str) -> Result<Vec<String>> {
     };
     // `\.?\d+\.?\d*` at j: the end of the match, if any
     let number = |j: usize| -> Option<usize> {
-        let k = if j < b.len() && b[j] == b'.' { j + 1 } else { j };
+        let k = if j < b.len() && b[j] == b'.' {
+            j + 1
+        } else {
+            j
+        };
         let e = digits(k);
         if e == k {
             return None;
         }
-        let e = if e < b.len() && b[e] == b'.' { e + 1 } else { e };
+        let e = if e < b.len() && b[e] == b'.' {
+            e + 1
+        } else {
+            e
+        };
         Some(digits(e))
     };
     // `\.?\d+\.?\d*kmps` at j: a shorter number never ends before a `k`,
@@ -189,7 +197,11 @@ fn valid_number(s: &[u8]) -> bool {
 
 /// The number of a numeric leg (Python's `float`).
 fn leg_number(s: &str) -> Option<f64> {
-    if valid_number(s.as_bytes()) { s.parse().ok() } else { None }
+    if valid_number(s.as_bytes()) {
+        s.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// The branch whose top is the discontinuity closest to the depth of a
@@ -206,7 +218,8 @@ fn closest_branch_to_depth(tm: &TauModel, depth: &str) -> Result<isize> {
     let mut branch = -1;
     let mut best = 1e300;
     for (i, b) in tm.p_branches.iter().enumerate() {
-        if (d - b.top_depth).abs() < best && !tm.no_discon_depths.iter().any(|&x| x == b.top_depth) {
+        if (d - b.top_depth).abs() < best && !tm.no_discon_depths.iter().any(|&x| x == b.top_depth)
+        {
             branch = i as isize;
             best = (d - b.top_depth).abs();
         }
@@ -306,7 +319,10 @@ impl SeismicPhase {
             if starts(leg, &['v', '^']) {
                 let k = idx(closest_branch_to_depth(tm, &leg[1..])?, tm.n_branches())?;
                 out.push(first(leg));
-                out.push_str(&format!("{}", tm.p_branches[k].top_depth.round_ties_even() as i64));
+                out.push_str(&format!(
+                    "{}",
+                    tm.p_branches[k].top_depth.round_ties_even() as i64
+                ));
             } else if leg_number(leg).is_some() {
                 let k = idx(closest_branch_to_depth(tm, leg)?, tm.n_branches())?;
                 out.push_str(&py_float(tm.p_branches[k].top_depth));
@@ -330,14 +346,18 @@ impl SeismicPhase {
     fn parse_name(&mut self) -> Result<()> {
         let tm = Arc::clone(&self.tm);
         let legs = self.legs.clone();
-        let unknown = |a: &str, b: &str| tau_err(format!("phase not recognized: {a} followed by {b}"));
+        let unknown =
+            |a: &str, b: &str| tau_err(format!("phase not recognized: {a} followed by {b}"));
         let mut current_leg: &str = &legs[0];
         let mut next_leg: &str = current_leg;
         if self.is_kmps() {
             return Ok(());
         }
         if self.canonical.contains('J') && !tm.s_mod.sampling.allow_inner_core_s {
-            return tau_err(format!("J phases are not created for this model: {}", self.name));
+            return tau_err(format!(
+                "J phases are not created for this model: {}",
+                self.name
+            ));
         }
         let mut is_p;
         if ["p", "k", "I"].contains(&current_leg) || starts(current_leg, &['P', 'K']) {
@@ -368,7 +388,8 @@ impl SeismicPhase {
             let s_mod = &tm.s_mod;
             let k = s_mod.layer_number_above(tm.source_depth, wave)?;
             self.max_ray_param = s_mod.layers(wave)[k].bot_p;
-            if let Some(r) = s_mod.depth_in_high_slowness(tm.source_depth, self.max_ray_param, wave) {
+            if let Some(r) = s_mod.depth_in_high_slowness(tm.source_depth, self.max_ray_param, wave)
+            {
                 self.max_ray_param = pymin(self.max_ray_param, r.ray_param);
             }
             if tm.source_branch != 0 {
@@ -506,7 +527,11 @@ impl SeismicPhase {
                         self.add_to_branch(self.current_branch, cmb - 1, is_p, end_action)?;
                     }
                     end_action = Action::ReflectUnderside;
-                    let to = if next_leg == "END" { upgoing_rec_branch } else { 0 };
+                    let to = if next_leg == "END" {
+                        upgoing_rec_branch
+                    } else {
+                        0
+                    };
                     self.add_to_branch(self.current_branch, to, is_p, end_action)?;
                 } else if nl0 == 'v' {
                     let d = closest_branch_to_depth(&tm, &next_leg[1..])?;
@@ -544,7 +569,10 @@ impl SeismicPhase {
                     self.add_to_branch(cb, cmb - 1, is_p, end_action)?;
                 } else if next_leg == "m" || (is_next_leg_depth && next_leg_depth < tm.cmb_depth) {
                     let d = closest_branch_to_depth(&tm, next_leg)?;
-                    if matches!(end_action, Action::Turn | Action::ReflectTopside | Action::TransUp) {
+                    if matches!(
+                        end_action,
+                        Action::Turn | Action::ReflectTopside | Action::TransUp
+                    ) {
                         if d > cb {
                             return unknown(current_leg, next_leg);
                         }
@@ -580,17 +608,25 @@ impl SeismicPhase {
                     let turn = self.br(cmb - 1, is_p)?.min_turn_ray_param;
                     if self.max_ray_param >= turn && turn >= self.min_ray_param {
                         if cb < cmb - 1
-                            || (cb == cmb - 1 && end_action != Action::Diffract && first(prev_leg) != 'K')
+                            || (cb == cmb - 1
+                                && end_action != Action::Diffract
+                                && first(prev_leg) != 'K')
                         {
                             end_action = Action::Diffract;
                             self.add_to_branch(cb, cmb - 1, is_p, end_action)?;
                         }
-                        self.head_or_diffract_seq.push(self.branch_seq.len().wrapping_sub(1));
+                        self.head_or_diffract_seq
+                            .push(self.branch_seq.len().wrapping_sub(1));
                         self.max_ray_param = turn;
                         self.min_ray_param = turn;
                         if next_leg == "END" {
                             end_action = Action::ReflectUnderside;
-                            self.add_to_branch(self.current_branch, upgoing_rec_branch, is_p, end_action)?;
+                            self.add_to_branch(
+                                self.current_branch,
+                                upgoing_rec_branch,
+                                is_p,
+                                end_action,
+                            )?;
                         } else if nl0 == 'K' {
                             end_action = Action::TransDown;
                             self.current_branch += 1;
@@ -613,19 +649,30 @@ impl SeismicPhase {
                         end_action = Action::Turn;
                         self.add_to_branch(cb, moho - 1, is_p, end_action)?;
                         end_action = Action::ReflectUnderside;
-                        self.add_to_branch(self.current_branch, upgoing_rec_branch, is_p, end_action)?;
+                        self.add_to_branch(
+                            self.current_branch,
+                            upgoing_rec_branch,
+                            is_p,
+                            end_action,
+                        )?;
                     } else {
                         let top = self.br(moho, is_p)?.max_ray_param;
                         if self.max_ray_param >= top && top >= self.min_ray_param {
                             end_action = Action::Turn;
                             self.add_to_branch(cb, moho, is_p, end_action)?;
-                            self.head_or_diffract_seq.push(self.branch_seq.len().wrapping_sub(1));
+                            self.head_or_diffract_seq
+                                .push(self.branch_seq.len().wrapping_sub(1));
                             end_action = Action::TransUp;
                             self.add_to_branch(self.current_branch, moho, is_p, end_action)?;
                             self.min_ray_param = self.max_ray_param;
                             if next_leg == "END" {
                                 end_action = Action::ReflectUnderside;
-                                self.add_to_branch(self.current_branch, upgoing_rec_branch, is_p, end_action)?;
+                                self.add_to_branch(
+                                    self.current_branch,
+                                    upgoing_rec_branch,
+                                    is_p,
+                                    end_action,
+                                )?;
                             } else if nl0 == 'P' || nl0 == 'S' {
                                 end_action = Action::ReflectUnderside;
                                 self.add_to_branch(self.current_branch, 0, is_p, end_action)?;
@@ -644,7 +691,8 @@ impl SeismicPhase {
                     return Ok(());
                 }
                 if ["P", "S", "p", "s", "Pdiff", "Sdiff"].contains(&next_leg) {
-                    if ["P", "S", "Pdiff", "Sdiff", "K", "k", "Kdiff", "START"].contains(&prev_leg) {
+                    if ["P", "S", "Pdiff", "Sdiff", "K", "k", "Kdiff", "START"].contains(&prev_leg)
+                    {
                         end_action = Action::Turn;
                         self.add_to_branch(cb, iocb - 1, is_p, end_action)?;
                     }
@@ -677,7 +725,8 @@ impl SeismicPhase {
                         end_action = Action::Diffract;
                         self.add_to_branch(cb, iocb - 1, is_p, end_action)?;
                     }
-                    self.head_or_diffract_seq.push(self.branch_seq.len().wrapping_sub(1));
+                    self.head_or_diffract_seq
+                        .push(self.branch_seq.len().wrapping_sub(1));
                     self.max_ray_param = turn;
                     self.min_ray_param = turn;
                     if nl0 == 'K' {
@@ -761,14 +810,21 @@ impl SeismicPhase {
         Ok(())
     }
 
-    fn add_to_branch(&mut self, start: isize, mut end: isize, is_p: bool, action: Action) -> Result<()> {
+    fn add_to_branch(
+        &mut self,
+        start: isize,
+        mut end: isize,
+        is_p: bool,
+        action: Action,
+    ) -> Result<()> {
         let n = self.tm.n_branches() as isize;
         if end < 0 || end > n {
             return tau_err(format!("end branch outside range: {end}"));
         }
         let (offset, down) = match action {
             Action::Turn => {
-                self.min_ray_param = pymax(self.min_ray_param, self.br(end, is_p)?.min_turn_ray_param);
+                self.min_ray_param =
+                    pymax(self.min_ray_param, self.br(end, is_p)?.min_turn_ray_param);
                 let mut b = end;
                 while b >= start {
                     let top = self.br(b, is_p)?.top_depth;
@@ -777,7 +833,8 @@ impl SeismicPhase {
                         .s_mod
                         .depth_in_high_slowness(top, self.min_ray_param, Wave::of(is_p))
                         .is_some();
-                    let not_critical = b + 1 >= n || self.min_ray_param <= self.br(b + 1, is_p)?.max_ray_param;
+                    let not_critical =
+                        b + 1 >= n || self.min_ray_param <= self.br(b + 1, is_p)?.max_ray_param;
                     if in_hs && not_critical {
                         end = b - 1;
                         b -= 1;
@@ -792,7 +849,8 @@ impl SeismicPhase {
                 (0, false)
             }
             Action::ReflectTopside => {
-                self.max_ray_param = pymin(self.max_ray_param, self.br(end, is_p)?.min_turn_ray_param);
+                self.max_ray_param =
+                    pymin(self.max_ray_param, self.br(end, is_p)?.min_turn_ray_param);
                 (0, true)
             }
             Action::TransUp => {
@@ -804,7 +862,8 @@ impl SeismicPhase {
                 (1, true)
             }
             Action::Diffract => {
-                self.max_ray_param = pymin(self.max_ray_param, self.br(end, is_p)?.min_turn_ray_param);
+                self.max_ray_param =
+                    pymin(self.max_ray_param, self.br(end, is_p)?.min_turn_ray_param);
                 (0, true)
             }
         };
@@ -979,10 +1038,12 @@ impl SeismicPhase {
                     .ray_param
                     .iter()
                     .position(|&p| p == z.ray_param)
-                    .ok_or_else(|| TaupError::Tau("high-slowness ray parameter not sampled".into()))?;
-                let src = (imax + h)
-                    .checked_sub(offset)
-                    .ok_or_else(|| TaupError::Tau("high-slowness ray outside the branches".into()))?;
+                    .ok_or_else(|| {
+                        TaupError::Tau("high-slowness ray parameter not sampled".into())
+                    })?;
+                let src = (imax + h).checked_sub(offset).ok_or_else(|| {
+                    TaupError::Tau("high-slowness ray outside the branches".into())
+                })?;
                 let (mut d, mut t) = (0.0, 0.0);
                 for i in 0..tm.n_branches() {
                     let (tb, tbs) = (mult[0][i], mult[1][i]);
@@ -1124,7 +1185,9 @@ impl SeismicPhase {
             return tau_err("unable to shoot rays of non-body waves");
         }
         if p < self.min_ray_param || self.max_ray_param < p {
-            return tau_err(format!("ray parameter {p} is outside the range of the phase"));
+            return tau_err(format!(
+                "ray parameter {p} is outside the range of the phase"
+            ));
         }
         let tm = &self.tm;
         let s_mod = &tm.s_mod;
@@ -1157,7 +1220,11 @@ impl SeismicPhase {
         let ray_param = (search - right.purist_dist) * dp_dx + right.ray_param;
         let lt = left.time + left.ray_param * (search - left.purist_dist);
         let rt = right.time + right.ray_param * (search - right.purist_dist);
-        let time = if dp_dx > 0.0 { pymax(lt, rt) } else { pymin(lt, rt) };
+        let time = if dp_dx > 0.0 {
+            pymax(lt, rt)
+        } else {
+            pymin(lt, rt)
+        };
         self.arrival(time, search, ray_param)
     }
 
@@ -1211,15 +1278,23 @@ impl SeismicPhase {
 }
 
 fn np_min(x: &[f64]) -> f64 {
-    x.iter()
-        .copied()
-        .fold(f64::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) })
+    x.iter().copied().fold(f64::INFINITY, |a, b| {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.min(b)
+        }
+    })
 }
 
 fn np_max(x: &[f64]) -> f64 {
-    x.iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) })
+    x.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.max(b)
+        }
+    })
 }
 
 fn check_segments(prev: &Segment, seg: &Segment) -> Result<()> {
@@ -1228,7 +1303,10 @@ fn check_segments(prev: &Segment, seg: &Segment) -> Result<()> {
         if prev.end > seg.start {
             return bad("downgoing, but already below the start");
         }
-        if matches!(prev.action, Action::ReflectTopside | Action::Turn | Action::TransUp) {
+        if matches!(
+            prev.action,
+            Action::ReflectTopside | Action::Turn | Action::TransUp
+        ) {
             return bad("downgoing after an upward action");
         }
         if prev.end == seg.start && !prev.down && prev.action != Action::ReflectUnderside {
@@ -1243,7 +1321,10 @@ fn check_segments(prev: &Segment, seg: &Segment) -> Result<()> {
         }
         if prev.end == seg.start
             && prev.down
-            && !matches!(prev.action, Action::Turn | Action::Diffract | Action::ReflectTopside)
+            && !matches!(
+                prev.action,
+                Action::Turn | Action::Diffract | Action::ReflectTopside
+            )
         {
             return bad("upgoing, but the previous action was not a turn or topside reflection");
         }

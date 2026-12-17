@@ -222,6 +222,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
     from obspy.core.event import Arrival
 
     data = make_synthetic(n_events=12, seed=3)
+    data.catalog = to_obspy(data.catalog)
     first = data.catalog[0]
     origin = first.preferred_origin()
     for pick in first.picks:
@@ -250,6 +251,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     from copy import deepcopy
 
     data = make_synthetic(n_events=12, seed=3)
+    data.catalog = to_obspy(data.catalog)
     event = data.catalog[0]
     picks = event.picks
     first = picks[0]

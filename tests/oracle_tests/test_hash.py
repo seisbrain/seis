@@ -38,6 +38,7 @@ def dataset():
     )
     ds = add_arrivals(true_origins(ds))
     # Written to HASH's input (which does not use it).
+    ds.catalog = to_obspy(ds.catalog)
     for event in ds.catalog:
         event.preferred_origin().origin_uncertainty = OriginUncertainty(
             horizontal_uncertainty=500.0

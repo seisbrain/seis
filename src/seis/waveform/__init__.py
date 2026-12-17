@@ -66,6 +66,12 @@ from seis.waveform._xcorr import (
     correlation_differential_times_arrays,
 )
 
+#: What to cite for anything used from this package (`seis.citations`):
+#: SciPy, whose filter design, detrending and tapering the trace and stream
+#: methods follow. Methods are called on objects, which a scan does not
+#: follow, so the package carries their papers.
+__cite__ = ("virtanen2020",)
+
 __all__ = [
     "CHANNELS",
     "CLUSTER_DEFAULTS",

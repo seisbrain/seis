@@ -6,7 +6,7 @@ Background on `seis.read_inventory`, `seis.inventory` and `remove_response`; to 
 
 ## Based on
 
-ObsPy 1.5.2 [@krischer2015]: its FDSN StationXML reader, `Response.get_evalresp_response` and `get_evalresp_response_for_frequencies`, `Trace.remove_response` and `Trace.remove_sensitivity`. ObsPy evaluates responses with the evalresp C library.
+ObsPy 1.5.2 [@beyreuther2010; @megies2011; @krischer2015]: its FDSN StationXML reader, `Response.get_evalresp_response` and `get_evalresp_response_for_frequencies`, `Trace.remove_response` and `Trace.remove_sensitivity`. ObsPy evaluates responses with the evalresp C library.
 
 ## Method
 

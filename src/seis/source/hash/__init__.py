@@ -32,6 +32,9 @@ from seis.source.hash.core import (
     takeoff_table,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("hardebeck2002", "hardebeck2003", "hardebeck2008hash")
+
 __all__ = [
     "DEFAULTS",
     "LIMITS",

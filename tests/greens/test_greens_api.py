@@ -155,9 +155,9 @@ def test_event_seismograms_equal_source_seismograms():
 # ------------------------------------------------------------- functions
 
 
+@pytest.mark.filterwarnings("ignore::seis.greens.ShortSourceWarning")
 def test_source_time_functions_and_forces():
     store = small_store()
-    warnings.simplefilter("ignore", greens.ShortSourceWarning)
     out = _rows(store, source_time_function=[25.0, 25.0], stf_sampling_rate=50.0)
     ref = _rows(store, source_time_function="boxcar", duration=0.04)
     np.testing.assert_allclose(out["data"], ref["data"], atol=1e-30)

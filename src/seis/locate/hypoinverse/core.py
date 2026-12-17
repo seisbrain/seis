@@ -248,7 +248,8 @@ def locate_arrays(
     trial_model_depth : array_like of float, optional
         Trial depth of each event (m, model depth, NaN for none).
     trial_origin_time : array_like of float, optional
-        Trial origin time of each event (NaN for none).
+        Trial origin time of each event (s, on the time scale of
+        ``pick_time``; NaN for none).
     trial_fix : array_like of int, optional
         0 free, 1 depth, 2 hypocenter (given an epicenter), 3 hypocenter and
         origin time (given both); 2 and 3 otherwise fix only the depth.
@@ -280,7 +281,9 @@ def locate_arrays(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion [DAM].
+        Smallest singular value used in the inversion, of the derivative
+        matrix as Hypoinverse scales it (spatial columns in s/km, as
+        ``singular_values``) [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6
@@ -631,7 +634,9 @@ def locate(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion [DAM].
+        Smallest singular value used in the inversion, of the derivative
+        matrix as Hypoinverse scales it (spatial columns in s/km, as
+        ``singular_values``) [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6

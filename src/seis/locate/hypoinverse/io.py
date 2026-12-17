@@ -240,10 +240,13 @@ def read_archive(path=None, *, text: str | None = None) -> dict:
         ``header_min_distance`` and the errors in m, ``header_error_*`` of
         shape ``(n, 3)``; ``header_datum`` in m above sea level),
         ``has_terminator`` and ``terminator_*`` (``terminator_depth`` in
-        m). Per station line: ``phase_event`` (event row),
-        ``phase_*`` (distance in m, takeoff in degrees from down, azimuth
-        in degrees from north), ``has_p``/``has_s`` and ``p_*``/``s_*``
-        (times as epoch seconds). Missing readings and terminators have NaN
+        m; ``terminator_hour``, ``terminator_minute`` and
+        ``terminator_seconds`` the clock fields as written, without a
+        date). Per
+        station line: ``phase_event`` (event row), ``phase_*`` (distance in
+        m, takeoff in degrees from down, azimuth in degrees from north),
+        ``has_p``/``has_s`` and ``p_*``/``s_*`` (times as epoch seconds,
+        residuals and delays in s). Missing readings and terminators have NaN
         floats, -1 integers and empty text; blank latitudes, longitudes and
         depths read as 0. The file holds km; the columns are metres.
     """

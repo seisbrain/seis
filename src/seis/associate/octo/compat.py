@@ -1,6 +1,7 @@
 """
-PyOcto 0.2.2's interface, computed by Octo, in PyOcto's units (km and
-km/s): scripts written for PyOcto run unchanged with
+PyOcto 0.2.2's interface, computed by Octo, with PyOcto's conventions in
+place of seis's ([Conventions](../about/conventions.qmd)): its units (km
+and km/s), its names and its tables. Scripts written for PyOcto run unchanged with
 
 ```python
 import seis.associate.octo.compat as pyocto

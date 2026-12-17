@@ -493,7 +493,8 @@ def relocate_arrays(
     Parameters
     ----------
     time : array_like of float
-        Origin time of each event (s).
+        Origin time of each event (s from any common reference, such as
+        1970-01-01 UTC).
     latitude : array_like of float
         Latitude of each event (degrees).
     longitude : array_like of float

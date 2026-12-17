@@ -71,6 +71,9 @@ struct TableArgs {
     n_rays: Option<i64>,
 }
 
+/// What `__reduce__` returns: the maker and its arguments (depth, velocity).
+type Reduced<'py> = (Bound<'py, PyAny>, (Bound<'py, PyAny>, Bound<'py, PyAny>));
+
 /// Lend ``array`` (owned by ``owner``'s table) to numpy, read-only.
 fn lend<'py>(array: &[f64], owner: &Bound<'py, PyTakeoffTable>) -> Bound<'py, PyArray1<f64>> {
     let array = numpy::ndarray::aview1(array);
@@ -146,9 +149,7 @@ impl PyTakeoffTable {
     /// Pickling: the table is made again from its constructor's arguments
     /// (``functools.partial(TakeoffTable, **grid)(depth, velocity)``), which
     /// give the same table.
-    fn __reduce__<'py>(
-        slf: &Bound<'py, Self>,
-    ) -> PyResult<(Bound<'py, PyAny>, (Bound<'py, PyAny>, Bound<'py, PyAny>))> {
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<Reduced<'py>> {
         let py = slf.py();
         let a = &slf.get().args;
         let kwargs = PyDict::new(py);

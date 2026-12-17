@@ -9,7 +9,7 @@ description = "Seismic Environment of Integrated Software"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "crates/*/LICENSE-*"]
 authors = [
   { name = "Derrick Chambers" },
 ]

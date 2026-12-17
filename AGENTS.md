@@ -67,7 +67,7 @@ The programs:
 
 Every program package has the same shape and the same names. A new program copies it; a deviation needs a reason in the program's docs.
 
-`docs/about/conventions.qmd` is normative for every public interface (units, positions, angles, components and polarity, moment tensors, times, signs, uncertainties, names, the data model), except modules named `compat`, which follow their original's conventions and say so in their docstring, and `seis.test.reference`. A change to a convention changes that page first, then the code; code that disagrees with it is a bug. `tests/test_conventions.py` checks what can be checked mechanically (no unit suffixes in parameter, `DEFAULTS` or column names; physical quantities documented with their units; `compat` docstrings); the rest is for review.
+`docs/about/conventions.qmd` is normative for every public interface (units, positions, angles, components and polarity, moment tensors, times, signs, uncertainties, names, the data model), except modules named `compat`, which follow their original's conventions and say so in their docstring, and `seis.test.reference`. A change to a convention changes that page first, then the code; code that disagrees with it is a bug. `tests/test_conventions.py` checks what can be checked mechanically (no unit suffixes in parameter, `DEFAULTS`, public or column names; physical quantities documented with their units; `compat` docstrings); the rest is for review.
 
 | Concept | Rule | Examples |
 |---|---|---|

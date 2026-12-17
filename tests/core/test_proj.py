@@ -351,3 +351,16 @@ def test_round_trip_statistics():
         lat2, lon2 = p.to_latlon(x, y)
         err = np.hypot(lat2 - lat, (lon2 - lon) * math.cos(math.radians(40)))
         assert np.max(err) < 1e-6, p
+
+
+def test_rotation_turns_the_axes_counter_clockwise():
+    """
+    With ``SIMPLE 0 0 30`` north lies 30 degrees clockwise from y, so y points
+    to azimuth 330 and x to 60 (conventions.qmd, Local Cartesian
+    coordinates).
+    """
+    p = Projection.from_trans("SIMPLE 0.0 0.0 30.0")
+    north = np.array(p.to_xy(0.05, 0.0))
+    east = np.array(p.to_xy(0.0, 0.05))
+    assert math.degrees(math.atan2(*north)) == pytest.approx(30.0)
+    assert math.degrees(math.atan2(*east)) == pytest.approx(120.0)

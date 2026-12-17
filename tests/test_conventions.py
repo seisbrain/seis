@@ -2,13 +2,14 @@
 The conventions of ``docs/about/conventions.qmd`` that can be checked
 mechanically, over the public API the API reference documents (the walk of
 ``tests/core/test_docstrings.py``, `shared.documented_objects`, and the
-constructors of the extension's documented classes):
+methods of the extension's documented classes):
 
-- no parameter, ``DEFAULTS`` entry, shared table column or column of the
-  locators' and HASH's array results names its unit (``_km``, ``_deg``,
-  ``_ms``);
+- no parameter, ``DEFAULTS`` entry, public name (converters aside), shared
+  table column or column of the locators' and HASH's array results names
+  its unit (``_km``, ``_deg``, ``_ms``);
 - a documented parameter named for a physical quantity (distance, depth,
-  elevation, velocity, density, time, period, frequency, moment, angle)
+  elevation, thickness, velocity, density, time, period, frequency, moment,
+  angle, gap)
   states a unit, or refers to the function that does (which unit is right
   is for the review);
 - a ``compat`` module says that it follows the original's conventions.
@@ -37,8 +38,8 @@ from seis.core import _schema
 from seis.core._relative import DT_ALL_COLUMNS
 from seis.core.stations import CHANNEL_COLUMNS
 
-#: Name parts that are units. ``s`` is left out: ``_s`` names the S phase
-#: (``radiation_s``, ``lta_s``), as ``_p`` names P.
+#: Name parts that are units. ``s`` is not one: as a name part it is the S
+#: phase (``s_weight``, ``n_dt_s``), as ``p`` is P (conventions.qmd, Units).
 UNIT_PARTS = frozenset(
     [
         "km",
@@ -103,6 +104,9 @@ QUANTITIES = frozenset(
         "rake",
         "azimuth",
         "takeoff",
+        "angle",
+        "gap",
+        "thickness",
         "latitude",
         "longitude",
     ]
@@ -131,6 +135,27 @@ COMPILED = [
     for n in reference_names()
     if is_compiled(o := resolve(n)) and not is_compat(n)
 ]
+#: Their public methods, static constructors included (``CrustModel.layered``).
+COMPILED += [
+    (f"{n}.{a}", m)
+    for n, o in list(COMPILED)
+    for a in dir(o)
+    if not a.startswith("_") and callable(m := getattr(o, a))
+]
+
+#: The converters, whose job is a unit or a time representation and whose
+#: names say so (conventions.qmd, Units).
+CONVERTERS = frozenset(
+    [
+        "metres_to_degrees",
+        "degrees_to_metres",
+        "epoch_ns",
+        "epoch_seconds",
+        "from_seconds",
+        "seconds_since",
+        "relative_seconds",
+    ]
+)
 
 
 def unit_parts(name: str) -> set[str]:
@@ -164,7 +189,8 @@ def test_unit_parts_rule():
     assert unit_parts("max_station_distance_km") == {"km"}
     assert unit_parts("warning_limit_deg") == {"deg"}
     assert unit_parts("epoch_ns") == {"ns"}
-    assert not unit_parts("radiation_s")
+    assert unit_parts("timeout_seconds") == {"seconds"}
+    assert not unit_parts("radiation_s") and not unit_parts("s_weight")
     assert not unit_parts("max_station_distance")
 
 
@@ -178,6 +204,46 @@ def test_names_carry_no_units(name, obj):
         names += defaults_keys(obj)
     bad = [n for n in names if unit_parts(n)]
     assert not bad, f"seis.{name}: names with a unit (conventions.qmd, Units): {bad}"
+
+
+def public_names() -> list[tuple[str, str]]:
+    """``(owner, name)`` for every public name of seis: a module's
+    ``__all__`` (or the public names it defines), and the public attributes
+    of the classes seis defines."""
+    out = []
+    for info in pkgutil.walk_packages(seis.__path__, "seis."):
+        module_name = info.name
+        if any(p.startswith("_") for p in module_name.split(".")) or is_compat(
+            module_name
+        ):
+            continue
+        if module_name.startswith("seis.test.reference"):
+            continue
+        module = importlib.import_module(module_name)
+        names = getattr(module, "__all__", None) or [
+            n
+            for n, o in vars(module).items()
+            if not n.startswith("_")
+            and getattr(o, "__module__", module_name) == module_name
+        ]
+        for name in names:
+            out.append((module_name, name))
+            obj = getattr(module, name, None)
+            if inspect.isclass(obj) and obj.__module__.startswith("seis"):
+                out += [(f"{module_name}.{name}", a) for a in vars(obj) if a[0] != "_"]
+    return out
+
+
+def test_public_names_carry_no_units():
+    """Functions, classes, constants and attributes, converters aside."""
+    names = public_names()
+    assert {name for _, name in names} >= CONVERTERS, "a converter is gone"
+    bad = sorted(
+        f"{owner}.{name}"
+        for owner, name in names
+        if unit_parts(name) and name not in CONVERTERS
+    )
+    assert not bad, f"public names with a unit (conventions.qmd, Units): {bad}"
 
 
 def table_columns() -> dict[str, list[str]]:

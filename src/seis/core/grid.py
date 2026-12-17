@@ -98,6 +98,10 @@ _UNITS = {
     "SLOW2_METERS": "s²/m²",
     "TIME": "s",
     "TIME2D": "s",
+    "MISFIT": "s",
+    "SSST_TIMECORR": "s",
+    "DEPTH": "km",
+    "LENGTH": "km",
 }
 _DTYPES = {"FLOAT": np.dtype("<f4"), "DOUBLE": np.dtype("<f8")}
 _REBUILD = "rebuild the grid with seis.core.grid.make_grid"

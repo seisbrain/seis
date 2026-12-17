@@ -26,7 +26,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 : {tbl-colwidths="[18,10,30,24,18]"}
 
-- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry, the columns of the shared tables and the arrays the locators and HASH return.
+- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
 - **Docstrings state the unit** of every physical quantity they take or return: `max_distance : float` "(m)".
 - **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` and an origin quality's `minimum_distance`, `maximum_distance` and `median_distance` are in degrees, a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
 - **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
@@ -46,8 +46,8 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 | Axis | Rule | Example | Code |
 |---|---|---|---|
-| x | m east of the projection origin; a projection's rotation turns both horizontal axes clockwise | | `seis.core.proj.Projection.to_xy` |
-| y | m north of the projection origin (as rotated) | | `seis.core.proj.Projection.to_xy` |
+| x | m east of the projection origin, for a projection without a rotation | | `seis.core.proj.Projection.to_xy` |
+| y | m north of the projection origin, for a projection without a rotation; a rotation r turns both axes r counter-clockwise, so north lies r clockwise from y (NonLinLoc's and GrowClust's convention) | `SIMPLE 0 0 30`: y points to azimuth 330, x to 60 | `seis.core.proj.Projection.to_xy` |
 | z | m up, where an interface names a vertical axis; a depth is named `depth` (m below sea level, positive down), as on the depth axis of seis's grids and velocity models | a 3D model on dims `(x, y, depth)` | `seis.core.velocity.velocity_grid`, `seis.core.grid.make_grid` |
 
 A grid or 3D model names its projection in its `projection` attribute when it has one (`seis.core.grid.projection_of`; `seis.core.proj.as_projection` reads one); a grid without one is in an unnamed local frame. NonLinLoc's `TRANS NONE` is the identity: it takes degrees as its km, so x is 1000 times the longitude, not a distance east. The equations of the about notes write a hypocentre as $(x, y, z)$ with $z$ its depth ([notation](shared_methods.qmd#notation)).
@@ -66,7 +66,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Angle | Rule | Applies to | Example | Code |
 |---|---|---|---|---|
-| Azimuth | degrees clockwise from north, from the source (or point 1) toward the receiver (or point 2); in [0, 360) where seis computes it, as given where the user gave it | arrivals' `azimuth`, keywords, arrays | a station due east is at 90 | `seis.core.geo.gps2dist_azimuth` |
+| Azimuth | degrees clockwise from north, from the source (or point 1) toward the receiver (or point 2); in [0, 360) where seis computes it, as given where the user gave it; `gps2dist_azimuth`'s back azimuth is in [0, 360], as ObsPy's | arrivals' `azimuth`, keywords, arrays | a station due east is at 90 | `seis.core.geo.gps2dist_azimuth` |
 | Back azimuth | the azimuth from the receiver toward the source | `rotate("NE->RT", back_azimuth=...)`, picks' `backazimuth` | | `seis.core.geo.gps2dist_azimuth` |
 | Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
 | Takeoff azimuth | the azimuth in which the ray leaves the source, where it differs from the geographic one (3D models) | arrivals' `takeoff_azimuth` | | `seis.locate.nonlinloc.locate` |
@@ -149,7 +149,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | Rule | Example | Code |
 |---|---|---|
 | No function changes its input, and there is no `inplace=` | `st = st.filter(...)` | |
-| Trace data is read-only; trace stats are immutable | `tr = tr.replace_stats(station="ABC")` | `seis.Trace.replace_stats` |
+| Trace data is read-only and cannot be replaced (`tr.data = x` raises); new data makes a new trace. Trace stats are immutable | `tr = tr.replace_stats(station="ABC")`; `seis.Trace(data=x, header=tr.stats)` | `seis.Trace.replace_stats`, `seis.Trace` |
 | Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
 | A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
 | Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
@@ -185,7 +185,7 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 
 | Interface | Departure |
 |---|---|
-| `sio.read_grid`, `sio.write_grid` | NonLinLoc grid values stay in the grid type's units (`attrs["units"]`: km/s for `VELOCITY`, s/km for `SLOWNESS`, ...); coordinates are m, and `sio.read_velocity_model` converts to m/s |
+| `sio.read_grid`, `sio.write_grid` | NonLinLoc grid values stay in the grid type's units (`attrs["units"]`: km/s for `VELOCITY`, s/km for `SLOWNESS`, km for `DEPTH` and `LENGTH`, ...; `PROB_DENSITY`, `LIKELIHOOD` and angle grids have none); coordinates are m, and `sio.read_velocity_model` converts to m/s |
 | `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
 | `wf.cluster`, `wf.cluster_arrays` | `lag` is the shift of trace 2's start time, the opposite sign of the cross-correlation lag |
 | `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
@@ -195,8 +195,8 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
-| `seis.core.times.epoch_ns` | a unit in a public name |
 | `examples.double_couple_tensor`, `examples.radiation` | a 3 × 3 tensor in north, east, down |
 | `examples.make_synthetic`, `hash.io` phase readers | ids `smi:local/synthetic/...` and `smi:local/hash/...` |
+| `core.EventTables` and `core.to_catalog` filling missing ids | no program segment: a row without an id gets `smi:local/seis/<kind>/<uuid>`, an event without one `smi:local/seis/event/<digest>`, and an origin or magnitude derived from an events summary `smi:local/seis/origin/<event_id>` or `smi:local/seis/magnitude/<event_id>` (the same event id from two sources gives the same origin id) |
 | `pick` `ar_aic` (`lta_s`, ...), `source` `radiation_s` | `_s` names the S phase but reads as seconds |
 | `wf` dv/v `freqmin`, `freqmax` | `source` spells the same concept `freq_min`, `freq_max` |

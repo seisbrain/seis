@@ -48,8 +48,10 @@ def station_line(
     latitude: float,
     longitude: float,
     elevation: float,
+    delays: tuple[float, float] = (0.0, 0.0),
 ) -> str:
-    """Return a line of Hypoinverse station format #2."""
+    """Return a line of Hypoinverse station format #2, with the P delays
+    (s) of delay sets 1 and 2 (the delays of crust models 1 and 2)."""
     _check_code(station, 5, "station")
     _check_code(network, 2, "network")
     _check_code(channel, 3, "channel")
@@ -68,17 +70,27 @@ def station_line(
         f"{elev:4d}"
         f"{0.0:3.1f}  "
         "  "
-        f"{0.0:5.2f} {0.0:5.2f} {0.0:5.2f} {0.0:5.2f} 0{1.0:6.2f}"
+        f"{delays[0]:5.2f} {delays[1]:5.2f} {0.0:5.2f} {0.0:5.2f} 0{1.0:6.2f}"
         f"{location_code(location):2s}{channel:<3s}{neg}"
     )
 
 
+#: The most layers Hypoinverse 1.41 reads from a CRH file (``NLYR`` in
+#: ``common.inc``; ``hycrh.for`` ignores the lines after them).
+MAX_CRH_LAYERS = 20
+
+
 def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
     """Write a Hypoinverse homogeneous-layer (CRH) crust model file of a 1D
-    model."""
+    model; ``ValueError`` for more layers than Hypoinverse reads."""
     model = km_model(model)
     vel = model["vp" if wave.upper() == "P" else "vs"].values
     tops = model["depth"].values
+    if len(tops) > MAX_CRH_LAYERS:
+        raise ValueError(
+            f"Hypoinverse reads at most {MAX_CRH_LAYERS} CRH layers and ignores the "
+            f"rest; the model has {len(tops)}"
+        )
     depth = tops - tops[0]  # the CRH model top must be 0
     name = str(model.attrs.get("name", "seis"))
     lines = [f"{name[:3]}{wave.upper()} {name}"[:30]]

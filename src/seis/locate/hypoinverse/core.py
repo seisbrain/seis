@@ -20,6 +20,7 @@ from seis.core.velocity import require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
+    check_delays,
     check_thresholds,
     layered_model,
 )
@@ -500,6 +501,7 @@ def locate(
     s_offset: float | None = None,
     use_catalog_trial: bool | None = None,
     weight_thresholds: Sequence[float] | None = None,
+    delays: Sequence[tuple[str, str, float]] | None = None,
     trial_depth: float | Sequence[float] | None = None,
     fix_depth: bool | None = None,
     min_stations: int | None = None,
@@ -588,6 +590,16 @@ def locate(
         uncertainties, else the one given. Picks without uncertainty get
         full weight; picks with an infinite or negative one are left out
         with a `PickSkippedWarning`.
+    delays : sequence of (str, str, float), default ()
+        Station delays ``(station, phase, delay s)``, phase ``"P"`` or
+        ``"S"``, added to the calculated travel times of every channel of
+        the station (Hypoinverse's station delays; the same form as
+        `seis.locate.nonlinloc.locate()`'s ``delays``). A station and
+        phase not listed has no delay. They stand in for structure the 1D
+        model leaves out, such as slow sediments under a station; calibrate
+        them on events of known location (see the
+        [Hypoinverse guide](../user-guide/hypoinverse.qmd#station-residuals)).
+        Each arrival's ``time_correction`` is its delay.
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR].
@@ -657,7 +669,8 @@ def locate(
         event has a new preferred origin (depth in m below sea level; depth
         type ``"operator assigned"`` for a depth held at its trial with
         ``fix_depth``, else ``"from location"``) with arrivals linked to
-        the picks (residual, weight, distance, azimuth and takeoff angle),
+        the picks (residual, weight, distance, azimuth, takeoff angle and
+        the station delay as ``time_correction``),
         quality, uncertainties and comments with the model depth, depth
         datum, principal errors, remark and quality letter, which
         `origin_table()` gives as columns. Other events are unchanged.
@@ -734,6 +747,7 @@ def locate(
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
     check_thresholds(thresholds)
+    station_delays = check_delays(DEFAULTS.value("delays", delays))
     velocity_model, s_velocity_model, vp_vs = _model_path(
         velocity_model, s_velocity_model, vp_vs
     )
@@ -755,6 +769,7 @@ def locate(
     out = locate_arrays(
         **inputs.arrays(),
         **inputs.trials(),
+        **inputs.delays(station_delays),
         p_model=p_model,
         station_site=inputs.station_site,
         **s_kw,
@@ -819,6 +834,7 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
         "distance": out["pick_distance"][rows],
         "azimuth": out["pick_azimuth"][rows],
         "takeoff": out["pick_takeoff"][rows],
+        "delay": out["pick_delay"][rows],
     }
     # A fixed depth that stayed at its trial (with max_iterations=0 the
     # first step solves for depth too, as in the original).

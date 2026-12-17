@@ -17,11 +17,13 @@ from __future__ import annotations
 import math
 import warnings
 
+import numpy as np
 import pandas as pd
 import pytest
 from obspy.geodetics import gps2dist_azimuth
 from shared import requires_reference
 
+from seis.core import velocity
 from seis.examples import make_synthetic
 from seis.locate.hypoinverse import locate, origin_table
 from seis.test.reference.hypoinverse import locate as reference
@@ -550,3 +552,58 @@ def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
     bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
     assert not bad, (bad, worst)
     assert flips <= 0.02 * compared, flips
+
+
+def test_station_delays_match_the_reference(dataset):
+    """Picks made late by station delays (equal for P and S, as the
+    original applies a station's P delay to its S readings), located with
+    those delays, give the original's locations, residuals and arrival
+    delays."""
+    stations = sorted(
+        {p.waveform_id.station_code for e in dataset.catalog for p in e.picks}
+    )
+    by_station = {s: round(0.1 * (k % 7) - 0.3, 2) for k, s in enumerate(stations)}
+    delays = [(s, ph, d) for s, d in by_station.items() for ph in ("P", "S")]
+    late = dataset.catalog.copy()
+    for event in late:
+        for pick in event.picks:
+            pick.time += by_station[pick.waveform_id.station_code]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        theirs = reference(late, dataset.inventory, dataset.model, delays=delays)
+        ours = locate(late, dataset.inventory, dataset.model, delays=delays)
+        plain = locate(late, dataset.inventory, dataset.model)
+    worst, flips, compared = compare(ours, theirs, TOLERANCE)
+    assert compared == 12 * 40
+    bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
+    assert not bad, (bad, worst)
+    assert flips <= 0.02 * compared, flips
+    # Without the delays the late picks move the locations far beyond the
+    # tolerances.
+    moved = max(
+        abs(a.preferred_origin().depth - b.preferred_origin().depth)
+        for a, b in zip(ours, plain, strict=True)
+    )
+    assert moved > 5 * TOLERANCE["depth"], moved
+    for a, b in zip(ours, theirs, strict=True):
+        mine = {
+            str(x.pick_id): x.time_correction for x in a.preferred_origin().arrivals
+        }
+        for y in b.preferred_origin().arrivals:
+            assert mine[str(y.pick_id)] == y.time_correction
+
+
+def test_reference_refuses_what_the_original_cannot_run(dataset):
+    """Unequal P and S delays of a station, and CRH models of more than the
+    20 layers the original reads (it ignores the rest without a word)."""
+    with pytest.raises(ValueError, match="applies a station's P delay"):
+        reference(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            delays=[("S000", "P", 0.1)],
+        )
+    depth = np.arange(21) * 1000.0
+    model = velocity.layered_model(depth, 5000.0 + depth / 10, 2900.0 + depth / 20)
+    with pytest.raises(ValueError, match="at most 20 CRH layers"):
+        reference(dataset.catalog, dataset.inventory, model)

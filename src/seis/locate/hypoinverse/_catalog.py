@@ -104,6 +104,45 @@ def check_thresholds(thresholds) -> np.ndarray:
     return limits
 
 
+#: The largest station delay (s) in size, the engine's ``MAX_DELAY``.
+MAX_DELAY = 3600.0
+
+
+def check_delays(delays) -> dict[tuple[str, str], float]:
+    """
+    ``delays``, a sequence of ``(station, phase, delay s)``, as a mapping
+    from ``(station, phase)`` to the delay, checked (``ValueError``): a
+    station code, phase ``"P"`` or ``"S"``, a finite delay at most
+    `MAX_DELAY` in size, and each station and phase once.
+    """
+    if isinstance(delays, str) or not isinstance(delays, Sequence):
+        raise ValueError(
+            f"delays must be a sequence of (station, phase, delay s), not {delays!r}"
+        )
+    out: dict[tuple[str, str], float] = {}
+    for entry in delays:
+        try:
+            station, phase, value = entry
+            value = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"delays: each entry is (station, phase, delay s), not {entry!r}"
+            ) from None
+        if not isinstance(station, str) or not station:
+            raise ValueError(f"delays: the station must be a code, not {station!r}")
+        if phase not in PHASE_CODES:
+            raise ValueError(f"delays: the phase must be 'P' or 'S', not {phase!r}")
+        if not (np.isfinite(value) and abs(value) <= MAX_DELAY):
+            raise ValueError(
+                f"delays: the delay of {station} {phase} must be finite and at most "
+                f"{MAX_DELAY:g} s in size, not {value!r}"
+            )
+        if (station, phase) in out:
+            raise ValueError(f"delays: {station} {phase} is given twice")
+        out[station, phase] = value
+    return out
+
+
 def weight_codes(uncertainty, thresholds: Sequence[float]) -> np.ndarray:
     """
     Hypoinverse weight codes of pick uncertainties.
@@ -314,6 +353,23 @@ class Inputs:
         c[1:] = 100.0 * (t[1:] - 60.0 * np.floor(t[:-1] / 60.0))
         lo, hi = _hyp.CARD_CENTISECONDS
         return ~(after_p & (c > lo - 0.5) & (c < hi + 0.5))
+
+    def delays(self, delays: dict[tuple[str, str], float]) -> dict:
+        """
+        The station delays of `check_delays()`'s mapping for
+        ``locate_arrays``: ``station_p_delay`` and ``station_s_delay`` of
+        every station row by its station code (0 where not given); none
+        without delays, which leaves Hypoinverse's own S delays.
+        """
+        if not delays:
+            return {}
+        codes = self.stations["station"].to_numpy(dtype=object)
+        return {
+            f"station_{phase.lower()}_delay": np.array(
+                [delays.get((code, phase), 0.0) for code in codes], dtype=np.float64
+            )
+            for phase in PHASE_CODES
+        }
 
     @property
     def station_site(self) -> np.ndarray:
@@ -554,6 +610,8 @@ READING_COLUMNS = (
     "azimuth",  # degrees clockwise from north
     "takeoff",  # degrees from the downward vertical
 )
+# Optional: "delay", the station delay of the reading (s), the arrival's
+# time_correction.
 
 
 def _comments(s: dict, k: int) -> tuple[str, ...]:
@@ -752,8 +810,18 @@ def results(
         distance=metres_to_degrees(r["distance"]),
         azimuth=np.asarray(r["azimuth"], dtype=np.float64),
         takeoff_angle=np.asarray(r["takeoff"], dtype=np.float64),
+        **_time_correction(r),
     )
     return {"origins": origins, "arrivals": arrivals}
+
+
+def _time_correction(readings: dict) -> dict:
+    """The arrivals' ``time_correction``: the station delay of each reading
+    (its ``delay``, s), NaN where 0; nothing without the column."""
+    if "delay" not in readings:
+        return {}
+    delay = np.asarray(readings["delay"], dtype=np.float64)
+    return {"time_correction": np.where(delay != 0.0, delay, np.nan)}
 
 
 def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:
@@ -773,6 +841,7 @@ __all__ = [
     "SOLUTION_COLUMNS",
     "STATUS",
     "Inputs",
+    "check_delays",
     "check_thresholds",
     "collect",
     "layered_model",

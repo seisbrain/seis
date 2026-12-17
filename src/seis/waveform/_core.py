@@ -27,6 +27,7 @@ __all__ = ["Stream", "Trace", "from_obspy", "read", "to_obspy"]
 _KERNEL_DTYPES = frozenset(np.dtype(t) for t in ("f8", "f4", "i8", "i4", "i2"))
 _WORDS = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}
 _ATOMIC = frozenset((str, int, float, bool, type(None)))
+_LEAVES = _ATOMIC | {UTCDateTime}
 _BUTTERWORTH = ("bandpass", "bandstop", "lowpass", "highpass")
 _WINDOW_PARAMS = {
     "barthann": (),
@@ -155,6 +156,10 @@ def _replaced(stats: Stats, changes: dict) -> Stats:
     new = _copy_stats(stats)
     for k, v in changes.items():
         Stats.__setitem__(new, k, v)
+    # (A copy of frozen stats is frozen; new values that hold nothing that
+    # can change leave it so.)
+    if type(new) is _FrozenStats and all(type(v) in _LEAVES for v in changes.values()):
+        return new
     return _freeze_stats(new)
 
 
@@ -285,6 +290,10 @@ for _cls, _base, _names in (
         setattr(_cls, _name, _gated(_base, _name))
 
 
+_PLAIN = frozenset((AttribDict, list))
+_CONTAINERS = _PLAIN | {_FrozenAttribDict, _FrozenList}
+
+
 def _freeze_stats(stats: Stats) -> Stats:
     """``stats``, a new object seis owns, frozen: its class, and frozen
     copies of the dicts and lists in it (the input's are left as they
@@ -300,10 +309,13 @@ def _thaw_stats(stats: Stats) -> Stats:
 
 def _convert_stats(stats: Stats, frozen: bool) -> Stats:
     object.__setattr__(stats, "__class__", _FrozenStats if frozen else Stats)
+    # Only plain containers need freezing (frozen ones are frozen all the
+    # way down); thawing converts every container.
+    kinds = _PLAIN if frozen else _CONTAINERS
     memo: dict[int, Any] = {id(stats): stats}
     d = stats.__dict__
     for k, v in d.items():
-        if type(v) not in _ATOMIC:
+        if type(v) in kinds:
             d[k] = _convert(v, frozen, memo)
     return stats
 
@@ -1652,9 +1664,17 @@ class Trace(obspy.Trace):
             object.__setattr__(self, "stats", _frozen_copy(state["stats"]))
 
     def _internal_add_processing_info(self, info):
-        # ObsPy's, then frozen again: ObsPy's code may add a plain list.
-        super()._internal_add_processing_info(info)
-        _freeze_stats(self.stats)
+        # ObsPy's, into a new frozen list (for seis's new traces and ObsPy's
+        # code changing a trace in place).
+        proc = self.stats.__dict__.get("processing", [])
+        if len(proc) == self._max_processing_info - 1:
+            warnings.warn(
+                "List of processing information in Trace.stats.processing reached "
+                f"maximal length of {self._max_processing_info} entries.",
+                stacklevel=2,
+            )
+        if len(proc) < self._max_processing_info:
+            self.stats.__dict__["processing"] = _FrozenList([*proc, info])
 
     def replace_stats(self, **changes):
         """Return a new trace with changed stats and this trace's data.
@@ -3156,12 +3176,17 @@ def _view_as(tr: obspy.Trace, cls: type[obspy.Trace], data: np.ndarray) -> obspy
     (frozen for a seis trace, plain ObsPy ``Stats`` otherwise) and other
     attributes."""
     new = object.__new__(cls)
-    convert = _freeze_stats if issubclass(cls, Trace) else _thaw_stats
+    seis = issubclass(cls, Trace)
     for k, v in tr.__dict__.items():
         if k == "data":
             v = data
         elif k == "stats":
-            v = convert(_copy_stats(v))
+            # (A copy of frozen stats is frozen.)
+            v = _copy_stats(v)
+            if not seis:
+                v = _thaw_stats(v)
+            elif type(v) is not _FrozenStats:
+                v = _freeze_stats(v)
         else:
             v = copy.deepcopy(v)
         object.__setattr__(new, k, v)

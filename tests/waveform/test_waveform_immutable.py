@@ -531,3 +531,24 @@ def test_obspy_code_still_sets_stats():
     )
     assert ns["tr"].stats.station == "P" and frozen(ns["tr"].stats)
     assert type(ns["tr"].stats.processing) is not list
+
+
+def test_processing_list_is_capped_as_in_obspy():
+    header = {"processing": [str(i) for i in range(98)]}
+    ref = obspy.Trace(np.arange(10.0), header=copy.deepcopy(header))
+    tr = Trace(np.arange(10.0), header=header)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tr = tr.detrend("demean")
+        ref.detrend("demean")
+    counts = []
+    for _ in range(2):
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            tr = tr.detrend("demean")
+            ref.detrend("demean")
+        messages = [str(w.message) for w in got]
+        assert messages[: len(messages) // 2] == messages[len(messages) // 2 :]
+        assert tr.stats.processing == ref.stats.processing and frozen(tr.stats)
+        counts.append(len(messages))
+    assert counts == [2, 0] and len(tr.stats.processing) == 100

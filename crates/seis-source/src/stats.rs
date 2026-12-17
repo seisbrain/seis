@@ -148,12 +148,20 @@ pub fn summarize(
             .copied()
             .filter(|w| *w > 0.0)
             .fold(f64::INFINITY, f64::min);
+        let scale = if smallest.is_finite() { smallest } else { 1.0 };
         for w in &mut width {
             if *w == 0.0 {
-                *w = if smallest.is_finite() { smallest } else { 1.0 };
+                *w = scale;
             }
         }
-        Some(width.iter().map(|w| 1.0 / (w * w)).collect::<Vec<f64>>())
+        // 1/W² relative to the narrowest interval's: the same average, and
+        // no overflow for tiny widths.
+        Some(
+            width
+                .iter()
+                .map(|w| (scale / w).powi(2))
+                .collect::<Vec<f64>>(),
+        )
     };
     let x: Vec<f64> = if logarithmic {
         v.iter().map(|x| x.log10()).collect()
@@ -169,6 +177,15 @@ pub fn summarize(
         })
         .collect();
     let total: f64 = used.iter().sum();
+    if !(total.is_finite() && total > 0.0) {
+        let nan = Summary {
+            value: f64::NAN,
+            lower: f64::NAN,
+            upper: f64::NAN,
+            n: 0,
+        };
+        return (nan, out, vec![0.0; values.len()]);
+    }
     let n = used.iter().filter(|&&w| w > 0.0).count();
     let mut share = vec![0.0; values.len()];
     for (j, &i) in keep.iter().enumerate() {
@@ -338,6 +355,17 @@ mod tests {
         let (s, ..) = summarize(&[-1.0], &[0.1], &[0.1], true, None);
         assert!(s.value.is_nan());
         assert_eq!(s.n, 0);
+        // Widths so small that 1/W² overflows weigh as their ratios say.
+        let (s, _, share) = summarize(
+            &[1e-200, 2e-200],
+            &[1e-210, 3e-210],
+            &[1e-210, 3e-210],
+            false,
+            None,
+        );
+        assert_relative_eq!(s.value, 1.1e-200, max_relative = 1e-9);
+        assert_eq!(s.n, 2);
+        assert_relative_eq!(share[0], 0.9, max_relative = 1e-6);
     }
 
     #[test]

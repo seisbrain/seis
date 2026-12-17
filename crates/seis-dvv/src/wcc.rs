@@ -426,7 +426,10 @@ mod tests {
             }
         }
         assert_eq!(out.status[0], 0);
-        assert_eq!(out.n_windows[0], beyond.iter().filter(|&&b| !b).count() as i64);
+        assert_eq!(
+            out.n_windows[0],
+            beyond.iter().filter(|&&b| !b).count() as i64
+        );
     }
 
     #[test]

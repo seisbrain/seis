@@ -30,7 +30,8 @@ pub struct Summary {
     pub lower: f64,
     /// Upper end of its interval minus the value.
     pub upper: f64,
-    /// Values averaged (finite, not outliers).
+    /// Values averaged: finite, not outliers, and with an interval where
+    /// any value has one (those with a weight).
     pub n: i64,
 }
 
@@ -119,14 +120,13 @@ pub fn summarize(
             hi[j] = f64::NAN;
         }
     }
-    let n = v.iter().filter(|x| !x.is_nan()).count();
-    let nan = Summary {
-        value: f64::NAN,
-        lower: f64::NAN,
-        upper: f64::NAN,
-        n: n as i64,
-    };
-    if n == 0 || (logarithmic && v.iter().any(|&x| x <= 0.0)) {
+    if v.iter().all(|x| x.is_nan()) || (logarithmic && v.iter().any(|&x| x <= 0.0)) {
+        let nan = Summary {
+            value: f64::NAN,
+            lower: f64::NAN,
+            upper: f64::NAN,
+            n: 0,
+        };
         return (nan, out, vec![0.0; values.len()]);
     }
     let weights = if lo.iter().chain(&hi).all(|e| e.is_nan()) {
@@ -169,6 +169,7 @@ pub fn summarize(
         })
         .collect();
     let total: f64 = used.iter().sum();
+    let n = used.iter().filter(|&&w| w > 0.0).count();
     let mut share = vec![0.0; values.len()];
     for (j, &i) in keep.iter().enumerate() {
         share[i] = used[j] / total;
@@ -317,16 +318,26 @@ mod tests {
         );
         assert_eq!(s.n, 2);
         assert!(s.value > 10.0 && s.value < 20.0);
+        // A value without an interval among values with one has no weight
+        // and is not counted.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0, 3.0],
+            &[0.1, f64::NAN, 0.1],
+            &[0.1, f64::NAN, 0.1],
+            false,
+            None,
+        );
+        assert_eq!(s.n, 2);
+        assert_relative_eq!(s.value, 2.0, max_relative = 1e-12);
+        assert_eq!(share[1], 0.0);
+        assert_relative_eq!(share[0] + share[2], 1.0, max_relative = 1e-12);
         let (s, ..) = summarize(&[1.0, 2.0], &[0.0, 0.0], &[0.0, 0.0], false, None);
         assert_relative_eq!(s.value, 1.5);
         // Nothing to average, or a logarithmic value at or below 0.
         assert!(summarize(&[], &[], &[], false, Some(1.5)).0.value.is_nan());
-        assert!(
-            summarize(&[-1.0], &[0.1], &[0.1], true, None)
-                .0
-                .value
-                .is_nan()
-        );
+        let (s, ..) = summarize(&[-1.0], &[0.1], &[0.1], true, None);
+        assert!(s.value.is_nan());
+        assert_eq!(s.n, 0);
     }
 
     #[test]

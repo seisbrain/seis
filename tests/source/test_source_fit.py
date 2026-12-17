@@ -103,6 +103,30 @@ def test_source_parameters_average_the_stations():
     assert more.mw_stations[0] == more.n_stations[0] == 8
 
 
+def test_averaged_fits_name_the_fits_of_each_average():
+    fits = s_fits()
+    bad = fits.copy()
+    bad.index = bad.index + 100  # the index is kept
+    bad.loc[100, "mw"] = 6.0  # an outlier of mw only
+    bad.loc[101, "status"] = 3  # used by none
+    bad.loc[102, ["fc_lower", "fc_upper"]] = np.nan  # no fc interval
+    used = asrc.averaged_fits(bad)
+    par = asrc.source_parameters(bad)
+    assert used.index.equals(bad.index)
+    assert used[bad.columns].equals(bad)
+    for name in ("mw", "m0", "fc", "t_star", "radius", "stress_drop"):
+        counts = used.groupby("event_id", sort=False)[f"{name}_used"].sum()
+        assert counts.to_numpy().tolist() == par[f"{name}_count"].tolist(), name
+    assert not used.loc[100, "mw_used"] and used.loc[100, "fc_used"]
+    assert not used.loc[101, [c for c in used if c.endswith("_used")]].any()
+    assert not used.loc[102, "fc_used"] and used.loc[102, "mw_used"]
+    stations = used[used["mw_used"]].groupby("event_id", sort=False)["station"]
+    assert stations.nunique().tolist() == par["mw_stations"].tolist()
+    assert asrc.averaged_fits(bad, n_iqr=np.inf).loc[100, "mw_used"]
+    with pytest.raises(ValueError, match="n_iqr"):
+        asrc.averaged_fits(bad, n_iqr=-1.0)
+
+
 def test_source_parameters_skip_failed_fits_and_need_a_fit_table():
     fits = s_fits().copy()
     fits.loc[fits.event_id == fits.event_id[0], "status"] = 3

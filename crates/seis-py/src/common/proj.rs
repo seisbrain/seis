@@ -149,10 +149,15 @@ impl PyProjection {
     /// ``"LAMBERT ellipsoid lat0 lon0 parallel1 parallel2 rot"``,
     /// ``"TRANS_MERC ellipsoid lat0 lon0 rot [UseFalseEasting [FalseEasting
     /// [ScaleFactor]]]"``) or of a ``TRANSFORM`` line of a grid header or hyp
-    /// file. Ellipsoid names are NonLinLoc's (``WGS-84``, ``Clarke-1880``,
-    /// ...), with NonLinLoc's values; ranges are NonLinLoc's.
+    /// file, or a whole ``TRANS`` statement of a control file. Ellipsoid
+    /// names are NonLinLoc's (``WGS-84``, ``Clarke-1880``, ...), with
+    /// NonLinLoc's values; ranges are NonLinLoc's.
     #[staticmethod]
     fn from_trans(text: &str) -> PyResult<Self> {
+        let text = match text.trim_start().split_once(char::is_whitespace) {
+            Some(("TRANS", rest)) => rest,
+            _ => text,
+        };
         let inner = if text.trim_start().starts_with("TRANSFORM") {
             Projection::from_nll_transform(text)
                 .map_err(value_error)?
@@ -202,11 +207,18 @@ impl PyProjection {
     }
 
     /// The projection of its lossless text form (:meth:`to_string`).
+    /// NonLinLoc ``TRANS`` text raises ``ValueError`` naming
+    /// :meth:`from_trans`, which reads it.
     #[staticmethod]
     fn from_string(text: &str) -> PyResult<Self> {
-        Ok(Self {
-            inner: Projection::from_string(text).map_err(value_error)?,
-        })
+        match Projection::from_string(text) {
+            Ok(inner) => Ok(Self { inner }),
+            Err(_) if Self::from_trans(text).is_ok() => Err(PyValueError::new_err(format!(
+                "{text:?} is NonLinLoc TRANS text: read it with Projection.from_trans() \
+                 (from_string reads the lossless form of to_string())"
+            ))),
+            Err(e) => Err(value_error(e)),
+        }
     }
 
     /// The lossless text form: kind, ellipsoid (table and name, or radius

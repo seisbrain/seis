@@ -594,14 +594,15 @@ def locate(
         Station delays ``(station, phase, delay s)``, phase ``"P"`` or
         ``"S"``, added to the calculated travel times of every channel of
         the station (Hypoinverse's station delays; the same form as
-        `seis.locate.nonlinloc.locate()`'s ``delays``). A station and
-        phase not listed has no delay. They stand in for structure the 1D
+        `seis.locate.nonlinloc.locate()`'s ``delays``). The station is a
+        station code, or ``NET.STA`` where several networks of
+        ``stations`` use the code (a bare code is then refused). A station
+        and phase not listed has no delay; a station not in ``stations``
+        raises ``ValueError``. They stand in for structure the 1D
         model leaves out, such as slow sediments under a station; calibrate
         them on events of known location (see the
         [Hypoinverse guide](../user-guide/hypoinverse.qmd#station-residuals)).
-        Each arrival's ``time_correction`` is its delay (none where 0). A
-        station code that several networks use among the picked stations
-        is refused (``ValueError``).
+        Each arrival's ``time_correction`` is its delay (none where 0).
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR].

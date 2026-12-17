@@ -1551,6 +1551,9 @@ def relocate_tables(
             projection=projection,
             **config,
         )
+        # above every grid's top, an event is outside the model whatever
+        # stations it uses
+        top = min((float(g["depth"].min()) for g in unique), default=-math.inf)
     else:
         assert is_layered(velocity_model)  # (checked above)
         max_depth = float(arrays["depth"].max()) if len(rows) else 10000.0
@@ -1574,9 +1577,23 @@ def relocate_tables(
         results = relocate_arrays(
             **arrays, tables=tables, projection=projection, **config
         )
+        top = 0.0 - datum  # the tables' top, m below sea level (no -0)
     if results["warnings"]:
         aw.warn(TravelTimeWarning, "GrowClust: " + "; ".join(results["warnings"]))
     table = _result_table(ids, ns, events, rows, results)
+    above = table["relocated"].to_numpy() & (table["depth"].to_numpy() < top)
+    aw.warn_events(
+        TravelTimeWarning,
+        f"relocated above the top of the model ({top:g} m below sea level; "
+        f"HypoDD leaves such airquakes out): check the model and the depths",
+        [
+            f"{e} ({d:.0f} m)"
+            for e, d in zip(
+                table["event_id"][above], table["depth"][above], strict=True
+            )
+        ],
+        noun="event(s)",
+    )
     table.attrs["travel_time_grid"] = (
         None
         if grids is not None

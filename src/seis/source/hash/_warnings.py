@@ -44,6 +44,14 @@ class RatioSkippedWarning(HashWarning):
     """
 
 
+class PolarityCoverageWarning(HashWarning):
+    """
+    Mechanisms whose polarities constrain little: almost all of one sign
+    (a collapse or an explosion, not a double couple), or rays in a narrow
+    ring of takeoff angles. The mechanisms are kept.
+    """
+
+
 class MissingRayWarning(HashWarning):
     """
     Polarities and S/P ratios left out (without velocity models) because
@@ -59,5 +67,6 @@ __all__ = [
     "MechanismFailedWarning",
     "MissingRayWarning",
     "MissingStationWarning",
+    "PolarityCoverageWarning",
     "RatioSkippedWarning",
 ]

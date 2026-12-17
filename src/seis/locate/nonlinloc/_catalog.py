@@ -22,6 +22,7 @@ from seis.core.proj import Projection
 from seis.core.select import phase_picks, seed_ids
 from seis.core.stations import StationLookup, StationsLike, warn_split_positions
 from seis.core.times import to_datetime64
+from seis.locate import _delays
 from seis.locate.nonlinloc._warnings import MissingStationWarning, PickSkippedWarning
 
 PROGRAM = "nonlinloc"
@@ -128,6 +129,36 @@ def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
         ]
     )
     return channels.iloc[order].reset_index(drop=True)
+
+
+def label_delays(
+    delays: dict[tuple[str, str], float], channels: pd.DataFrame, labels
+) -> list[tuple[str, str, float]]:
+    """
+    Station delays keyed by station code or ``NET.STA``
+    (`seis.locate._delays.check_delays()`) as NLLoc's ``LOCDELAY``
+    entries of the grid ``labels`` (``NET_STA_LOC``) the picks use, every
+    label of a station getting its delay. The keys are checked against
+    every channel of ``channels`` (`seis.locate._delays.station_delays()`),
+    so a station without picks in this call is no error.
+    """
+    by_station = _delays.station_delays(
+        delays, channels["network"], channels["station"]
+    )
+    rows = channels.loc[:, ["network", "station", "location"]].drop_duplicates()
+    used = set(labels)
+    out = []
+    for net, sta, loc in rows.itertuples(index=False):
+        label = station_label(net, sta, loc)
+        if label not in used:
+            continue
+        used.discard(label)  # one entry per label, though epochs repeat it
+        out += [
+            (label, phase, value)
+            for (n, s, phase), value in by_station.items()
+            if (n, s) == (net, sta)
+        ]
+    return out
 
 
 def result_rows(

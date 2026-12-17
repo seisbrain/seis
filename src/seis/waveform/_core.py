@@ -2598,10 +2598,11 @@ class Stream(obspy.Stream):
         Raises
         ------
         ValueError
-            If no response is found for a trace, or for an ``output`` other
-            than the four above, a non-finite ``water_level``, a ``pre_filt``
-            that is not four finite frequencies in the order above, or, with
-            ``taper=True``, a ``taper_fraction`` outside 0 to 1.
+            If a trace has no response (one error names every such
+            channel), or for an ``output`` other than the four above, a
+            non-finite ``water_level``, a ``pre_filt`` that is not four
+            finite frequencies in the order above, or, with ``taper=True``,
+            a ``taper_fraction`` outside 0 to 1.
         TypeError
             For any other keyword in ``**kwargs``, a ``stats.response``
             that is not an ObsPy ``Response``, or a file name as
@@ -2657,8 +2658,8 @@ class Stream(obspy.Stream):
         Raises
         ------
         ValueError
-            If no response is found for a trace or it has no instrument
-            sensitivity.
+            If a trace has no response (one error names every such
+            channel) or it has no instrument sensitivity.
         TypeError
             For a file name as ``inventory``.
         """

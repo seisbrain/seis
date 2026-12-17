@@ -1112,3 +1112,42 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     used = after.observations["azimuth"].to_numpy()
     assert len(used) == len(before.observations) > 0
     assert np.isin(used, ray).all() and not np.isin(used, station).any()
+
+
+def test_one_sided_polarities_warn():
+    """All-dilatational polarities (a mine collapse) still give graded
+    mechanisms; one warning says what they constrain (Green River case
+    study). A double couple gives none."""
+    from seis.source.hash import PolarityCoverageWarning
+
+    ds = make_synthetic(n_events=3, seed=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PolarityCoverageWarning)
+        focal_mechanisms(ds.catalog, ds.inventory, ds.model)
+    implosion = ds.catalog.copy()
+    for event in implosion:
+        for p in event.picks:
+            if p.phase_hint == "P":
+                p.polarity = "negative"
+    with pytest.warns(PolarityCoverageWarning, match="almost all of one sign") as got:
+        focal_mechanisms(implosion, ds.inventory, ds.model)
+    assert len(got) == 1
+    assert re.search(r"\((\d+) of \1 down\)", str(got[0].message))
+
+
+def test_narrow_takeoff_rings_warn():
+    from seis.source.hash import PolarityCoverageWarning
+    from seis.source.hash.core import _warn_coverage
+
+    out = {
+        "status": np.array([0, 0, 1]),
+        "event_id": np.array(["a", "b", "c"]),
+        "used_event": np.array([0, 0, 0, 1, 1, 1, 2, 2]),
+        "used_observation": np.arange(8),
+        "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 30, 31]),
+    }
+    polarity = np.array([1, -1, 1, -1, 1, -1, 1, 1])
+    with pytest.warns(PolarityCoverageWarning, match="ring") as got:
+        _warn_coverage(out, polarity)
+    assert len(got) == 1  # the failed event c is not checked
+    assert str(got[0].message).endswith(": a (27-35 deg)")

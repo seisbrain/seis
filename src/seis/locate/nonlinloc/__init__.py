@@ -32,6 +32,9 @@ from seis.locate.nonlinloc.core import (
     travel_time_grids,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("lomax2000", "lomax2014")
+
 __all__ = [
     "DEFAULTS",
     "DROP_REASONS",

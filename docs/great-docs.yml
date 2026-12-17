@@ -11,17 +11,10 @@ authors:
   - name: Derrick Chambers
     role: Author
 
+# One bibliography, shipped with seis: the about-notes cite its keys and
+# seis.citations (the marks on functions) reads the same file.
 bibliography:
-  - bib/core.bib
-  - bib/hash.bib
-  - bib/hypoinverse.bib
-  - bib/nonlinloc.bib
-  - bib/growclust.bib
-  - bib/hypodd.bib
-  - bib/pick.bib
-  - bib/pyocto.bib
-  - bib/waveform.bib
-  - bib/seisbench.bib
+  - ../src/seis/citations/references.bib
 
 # Identity: a beachball mark (drawn by assets/make_logo.py), ink and terracotta.
 logo:
@@ -110,6 +103,7 @@ user_guide:
   - section: Reference
     contents:
       - cli.qmd
+      - citations.qmd
 
 # The about-notes (background, validation, licences) and the developer pages
 # (tests, building, contributing): top-level navbar sections with their own
@@ -171,6 +165,10 @@ sections:
     navbar_after: Developers
 
 members_on_same_page: true
+
+# Each function and class of the API reference lists what to cite for it,
+# from the marks of seis.citations.
+api_reference_extension: api_citations.py
 
 reference:
   title: API Reference
@@ -609,3 +607,12 @@ reference:
       desc: A few seconds' check that every program works in this installation.
       contents:
         - test.test
+    - title: Citations
+      desc: What to cite for the seis functions, classes and modules a project uses.
+      contents:
+        - citations.of
+        - citations.scan
+        - citations.format
+        - citations.cite
+        - citations.Reference
+        - citations.ScanWarning

@@ -7,6 +7,7 @@ seis installs one command, `seis`, with a subcommand per tool. `seis --help` lis
 | Command | What it does |
 |---|---|
 | `seis test` | Checks the installation: a small case through every program in a few seconds, with a table of the results. Exits with status 1 if a check failed. The same as `seis.test.test()` in Python. |
+| `seis citations` | Lists what to cite for the seis functions a project uses: the original programs, their papers and the methods, with the files and lines that need each. See [Cite what you use](citations.qmd). |
 | `seis benchmark` | Times seis against the programs it rewrites on the same inputs, prints a summary and writes the timings (one CSV per program and `machine.json`). See [Benchmarks](../benchmarks/index.qmd). |
 
 ## seis test

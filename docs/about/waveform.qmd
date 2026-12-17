@@ -6,7 +6,7 @@ Background on `seis.Trace`, `seis.Stream` and `seis.waveform`; to use them, see 
 
 ## Based on
 
-ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995. Clustering by similarity follows Detex and @harris2006.
+ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @megies2011; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995. Clustering by similarity follows Detex and @harris2006.
 
 The velocity-change (dv/v) measurements are coda wave interferometry [@snieder2002]: stretching [@lobkis2003; @sensschonfelder2006] with the error of @weaver2011, the moving-window cross-spectrum [@poupinet1984; @clarke2011] as in MSNoise [@lecocq2014], windowed cross-correlation, and dynamic time warping [@hale2013; @mikesell2015]. SeisDvv.jl (Tim Clements, with SeisNoise.jl) is the reference implementation; @mikesell2015 and @yuan2021 compare the methods.
 

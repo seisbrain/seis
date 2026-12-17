@@ -39,6 +39,7 @@ from obspy.core import event as _ev
 from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
+from seis.core import _frozen
 from seis.core import warnings as aw
 from seis.core._keys import isin, obsplus_schema
 from seis.core._schema import (
@@ -1114,18 +1115,61 @@ def _makers(fast: bool) -> tuple:
 obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = _makers(_agree())
 
 
+def _frozen_maker(make, name: str):
+    """A maker of objects of the frozen class ``name`` with the attributes
+    ``make`` (one of the makers above) gives: set directly as ours set
+    them, else copied from ObsPy's object."""
+    cls = getattr(_frozen, name)
+    new = cls.__new__
+    if make is _obspy_error:
+
+        def frozen(
+            uncertainty=None,
+            lower_uncertainty=None,
+            upper_uncertainty=None,
+            confidence_level=None,
+        ):
+            obj = new(cls)
+            obj.__dict__.update(
+                uncertainty=uncertainty,
+                lower_uncertainty=lower_uncertainty,
+                upper_uncertainty=upper_uncertainty,
+                confidence_level=confidence_level,
+            )
+            return obj
+
+    elif make is _obspy_attribs:
+
+        def frozen(**values):
+            obj = new(cls)
+            obj.__dict__.update(values)
+            return obj
+
+    else:
+
+        def frozen(**values):
+            obj = new(cls)
+            obj.__dict__.update(make(**values).__dict__)
+            return obj
+
+    return frozen
+
+
 class ObsPyKit:
     """
-    Makes ObsPy event objects with the attributes their ``__init__`` would
-    set (every property, empty containers, ``QuantityError`` for errors, the
-    resource id bound to its object), from values of the right types.
+    Makes frozen ObsPy event objects (`seis.core._frozen`) with the
+    attributes their ``__init__`` would set (every property, empty
+    containers, ``QuantityError`` for errors, the resource id bound to its
+    object), from values of the right types; lists become `FrozenList`.
     """
 
     kind = "obspy"
 
     def __init__(self):
-        self._ev = _ev
+        self._ev = _frozen
         self._specs = {}
+        self._error = _frozen_maker(obspy_error, "QuantityError")
+        self._attribs = _frozen_maker(obspy_attribs, "AttribDict")
 
     def fields(self, name: str) -> tuple:
         """The attributes of class ``name`` (its properties and containers)."""
@@ -1155,15 +1199,19 @@ class ObsPyKit:
     def new(self, name: str, **values):
         cls, static, containers, errors, known = self._spec(name)
         if static is None:
-            return obspy_error(**values) if cls is _QE else cls(**values)
+            return self._error(**values) if name == "QuantityError" else cls(**values)
         assert known.issuperset(values), set(values) - known
         data = dict(static)
         for field in containers:
-            data[field] = []
+            data[field] = _frozen.EMPTY
         data.update(values)
+        for field in containers:
+            v = data[field]
+            if type(v) is not _frozen.FrozenList:
+                data[field] = _frozen.FrozenList(v) if v else _frozen.EMPTY
         for field in errors:
             if data[field] is None:
-                data[field] = obspy_error()
+                data[field] = _frozen.EMPTY_ERROR
         obj = cls.__new__(cls)
         obj.__dict__.update(data)
         rid = data.get("resource_id")
@@ -1181,18 +1229,24 @@ class ObsPyKit:
         base = dict(static)
         base.update(dict.fromkeys(containers))  # (in `new()`'s key order)
         names = tuple(columns)
-        lists = tuple(f for f in containers if f not in columns)
+        given = tuple(f for f in containers if f in columns)
+        for field in containers:
+            if field not in columns:
+                base[field] = _frozen.EMPTY
         bound = "resource_id" in base
-        make, update = cls.__new__, base.copy
+        make, update, error = cls.__new__, base.copy, _frozen.EMPTY_ERROR
+        frozen, empty = _frozen.FrozenList, _frozen.EMPTY
         out = []
         for row in zip(*columns.values(), strict=True):
             data = update()
             data.update(zip(names, row, strict=True))
-            for field in lists:
-                data[field] = []
+            for field in given:
+                v = data[field]
+                if type(v) is not frozen:
+                    data[field] = frozen(v) if v else empty
             for field in errors:
                 if data[field] is None:
-                    data[field] = obspy_error()
+                    data[field] = error
             obj = make(cls)
             obj.__dict__.update(data)
             if bound and data["resource_id"] is not None:
@@ -1232,12 +1286,13 @@ class ObsPyKit:
     def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields, in its ``extra`` under
         seis's `NAMESPACE`."""
+        # (On an object this kit has just made: written directly.)
         extra = obj.__dict__.get("extra")
         if extra is None:
-            extra = obj.__dict__["extra"] = obspy_attribs()
+            extra = obj.__dict__["extra"] = self._attribs()
         if not isinstance(value, str):
             value = float(value)
-        extra[name] = obspy_attribs(value=value, namespace=NAMESPACE)
+        extra.__dict__[name] = self._attribs(value=value, namespace=NAMESPACE)
 
     def models(self, values: tuple) -> list:
         """ObsPy objects of an ``objects`` cell."""
@@ -1351,9 +1406,10 @@ class Converter:
             comments = out.__dict__["comments"]
             tagged, values = _comment_fields([c.text for c in comments], table)
             if values:
-                comments[:] = [
+                # (A new list: the copy's is frozen, and may be shared.)
+                out.__dict__["comments"] = type(comments)(
                     c for c, x in zip(comments, tagged, strict=True) if not x
-                ]
+                )
                 _fill(own, values)
         for name, value in own.items():
             if not _missing(value):
@@ -1363,7 +1419,7 @@ class Converter:
         t = type(v)
         if t in _PLAIN:
             return v
-        if t is list or t is tuple:
+        if t is list or t is tuple or t is _frozen.FrozenList:
             rids = None
             if v and "resource_id" in getattr(v[0], "__dict__", ()):
                 rids = child_ids(v, parent, _snake(type(v[0]).__name__))
@@ -1411,7 +1467,7 @@ def warn_untimed(skipped: list) -> None:
     aw.warn_events(
         aw.EventSkippedWarning,
         "have origins without a time, which obsplus pydantic origins require, "
-        "and are left out; convert with to_obspy or to_tables to keep them",
+        "and are left out; convert with to_catalog or to_tables to keep them",
         skipped,
     )
 
@@ -1450,6 +1506,11 @@ def updated(obj, updates: dict):
         )
     target = type(obj).__new__(type(obj))
     target.__dict__.update(obj.__dict__)
+    if _frozen.is_frozen(obj):
+        updates = {
+            k: _frozen.FrozenList(v) if type(v) is list else v
+            for k, v in updates.items()
+        }
     rid = obj.__dict__.get("resource_id")
     if rid is not None and "resource_id" not in updates:
         updates = {"resource_id": obspy_rid(rid.id), **updates}

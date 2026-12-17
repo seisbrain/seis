@@ -14,6 +14,7 @@ import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import Event, Origin, OriginUncertainty, QuantityError
 
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core._events import attach_origin, make_origin
 from seis.core._relative import (
@@ -492,7 +493,7 @@ def relocate(
     }
     if not 0 <= control["n_bootstrap"] <= MAX_BOOTSTRAP:
         raise ValueError(f"n_bootstrap must be between 0 and {MAX_BOOTSTRAP}")
-    catalog = catalog.copy()
+    catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     with working_directory(workdir) as wd:
         _, max_depth, max_distance = write_inputs(
             wd, catalog, stations, differential_times, velocity_model

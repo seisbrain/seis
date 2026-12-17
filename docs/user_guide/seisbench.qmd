@@ -125,7 +125,7 @@ cf = asb.annotations(model.annotate(plain))
 
 EQTransformer also detects events; `detections_table(output.detections)` gives them as a table of event windows in the pick table's columns, without phase hints (so not for association): `time` is the start and `end_time` the end of each detection.
 
-A catalog holds picks inside events, so make one after association: `core.to_obspy(events)` (`from seis import core`), with `events` from `octo.associate` above.
+A catalog holds picks inside events, so make one after association: `core.to_catalog(events)` (`from seis import core`), with `events` from `octo.associate` above.
 
 Every function: [API reference](../reference/index.qmd#seisbench).
 

@@ -24,7 +24,7 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 import seis
 from seis.core import _events as events
 from seis.core import _relative as relative
-from seis.core import select, traveltime, velocity
+from seis.core import select, to_obspy, traveltime, velocity
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core.velocity import (
@@ -226,7 +226,7 @@ class TestRelative:
         # A pP pick is left out wherever picks are read for the programs:
         # phase_picks (HASH, Hypoinverse, NonLinLoc, HypoDD), pick_table and
         # catalog differential times (GrowClust, HypoDD).
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         pick = cat.events[0].picks[0]
         assert pick.phase_hint == "P"
         before = (
@@ -274,9 +274,10 @@ class TestRelative:
             )
             == 0
         )
-        no_origin = cat.copy()
-        no_origin.events[0].origins = []
-        no_origin.events[0].preferred_origin_id = None
+        first = cat.events[0]
+        no_origin = cat.substitute(
+            first, first.replace(origins=[], preferred_origin_id=None)
+        )
         fewer = relative.catalog_differential_times(no_origin, max_separation=1e6)
         assert len(fewer) == (n_pairs - (len(cat.events) - 1)) * 12
         one = relative.catalog_differential_times(cat.events[0], max_separation=1e6)
@@ -310,7 +311,7 @@ class TestRelative:
     def test_missing_depth_is_skipped(self, small_synthetic):
         # An origin without a depth is not a surface hypocentre: its event
         # is left out of the pairs, with one warning naming it.
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         full = relative.catalog_differential_times(cat, max_separation=1e6)
         first = cat.events[0]
         first.preferred_origin().depth = None
@@ -325,7 +326,7 @@ class TestRelative:
     def test_catalog_differential_times_brute_force(self):
         from seis.examples import make_synthetic
 
-        cat = make_synthetic(n_events=8, n_stations=5, seed=7).catalog
+        cat = to_obspy(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
         e = cat.events
         # Arrival weights, a repeated pick (the first one counts) and an
         # event without a reference origin.
@@ -358,10 +359,9 @@ class TestRelative:
         }
         far = relative.max_station_distance(cat, coords)
         assert 0 < far < 200000
-        empty = cat.copy()
-        for e in empty:
-            e.origins = []
-            e.preferred_origin_id = None
+        empty = cat.replace(
+            events=[e.replace(origins=[], preferred_origin_id=None) for e in cat]
+        )
         assert relative.max_station_distance(empty, coords) == 0.0
 
 
@@ -709,7 +709,7 @@ class TestPickTableGuarantees:
     def test_rows_in_catalog_order(self, small_synthetic):
         # Hypoinverse relies on it: event_index never decreases and is never
         # -1, also with repeated event ids and an event left out.
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         bad = cat.events[1]
         # A reference origin time out of range: the event is left out.
         bad.origins[0].time = UTCDateTime(2500, 1, 1)
@@ -726,7 +726,7 @@ class TestPickTableGuarantees:
             ]
 
     def test_repeated_pick_keeps_the_event(self, small_synthetic):
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
         with pytest.warns(aw.DuplicateWarning, match=re.escape(bad.resource_id.id)):
@@ -945,7 +945,7 @@ class TestGrowClustInputs:
         assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
 
     def test_event_numbers_name_copies(self, small_synthetic):
-        cat = small_synthetic.catalog + small_synthetic.catalog.copy()
+        cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)
         numbers = relative.event_numbers(cat)
         first = cat[0].resource_id.id
         n = len(small_synthetic.catalog)

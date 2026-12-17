@@ -13,6 +13,7 @@ from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 
 import seis.source as asrc
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
@@ -406,7 +407,7 @@ def test_spectral_magnitudes():
     # Tables give tables; the input is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
-    before = d.catalog.copy()
+    before = to_obspy(d.catalog)
     out = asrc.spectral_magnitudes(tables, s_fits(), par)
     assert out is not tables and len(out.magnitudes) == 4
     for name, df in tables.as_dict().items():

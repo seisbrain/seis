@@ -20,6 +20,7 @@ from obspy.core.event import Event, Pick, QuantityError
 from shared import Unreadable
 
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.locate import nonlinloc as nll
 
@@ -30,7 +31,7 @@ KW = dict(search_spacing=2000.0, grid_spacing=1000.0)
 @pytest.fixture(scope="module")
 def two(synthetic):
     """Two events of the synthetic dataset (deep copies)."""
-    return Catalog([e.copy() for e in synthetic.catalog[:2]])
+    return to_obspy(synthetic.catalog[:2])
 
 
 def quiet_locate(cat, ds, **kw):
@@ -328,7 +329,7 @@ def test_results_do_not_share_containers_with_the_input(synthetic, two):
     cat = two.copy()
     cat.append(Event(resource_id="smi:x/empty"))
     out = quiet_locate(cat, ds)
-    for new, old in zip(out, cat, strict=True):
+    for new, old in zip(to_obspy(out), cat, strict=True):
         assert new is not old
         n = (len(old.picks), len(old.origins), len(old.comments))
         new.picks.append(Pick())
@@ -389,7 +390,7 @@ def test_results_reach_their_events(synthetic):
     from obspy.core.event import Origin
 
     ds = synthetic
-    cat = Catalog([e.copy() for e in ds.catalog[:3]])
+    cat = to_obspy(ds.catalog[:3])
     cat[0].picks[0].time = UTCDateTime(2300, 1, 1)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")

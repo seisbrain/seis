@@ -73,8 +73,8 @@ import warnings
 
 from seis import core
 
-cat = ex.catalog.copy()
-cat[1].picks = cat[1].picks[:3]  # too few readings to locate
+event = ex.catalog[1]
+cat = ex.catalog.substitute(event, event.replace(picks=event.picks[:3]))  # too few
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", hypo.LocationFailedWarning)
     out = hypo.locate(cat, ex.inventory, ex.model)
@@ -128,12 +128,18 @@ A 1D model leaves out structure under the stations, such as slow sediments in a 
 
 ```{python}
 late = {"S012": (0.25, 0.45), "S013": (0.30, 0.55)}  # P and S delays (s)
-slow = ex.catalog.copy()
-for event in slow:
-    for pick in event.picks:
-        if (code := pick.waveform_id.station_code) in late:
-            p_delay, s_delay = late[code]
-            pick.time += s_delay if pick.phase_hint == "S" else p_delay
+
+
+def delayed(pick):
+    if (code := pick.waveform_id.station_code) not in late:
+        return pick
+    p_delay, s_delay = late[code]
+    return pick.replace(time=pick.time + (s_delay if pick.phase_hint == "S" else p_delay))
+
+
+slow = ex.catalog.replace(
+    events=[e.replace(picks=[delayed(p) for p in e.picks]) for e in ex.catalog]
+)
 
 
 def station_residuals(catalog):

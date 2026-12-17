@@ -27,6 +27,7 @@ from obspy.core.event import (
 from shared import Unreadable
 
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core.select import preferred_origins
 from seis.examples import make_synthetic
@@ -49,9 +50,16 @@ from seis.test.reference.hypoinverse.formats import PhaseLine
 @pytest.fixture(scope="module")
 def dataset():
     ds = make_synthetic(n_events=3, seed=5, pick_noise=0.03)
-    for e, ev in enumerate(ds.catalog):
-        for k, pick in enumerate(ev.picks):
-            pick.resource_id = ResourceIdentifier(f"smi:local/pick/{e}/{k}")
+    events = [
+        ev.replace(
+            picks=[
+                p.replace(resource_id=f"smi:local/pick/{e}/{k}")
+                for k, p in enumerate(ev.picks)
+            ]
+        )
+        for e, ev in enumerate(ds.catalog)
+    ]
+    ds.catalog = ds.catalog.replace(events=events)
     return ds
 
 
@@ -118,7 +126,7 @@ def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
     # The engine's readings come with their rows of the pick table; the
     # reference wrapper's are found by event and pick id. Both give the
     # same rows, including with a pick skipped by the time window.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     event = cat[1]
     late = Pick(
         time=event.picks[0].time + 700.0,
@@ -192,7 +200,7 @@ def test_picks_are_read_as_phase_cards(dataset):
     # One card per channel, in the order the channels first appear, with
     # its P before its S; an S beyond the card's seconds (999.99 s after
     # its P's minute) is a card of its own, as in the engine.
-    cat = Catalog([dataset.catalog[0].copy()])
+    cat = Catalog([to_obspy(dataset.catalog[0])])
     picks = cat[0].picks
     for p in picks:
         p.waveform_id.channel_code = "HHZ"
@@ -218,7 +226,7 @@ def test_picks_are_read_as_phase_cards(dataset):
 
 
 def test_arrivals_keep_the_catalog_order(dataset):
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     for ev in cat:
         ev.picks.reverse()
     for ev in run(cat, dataset):
@@ -229,14 +237,18 @@ def test_arrivals_keep_the_catalog_order(dataset):
 
 
 def test_input_is_unchanged(dataset):
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     before = pickle.dumps(cat)
     deep = cat.copy()
     out = run(cat, dataset)
     assert pickle.dumps(cat) == before and cat == deep
-    # Unchanged objects are shared, new origins are not in the input.
-    assert out[0].picks[0] is cat[0].picks[0]
+    # Frozen copies of the ordinary input's objects; new origins are not
+    # in the input.
+    assert out[0].picks[0] == cat[0].picks[0]
     assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
+    # A frozen input shares its unchanged objects with the output.
+    frozen = dataset.catalog
+    assert run(frozen, dataset)[0].picks[0] is frozen[0].picks[0]
     tables = T.to_tables(dataset.catalog)
     frames = copy.deepcopy(tables.as_dict())
     out = run(tables, dataset)
@@ -295,7 +307,7 @@ def test_warning_kinds():
 
 
 def test_shared_filters_catch_hypoinverse_warnings(dataset):
-    cat = dataset.catalog[:1].copy()
+    cat = to_obspy(dataset.catalog[:1])
     cat[0].picks[0].waveform_id.station_code = "NOPE"
     with warnings.catch_warnings():
         warnings.simplefilter("error", aw.MissingStationWarning)
@@ -306,7 +318,7 @@ def test_shared_filters_catch_hypoinverse_warnings(dataset):
 def test_preferred_origin_of_another_event_is_not_used(dataset):
     # Before the migration ObsPy resolved the id to event 1's origin, an
     # hour away, so the picks were skipped and the event was not located.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[0].preferred_origin_id = cat[1].origins[0].resource_id
     with warnings.catch_warnings():
         warnings.simplefilter("error", HypoinverseWarning)
@@ -315,7 +327,7 @@ def test_preferred_origin_of_another_event_is_not_used(dataset):
 
 
 def test_picks_without_ids_are_linked(dataset):
-    cat = dataset.catalog[:1].copy()
+    cat = to_obspy(dataset.catalog[:1])
     for pick in cat[0].picks[:2]:
         pick.resource_id = None
     out = run(cat, dataset)[0]
@@ -332,7 +344,7 @@ def test_picks_without_ids_are_linked(dataset):
 
 
 def test_events_without_ids_get_one(dataset):
-    cat = dataset.catalog[:2].copy()
+    cat = to_obspy(dataset.catalog[:2])
     cat[0].resource_id = None
     cat[1].picks = []
     cat[1].resource_id = None
@@ -346,7 +358,7 @@ def test_events_without_ids_get_one(dataset):
     assert str(out[0].resource_id) == ids[0]
     assert out[1] == cat[1] and out[1].resource_id is None
     assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
-    assert out[1].origins[0] is cat[1].origins[0]
+    assert out[1].origins[0] == cat[1].origins[0]
     assert out[0].preferred_origin().method_id is not None
 
 
@@ -355,7 +367,7 @@ def test_repeated_pick_id_uses_the_first(dataset):
     # repeated resource id, with a DuplicateWarning); the event is located
     # as without the copy. Before the migration the copy was left out as a
     # duplicate pick of its channel, with a DuplicatePickWarning.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     base = run(cat, dataset)
     cat[1].picks.append(copy.deepcopy(cat[1].picks[0]))
     with pytest.warns(aw.DuplicateWarning, match="smi:local/pick/1/0") as rec:
@@ -373,7 +385,7 @@ def test_repeated_pick_id_uses_the_first(dataset):
 
 
 def test_repeated_events_are_located_alike(dataset):
-    ev = dataset.catalog[0]
+    ev = to_obspy(dataset.catalog[0])
     cat = Catalog([ev, copy.deepcopy(ev)])
     out = run(cat, dataset)
     assert [str(e.resource_id) for e in out] == [str(ev.resource_id)] * 2
@@ -407,7 +419,7 @@ def test_nan_and_infinite_uncertainties(dataset):
     for bad in (-1.0, np.inf, -np.inf):
         with pytest.raises(ValueError, match="finite and not negative"):
             weight_codes([0.1, bad], DEFAULTS["weight_thresholds"])
-    cat = dataset.catalog[:1].copy()
+    cat = to_obspy(dataset.catalog[:1])
     base = run(cat, dataset)[0].preferred_origin()
     picks = cat[0].picks
     ids = [str(p.resource_id) for p in picks]

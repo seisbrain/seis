@@ -137,7 +137,7 @@ print(back.attrs["grid_type"], back.shape, aio.detect_format(folder / "layer.P.m
 
 ## Read and write events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_obspy` and `seis.core.to_pydantic` convert them to catalogs.
+`read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
 from seis import examples

@@ -18,6 +18,7 @@ from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 
 from seis import locate
+from seis.core import to_obspy
 from seis.core import warnings as aw
 from seis.core.tables import to_tables
 from seis.examples import make_synthetic
@@ -78,7 +79,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     """An event whose preferred id names another event's origin starts
     from its own last origin (ObsPy's ``preferred_origin`` follows the id
     to the other event's origin, which the port used before)."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
     ev = locate.events_table(cat)
     own = cat[1].origins[-1]
@@ -86,7 +87,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
     # An extra older origin with another location is not used either.
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     extra = Origin(time=cat[0].origins[0].time, latitude=1.0, longitude=1.0)
     cat[0].origins.insert(0, extra)
     assert run(cat, dataset, dts)[0] == clean[0]
@@ -96,7 +97,7 @@ def test_events_without_ids_and_repeated_events(dataset):
     """Events without a resource id get one from their content and repeated
     events ``x#2``, as the differential times name them (before: a
     ``ValueError`` "event_id values must be unique")."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[0].resource_id = None
     cat[1].resource_id = None
     cat.append(cat[2].copy())
@@ -125,7 +126,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     arrivals to carry, picks are not read (``to_tables(...,
     read_picks=False)``): one out of range is not even seen, and the
     output keeps it."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
         out = relocate(
@@ -133,7 +134,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
         )
     assert len(out[1].origins) == 1 and out[1].origins[0].time.year == 1500
     assert all(len(e.origins) == 2 for k, e in enumerate(out) if k != 1)
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[0].picks[0].time = UTCDateTime(1500, 1, 1)
     cat[1].origins.insert(0, Origin(time=UTCDateTime(1500, 1, 1)))
     with pytest.warns(aw.TimeOutOfRangeWarning, match="^1 pick.*: origins "):
@@ -152,7 +153,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     """Each result row reaches its event of the catalog, also when the
     tables leave an event out (at the start or in the middle), which stays
     unchanged."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(aw.EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
@@ -261,12 +262,12 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     """A repeated origin id warns (``DuplicateWarning``); a repeated pick
     id is not seen, since picks are not read without arrivals to carry,
     and both change nothing."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[2].origins.insert(0, cat[2].origins[0].copy())
     with pytest.warns(aw.DuplicateWarning, match="repeat a resource id"):
         rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[2].picks.append(cat[2].picks[0].copy())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -384,7 +385,7 @@ def test_min_cc_keep_cuts_correlations_as_given(dataset, dts, min_cc_keep):
 def test_events_table_keeps_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[3].origins = []
     cat[3].preferred_origin_id = None
     ev = locate.events_table(cat)
@@ -632,7 +633,7 @@ def test_reference_inputs_are_built_independently(dataset):
     from seis.core.stations import station_table
     from seis.test.reference.growclust.core import _reference_origin, _station_rows
 
-    cat = dataset.catalog.copy()
+    cat = to_obspy(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
     assert _reference_origin(cat[1]) is cat[1].origins[-1]
     assert _reference_origin(cat[0]) is cat[0].preferred_origin()
@@ -757,7 +758,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     import seis.source.hash as ahash
     from seis.core.select import phase_picks
 
-    located = hypo.locate(dataset.catalog, dataset.inventory, dataset.model)
+    located = to_obspy(hypo.locate(dataset.catalog, dataset.inventory, dataset.model))
     for event in located:
         for pick in event.picks:  # phases only from the arrivals
             pick.phase_hint = None

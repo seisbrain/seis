@@ -137,7 +137,7 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     Formats: ``quakeml``, and ObsPy's event formats by name
     (``format="NORDIC"``, ...); content no seis format recognizes is read
     by ObsPy if it can. For an ObsPy or pydantic catalog, convert the
-    tables with `seis.core.to_obspy()` or `seis.core.to_pydantic()`.
+    tables with `seis.core.to_catalog()` or `seis.core.to_pydantic()`.
 
     Parameters
     ----------

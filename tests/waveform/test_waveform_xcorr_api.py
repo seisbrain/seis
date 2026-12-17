@@ -22,6 +22,7 @@ import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
 from seis import locate
+from seis.core import to_obspy
 from seis.core._relative import (
     DT_COLUMNS,
     catalog_differential_times,
@@ -186,7 +187,7 @@ def test_traces_are_matched_by_location_band_and_time():
         wf.correlation_differential_times(noisy, snippets + st), full
     )
     # Picks with a location: only that location's traces.
-    located = noisy.copy()
+    located = to_obspy(noisy)
     for ev in located:
         for pick in ev.picks:
             pick.waveform_id.location_code = "00"
@@ -225,8 +226,7 @@ def test_missing_and_partial_waveforms():
     assert "non-finite" in str(rec[0].message)
     assert 0 < len(part) < len(full)
     # No pairs at all, a lone Trace.
-    one = noisy.copy()
-    one.events = one.events[:1]
+    one = noisy.replace(events=noisy[:1])
     empty = wf.correlation_differential_times(one, st[0])
     assert list(empty.columns) == XCORR_COLUMNS
     assert len(empty) == 0

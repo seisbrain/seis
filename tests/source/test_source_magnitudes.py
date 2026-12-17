@@ -14,6 +14,7 @@ from source_helpers import MW, dataset
 
 import seis.source as asrc
 from seis.core import tables as T
+from seis.core import to_obspy
 
 
 def test_moment_magnitude_round_trip():
@@ -240,7 +241,7 @@ def test_local_magnitudes_options_and_failures():
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
-    before = d.catalog.copy()
+    before = to_obspy(d.catalog)
     out = asrc.local_magnitudes(tables, d.inventory, wa)
     assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
     for name, df in tables.as_dict().items():

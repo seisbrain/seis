@@ -61,7 +61,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Hypoinverse, layered and table models | the model top hangs at each event's depth datum, the mean elevation of its closest stations; gradient models are below sea level | `depth` below sea level, with `model_depth` (below the model top) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depth`, `trial_model_depth`), a layered model's own depths and the archive's `header_depth` are below the model top; [Depth datum](../user-guide/hypoinverse.qmd#depth-datum) |
 | GrowClust with a velocity model | stations at a common datum, `datum` (m above sea level) | `depth` below sea level; the depth axis of its travel-time tables is below `datum` |
 | HypoDD | receivers below the model top are raised to it | `depth` below sea level |
-| `seis.greens` (once its store lands, PR #28) | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
+| `seis.greens` | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
 
 ## Angles
 
@@ -90,7 +90,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 |---|---|---|---|
 | Moment tensor in catalogs | QuakeML's `Tensor`: `m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m, with r up, t south, p east | `MomentTensor.tensor` of ObsPy catalogs (kept as given in event tables) | an explosion of 1e15 N·m is `m_rr = m_tt = m_pp = 1e15`, the rest 0 |
 | Moment tensor in seis's own interfaces | **not decided yet**: see the open decision below | | |
-| Force | N, in the components east, north, up (E, N, Z) | the coming `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
+| Force | N, in the components east, north, up (E, N, Z) | `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
 
 `seis.examples.double_couple_tensor` returns a 3 × 3 tensor in north, east, down coordinates (Aki & Richards' frame) for the examples; it predates this page and is listed for the decision below.
 
@@ -158,7 +158,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 
 ## Green's functions
 
-This section applies from the first release of `seis.greens`, which is not in seis yet. It fixes its conventions now so that stores written by any engine agree.
+These conventions hold for `seis.greens` and every engine that writes its stores, so that stores written by any engine agree.
 
 | Rule | Example |
 |---|---|

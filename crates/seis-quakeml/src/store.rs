@@ -309,8 +309,7 @@ impl Store {
                     }
                     (Column::List(v), ColKind::List(child)) => {
                         let n = self.table(child).rows;
-                        if v
-                            .iter()
+                        if v.iter()
                             .any(|&(s, l)| (s as usize).saturating_add(l as usize) > n)
                         {
                             return Err(bad(n));
@@ -320,8 +319,7 @@ impl Store {
                 }
             }
             let n = self.extras.len();
-            if t
-                .extra
+            if t.extra
                 .iter()
                 .flatten()
                 .any(|&(s, l)| (s as usize).saturating_add(l as usize) > n)
@@ -376,13 +374,12 @@ impl Store {
             );
             mine.rows += theirs.rows;
         }
-        self.extras
-            .extend(other.extras.into_iter().map(|mut item| {
-                if let ExtraValue::Nested(s, l) = item.value {
-                    item.value = ExtraValue::Nested(s + extra_offset, l);
-                }
-                item
-            }));
+        self.extras.extend(other.extras.into_iter().map(|mut item| {
+            if let ExtraValue::Nested(s, l) = item.value {
+                item.value = ExtraValue::Nested(s + extra_offset, l);
+            }
+            item
+        }));
         self.warnings.extend(other.warnings);
         offsets
     }

@@ -17,6 +17,8 @@ from __future__ import annotations
 import warnings
 from collections.abc import Mapping
 
+import numpy as np
+
 from obspy import UTCDateTime
 from obspy.core.event import ResourceIdentifier as _RID
 from obspy.core.event import header as _header
@@ -101,6 +103,56 @@ def _warn(found: list) -> None:
             )
 
 
+#: The converters of deferred text by column conversion: ObsPy's (with
+#: its warnings, or its errors for a setter's conversion).
+_CONVERTERS = {
+    "float": lambda v, cls, attr: _float(v, cls, attr),
+    "setter_float": lambda v, cls, attr: _float(v, cls, attr, setter=True),
+    "int": lambda v, cls, attr: _int(v),
+    "plane": lambda v, cls, attr: _plane(v),
+    "time": lambda v, cls, attr: UTCDateTime(ns=v) if type(v) is int else _time(v),
+}
+
+
+def _resolve(store: dict) -> None:
+    """
+    Give the reader's warnings, and convert the text it left to Python
+    (each column's ``deferred`` dict, in place) as ObsPy converts it, with
+    its warnings and errors.
+    """
+    _warn(store["warnings"])
+    for (_, name, _, cols), t in zip(_SCHEMA, store["tables"], strict=True):
+        for attr, conv, _, _ in cols:
+            convert = _CONVERTERS.get(conv)
+            if convert is None:
+                continue
+            deferred = t[attr][2]
+            if deferred:
+                for i, v in deferred.items():
+                    deferred[i] = convert(v, name, attr)
+
+
+def _rows_of(t: dict, cols, rows: list[int]) -> dict:
+    """The rows ``rows`` of a store table (`_SCHEMA` columns ``cols``)."""
+    at = np.array(rows, dtype=np.int64)
+    out = {"__rows__": len(rows), "__extra__": [t["__extra__"][r] for r in rows]}
+    for attr, conv, _, _ in cols:
+        col = t[attr]
+        if conv in ("text", "bool", "rid"):
+            out[attr] = [col[r] for r in rows]
+        elif conv == "child":
+            out[attr] = col[at]
+        elif conv == "list":
+            out[attr] = (col[0][at], col[1][at])
+        else:
+            values, missing, deferred = col
+            if deferred:
+                pos = {r: p for p, r in enumerate(rows)}
+                deferred = {pos[r]: v for r, v in deferred.items() if r in pos}
+            out[attr] = (values[at], missing[at], deferred or None)
+    return out
+
+
 class _Builder:
     """Frozen ObsPy objects of a store, class by class."""
 
@@ -139,43 +191,50 @@ class _Builder:
             d[names[i]] = item
         return out
 
-    def column(self, cls: str, attr: str, conv: str, child, values: list) -> list:
-        k = self.k
+    def column(self, attr: str, conv: str, child, values) -> list:
+        """A reader column (`seis._seis.quakeml`, deferred values
+        `_resolve()`) as the values of the objects' attribute ``attr``."""
         if conv == "rid":
-            return k.rids(values)
+            return self.k.rids(values)
         if conv == "child":
             objs = self.objects[child]
-            return [None if v is None else objs[v] for v in values]
+            return [None if v < 0 else objs[v] for v in values.tolist()]
         if conv == "list":
             objs = self.objects[child]
             frozen, empty = _frozen.FrozenList, _frozen.EMPTY
-            return [frozen(objs[s : s + n]) if n else empty for s, n in values]
-        if conv == "time":
+            starts, counts = values
             return [
-                v
-                if v is None
-                else _time(v)
-                if type(v) is str
-                else UTCDateTime(ns=v)
-                for v in values
+                frozen(objs[s : s + n]) if n else empty
+                for s, n in zip(starts.tolist(), counts.tolist(), strict=True)
             ]
-        if conv in ("float", "setter_float"):
-            setter = conv == "setter_float"
-            return [
-                _float(v, cls, attr, setter) if type(v) is str else v for v in values
-            ]
-        if conv == "int":
-            return [_int(v) if type(v) is str else v for v in values]
-        if conv == "plane":
-            return [_plane(v) if type(v) is str else v for v in values]
-        return values  # (text, bool)
+        if conv in ("text", "bool"):
+            return values
+        array, missing, deferred = values
+        if missing.all():
+            out = [None] * len(array)
+        else:
+            out = array.tolist()
+            if conv == "time":
+                out = [UTCDateTime(ns=v) for v in out]
+            if missing.any():
+                for i in np.flatnonzero(missing).tolist():
+                    out[i] = None
+        if deferred:
+            out = out if isinstance(out, list) else list(out)
+            for i, v in deferred.items():
+                out[i] = v
+        return out
 
-    def build(self, i: int) -> None:
+    def build(self, i: int, rows: list[int] | None = None) -> None:
+        """Build the objects of class ``i`` (its children built), or of its
+        ``rows`` only (the others None)."""
         key, name, has_extra, cols = _SCHEMA[i]
         t = self.store["tables"][i]
         if not t["__rows__"]:
             return
-        columns = {a: self.column(name, a, c, ch, t[a]) for a, c, ch, _ in cols}
+        if rows is not None:
+            t = _rows_of(t, cols, rows)
+        columns = {a: self.column(a, c, ch, t[a]) for a, c, ch, _ in cols}
         if i in _ERRORS:
             error, names = self.k._error, tuple(columns)
             objs = [
@@ -191,7 +250,11 @@ class _Builder:
         if i == _EVENT:
             for event in objs:
                 event.__dict__["_format"] = "QUAKEML"  # (as obspy.read_events)
-                self.k.finish_event(event)
+        if rows is not None:
+            out: list = [None] * self.store["tables"][i]["__rows__"]
+            for r, o in zip(rows, objs, strict=True):
+                out[r] = o
+            objs = out
         self.objects[i] = objs
 
     def catalog(self):
@@ -202,7 +265,7 @@ class _Builder:
         _, _, _, cols = _SCHEMA[_CATALOG]
         t = self.store["tables"][_CATALOG]
         values = {
-            a: self.column("Catalog", a, c, ch, t[a])[0] for a, c, ch, _ in cols
+            a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols
         }
         rid = values.pop("resource_id")
         if rid is None:  # (ObsPy's Catalog makes one)
@@ -233,15 +296,9 @@ def _obspy_read(src: Source):
 
 
 def _read_catalog(src: Source, legacy_obspy: bool = False):
-    if legacy_obspy:
+    store = None if legacy_obspy else _store(src)
+    if store is None:
         return _obspy_read(src)
-    try:
-        store = _q.read(src.data())
-    except ValueError as e:
-        if str(e).startswith("unsupported QuakeML"):
-            return _obspy_read(src)
-        raise ValueError(f"{src.name}: {e}") from None
-    _warn(store["warnings"])
     with paused_gc():
         return _Builder(store).catalog()
 
@@ -449,10 +506,43 @@ def write_quakeml(catalog, path, *, legacy_obspy: bool = False) -> None:
     write_bytes(path, quakeml_bytes(catalog, legacy_obspy))
 
 
-def _read(src: Source, kind: str, legacy_obspy: bool = False):
-    from seis.core.tables import to_tables
+def _store(src: Source):
+    """The store of a QuakeML source, its deferred values resolved, or None
+    for a document the Rust reader leaves to ObsPy."""
+    try:
+        store = _q.read(src.data())
+    except ValueError as e:
+        if str(e).startswith("unsupported QuakeML"):
+            return None
+        raise ValueError(f"{src.name}: not readable as QuakeML: {e}") from None
+    _resolve(store)
+    return store
 
-    return to_tables(_read_catalog(src, legacy_obspy), need_origin=False)
+
+def read_tables(src: Source, legacy_obspy: bool = False):
+    """
+    The event tables of a QuakeML source: those of
+    ``to_tables(read_quakeml(src), need_origin=False)``, read from the
+    store's arrays without building ObsPy objects (except those of the
+    ``objects`` columns, and the whole catalog when an event has no
+    resource id).
+    """
+    from seis.core.tables import tables_of_columns, to_tables
+    from seis.io._quakeml_tables import tables_columns
+
+    store = None if legacy_obspy else _store(src)
+    if store is None:
+        return to_tables(_obspy_read(src), need_origin=False)
+    with paused_gc():
+        builder = _Builder(store)
+        columns = tables_columns(store, _SCHEMA, builder)
+        if columns is None:
+            return to_tables(builder.catalog(), need_origin=False)
+        return tables_of_columns(columns, need_origin=False)
+
+
+def _read(src: Source, kind: str, legacy_obspy: bool = False):
+    return read_tables(src, legacy_obspy)
 
 
 def _write(data, dest, kind: str, legacy_obspy: bool = False) -> None:

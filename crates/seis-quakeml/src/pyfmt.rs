@@ -138,10 +138,7 @@ mod tests {
     #[test]
     fn times_as_obspy() {
         let ns = 1_577_836_800_123_456_789i128; // 2020-01-01T00:00:00.123456789
-        assert_eq!(
-            utc_str(ns, 6).unwrap(),
-            "2020-01-01T00:00:00.123457Z"
-        );
+        assert_eq!(utc_str(ns, 6).unwrap(), "2020-01-01T00:00:00.123457Z");
         assert_eq!(utc_str(ns, 9).unwrap(), "2020-01-01T00:00:00.123456789Z");
         assert_eq!(utc_str(ns, 12).unwrap(), "2020-01-01T00:00:00.123456789Z");
         assert_eq!(utc_str(ns, 0).unwrap(), "2020-01-01T00:00:00Z");
@@ -150,7 +147,10 @@ mod tests {
         assert_eq!(utc_str(1500, 6).unwrap(), "1970-01-01T00:00:00.000002Z");
         assert_eq!(utc_str(2500, 6).unwrap(), "1970-01-01T00:00:00.000002Z");
         assert_eq!(utc_str(-1, 6).unwrap(), "1970-01-01T00:00:00.000000Z");
-        assert_eq!(utc_str(-1_000_000_000, 3).unwrap(), "1969-12-31T23:59:59.000Z");
+        assert_eq!(
+            utc_str(-1_000_000_000, 3).unwrap(),
+            "1969-12-31T23:59:59.000Z"
+        );
         assert_eq!(
             utc_str(-62_135_596_800_000_000_000, 6).unwrap(),
             "0001-01-01T00:00:00.000000Z"

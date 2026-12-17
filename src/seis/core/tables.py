@@ -1046,9 +1046,17 @@ def _read(
     """`to_tables()` of objects (``brief``: see ``_objects.read_events``)."""
     with _objects.paused_gc():  # many lists over a large heap of objects
         columns = _objects.read_events(events_of(obj), brief, read_picks)
-        bad = {n: cols.pop(_objects.OUT_OF_RANGE, {}) for n, cols in columns.items()}
-        arrival_origins = columns["arrivals"].pop(_objects.ORIGIN_ROW)
-        frames = {n: _frame(cols, n) for n, cols in columns.items()}
+        return tables_of_columns(columns, need_origin, read_picks)
+
+
+def tables_of_columns(
+    columns: dict, need_origin: bool = True, read_picks: bool = True
+) -> EventTables:
+    """The tables of the columns of ``_objects.read_events()`` (or columns
+    read as it reads them; changed)."""
+    bad = {n: cols.pop(_objects.OUT_OF_RANGE, {}) for n, cols in columns.items()}
+    arrival_origins = columns["arrivals"].pop(_objects.ORIGIN_ROW)
+    frames = {n: _frame(cols, n) for n, cols in columns.items()}
     unread = () if read_picks else PICK_TABLES
     return EventTables._trusted(
         _finish(frames, bad, arrival_origins, need_origin), unread

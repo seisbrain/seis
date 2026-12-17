@@ -2,18 +2,22 @@
 //!
 //! A catalog crosses the boundary as a *store* (`seis_quakeml::Store`): a
 //! dict with one table per class of ObsPy's event objects (``tables``, in
-//! the order of ``SCHEMA``), each a dict of columns (lists) and
-//! ``__extra__`` (each object's range of ``extras``, or None), the
-//! ``extras`` items, the root's ``nsmap`` and the reader's ``warnings``.
-//! Column values: text, enumerations and resource ids as ``str``; numbers
-//! as ``float``/``int``; times as integer nanoseconds (the writer takes
-//! ``(ns, precision)``); booleans; a child as its row in the child class's
-//! table, a list as ``(first row, count)``; None for none. The reader
-//! leaves text it does not convert exactly as Python would as ``str`` in a
-//! numeric or time column, for Python to convert (``seis.io.quakeml``).
+//! the order of ``SCHEMA``), each a dict of columns and ``__extra__``
+//! (each object's range of ``extras``, or None), the ``extras`` items, the
+//! root's ``nsmap`` and the reader's ``warnings``.
+//!
+//! The reader's columns: text, enumerations and resource ids as lists of
+//! ``str`` or None, booleans as lists; numbers and times (integer
+//! nanoseconds) as ``(values, missing, deferred)``: a numpy array, a
+//! boolean array of the missing rows, and None or a dict of rows whose
+//! text Python converts (forms the reader does not convert exactly as
+//! Python would; times outside ``int64`` as integers); a child as an
+//! ``int64`` array of rows in the child class's table (-1: none); a list
+//! as arrays of first rows and counts. The writer takes lists: values or
+//! None, times as ``(ns, precision)``, lists as ``(first row, count)``.
 
+use numpy::IntoPyArray;
 use pyo3::exceptions::PyValueError;
-use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 use seis_quakeml::schema::{Cls, Kind};
@@ -75,37 +79,108 @@ fn schema(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
     PyList::new(py, classes)
 }
 
-fn cell<'py, T>(py: Python<'py>, c: &Cell<T>) -> PyResult<Bound<'py, PyAny>>
+/// A numeric column as ``(values, missing, deferred)``: a numpy array
+/// (`fill` where a value is missing or deferred), a boolean array of the
+/// missing rows, and None or a dict of the deferred rows (text for Python
+/// to convert; for times also integer nanoseconds outside ``int64``).
+fn numeric<'py, T, U>(
+    py: Python<'py>,
+    cells: &[Cell<T>],
+    fill: U,
+    value: impl Fn(&T) -> Option<U>,
+    deferred_value: impl Fn(&T) -> Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyTuple>>
 where
-    T: Clone + IntoPyObject<'py>,
+    U: numpy::Element + Copy,
 {
-    Ok(match c {
-        Cell::None => py.None().into_bound(py),
-        Cell::Val(v) => v.clone().into_bound_py_any(py)?,
-        Cell::Text(s) => s.into_pyobject(py)?.into_any(),
-    })
+    let mut values = Vec::with_capacity(cells.len());
+    let mut missing = Vec::with_capacity(cells.len());
+    let deferred = PyDict::new(py);
+    for (i, c) in cells.iter().enumerate() {
+        match c {
+            Cell::None => {
+                values.push(fill);
+                missing.push(true);
+            }
+            Cell::Val(v) => {
+                missing.push(false);
+                match value(v) {
+                    Some(x) => values.push(x),
+                    None => {
+                        values.push(fill);
+                        deferred.set_item(i, deferred_value(v))?;
+                    }
+                }
+            }
+            Cell::Text(t) => {
+                values.push(fill);
+                missing.push(false);
+                deferred.set_item(i, t)?;
+            }
+        }
+    }
+    let deferred = if deferred.is_empty() {
+        py.None().into_bound(py)
+    } else {
+        deferred.into_any()
+    };
+    PyTuple::new(
+        py,
+        [
+            values.into_pyarray(py).into_any(),
+            missing.into_pyarray(py).into_any(),
+            deferred,
+        ],
+    )
 }
 
-fn column<'py>(py: Python<'py>, c: &Column) -> PyResult<Bound<'py, PyList>> {
-    match c {
-        Column::Text(v) => PyList::new(py, v),
-        Column::Float(v) => PyList::new(py, v.iter().map(|x| cell(py, x)).collect::<PyResult<Vec<_>>>()?),
-        Column::Int(v) => PyList::new(py, v.iter().map(|x| cell(py, x)).collect::<PyResult<Vec<_>>>()?),
-        Column::Time(v) => {
-            let items = v
-                .iter()
-                .map(|x| match x {
-                    Cell::None => Ok(py.None().into_bound(py)),
-                    Cell::Val(t) => Ok(t.ns.into_pyobject(py)?.into_any()),
-                    Cell::Text(s) => Ok(s.into_pyobject(py)?.into_any()),
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            PyList::new(py, items)
+fn column<'py>(py: Python<'py>, c: &Column) -> PyResult<Bound<'py, PyAny>> {
+    Ok(match c {
+        Column::Text(v) => PyList::new(py, v)?.into_any(),
+        Column::Bool(v) => PyList::new(py, v)?.into_any(),
+        Column::Float(v) => numeric(
+            py,
+            v,
+            f64::NAN,
+            |x| Some(*x),
+            |_| unreachable!("every float fits"),
+        )?
+        .into_any(),
+        Column::Int(v) => numeric(
+            py,
+            v,
+            0i64,
+            |x| Some(*x),
+            |_| unreachable!("every int fits"),
+        )?
+        .into_any(),
+        Column::Time(v) => numeric(
+            py,
+            v,
+            0i64,
+            |t| i64::try_from(t.ns).ok(),
+            |t| t.ns.into_pyobject(py).expect("an int converts").into_any(),
+        )?
+        .into_any(),
+        Column::Child(v) => v
+            .iter()
+            .map(|x| x.map_or(-1, i64::from))
+            .collect::<Vec<i64>>()
+            .into_pyarray(py)
+            .into_any(),
+        Column::List(v) => {
+            let starts: Vec<i64> = v.iter().map(|x| i64::from(x.0)).collect();
+            let lens: Vec<i64> = v.iter().map(|x| i64::from(x.1)).collect();
+            PyTuple::new(
+                py,
+                [
+                    starts.into_pyarray(py).into_any(),
+                    lens.into_pyarray(py).into_any(),
+                ],
+            )?
+            .into_any()
         }
-        Column::Bool(v) => PyList::new(py, v),
-        Column::Child(v) => PyList::new(py, v),
-        Column::List(v) => PyList::new(py, v),
-    }
+    })
 }
 
 fn table<'py>(py: Python<'py>, cls: Cls, t: &Table) -> PyResult<Bound<'py, PyDict>> {
@@ -121,8 +196,14 @@ fn table<'py>(py: Python<'py>, cls: Cls, t: &Table) -> PyResult<Bound<'py, PyDic
 fn extras<'py>(py: Python<'py>, items: &[ExtraItem]) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("name", PyList::new(py, items.iter().map(|i| &i.name))?)?;
-    d.set_item("namespace", PyList::new(py, items.iter().map(|i| &i.namespace))?)?;
-    d.set_item("attribute", PyList::new(py, items.iter().map(|i| i.attribute))?)?;
+    d.set_item(
+        "namespace",
+        PyList::new(py, items.iter().map(|i| &i.namespace))?,
+    )?;
+    d.set_item(
+        "attribute",
+        PyList::new(py, items.iter().map(|i| i.attribute))?,
+    )?;
     let mut text = Vec::with_capacity(items.len());
     let mut nested = Vec::with_capacity(items.len());
     for i in items {
@@ -139,7 +220,10 @@ fn extras<'py>(py: Python<'py>, items: &[ExtraItem]) -> PyResult<Bound<'py, PyDi
     }
     d.set_item("text", PyList::new(py, text)?)?;
     d.set_item("nested", PyList::new(py, nested)?)?;
-    d.set_item("attrib", PyList::new(py, items.iter().map(|i| i.attrib.clone()))?)?;
+    d.set_item(
+        "attrib",
+        PyList::new(py, items.iter().map(|i| i.attrib.clone()))?,
+    )?;
     Ok(d)
 }
 
@@ -186,8 +270,8 @@ fn read<'py>(
         Some(p) => p,
         None => bytes.len() >= PARALLEL_BYTES && pool_threads(py)? > 1,
     };
-    let store = detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?
-        .map_err(|e| error(&e))?;
+    let store =
+        detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?.map_err(|e| error(&e))?;
     to_py(py, &store)
 }
 
@@ -263,9 +347,15 @@ fn from_py(d: &Bound<'_, PyDict>) -> PyResult<Store> {
     let nested: Vec<Option<(u32, u32)>> = get(e, "nested")?.extract()?;
     let attrib: Vec<Option<Vec<(String, String)>>> = get(e, "attrib")?.extract()?;
     let n = names.len();
-    if [namespaces.len(), attribute.len(), text.len(), nested.len(), attrib.len()]
-        .iter()
-        .any(|&m| m != n)
+    if [
+        namespaces.len(),
+        attribute.len(),
+        text.len(),
+        nested.len(),
+        attrib.len(),
+    ]
+    .iter()
+    .any(|&m| m != n)
     {
         return Err(PyValueError::new_err("store: extras of different lengths"));
     }

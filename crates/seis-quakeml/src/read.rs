@@ -17,9 +17,7 @@ use seis_stationxml::xml::{Binding, Elem, Tok, Xml, check_document};
 use crate::dom::Dom;
 use crate::error::{Error, ErrorKind, Result};
 use crate::schema::{Card, Cls, EVENT_TYPE_OTHER, EventType, Kind, Num};
-use crate::store::{
-    Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Store, Time, Warning,
-};
+use crate::store::{Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Store, Time, Warning};
 
 /// The start of the namespace of QuakeML's root element (ObsPy's
 /// ``QUAKEML_ROOTTAG_REGEX``); the version follows.
@@ -138,14 +136,18 @@ fn scan(text: &str) -> Result<Scanned> {
             }
             Tok::Eof => return Err(not_quakeml(0, "no root element")),
             Tok::End(at) => {
-                return Err(Error::new(ErrorKind::Malformed, at, "an end tag before the root"));
+                return Err(Error::new(
+                    ErrorKind::Malformed,
+                    at,
+                    "an end tag before the root",
+                ));
             }
             Tok::Decl(..) | Tok::Node | Tok::Text(_) => {}
         }
     };
     let root_ns = x.namespace(&root)?;
-    let version_ok = root_ns.starts_with(QUAKEML_NS_PREFIX)
-        && !root_ns[QUAKEML_NS_PREFIX.len()..].contains('}');
+    let version_ok =
+        root_ns.starts_with(QUAKEML_NS_PREFIX) && !root_ns[QUAKEML_NS_PREFIX.len()..].contains('}');
     if !version_ok || !root.local.starts_with("quakeml") {
         return Err(not_quakeml(
             root.start,
@@ -471,11 +473,12 @@ impl<'a> Reader<'a> {
     fn extra_items(&mut self, node: u32) -> Result<Vec<ExtraItem>> {
         let dom = self.dom;
         let mut items: Vec<ExtraItem> = Vec::new();
-        let upsert = |items: &mut Vec<ExtraItem>, item: ExtraItem| {
-            match items.iter_mut().find(|i| i.name == item.name) {
-                Some(old) => *old = item,
-                None => items.push(item),
-            }
+        let upsert = |items: &mut Vec<ExtraItem>, item: ExtraItem| match items
+            .iter_mut()
+            .find(|i| i.name == item.name)
+        {
+            Some(old) => *old = item,
+            None => items.push(item),
         };
         let n = dom.node(node);
         for &c in &n.children {

@@ -248,7 +248,15 @@ macro_rules! enumeration {
     };
 }
 
-enumeration!(AmplitudeCategory, "point", "mean", "duration", "period", "integral", "other");
+enumeration!(
+    AmplitudeCategory,
+    "point",
+    "mean",
+    "duration",
+    "period",
+    "integral",
+    "other"
+);
 enumeration!(
     AmplitudeUnit,
     "m",
@@ -1009,7 +1017,12 @@ mod tests {
             assert_eq!(c.index(), i);
             for field in c.def().fields {
                 if let Kind::Child(child, _) | Kind::List(child) = field.kind {
-                    assert!(child.index() < i, "{} holds {}", c.def().name, child.def().name);
+                    assert!(
+                        child.index() < i,
+                        "{} holds {}",
+                        c.def().name,
+                        child.def().name
+                    );
                 }
             }
         }
@@ -1024,5 +1037,15 @@ mod tests {
         );
         assert_eq!(PickPolarity.lookup("bad"), None);
         assert_eq!(Cls::Origin.def().n_columns(), 25);
+    }
+
+    #[test]
+    fn field_makers_set_when_to_write() {
+        // (Run here too: the tables above call them at compile time.)
+        assert_eq!(f("a", "b", Kind::Text).write, Write::Set);
+        assert_eq!(always("a", "b", FLOAT).write, Write::Always);
+        assert_eq!(truthy("a", "b", INT).write, Write::Truthy);
+        assert!(class("X", &[], true, false).extra);
+        assert_eq!(TIME, Kind::Number(Num::Time));
     }
 }

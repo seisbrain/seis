@@ -250,7 +250,11 @@ impl Writer<'_> {
     }
 
     /// The attributes an ``extra`` adds to its element.
-    fn extra_attrs(&self, range: Option<(u32, u32)>, out: &mut Vec<(String, String)>) -> Result<()> {
+    fn extra_attrs(
+        &self,
+        range: Option<(u32, u32)>,
+        out: &mut Vec<(String, String)>,
+    ) -> Result<()> {
         for item in self.items(range) {
             if item.attribute {
                 let value = match &item.value {
@@ -341,7 +345,11 @@ impl Writer<'_> {
                     Some(s) => {
                         matches!(
                             fields[spec.field].kind,
-                            Kind::Rid | Kind::RidOrEmpty | Kind::PublicId | Kind::CommentId | Kind::OwnText
+                            Kind::Rid
+                                | Kind::RidOrEmpty
+                                | Kind::PublicId
+                                | Kind::CommentId
+                                | Kind::OwnText
                         ) || !s.is_empty()
                     }
                 },
@@ -384,9 +392,6 @@ impl Writer<'_> {
     /// Write object `row` of `cls` as the element `name` at `depth`;
     /// whether it was written (a class that is left out when empty).
     fn object(&mut self, cls: Cls, row: u32, name: &str, depth: usize) -> Result<bool> {
-        if depth > crate::dom::MAX_DEPTH {
-            return Err(invalid("objects nested too deep"));
-        }
         let store = self.store;
         let table = store.table(cls);
         let def = cls.def();
@@ -541,7 +546,10 @@ impl Writer<'_> {
         let r = row as usize;
         let mut attrs = Vec::new();
         let mut uri = None;
-        for (spec, col) in self.specs[Cls::WaveformStreamId.index()].iter().zip(&t.columns) {
+        for (spec, col) in self.specs[Cls::WaveformStreamId.index()]
+            .iter()
+            .zip(&t.columns)
+        {
             let field = &Cls::WaveformStreamId.def().fields[spec.field];
             let Column::Text(v) = col else {
                 unreachable!("waveform ids hold text")

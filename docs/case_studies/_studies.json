@@ -20,6 +20,7 @@
       "seis_commit": "db759e8a87c8ca63e596c5dc0a56d94a13b28b99",
       "seis_version": "0.1.0",
       "slug": "01-trona-california",
+      "subtitle": "16 December 2024 to 16 December 2026",
       "title": "Two years of seismicity near Trona, California"
     },
     {
@@ -42,6 +43,7 @@
       "seis_commit": "1363348bbbee9f959844b707f34db78aa644b4a0",
       "seis_version": "0.1.0",
       "slug": "02-green-river-wyoming",
+      "subtitle": "1970 to 17 December 2026",
       "title": "Mining-induced seismicity in the Green River trona district, Wyoming"
     }
   ]

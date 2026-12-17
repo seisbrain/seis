@@ -26,7 +26,8 @@ def _record(*slugs):
             {
                 "slug": slug,
                 "path": f"studies/{slug}/",
-                "title": f"Study <{slug}>",
+                "title": f"Study {slug} & relocation_test [x]",
+                "subtitle": "2024 to 2026",
                 "description": "One line.",
                 "region": "Somewhere",
                 "programs": ["HASH"],
@@ -53,17 +54,30 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     assert refresh.check(tmp_path) == []
     page = (tmp_path / "01-a.qmd").read_text(encoding="utf-8")
     assert 'src="https://seisbrain.github.io/seis_studies/studies/01-a/"' in page
-    assert "Study &lt;01-a&gt;" in page  # escaped in the HTML
-    assert "<noscript>" in page and "View on its own" in page
+    # Plain text in the front matter, which great-docs copies to the sidebar
+    front = page.split("---")[1]
+    assert 'title: "Study 01-a & relocation_test [x]"' in front
+    assert 'subtitle: "2024 to 2026"' in front
+    assert "repo-actions: false" in front
+    assert 'title="Study 01-a &amp; relocation_test [x]"' in page  # escaped in HTML
+    assert '<p class="seis-study-summary">One line.</p>' in page
+    assert "View on its own" in page
+    # The fallback's text comes from case-studies.html, out of the search index
+    assert '<p class="seis-study-fallback" hidden></p>' in page
     index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
-    assert '<a href="a.html">Study &lt;01-a&gt;</a>' in index
+    assert "repo-actions: false" in index
+    assert '<a href="a.html">Study 01-a &amp; relocation_test [x]</a>' in index
     (tmp_path / "02-b.qmd").write_text(
         (tmp_path / "02-b.qmd").read_text(encoding="utf-8") + "edited\n",
         encoding="utf-8",
     )
     assert refresh.check(tmp_path) == ["02-b.qmd is missing or out of date"]
     (tmp_path / "notes.qmd").write_text("A page of its own\n", encoding="utf-8")
-    refresh.write(_record("01-a"), tmp_path)
+    # A study that drops out is removed only when asked
+    with pytest.raises(ValueError, match=r"02-b\.qmd would be removed"):
+        refresh.write(_record("01-a"), tmp_path)
+    assert (tmp_path / "02-b.qmd").exists()
+    refresh.write(_record("01-a"), tmp_path, prune=True)
     assert sorted(p.name for p in tmp_path.glob("*.qmd")) == [
         "01-a.qmd",
         "index.qmd",
@@ -73,6 +87,10 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
 
 def test_empty_list(refresh, tmp_path):
     refresh.write({"schema": 1, "studies": {}}, tmp_path)
+    refresh.write(_record("01-a"), tmp_path)
+    with pytest.raises(ValueError, match=r"01-a\.qmd would be removed"):
+        refresh.write({"schema": 1, "studies": []}, tmp_path)
+    refresh.write({"schema": 1, "studies": []}, tmp_path, prune=True)
     assert "No case studies yet." in (tmp_path / "index.qmd").read_text(
         encoding="utf-8"
     )
@@ -111,6 +129,25 @@ def test_empty_list(refresh, tmp_path):
             "schema": 1,
             "studies": [{**_record("01-a")["studies"][0], "programs": ["a\rb"]}],
         },
+        # the title and subtitle must read the same as Markdown and as text
+        *(
+            {"schema": 1, "studies": [{**_record("01-a")["studies"][0], key: text}]}
+            for key in ("title", "subtitle")
+            for text in (
+                "<b>x</b>",
+                "a *b*",
+                "a _b_",
+                "[c](d)",
+                "&amp;",
+                "$x$",
+                "@cite",
+                "`x`",
+                "1. x",
+                "# x",
+                "[x]: y",
+                "a\\b",
+            )
+        ),
         # Quarto reads "{{" as a shortcode even when escaped
         {
             "schema": 1,
@@ -127,14 +164,14 @@ def test_bad_records_are_refused(refresh, record):
 
 def test_text_from_studies_json_stays_text(refresh, tmp_path):
     study = _record("01-a")["studies"][0]
-    study["title"] = "A *b* [c](d) {e} $f$ @g <h>"
-    study["description"] = "<script>x</script> ```"
+    study["title"] = 'M_w & b-value "x" {e} [draft] a=b !x 50 %'
+    study["description"] = "<script>x</script> ``` *b* [c](d) $f$ @g"
     study["region"] = '"><img src=x>'
     refresh.write({"schema": 1, "studies": [study]}, tmp_path)
     page = (tmp_path / "01-a.qmd").read_text(encoding="utf-8")
     index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
     front = page.split("---")[1]
-    assert r"A \\*b\\* \\[c\\](d) \\{e\\} \\$f\\$ \\@g \\<h\\>" in front
+    assert 'title: "M_w & b-value \\"x\\" {e} [draft] a=b !x 50 %"' in front
     for text in (page, index):
         assert "<script>" not in text and "<img" not in text and "{{<" not in text
     assert "&lt;script&gt;x&lt;/script&gt; ```" in index
@@ -150,3 +187,9 @@ def test_main_check_and_from(refresh, tmp_path, monkeypatch, capsys):
     (tmp_path / "01-a.qmd").unlink()
     assert refresh.main(["--check"]) == 1
     assert "01-a.qmd is missing" in capsys.readouterr().err
+    empty = tmp_path / "empty.json"
+    empty.write_text('{"schema": 1, "studies": []}', encoding="utf-8")
+    refresh.main(["--from", str(source)])
+    assert refresh.main(["--from", str(empty)]) == 1
+    assert "--prune" in capsys.readouterr().err
+    assert refresh.main(["--from", str(empty), "--prune"]) == 0

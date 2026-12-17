@@ -1178,6 +1178,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-taup"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-testsupport"
 version = "0.1.0"
 dependencies = [

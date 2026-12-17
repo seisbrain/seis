@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from hash_helpers import add_arrivals, sp_ratios, true_origins
 
-import seis.io as aio
+import seis.io as sio
 from seis.core.tables import to_tables
 from seis.examples import double_couple_tensor, make_synthetic
 from seis.source.hash import (
@@ -108,7 +108,7 @@ def test_event_id_labels_are_checked(dataset):
 def test_models_may_be_files(dataset, tmp_path):
     """velocity_models takes what focal_mechanisms takes: files too."""
     path = tmp_path / "model.csv"
-    aio.write_velocity_model(dataset.model, path)
+    sio.write_velocity_model(dataset.model, path)
     from_file = focal_mechanism_inputs(dataset.catalog, dataset.inventory, path)
     given = focal_mechanism_inputs(dataset.catalog, dataset.inventory, dataset.model)
     np.testing.assert_array_equal(

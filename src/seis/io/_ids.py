@@ -80,12 +80,12 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
     Examples
     --------
     >>> import pandas as pd
-    >>> import seis.io as aio
+    >>> import seis.io as sio
     >>> from seis import core
     >>> tables = core.EventTables(
     ...     events=pd.DataFrame({"event_id": ["smi:a", "7", "smi:b"]})
     ... )
-    >>> numbered, mapping = aio.number_events(tables)
+    >>> numbered, mapping = sio.number_events(tables)
     >>> mapping
     {'smi:a': 8, '7': 7, 'smi:b': 9}
     >>> numbered.events["event_id"].tolist()

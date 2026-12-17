@@ -22,7 +22,7 @@ from typing import TypeGuard
 import numpy as np
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import nonlinloc as _nll
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -608,7 +608,7 @@ def _travel_time_grids(
 ):
     """`travel_time_grids()`, with angles `travel_time_angle_grids()`
     (``warn``: warn about labels with channels at several positions)."""
-    velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
+    velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
     three_d = _is_3d(velocity_model)
     if three_d:
         given = [
@@ -716,7 +716,7 @@ def _travel_time_grids(
             failed.append(f"{label} {phase}: {r['error']}")
             continue
         if "root" in r:
-            out[label, phase] = aio.read_grid(
+            out[label, phase] = sio.read_grid(
                 r["root"] + ".time", "nonlinloc.grid", phase=phase
             )
             continue
@@ -1628,7 +1628,7 @@ def locate(
     _check_octree(octree)
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
-    velocity_model = aio.as_velocity_model(velocity_model, program="NonLinLoc")
+    velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
     grids = None if grids is None else _grid_list(grids)
     model = None
     if grids is None and _is_3d(velocity_model):

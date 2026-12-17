@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -213,7 +213,7 @@ def layered_model(
     ValueError
         For a 3D model: Hypoinverse supports 1D models only.
     """
-    velocity_model = aio.as_velocity_model(
+    velocity_model = sio.as_velocity_model(
         velocity_model, program="Hypoinverse", only_1d=THREE_D_ALTERNATIVE
     )
     require_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)

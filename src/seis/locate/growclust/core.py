@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import growclust as _growclust
 from seis.core import grid as G
 from seis.core import warnings as aw
@@ -426,7 +426,7 @@ def travel_time_tables(
     The S ray-parameter cut is ``min_ray_parameter`` x ``vpvs_factor``,
     which defaults here to the model's mean Vp/Vs.
     """
-    velocity_model = aio.as_velocity_model(velocity_model, program="GrowClust")
+    velocity_model = sio.as_velocity_model(velocity_model, program="GrowClust")
     model = check_layered_model(velocity_model)
     depth, vp, vs = model_nodes(model, max_depth, datum)
     kwargs = {
@@ -1187,7 +1187,7 @@ def _checked(options: Mapping, velocity_model, grids, projection):
     and ``grids``, and a 3D model refused with `THREE_D_ALTERNATIVE`."""
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
-    velocity_model = aio.as_velocity_model(
+    velocity_model = sio.as_velocity_model(
         velocity_model, program="GrowClust", only_1d=THREE_D_ALTERNATIVE
     )
     require_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)

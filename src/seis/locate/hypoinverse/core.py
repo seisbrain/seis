@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core import warnings as aw
@@ -449,7 +449,7 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
     """
     if isinstance(velocity_model, str | os.PathLike):
         options = {"vp_vs": vp_vs, "s_source": s_velocity_model}
-        model = aio.as_velocity_model(
+        model = sio.as_velocity_model(
             velocity_model,
             program="Hypoinverse",
             only_1d=_catalog.THREE_D_ALTERNATIVE,

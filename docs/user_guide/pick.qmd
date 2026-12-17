@@ -15,7 +15,7 @@ import numpy as np
 import obspy
 
 import seis
-import seis.pick as apick
+from seis import pick
 
 # 60 s of noise at 100 Hz with a P arrival at 30 s.
 rng = np.random.default_rng(0)
@@ -26,7 +26,7 @@ header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
               starttime=obspy.UTCDateTime(2024, 1, 1))
 st = seis.Stream([seis.Trace(data, header=header)])
 
-picks = apick.filterpicker(st)
+picks = pick.filterpicker(st)
 picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]
 ```
 
@@ -35,14 +35,14 @@ picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]
 #| fig-cap: "The trace, FilterPicker's characteristic function with its trigger threshold (dashed), and the pick (red)."
 import matplotlib.pyplot as plt
 
-cf = apick.characteristic(st, "filterpicker")[0]
-pick = (picks["time"][0] - picks["time"][0].normalize()).total_seconds()
+cf = pick.characteristic(st, "filterpicker")[0]
+t_pick = (picks["time"][0] - picks["time"][0].normalize()).total_seconds()
 fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7, 3.5))
 a.plot(t, data, lw=0.5, color="k")
 b.plot(t, cf.data, lw=0.8)
-b.axhline(apick.DEFAULTS["filterpicker"]["trigger_threshold"], ls="--", lw=0.8, color="gray")
+b.axhline(pick.DEFAULTS["filterpicker"]["trigger_threshold"], ls="--", lw=0.8, color="gray")
 for ax in (a, b):
-    ax.axvline(pick, color="C3", lw=1)
+    ax.axvline(t_pick, color="C3", lw=1)
 a.set_ylabel("counts")
 b.set_ylabel("characteristic function")
 b.set_xlabel("time (s)")
@@ -53,11 +53,11 @@ fig.tight_layout()
 The other pickers are called the same way:
 
 ```python
-apick.trigger(st, "recursive", on=3.5, off=1.5)    # STA/LTA triggers
-apick.baer(st)                                     # Baer-Kradolfer
-apick.ar_aic(st)    # P and S; needs Z, N and E (or 1, 2) traces per station
-apick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
-apick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
+pick.trigger(st, "recursive", on=3.5, off=1.5)    # STA/LTA triggers
+pick.baer(st)                                     # Baer-Kradolfer
+pick.ar_aic(st)    # P and S; needs Z, N and E (or 1, 2) traces per station
+pick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
+pick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
 
 Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
@@ -105,7 +105,7 @@ Filter causally (`zerophase=False`, the default). A zero-phase filter spreads an
 start = st[0].stats.starttime
 for zerophase in (False, True):
     band = st.filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=zerophase)
-    first = obspy.UTCDateTime(apick.filterpicker(band)["time"][0]) - start
+    first = obspy.UTCDateTime(pick.filterpicker(band)["time"][0]) - start
     print(f"zerophase={zerophase}: first pick at {first:.2f} s")
 ```
 
@@ -133,7 +133,7 @@ FilterPicker ignores triggers in the first `long_window` (5 s) of each trace whi
 
 ```{python}
 short = st.detrend("linear").taper(0.05, max_length=1.0)  # at most 1 s at each end
-picks_short = apick.filterpicker(short)
+picks_short = pick.filterpicker(short)
 ```
 
 Or drop the picks inside it (this assumes traces that share one start and end):
@@ -142,7 +142,7 @@ Or drop the picks inside it (this assumes traces that share one start and end):
 import pandas as pd
 
 tapered = st.detrend("linear").taper(0.05)
-found = apick.filterpicker(tapered)
+found = pick.filterpicker(tapered)
 start, end = (pd.Timestamp(x.datetime) for x in (st[0].stats.starttime, st[0].stats.endtime))
 edge = 0.05 * (end - start)  # the taper at each end
 kept = found[found["time"].between(start + edge, end - edge)]
@@ -153,7 +153,7 @@ kept = found[found["time"].between(start + edge, end - edge)]
 By default only vertical components (the last letter of the channel code) are picked, as P. `phases` maps components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
-generic = apick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})
+generic = pick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
 
@@ -162,7 +162,7 @@ generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 `polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity`, with the probabilities in a pick comment.
 
 ```{python}
-picks = apick.polarity(st, picks, overwrite=True)
+picks = pick.polarity(st, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
@@ -213,14 +213,14 @@ waveforms = seis.Stream(traces)
 ```{python}
 import warnings
 
-import seis.source.hash as ahash
+import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 from seis import core
 
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 with warnings.catch_warnings(record=True) as caught:
-    with_polarities = apick.polarity(waveforms, located)  # S picks: left unchanged
-    mechanisms = ahash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+    with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
+    mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
 for w in caught:
     print(f"{w.category.__name__}: {str(w.message)[:110]} ...")
 fm = core.to_tables(mechanisms).focal_mechanisms
@@ -234,8 +234,8 @@ The two warnings (shortened here) are expected: `polarity` measures P picks only
 `trigger_onset_arrays` applies the trigger logic to a characteristic function and returns sample indices (`trace`, `index`, `end_index`, `strength`), as ObsPy's `trigger_onset` does:
 
 ```{python}
-cf = apick.characteristic(st, "recursive", sta=0.5, lta=10.0)[0]
-onsets = apick.trigger_onset_arrays(cf.data, cf.stats.sampling_rate, on=3.5, off=1.5)
+cf = pick.characteristic(st, "recursive", sta=0.5, lta=10.0)[0]
+onsets = pick.trigger_onset_arrays(cf.data, cf.stats.sampling_rate, on=3.5, off=1.5)
 np.column_stack((onsets["index"], onsets["end_index"]))
 ```
 

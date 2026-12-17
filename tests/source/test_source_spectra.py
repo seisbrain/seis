@@ -8,7 +8,7 @@ import pytest
 from obspy import Stream
 from source_helpers import FC, T_STAR, dataset, s_spectra
 
-import seis.source as asrc
+from seis import source
 from seis.core import tables as T
 from seis.source import core
 
@@ -54,9 +54,9 @@ def test_combined_spectrum_shape_follows_brune():
 
 def test_p_windows_end_at_the_s_pick():
     d = dataset()
-    spec = asrc.spectra(d.catalog, d.stream, phase="P")
+    spec = source.spectra(d.catalog, d.stream, phase="P")
     assert spec.attrs["phase"] == "P"
-    s = asrc.spectra(d.catalog, d.stream)
+    s = source.spectra(d.catalog, d.stream)
     # Same stations; P windows end at most at the S pick.
     assert spec.sizes["spectrum"] == s.sizes["spectrum"]
     assert (spec.signal_end.values <= s.pick_time.values).all()
@@ -102,10 +102,10 @@ def test_missing_and_short_traces_warn():
     for tr in cut:
         tr.data = tr.data[:2000]  # ends before the S window
     with (
-        pytest.warns(asrc.MissingWaveformWarning, match="S000"),
-        pytest.warns(asrc.SpectrumSkippedWarning, match="S001"),
+        pytest.warns(source.MissingWaveformWarning, match="S000"),
+        pytest.warns(source.SpectrumSkippedWarning, match="S001"),
     ):
-        spec = asrc.spectra(d.catalog, st)
+        spec = source.spectra(d.catalog, st)
     assert "S000" not in spec.station.values
     assert "S001" not in spec.station.values
 
@@ -118,25 +118,25 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
     events = T.to_tables(d.catalog).events.event_id.iloc[:1]
     cat = d.catalog.copy()
     cat.events = [e for e in cat.events if str(e.resource_id) in set(events)]
-    with pytest.warns(asrc.MissingWaveformWarning):
-        spec = asrc.spectra(cat, st)
+    with pytest.warns(source.MissingWaveformWarning):
+        spec = source.spectra(cat, st)
     # One spectrum per channel and the combined one: the early segment is
     # not used.
     assert spec.sizes["spectrum"] == 4
     masked = d.stream.select(station="S002").copy().merge()
     masked += masked.select(channel="HHN")[0].copy()
-    with pytest.warns(asrc.MissingWaveformWarning):
-        assert asrc.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
+    with pytest.warns(source.MissingWaveformWarning):
+        assert source.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
 
 
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
     with (
-        pytest.warns(asrc.MissingWaveformWarning),
-        pytest.warns(asrc.SpectrumSkippedWarning, match="status 1"),
+        pytest.warns(source.MissingWaveformWarning),
+        pytest.warns(source.SpectrumSkippedWarning, match="status 1"),
     ):
-        spec = asrc.spectra(d.catalog, tr)
+        spec = source.spectra(d.catalog, tr)
     assert set(spec.channel.values) == {"HHE", "HHH"}
 
 
@@ -156,20 +156,20 @@ def test_single_trace_input():
 )
 def test_bad_parameters_raise_before_reading(kw, match):
     with pytest.raises(ValueError, match=match):
-        asrc.spectra(None, None, **kw)
+        source.spectra(None, None, **kw)
 
 
 def test_unknown_keyword():
     with pytest.raises(TypeError, match="win_length"):
-        asrc.spectra(None, None, win_length=5.0)
+        source.spectra(None, None, win_length=5.0)
 
 
 def test_events_without_origin_are_skipped():
     d = dataset()
     tables = T.to_tables(d.catalog)
     tables = T.EventTables(**{**tables.as_dict(), "origins": tables.origins.iloc[1:]})
-    with pytest.warns(asrc.EventSkippedWarning):
-        spec = asrc.spectra(tables, d.stream)
+    with pytest.warns(source.EventSkippedWarning):
+        spec = source.spectra(tables, d.stream)
     assert len(set(spec.event_id.values)) == 1
 
 
@@ -178,7 +178,7 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
     tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
-    spec = asrc.spectra(tables, d.stream)
+    spec = source.spectra(tables, d.stream)
     assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0
 
 
@@ -200,7 +200,7 @@ def test_clipped_traces():
     (Green River B3: 12-bit telemetry at its full scale for hundreds of
     samples)."""
     d = dataset()
-    table = asrc.clipped_traces(_clipped(d.stream, "S001"))
+    table = source.clipped_traces(_clipped(d.stream, "S001"))
     assert list(table.columns) == [
         "network",
         "station",
@@ -212,7 +212,7 @@ def test_clipped_traces():
     ]
     assert set(table.loc[table.clipped, "station"]) == {"S001"}
     assert (table.loc[~table.clipped, "flat_samples"] <= 2).all()
-    assert not asrc.clipped_traces(
+    assert not source.clipped_traces(
         _clipped(d.stream, "S001"), clip_samples=0
     ).clipped.any()
     # a dead (constant) record and one without finite samples are not clipped
@@ -220,17 +220,17 @@ def test_clipped_traces():
     dead.data = np.zeros(100)
     nan = d.stream[0].copy()
     nan.data = np.full(100, np.nan)
-    table = asrc.clipped_traces(Stream([dead, nan]))
+    table = source.clipped_traces(Stream([dead, nan]))
     assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
     with pytest.raises(ValueError, match="clip_samples"):
-        asrc.clipped_traces(d.stream, clip_samples=-3)
+        source.clipped_traces(d.stream, clip_samples=-3)
 
 
 def test_spectra_leave_out_clipped_instruments():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(asrc.ClippedWarning, match="S001") as caught:
-        spec = asrc.spectra(d.catalog, st)
+    with pytest.warns(source.ClippedWarning, match="S001") as caught:
+        spec = source.spectra(d.catalog, st)
     assert "S001" not in caught[0].message.args[0].replace("XX.S001", "")
     assert "S001" not in spec.station.values
     assert set(spec.station.values) == set(s_spectra().station.values) - {"S001"}
@@ -241,17 +241,17 @@ def test_spectra_leave_out_clipped_instruments():
     np.testing.assert_array_equal(
         spec.where(spec.combined, drop=True).signal.values, combined.signal.values
     )
-    kept = asrc.spectra(d.catalog, st, clip_samples=0)
+    kept = source.spectra(d.catalog, st, clip_samples=0)
     assert "S001" in kept.station.values
 
 
 def test_wood_anderson_leaves_out_clipped_traces():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(asrc.ClippedWarning, match="3 record") as caught:
-        wa = asrc.wood_anderson(st)
+    with pytest.warns(source.ClippedWarning, match="3 record") as caught:
+        wa = source.wood_anderson(st)
     assert "XX.S001..HHZ" in str(caught[0].message)
     assert {tr.stats.station for tr in wa} == {tr.stats.station for tr in d.stream} - {
         "S001"
     }
-    assert len(asrc.wood_anderson(st, clip_samples=0)) == len(d.stream)
+    assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)

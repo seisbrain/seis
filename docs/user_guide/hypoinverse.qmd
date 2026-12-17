@@ -130,10 +130,10 @@ A 1D model leaves out structure under the stations, such as slow sediments in a 
 late = {"S012": (0.25, 0.45), "S013": (0.30, 0.55)}  # P and S delays (s)
 slow = ex.catalog.copy()
 for event in slow:
-    for pick in event.picks:
-        if (code := pick.waveform_id.station_code) in late:
+    for p in event.picks:
+        if (code := p.waveform_id.station_code) in late:
             p_delay, s_delay = late[code]
-            pick.time += s_delay if pick.phase_hint == "S" else p_delay
+            p.time += s_delay if p.phase_hint == "S" else p_delay
 
 
 def station_residuals(catalog):

@@ -9,9 +9,9 @@
 //! doi:10.1785/gssrl.70.2.154, itself under the GNU Lesser General Public
 //! License. The method is that of Buland, R., and C. H. Chapman (1983),
 //! The computation of seismic travel times, Bulletin of the Seismological
-//! Society of America, 73(5), 1271-1302, doi:10.1785/BSSA0730051271. This
-//! crate is a derivative work of ObsPy's TauP, licensed, as the LGPL
-//! permits, under the GNU General Public License (GPL-3.0-only).
+//! Society of America, 73(5), 1271-1302. This crate is a derivative work
+//! of ObsPy's TauP, licensed, as the LGPL permits, under the GNU General
+//! Public License (GPL-3.0-only).
 //!
 //! # Overview
 //!
@@ -49,6 +49,6 @@ pub use model::TauModel;
 pub use phase::{Arrival, RAY_PARAM_TOL, SeismicPhase};
 pub use slowness::{Sampling, SlownessModel};
 pub use travel::{
-    BUILTIN, Model, Row, TravelTimes, builtin, first_arrivals, phase_names, travel_times,
+    BUILTIN, FirstArrivals, Model, Row, TravelTimes, builtin, first_arrivals, phase_names, travel_times,
 };
 pub use velocity::{Profile, VelocityModel, Wave, parse_nd, parse_tvel};

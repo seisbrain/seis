@@ -331,18 +331,35 @@ pub fn travel_times(
     })
 }
 
-/// The first arrival time (s) among the phases `names` for each pair of
-/// `distance` (degrees) and `source_depth` (km), with a receiver at
-/// `receiver_depth` (km): a `distance.len()` × `source_depth.len()` table,
-/// row-major, NaN where no phase arrives. Depths run in parallel; the
-/// result does not depend on the number of threads.
+/// The first arrivals of a [`first_arrivals`] table: each field is a
+/// `distance.len()` × `source_depth.len()` table, row-major, NaN where no
+/// phase arrives.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FirstArrivals {
+    /// Travel time (s).
+    pub time: Vec<f64>,
+    /// Ray parameter (s/rad).
+    pub ray_param: Vec<f64>,
+    /// Takeoff angle (degrees from down).
+    pub takeoff_angle: Vec<f64>,
+    /// Incidence angle (degrees from up).
+    pub incident_angle: Vec<f64>,
+}
+
+/// The first arrival among the phases `names` (expanded with
+/// [`phase_names`]) for each pair of `distance` (degrees) and
+/// `source_depth` (km), with a receiver at `receiver_depth` (km): the
+/// earliest arrival of any of the phases (the first listed of exactly equal
+/// times, in the order of [`phase_names`] and of each phase's arrivals).
+/// Depths run in parallel; the result does not depend on the number of
+/// threads.
 pub fn first_arrivals(
     model: &Model,
     distance: &[f64],
     source_depth: &[f64],
     receiver_depth: f64,
     names: &[String],
-) -> Result<Vec<f64>> {
+) -> Result<FirstArrivals> {
     if let Some(d) = distance.iter().find(|d| !d.is_finite()) {
         return Err(TaupError::Input(format!("distance must be finite, not {d}")));
     }
@@ -350,19 +367,19 @@ pub fn first_arrivals(
     for name in &names {
         crate::phase::tokenize(name)?;
     }
-    let columns: Vec<Vec<f64>> = source_depth
+    let columns: Vec<Vec<Option<crate::phase::Arrival>>> = source_depth
         .par_iter()
-        .map(|&z| -> Result<Vec<f64>> {
+        .map(|&z| -> Result<Vec<Option<crate::phase::Arrival>>> {
             let (phases, _) = model.phases(&names, z, receiver_depth)?;
             Ok(distance
                 .iter()
                 .map(|&d| {
-                    let mut best = f64::NAN;
+                    let mut best: Option<crate::phase::Arrival> = None;
                     for ph in phases.iter().filter(|p| p.exists()) {
                         if let Ok(arrivals) = ph.calc_time(d, crate::phase::RAY_PARAM_TOL) {
                             for a in arrivals {
-                                if best.is_nan() || a.time < best {
-                                    best = a.time;
+                                if best.as_ref().is_none_or(|b| a.time < b.time) {
+                                    best = Some(a);
                                 }
                             }
                         }
@@ -373,10 +390,22 @@ pub fn first_arrivals(
         })
         .collect::<Result<_>>()?;
     let nz = source_depth.len();
-    let mut out = vec![f64::NAN; distance.len() * nz];
+    let size = distance.len() * nz;
+    let mut out = FirstArrivals {
+        time: vec![f64::NAN; size],
+        ray_param: vec![f64::NAN; size],
+        takeoff_angle: vec![f64::NAN; size],
+        incident_angle: vec![f64::NAN; size],
+    };
     for (j, col) in columns.iter().enumerate() {
-        for (i, t) in col.iter().enumerate() {
-            out[i * nz + j] = *t;
+        for (i, a) in col.iter().enumerate() {
+            if let Some(a) = a {
+                let k = i * nz + j;
+                out.time[k] = a.time;
+                out.ray_param[k] = a.ray_param;
+                out.takeoff_angle[k] = a.takeoff_angle;
+                out.incident_angle[k] = a.incident_angle;
+            }
         }
     }
     Ok(out)

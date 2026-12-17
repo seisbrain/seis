@@ -28,8 +28,8 @@ import xarray as xr
 
 from seis._seis import real as _real
 from seis.associate.real.core import (
+    _M_PER_DEGREE,
     _TABLE_VARIABLES,
-    M_PER_DEGREE,
     _check_table,
 )
 from seis.core._checks import require_columns
@@ -290,7 +290,7 @@ def _table_dataset(d: dict) -> xr.Dataset:
         )
     scale = {
         "time": 1.0,
-        "ray_parameter": 1.0 / M_PER_DEGREE,
+        "ray_parameter": 1.0 / _M_PER_DEGREE,
         "vertical_slowness": 1.0 / _M_PER_KM,
     }
     data = {}
@@ -300,7 +300,7 @@ def _table_dataset(d: dict) -> xr.Dataset:
     for v in ("p_phase", "s_phase"):
         data[v] = (("depth", "distance"), np.asarray(d[v], dtype=str).reshape(nz, nx))
     return xr.Dataset(
-        data, coords={"depth": grid_z * _M_PER_KM, "distance": grid_x * M_PER_DEGREE}
+        data, coords={"depth": grid_z * _M_PER_KM, "distance": grid_x * _M_PER_DEGREE}
     )
 
 
@@ -352,12 +352,12 @@ def write_travel_time_table(table: xr.Dataset, path) -> None:
     table = _check_table(table).transpose("depth", "distance")
     depth, distance = xr.broadcast(table["depth"], table["distance"])
     cols = [
-        distance.to_numpy().ravel() / M_PER_DEGREE,
+        distance.to_numpy().ravel() / _M_PER_DEGREE,
         depth.to_numpy().ravel() / _M_PER_KM,
         table["p_time"].to_numpy().ravel(),
         table["s_time"].to_numpy().ravel(),
-        table["p_ray_parameter"].to_numpy().ravel() * M_PER_DEGREE,
-        table["s_ray_parameter"].to_numpy().ravel() * M_PER_DEGREE,
+        table["p_ray_parameter"].to_numpy().ravel() * _M_PER_DEGREE,
+        table["s_ray_parameter"].to_numpy().ravel() * _M_PER_DEGREE,
         table["p_vertical_slowness"].to_numpy().ravel() * _M_PER_KM,
         table["s_vertical_slowness"].to_numpy().ravel() * _M_PER_KM,
     ]

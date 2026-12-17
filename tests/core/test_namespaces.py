@@ -13,7 +13,7 @@ import seis
 
 #: Task namespaces and the program subpackages each imports on access.
 PROGRAMS = {
-    "associate": ["octo"],
+    "associate": ["octo", "real"],
     "locate": ["growclust", "hypodd", "hypoinverse", "nonlinloc"],
     "pick": ["seisbench"],
     "source": ["hash"],

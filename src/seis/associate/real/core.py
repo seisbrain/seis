@@ -41,7 +41,7 @@ machine-learning picks (Zhang et al., 2022).
 """
 
 #: Metres of a degree of arc (REAL's 111.19 km).
-M_PER_DEGREE = float(_real.M_PER_DEGREE)
+_M_PER_DEGREE = float(_real.M_PER_DEGREE)
 
 #: Where a layered model goes until seis has a ray tracer for REAL.
 _LAYERED = (
@@ -59,6 +59,34 @@ _TABLE_VARIABLES = (
     "s_ray_parameter",
     "p_vertical_slowness",
     "s_vertical_slowness",
+)
+
+
+#: The settings `associate()` names in its signature.
+_KEYWORDS = (
+    "search_radius",
+    "grid_spacing",
+    "max_depth",
+    "depth_spacing",
+    "search_center",
+    "latitude_center",
+    "association_cutoff_distance",
+    "max_gap",
+    "min_interevent_time",
+    "n_p_picks",
+    "n_s_picks",
+    "n_picks",
+    "n_p_and_s_picks",
+    "std0",
+    "dtps",
+    "nrt",
+    "drt",
+    "nxd",
+    "rsel",
+    "vp0",
+    "vs0",
+    "seed",
+    "legacy_real",
 )
 
 
@@ -171,25 +199,8 @@ def associate_arrays(
         The network and station codes of the stations, which the legacy
         mode compares as REAL does (default the row numbers).
     **params
-        The association settings (``None`` takes the value of `DEFAULTS`;
-        REAL's names): ``search_radius`` (m, half-width of the grid around
-        the initiating station; default twice the median distance from a
-        station to its nearest neighbour), ``max_depth`` and
-        ``depth_spacing`` (m), ``grid_spacing`` (m, default a fifth of
-        ``search_radius``), ``min_interevent_time`` (s), ``max_gap``
-        (degrees), ``association_cutoff_distance`` (m, default the
-        stations' extent and at most the table's largest distance less
-        5.6 km), ``search_center`` (a fixed grid centre, (latitude,
-        longitude)), ``latitude_center`` (degrees, default the stations'
-        mean latitude), ``vp0`` and ``vs0`` (m/s, the window velocities;
-        default the model's, required with a table without them),
-        ``surface_p_velocity`` and ``surface_s_velocity`` (m/s, of the
-        elevation correction; default the model's, or ``vp0`` and ``vs0``),
-        ``use_elevation``, ``n_p_picks``, ``n_s_picks``, ``n_picks``,
-        ``n_p_and_s_picks``, ``std0`` (s), ``dtps`` (s), ``nrt``, ``drt``,
-        ``nxd``, ``rsel``, ``rweig``, ``rnps``, ``sacoef``, ``sanum``,
-        ``seed`` and ``legacy_real`` (reproduce REAL's association exactly;
-        see the crate's PORTING.md).
+        The settings of `associate()` (``None`` takes the value of
+        `DEFAULTS`).
 
     Returns
     -------
@@ -313,7 +324,7 @@ def associate_tables(
     velocity_model : tuple or xarray.Dataset
         As for `associate_arrays()`.
     **params
-        The settings of `associate_arrays()`.
+        The settings of `associate()`.
 
     Returns
     -------
@@ -448,6 +459,30 @@ def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
     velocity_model,
+    *,
+    search_radius: float | None = None,
+    grid_spacing: float | None = None,
+    max_depth: float | None = None,
+    depth_spacing: float | None = None,
+    search_center: tuple[float, float] | None = None,
+    latitude_center: float | None = None,
+    association_cutoff_distance: float | None = None,
+    max_gap: float | None = None,
+    min_interevent_time: float | None = None,
+    n_p_picks: int | None = None,
+    n_s_picks: int | None = None,
+    n_picks: int | None = None,
+    n_p_and_s_picks: int | None = None,
+    std0: float | None = None,
+    dtps: float | None = None,
+    nrt: float | None = None,
+    drt: float | None = None,
+    nxd: float | None = None,
+    rsel: float | None = None,
+    vp0: float | None = None,
+    vs0: float | None = None,
+    seed: int | None = None,
+    legacy_real: bool | None = None,
     **params,
 ) -> T.EventTables:
     """
@@ -491,9 +526,67 @@ def associate(
         `seis.associate.real.io.read_travel_time_table()`). Layered models
         raise ``ValueError``: they need a ray tracer, which comes with
         seis's TauP.
+    search_radius : float, optional
+        Half-width of the grid of trial hypocentres around the initiating
+        station (m along the surface, at REAL's 111.19 km a degree; REAL's
+        ``rx``). Default twice the median distance from a station to its
+        nearest neighbour.
+    grid_spacing : float, optional
+        Horizontal spacing of the grid (m; ``dx``). Default a fifth of
+        ``search_radius``.
+    max_depth : float, optional
+        Depth of the deepest node (m below sea level; ``rh``).
+    depth_spacing : float, optional
+        Vertical spacing of the grid (m; ``dh``).
+    search_center : tuple of float, optional
+        A fixed centre of the grid, (latitude, longitude) in degrees
+        (``latref0``, ``lonref0``); default the initiating station.
+    latitude_center : float, optional
+        Latitude whose parallel sets the longitude spacing (degrees;
+        REAL's ``-D`` latitude). Default the stations' mean latitude.
+    association_cutoff_distance : float, optional
+        Picks of stations farther from a node are not counted (m;
+        ``GCarc0``). Default the stations' extent, and at most the table's
+        largest distance less 0.05 degrees.
+    max_gap : float, optional
+        Largest azimuthal gap of an event (degrees; ``gap``).
+    min_interevent_time : float, optional
+        Of candidate events closer in time, the one with more weighted
+        picks is kept (s; ``tint``; at least ``nrt`` times the S window).
+    n_p_picks, n_s_picks, n_picks, n_p_and_s_picks : int, optional
+        Fewest P picks, S picks, picks and stations with both of an event
+        (``np0``, ``ns0``, ``nps0``, ``npsboth0``).
+    std0 : float, optional
+        Largest spread of the origin times implied by an event's picks (s).
+    dtps : float, optional
+        Smallest S minus P time of a station (s).
+    nrt : float, optional
+        Ratio of a pick's time window to the travel time across one grid
+        cell.
+    drt : float, optional
+        After an event, picks within ``drt`` times the P window of its
+        predicted P times stop initiating searches (ratio).
+    nxd : float, optional
+        Events whose nearest station is farther than ``nxd`` times the
+        cutoff distance are dropped (ratio).
+    rsel : float, optional
+        Picks whose residuals exceed ``rsel`` times the event's spread are
+        dropped (ratio).
+    vp0, vs0 : float, optional
+        Velocities of the windows (m/s). Default those of a constant model
+        or the table's ``vp0`` and ``vs0`` attributes; required with a table
+        without them.
+    seed : int, optional
+        Seed of the relocation's random streams, one per event.
+    legacy_real : bool, optional
+        Reproduce REAL's association exactly, accidents included (see the
+        About page).
     **params
-        The association settings of `associate_arrays()` (REAL's names;
-        ``None`` takes the value of `DEFAULTS`).
+        Further settings of `DEFAULTS`: ``use_elevation``,
+        ``surface_p_velocity`` and ``surface_s_velocity`` (m/s, of the
+        station elevation correction; default the model's), ``rweig``,
+        ``rnps``, ``sacoef`` and ``sanum`` (iterations of each relocation
+        stage; 0 keeps the grid node).
 
     Returns
     -------
@@ -535,7 +628,8 @@ def associate(
     print(len(events.events), "events")  # 4
     ```
     """
-    settings = _check_model_params(params, "associate")
+    keywords = DEFAULTS.collect(locals(), _KEYWORDS)
+    settings = _check_model_params({**params, **keywords}, "associate")
     model, attrs = _model(velocity_model)
     require_columns(
         picks,

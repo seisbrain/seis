@@ -13,7 +13,7 @@ const SWITCH: f64 = 16.0;
 
 /// J0(x) and J1(x) for x >= 0.
 pub(crate) fn j0_j1(x: f64) -> (f64, f64) {
-    debug_assert!(x >= 0.0);
+    assert!(x >= 0.0 && x.is_finite(), "Bessel argument {x}");
     if x < SWITCH {
         series(x)
     } else {
@@ -48,8 +48,10 @@ fn asymptotic(x: f64, n: u32) -> f64 {
     let (mut p, mut q) = (1.0, 0.0);
     let mut term = 1.0;
     let mut prev = f64::INFINITY;
-    let mut k = 1.0_f64;
-    loop {
+    // (the terms are smallest near k = 2x; for x >= SWITCH they reach 1e-17
+    // or start to grow well before k = 64)
+    for k in 1..64_u32 {
+        let k = f64::from(k);
         let odd = 2.0 * k - 1.0;
         term *= (mu - odd * odd) / (k * 8.0 * x);
         if term.abs() >= prev || term == 0.0 {
@@ -66,7 +68,6 @@ fn asymptotic(x: f64, n: u32) -> f64 {
         if prev < 1e-17 {
             break;
         }
-        k += 1.0;
     }
     let chi = x - (0.5 * f64::from(n) + 0.25) * PI;
     (2.0 / (PI * x)).sqrt() * (p * chi.cos() - q * chi.sin())

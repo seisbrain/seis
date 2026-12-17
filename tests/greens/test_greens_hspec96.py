@@ -415,5 +415,18 @@ def test_one_lead_for_every_block():
         for b in store.blocks()
     ]
     np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_FRACTION * 30.0)
+    # default durations add the lead: a near block still reaches past its
+    # first arrival by its own default length
+    store = hspec96.compute(
+        whole_space_model(),
+        source_depths=[1000.0],
+        distances=[1000.0, 100000.0],
+        sampling_rate=[(0.0, 10.0), (10000.0, 1.0)],
+        components=["ZEX"],
+    )
+    near = store.blocks()[0]
+    tp = np.hypot(1000.0, 1000.0) / MEDIUM["vp"]
+    end = float(near["t0"].values.ravel()[0]) + (near.sizes["time"] - 1) * 0.1
+    assert float(near["t0"].values.ravel()[0]) < tp < end - 0.5
     with pytest.raises(ValueError, match="sampling_rate is required"):
         hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])

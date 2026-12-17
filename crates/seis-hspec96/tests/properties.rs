@@ -43,6 +43,8 @@ fn run(model: &Model, params: &Params) -> seis_hspec96::Output {
 }
 
 fn assert_close(a: &[f64], b: &[f64], tol: f64) {
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().chain(b).all(|v| v.is_finite()), "non-finite values");
     let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let diff = a
         .iter()
@@ -272,6 +274,73 @@ fn bad_requests_are_refused() {
         &model,
         "alp must be at most",
     );
+    // a band without two frequencies above zero; a huge one is the Nyquist
+    // frequency
+    let band = |f| Params {
+        max_frequency: Some(f),
+        ..Params::default()
+    };
+    refuse(&good, &band(0.2), &model, "at least two frequency steps");
+    let nyquist = compute(&model, &good, &band(1e30)).unwrap();
+    assert_eq!(nyquist.max_frequency, 5.0);
+    // a trace may not start after its first arrival, unless legacy
+    let late = Params {
+        time_shift: Some(0.5),
+        ..Params::default()
+    };
+    refuse(&good, &late, &model, "after its first P arrival");
+    let legacy = |p: Params| Params {
+        legacy_hspec96: true,
+        ..p
+    };
+    assert!(compute(&model, &good, &legacy(late)).is_ok());
+    // traces that end before the origin time leave hprep96's source
+    // spacing at zero
+    let early = Params {
+        time_shift: Some(-100.0),
+        ..Params::default()
+    };
+    let at_source = Request {
+        distances: &[0.0],
+        ..good.clone()
+    };
+    assert!(compute(&model, &at_source, &early).is_ok());
+    refuse(&at_source, &legacy(early), &model, "no source spacing");
+    // a free or rigid bottom is at the last top
+    let floor = Params {
+        bottom_boundary: Boundary::Rigid,
+        ..Params::default()
+    };
+    let deep = Request {
+        source_depths: &[25000.0],
+        ..good.clone()
+    };
+    refuse(&deep, &floor, &model, "below the free or rigid bottom");
+    let one = Model {
+        top: vec![0.0],
+        vp: vec![6000.0],
+        vs: vec![3464.0],
+        density: vec![2700.0],
+        qp: vec![f64::INFINITY],
+        qs: vec![f64::INFINITY],
+    };
+    refuse(&good, &floor, &one, "at least two layers");
+    // many layers and many depth pairs
+    let layered = Model {
+        top: (0..1000).map(|i| f64::from(i) * 10.0).collect(),
+        vp: vec![6000.0; 1000],
+        vs: vec![3464.0; 1000],
+        density: vec![2700.0; 1000],
+        qp: vec![f64::INFINITY; 1000],
+        qs: vec![f64::INFINITY; 1000],
+    };
+    let depths: Vec<f64> = (0..100).map(f64::from).collect();
+    let pairs = Request {
+        source_depths: &depths,
+        receiver_depths: &depths,
+        ..good.clone()
+    };
+    refuse(&pairs, &params, &layered, "too many depth pairs");
     // depths are in the model's frame
     let raised = Model {
         top: vec![-500.0, 2000.0, 20000.0],
@@ -283,4 +352,46 @@ fn bad_requests_are_refused() {
     };
     assert!(compute(&raised, &at_top, &params).is_ok());
     refuse(&at_top, &params, &model, "not above the model top");
+}
+
+/// Pairs close in depth sum like a pair at the same depth: the wavenumber
+/// cap at low frequency applies to both (a few metres apart, hspec96's
+/// limit 5 / depth reaches wavenumbers where the propagators are noise).
+#[test]
+fn close_depths_are_continuous() {
+    let model = Model {
+        top: vec![0.0],
+        vp: vec![6000.0],
+        vs: vec![3464.0],
+        density: vec![2700.0],
+        qp: vec![f64::INFINITY],
+        qs: vec![f64::INFINITY],
+    };
+    let params = Params {
+        top_boundary: Boundary::Halfspace,
+        xleng: Some(200000.0),
+        ..Params::default()
+    };
+    // (force traces that do not vanish at the same depth by symmetry)
+    let comps = [Component::Zvf, Component::Rhf, Component::Thf];
+    let at = |hr: f64| {
+        let req = Request {
+            source_depths: &[10000.0],
+            receiver_depths: &[hr],
+            distances: &[10000.0],
+            dt: 0.25,
+            n: 32,
+            components: &comps,
+        };
+        compute(&model, &req, &params).unwrap()
+    };
+    let same = at(10000.0);
+    let scale = same.static_.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    for dz in [1.0, 2.0, 10.0] {
+        let out = at(10000.0 + dz);
+        assert_close(&same.data, &out.data, 1e-2);
+        for (a, b) in same.static_.iter().zip(&out.static_) {
+            assert!((a - b).abs() <= 1e-2 * scale, "{dz} m: static {b:e}, not {a:e}");
+        }
+    }
 }

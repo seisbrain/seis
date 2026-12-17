@@ -6,8 +6,8 @@ The original computes in single precision (its kernels and spectra are
 1e-8) and prints 4 digits of ``xleng``; the rewrite runs with
 ``legacy_hspec96=True`` at the original's ``xleng`` (a relative change of
 1e-4 in it moves the traces by up to 3e-3 of their peak). Each trace must
-agree to 5e-4 of its peak (or of 1e-3 of the largest trace at its
-distance, for nodal traces); observed up to 1.4e-4.
+agree to 5e-4 of its peak (or of 1e-3 of the largest trace of its source
+kind at its distance, for nodal traces); observed up to 1.4e-4.
 """
 
 from __future__ import annotations
@@ -79,9 +79,13 @@ def test_matches_the_original(
         assert got["components"] == want["components"]
         np.testing.assert_allclose(got["t0"][0], want["t0"][i], atol=1e-4)
         ours, theirs = got["data"][0], want["data"][i]
+        assert np.isfinite(ours).all() and np.isfinite(theirs).all()
+        force = np.array([name.endswith("F") for name in want["components"]])
         for d in range(len(distances)):
-            floor = 1e-3 * np.abs(theirs[:, d]).max()
             for c, name in enumerate(want["components"]):
+                # forces and moment tensors have different units: the floor
+                # is the largest trace of the same kind
+                floor = 1e-3 * np.abs(theirs[:, d, force == force[c]]).max()
                 peak = max(np.abs(theirs[0, d, c]).max(), floor)
                 err = np.abs(ours[0, d, c] - theirs[0, d, c]).max() / peak
                 assert err < TOLERANCE, (i, distances[d], name, err)

@@ -226,11 +226,16 @@ fn check(case: &Case, name: &str) {
         assert!((out.t0[id] - original[id * 15].1).abs() < 1e-4);
         let traces = &original[id * 15..(id + 1) * 15];
         // a trace that vanishes (at zero distance) is compared with the
-        // largest of its distance
-        let floor = traces
-            .iter()
-            .flat_map(|t| t.2.iter())
-            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        // largest of its distance and source kind (forces and moment
+        // tensors have different units)
+        let is_force = |name: &str| name.ends_with('F');
+        let floor = |force: bool| {
+            traces
+                .iter()
+                .filter(|t| is_force(&t.0) == force)
+                .flat_map(|t| t.2.iter())
+                .fold(0.0_f64, |m, v| m.max(v.abs()))
+        };
         for (cname, _, theirs) in traces {
             let c = Component::from_name(cname).unwrap();
             let ic = comps.iter().position(|x| *x == c).unwrap();
@@ -241,10 +246,12 @@ fn check(case: &Case, name: &str) {
                 _ => 1.0e-15,
             };
             let ours = &out.data[(id * 15 + ic) * n..(id * 15 + ic + 1) * n];
+            assert_eq!(ours.len(), theirs.len());
+            assert!(ours.iter().chain(theirs).all(|v| v.is_finite()));
             let peak = theirs
                 .iter()
                 .fold(0.0_f64, |m, v| m.max(v.abs()))
-                .max(1e-3 * floor);
+                .max(1e-3 * floor(is_force(cname)));
             let diff = ours
                 .iter()
                 .zip(theirs)
@@ -252,7 +259,7 @@ fn check(case: &Case, name: &str) {
             let rel = diff / peak;
             worst = worst.max(rel);
             assert!(
-                rel < TOLERANCE,
+                rel.is_finite() && rel < TOLERANCE,
                 "{name}: distance {} {cname}: {rel:.2e} of the peak {peak:.3e}",
                 case.distances[id]
             );

@@ -72,6 +72,10 @@ def read_file96(text: str) -> list[tuple[str, float, np.ndarray]]:
     return out
 
 
+#: hprep96's NL, hprep96's NDST and hpulse96's NSAMP.
+_MAX_LAYERS, _MAX_DISTANCES, _MAX_FFT = 200, 500, 16384
+
+
 def compute_arrays(
     velocity_model,
     *,
@@ -134,6 +138,14 @@ def compute_arrays(
     d = np.atleast_1d(np.asarray(distances, dtype=np.float64))
     dt = 1.0 / float(sampling_rate)
     n = round(float(duration) * float(sampling_rate)) + 1
+    # the original's fixed arrays: NL layers (with the two depths inserted),
+    # NDST distances, NSAMP samples of the FFT
+    if len(model) + 2 > _MAX_LAYERS:
+        raise ValueError(f"the original takes at most {_MAX_LAYERS - 2} layers")
+    if len(d) > _MAX_DISTANCES:
+        raise ValueError(f"the original takes at most {_MAX_DISTANCES} distances")
+    if 1 << max(n - 1, 1).bit_length() > _MAX_FFT:
+        raise ValueError(f"the original takes at most {_MAX_FFT} samples")
     top = float(model["top"].iloc[0])
     vred = reduction_velocity / 1000.0 if math.isfinite(reduction_velocity) else 0.0
     dfile = "".join(f"{r / 1000.0} {dt} {n} {time_shift} {vred}\n" for r in d)

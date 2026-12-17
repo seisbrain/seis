@@ -1,6 +1,6 @@
 //! First P arrival times in a layered model, written from ray theory (the
 //! direct ray, found by bisection on the ray parameter, and the head waves
-//! along every interface below both ends). They set the default start of
+//! along every interface below or above both ends). They set the default start of
 //! each trace and the automatic wavenumber sampling; hspec96 uses its own
 //! `frstar` for the same purpose.
 
@@ -34,18 +34,31 @@ pub(crate) fn first_p(layers: &[Layer], hs: f64, hr: f64, x: f64) -> f64 {
         }
     }
     let mut best = direct(&segs, x, layers[layer_at(zs)].a);
-    // head waves along the top of each layer at or below the deeper end
-    for (k, top) in tops.iter().enumerate().skip(1) {
-        if *top < zd {
+    // head waves along each interface at or below the deeper end (in the
+    // layer under it) or at or above the shallower end (in the layer over
+    // it), when it is faster than every layer the ray crosses to reach it
+    for (k, &top) in tops.iter().enumerate().skip(1) {
+        let below = top >= zd;
+        if !below && top > zs {
             continue;
         }
-        let vk = layers[k].a;
+        let vk = if below { layers[k].a } else { layers[k - 1].a };
         let mut t = x / vk;
         let mut reach = 0.0;
         let mut valid = true;
         for end in [hs, hr] {
-            for i in 0..k {
-                let h = tops[i + 1].min(*top) - tops[i].max(end);
+            for i in 0..n {
+                let bottom = if i + 1 < n {
+                    tops[i + 1]
+                } else {
+                    f64::INFINITY
+                };
+                // the part of layer i between the end and the interface
+                let h = if below {
+                    bottom.min(top) - tops[i].max(end)
+                } else {
+                    bottom.min(end) - tops[i].max(top)
+                };
                 if h <= 0.0 {
                     continue;
                 }
@@ -145,5 +158,19 @@ mod tests {
         // a low-velocity layer below gives no head wave
         let m = [l(5.0, 6.0), l(0.0, 5.0)];
         assert!((first_p(&m, 0.0, 0.0, 60.0) - 10.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn head_wave_along_a_faster_layer_above() {
+        // both ends in the slow half-space under a fast layer
+        let m = [l(1.0, 6.0), l(0.0, 3.0)];
+        let t = first_p(&m, 2.0, 2.0, 30.0);
+        let head = 30.0 / 6.0 + 2.0 * (1.0 / 9.0 - 1.0 / 36.0_f64).sqrt();
+        assert!((t - head).abs() < 1e-12, "{t} != {head}");
+        // a faster layer between carries the head wave instead (the ray
+        // cannot cross it to the 6 km/s layer)
+        let m = [l(1.0, 6.0), l(0.5, 7.0), l(0.0, 3.0)];
+        let head = 30.0 / 7.0 + 2.0 * 0.5 * (1.0 / 9.0 - 1.0 / 49.0_f64).sqrt();
+        assert!((first_p(&m, 2.0, 2.0, 30.0) - head).abs() < 1e-12);
     }
 }

@@ -100,7 +100,7 @@ def _json_value(value):
 def _default_duration(model: pd.DataFrame, sd, rd, distances) -> float:
     """`DURATION_FACTOR` times the travel time at 90 % of the slowest S
     velocity over the longest source-receiver distance."""
-    dz = np.abs(np.subtract.outer(sd, rd)).max()
+    dz = max(np.max(sd) - np.min(rd), np.max(rd) - np.min(sd), 0.0)
     r = math.hypot(float(np.max(distances)), float(dz))
     vs = float(model["vs"].min())
     if not vs > 0:
@@ -286,7 +286,7 @@ def compute(
         The start of each trace (s) relative to its first P arrival, or to
         distance / ``reduction_velocity`` when that is set; if None,
         `LEAD_FRACTION` of the longest trace before P, the same for every
-        block.
+        block (and added to the default durations).
     reduction_velocity : float, optional
         m/s; ``inf`` starts every trace at ``time_shift``.
     legacy_hspec96 : bool, default False
@@ -338,16 +338,20 @@ def compute(
     )
     if sampling_rate is None:
         raise ValueError("sampling_rate is required")
-    rates = [
-        (idx, rate, _default_duration(model, sd, rd, d[idx]) if dur is None else dur)
-        for idx, rate, dur in rate_groups(d.tolist(), sampling_rate, duration)
+    rates = rate_groups(d.tolist(), sampling_rate, duration)
+    durations = [
+        _default_duration(model, sd, rd, d[idx]) if given is None else given
+        for idx, _, given in rates
     ]
+    lead = 0.0
     if time_shift is None and reduction_velocity is None:
         # one lead before P for every block (seismograms align traces on
-        # their first samples)
-        params["time_shift"] = -LEAD_FRACTION * max(dur for _, _, dur in rates)
+        # their first samples), which default durations add to their length
+        lead = LEAD_FRACTION * max(durations)
+        params["time_shift"] = -lead
     blocks, groups = [], []
-    for idx, rate, dur in rates:
+    for (idx, rate, given), dur in zip(rates, durations, strict=True):
+        dur = dur + lead if given is None else dur
         arrays = compute_arrays(
             model,
             source_depths=sd,

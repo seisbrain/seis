@@ -167,6 +167,7 @@ fn check(hs: f64, hr: f64, dist: f64) {
     let mut failures = Vec::new();
     for (ic, c) in comps.iter().enumerate() {
         let trace = &out.data[ic * n..(ic + 1) * n];
+        assert!(trace.iter().all(|v| v.is_finite()) && out.static_[ic].is_finite());
         let scale = [between, late]
             .iter()
             .map(|&t| exact(*c, t).abs())
@@ -179,7 +180,7 @@ fn check(hs: f64, hr: f64, dist: f64) {
         for (what, ours, want) in checks {
             let rel = (ours - want).abs() / scale;
             worst = worst.max(rel);
-            if rel > TOLERANCE {
+            if rel.is_nan() || rel > TOLERANCE {
                 failures.push(format!(
                     "{} {what}: {ours:.4e}, closed form {want:.4e} ({rel:.1e})",
                     c.name()

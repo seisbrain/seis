@@ -314,6 +314,10 @@ pub const MAX_WORK: f64 = 4.0e9;
 /// cannot fit in memory).
 pub const MAX_SAMPLES: usize = 1 << 24;
 
+/// The most float64 values the output (and so the spectra) or the layer
+/// models of a call may hold (16 GB each).
+pub const MAX_VALUES: f64 = 2.0e9;
+
 /// The result of [`compute`].
 #[derive(Clone, Debug)]
 pub struct Output {
@@ -367,7 +371,7 @@ fn check_request(req: &Request, top: f64) -> Result<(), Error> {
         * req.receiver_depths.len() as f64
         * req.distances.len() as f64
         * req.components.len() as f64;
-    if traces * req.n.next_power_of_two() as f64 > 2.0e9 {
+    if traces * req.n.next_power_of_two() as f64 > MAX_VALUES {
         return Err(Error::Input(
             "the request is too large: split it into several calls".into(),
         ));
@@ -428,6 +432,17 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let top = model.top[0];
     check_request(req, top)?;
     let base = model.layers();
+    // what grows with the layers before the work estimate: the first
+    // arrivals (quadratic in the layers, per trace and per xleng trial)
+    // and a model per depth pair
+    let nl = base.len() as f64 + 2.0;
+    let npairs = (req.source_depths.len() * req.receiver_depths.len()) as f64;
+    let ntraces = npairs * req.distances.len() as f64;
+    if (ntraces + 200.0 * npairs) * nl * nl > MAX_WORK || npairs * nl * 6.0 > MAX_VALUES {
+        return Err(Error::Input(
+            "too many depth pairs and distances for this many layers: split the request".into(),
+        ));
+    }
     // working units: km and s
     let sd: Vec<f64> = req
         .source_depths
@@ -448,9 +463,17 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let df = 1.0 / window;
     let nyq = nfft / 2 + 1;
     let n2 = match params.max_frequency {
-        Some(f) => ((f / df).floor() as usize + 1).min(nyq),
+        // (bounded before the conversion, which saturates)
+        Some(f) => (f / df).floor().min((nyq - 1) as f64) as usize + 1,
         None => nyq,
     };
+    if n2 < 3 {
+        return Err(Error::Input(format!(
+            "max_frequency must be at least two frequency steps (2 / ({nfft} dt) = {:.3e} Hz): \
+             raise it or lengthen the traces",
+            2.0 * df
+        )));
+    }
     let fu = (n2 - 1) as f64 * df;
     // trace start times
     let shift = params.time_shift.unwrap_or(-0.05 * (n as f64 - 1.0) * dt);
@@ -458,11 +481,26 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     for &hs in &sd {
         for &hr in &rd {
             for &r in &dist {
-                let base_time = match params.reduction_velocity {
-                    Some(v) => r / (v / 1000.0),
-                    None => traveltime::first_p(&base, hs, hr, r),
+                let tp = traveltime::first_p(&base, hs, hr, r);
+                let start = match params.reduction_velocity {
+                    Some(v) => r / (v / 1000.0) + shift,
+                    None => tp + shift,
                 };
-                t0.push(base_time + shift);
+                // a trace that starts after an arrival gets the earlier
+                // signal wrapped into it by the inverse FFT, amplified by
+                // the damping (the original allows it)
+                if !params.legacy_hspec96 && start > tp {
+                    return Err(Error::Input(format!(
+                        "a trace would start {:.3} s after its first P arrival (source depth \
+                         {} m, receiver depth {} m, distance {} m): lower time_shift or raise \
+                         reduction_velocity",
+                        start - tp,
+                        hs * 1000.0 + top,
+                        hr * 1000.0 + top,
+                        r * 1000.0
+                    )));
+                }
+                t0.push(start);
             }
         }
     }
@@ -475,11 +513,19 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             if !params.legacy_hspec96 {
                 // the periodic images of the source arrive after IMAGE_WINDOWS
                 // more windows, where the damping has made them negligible
-                tmax += IMAGE_WINDOWS * window;
+                // (and at least that long after the origin time)
+                tmax = tmax.max(0.0) + IMAGE_WINDOWS * window;
             }
             estimate_xleng(&base, &sd, &rd, rmax, tmax)
         }
     };
+    if !(xleng.is_finite() && xleng > 0.0) {
+        return Err(Error::Input(
+            "the traces end before the origin time at distance 0, which leaves no source \
+             spacing to choose: give xleng or a later time_shift"
+                .into(),
+        ));
+    }
     // the average thickness of the layers (`deep` of wvlimit): hspec96's
     // is that of the model with every requested depth inserted, so that
     // each trace depends on the other depths requested; seis's is that of
@@ -508,7 +554,21 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         }
     }
     if params.bottom_boundary != Boundary::Halfspace {
-        reflectors.push(z + base.last().map_or(0.0, |l| l.d));
+        // the bottom is the last top (the last row only closes the model)
+        if z <= 0.0 {
+            return Err(Error::Input(
+                "a free or rigid bottom_boundary is at the last top, so the model needs \
+                 at least two layers"
+                    .into(),
+            ));
+        }
+        if sd.iter().chain(&rd).any(|&d| d > z * (1.0 + 1e-9)) {
+            return Err(Error::Input(format!(
+                "depths must not be below the free or rigid bottom at the last top ({} m)",
+                z * 1000.0 + top
+            )));
+        }
+        reflectors.push(z);
     }
     let mut pairs = Vec::with_capacity(ns * nr);
     for &hs in &sd {
@@ -536,7 +596,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         dk: 2.0 * PI / xleng,
         xfac: params.xfac,
         deep,
-        vmin: slowest(&base),
+        vmin: slowest(&base, params.legacy_hspec96),
         fu,
         df,
         att: kernel::Attenuation {
@@ -547,7 +607,9 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         bounds: (params.top_boundary, params.bottom_boundary),
         cap_wavenumbers: !params.legacy_hspec96,
     };
-    let work = integrate::work(&plan, n2) * (1.0 + nd as f64);
+    // per wavenumber: the layer matrices and a Bessel sum per distance
+    let layers = pairs.iter().map(|p| p.layers.len()).sum::<usize>() as f64 / npairs;
+    let work = integrate::work(&plan, n2) * (layers + nd as f64);
     if work > MAX_WORK {
         return Err(Error::Input(format!(
             "the request needs about {work:.1e} wavenumber evaluations (at most \
@@ -555,11 +617,18 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
              velocity, or split the request"
         )));
     }
-    let spectra: Vec<Vec<[C; 15]>> = (1..=n2)
-        .into_par_iter()
-        .map(|ii| integrate::frequency(&plan, ii))
-        .collect();
     let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.cps_index()).collect();
+    // the requested components of every trace, per frequency (as many
+    // values as the output, which check_request bounds)
+    let spectra: Vec<Vec<C>> = (1..=n2)
+        .into_par_iter()
+        .map(|ii| {
+            integrate::frequency(&plan, ii)
+                .iter()
+                .flat_map(|s| map.iter().map(|&(idx, _)| s[idx]))
+                .collect()
+        })
+        .collect();
     let q = (-alpha * window).exp();
     let legacy = params.legacy_hspec96;
     // a half-cosine taper over the top TAPER of the band (hpulse96 cuts it
@@ -593,7 +662,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             |(spec, out, scratch), (it, (traces, stat))| {
                 let tt0 = t0[it];
                 let (pair, d) = (it / nd, it % nd);
-                for (ic, &(idx, scale)) in map.iter().enumerate() {
+                for (ic, &(_, scale)) in map.iter().enumerate() {
                     for (i, z) in spec.iter_mut().enumerate() {
                         *z = C::new(0.0, 0.0);
                         if i >= n2 {
@@ -605,7 +674,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                             freq = 0.01 * df;
                         }
                         let shift = C::from_polar(1.0, 2.0 * PI * freq * tt0);
-                        let g = spectra[i][pair * nd + d][idx] * shift * taper[i];
+                        let g = spectra[i][(pair * nd + d) * nc + ic] * shift * taper[i];
                         *z = g / C::new(alpha, omega);
                     }
                     spec[0].im = 0.0;

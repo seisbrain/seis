@@ -167,21 +167,24 @@ pub(crate) fn layer_index(layers: &[Layer], depth: f64) -> usize {
     let mut lmax = 1;
     for m in 2..=layers.len() {
         dep += layers[m - 2].d;
-        let dph = dep - depth;
         lmax = m;
-        if dph.abs() < 1.0e-4 * layers[m - 2].d || dph.abs() < 1.0e-6 {
+        // the tolerance of `insert`, which put a top here (srclyr's,
+        // 1e-4 of the layer above, can pick a different top nearby)
+        if (dep - depth).abs() <= ON_BOUNDARY * depth.max(1.0) {
             break;
         }
     }
     lmax
 }
 
-/// The smallest S velocity of the model (km/s), the slowest velocity used
-/// to bound the wavenumbers (`vmin` of `velbnd`, solid layers only).
-pub(crate) fn slowest(layers: &[Layer]) -> f64 {
+/// The slowest velocity of the model (km/s), which bounds the
+/// wavenumbers: the smallest S velocity. `velbnd` (`legacy`) takes the P
+/// velocity of a layer with an S velocity of 0.1 km/s or less, as for a
+/// fluid, which leaves slow S waves out of the integration.
+pub(crate) fn slowest(layers: &[Layer], legacy: bool) -> f64 {
     layers
         .iter()
-        .map(|l| if l.b > 0.1 { l.b } else { l.a })
+        .map(|l| if legacy && l.b <= 0.1 { l.a } else { l.b })
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -236,6 +239,32 @@ mod tests {
     }
 
     #[test]
+    fn lookup_uses_the_insertion_tolerance() {
+        // a thin layer under a thick one: srclyr's tolerance (1e-4 of the
+        // layer above, 1 m here) would take 10.0005 km for the top at 10
+        let l = |d, a| Layer {
+            d,
+            a,
+            b: a / 1.8,
+            rho: 2.7,
+            qa: 0.0,
+            qb: 0.0,
+        };
+        let mut m = vec![l(10.0, 5.0), l(0.0005, 3.0), l(0.0, 7.0)];
+        insert(&mut m, 10.0005);
+        assert_eq!(m.len(), 3);
+        assert_eq!(layer_index(&m, 10.0005), 3);
+        assert_eq!(layer_index(&m, 10.0), 2);
+        // slow S waves bound the wavenumbers unless legacy
+        let slow = [l(0.0, 1.8)].map(|mut x| {
+            x.b = 0.075;
+            x
+        });
+        assert_eq!(slowest(&slow, false), 0.075);
+        assert_eq!(slowest(&slow, true), 1.8);
+    }
+
+    #[test]
     fn validate_refuses_bad_models() {
         let good = Model {
             top: vec![0.0, 1000.0],
@@ -250,7 +279,7 @@ mod tests {
         assert_eq!(layers[0].d, 1.0);
         assert_eq!(layers[0].qa, 0.0);
         assert_eq!(layers[1].qb, 1.0 / 250.0);
-        assert_eq!(slowest(&layers), 2.9);
+        assert_eq!(slowest(&layers, false), 2.9);
         type Edit = Box<dyn Fn(&mut Model)>;
         let cases: Vec<Edit> = vec![
             Box::new(|m| m.top.clear()),

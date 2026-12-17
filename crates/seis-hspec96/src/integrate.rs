@@ -264,13 +264,15 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
     };
     let dpth = if depth < deep { deep } else { depth };
     let wvmm = 5.0 / dpth + plan.xfac * wvbm;
-    let (wave1, wave2, m) = if wvmm * depth > 5.0 {
+    // beyond k = KCAP |omega| / vmin the propagators lose their precision
+    // (gam = 2 (beta k / omega)^2 cancels in its square): a pair close in
+    // depth is summed as one at the same depth
+    let kp = KCAP * om.norm() / plan.vmin;
+    let capped = plan.cap_wavenumbers && wvmm > kp;
+    let (wave1, wave2, m) = if wvmm * depth > 5.0 && !capped {
         (6.0 / depth, 2.5 / depth, wvmm / plan.dk)
     } else {
         let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
-        // beyond k = KCAP |omega| / vmin the propagators lose their
-        // precision (gam = 2 (beta k / omega)^2 cancels in its square)
-        let kp = KCAP * om.norm() / plan.vmin;
         if plan.cap_wavenumbers && w1 > kp {
             w1 = kp;
             w2 = kp / 4.0;

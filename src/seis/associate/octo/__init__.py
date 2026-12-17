@@ -41,6 +41,9 @@ from seis.associate.octo.models import (
     travel_time_table,
 )
 
+#: What to cite for anything used from this package (`seis.citations`).
+__cite__ = ("munchmeyer2024pyocto",)
+
 __all__ = [
     "DEFAULTS",
     "MissingStationWarning",

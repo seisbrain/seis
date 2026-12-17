@@ -20,6 +20,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import octo as _po
+from seis.citations import cite
+from seis.citations._bib import EIKONAL
 from seis.core._keys import keys
 from seis.core.stations import (
     StationsLike,
@@ -85,6 +87,7 @@ def _as_model(model, function: str):
     return model
 
 
+@cite(*EIKONAL)
 def travel_time_table(
     model: xr.Dataset | pd.DataFrame | str | os.PathLike,
     *,
@@ -436,6 +439,7 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     return ids, depth
 
 
+@cite(*EIKONAL)
 def station_tables(
     model: xr.Dataset | pd.DataFrame | str | os.PathLike,
     stations: StationsLike,

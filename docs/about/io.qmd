@@ -56,7 +56,7 @@ Wall clock, seconds, for all the files of each set: the best and the worst of th
 | SCEDC, 41 MB | 18.0–19.3 (0.48 GB) | 20.0–20.8 (0.55 GB) | 1.16–1.22 (0.70 GB) | 1.14–1.24 (0.71 GB) | 2.68–3.40 (0.47 GB) | 0.77–0.88 (0.80 GB) |
 | Green River, 8.8 MB | 4.97–5.58 (0.24 GB) | 6.22–7.31 (0.35 GB) | 0.53–0.67 (0.24 GB) | 1.59–1.89 (0.35 GB) | 0.51–0.62 (0.24 GB) | 0.29–0.34 (0.27 GB) |
 
-Reading is about 15 times ObsPy's speed on the large files and 9 times on the small ones; writing about 3.5 and 1.8 times. Parsing is a small part of it: the Rust reader parses the 41 MB of SCEDC in about 0.27 s, and the rest is building ObsPy objects or tables in Python. The tables cost about what the catalog costs on large files, and more on many small ones, where pandas' cost of building each table dominates. Writing walks the catalog's objects in Python, which is most of its time, and holds the store and the text in memory at once.
+Reading is about 15 times ObsPy's speed on the large files and 9 times on the small ones; writing about 3.5 and 1.8 times. The Rust parse of the 41 MB of SCEDC takes about 0.27 s, a quarter of the catalog read; the rest is building ObsPy objects or tables in Python. The tables cost about what the catalog costs on large files, and more on many small ones, where pandas' cost of building each table dominates. Writing walks the catalog's objects in Python, which is most of its time, and holds the store and the text in memory at once.
 
 ## Program model files
 

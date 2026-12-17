@@ -22,6 +22,8 @@ from seis.associate.octo.models import (
     TravelTimeTable,
     _velocity_table,
 )
+from seis.citations import cite
+from seis.citations._bib import EIKONAL
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import as_1d, require_columns
@@ -75,6 +77,7 @@ def _settings(params: Mapping, function: str) -> dict:
     return {k: v for k, v in params.items() if v is not None}
 
 
+@cite("lomax2000")
 def associate_arrays(
     station_x,
     station_y,
@@ -240,6 +243,7 @@ def _model_file(model):
         raise sio.FormatError(f"{e}; {_TABLE_FILES}") from e
 
 
+@cite(*EIKONAL)
 def resolve_model(
     model,
     station_ids: Sequence[str] | None = None,
@@ -533,6 +537,7 @@ _MODEL_SETTINGS = (
 )
 
 
+@cite("lomax2000", *EIKONAL)
 def associate_tables(
     picks: pd.DataFrame,
     stations: pd.DataFrame,
@@ -753,6 +758,7 @@ def _receivers(picks: pd.DataFrame, stations) -> tuple[pd.DataFrame, pd.Series]:
     return joined, pd.Series(np.where(pos >= 0, found, own), index=picks.index)
 
 
+@cite("lomax2000", *EIKONAL)
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,

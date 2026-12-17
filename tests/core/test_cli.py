@@ -32,11 +32,11 @@ def test_help_lists_every_subcommand(capsys):
     assert exit_.value.code == 0
     out = capsys.readouterr().out
     assert out.startswith("usage: seis ")
-    for command in ("test", "benchmark"):
+    for command in ("test", "benchmark", "citations"):
         assert f"    {command} " in out
 
 
-@pytest.mark.parametrize("command", ["test", "benchmark"])
+@pytest.mark.parametrize("command", ["test", "benchmark", "citations"])
 def test_each_subcommand_has_help(capsys, command):
     with pytest.raises(SystemExit) as exit_:
         _cli.main([command, "--help"])

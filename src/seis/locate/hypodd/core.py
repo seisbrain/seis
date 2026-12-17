@@ -14,6 +14,7 @@ import xarray as xr
 from numpy.lib.array_utils import byte_bounds
 
 from seis._seis import hypodd as _hypodd
+from seis.citations import cite
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults
@@ -241,6 +242,7 @@ def _iterations(iterations) -> np.ndarray | None:
     return a
 
 
+@cite("paige1982")
 def relocate_arrays(
     events: dict,
     stations: dict,
@@ -946,6 +948,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     return frame
 
 
+@cite("paige1982")
 def relocate_tables(
     catalog,
     stations: StationsLike,
@@ -1151,6 +1154,7 @@ def relocate_tables(
     return _run(events_input(catalog), stations, velocity_model, options)[1]
 
 
+@cite("paige1982")
 def relocate(
     catalog,
     stations: StationsLike,

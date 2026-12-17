@@ -14,7 +14,7 @@ import argparse
 import importlib
 
 #: The subcommands, in the order of ``seis --help``: ``seis.<module>``.
-COMMANDS = ("_cli._test", "_cli._benchmark")
+COMMANDS = ("_cli._test", "_cli._benchmark", "_cli._citations")
 
 
 def parser() -> argparse.ArgumentParser:

@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: >-
+  If you use seis, please cite it as below, and cite the original programs
+  and methods your work uses: `seis citations` lists them for your code.
+title: "seis: Seismic Environment of Integrated Software"
+type: software
+authors:
+  - family-names: Chambers
+    given-names: Derrick
+repository-code: "https://github.com/seisbrain/seis"
+url: "https://seisbrain.github.io/seis/"
+license: GPL-3.0-only
+version: 0.1.0

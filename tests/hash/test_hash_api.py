@@ -8,6 +8,7 @@ import re
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pytest
 from hash_helpers import (
@@ -184,11 +185,27 @@ def test_mechanisms_have_axes_and_grades(dataset):
     np.testing.assert_array_equal(
         fms["n_acceptable"], out["n_acceptable"][out["solution_event"]]
     )
-    # In ObsPy objects: the axes, and seis's own fields in extra.
-    fm = focal_mechanisms(dataset.catalog, dataset.inventory, dataset.model)[0]
-    fm = fm.preferred_focal_mechanism()
-    assert fm.principal_axes.t_axis.plunge == fms["t_plunge"].iloc[0]
-    assert fm.extra.quality.value == fms["quality"].iloc[0]
+
+
+def test_mechanism_catalogs_are_valid_quakeml(dataset, tmp_path):
+    """QuakeML's principal axes need a length, which HASH's double couples
+    lack: the axes are seis's own fields, not ``principal_axes``, so the
+    QuakeML validates and reads back with the axes and grades."""
+    cat = focal_mechanisms(dataset.catalog, dataset.inventory, dataset.model)
+    want = focal_mechanisms(
+        to_tables(dataset.catalog), dataset.inventory, dataset.model
+    ).focal_mechanisms
+    fm = cat[0].preferred_focal_mechanism()
+    assert fm.principal_axes is None
+    assert fm.extra.t_plunge.value == want["t_plunge"].iloc[0]
+    assert fm.extra.quality.value == want["quality"].iloc[0]
+    path = tmp_path / "hash.xml"
+    cat.write(str(path), format="QUAKEML", validate=True)
+    names = ["t_azimuth", "t_plunge", "p_azimuth", "p_plunge", "n_azimuth"]
+    names += ["n_plunge", "quality", "probability", "n_acceptable"]
+    for kind in (cat, obspy.read_events(str(path))):
+        got = to_tables(kind).focal_mechanisms
+        pd.testing.assert_frame_equal(got[names], want[names])
 
 
 def test_given_rays_recover_the_true_mechanism(with_arrivals):

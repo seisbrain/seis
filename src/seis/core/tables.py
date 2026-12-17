@@ -149,8 +149,11 @@ class EventTables:
       ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``,
       ``t_length``, ``p_*`` and ``n_*`` (degrees, the plunge below the
       horizontal as GCMT and ObsPy's NDK reader give it; length N·m), and
-      seis's own ``quality`` (a grade, "A"
-      best), ``probability`` and ``n_acceptable`` (HASH's).
+      seis's own ``quality`` (a grade, "A" best), ``probability`` and
+      ``n_acceptable`` (HASH's). QuakeML's principal axes need the T and P
+      axes, each with its length: objects hold the axes there when they
+      are complete, otherwise (HASH's, which have no length) as seis's own
+      fields, so that written QuakeML stays valid.
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
     Ids are text: ``event_id`` is the event's resource id (made unique) and

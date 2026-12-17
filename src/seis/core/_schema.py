@@ -360,15 +360,28 @@ UNREPRESENTED = (
 #: ``extra`` under it (QuakeML writes them as elements of this namespace).
 NAMESPACE = "https://seisbrain.github.io/seis"
 
-#: seis's own fields, which QuakeML lacks, by table (numbers, or text where
-#: the schema says ``"str"``): ObsPy objects hold them in ``extra``
+#: The principal-axis columns of the focal mechanisms table, which are
+#: also seis's own fields (`OWN_FIELDS`): QuakeML's ``principalAxes``
+#: needs the T and P axes, each with azimuth, plunge and length (the
+#: eigenvalue, N·m), so an object holds the axes there only when they are
+#: complete, and otherwise (such as HASH's double couples, which have no
+#: moment) as own fields.
+AXIS_FIELDS = tuple(f"{a}_{n}" for a in "tpn" for n in ("azimuth", "plunge", "length"))
+
+#: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers,
+#: or text where the schema says ``"str"``): ObsPy objects hold them in ``extra``
 #: (`NAMESPACE`), obsplus pydantic objects (which have no ``extra``) as a
 #: comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
 OWN_FIELDS = MappingProxyType(
     {
         "arrivals": ("takeoff_azimuth",),
         "origins": ("cluster", "cluster_size", "n_dt_p", "n_dt_s"),
-        "focal_mechanisms": ("quality", "probability", "n_acceptable"),
+        "focal_mechanisms": (
+            "quality",
+            "probability",
+            "n_acceptable",
+            *AXIS_FIELDS,
+        ),
     }
 )
 
@@ -551,6 +564,7 @@ def _empty_column(kind: str):
 __all__ = [
     "AMPLITUDE_SCHEMA",
     "ARRIVAL_SCHEMA",
+    "AXIS_FIELDS",
     "ENUMS",
     "EVENT_SCHEMA",
     "FOCAL_MECHANISM_SCHEMA",

@@ -817,15 +817,17 @@ def focal_mechanisms(
 
     Nodal plane 1 of each mechanism is the solution and plane 2 its
     auxiliary plane; the mechanism holds the azimuthal gap, the polarity
-    count, the misfit fraction, the station distribution ratio and the P,
+    count, the misfit fraction and the station distribution ratio. The P,
     T and N axes of the double couple (azimuth, and plunge below the
-    horizontal, in degrees; no length, which needs a moment HASH does not
-    give: QuakeML 1.2 requires one, so ObsPy's ``validate=True`` rejects
-    these axes, which ObsPy writes and reads back). The quality grade, the
-    probability and the number of acceptable mechanisms are seis's own
-    fields (`seis.core.tables.EventTables`: the
-    ``quality``, ``probability`` and ``n_acceptable`` columns of the
-    focal-mechanism table). The comment holds them too, with the rest, as
+    horizontal, in degrees), the quality grade, the probability and the
+    number of acceptable mechanisms are seis's own fields: columns of the
+    focal-mechanism table (``t_azimuth``, ``t_plunge``, ``p_*``, ``n_*``,
+    ``quality``, ``probability``, ``n_acceptable``; see
+    `seis.core.tables.EventTables`), ``extra`` in ObsPy, tagged comments
+    in obsplus pydantic. The axes are not ``principal_axes``: QuakeML
+    requires each axis's length (an eigenvalue in N·m), which needs a
+    moment HASH does not give, so the catalog's QuakeML stays valid. The
+    comment holds the grade, probability and count too, with the rest, as
     text: ``"HASH quality <A-D>; probability
     <p>; fault plane uncertainty <deg> deg; auxiliary plane uncertainty
     <deg> deg; takeoff gap <deg> deg; acceptable mechanisms <n>; solution

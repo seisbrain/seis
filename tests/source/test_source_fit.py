@@ -13,6 +13,7 @@ from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 
 import seis.source as asrc
 from seis.core import tables as T
+from seis.core import warnings as aw
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 
@@ -454,7 +455,9 @@ def test_spectral_magnitudes_use_the_checked_parameters():
     par = asrc.source_parameters(renamed)
     numeric = par.assign(event_id=par["event_id"].astype(int))
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        # seis's own warnings only: third-party ones (obsplus's on import)
+        # are not this test's.
+        warnings.filterwarnings("error", category=aw.SeisWarning)
         out = asrc.spectral_magnitudes(tables, renamed, numeric)
     mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
     assert mw["event_id"].tolist() == ["1", "2"]

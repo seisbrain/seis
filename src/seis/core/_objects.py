@@ -46,6 +46,7 @@ from seis.core._schema import (
     _QUALITY_COUNTS,
     _QUALITY_OTHER,
     _UNCERTAINTY,
+    AXIS_FIELDS,
     NAMESPACE,
     OBJECT_CLASSES,
     ORIGIN_SCHEMA,
@@ -799,7 +800,12 @@ def _focal_mechanism_columns(events, keys) -> dict:
     out["moment_tensor"] = _models(_get(objs, "moment_tensor"), "moment_tensor", rids)
     out["waveform_ids"] = _models(_get(objs, "waveform_id"), "waveform_ids", rids)
     _creation(objs, out)
-    out.update(_own_fields(objs, out["comments"], "focal_mechanisms"))
+    own = _own_fields(objs, out["comments"], "focal_mechanisms")
+    # Axes that QuakeML could not hold are own fields (`AXIS_FIELDS`).
+    for name in AXIS_FIELDS:
+        value = own.pop(name)
+        out[name] = np.where(np.isnan(out[name]), value, out[name])
+    out.update(own)
     return out
 
 
@@ -1811,9 +1817,10 @@ def build_arrivals(df: pd.DataFrame, k) -> list:
     return arrivals
 
 
-def _set_own(objs: list, c: _Columns, table: str, k) -> None:
-    """Give the objects built from the rows of ``c`` their own fields."""
-    for name in OWN_FIELDS[table]:
+def _set_own(objs: list, c: _Columns, table: str, k, names=None) -> None:
+    """Give the objects built from the rows of ``c`` their own fields (of
+    ``names``, by default all of ``table``)."""
+    for name in OWN_FIELDS[table] if names is None else names:
         for obj, value in zip(objs, c[name], strict=True):
             if value is not None:
                 k.set_own(obj, name, value)
@@ -1935,12 +1942,15 @@ def build_amplitudes(df: pd.DataFrame, k) -> list:
     ]
 
 
+_AXIS_PARTS = ("azimuth", "plunge", "length")
+
+
 def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
     """Focal mechanisms of the rows of a focal mechanisms table."""
     c = _Columns(df, k)
     new = k.new
     planes = [[c[f"{n}_{j}"] for n in ("strike", "dip", "rake")] for j in (1, 2)]
-    axes = {a: [c[f"{a}_{n}"] for n in ("azimuth", "plunge", "length")] for a in "tpn"}
+    axes = {a: [c[f"{a}_{n}"] for n in _AXIS_PARTS] for a in "tpn"}
     preferred = c.ints("preferred_plane")
     counts = c.ints("station_polarity_count")
     columns = {
@@ -1958,6 +1968,7 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
         "waveform_id": c["waveform_ids"],
     }
     out = []
+    loose = []
     for i in range(len(df)):
         p1, p2 = (
             _optional(
@@ -1977,18 +1988,21 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
             if _any(p1, p2, preferred[i])
             else None
         )
-        ax = {
-            f"{a}_axis": _optional(
-                new,
-                "Axis",
-                {
-                    n: v[i]
-                    for n, v in zip(("azimuth", "plunge", "length"), cols, strict=True)
-                },
-            )
+        # QuakeML's principal axes need T and P, each axis complete
+        # (azimuth, plunge and length); the others are own fields.
+        axis = {
+            a: dict(zip(_AXIS_PARTS, (v[i] for v in cols), strict=True))
             for a, cols in axes.items()
         }
-        principal = new("PrincipalAxes", **ax) if _any(*ax.values()) else None
+        held = [a for a in "tpn" if None not in axis[a].values()]
+        if not {"t", "p"} <= set(held):
+            held = []
+        principal = (
+            new("PrincipalAxes", **{f"{a}_axis": new("Axis", **axis[a]) for a in held})
+            if held
+            else None
+        )
+        loose.append([a for a in "tpn" if a not in held])
         values = {name: col[i] for name, col in columns.items()}
         out.append(
             new(
@@ -1999,7 +2013,14 @@ def build_focal_mechanisms(df: pd.DataFrame, k) -> list:
                 **values,
             )
         )
-    _set_own(out, c, "focal_mechanisms", k)
+    names = OWN_FIELDS["focal_mechanisms"]
+    _set_own(out, c, "focal_mechanisms", k, [n for n in names if n not in AXIS_FIELDS])
+    for i, (obj, axes_out) in enumerate(zip(out, loose, strict=True)):
+        for a in axes_out:
+            for n in _AXIS_PARTS:
+                value = c[f"{a}_{n}"][i]
+                if value is not None:
+                    k.set_own(obj, f"{a}_{n}", value)
     return out
 
 

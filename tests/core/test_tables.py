@@ -597,6 +597,7 @@ COLUMN_PATHS = {
         **{
             name: f"extra.{name}.value"
             for name in schema.OWN_FIELDS["focal_mechanisms"]
+            if name not in schema.AXIS_FIELDS
         },
         "method_id": "method_id",
         "evaluation_mode": "evaluation_mode",
@@ -746,6 +747,7 @@ class TestRoundTrip:
                 **{
                     n: "" if schema.SCHEMAS[table][n] == "str" else np.nan
                     for n in names
+                    if n not in schema.AXIS_FIELDS
                 }
             )
         direct = T.to_obspy(tables)
@@ -1638,6 +1640,45 @@ class TestOwnFields:
             assert back.focal_mechanisms["quality"].tolist() == ["B"]
             assert back.focal_mechanisms["n_acceptable"].tolist() == [12.0]
             assert back.origins["cluster"].tolist() == [3.0]
+
+    @pytest.mark.parametrize("n_length", [np.nan, 4.0])
+    def test_axes_without_a_length_are_own_fields(self, tmp_path, n_length):
+        """QuakeML's principal axes need T and P with azimuth, plunge and
+        length: axes without a length (HASH's) are own fields, so the
+        QuakeML validates, and every kind gives the table columns back."""
+        axes = {"t_azimuth": 10.0, "t_plunge": 20.0, "p_azimuth": 100.0}
+        axes |= {"p_plunge": 30.0, "n_azimuth": 200.0, "n_plunge": 50.0}
+        origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
+        t = T.to_tables(ev.Event(origins=[origin]))
+        fm = T.empty_table("focal_mechanisms").reindex([0])
+        fm = fm.assign(
+            event_id=t.events["event_id"], resource_id="smi:local/fm", **axes
+        )
+        t = T.EventTables(**{**t.as_dict(), "focal_mechanisms": fm})
+        cat = T.to_obspy(t)
+        mechanism = cat[0].focal_mechanisms[0]
+        assert mechanism.principal_axes is None
+        assert mechanism.extra.t_azimuth.value == 10.0
+        path = tmp_path / "axes.xml"
+        cat.write(str(path), format="QUAKEML", validate=True)
+        # T and P complete: QuakeML holds them, an N without length is own.
+        full = fm.assign(t_length=1.0, p_length=-1.0, n_length=n_length)
+        both = T.to_obspy(T.EventTables(**{**t.as_dict(), "focal_mechanisms": full}))
+        held = both[0].focal_mechanisms[0]
+        assert held.principal_axes.t_axis.length == 1.0
+        assert (held.principal_axes.n_axis is None) == np.isnan(n_length)
+        assert ("n_azimuth" in held.__dict__.get("extra", {})) == np.isnan(n_length)
+        both.write(str(tmp_path / "both.xml"), format="QUAKEML", validate=True)
+        for kind in (cat, T.to_pydantic(t), obspy.read_events(str(path))):
+            back = T.to_tables(kind).focal_mechanisms
+            assert back[list(axes)].values.tolist() == [list(axes.values())]
+            assert back[["t_length", "p_length", "n_length"]].isna().all().all()
+        back = T.to_tables(obspy.read_events(str(tmp_path / "both.xml")))
+        cols = [*axes, "t_length", "p_length", "n_length"]
+        np.testing.assert_array_equal(
+            back.focal_mechanisms[cols].to_numpy(dtype=float),
+            full[cols].to_numpy(dtype=float),
+        )
 
 
 # obsplus's model_validate of an ObsPy catalog sets seed_string on its

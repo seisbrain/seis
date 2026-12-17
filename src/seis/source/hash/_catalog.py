@@ -478,8 +478,9 @@ def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
     ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
     event's preferred mechanism. The principal axes are those of the
-    solution, and the quality grade, probability and number of acceptable
-    mechanisms seis's own columns; these, the plane uncertainties and the
+    solution (without a length, so own fields in objects), and the quality
+    grade, probability and number of acceptable mechanisms seis's own
+    columns; these, the plane uncertainties and the
     takeoff gap also go into a comment.
     """
     s = solutions

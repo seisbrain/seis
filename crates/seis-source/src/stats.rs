@@ -355,6 +355,16 @@ mod tests {
         let (s, ..) = summarize(&[-1.0], &[0.1], &[0.1], true, None);
         assert!(s.value.is_nan());
         assert_eq!(s.n, 0);
+        // Intervals given only in part leave no weight: nothing averaged.
+        let (s, _, share) = summarize(
+            &[1.0, 2.0],
+            &[0.1, f64::NAN],
+            &[f64::NAN, f64::NAN],
+            false,
+            None,
+        );
+        assert!(s.value.is_nan());
+        assert_eq!((s.n, share), (0, vec![0.0, 0.0]));
         // Widths so small that 1/W² overflows weigh as their ratios say.
         let (s, _, share) = summarize(
             &[1e-200, 2e-200],

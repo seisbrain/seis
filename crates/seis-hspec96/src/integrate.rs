@@ -20,6 +20,10 @@ const ZERO: C = C::new(0.0, 0.0);
 /// `solu`): 2 for (a + b k) exp(-k h), 3 for (b + c k) k exp(-k h).
 const FIT: [u8; 15] = [2, 2, 3, 2, 3, 3, 2, 3, 2, 2, 2, 3, 2, 2, 3];
 
+/// The largest k |omega|^-1 vmin at which the kernels are evaluated when
+/// source and receiver are close in depth (see `PORTING.md`).
+const KCAP: f64 = 1000.0;
+
 /// One source-receiver depth pair on its own layered model (both depths
 /// inserted as layer tops).
 pub(crate) struct PairModel {
@@ -46,6 +50,8 @@ pub(crate) struct Plan<'a> {
     pub df: f64,
     pub att: Attenuation,
     pub bounds: (Boundary, Boundary),
+    /// Limit the wavenumbers at low frequency (false: hspec96's limits).
+    pub cap_wavenumbers: bool,
 }
 
 /// The analytic integrals int exp(-k z) k^m J_n(k r) dk (`setup`).
@@ -258,6 +264,13 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
             (6.0 / depth, 2.5 / depth, (wvmm / dk) as usize)
         } else {
             let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
+            // beyond k = KCAP |omega| / vmin the propagators lose their
+            // precision (gam = 2 (beta k / omega)^2 cancels in its square)
+            let kp = KCAP * om.norm() / plan.vmin;
+            if plan.cap_wavenumbers && w1 > kp {
+                w1 = kp;
+                w2 = kp / 4.0;
+            }
             if w1 * depth > 5.0 {
                 w1 = 6.0 / depth;
                 w2 = 5.0 / dpth + 4.0 * wvbm;

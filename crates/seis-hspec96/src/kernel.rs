@@ -677,7 +677,11 @@ mod tests {
                 assert!(w.ka.im < 0.0 && w.kb.im < 0.0);
             }
         }
-        let elastic = Layer { qa: 0.0, qb: 0.0, ..l };
+        let elastic = Layer {
+            qa: 0.0,
+            qb: 0.0,
+            ..l
+        };
         let att = Attenuation {
             causal: true,
             reference_frequency: 1.0,

@@ -73,8 +73,18 @@ fn read_f96(text: &str) -> Vec<(String, f64, Vec<f64>)> {
     while i < lines.len() {
         let name = lines[i].trim();
         if names.contains(&name) {
-            let npts: usize = lines[i + 1].split_whitespace().last().unwrap().parse().unwrap();
-            let t0: f64 = lines[i + 2].split_whitespace().last().unwrap().parse().unwrap();
+            let npts: usize = lines[i + 1]
+                .split_whitespace()
+                .last()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let t0: f64 = lines[i + 2]
+                .split_whitespace()
+                .last()
+                .unwrap()
+                .parse()
+                .unwrap();
             let mut values = Vec::with_capacity(npts);
             i += 3;
             while values.len() < npts {
@@ -122,17 +132,19 @@ fn run_original(bin: &Path, case: &Case, name: &str) -> (Vec<(String, f64, Vec<f
                 case.dt,
                 case.n,
                 case.tshift,
-                if case.vred.is_finite() { case.vred / 1000.0 } else { 0.0 }
+                if case.vred.is_finite() {
+                    case.vred / 1000.0
+                } else {
+                    0.0
+                }
             )
         })
         .collect();
     std::fs::write(dir.join("dfile"), dfile).unwrap();
-    let mut args: Vec<String> = [
-        "-M", "model.mod", "-d", "dfile", "-ALL", "-HS",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+    let mut args: Vec<String> = ["-M", "model.mod", "-d", "dfile", "-ALL", "-HS"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     args.push((case.hs / 1000.0).to_string());
     args.push("-HR".into());
     args.push((case.hr / 1000.0).to_string());
@@ -154,7 +166,15 @@ fn run_original(bin: &Path, case: &Case, name: &str) -> (Vec<(String, f64, Vec<f
     };
     run("hprep96", &args);
     let dat = std::fs::read_to_string(dir.join("hspec96.dat")).unwrap();
-    let xleng: f64 = dat.lines().nth(6).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    let xleng: f64 = dat
+        .lines()
+        .nth(6)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     run("hspec96", &[]);
     let f96 = run("hpulse96", &["-D".into(), "-i".into(), "-STEP".into()]);
     let _ = std::fs::remove_dir_all(&dir);

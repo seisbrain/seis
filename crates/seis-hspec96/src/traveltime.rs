@@ -23,7 +23,11 @@ pub(crate) fn first_p(layers: &[Layer], hs: f64, hr: f64, x: f64) -> f64 {
     // the segments of the direct ray: (thickness, velocity)
     let mut segs = Vec::new();
     for i in 0..n {
-        let bottom = if i + 1 < n { tops[i + 1] } else { f64::INFINITY };
+        let bottom = if i + 1 < n {
+            tops[i + 1]
+        } else {
+            f64::INFINITY
+        };
         let h = bottom.min(zd) - tops[i].max(zs);
         if h > 0.0 {
             segs.push((h, layers[i].a));

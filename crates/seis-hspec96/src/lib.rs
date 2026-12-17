@@ -167,8 +167,8 @@ impl Component {
 }
 
 const NAMES: [&str; 15] = [
-    "ZSS", "RSS", "TSS", "ZDS", "RDS", "TDS", "ZDD", "RDD", "ZEX", "REX", "ZVF", "RVF", "ZHF", "RHF",
-    "THF",
+    "ZSS", "RSS", "TSS", "ZDS", "RDS", "TDS", "ZDD", "RDD", "ZEX", "REX", "ZVF", "RVF", "ZHF",
+    "RHF", "THF",
 ];
 
 /// The controls of the computation (hprep96's and hspec96's options), in SI
@@ -206,8 +206,11 @@ pub struct Params {
     /// that all start at `time_shift`), `None` to start at the first P
     /// arrival.
     pub reduction_velocity: Option<f64>,
-    /// Keep hpulse96's step response, whose static offset is aliased from
-    /// the following FFT windows (see `PORTING.md`).
+    /// Reproduce hprep96, hspec96 and hpulse96 where the rewrite improves
+    /// them (see `PORTING.md`): no taper at the top of the band, no
+    /// correction of the static offset aliased from the following FFT
+    /// windows, hprep96's automatic `xleng`, and wavenumbers up to hspec96's
+    /// limits at every frequency.
     pub legacy_hspec96: bool,
 }
 
@@ -281,6 +284,13 @@ pub struct Request<'a> {
     pub components: &'a [Component],
 }
 
+/// The fraction of the band tapered to zero at the highest frequency.
+pub const TAPER: f64 = 0.2;
+
+/// The windows, after the last, before the first periodic image of the
+/// source arrives with the automatic `xleng` (0 in hprep96).
+const IMAGE_WINDOWS: f64 = 3.0;
+
 /// The largest grid and trace accepted (a guard against requests that
 /// cannot fit in memory).
 pub const MAX_SAMPLES: usize = 1 << 24;
@@ -306,8 +316,7 @@ pub struct Output {
 
 fn check_request(req: &Request) -> Result<(), Error> {
     let depth_ok = |d: &f64| d.is_finite() && *d >= 0.0;
-    if req.source_depths.is_empty() || req.receiver_depths.is_empty() || req.distances.is_empty()
-    {
+    if req.source_depths.is_empty() || req.receiver_depths.is_empty() || req.distances.is_empty() {
         return Err(Error::Input(
             "source_depths, receiver_depths and distances must not be empty".into(),
         ));
@@ -318,7 +327,9 @@ fn check_request(req: &Request) -> Result<(), Error> {
         ));
     }
     if !req.distances.iter().all(depth_ok) {
-        return Err(Error::Input("distances must be finite and non-negative".into()));
+        return Err(Error::Input(
+            "distances must be finite and non-negative".into(),
+        ));
     }
     if !(req.dt.is_finite() && req.dt > 0.0) {
         return Err(Error::Input("dt must be finite and positive".into()));
@@ -378,13 +389,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let sd: Vec<f64> = req.source_depths.iter().map(|d| d / 1000.0).collect();
     let rd: Vec<f64> = req.receiver_depths.iter().map(|d| d / 1000.0).collect();
     let dist: Vec<f64> = req.distances.iter().map(|d| d / 1000.0).collect();
-    let (ns, nr, nd, nc, n) = (
-        sd.len(),
-        rd.len(),
-        dist.len(),
-        req.components.len(),
-        req.n,
-    );
+    let (ns, nr, nd, nc, n) = (sd.len(), rd.len(), dist.len(), req.components.len(), req.n);
     let dt = req.dt;
     let nfft = n.next_power_of_two();
     let window = nfft as f64 * dt;
@@ -414,7 +419,13 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let xleng = match params.xleng {
         Some(x) => x / 1000.0,
         None => {
-            let tmax = t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (nfft - 1) as f64 * dt;
+            let mut tmax =
+                t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (nfft - 1) as f64 * dt;
+            if !params.legacy_hspec96 {
+                // the periodic images of the source arrive after IMAGE_WINDOWS
+                // more windows, where the damping has made them negligible
+                tmax += IMAGE_WINDOWS * window;
+            }
             estimate_xleng(&base, &sd, &rd, rmax, tmax)
         }
     };
@@ -456,6 +467,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             alpha,
         },
         bounds: (params.top, params.bottom),
+        cap_wavenumbers: !params.legacy_hspec96,
     };
     let spectra: Vec<Vec<[C; 15]>> = (1..=n2)
         .into_par_iter()
@@ -464,6 +476,19 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.from_cps()).collect();
     let q = (-alpha * window).exp();
     let legacy = params.legacy_hspec96;
+    // a half-cosine taper over the top TAPER of the band (hpulse96 cuts it
+    // off, which rings around every arrival)
+    let f0 = fu * (1.0 - TAPER);
+    let taper: Vec<f64> = (0..n2)
+        .map(|i| {
+            let f = i as f64 * df;
+            if legacy || f <= f0 {
+                1.0
+            } else {
+                0.5 * (1.0 + (PI * (f - f0) / (fu - f0)).cos())
+            }
+        })
+        .collect();
     let ntr = ns * nr * nd;
     let mut data = vec![0.0; ntr * nc * n];
     let mut statics = vec![0.0; ntr * nc];
@@ -472,7 +497,13 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         .zip(statics.par_chunks_mut(nc))
         .enumerate()
         .for_each_init(
-            || (planner.make_input_vec(), planner.make_output_vec(), planner.make_scratch_vec()),
+            || {
+                (
+                    planner.make_input_vec(),
+                    planner.make_output_vec(),
+                    planner.make_scratch_vec(),
+                )
+            },
             |(spec, out, scratch), (it, (traces, stat))| {
                 let tt0 = t0[it];
                 let (pair, d) = (it / nd, it % nd);
@@ -488,7 +519,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                             freq = 0.01 * df;
                         }
                         let shift = C::from_polar(1.0, 2.0 * PI * freq * tt0);
-                        let g = spectra[i][pair * nd + d][idx] * shift;
+                        let g = spectra[i][pair * nd + d][idx] * shift * taper[i];
                         *z = g / C::new(alpha, omega);
                     }
                     spec[0].im = 0.0;

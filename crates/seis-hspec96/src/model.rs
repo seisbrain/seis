@@ -72,7 +72,9 @@ impl Model {
                 return Err(Error::Model("layer tops must be finite".into()));
             }
             if i > 0 && self.top[i] <= self.top[i - 1] {
-                return Err(Error::Model("layer tops must be strictly increasing".into()));
+                return Err(Error::Model(
+                    "layer tops must be strictly increasing".into(),
+                ));
             }
             if !(vp.is_finite() && vp > 0.0) {
                 return Err(Error::Model("vp must be finite and positive".into()));

@@ -9,6 +9,7 @@ from functools import cache
 import numpy as np
 from obspy.core.event import Arrival, Origin
 
+from seis.core import to_obspy
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.locate.hypodd._catalog import catalog_picks, collect
@@ -80,7 +81,7 @@ def with_arrivals(dataset):
     later origin (not preferred) has arrivals of weight 0 for every pick,
     which must not be read.
     """
-    catalog = dataset.catalog.copy()
+    catalog = to_obspy(dataset.catalog)
     k = 0
     for e, event in enumerate(catalog):
         origin = event.preferred_origin()

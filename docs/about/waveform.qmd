@@ -218,10 +218,10 @@ for event in ex.catalog:
                 sampling_rate=100.0, starttime=start,
             )
             st += seis.Trace(x, header=header)
-catalog = ex.catalog.copy()
-for event in catalog:
-    for p in event.picks:
-        p.time += float(rng.normal(0.0, 0.03))
+catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
+    e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
+    for e in ex.catalog
+])
 filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
 ```
 

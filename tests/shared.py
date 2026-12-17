@@ -395,8 +395,40 @@ def as_kind(obj, kind: str):
     ``"obspy"``, ``"pydantic"`` or ``"tables"``."""
     from seis.core import tables as T
 
-    convert = {"obspy": T.to_obspy, "pydantic": T.to_pydantic, "tables": T.to_tables}
+    convert = {
+        "obspy": T.to_catalog,
+        "pydantic": T.to_pydantic,
+        "tables": T.to_tables,
+    }
     return convert[kind](obj)
+
+
+def assert_frozen(obj) -> int:
+    """Every event object within ``obj`` (an ObsPy catalog, event or
+    object) is frozen, every list a ``FrozenList`` and every ``extra`` a
+    frozen ``AttribDict``; returns the number of objects checked."""
+    from collections.abc import Mapping
+
+    from obspy.core.util import AttribDict
+
+    from seis.core import _frozen
+
+    seen = 0
+
+    def walk(x):
+        nonlocal seen
+        if isinstance(x, list):
+            assert type(x) is _frozen.FrozenList, type(x)
+            for item in x:
+                walk(item)
+        elif isinstance(x, ev.Catalog | AttribDict | Mapping):
+            assert _frozen.is_frozen(x), type(x)
+            seen += 1
+            for value in (x if isinstance(x, Mapping) else x.__dict__).values():
+                walk(value)
+
+    walk(obj)
+    return seen
 
 
 class Unreadable(Catalog):

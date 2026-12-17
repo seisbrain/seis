@@ -26,6 +26,7 @@ from shared import as_kind
 
 from seis.core import _events as E
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.core import warnings as aw
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
@@ -168,13 +169,16 @@ class TestNeverAbort:
             t = T.to_tables(cat)
         assert "smi:local/awkward/2" not in set(t.events["event_id"])
         out = T.output_results(cat, t, _new_origin(t, "smi:local/awkward/1"))
-        # A shallow copy: the same objects in lists of its own.
-        assert out.events[2] is not bad
-        for attr in ("picks", "origins"):
-            mine, theirs = getattr(out.events[2], attr), getattr(bad, attr)
-            assert mine is not theirs
-            assert all(a is b for a, b in zip(mine, theirs, strict=True))
+        # A frozen copy of the ordinary input's event ...
+        assert out.events[2] is not bad and out.events[2] == bad
         assert len(out.events[1].origins) == 2
+        # ... and a frozen input's event itself.
+        frozen = out
+        with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/2"):
+            t = T.to_tables(frozen)
+        again = T.output_results(frozen, t, _new_origin(t, "smi:local/awkward/0"))
+        assert again.events[2] is frozen.events[2]
+        assert len(again.events[0].origins) == len(frozen.events[0].origins) + 1
 
     def test_repeated_pick_keeps_its_event(self):
         cat = _awkward_catalog()
@@ -195,7 +199,7 @@ class TestNeverAbort:
         assert out.events[2].picks == plain.picks  # the output keeps the objects
 
     def test_repeated_magnitude_id_keeps_its_event(self, small_synthetic):
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         bad = cat.events[2]
         mag = ev.Magnitude(mag=1.0)
         bad.magnitudes = [mag, mag]  # no program reads magnitudes
@@ -213,7 +217,7 @@ class TestNeverAbort:
         assert set(picks["event_index"]) == set(range(len(cat)))
 
     def test_far_time_on_an_unused_pick(self, small_synthetic):
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         event = cat.events[1]
         far = ev.Pick(
             time=UTCDateTime(1600, 1, 1),
@@ -275,7 +279,7 @@ class TestConvert:
     without obsplus's validators."""
 
     def test_obspy_and_pydantic_without_warnings(self, small_synthetic):
-        cat = small_synthetic.catalog.copy()
+        cat = to_obspy(small_synthetic.catalog)
         names = _attribute_names(cat)
         with warnings.catch_warnings():
             warnings.simplefilter("error")  # (no 'Setting attribute "seed_string"')
@@ -289,10 +293,11 @@ class TestConvert:
             a, b = T.to_tables(out).picks, T.to_tables(cat).picks
             cols = ["event_id", "resource_id", "network", "station", "phase_hint"]
             pd.testing.assert_frame_equal(a[cols], b[cols])
-        # Of its own kind: a shallow copy with lists of its own.
+        # Of its own kind: an ordinary copy, sharing no object.
         assert same is not cat and same.events[0] is not cat.events[0]
         assert same.events[0].picks is not cat.events[0].picks
-        assert same.events[0].picks[0] is cat.events[0].picks[0]
+        assert same.events[0].picks[0] is not cat.events[0].picks[0]
+        assert same.events[0].picks[0] == cat.events[0].picks[0]
 
     def test_events_and_tables(self, small_synthetic):
         event = small_synthetic.catalog.events[0]
@@ -397,7 +402,7 @@ class TestQuakeML:
 
 class TestStreams:
     def test_copies_share_a_stream(self, small_synthetic):
-        cat = small_synthetic.catalog + small_synthetic.catalog.copy()
+        cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)
         t = T.to_tables(cat)
         n = len(small_synthetic.catalog)
         streams = T.stream_ids(t)
@@ -531,7 +536,7 @@ class TestUntimedOrigins:
 
     def test_single_event_to_pydantic_raises(self):
         event = _awkward_catalog().events[1]
-        with pytest.raises(ValueError, match="use to_obspy or to_tables"):
+        with pytest.raises(ValueError, match="use to_catalog or to_tables"):
             T.to_pydantic(event)
 
 

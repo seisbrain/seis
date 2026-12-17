@@ -33,7 +33,9 @@ def test_synthetic_has_everything_the_programs_take():
 def test_loads_are_independent():
     first, second = examples.load(), examples.load()
     vp = second.model.vp[0]
-    first.catalog.events.clear()
+    with pytest.raises(TypeError, match="immutable"):  # so are catalogs
+        first.catalog.events.clear()
+    assert first.catalog is not second.catalog
     with pytest.raises(ValueError, match="read-only"):  # models are immutable
         first.model.vp[0] += 1.0
     assert len(second.catalog) == 12

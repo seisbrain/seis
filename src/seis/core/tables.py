@@ -22,19 +22,23 @@ Kinds: ObsPy (a ``Catalog`` or ``Event``), obsplus pydantic (a
 ``schema.Catalog``, or a ``schema.Event`` for one Event) or tables
 (`EventTables`). A catalog API returns the kind it was given:
 ObsPy in, ObsPy out; pydantic in, pydantic out; tables in, tables out.
-`to_obspy()`, `to_pydantic()` and `to_tables()` convert
+`to_catalog()`, `to_pydantic()` and `to_tables()` convert
 between them. Released obsplus (0.3.5) gives its pydantic ``Catalog`` no
 sequence behaviour, so use ``catalog.events`` for its length, indexing
 and iteration (``len(cat.events)``, ``cat.events[0]``).
 
-For an object input, results share unchanged objects with the input;
-deepcopy to edit them. Every event of the output (changed or not) is a
-shallow copy of the input's with lists of its own (picks, origins,
-magnitudes, comments, ...), and so is the catalog with its events and
-comments, so appending to or removing from any output list never changes
-the input; the objects in those lists (picks, origins, ...) are the
-input's. The input itself is never changed.
-`to_obspy()` and `to_pydantic()` copy an input of the other
+ObsPy outputs are immutable (`seis.core._frozen`): frozen subclasses of
+ObsPy's classes, with lists that refuse changes. An ordinary ObsPy input
+is frozen first (copied; frozen objects within it are shared), and the
+output shares every unchanged object with the frozen input, the
+unchanged events themselves included; changed events and the catalog
+are new. `to_obspy()` gives an ordinary, mutable copy instead.
+For a pydantic input, results share unchanged objects with the input;
+every event of the output (changed or not) is a shallow copy of the
+input's with lists of its own (picks, origins, magnitudes, comments,
+...), and so is the catalog with its events and comments. The input
+itself is never changed.
+`to_catalog()` and `to_pydantic()` copy an input of the other
 object kind (`seis.core._objects.Converter`), so the result
 shares nothing with it, and an ObsPy input loses in pydantic the fields
 obsplus cannot hold (see below); a tables input they build from the
@@ -88,7 +92,7 @@ import pandas as pd
 from obspy.core import event as _ev
 
 import seis
-from seis.core import _objects
+from seis.core import _frozen, _objects
 from seis.core import warnings as aw
 from seis.core._keys import id_string, id_strings, is_pydantic, isin, keys
 from seis.core._schema import (
@@ -117,7 +121,7 @@ class EventTables:
     tables are empty, missing columns take their missing value, dtypes are
     set, enumerations checked, links verified, bad events left out). The
     location, relocation and focal-mechanism programs take it and return
-    it, and `seis.associate.octo.associate()` returns it; `to_obspy()` and
+    it, and `seis.associate.octo.associate()` returns it; `to_catalog()` and
     `to_pydantic()` convert it to a catalog.
 
     The tables and their main columns (units):
@@ -1007,7 +1011,7 @@ def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> Even
         left empty, unread (and so unchecked), which saves most of the time on
         catalogs with picks. Everything else is read and checked as usual, and
         the partial tables work with `output_results()` (the source's picks
-        stay in an object output) and `to_obspy()` and `to_pydantic()` (events
+        stay in an object output) and `to_catalog()` and `to_pydantic()` (events
         without picks).
 
     Returns
@@ -1068,14 +1072,26 @@ def _frame(columns: dict, name: str) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def to_obspy(obj):
+def to_catalog(obj):
     """
-    An ObsPy catalog of any catalog input.
+    An immutable ObsPy catalog of any catalog input: what seis returns.
 
-    The result holds every field ObsPy holds and is made without validation.
-    It shares nothing with a pydantic input; of an ObsPy input it is a shallow
-    copy as `output_results()` makes it. Event tables are built into objects:
-    only what the tables hold is built (see the module docstring).
+    The catalog and its objects are ObsPy's classes (subclasses of them),
+    so ObsPy's methods work (``write``, ``filter``, ``plot``, ...), but
+    nothing in it can be changed: setting an attribute raises, and its
+    lists (``events``, ``picks``, ``arrivals``, ...) refuse changes. Each
+    object's ``replace(**changes)`` returns a new object with some
+    attributes changed, sharing the others; ``substitute(old, new)`` of a
+    catalog or event replaces one object at any depth. Since nothing
+    changes, catalogs share their unchanged objects safely: the frozen
+    objects of an ObsPy input are shared, not copied. `to_obspy()` gives
+    an ordinary, mutable copy for code that changes catalogs in place.
+
+    The result holds every field ObsPy holds and is made without
+    validation. It shares nothing with a pydantic input or with the
+    ordinary objects of an ObsPy input (it holds frozen copies of them).
+    Event tables are built into objects: only what the tables hold is
+    built (see the module docstring).
 
     Parameters
     ----------
@@ -1085,9 +1101,45 @@ def to_obspy(obj):
     Returns
     -------
     obspy.Catalog or obspy.core.event.Event
-        An ObsPy ``Catalog`` (an ``Event`` for one Event).
+        An immutable ObsPy ``Catalog`` (an ``Event`` for one Event).
+
+    Examples
+    --------
+    ```python
+    from seis import core, examples
+
+    cat = core.to_catalog(core.to_tables(examples.load().catalog))
+    event = cat[0]
+    first = event.picks[0]
+    cat2 = cat.substitute(first, first.replace(time=first.time + 0.05))
+    cat2.write("catalog.xml", format="QUAKEML")
+    ```
     """
     return _converted(obj, "obspy")
+
+
+def to_obspy(obj):
+    """
+    An ordinary, mutable ObsPy catalog of any catalog input.
+
+    For code that changes catalogs in place, as ObsPy's own code and
+    other packages do; seis's catalogs are immutable (`to_catalog()`).
+    The cost is a copy of every object: the result shares no object with
+    ``obj`` (its ordinary ObsPy classes, lists and ``extra`` included).
+
+    Parameters
+    ----------
+    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+        Anything `to_tables()` accepts.
+
+    Returns
+    -------
+    obspy.Catalog or obspy.core.event.Event
+        An ordinary ObsPy ``Catalog`` (an ``Event`` for one Event).
+    """
+    if type(obj) is _frozen.Catalog:
+        return _frozen.thaw(obj)  # (what `to_catalog()` returns: not converted)
+    return _frozen.thaw(_converted(obj, "obspy"))
 
 
 def to_pydantic(obj):
@@ -1129,7 +1181,7 @@ def to_pydantic(obj):
 
 
 def _converted(obj, kind: str):
-    """`to_obspy()` or `to_pydantic()` (``kind``) of ``obj``."""
+    """`to_catalog()` or `to_pydantic()` (``kind``) of ``obj``."""
     if object_kind(obj) == "tables":
         return _objects.build_catalog(to_tables(obj), kind)
     return _output(obj, EventTables._trusted({}), {}, kind)
@@ -1335,7 +1387,7 @@ def new_events(
     ``phase``, ``time_residual``). Each event gets a copy of each of its
     picks, which keeps the pick's resource id (picks without one get a new
     one, the same in every event). Combine with `attach()`, or convert
-    with `to_obspy()` or `to_pydantic()`, for the output.
+    with `to_catalog()` or `to_pydantic()`, for the output.
     """
     if "event_id" in origins.columns and (origins["event_id"].fillna("") != "").any():
         raise ValueError("new events take origins without event ids")
@@ -1499,13 +1551,15 @@ def output_results(
     ``results`` attached, of the kind of ``source`` (see
     `check_input()`).
 
-    For an object input, results share unchanged objects with the input;
-    deepcopy to edit them. The new objects are attached to shallow copies
-    of the input's events, which (like the copy of the catalog) have lists
-    of their own; unchanged events are copied the same way. The input is
-    never changed. Objects of a changed event that had no resource id are
-    replaced by copies carrying the id the tables gave them, so new
-    objects can refer to them. A tables input gives tables. A single input
+    An ObsPy result is frozen (`seis.core._frozen`): the new objects are
+    attached to new events that share the unchanged objects of a frozen
+    input, whose unchanged events are shared as they are; an ordinary ObsPy
+    input is frozen (copied) first. A pydantic result has shallow copies of
+    the input's events, with lists of their own, sharing the unchanged
+    objects (deepcopy it to edit them). The input is never changed.
+    Objects of a changed event that had no resource id are replaced by
+    copies carrying the id the tables gave them, so new objects can refer
+    to them. A tables input gives tables. A single input
     Event gives an Event, of either object kind.
     """
     kind = check_input(source)
@@ -1518,7 +1572,7 @@ def _output(source, tables: EventTables, results, output: str):
     ``"tables"``): an object input of the other object kind is first
     copied into the output kind, so the output shares nothing with it (and
     an ObsPy input loses in pydantic the fields obsplus cannot hold). A
-    tables ``source`` gives tables (`to_obspy()` and `to_pydantic()`
+    tables ``source`` gives tables (`to_catalog()` and `to_pydantic()`
     build objects of tables themselves).
     """
     # The collector's passes over a large catalog would take most of the time.
@@ -1565,6 +1619,10 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         EventTables._trusted({n: df for n, df in new.items() if n != "events"}), k
     )
     single = isinstance(source, _ev.Event) or is_pydantic(source, "Event")
+    if output == "obspy" and object_kind(source) == "obspy":
+        # Frozen (ordinary objects copied, frozen ones shared): unchanged
+        # objects are then the output's as they are.
+        source = _frozen.freeze(source)
     events = events_of(source)
     event_keys = _objects.event_keys(events)
     if object_kind(source) != output:
@@ -1573,7 +1631,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         if single and not events:
             raise ValueError(
                 "the event has an origin without a time, which obsplus pydantic "
-                "origins require; use to_obspy or to_tables"
+                "origins require; use to_catalog or to_tables"
             )
         _objects.warn_untimed(skipped)
         attributes = None if single else _objects.catalog_attributes(source, k)
@@ -1619,10 +1677,11 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         # (Every event, with results or not, carries the ids of its tables.)
         updates = _objects.with_ids(event, key, k) if lacks or key in affected else {}
         if key not in affected and not updates:
-            # (A copy with lists of its own, unless converted: our own.)
+            # (Frozen, or converted: our own; else a copy with lists of its
+            # own.)
             out_events.append(
                 event
-                if converted
+                if converted or output == "obspy"
                 else _objects.updated(event, _objects.own_lists(event))
             )
             continue
@@ -1792,7 +1851,7 @@ def _relinked(obj, lookup: dict):
         rid = d.get(name)
         target = None if rid is None else lookup[_REFERENCE_TARGETS[name]].get(rid.id)
         if target is not None and rid.get_referred_object() is not target:
-            changes[name] = _objects.obspy_rid(rid.id)
+            changes[name] = _objects.rid_for(obj, rid.id)
             _objects.obspy_bind(changes[name], target)
     for name, i, part in _parts(obj):
         new = _relinked(part, lookup)
@@ -1809,7 +1868,7 @@ def _relinked(obj, lookup: dict):
     return _objects.updated(obj, changes)
 
 
-def _relink(event, updates: dict) -> None:
+def _relink(event, updates: dict, force: bool = False) -> None:
     """
     Make the output's references name the output's objects: where
     ``updates`` (from `seis.core._objects.with_ids()`) replace objects
@@ -1817,9 +1876,11 @@ def _relink(event, updates: dict) -> None:
     the event's objects that resolves to another object than the first
     with that id in the output (the one the tables keep) is bound to that
     object, list by list, on copies of the objects holding them, so the
-    caller's objects keep their own references.
+    caller's objects keep their own references. With ``force``, the
+    references of objects that ``updates`` does not replace are checked
+    too (an event whose objects were replaced by its ``replace()``).
     """
-    if not any(
+    if not force and not any(
         any(
             a is not b for a, b in zip(updates[attr], getattr(event, attr), strict=True)
         )
@@ -1982,6 +2043,7 @@ __all__ = [
     "object_kind",
     "output_results",
     "stream_ids",
+    "to_catalog",
     "to_obspy",
     "to_pydantic",
     "to_tables",

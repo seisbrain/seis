@@ -1815,6 +1815,28 @@ def _event_references(event, visit) -> None:
         visit(getattr(event, column), name)
 
 
+def _scope_references(event) -> None:
+    """Bind the references within ``event`` (arrivals' picks, preferred
+    ids, ...) to its objects of their ids, the last of those that repeat an
+    id, as ObsPy's ``Event.scope_resource_ids`` scopes them, so that they
+    never resolve to an object of another catalog."""
+    lookup: dict = {}
+
+    def bind(rid, attr):
+        if rid is None:
+            return
+        table = lookup.get(attr)
+        if table is None:
+            table = lookup[attr] = {
+                o.resource_id.id: o for o in getattr(event, attr) if o.resource_id
+            }
+        obj = table.get(rid.id)
+        if obj is not None:
+            _objects.obspy_bind(rid, obj)
+
+    _event_references(event, bind)
+
+
 def _pin_references(event) -> None:
     """
     Bind each reference of the caller's ObsPy ``event`` to the object it

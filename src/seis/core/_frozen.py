@@ -389,7 +389,9 @@ class Event(_Frozen, _ev.Event):
         """Write the event to a file with ObsPy's writers.
 
         The writer gets an ordinary ObsPy copy (`seis.core.to_obspy()`):
-        some writers add to the objects they write.
+        some writers add to the objects they write. QuakeML without options
+        is written by `seis.io.quakeml.write_quakeml()` instead: the bytes
+        ObsPy's writer writes, without a copy.
 
         Parameters
         ----------
@@ -400,7 +402,7 @@ class Event(_Frozen, _ev.Event):
         **kwargs
             As in ObsPy.
         """
-        thaw(self).write(filename, format, **kwargs)
+        _write(self, filename, format, kwargs)
 
 
 class Catalog(_Frozen, _ev.Catalog):
@@ -531,7 +533,9 @@ class Catalog(_Frozen, _ev.Catalog):
         """Write the catalog to a file with ObsPy's writers.
 
         The writer gets an ordinary ObsPy copy (`seis.core.to_obspy()`):
-        some writers add to the objects they write.
+        some writers add to the objects they write. QuakeML without options
+        is written by `seis.io.quakeml.write_quakeml()` instead: the bytes
+        ObsPy's writer writes, without a copy.
 
         Parameters
         ----------
@@ -542,7 +546,16 @@ class Catalog(_Frozen, _ev.Catalog):
         **kwargs
             As in ObsPy.
         """
-        thaw(self).write(filename, format, **kwargs)
+        _write(self, filename, format, kwargs)
+
+
+def _write(obj, filename, format, kwargs: dict) -> None:
+    if not kwargs and str(format).upper() == "QUAKEML":
+        from seis.io.quakeml import write_quakeml
+
+        write_quakeml(obj, filename)
+    else:
+        thaw(obj).write(filename, format, **kwargs)
 
 
 def _substituted(obj, old, new):

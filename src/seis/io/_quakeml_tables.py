@@ -36,8 +36,9 @@ _ERROR_PARTS = (
 class _Store:
     """The tables of a store with ``schema`` (`seis._seis.quakeml.SCHEMA`)."""
 
-    def __init__(self, store: dict, schema):
+    def __init__(self, store: dict, schema, builder):
         self.store = store
+        self.builder = builder  # (builds nested ``extra``)
         self.tables = store["tables"]
         self.index = {key: i for i, (key, *_) in enumerate(schema)}
         self.children = {
@@ -99,9 +100,9 @@ class _View:
 
     def _deferred(self, deferred: dict):
         """(position, value) of the resolved deferred values in this view."""
-        for r, v in deferred.items():
-            for p in np.flatnonzero(self.rows == r).tolist():
-                yield p, v
+        for p, r in enumerate(self.rows.tolist()):
+            if r in deferred:
+                yield p, deferred[r]
 
     def texts(self, attr: str) -> list[str]:
         """Text (and resource ids) of each object: "" for none."""
@@ -204,7 +205,8 @@ class _View:
             found = {}
             for i in range(start, start + count):
                 if names[i] in wanted:
-                    value = {} if nested[i] is not None else text[i]
+                    sub = nested[i]
+                    value = text[i] if sub is None else self.s.builder.extra(*sub)
                     found[names[i]] = {"namespace": namespaces[i], "value": value}
             extras.append(found or None)
         return obj.own_fields(extras, comments, table)
@@ -292,7 +294,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     columns), or None if an event has no resource id (its id in the tables
     is a digest of its objects: read through the catalog instead).
     """
-    s = _Store(store, schema)
+    s = _Store(store, schema, builder)
     cat = s.index["Catalog"]
     events, _ = _View(s, cat, np.zeros(1, np.int64)).items("events")
     source = events.texts("resource_id")

@@ -38,6 +38,7 @@ _INDEX = {key: i for i, (key, *_) in enumerate(_SCHEMA)}
 _CATALOG = _INDEX["Catalog"]
 _EVENT = _INDEX["Event"]
 _ERRORS = {_INDEX["Error"], _INDEX["IntError"]}
+_I64 = (-(2**63), 2**63 - 1)
 
 
 def _not_converted(text, to) -> None:
@@ -56,7 +57,8 @@ def _float(text: str, cls: str, attr: str, setter: bool = False):
             raise
         _not_converted(text, float)
         return None
-    if value != value or value in (float("inf"), float("-inf")):
+    if cls != "QuantityError" and (value != value or abs(value) == float("inf")):
+        # (A setter's check; a QuantityError holds any float.)
         raise ValueError(
             f"On {cls} object: Value '{value}' for '{attr}' is not a finite "
             "floating point value."
@@ -87,25 +89,23 @@ def _time(text: str):
         return None
 
 
-def _warn(found: list) -> None:
-    """ObsPy's warnings of the values its reader drops."""
-    for w in found:
-        if w[0] == "enum":
-            _, attr, value, enum = w
-            warnings.warn(
-                f'Setting attribute "{attr}" failed. Value "{value}" could not be '
-                f'converted to type "{getattr(_header, enum)}". The attribute '
-                f'"{attr}" will not be set and will be missing in the resulting '
-                "object.",
-                stacklevel=2,
-            )
-        else:
-            warnings.warn(
-                f"Event type '{w[1]}' does not comply with QuakeML standard -- "
-                "event will be ignored.",
-                UserWarning,
-                stacklevel=2,
-            )
+def _warn_enum(attr: str, value: str, enum: str) -> None:
+    warnings.warn(
+        f'Setting attribute "{attr}" failed. Value "{value}" could not be '
+        f'converted to type "{getattr(_header, enum)}". The attribute '
+        f'"{attr}" will not be set and will be missing in the resulting '
+        "object.",
+        stacklevel=3,
+    )
+
+
+def _warn_event_type(value: str) -> None:
+    warnings.warn(
+        f"Event type '{value}' does not comply with QuakeML standard -- "
+        "event will be ignored.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 #: The converters of deferred text by column conversion: ObsPy's (with
@@ -117,24 +117,36 @@ _CONVERTERS = {
     "plane": lambda v, cls, attr: _plane(v),
     "time": lambda v, cls, attr: UTCDateTime(ns=v) if type(v) is int else _time(v),
 }
+_CONVS = [{a: conv for a, conv, _, _ in cols} for _, _, _, cols in _SCHEMA]
 
 
 def _resolve(store: dict) -> None:
     """
-    Give the reader's warnings, and convert the text it left to Python
-    (each column's ``deferred`` dict, in place) as ObsPy converts it, with
-    its warnings and errors.
+    Give the reader's warnings and convert the text it left to Python (each
+    column's ``deferred`` dict, in place) as ObsPy converts it, with its
+    warnings and errors, in document order; then the times beyond 64-bit
+    nanoseconds.
     """
-    _warn(store["warnings"])
-    for (_, name, _, cols), t in zip(_SCHEMA, store["tables"], strict=True):
+    tables = store["tables"]
+    for w in store["warnings"]:
+        kind = w[0]
+        if kind == "deferred":
+            _, i, attr, row = w
+            deferred = tables[i][attr][2]
+            deferred[row] = _CONVERTERS[_CONVS[i][attr]](
+                deferred[row], _SCHEMA[i][1], attr
+            )
+        elif kind == "enum":
+            _warn_enum(*w[1:])
+        else:
+            _warn_event_type(w[1])
+    for (_, _, _, cols), t in zip(_SCHEMA, tables, strict=True):
         for attr, conv, _, _ in cols:
-            convert = _CONVERTERS.get(conv)
-            if convert is None:
-                continue
-            deferred = t[attr][2]
-            if deferred:
-                for i, v in deferred.items():
-                    deferred[i] = convert(v, name, attr)
+            if conv == "time" and t[attr][2]:
+                deferred = t[attr][2]
+                for r, v in deferred.items():
+                    if type(v) is int:
+                        deferred[r] = UTCDateTime(ns=v)
 
 
 def _rows_of(t: dict, cols, rows: list[int]) -> dict:
@@ -255,6 +267,7 @@ class _Builder:
         if i == _EVENT:
             for event in objs:
                 event.__dict__["_format"] = "QUAKEML"  # (as obspy.read_events)
+                self.k.finish_event(event)
         if rows is not None:
             out: list = [None] * self.store["tables"][i]["__rows__"]
             for r, o in zip(rows, objs, strict=True):
@@ -367,7 +380,9 @@ class _Store:
         ]
 
     def uri(self, rid) -> str:
-        """ObsPy's writer's text of a resource id (``Pickler._id``)."""
+        """ObsPy's writer's text of a resource id (``Pickler._id``), with
+        its warning for an id that is not a QuakeML URI (each time, as
+        ObsPy warns)."""
         key = rid.id
         out = self._ids.get(key)
         if out is None:
@@ -379,8 +394,9 @@ class _Store:
                     "file but note that the file will not be a valid QuakeML file.",
                     stacklevel=2,
                 )
-                out = key
-            self._ids[key] = out
+                return key
+            if key:  # (an empty id gets a new random one each time)
+                self._ids[key] = out
         return out
 
     def _converter(self, attr: str, conv: str, child):
@@ -398,12 +414,15 @@ class _Store:
             return lambda v: add(child, v)
         if conv == "list":
             return lambda v: self._list(child, v)
+        # (Values the store's columns do not hold, such as an integer in a
+        # float column or an integer beyond 64 bits, are written as the text
+        # ObsPy writes, ``str(value)``.)
         if conv in ("float", "setter_float"):
-            return float
+            return lambda v: v if type(v) is float else str(v)
         if conv in ("int", "plane"):
-            return int
+            return lambda v: v if type(v) is int and _I64[0] <= v <= _I64[1] else str(v)
         if conv == "time":
-            return lambda v: (v.ns, v.precision)
+            return lambda v: (v.ns, v.precision) if 0 <= v.precision <= 9 else str(v)
         if conv == "bool":
             return bool
         return format
@@ -495,9 +514,9 @@ def write_quakeml(catalog, path, *, legacy_obspy: bool = False) -> None:
 
     Parameters
     ----------
-    catalog : Catalog or EventTables
-        An ObsPy catalog (frozen or not), event tables or an obsplus
-        pydantic catalog.
+    catalog : Catalog, Event or EventTables
+        An ObsPy catalog or event (frozen or not), event tables or an
+        obsplus pydantic catalog.
     path : str, os.PathLike or file object
         A path, written atomically and compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix, or a binary file object.
@@ -510,9 +529,11 @@ def write_quakeml(catalog, path, *, legacy_obspy: bool = False) -> None:
         If the catalog holds text XML cannot hold, or an ``extra`` item
         with a bad name or namespace.
     """
-    from obspy.core.event import Catalog
+    from obspy.core.event import Catalog, Event
 
-    if not isinstance(catalog, Catalog):
+    if isinstance(catalog, Event):  # (as ObsPy's Event.write)
+        catalog = Catalog(events=[catalog])
+    elif not isinstance(catalog, Catalog):
         from seis.core.tables import to_obspy
 
         catalog = to_obspy(catalog)

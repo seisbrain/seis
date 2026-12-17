@@ -16,10 +16,13 @@
 //! as arrays of first rows and counts. The writer takes lists: values or
 //! None, times as ``(ns, precision)``, lists as ``(first row, count)``.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use numpy::IntoPyArray;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 use seis_quakeml::schema::{Cls, Kind};
 use seis_quakeml::store::{
     Cell, ColKind, Column, ExtraItem, ExtraValue, Store, Table, Time, Warning, columns,
@@ -196,10 +199,18 @@ fn table<'py>(py: Python<'py>, cls: Cls, t: &Table) -> PyResult<Bound<'py, PyDic
 fn extras<'py>(py: Python<'py>, items: &[ExtraItem]) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("name", PyList::new(py, items.iter().map(|i| &i.name))?)?;
-    d.set_item(
-        "namespace",
-        PyList::new(py, items.iter().map(|i| &i.namespace))?,
-    )?;
+    // (One Python string per namespace, shared by its items.)
+    let mut shared: HashMap<*const u8, Bound<'py, PyString>> = HashMap::new();
+    let namespaces: Vec<Bound<'py, PyString>> = items
+        .iter()
+        .map(|i| {
+            shared
+                .entry(i.namespace.as_ptr())
+                .or_insert_with(|| PyString::new(py, &i.namespace))
+                .clone()
+        })
+        .collect();
+    d.set_item("namespace", PyList::new(py, namespaces)?)?;
     d.set_item(
         "attribute",
         PyList::new(py, items.iter().map(|i| i.attribute))?,
@@ -237,6 +248,19 @@ fn warnings<'py>(py: Python<'py>, ws: &[Warning]) -> PyResult<Bound<'py, PyList>
                 enumeration,
             } => PyTuple::new(py, ["enum", attr, value.as_str(), enumeration]),
             Warning::EventType { value } => PyTuple::new(py, ["event_type", value.as_str()]),
+            Warning::Deferred { cls, column, row } => PyTuple::new(
+                py,
+                [
+                    "deferred".into_pyobject(py)?.into_any(),
+                    cls.index().into_pyobject(py)?.into_any(),
+                    columns(*cls)[*column]
+                        .name
+                        .as_str()
+                        .into_pyobject(py)?
+                        .into_any(),
+                    row.into_pyobject(py)?.into_any(),
+                ],
+            ),
         })
         .collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, items)
@@ -284,8 +308,13 @@ fn time_cell(x: &Bound<'_, PyAny>) -> PyResult<Cell<Time>> {
     if x.is_none() {
         return Ok(Cell::None);
     }
-    let (ns, precision): (i128, i64) = x.extract()?;
-    let precision = u8::try_from(precision.clamp(0, 9)).expect("0 to 9");
+    if let Ok(text) = x.cast::<PyString>() {
+        return Ok(Cell::Text(text.to_str()?.to_owned()));
+    }
+    let (ns, precision): (i128, u8) = x.extract()?;
+    if precision > 9 {
+        return Err(PyValueError::new_err("store: a time precision beyond 9"));
+    }
     Ok(Cell::Val(Time { ns, precision }))
 }
 
@@ -298,6 +327,8 @@ where
         let x = x?;
         out.push(if x.is_none() {
             Cell::None
+        } else if let Ok(text) = x.cast::<PyString>() {
+            Cell::Text(text.to_str()?.to_owned()) // (written as it is)
         } else {
             Cell::Val(x.extract().map_err(Into::into)?)
         });
@@ -373,7 +404,7 @@ fn from_py(d: &Bound<'_, PyDict>) -> PyResult<Store> {
         };
         store.extras.push(ExtraItem {
             name,
-            namespace,
+            namespace: Arc::from(namespace),
             attribute,
             value,
             attrib,

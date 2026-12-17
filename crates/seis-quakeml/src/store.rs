@@ -3,6 +3,8 @@
 //! writer writes it; the Python bindings build ObsPy objects or event tables
 //! from it and fill it from them.
 
+use std::sync::Arc;
+
 use crate::schema::{Cls, Kind, N_CLASSES, Num};
 
 /// A value of a numeric or time column.
@@ -195,7 +197,8 @@ pub enum ExtraValue {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtraItem {
     pub name: String,
-    pub namespace: String,
+    /// (Shared by the items of one namespace: a long namespace is held once.)
+    pub namespace: Arc<str>,
     /// An attribute (``"type": "attribute"``), else an element.
     pub attribute: bool,
     pub value: ExtraValue,
@@ -215,6 +218,10 @@ pub enum Warning {
     },
     /// An event type that is not QuakeML's: the event is left out.
     EventType { value: String },
+    /// Text in a number or time column ([`Cell::Text`]) that the caller
+    /// converts here, in document order among the warnings (its conversion
+    /// may warn or raise, as ObsPy's does).
+    Deferred { cls: Cls, column: usize, row: u32 },
 }
 
 /// A catalog in columns.
@@ -278,8 +285,63 @@ impl Store {
     }
 
     /// Check that every column has a value per row and every link is in
-    /// range (for stores made from Python).
+    /// range and links its object or ``extra`` item alone: a tree, which
+    /// the writer writes in time linear in its size (for stores made from
+    /// Python).
     pub fn check(&self) -> Result<(), String> {
+        self.check_ranges()?;
+        // (Each object and item linked at most once.)
+        let mut linked: Vec<Vec<bool>> = Cls::ALL
+            .iter()
+            .map(|&c| vec![false; self.table(c).rows])
+            .collect();
+        let mut items = vec![false; self.extras.len()];
+        let claim = |used: &mut [bool], s: usize, l: usize| {
+            used[s..s + l]
+                .iter_mut()
+                .all(|u| !std::mem::replace(u, true))
+        };
+        for &cls in &Cls::ALL {
+            let t = self.table(cls);
+            for (c, spec) in t.columns.iter().zip(&columns(cls)) {
+                let ok = match (c, spec.kind) {
+                    (Column::Child(v), ColKind::Child(child)) => v
+                        .iter()
+                        .flatten()
+                        .all(|&i| claim(&mut linked[child.index()], i as usize, 1)),
+                    (Column::List(v), ColKind::List(child)) => v
+                        .iter()
+                        .all(|&(s, l)| claim(&mut linked[child.index()], s as usize, l as usize)),
+                    _ => true,
+                };
+                if !ok {
+                    return Err(format!(
+                        "{}.{}: an object linked twice",
+                        cls.def().name,
+                        spec.name
+                    ));
+                }
+            }
+            if !t
+                .extra
+                .iter()
+                .flatten()
+                .all(|&(s, l)| claim(&mut items, s as usize, l as usize))
+            {
+                return Err(format!("{}: extra items linked twice", cls.def().name));
+            }
+        }
+        for item in &self.extras {
+            if let ExtraValue::Nested(s, l) = item.value
+                && !claim(&mut items, s as usize, l as usize)
+            {
+                return Err("extra: nested items linked twice".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    fn check_ranges(&self) -> Result<(), String> {
         for &cls in &Cls::ALL {
             let t = self.table(cls);
             let specs = columns(cls);
@@ -380,7 +442,15 @@ impl Store {
             }
             item
         }));
-        self.warnings.extend(other.warnings);
+        self.warnings
+            .extend(other.warnings.into_iter().map(|w| match w {
+                Warning::Deferred { cls, column, row } => Warning::Deferred {
+                    cls,
+                    column,
+                    row: row + offsets[cls.index()],
+                },
+                w => w,
+            }));
         offsets
     }
 }

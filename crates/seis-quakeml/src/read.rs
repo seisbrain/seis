@@ -7,7 +7,9 @@
 //! of its own, and the stores are appended in document order, so the
 //! result does not depend on the number of threads.
 
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use seis_stationxml::text::{Num as PyNum, py_float, py_int};
@@ -32,6 +34,10 @@ const BATCH_BYTES: usize = 1 << 20;
 /// declaration says). Events are read in parallel on the current rayon
 /// pool when `parallel` is set.
 pub fn read(bytes: &[u8], parallel: bool) -> Result<Store> {
+    if bytes.starts_with(b"<\0") || bytes.starts_with(b"\0<") {
+        // (UTF-16 without a byte order mark, which lxml reads.)
+        return Err(Error::new(ErrorKind::Unsupported, 0, "UTF-16 text"));
+    }
     let text = seis_stationxml::parse::decode(bytes)?;
     check_document(&text)?;
     let doc = scan(&text)?;
@@ -142,6 +148,13 @@ fn scan(text: &str) -> Result<Scanned> {
                     "an end tag before the root",
                 ));
             }
+            Tok::Text(t) if !t.trim_matches([' ', '\t', '\r', '\n']).is_empty() => {
+                return Err(Error::new(
+                    ErrorKind::Malformed,
+                    x.position(),
+                    "text before the root element",
+                ));
+            }
             Tok::Decl(..) | Tok::Node | Tok::Text(_) => {}
         }
     };
@@ -152,6 +165,16 @@ fn scan(text: &str) -> Result<Scanned> {
         return Err(not_quakeml(
             root.start,
             "the root is not a quakeml element of a QuakeML namespace",
+        ));
+    }
+    if root_ns != crate::write::QUAKEML_NS {
+        // (ObsPy reads the BED elements of another version as 1.2's and
+        // also keeps them in ``extra``: what it writes of them is not
+        // always readable. Left to ObsPy.)
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            root.start,
+            format!("QuakeML of namespace {root_ns:?}"),
         ));
     }
     let nsmap = x
@@ -310,6 +333,8 @@ struct Reader<'a> {
     store: &'a mut Store,
     /// The QuakeML namespaces in the tree, whose elements are not ``extra``.
     quakeml: [Option<u32>; 2],
+    /// The namespaces of ``extra`` items, by the tree's namespace index.
+    namespaces: HashMap<u32, Arc<str>>,
 }
 
 impl<'a> Reader<'a> {
@@ -318,6 +343,7 @@ impl<'a> Reader<'a> {
             dom,
             store,
             quakeml: [dom.find_ns(&qml[0]), dom.find_ns(&qml[1])],
+            namespaces: HashMap::new(),
         }
     }
 
@@ -333,11 +359,33 @@ impl<'a> Reader<'a> {
     /// A new object of `cls` read from `node`; its row.
     fn object(&mut self, cls: Cls, node: u32) -> Result<u32> {
         let row = self.store.push(cls);
+        let before = self.store.warnings.len();
         self.fill(cls, row, node)?;
+        if matches!(cls, Cls::Error | Cls::IntError) {
+            // (ObsPy's ``_value`` converts the confidence level first.)
+            let ws = &mut self.store.warnings[before..];
+            let last = cls.def().fields.len() - 1; // (no value fields: one column each)
+            if let Some(i) = ws
+                .iter()
+                .position(|w| matches!(w, Warning::Deferred { column, .. } if *column == last))
+            {
+                ws[..=i].rotate_right(1);
+            }
+        }
         Ok(row)
     }
 
     fn set(&mut self, cls: Cls, col: usize, row: u32, value: Value) {
+        if matches!(
+            value,
+            Value::Float(Cell::Text(_)) | Value::Int(Cell::Text(_)) | Value::Time(Cell::Text(_))
+        ) {
+            self.store.warnings.push(Warning::Deferred {
+                cls,
+                column: col,
+                row,
+            });
+        }
         let column = &mut self.store.table_mut(cls).columns[col];
         let r = row as usize;
         match (column, value) {
@@ -387,8 +435,13 @@ impl<'a> Reader<'a> {
                         .map(str::to_owned),
                 ),
                 Kind::Value(num) => {
-                    let (value, errors) = match dom.first(node, field.tag) {
-                        None => (Value::none(num), None),
+                    // (The value is converted before its errors, as ObsPy's
+                    // ``_value`` converts them.)
+                    let errors = match dom.first(node, field.tag) {
+                        None => {
+                            self.set(cls, col, row, Value::none(num));
+                            None
+                        }
                         Some(el) => {
                             let t = dom.child_text(el, "value");
                             let value = match num {
@@ -396,15 +449,15 @@ impl<'a> Reader<'a> {
                                 Num::Int => Value::Int(int_cell(t)),
                                 Num::Time => Value::Time(time_cell(t)),
                             };
-                            let cls = if num == Num::Int {
+                            self.set(cls, col, row, value);
+                            let ecls = if num == Num::Int {
                                 Cls::IntError
                             } else {
                                 Cls::Error
                             };
-                            (value, Some(self.object(cls, el)?))
+                            Some(self.object(ecls, el)?)
                         }
                     };
-                    self.set(cls, col, row, value);
                     col += 1;
                     Value::Child(errors)
                 }
@@ -492,15 +545,25 @@ impl<'a> Reader<'a> {
     /// ObsPy's ``_extra``: the child elements and attributes of `node` in
     /// namespaces other than QuakeML's, by local name (a later one
     /// replacing an earlier one of the same name in its place).
+    fn namespace(&mut self, ns: u32) -> Arc<str> {
+        let dom = self.dom;
+        self.namespaces
+            .entry(ns)
+            .or_insert_with(|| Arc::from(dom.ns(ns)))
+            .clone()
+    }
+
     fn extra_items(&mut self, node: u32) -> Result<Vec<ExtraItem>> {
         let dom = self.dom;
         let mut items: Vec<ExtraItem> = Vec::new();
-        let upsert = |items: &mut Vec<ExtraItem>, item: ExtraItem| match items
-            .iter_mut()
-            .find(|i| i.name == item.name)
-        {
-            Some(old) => *old = item,
-            None => items.push(item),
+        // (A dict: a repeated name replaces the item in its first place.)
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut upsert = |items: &mut Vec<ExtraItem>, item: ExtraItem| match at.get(&item.name) {
+            Some(&i) => items[i] = item,
+            None => {
+                at.insert(item.name.clone(), items.len());
+                items.push(item);
+            }
         };
         let n = dom.node(node);
         for &c in &n.children {
@@ -533,7 +596,7 @@ impl<'a> Reader<'a> {
                 &mut items,
                 ExtraItem {
                     name: child.local.clone(),
-                    namespace: dom.ns(child.ns).to_owned(),
+                    namespace: self.namespace(child.ns),
                     attribute: false,
                     value,
                     attrib,
@@ -545,7 +608,7 @@ impl<'a> Reader<'a> {
                 &mut items,
                 ExtraItem {
                     name: a.local.clone(),
-                    namespace: dom.ns(a.ns).to_owned(),
+                    namespace: self.namespace(a.ns),
                     attribute: true,
                     value: ExtraValue::Text(Some(a.value.clone())),
                     attrib: None,

@@ -640,6 +640,43 @@ fn checks_stores_made_elsewhere() {
     });
     s.table_mut(Cls::Catalog).extra[0] = Some((0, 1));
     assert!(write(&s).is_err());
+    // A store whose links share objects or items (which could write
+    // exponentially much) is refused.
+    let mut s = one_catalog();
+    let item = |value| crate::store::ExtraItem {
+        name: "n".into(),
+        namespace: "urn:x".into(),
+        attribute: false,
+        value,
+        attrib: None,
+    };
+    s.extras = vec![
+        item(ExtraValue::Nested(1, 1)),
+        item(ExtraValue::Nested(2, 1)),
+        item(ExtraValue::Text(None)),
+        item(ExtraValue::Nested(2, 1)),
+    ];
+    s.table_mut(Cls::Catalog).extra[0] = Some((0, 1));
+    assert!(s.check().unwrap_err().contains("linked twice"));
+    s.extras.truncate(3);
+    assert!(s.check().is_ok());
+    s.table_mut(Cls::Catalog).extra[0] = Some((0, 2));
+    assert!(s.check().unwrap_err().contains("linked twice"));
+    let mut s = one_catalog();
+    let ci = s.push(Cls::CreationInfo);
+    let i = columns(Cls::Catalog)
+        .iter()
+        .position(|c| c.name == "creation_info")
+        .unwrap();
+    s.table_mut(Cls::Catalog).columns[i] = Column::Child(vec![Some(ci)]);
+    assert!(s.check().is_ok());
+    let e = s.push(Cls::Event);
+    let j = columns(Cls::Event)
+        .iter()
+        .position(|c| c.name == "creation_info")
+        .unwrap();
+    s.table_mut(Cls::Event).columns[j] = Column::Child(vec![Some(ci); e as usize + 1]);
+    assert!(s.check().unwrap_err().contains("linked twice"));
     assert_eq!(Store::default().tables.len(), Store::new().tables.len());
     assert_eq!(crate::dom::Dom::default().nodes.len(), 0);
 }

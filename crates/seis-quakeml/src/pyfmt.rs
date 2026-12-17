@@ -18,8 +18,23 @@ pub fn repr_f64(x: f64) -> String {
     if x == 0.0 {
         return if x.is_sign_negative() { "-0.0" } else { "0.0" }.to_owned();
     }
-    // (Rust's `{:e}` writes the shortest digits that round-trip.)
-    let s = format!("{x:e}");
+    // (Rust's `{:e}` writes the shortest digits that round-trip; of those,
+    // Python takes the correctly rounded ones, halves to even, which
+    // Rust's exact formatting gives: `2**-25` is ``...5312e-08``.)
+    let shortest = format!("{x:e}");
+    let n = shortest
+        .split_once('e')
+        .expect("an exponent")
+        .0
+        .chars()
+        .filter(char::is_ascii_digit)
+        .count();
+    let rounded = format!("{x:.prec$e}", prec = n - 1);
+    let s = if rounded.parse::<f64>() == Ok(x) {
+        rounded
+    } else {
+        shortest
+    };
     let (mantissa, exp) = s.split_once('e').expect("an exponent");
     let exp: i32 = exp.parse().expect("an integer exponent");
     let sign = if mantissa.starts_with('-') { "-" } else { "" };
@@ -104,6 +119,13 @@ pub fn utc_str(ns: i128, precision: u8) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn halves_round_to_even_as_python() {
+        // repr(2**-25) and repr(2**-26) in Python.
+        assert_eq!(super::repr_f64(2f64.powi(-25)), "2.9802322387695312e-08");
+        assert_eq!(super::repr_f64(2f64.powi(-26)), "1.4901161193847656e-08");
+    }
+
     use super::*;
 
     #[test]

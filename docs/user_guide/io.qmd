@@ -148,12 +148,10 @@ tables = sio.read_events(folder / "catalog.xml")
 print(tables)
 ```
 
-QuakeML is read straight into the tables, without building ObsPy objects. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`, which returns it frozen:
+QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`, which returns it frozen:
 
 ```{python}
-from seis.io.quakeml import read_quakeml
-
-events = read_quakeml(folder / "catalog.xml")
+events = sio.quakeml.read_quakeml(folder / "catalog.xml")
 print(events[0].preferred_origin().latitude)
 ```
 

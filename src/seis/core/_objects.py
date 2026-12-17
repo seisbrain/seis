@@ -1319,8 +1319,11 @@ class ObsPyKit:
         )
 
     def finish_event(self, event):
-        # (Not ObsPy's ``scope_resource_ids()``: a frozen event's ids stay
-        # bound as they were made, so its walk would change nothing.)
+        # (Not ObsPy's ``scope_resource_ids()``, which cannot change a
+        # frozen event's ids: its references are bound to its objects.)
+        from seis.core.tables import _scope_references
+
+        _scope_references(event)
         return event
 
     def set_own(self, obj, name: str, value) -> None:

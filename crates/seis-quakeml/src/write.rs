@@ -3,6 +3,8 @@
 //! elements, which are left out, ``extra``), pretty-printed as lxml does.
 //! Differences: see `PORTING.md`.
 
+use std::collections::HashSet;
+
 use crate::error::{Error, ErrorKind, Result};
 use crate::pyfmt::{repr_f64, utc_str};
 use crate::schema::{Cls, Kind, Write};
@@ -12,6 +14,8 @@ use crate::store::{Cell, ColKind, Column, ExtraItem, ExtraValue, Store, columns}
 pub const QUAKEML_NS: &str = "http://quakeml.org/xmlns/quakeml/1.2";
 /// The namespace of every other QuakeML element.
 pub const BED_NS: &str = "http://quakeml.org/xmlns/bed/1.2";
+/// The namespace of the ``xml`` prefix.
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Invalid, 0, message)
@@ -42,8 +46,16 @@ pub fn write(store: &Store) -> Result<String> {
         prefixes: prefixes(store)?,
         specs: Cls::ALL.iter().map(|&c| columns(c)).collect(),
     };
-    w.out
-        .push_str("<?xml version='1.0' encoding='utf-8'?>\n<q:quakeml");
+    // (lxml names the root by the first prefix of QuakeML's namespace.)
+    let (root, _) = w
+        .prefixes
+        .iter()
+        .find(|(p, u)| u == QUAKEML_NS && !p.is_empty())
+        .expect("q is QuakeML's namespace")
+        .clone();
+    w.out.push_str("<?xml version='1.0' encoding='utf-8'?>\n<");
+    w.out.push_str(&root);
+    w.out.push_str(":quakeml");
     for (prefix, uri) in &w.prefixes {
         w.out.push_str(" xmlns");
         if !prefix.is_empty() {
@@ -56,7 +68,9 @@ pub fn write(store: &Store) -> Result<String> {
     }
     w.out.push_str(">\n");
     w.object(Cls::Catalog, 0, "eventParameters", 1)?;
-    w.out.push_str("</q:quakeml>\n");
+    w.out.push_str("</");
+    w.out.push_str(&root);
+    w.out.push_str(":quakeml>\n");
     Ok(w.out)
 }
 
@@ -88,21 +102,22 @@ fn prefixes(store: &Store) -> Result<Vec<(String, String)>> {
             out.push((prefix.to_owned(), uri.to_owned()));
         }
     }
-    let add = |out: &mut Vec<(String, String)>, uri: &str| -> Result<()> {
+    let mut uris: HashSet<String> = out.iter().map(|(_, u)| u.clone()).collect();
+    uris.insert(XML_NS.to_owned()); // (bound to ``xml``, never declared)
+    let mut taken: HashSet<String> = out.iter().map(|(p, _)| p.clone()).collect();
+    let mut i = 0; // (ObsPy's counter, which only grows)
+    let mut add = |out: &mut Vec<(String, String)>, uri: &str| -> Result<()> {
         if uri.is_empty() {
             return Err(invalid("an extra item without a namespace"));
         }
-        if out.iter().any(|(_, u)| u == uri) {
+        if !uris.insert(uri.to_owned()) {
             return Ok(());
         }
-        let mut i = 0;
-        let prefix = loop {
-            let p = format!("ns{i}");
-            if !out.iter().any(|(q, _)| *q == p) {
-                break p;
-            }
+        while taken.contains(&format!("ns{i}")) {
             i += 1;
-        };
+        }
+        let prefix = format!("ns{i}");
+        taken.insert(prefix.clone());
         out.push((prefix, uri.to_owned()));
         Ok(())
     };
@@ -240,6 +255,9 @@ impl Writer<'_> {
         }
         if uri == BED_NS {
             return Ok(local.to_owned());
+        }
+        if uri == XML_NS {
+            return Ok(format!("xml:{local}"));
         }
         let (prefix, _) = self
             .prefixes
@@ -440,17 +458,22 @@ impl Writer<'_> {
                     let Column::Child(errs) = errors else {
                         unreachable!("errors are a child")
                     };
+                    let ecls = match spec.kind {
+                        ColKind::Int => Cls::IntError,
+                        _ => Cls::Error,
+                    };
+                    let et = store.table(ecls);
+                    // (The error's extra attributes are the element's.)
+                    let mut eattrs = Vec::new();
+                    if let Some(err) = errs[r] {
+                        self.extra_attrs(et.extra[err as usize], &mut eattrs)?;
+                    }
                     self.child(&mut open);
-                    let mut e = self.start(field.tag, depth + 1, &[])?;
+                    let mut e = self.start(field.tag, depth + 1, &eattrs)?;
                     if let Some(v) = value {
                         self.leaf(&mut e, "value", Some(&v))?;
                     }
                     if let Some(err) = errs[r] {
-                        let ecls = match spec.kind {
-                            ColKind::Int => Cls::IntError,
-                            _ => Cls::Error,
-                        };
-                        let et = store.table(ecls);
                         let especs = self.specs[ecls.index()].clone();
                         for (k, ec) in especs.iter().zip(&et.columns) {
                             if let Some(t) = self.number_text(ec, err as usize)? {

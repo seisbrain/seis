@@ -196,6 +196,29 @@ const NAME_BYTES: [bool; 256] = {
     t
 };
 
+/// Whether `uri` holds only characters of plain URIs: ASCII letters,
+/// digits, ``-._~:/?#@!$&'()*+,;=``, ``%`` before two hex digits, and at
+/// most one ``#``.
+fn plain_uri(uri: &str) -> bool {
+    let b = uri.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'%' {
+            if !(i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()) {
+                return false;
+            }
+            i += 3;
+            continue;
+        }
+        if !(c.is_ascii_alphanumeric() || b"-._~:/?#@!$&'()*+,;=".contains(&c)) {
+            return false;
+        }
+        i += 1;
+    }
+    b.iter().filter(|&&c| c == b'#').count() <= 1
+}
+
 /// Check the name `name` (of an element, attribute or processing
 /// instruction): characters a name may hold ([`NAME_BYTES`]), not
 /// starting with a digit, ``.``, ``-`` or ``:``, and at most one ``:``,
@@ -210,7 +233,14 @@ fn check_name(name: &str, at: usize) -> Result<()> {
     let ok = ok
         && b.first()
             .is_some_and(|c| !c.is_ascii_digit() && !matches!(c, b'.' | b'-' | b':'))
-        && (colons == 0 || (colons == 1 && b.last() != Some(&b':')));
+        && (colons == 0 || (colons == 1 && b.last() != Some(&b':')))
+        // (A local name after a prefix starts as a name does.)
+        && name.split_once(':').is_none_or(|(_, local)| {
+            local
+                .as_bytes()
+                .first()
+                .is_some_and(|c| !c.is_ascii_digit() && !matches!(c, b'.' | b'-'))
+        });
     if ok {
         Ok(())
     } else {
@@ -376,6 +406,15 @@ impl<'a> Xml<'a> {
                 return Err(malformed(
                     start,
                     format!("namespace declaration {key}={uri:?} not allowed"),
+                ));
+            }
+            if !plain_uri(&uri) {
+                // (lxml refuses many of these as not URIs, by rules not
+                // ported here: left to the caller's fallback.)
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    start,
+                    format!("namespace {uri:?} with characters outside plain URIs"),
                 ));
             }
             self.bindings.push(Binding {

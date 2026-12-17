@@ -202,7 +202,8 @@ impl PyCrustModel {
         m(self.0.min_depth()) + 0.0
     }
 
-    /// The model's parameters, as accepted by its constructor (m, m/s).
+    /// The model's parameters, as accepted by its constructor (m, m/s; a
+    /// table's ``kdhr`` and ``kt`` are the file's integer codes).
     fn parameters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
         let metres = |v: &[f64]| v.iter().copied().map(m).collect::<Vec<_>>();

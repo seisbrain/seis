@@ -981,7 +981,8 @@ def locate_arrays(
     correlation_length : float, default 0.0
         Correlation length (m) of travel-time errors (``LOCGAU``).
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` ``(fraction, min, max)``, or False for none.
+        ``LOCGAU2`` ``(fraction, min, max)`` (min and max in s), or False
+        for none.
     min_phases : int, default 4
         Fewest phases to locate an event (``LOCMETH``).
     max_phases : int, default 2000
@@ -1039,27 +1040,32 @@ def locate_arrays(
         Numpy columns, text as pyarrow string arrays (see Notes). Per
         event: ``status`` (`STATUS`), ``reason``
         (`REASONS`), ``failure_index`` (offending pick or -1),
-        ``hypocenter`` (n, 3: x, y, z m), ``origin_time``, ``latitude``,
-        ``longitude`` (NaN without ``projection``), ``prob_max`` (see
-        Notes), ``misfit``, ``misfit_max``, ``rms``, ``used_phase_count``,
-        ``associated_phase_count``, ``used_station_count``,
-        ``azimuthal_gap``, ``secondary_azimuthal_gap``,
+        ``hypocenter`` (n, 3: x, y, z m, z below sea level),
+        ``origin_time`` (s, on the time scale of ``time``), ``latitude``,
+        ``longitude`` (degrees; NaN without ``projection``), ``prob_max``
+        (see Notes), ``misfit``, ``misfit_max``, ``rms`` (s),
+        ``used_phase_count``, ``associated_phase_count``,
+        ``used_station_count``, ``azimuthal_gap``,
+        ``secondary_azimuthal_gap`` (degrees),
         ``minimum_distance``, ``maximum_distance``, ``median_distance``
         (m), ``vp_vs``, ``vp_vs_pairs``, ``expectation`` (n, 3; m),
-        ``expectation_latlon`` (n, 2), ``covariance`` (n, 3, 3; m²),
-        ``ellipsoid`` (n, 9: azimuth, dip, semi-axis (m) of the three
-        axes, shortest first; 68%), ``ellipse`` (n, 3: azimuth of the short
-        axis, short and long semi-axes (m)), ``confidence_ellipsoid`` (n, 6: QuakeML
+        ``expectation_latlon`` (n, 2; degrees), ``covariance`` (n, 3, 3;
+        m²), ``ellipsoid`` (n, 9: azimuth and dip (degrees; the azimuth
+        clockwise from the frame's y axis, see Notes) and semi-axis (m) of
+        the three axes, shortest first; 68%), ``ellipse`` (n, 3: azimuth of
+        the short axis (degrees, from the y axis), short and long semi-axes
+        (m)), ``confidence_ellipsoid`` (n, 6: QuakeML
         semi-major, semi-minor, semi-intermediate (m), plunge, azimuth,
         rotation (deg)) and ``search_info`` (text). Per arrival:
         ``arrival_event``, ``arrival_pick`` (input row),
         ``arrival_ignored`` (`IGNORE_REASONS`),
-        ``arrival_travel_time``, ``arrival_residual``, ``arrival_weight``,
-        ``arrival_station_xyz`` (m), ``arrival_distance`` (m),
-        ``arrival_azimuth``, ``arrival_ray_azimuth``,
+        ``arrival_travel_time`` (s), ``arrival_residual`` (s, observed minus
+        predicted), ``arrival_weight``, ``arrival_station_xyz`` (m),
+        ``arrival_distance`` (m), ``arrival_azimuth`` and
+        ``arrival_ray_azimuth`` (degrees clockwise from north),
         ``arrival_takeoff_angle`` (deg from the downward vertical),
         ``arrival_ray_quality``, ``arrival_travel_time_error`` and
-        ``arrival_delay``. Per dropped pick: ``dropped_event``,
+        ``arrival_delay`` (s). Per dropped pick: ``dropped_event``,
         ``dropped_pick`` and ``dropped_reason`` (`DROP_REASONS`).
         Samples: ``scatter_event``, ``scatter`` (k, 3: x, y, z; m),
         ``scatter_ln_pdf`` (ln pdf, not normalized: only differences within

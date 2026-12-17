@@ -322,10 +322,10 @@ proptest! {
         let o = original::Nll::new(nll_kind(kind), a, lat0, lon0, rot);
         prop_assert!(same(p.to_xy(lat, lon), o.to_xy(lat, lon)));
         prop_assert!(same(p.to_latlon(x, y), o.to_latlon(x, y)));
-        prop_assert_eq!(
-            p.rect_to_geog_azimuth(angle).to_bits(),
-            o.rect_to_geog_angle(angle).to_bits()
-        );
+        // The port folds the original's 360 to 0.
+        let original = o.rect_to_geog_angle(angle);
+        let expected = if original == 360.0 { 0.0 } else { original };
+        prop_assert_eq!(p.rect_to_geog_azimuth(angle).to_bits(), expected.to_bits());
     }
 
     /// One rotation routine serves both programs: GrowClust's form is
@@ -721,6 +721,11 @@ fn nonlinloc_values_and_text() {
     assert_abs_diff_eq!(r.rect_to_geog_azimuth(100.0), 10.0);
     let q = Projection::from_nll_trans("SIMPLE 0 0 -90").unwrap();
     assert_abs_diff_eq!(q.rect_to_geog_azimuth(300.0), 30.0);
+    // A full turn is 0, as the conventions' [0, 360) (the original: 360).
+    let s = Projection::from_nll_trans("SIMPLE 0 0 -10").unwrap();
+    assert_eq!(s.rect_to_geog_azimuth(350.0), 0.0);
+    assert_eq!(r.rect_to_geog_azimuth(-270.0), 0.0);
+    assert_eq!(r.rect_to_geog_azimuth(90.0), 0.0);
     // the NonLinLoc ranges and parse errors
     for bad in [
         "SIMPLE 91 0 0",

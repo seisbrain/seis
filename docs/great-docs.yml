@@ -117,6 +117,7 @@ sections:
         contents:
           - seis.qmd
           - conventions.qmd
+          - shared_methods.qmd
       - section: Waveforms
         contents:
           - waveform.qmd

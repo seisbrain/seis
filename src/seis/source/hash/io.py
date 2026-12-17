@@ -266,7 +266,8 @@ def read_amplitudes(path=None, *, text=None) -> pd.DataFrame:
         hash_driver3 compares it with the phase file's id as an integer,
         so ``0001234`` there is ``1234`` here), ``station``, ``channel``,
         ``network``, ``p_noise``, ``s_noise``, ``p_amplitude`` (signed) and
-        ``s_amplitude`` (the units of the file).
+        ``s_amplitude`` (the units of the file; HASH uses only their
+        ratios).
 
     Notes
     -----

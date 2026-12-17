@@ -7,7 +7,9 @@ table and a grid of source depths, receiver depths and distances;
 `compute_arrays()` returns the arrays of one sampling. The traces are
 the displacement for a step source in m per N·m (moment tensors) or m
 per N (forces), Z up, R away from the source, T 90° clockwise from R
-seen from above, band-limited by QSEIS's wavelet and zero phase.
+seen from above: point samples of the zero-phase response, flat to
+``max_frequency`` and tapered to zero at twice it by a half-cosine, as
+`seis.greens.hspec96` defines it.
 """
 
 from __future__ import annotations
@@ -23,17 +25,17 @@ import xarray as xr
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
-from seis.core.traveltime import first_arrival
-from seis.core.velocity import layered_model
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
 __all__ = [
     "COMPONENTS",
     "DEFAULTS",
+    "LEAD_PERIODS",
     "LIMITS",
+    "MAX_FREQUENCY_FRACTION",
     "MAX_FREQUENCY_TAU",
-    "MIN_WAVELET_SAMPLES",
+    "MIN_LEAD_PERIODS",
     "compute",
     "compute_arrays",
     "p_times",
@@ -50,13 +52,26 @@ DEFAULTS = Defaults(_qseis.DEFAULTS)
 LIMITS = MappingProxyType(dict(_qseis.LIMITS))
 
 #: ``f·τ`` at which QSEIS's wavelet of duration τ attenuates by 2 %
-#: (its spectrum ``sinc(fτ) / (1 - (fτ)²)`` is 0.98): a block's
-#: ``max_frequency`` is this over τ.
+#: (its spectrum ``sinc(fτ) / (1 - (fτ)²)`` is 0.98): with
+#: ``legacy_qseis``, a block's ``max_frequency`` is this over τ.
 MAX_FREQUENCY_TAU = float(_qseis.MAX_FREQUENCY_TAU)
 
-#: The shortest wavelet in samples: at 4 its first zero is the Nyquist
-#: frequency; shorter ones leave the traces ringing there.
-MIN_WAVELET_SAMPLES = float(_qseis.MIN_WAVELET_SAMPLES)
+#: The highest ``max_frequency``, and its default, as a fraction of a
+#: block's sampling rate: half the Nyquist frequency, where the taper above
+#: it reaches the Nyquist frequency.
+MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
+
+#: The shortest time from a trace's first sample to its first P arrival, in
+#: periods of ``max_frequency``: the band-limited response rings before
+#: the arrival, and the traces lose what rings before their first sample
+#: (up to 1.5 % of a trace's peak at one period, 6 % at half of one).
+MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
+
+#: `compute()`'s default lead, in periods of the lowest ``max_frequency``
+#: of a store: the traces then lose less than 0.1 % of their peak, and a
+#: static displacement far below the peak (an explosion's, kilometres
+#: away) less than 1 % of itself (7 % at two periods).
+LEAD_PERIODS = 4.0
 
 #: The basis components, in the order `compute()` gives them by default.
 COMPONENTS = tuple(_qseis.COMPONENTS)
@@ -67,15 +82,12 @@ ENGINE = "qseis"
 #: The engine version in a store's manifest.
 ENGINE_VERSION = "QSEIS 2006a (fomosto-qseis 48f2b6b)"
 
-#: The fewest samples, of a store's lowest rate, from a trace's start to
-#: the earliest the wavelet of its P arrival reaches.
-LEAD_SAMPLES = 2
-
-_EARTH_RADIUS = 6.371e6
-
 _PARAMS = tuple(DEFAULTS)
-# compute() starts every window a lead before P instead.
-_STORE_PARAMS = tuple(n for n in DEFAULTS if n not in ("t_start", "t_reduce"))
+# compute() starts every window a lead before P instead, and records
+# max_frequency itself.
+_STORE_PARAMS = tuple(
+    n for n in DEFAULTS if n not in ("t_start", "t_reduce", "max_frequency")
+)
 
 
 def _axis(values, name: str) -> np.ndarray:
@@ -180,18 +192,19 @@ def compute_arrays(
     components : sequence of str, optional
         Basis components (`COMPONENTS`); all fifteen if None.
     max_frequency : float, optional
-        Hz, as for `compute()`.
+        Hz, as for `compute()`; half the Nyquist frequency if None.
     t0 : array_like of float, optional
         The start of each trace (s after the origin time; shape source
         depth, receiver depth, distance), in place of ``t_start`` and
-        ``t_reduce``. It must come before the trace's first arrival.
+        ``t_reduce``. It must come at least `MIN_LEAD_PERIODS` periods of
+        ``max_frequency`` before the trace's first P arrival (`p_times()`).
     gradients : bool, default False
         The model rows are QSEIS's nodes (see above), not layers.
     t_start, t_reduce : float, optional
         Start of each trace in s after the origin time at distance zero,
         and the reduction velocity (m/s; 0 for none): a trace at distance
-        r starts at ``t_start + r / t_reduce``. In place of ``t0``; the
-        start must come before the first arrival.
+        r starts at ``t_start + r / t_reduce``. In place of ``t0``, with
+        the same condition.
     sw_algorithm : optional
         As for `compute()`.
     slowness_window : optional
@@ -223,8 +236,8 @@ def compute_arrays(
     Raises
     ------
     ValueError
-        For bad values, a window in which no wave arrives, or a size above
-        `LIMITS`.
+        For bad values, a trace starting too late, a window in which no
+        wave arrives, or a size above `LIMITS`.
     """
     params = DEFAULTS.collect(locals(), _PARAMS)
     _qseis.check_params(**params)
@@ -246,10 +259,6 @@ def compute_arrays(
     if not (math.isfinite(rate) and rate > 0):
         raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
     dt = 1.0 / rate
-    if max_frequency is not None:
-        params["wavelet_duration_samples"] = _wavelet_samples(
-            max_frequency, rate, params
-        )
     starts = _starts(t0, sd, rd, d, params)
     if duration is None:
         duration = _default_duration(model, sd, rd, d, starts)
@@ -273,21 +282,6 @@ def compute_arrays(
         "distances": d,
         "components": names,
     }
-
-
-def _wavelet_samples(max_frequency, rate: float, params: dict) -> float:
-    """The wavelet duration in samples that gives ``max_frequency``."""
-    if "wavelet_duration_samples" in params:
-        raise ValueError("give max_frequency or wavelet_duration_samples, not both")
-    fmax = float(max_frequency)
-    highest = MAX_FREQUENCY_TAU * rate / MIN_WAVELET_SAMPLES
-    if not (math.isfinite(fmax) and 0 < fmax <= highest):
-        raise ValueError(
-            f"max_frequency must be positive and at most {highest:.6g} Hz "
-            f"({MAX_FREQUENCY_TAU / MIN_WAVELET_SAMPLES:.4f} times the sampling "
-            f"rate: a wavelet of {MIN_WAVELET_SAMPLES:g} samples), not {fmax}"
-        )
-    return MAX_FREQUENCY_TAU * rate / fmax
 
 
 def _starts(t0, sd, rd, d, params) -> np.ndarray:
@@ -314,7 +308,13 @@ def _default_duration(model, sd, rd, d, starts) -> float:
 
 
 def p_times(
-    velocity_model, *, source_depths, distances, receiver_depths=None, flat_earth=False
+    velocity_model,
+    *,
+    source_depths,
+    distances,
+    receiver_depths=None,
+    flat_earth: bool = False,
+    gradients: bool = False,
 ) -> np.ndarray:
     """
     The first P arrival of each trace of a grid, the time its window
@@ -328,9 +328,9 @@ def p_times(
         The grid (m), as for `compute()`.
     flat_earth : bool, default False
         Trace the rays through the flattened model, as QSEIS computes it.
-        Each layer then takes the flattened velocity at its bottom (it
-        grows with depth), so the times are early by up to a layer's
-        velocity change, never late.
+    gradients : bool, default False
+        The model rows are QSEIS's nodes (`compute_arrays()`), not layers;
+        a gradient is cut into sublayers at most 1 % apart.
 
     Returns
     -------
@@ -340,44 +340,18 @@ def p_times(
 
     Notes
     -----
-    Direct and head waves through the layers
-    (`seis.core.traveltime.first_arrival()`); a receiver below the
-    source takes the reciprocal ray.
+    The direct wave and the head waves along every interface above and
+    below the source and receiver (`seis.greens` shares this first arrival
+    among its engines), through the layers QSEIS computes.
     """
     table = _model_table(velocity_model)
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
-    top = table["top"].to_numpy() - table["top"].iloc[0]
-    vp = table["vp"].to_numpy()
-    if flat_earth:
-        bottom = np.append(top[1:], top[-1])
-        if np.any(bottom >= 0.5 * _EARTH_RADIUS) or max(sd[-1], rd[-1]) >= (
-            0.5 * _EARTH_RADIUS
-        ):
-            raise ValueError(
-                "with flat_earth, depths must be less than half the Earth's radius"
-            )
-
-        def flat(z):
-            return _EARTH_RADIUS * np.log(_EARTH_RADIUS / (_EARTH_RADIUS - z))
-
-        vp = vp * _EARTH_RADIUS / (_EARTH_RADIUS - bottom)
-        top, sd, rd = flat(top), flat(sd), flat(rd)
-    # TODO(first-p): use the shared Rust `seis_greens::traveltime::first_p`
-    # (head waves above and below, fast lids included) once hspec96's PR
-    # #29 lands, so every engine starts its windows from the same arrival.
-    # vs is not used for P; layered_model needs it positive.
-    model = layered_model(top, vp, 0.5 * vp)
-    out = np.empty((len(sd), len(rd), len(d)))
-    for i, zs in enumerate(sd.tolist()):
-        for j, zr in enumerate(rd.tolist()):
-            deep, shallow = max(zs, zr), min(zs, zr)
-            for k, r in enumerate(d.tolist()):
-                out[i, j, k] = first_arrival(
-                    model, deep, r, wave="P", receiver_depth=shallow
-                )[0]
-    return out
+    model = [np.ascontiguousarray(table[c].to_numpy()) for c in MODEL_COLUMNS]
+    return _qseis.first_p_times(
+        model, sd, rd, d, layers=not gradients, flat_earth=bool(flat_earth)
+    )
 
 
 def _block(arrays: dict, lead: float) -> xr.DataArray:
@@ -447,21 +421,22 @@ def compute(
         Basis components (`COMPONENTS`: ``ZSS`` ... ``REX`` for moment
         tensors, ``ZVF`` ... ``THF`` for forces); all fifteen if None.
     max_frequency : float, optional
-        Hz: the frequency up to which the traces are valid, the same for
-        every block. It sets QSEIS's wavelet (the anti-alias filter, a
-        squared half-sine) to the duration τ that attenuates it by 2 %,
-        ``τ = MAX_FREQUENCY_TAU / max_frequency``; at most
-        `MAX_FREQUENCY_TAU` / `MIN_WAVELET_SAMPLES` (0.044) times a block's
-        sampling rate. If None, the wavelet is ``wavelet_duration_samples``
-        long and ``max_frequency`` follows from it (by default the
-        highest).
+        The top of the flat band (Hz), the same for every block: a
+        half-cosine taper takes the response to zero between it and twice
+        it, as `seis.greens.hspec96` does. At most half each block's
+        Nyquist frequency (a sampling rate of 4 times it,
+        `MAX_FREQUENCY_FRACTION`), and its default there; at least one
+        frequency step of a block's window. Each block records it; with
+        ``legacy_qseis`` it follows from the wavelet instead.
     lead : float, optional
         Seconds from each trace's first sample to its first P arrival
-        (`p_times()`), the same for every trace of the store. If None,
-        half the longest wavelet plus `LEAD_SAMPLES` samples of the lowest
-        rate; at least half the longest wavelet, which reaches that far
-        before the arrival. Stores to be joined by `seis.greens.concat()`
-        need the same lead.
+        (`p_times()`), the same for every trace of the store: the
+        band-limited response rings before the arrival. If None,
+        `LEAD_PERIODS` periods of the lowest ``max_frequency`` of the
+        blocks; at least `MIN_LEAD_PERIODS` of them, as the traces lose
+        whatever rings before their first sample. Stores to be joined by
+        `seis.greens.concat()` need the same lead. With ``legacy_qseis``,
+        the longest wavelet's duration if None, at least half of it.
     sw_algorithm : int, optional
         Number of differential transforms (0 to 4) that speed up the
         convergence of the wavenumber integral; 0 suits full wave fields.
@@ -484,11 +459,10 @@ def compute(
         upward, so a homogeneous model is a whole space); 2 without it but
         with a surface receiver's amplitude corrected.
     wavelet_duration_samples : float, optional
-        Duration τ of QSEIS's wavelet in samples (at least
-        `MIN_WAVELET_SAMPLES`, 4: a shorter one leaves the traces ringing
-        at the Nyquist frequency), in place of
-        ``max_frequency``: a block's ``max_frequency`` is then
-        ``MAX_FREQUENCY_TAU / τ``.
+        With ``legacy_qseis`` only: the duration τ of QSEIS's wavelet in
+        samples (at least 1; 4 if None), in place of ``max_frequency``. A
+        block's ``max_frequency`` is then ``MAX_FREQUENCY_TAU / τ``, where
+        the wavelet attenuates by 2 %.
     flat_earth : bool, optional
         Apply the flat-earth transformation for a spherical Earth.
     gradient_resolution : sequence of 3 float, optional
@@ -498,21 +472,23 @@ def compute(
         than a quarter of the shortest wavelength, so the change can be
         larger in thin gradients.
     legacy_qseis : bool, optional
-        Apply QSEIS's wavelet at real frequencies, as the original does,
-        for comparisons with it. QSEIS's wavelet is then weighted by the
+        Band-limit with QSEIS's wavelet (a normalised squared half-sine)
+        at real frequencies and cut the near field as QSEIS does, for
+        comparisons with the original. The wavelet is then weighted by the
         undamping of the complex frequencies, so amplitudes are too large
         by up to several percent for long wavelets or strong
-        ``aliasing_suppression``. Off by default.
+        ``aliasing_suppression``; a wavelet shorter than 4 samples rings at
+        the Nyquist frequency, where its spectrum is cut. Off by default.
 
     Returns
     -------
     seis.greens.Store
         One block per sampling rate and duration; each trace starts
         ``lead`` before its P arrival, and its ``static`` is its last
-        sample. The samples are point samples of the step response,
-        band-limited at ``max_frequency`` by QSEIS's wavelet. The model
-        is the table, the parameters the controls given, ``lead``,
-        ``max_frequency`` and the blocks' distances and sampling.
+        sample. The samples are point samples of the band-limited step
+        response. The model is the table, the parameters every control,
+        ``lead``, ``max_frequency`` and the blocks' distances and
+        sampling.
 
     Raises
     ------
@@ -544,28 +520,31 @@ def compute(
     ```
     """
     params = DEFAULTS.collect(locals(), _STORE_PARAMS)
-    _qseis.check_params(**params)
+    _qseis.check_params(max_frequency=max_frequency, **params)
     table = _model_table(velocity_model)
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
     groups = rate_groups(d, sampling_rate, duration)
     lowest = min(rate for _, rate, _ in groups)
-    # The longest wavelet of the blocks (s).
-    if max_frequency is not None:
-        tau = MAX_FREQUENCY_TAU / float(max_frequency)
-    else:
-        samples = params.get(
-            "wavelet_duration_samples", DEFAULTS["wavelet_duration_samples"]
-        )
+    if params.get("legacy_qseis"):
+        # QSEIS's wavelet, the longest of the blocks, reaches half its
+        # duration before an arrival.
+        samples = params.get("wavelet_duration_samples", _qseis.LEGACY_WAVELET_SAMPLES)
         tau = samples / lowest
-    if lead is None:
-        lead = 0.5 * tau + LEAD_SAMPLES / lowest
-    lead = float(lead)
-    if not (math.isfinite(lead) and lead >= 0.5 * tau):
+        shortest, default, what = 0.5 * tau, tau, "half the longest wavelet"
+    else:
+        # The lowest max_frequency of the blocks.
+        fmax = (
+            MAX_FREQUENCY_FRACTION * lowest if max_frequency is None else max_frequency
+        )
+        shortest, default = MIN_LEAD_PERIODS / fmax, LEAD_PERIODS / fmax
+        what = f"{MIN_LEAD_PERIODS:g} / max_frequency"
+    lead = default if lead is None else float(lead)
+    if not (math.isfinite(lead) and lead >= shortest):
         raise ValueError(
-            f"lead must be at least half the longest wavelet, {0.5 * tau:g} s, "
-            f"not {lead}"
+            f"lead must be at least {what}, {shortest:g} s (the band-limited "
+            f"response rings before the first arrival), not {lead}"
         )
     tp = p_times(
         table,

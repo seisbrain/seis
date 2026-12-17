@@ -39,7 +39,7 @@ GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
 #: static field of the wavenumber sum).
 TOLERANCE_EARLY = 0.03
 #: The largest difference from greens.wholespace, relative to the peak.
-TOLERANCE_WHOLE_SPACE = 0.06
+TOLERANCE_WHOLE_SPACE = 0.04
 
 
 def arrays(**kw):
@@ -64,19 +64,17 @@ def test_compute_gives_a_store():
     assert list(block.component.values) == list(greens.qseis.COMPONENTS)
     assert block.receiver_depth.values.tolist() == [0.0]
     np.testing.assert_allclose(block.time.values, np.arange(121) * 0.1)
-    # Each trace starts the lead before its P arrival: half the wavelet
-    # (0.4 s) and two samples.
+    # Each trace starts the lead before its P arrival: four periods of the
+    # default max_frequency, a quarter of the sampling rate.
     lead = json.loads(store.manifest["parameters"])["lead"]
-    assert lead == pytest.approx(0.2 + 0.2)
+    assert lead == pytest.approx(greens.qseis.LEAD_PERIODS / 2.5)
     tp = greens.qseis.p_times(MODEL, **GRID)
     np.testing.assert_allclose(block.t0.values, tp - lead)
     # The static displacement is the last sample.
     np.testing.assert_allclose(
         block.static.values, block.isel(time=-1).values, rtol=1e-6, atol=0
     )
-    assert block.attrs["max_frequency"] == pytest.approx(
-        greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 4.0
-    )
+    assert block.attrs["max_frequency"] == greens.qseis.MAX_FREQUENCY_FRACTION * 10.0
     manifest = store.manifest
     assert manifest["engine"] == "qseis"
     assert manifest["engine_version"] == greens.qseis.core.ENGINE_VERSION
@@ -93,7 +91,7 @@ def test_compute_matches_compute_arrays():
     np.testing.assert_array_equal(block.t0.values, raw["t0"])
     assert list(block.component.values) == ["ZSS", "THF"] == raw["components"]
     assert raw["dt"] == 0.1
-    assert raw["max_frequency"] == greens.qseis.MAX_FREQUENCY_TAU / 0.4
+    assert raw["max_frequency"] == 2.5
 
 
 def test_p_times():
@@ -127,6 +125,54 @@ def test_p_times():
         greens.qseis.p_times(
             MODEL, source_depths=[4e6], distances=[1e4], flat_earth=True
         )
+    # QSEIS's nodes: the same layers, the same times.
+    nodes = pd.DataFrame(
+        {c: np.repeat(MODEL[c].to_numpy(), 2)[:-1] for c in MODEL.columns}
+    )
+    nodes["top"] = [0.0, 2000.0, 2000.0, 10000.0, 10000.0]
+    np.testing.assert_allclose(
+        greens.qseis.p_times(
+            nodes,
+            source_depths=[1000.0, 5000.0],
+            distances=[100.0, 30000.0],
+            receiver_depths=[0.0, 3000.0],
+            gradients=True,
+        ),
+        tp,
+    )
+
+
+def test_p_times_take_the_head_wave_under_a_fast_lid():
+    lid = pd.DataFrame(
+        {
+            "top": [0.0, 2000.0],
+            "vp": [7500.0, 5000.0],
+            "vs": [4300.0, 2900.0],
+            "density": [3000.0, 2700.0],
+            "qp": [500.0, 500.0],
+            "qs": [250.0, 250.0],
+        }
+    )
+    [[[tp]]] = greens.qseis.p_times(
+        lid, source_depths=[6000.0], receiver_depths=[6000.0], distances=[40000.0]
+    )
+    # Up 4 km to the lid at 5 km/s, along it at 7.5 km/s and down again:
+    # more than a second before the direct wave at 8 s.
+    c = np.sqrt(1 / 5000.0**2 - 1 / 7500.0**2)
+    assert tp == pytest.approx(40000.0 / 7500.0 + 2 * 4000.0 * c, rel=1e-12)
+    assert tp < 40000.0 / 5000.0 - 1.0
+    # compute() starts the traces from it.
+    store = greens.qseis.compute(
+        lid,
+        source_depths=[6000.0],
+        receiver_depths=[6000.0],
+        distances=[40000.0],
+        sampling_rate=5.0,
+        duration=20.0,
+        components=["ZEX"],
+    )
+    [block] = store.blocks()
+    assert block.t0.item() == pytest.approx(tp - block.attrs["lead"])
 
 
 def test_a_rate_per_distance_gives_one_block_per_rate():
@@ -145,12 +191,13 @@ def test_a_rate_per_distance_gives_one_block_per_rate():
         distances[2:],
     ]
     assert [b.sizes["time"] for b in blocks] == [121, 41]
-    # One lead for the store: half the longest wavelet (4 samples at 2 Hz)
-    # and two samples of the lowest rate.
-    assert json.loads(store.manifest["parameters"])["lead"] == pytest.approx(1.0 + 1.0)
+    # One lead for the store: four periods of the lowest max_frequency
+    # (0.5 Hz at 2 Hz); each block keeps its own band.
+    assert json.loads(store.manifest["parameters"])["lead"] == pytest.approx(8.0)
+    assert [b.attrs["max_frequency"] for b in blocks] == [2.5, 0.5]
     tp = greens.qseis.p_times(MODEL, source_depths=[5000.0], distances=distances)
     t0 = np.concatenate([b.t0.values for b in blocks], axis=2)
-    np.testing.assert_allclose(t0, tp - 2.0)
+    np.testing.assert_allclose(t0, tp - 8.0)
     [scalar] = greens.qseis.compute(
         MODEL, source_depths=[5000.0], distances=distances, sampling_rate=lambda d: 5.0
     ).blocks()
@@ -167,14 +214,16 @@ def test_the_lead():
         MODEL, lead=1.0, **(kw | {"distances": [30000.0, 40000.0]})
     )
     assert len(greens.concat([store, far]).blocks()) == 2
-    with pytest.raises(ValueError, match="at least half the longest wavelet"):
-        greens.qseis.compute(MODEL, lead=0.1, **kw)
+    # At least a period of max_frequency (2.5 Hz).
+    with pytest.raises(ValueError, match=r"at least 1 / max_frequency, 0\.4 s"):
+        greens.qseis.compute(MODEL, lead=0.3, **kw)
+    assert greens.qseis.compute(MODEL, lead=0.4, **kw).blocks()[0].attrs["lead"] == 0.4
     with pytest.raises(TypeError, match="unexpected keyword"):
         greens.qseis.compute(MODEL, t_start=1.0, **kw)  # type: ignore[call-arg]
 
 
-def test_max_frequency_sets_the_wavelet_of_every_block():
-    kw = dict(source_depths=[5000.0], components=["ZEX"], max_frequency=0.08)
+def test_max_frequency_is_the_same_for_every_block():
+    kw = dict(source_depths=[5000.0], components=["ZEX"], max_frequency=0.4)
     blocks = greens.qseis.compute(
         MODEL,
         distances=[10000.0, 50000.0],
@@ -182,27 +231,61 @@ def test_max_frequency_sets_the_wavelet_of_every_block():
         duration=30.0,
         **kw,
     ).blocks()
-    assert [b.attrs["max_frequency"] for b in blocks] == pytest.approx([0.08, 0.08])
-    # The same as the wavelet duration in samples that it stands for, with
-    # the same lead.
-    samples = greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 0.08
-    [want] = greens.qseis.compute(
-        MODEL,
+    assert [b.attrs["max_frequency"] for b in blocks] == [0.4, 0.4]
+    assert [b.attrs["lead"] for b in blocks] == [10.0, 10.0]
+    # The arrays of the first block, from the same starts.
+    raw = arrays(
         distances=[10000.0],
-        sampling_rate=10.0,
         duration=30.0,
-        source_depths=[5000.0],
+        t0=blocks[0].t0.values,
+        **kw,
+    )
+    np.testing.assert_array_equal(blocks[0].values, raw["data"].astype(np.float32))
+    assert raw["max_frequency"] == 0.4
+    with pytest.raises(ValueError, match=r"at most half the Nyquist frequency \(2\.5"):
+        arrays(max_frequency=2.6)
+    with pytest.raises(ValueError, match="at least one frequency step"):
+        arrays(max_frequency=0.05)
+
+
+def test_legacy_qseis_takes_qseis_wavelet():
+    # max_frequency follows from the wavelet: 2 % attenuation.
+    store = greens.qseis.compute(
+        MODEL,
+        **GRID,
+        sampling_rate=10.0,
+        duration=12.0,
         components=["ZEX"],
-        wavelet_duration_samples=samples,
-        lead=greens.qseis.MAX_FREQUENCY_TAU / 0.08 / 2 + 2 / 2.0,
+        legacy_qseis=True,
+        wavelet_duration_samples=8.0,
+    )
+    [block] = store.blocks()
+    fmax = greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 8.0
+    assert block.attrs["max_frequency"] == pytest.approx(fmax)
+    # The lead: the wavelet's duration, at least half of it.
+    assert block.attrs["lead"] == pytest.approx(0.8)
+    with pytest.raises(ValueError, match=r"at least half the longest wavelet, 0\.4 s"):
+        greens.qseis.compute(
+            MODEL,
+            **GRID,
+            sampling_rate=10.0,
+            legacy_qseis=True,
+            wavelet_duration_samples=8.0,
+            lead=0.3,
+        )
+    # Its default wavelet is 4 samples.
+    [default] = greens.qseis.compute(
+        MODEL, **GRID, sampling_rate=10.0, duration=12.0, legacy_qseis=True
     ).blocks()
-    xr.testing.assert_identical(blocks[0], want)
-    with pytest.raises(ValueError, match="not both"):
-        arrays(max_frequency=0.08, wavelet_duration_samples=4.0)
-    with pytest.raises(ValueError, match=r"at most 0\.442"):
-        arrays(max_frequency=1.0)
-    with pytest.raises(ValueError, match="at least 4"):
-        arrays(wavelet_duration_samples=3.0)
+    assert default.attrs["max_frequency"] == pytest.approx(
+        greens.qseis.MAX_FREQUENCY_TAU * 10.0 / 4.0
+    )
+    with pytest.raises(ValueError, match="only with legacy_qseis"):
+        arrays(wavelet_duration_samples=4.0)
+    with pytest.raises(ValueError, match="does not apply with legacy_qseis"):
+        arrays(legacy_qseis=True, max_frequency=1.0)
+    with pytest.raises(ValueError, match="at least 1"):
+        arrays(legacy_qseis=True, wavelet_duration_samples=0.5)
 
 
 def test_models_from_a_dataset_a_csv_file_and_a_depth_column(tmp_path):
@@ -263,7 +346,7 @@ def test_a_fluid_layer_on_top():
         (dict(duration=1e308), "more than the limit"),
         (dict(duration=0.0), "duration must be positive"),
         (dict(distances=[20000.0, 10000.0]), "distances must increase"),
-        (dict(max_frequency=1e-5), "longer than the window"),
+        (dict(max_frequency=1e-5), "at least one frequency step"),
         (dict(distances=[]), "non-empty"),
         (dict(source_depths=[np.nan]), "source_depths must be finite"),
         (dict(distances=[0.0, 1000.0]), "distances must be finite and > 0"),
@@ -271,7 +354,8 @@ def test_a_fluid_layer_on_top():
         (dict(components=["ZSS", "ZSS"]), "given twice"),
         (dict(slowness_window=(1.0, 0.0, 0.0, 0.0)), "slowness_window"),
         (dict(wavelet_duration_samples=1.0), "wavelet_duration_samples"),
-        (dict(duration=0.01), "longer than the window"),
+        (dict(duration=0.01), "at least one frequency step"),
+        (dict(legacy_qseis=True, wavelet_duration_samples=80.0), "longer than"),
     ],
 )
 def test_bad_inputs_raise_value_error(change, message):
@@ -283,8 +367,13 @@ def test_bad_inputs_raise_value_error(change, message):
 def test_compute_arrays_checks_its_sampling_and_model():
     with pytest.raises(ValueError, match="t0 must have shape"):
         arrays(t0=[0.0])
-    with pytest.raises(ValueError, match="after the P wave"):
+    with pytest.raises(ValueError, match="before its first P arrival"):
         arrays(t0=np.full((1, 1, 2), 5.0))
+    # A period of max_frequency before P (2.13 s at 10 km), not less.
+    tp = greens.qseis.p_times(MODEL, **GRID)
+    arrays(t0=tp - 0.4)
+    with pytest.raises(ValueError, match=r"less than 1 / max_frequency \(0\.400 s\)"):
+        arrays(t0=tp - 0.35)
     with pytest.raises(ValueError, match="sampling_rate must be positive"):
         arrays(sampling_rate=0.0)
     with pytest.raises(ValueError, match="duration must be positive"):
@@ -304,7 +393,9 @@ def test_bad_model_kinds():
 
 
 def test_defaults_are_read_only_and_checked_by_the_binding():
-    assert greens.qseis.DEFAULTS["wavelet_duration_samples"] == 4.0
+    # The band follows from the sampling rate (or the legacy wavelet).
+    assert greens.qseis.DEFAULTS["max_frequency"] is None
+    assert greens.qseis.DEFAULTS["wavelet_duration_samples"] is None
     with pytest.raises(TypeError):
         greens.qseis.DEFAULTS["sw_algorithm"] = 2  # type: ignore[index]
     with pytest.raises(TypeError, match="unexpected keyword"):
@@ -344,8 +435,9 @@ def test_reciprocity_of_the_forces():
 def test_no_signal_before_the_p_wave():
     out = arrays(components=list(greens.qseis.COMPONENTS))
     t = np.arange(out["data"].shape[-1]) * out["dt"]
-    # P reaches 10 km after more than 10 km / 7 km/s; the wavelet is 0.4 s.
-    # Each trace below TOLERANCE_EARLY of its own peak.
+    # P reaches 10 km after more than 10 km / 7 km/s; the band rings
+    # before it, falling off within a period of max_frequency (0.4 s). Each
+    # trace below TOLERANCE_EARLY of its own peak.
     traces = out["data"][0, 0, 0]
     early = traces[:, t < 10000.0 / 7000.0 - 0.3]
     ratio = np.abs(early).max(axis=1) / np.abs(traces).max(axis=1)
@@ -368,27 +460,37 @@ def test_zero_phase_shift_follows_t_start():
     np.testing.assert_array_equal(b["t0"], 0.5)
 
 
-def test_a_homogeneous_model_without_surface_is_the_whole_space():
-    # QSEIS with the free surface filtered out against greens.wholespace,
-    # aligned on time after the origin and both convolved with a 1 s
-    # triangle (their anti-alias filters differ). Within
-    # TOLERANCE_WHOLE_SPACE of each trace's peak: QSEIS's wavenumber
-    # integration leaves the near and static field low by up to about 10 %
-    # here (observed at most 5.1 % of the peak, REX).
-    vp, vs, density = 6000.0, 3464.0, 2700.0
+WHOLE_SPACE = dict(vp=6000.0, vs=3464.0, density=2700.0)
+WHOLE_SPACE_GRID = dict(
+    source_depths=[10000.0],
+    distances=[4000.0, 8000.0, 12000.0],
+    receiver_depths=[0.0, 3000.0],
+    sampling_rate=20.0,
+    duration=9.0,
+)
+
+
+def _whole_space(**kw):
+    """QSEIS with the free surface filtered out and greens.wholespace."""
     model = pd.DataFrame(
-        {"top": [0.0], "vp": [vp], "vs": [vs], "density": [density]}
+        {"top": [0.0]}
+        | {k: [v] for k, v in WHOLE_SPACE.items()}
         | {"qp": [np.inf], "qs": [np.inf]}
     )
-    grid = dict(
-        source_depths=[10000.0],
-        distances=[4000.0, 8000.0, 12000.0],
-        receiver_depths=[0.0, 3000.0],
-        sampling_rate=20.0,
-        duration=9.0,
-    )
-    [q] = greens.qseis.compute(model, filter_surface_effects=1, **grid).blocks()
-    [w] = greens.wholespace.compute(vp=vp, vs=vs, density=density, **grid).blocks()
+    [q] = greens.qseis.compute(
+        model, filter_surface_effects=1, **WHOLE_SPACE_GRID, **kw
+    ).blocks()
+    [w] = greens.wholespace.compute(**WHOLE_SPACE, **WHOLE_SPACE_GRID).blocks()
+    return q, w
+
+
+def test_a_homogeneous_model_without_surface_is_the_whole_space():
+    # Aligned on time after the origin and both convolved with a 1 s
+    # triangle (their band limits differ). Within TOLERANCE_WHOLE_SPACE of
+    # each trace's peak: the periodic sources of QSEIS's wavenumber sum
+    # leave the forces' static field off by up to 4 % here (observed at
+    # most 3.7 % of the peak, THF).
+    q, w = _whole_space()
     dt = 0.05
     triangle = np.convolve(np.ones(20), np.ones(20)) / 400.0
     for c in greens.qseis.COMPONENTS:
@@ -403,6 +505,29 @@ def test_a_homogeneous_model_without_surface_is_the_whole_space():
             )
             err = np.abs(sa - sb).max() / np.abs(sb).max()
             assert err < TOLERANCE_WHOLE_SPACE, (c, j, k, err)
+
+
+def test_a_band_to_half_the_nyquist_frequency_does_not_ring():
+    # The default band at 20 Hz: flat to 5 Hz, zero at 10 Hz. Once the
+    # waves have passed, the traces stay at the static displacement of
+    # the whole space (observed: the last samples change by 1.5e-4 of the
+    # peak; the statics within 0.07 % of it for the moment tensors, 2.5 % for
+    # the forces, from the periodic sources). QSEIS's wavelet of 2 samples
+    # (legacy_qseis), cut at the Nyquist frequency, rings there by 10 %.
+    def tail_and_static(q, w):
+        v = q.values.astype(float)
+        peak = np.abs(v).max(axis=-1)
+        tail = np.abs(np.diff(v[..., -10:], axis=-1)).max(axis=-1) / peak
+        return tail, np.abs(q.static.values - w.static.values) / peak
+
+    tail, static = tail_and_static(*_whole_space())
+    assert tail.max() < 1e-3
+    assert static[..., :10].max() < 3e-3
+    assert static[..., 10:].max() < 0.03
+    tail, _ = tail_and_static(
+        *_whole_space(legacy_qseis=True, wavelet_duration_samples=2.0)
+    )
+    assert tail.max() > 0.05
 
 
 def test_gradient_nodes_equal_layers_without_gradients():
@@ -507,7 +632,10 @@ def calls(draw):
         n=draw(st.integers(-2, 40)),
         layers=draw(st.booleans()),
         sw_algorithm=draw(st.integers(0, 5)),
-        wavelet_duration_samples=draw(st.floats(0.0, 8.0)),
+        t_start=draw(st.floats(-5.0, 5.0)),
+        legacy_qseis=draw(st.booleans()),
+        wavelet_duration_samples=draw(st.one_of(st.none(), st.floats(0.0, 8.0))),
+        max_frequency=draw(st.one_of(st.none(), anything)),
         filter_surface_effects=draw(st.integers(0, 3)),
     )
 

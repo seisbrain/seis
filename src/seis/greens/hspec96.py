@@ -8,9 +8,9 @@ The integral over wavenumber is a discrete sum (Bouchon's periodic
 sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
 the window), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
-trace is band-limited at ``max_frequency`` (flat to half of it, then a
-cosine taper), zero phase, and starts at ``t0`` before the first P
-arrival.
+trace is band-limited at ``max_frequency`` (flat to it, then a
+half-cosine taper to zero at twice it, as `seis.greens.qseis` does), zero
+phase, and starts at ``t0`` before the first P arrival.
 """
 
 from __future__ import annotations

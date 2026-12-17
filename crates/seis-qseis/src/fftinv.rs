@@ -1,6 +1,6 @@
-//! From spectra to step-response traces (`qsfftinv` and `qswavelet` of
-//! QSEIS with the default wavelet, integrated in time as QSEIS's tapered
-//! Heaviside wavelet), and the basis components of the crate's
+//! From spectra to step-response traces: band-limited by the taper of
+//! [`crate::band`] (or `qsfftinv` and `qswavelet` of QSEIS with its default
+//! wavelet), integrated in time, and the basis components of the crate's
 //! convention.
 
 use rayon::prelude::*;
@@ -16,41 +16,43 @@ pub(crate) struct Window {
     pub n: usize,
     /// Start of each distance's window (QSEIS's time reduction), in s.
     pub starts: Vec<f64>,
-    /// Wavelet duration in s.
-    pub tau: f64,
-    /// Evaluate the wavelet at real frequencies, as QSEIS does.
-    pub legacy: bool,
+    pub filter: Filter,
 }
 
-/// The spectrum of the wavelet, the normalised squared half-sine
-/// `(2/tau) sin²(pi t/tau)` on `[0, tau]`, at the complex frequencies
-/// `l df + i fi` of the spectra. After the damping `exp(2 pi fi t)` of
-/// the complex frequencies is undone, the traces are convolved with
-/// exactly this wavelet. (QSEIS evaluates it at the real frequencies,
-/// [`legacy_wavelet`], which weights the wavelet by `exp(-2 pi fi s)` at
-/// its time `s`.)
-fn wavelet(nf: usize, df: f64, fi: f64, tau: f64) -> Vec<C> {
+/// How the traces are band-limited.
+pub(crate) enum Filter {
+    /// Flat to this frequency (Hz), tapered to zero at twice it
+    /// ([`crate::band`]), and integrated exactly.
+    Band(f64),
+    /// QSEIS's wavelet of this duration (s) at real frequencies, and its
+    /// running sum (`legacy_qseis`).
+    Wavelet(f64),
+}
+
+/// `sin(pi y) / (pi y)` at complex `y`, with its limit at 0.
+fn sinc(y: C) -> C {
     let pi = std::f64::consts::PI;
-    // sin(pi y) / (pi y), with its limit at 0.
-    let sinc = |y: C| {
-        if y.norm() < 1e-6 {
-            C::new(1.0, 0.0) - (y * pi).powi(2) / 6.0
-        } else {
-            (y * pi).sin() / (y * pi)
-        }
-    };
-    let one = C::new(1.0, 0.0);
+    if y.norm() < 1e-6 {
+        C::new(1.0, 0.0) - (y * pi).powi(2) / 6.0
+    } else {
+        (y * pi).sin() / (y * pi)
+    }
+}
+
+/// The band limit and the sample integration of [`Filter::Band`] at the
+/// complex frequencies `l df + i fi`: the taper [`crate::band`] at the real
+/// frequencies, as `seis.greens.hspec96` applies it, times the spectrum of
+/// the mean over the preceding sample interval, `exp(-i pi x) sinc(x)` with
+/// `x = (l df + i fi) dt`. That mean is exact at the complex frequencies, so
+/// once the damping is undone, the running sum of the samples times `dt` is
+/// the integral of the band-limited impulse response up to each sample:
+/// point samples of the step response.
+fn band(nf: usize, df: f64, fi: f64, dt: f64, max_frequency: f64) -> Vec<C> {
     (0..nf)
         .map(|l| {
-            // The spectrum is exp(-i pi x) sinc(x) / (1 - x²), x = f tau;
-            // near x = 1 sinc(x) / (1 - x) is sinc(1 - x) / x.
-            let x = C::new(df * l as f64, fi) * tau;
-            let s = if (x - one).norm() < 0.5 {
-                sinc(one - x) / (x * (one + x))
-            } else {
-                sinc(x) / (one - x * x)
-            };
-            (C::new(0.0, -pi) * x).exp() * s
+            let x = C::new(df * l as f64, fi) * dt;
+            let mean = (C::new(0.0, -std::f64::consts::PI) * x).exp() * sinc(x);
+            mean * crate::band(df * l as f64, max_frequency)
         })
         .collect()
 }
@@ -108,19 +110,19 @@ pub(crate) fn traces(
     let (nf, df, fi) = (freq.nf, freq.df, freq.fi);
     let nr = spectra.nr;
     let pi2 = std::f64::consts::TAU;
-    let wvf = if w.legacy {
-        legacy_wavelet(nf, df, w.tau)
-    } else {
-        wavelet(nf, df, fi, w.tau)
+    let wvf = match w.filter {
+        Filter::Wavelet(tau) => legacy_wavelet(nf, df, tau),
+        Filter::Band(fmax) => band(nf, df, fi, w.dt, fmax),
     };
+    let nt = freq.nt;
     let mut planner = RealFftPlanner::<f64>::new();
-    let fft = planner.plan_fft_inverse(2 * nf);
+    let fft = planner.plan_fft_inverse(2 * nt);
     let omi = pi2 * fi;
     let one = |c: usize, ir: usize| -> Vec<f64> {
         let (source, component, factor) = BASIS[c];
         let spectrum = &spectra.spectrum[(source * 3 + component) * nr + ir];
         let shift = w.starts[ir];
-        let mut cy: Vec<C> = Vec::with_capacity(nf + 1);
+        let mut cy: Vec<C> = Vec::with_capacity(nt + 1);
         for (lf, (&g, &wv)) in spectrum.iter().zip(&wvf).enumerate() {
             let f = lf as f64 * df;
             let mut v = g;
@@ -134,7 +136,7 @@ pub(crate) fn traces(
         // counts with its real part (QSEIS's complex transform keeps only
         // the real part of the result).
         cy[0].im = 0.0;
-        cy.push(C::new(0.0, 0.0));
+        cy.resize(nt + 1, C::new(0.0, 0.0));
         let mut out = fft.make_output_vec();
         let mut scratch = fft.make_scratch_vec();
         fft.process_with_scratch(&mut cy, &mut out, &mut scratch)

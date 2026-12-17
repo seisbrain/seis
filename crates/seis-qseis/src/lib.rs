@@ -24,11 +24,12 @@
 //! [`COMPONENTS`] for a unit step source (Heaviside at the origin time),
 //! in m per N·m (moment tensors) or m per N (forces). Z is up, R
 //! horizontal away from the source and T R turned 90° clockwise seen
-//! from above (ObsPy's `NE->RT`). The traces are band-limited by QSEIS's
-//! wavelet, a normalised squared half-sine of duration τ, which
-//! attenuates frequencies up to [`Output::max_frequency`]
-//! ([`MAX_FREQUENCY_TAU`]` / τ`) by less than 2 %, and made zero phase (the
-//! wavelet is centred on time zero).
+//! from above (ObsPy's `NE->RT`). The traces are point samples of a
+//! zero-phase response, flat to [`Output::max_frequency`] and tapered to
+//! zero at twice it by a half-cosine ([`band`]), as the other engines of
+//! `seis.greens` define it. With [`Params::legacy_qseis`] they are band-limited
+//! by QSEIS's wavelet instead, a normalised squared half-sine of duration
+//! τ.
 //!
 //! The work runs in parallel over frequencies and traces on the current
 //! rayon pool. Every value is computed by one task in a fixed order, so the
@@ -44,19 +45,43 @@ use thiserror::Error;
 
 pub use model::Model;
 
-/// The shortest wavelet, in samples. A shorter one does not vanish at the
-/// Nyquist frequency, where the spectrum is cut off, so the step responses
-/// ring at the Nyquist frequency long after the arrivals (with 2 samples
-/// the last sample of an explosion's trace is 8 % of its static
-/// displacement); at 4 samples the wavelet's first zero is the Nyquist
-/// frequency.
-pub const MIN_WAVELET_SAMPLES: f64 = 4.0;
-
 /// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
 /// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
-/// 0.98 there (and 0.5 at `fτ = 1`). [`Output::max_frequency`] is this
-/// over τ.
+/// 0.98 there (and 0.5 at `fτ = 1`). With [`Params::legacy_qseis`],
+/// [`Output::max_frequency`] is this over τ.
 pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
+
+/// The highest [`Params::max_frequency`], and its default, as a fraction
+/// of the sampling rate: half the Nyquist frequency, where the taper
+/// above it reaches the Nyquist frequency.
+pub const MAX_FREQUENCY_FRACTION: f64 = 0.25;
+
+/// The duration in samples of QSEIS's wavelet with
+/// [`Params::legacy_qseis`] when [`Params::wavelet_duration_samples`] is
+/// None.
+pub const LEGACY_WAVELET_SAMPLES: f64 = 4.0;
+
+/// The band limit of the traces at frequency `f` (Hz) for a flat band up
+/// to `max_frequency`: 1 up to it, then a half-cosine taper to zero at
+/// twice it, as `seis.greens.hspec96` applies it.
+pub fn band(f: f64, max_frequency: f64) -> f64 {
+    if f <= max_frequency {
+        1.0
+    } else if f >= 2.0 * max_frequency {
+        0.0
+    } else {
+        0.5 * (1.0 + (std::f64::consts::PI * (f - max_frequency) / max_frequency).cos())
+    }
+}
+
+/// The shortest time from a trace's first sample to its first P arrival,
+/// in periods of [`Output::max_frequency`] (not with
+/// [`Params::legacy_qseis`]). The band-limited response rings before each
+/// arrival, and the traces are the running sum of their velocity from the
+/// first sample: whatever rings before it is lost from every later
+/// sample, 28 % of a step at no lead, 6 % at half a period and 1.5 % at
+/// one (`tests::leads_of_a_period_keep_the_step`).
+pub const MIN_LEAD_PERIODS: f64 = 1.0;
 
 /// The basis components, in the order of [`Output::data`].
 ///
@@ -141,11 +166,15 @@ pub struct Params {
     /// homogeneous model), 2 without it but with the amplitude and wave
     /// form of a surface receiver corrected.
     pub filter_surface_effects: usize,
-    /// Duration τ of the wavelet (the anti-alias filter) in samples
-    /// (QSEIS's `wavelet_duration`), at least [`MIN_WAVELET_SAMPLES`]. It
-    /// attenuates frequencies below [`MAX_FREQUENCY_TAU`]` / τ` by less
-    /// than 2 %.
-    pub wavelet_duration_samples: f64,
+    /// The top of the flat band in Hz: the traces are tapered to zero at
+    /// twice it ([`band`]), so at most half the Nyquist frequency (the
+    /// default, if None; [`MAX_FREQUENCY_FRACTION`]). Not with
+    /// [`Params::legacy_qseis`].
+    pub max_frequency: Option<f64>,
+    /// Duration τ of QSEIS's wavelet in samples (QSEIS's
+    /// `wavelet_duration`), at least 1; [`LEGACY_WAVELET_SAMPLES`] if None.
+    /// With [`Params::legacy_qseis`] only.
+    pub wavelet_duration_samples: Option<f64>,
     /// Apply the earth-flattening transformation for a spherical
     /// Earth (QSEIS's `sw_flat_earth_transform`).
     pub flat_earth: bool,
@@ -153,10 +182,10 @@ pub struct Params {
     /// `vp_res`, `vs_res`, `ro_res`, there in percent): the most a value
     /// changes over a sublayer of a gradient layer.
     pub gradient_resolution: [f64; 3],
-    /// Evaluate the wavelet at real frequencies as QSEIS does, which
-    /// weights it by `exp(2 pi |fi| s)` at its time `s` once the damping
-    /// of the complex frequencies is undone; for comparisons with the
-    /// original only (PORTING.md).
+    /// Band-limit with QSEIS's wavelet at real frequencies, integrate with
+    /// its running sum and cut the near field as the original does, for
+    /// comparisons with it only (PORTING.md): no taper, no check of the
+    /// window start against the first arrival.
     pub legacy_qseis: bool,
 }
 
@@ -170,7 +199,8 @@ impl Default for Params {
             wavenumber_sampling: 10.0,
             aliasing_suppression: 0.1,
             filter_surface_effects: 0,
-            wavelet_duration_samples: 4.0,
+            max_frequency: None,
+            wavelet_duration_samples: None,
             flat_earth: false,
             gradient_resolution: [0.001; 3],
             legacy_qseis: false,
@@ -219,13 +249,31 @@ impl Params {
                 self.filter_surface_effects
             )));
         }
-        if !(self.wavelet_duration_samples.is_finite()
-            && self.wavelet_duration_samples >= MIN_WAVELET_SAMPLES)
-        {
-            return Err(invalid(format!(
-                "wavelet_duration_samples must be at least {MIN_WAVELET_SAMPLES}, got {}",
-                self.wavelet_duration_samples
-            )));
+        if let Some(f) = self.max_frequency {
+            if !(f.is_finite() && f > 0.0) {
+                return Err(invalid(format!(
+                    "max_frequency must be positive and finite, got {f}"
+                )));
+            }
+            if self.legacy_qseis {
+                return Err(invalid(
+                    "max_frequency does not apply with legacy_qseis, which band-limits with \
+                     QSEIS's wavelet: give wavelet_duration_samples",
+                ));
+            }
+        }
+        if let Some(w) = self.wavelet_duration_samples {
+            if !(w.is_finite() && w >= 1.0) {
+                return Err(invalid(format!(
+                    "wavelet_duration_samples must be at least 1, got {w}"
+                )));
+            }
+            if !self.legacy_qseis {
+                return Err(invalid(
+                    "wavelet_duration_samples applies only with legacy_qseis: give \
+                     max_frequency",
+                ));
+            }
         }
         if self
             .gradient_resolution
@@ -265,8 +313,9 @@ pub struct Output {
     pub static_: Array4<f64>,
     /// Sample interval in s.
     pub dt: f64,
-    /// The frequency (Hz) up to which the wavelet attenuates by less than
-    /// 2 %: [`MAX_FREQUENCY_TAU`] over its duration.
+    /// The top of the flat band (Hz); with [`Params::legacy_qseis`], the
+    /// frequency up to which QSEIS's wavelet attenuates by less than 2 %
+    /// ([`MAX_FREQUENCY_TAU`] over its duration).
     pub max_frequency: f64,
 }
 
@@ -362,6 +411,13 @@ pub fn compute_with_starts(
         components,
         sampling,
     )?;
+    // The first P arrivals the windows must start before (the original
+    // does not check).
+    let first = if params.legacy_qseis {
+        None
+    } else {
+        Some(model::PLayers::new(model, params)?)
+    };
     let (ns, nr, nd, nc, n) = (
         source_depths.len(),
         receiver_depths.len(),
@@ -389,6 +445,21 @@ pub fn compute_with_starts(
                     sorted.iter().map(|r| params.t_start + r * slw0).collect()
                 }
             };
+            if let Some(first) = &first {
+                let lead = MIN_LEAD_PERIODS / band_top(params, sampling.dt);
+                for (&r, &t) in sorted.iter().zip(&t0_run) {
+                    let tp = first.first_p(zs, zr, r);
+                    if t + lead > tp + 1e-9 * tp.abs().max(1.0) {
+                        return Err(invalid(format!(
+                            "a trace would start at {t:.3} s, less than {MIN_LEAD_PERIODS} / \
+                             max_frequency ({lead:.3} s) before its first P arrival at \
+                             {tp:.3} s (source depth {zs} m, receiver depth {zr} m, \
+                             distance {r} m): start it earlier, as the band-limited \
+                             response rings before the arrival"
+                        )));
+                    }
+                }
+            }
             let run = run(model, zs, zr, &sorted, t0_run, components, sampling, params)?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
@@ -417,8 +488,57 @@ pub fn compute_with_starts(
         t0,
         static_,
         dt: sampling.dt,
-        max_frequency: MAX_FREQUENCY_TAU / (params.wavelet_duration_samples * sampling.dt),
+        max_frequency: band_top(params, sampling.dt),
     })
+}
+
+/// The first P arrival (s after the origin time) of every source depth,
+/// receiver depth and distance (m) of `model`, `(source depth, receiver
+/// depth, distance)`: the arrival the windows of [`compute_with_starts`]
+/// must start before. Direct ray and head waves
+/// (`seis_greens::traveltime::first_p`) through the model's layers, its
+/// gradients cut into sublayers (at most 1 % apart), flattened with
+/// [`Params::flat_earth`].
+pub fn first_p_times(
+    model: &Model,
+    source_depths: &[f64],
+    receiver_depths: &[f64],
+    distances: &[f64],
+    params: &Params,
+) -> Result<Array3<f64>> {
+    params.validate()?;
+    for (name, v) in [
+        ("source_depths", source_depths),
+        ("receiver_depths", receiver_depths),
+        ("distances", distances),
+    ] {
+        if v.iter().any(|z| !(z.is_finite() && *z >= 0.0)) {
+            return Err(invalid(format!("{name} must be finite and >= 0 (m)")));
+        }
+    }
+    let first = model::PLayers::new(model, params)?;
+    first.check_depths(source_depths.iter().chain(receiver_depths))?;
+    let mut out = Array3::zeros((source_depths.len(), receiver_depths.len(), distances.len()));
+    for ((is, ir, id), t) in out.indexed_iter_mut() {
+        *t = first.first_p(source_depths[is], receiver_depths[ir], distances[id]);
+    }
+    Ok(out)
+}
+
+/// The legacy wavelet's duration in samples.
+fn wavelet_samples(params: &Params) -> f64 {
+    params
+        .wavelet_duration_samples
+        .unwrap_or(LEGACY_WAVELET_SAMPLES)
+}
+
+/// The top of the flat band (Hz) of traces sampled at `dt`.
+fn band_top(params: &Params, dt: f64) -> f64 {
+    if params.legacy_qseis {
+        MAX_FREQUENCY_TAU / (wavelet_samples(params) * dt)
+    } else {
+        params.max_frequency.unwrap_or(MAX_FREQUENCY_FRACTION / dt)
+    }
 }
 
 fn check_request(
@@ -478,12 +598,30 @@ fn check_request(
             limit: MAX_SAMPLES,
         });
     }
-    let tau = params.wavelet_duration_samples * sampling.dt;
-    if tau > sampling.dt * (sampling.n - 1) as f64 {
-        return Err(invalid(format!(
-            "the wavelet ({tau} s) is longer than the window ({} s)",
-            sampling.dt * (sampling.n - 1) as f64
-        )));
+    let window = sampling.dt * (sampling.n - 1) as f64;
+    if params.legacy_qseis {
+        let tau = wavelet_samples(params) * sampling.dt;
+        if tau > window {
+            return Err(invalid(format!(
+                "the wavelet ({tau} s) is longer than the window ({window} s)"
+            )));
+        }
+    } else {
+        let fmax = band_top(params, sampling.dt);
+        let highest = MAX_FREQUENCY_FRACTION / sampling.dt;
+        if fmax > highest * (1.0 + 1e-9) {
+            return Err(invalid(format!(
+                "max_frequency must be at most half the Nyquist frequency ({highest} Hz): \
+                 the taper above it reaches twice it"
+            )));
+        }
+        let df = 1.0 / (sampling.n.next_power_of_two() as f64 * sampling.dt);
+        if fmax < df {
+            return Err(invalid(format!(
+                "max_frequency must be at least one frequency step ({df:.3e} Hz, the \
+                 inverse of the window): raise it or lengthen the traces"
+            )));
+        }
     }
     let values = [
         source_depths.len(),
@@ -533,16 +671,28 @@ fn run(
     params: &Params,
 ) -> Result<Run> {
     let twindow = sampling.dt * (sampling.n - 1) as f64;
-    let nf = sampling.n.next_power_of_two() / 2;
-    let df = 1.0 / (2.0 * nf as f64 * sampling.dt);
+    let nt = sampling.n.next_power_of_two() / 2;
+    let df = 1.0 / (2.0 * nt as f64 * sampling.dt);
     let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * twindow);
-    // Zero phase: each trace is QSEIS's trace started half a wavelet
-    // later, less half a sample, so that the wavelet is centred on time
-    // zero and the integration of the impulse response (QSEIS's running
-    // sum, which reaches half a sample past each sample) ends at the
-    // sample.
-    let tau = params.wavelet_duration_samples * sampling.dt;
-    let shift = 0.5 * (tau - sampling.dt);
+    let fmax = band_top(params, sampling.dt);
+    // QSEIS computes every frequency below the Nyquist frequency; the band
+    // ends at twice max_frequency.
+    let nf = if params.legacy_qseis {
+        nt
+    } else {
+        ((2.0 * fmax / df + 1e-9).floor() as usize + 1).min(nt)
+    };
+    // Legacy zero phase: each trace is QSEIS's trace started half a
+    // wavelet later, less half a sample, so that the wavelet is centred on
+    // time zero and QSEIS's running sum (which reaches half a sample past
+    // each sample) ends at the sample. The band limit is zero phase and
+    // the integration exact without a shift.
+    let tau = wavelet_samples(params) * sampling.dt;
+    let shift = if params.legacy_qseis {
+        0.5 * (tau - sampling.dt)
+    } else {
+        0.0
+    };
     let t0_shifted: Vec<f64> = t0.iter().map(|t| t + shift).collect();
     let structure = model::Structure::new(
         model,
@@ -554,25 +704,9 @@ fn run(
         sampling.dt,
         params,
     )?;
-    // The traces are integrated from the start of the window, so an
-    // arrival before it would be lost and offset every sample.
-    // TODO(first-p): check against the first P arrival of the shared
-    // `seis_greens::traveltime::first_p` (direct ray and head waves above
-    // and below, fast lids included) once hspec96's PR #29 moves it into
-    // `crates/seis-greens`; the straight path only catches starts that
-    // are certainly late.
-    for (r, t) in distances.iter().zip(&t0) {
-        let latest = structure.straight_p_time(*r);
-        if *t > latest {
-            return Err(invalid(format!(
-                "the window at distance {r} m starts at {t} s, after the P wave from \
-                 source depth {zs} m to receiver depth {zr} m arrives (by {latest:.3} s \
-                 along the straight path); start it earlier"
-            )));
-        }
-    }
     let freq = wvint::Frequencies {
         nf,
+        nt,
         df,
         fi,
         full_wave: params.full_wave(),
@@ -585,8 +719,11 @@ fn run(
             dt: sampling.dt,
             n: sampling.n,
             starts: t0.iter().map(|t| t + shift).collect(),
-            tau,
-            legacy: params.legacy_qseis,
+            filter: if params.legacy_qseis {
+                fftinv::Filter::Wavelet(tau)
+            } else {
+                fftinv::Filter::Band(fmax)
+            },
         },
         components,
     );

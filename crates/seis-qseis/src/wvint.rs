@@ -10,8 +10,11 @@ use crate::{MAX_BESSEL_VALUES, MAX_WAVENUMBER_SCAN, Params, QseisError, Result};
 
 /// The frequency sampling of a run.
 pub(crate) struct Frequencies {
-    /// Number of frequencies, half the FFT length.
+    /// Number of frequencies computed, from 0: up to the top of the band
+    /// (at most `nt`).
     pub nf: usize,
+    /// Half the FFT length.
+    pub nt: usize,
     pub df: f64,
     /// Imaginary part of the frequency (Hz, negative): the damping of the
     /// complex-frequency technique.
@@ -124,8 +127,24 @@ pub(crate) fn integrate(
     let fcut = nf as f64 * df;
     let zdis = (s.zr - s.zs).abs();
     let thickness: f64 = s.hp[..s.lp - 1].iter().sum();
-    let dk = pi / (params.wavenumber_sampling * r[nr - 1]).max(3.0 * thickness);
-    let r0 = (cmax / (0.1 * fcut)).max(1.0 / (200.0 * dk));
+    // The wavenumber sum repeats the source every 2π/dk. QSEIS sets that
+    // from the largest distance; the rewrite from the largest
+    // source-receiver distance, which keeps the repeated static field small
+    // when the depths differ by more than the distances (PORTING.md).
+    let span = if params.legacy_qseis {
+        r[nr - 1]
+    } else {
+        r[nr - 1].hypot(zdis)
+    };
+    let dk = pi / (params.wavenumber_sampling * span).max(3.0 * thickness);
+    // The Gaussian taper of the evanescent wavenumbers, exp(-(k r0 / 2)²),
+    // smooths the near and static field over r0 / 2. QSEIS takes ten
+    // wavelengths at the Nyquist frequency, made for a wavelet far below
+    // it; one keeps the near field of a band that reaches half of it, and
+    // a narrower band does not widen it (PORTING.md).
+    let nyquist = freq.nt as f64 * df;
+    let wavelengths = if params.legacy_qseis { 10.0 } else { 1.0 };
+    let r0 = (wavelengths * cmax / nyquist).max(1.0 / (200.0 * dk));
 
     let (kcut1, kcut2, lf1) = if freq.full_wave {
         let m = Medium::new(s, 0.0, fi);

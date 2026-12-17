@@ -12,6 +12,7 @@ libm = "0.2"
 ndarray.workspace = true
 rayon.workspace = true
 realfft.workspace = true
+seis-greens = { path = "../seis-greens" }
 thiserror.workspace = true
 
 [dev-dependencies]

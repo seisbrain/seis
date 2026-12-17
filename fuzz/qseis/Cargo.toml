@@ -32,3 +32,10 @@ path = "fuzz_targets/compute.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "first_p"
+path = "fuzz_targets/first_p.rs"
+test = false
+doc = false
+bench = false

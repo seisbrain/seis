@@ -47,6 +47,10 @@ impl Bytes<'_> {
             }
             w
         };
+        // Mostly consistent band controls; the others are cheap errors.
+        let legacy_qseis = self.bool();
+        let wavelet_duration_samples = (legacy_qseis && self.bool()).then(|| self.f64(0.5, 10.0));
+        let max_frequency = (!legacy_qseis && self.bool()).then(|| self.f64(0.0, 5.0));
         Params {
             t_start: self.f64(-5.0, 5.0),
             t_reduce: if self.bool() {
@@ -59,10 +63,11 @@ impl Bytes<'_> {
             wavenumber_sampling: self.f64(1.0, 4.0),
             aliasing_suppression: self.f64(0.0, 1.0),
             filter_surface_effects: self.below(4),
-            wavelet_duration_samples: self.f64(1.5, 10.0),
+            max_frequency,
+            wavelet_duration_samples,
             flat_earth: self.bool(),
             gradient_resolution: std::array::from_fn(|_| self.f64(0.01, 0.2)),
-            legacy_qseis: self.bool(),
+            legacy_qseis,
         }
     }
 

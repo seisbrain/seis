@@ -16,9 +16,9 @@ use numpy::{Ix1, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_qseis::{
-    COMPONENTS, MAX_BESSEL_VALUES, MAX_FREQUENCY_TAU, MAX_OUTPUT_VALUES, MAX_SAMPLES,
-    MAX_SPECTRUM_VALUES, MAX_SUBLAYERS, MAX_WAVENUMBER_SCAN, MIN_WAVELET_SAMPLES, Model, Params,
-    Sampling, component_indices,
+    COMPONENTS, LEGACY_WAVELET_SAMPLES, MAX_BESSEL_VALUES, MAX_FREQUENCY_FRACTION,
+    MAX_FREQUENCY_TAU, MAX_OUTPUT_VALUES, MAX_SAMPLES, MAX_SPECTRUM_VALUES, MAX_SUBLAYERS,
+    MAX_WAVENUMBER_SCAN, MIN_LEAD_PERIODS, Model, Params, Sampling, component_indices,
 };
 
 use crate::common::settings::{apply, dump};
@@ -26,8 +26,8 @@ use crate::common::{Addresses, array_arg, columns, detach, functions, settings, 
 
 settings! { Params {
     t_start, t_reduce, sw_algorithm, slowness_window, wavenumber_sampling,
-    aliasing_suppression, filter_surface_effects, wavelet_duration_samples, flat_earth,
-    gradient_resolution, legacy_qseis,
+    aliasing_suppression, filter_surface_effects, max_frequency, wavelet_duration_samples,
+    flat_earth, gradient_resolution, legacy_qseis,
 } }
 
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params> {
@@ -150,8 +150,59 @@ fn compute_py<'py>(
     Ok(out)
 }
 
+/// The first P arrival (s after the origin time) of every source depth,
+/// receiver depth and distance (``seis_qseis::first_p_times``): the model
+/// and points as for ``compute``; returns a float64 array ``(source depth,
+/// receiver depth, distance)``.
+#[pyfunction]
+#[pyo3(signature = (model, source_depths, receiver_depths, distances, layers=true, **params))]
+fn first_p_times<'py>(
+    py: Python<'py>,
+    model: Vec<Bound<'py, PyAny>>,
+    source_depths: &Bound<'py, PyAny>,
+    receiver_depths: &Bound<'py, PyAny>,
+    distances: &Bound<'py, PyAny>,
+    layers: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
+    let p = self::params(params, "first_p_times")?;
+    if model.len() != MODEL.len() {
+        return Err(value_error(format!(
+            "model must be {} arrays ({}), got {}",
+            MODEL.len(),
+            MODEL.join(", "),
+            model.len()
+        )));
+    }
+    let model_arrays: Vec<PyReadonlyArray<'py, f64, Ix1>> = model
+        .iter()
+        .zip(MODEL)
+        .map(|(m, name)| array_arg(m, name))
+        .collect::<PyResult<_>>()?;
+    let point_arrays: Vec<PyReadonlyArray<'py, f64, Ix1>> =
+        [source_depths, receiver_depths, distances]
+            .into_iter()
+            .zip(POINTS)
+            .map(|(m, name)| array_arg(m, name))
+            .collect::<PyResult<_>>()?;
+    let model_views: Vec<_> = model_arrays.iter().map(|m| m.as_array()).collect();
+    let point_views: Vec<_> = point_arrays.iter().map(|m| m.as_array()).collect();
+    let out = detach(py, || {
+        let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
+        let model = if layers {
+            Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
+        } else {
+            Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
+        }?;
+        let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
+        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p)
+    })?
+    .map_err(value_error)?;
+    Ok(numpy::IntoPyArray::into_pyarray(out, py))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; compute_py, check_params);
+    functions!(m; compute_py, first_p_times, check_params);
     let py = m.py();
     m.add("DEFAULTS", dump(py, &Params::default())?)?;
     m.add("COMPONENTS", COMPONENTS.to_vec())?;
@@ -164,6 +215,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     limits.set_item("max_output_values", MAX_OUTPUT_VALUES)?;
     m.add("LIMITS", limits)?;
     m.add("MAX_FREQUENCY_TAU", MAX_FREQUENCY_TAU)?;
-    m.add("MIN_WAVELET_SAMPLES", MIN_WAVELET_SAMPLES)?;
+    m.add("MAX_FREQUENCY_FRACTION", MAX_FREQUENCY_FRACTION)?;
+    m.add("MIN_LEAD_PERIODS", MIN_LEAD_PERIODS)?;
+    m.add("LEGACY_WAVELET_SAMPLES", LEGACY_WAVELET_SAMPLES)?;
     Ok(())
 }

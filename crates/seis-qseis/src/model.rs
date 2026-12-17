@@ -179,6 +179,103 @@ fn flatten(z: f64) -> f64 {
     EARTH_RADIUS * (EARTH_RADIUS / (EARTH_RADIUS - z)).ln()
 }
 
+/// The nodes of a model as QSEIS computes with them: a fluid keeps a small
+/// S velocity, and with the flat-earth transformation depths, velocities
+/// and densities are flattened.
+struct Nodes {
+    h: Vec<f64>,
+    vp: Vec<f64>,
+    vs: Vec<f64>,
+    ro: Vec<f64>,
+}
+
+fn flat_depths() -> QseisError {
+    invalid("with flat_earth, depths must be less than half the Earth's radius")
+}
+
+fn nodes(model: &Model, params: &Params) -> Result<Nodes> {
+    let n = model.depth.len();
+    let mut h = model.depth.clone();
+    let mut vp = model.vp.clone();
+    let mut ro = model.density.clone();
+    // A fluid keeps a small S velocity (qsgetinp).
+    let mut vs: Vec<f64> = (0..n)
+        .map(|i| {
+            if model.vs[i] <= VS_VP_MIN * vp[i] {
+                0.9 * VS_VP_MIN * vp[i]
+            } else {
+                model.vs[i]
+            }
+        })
+        .collect();
+    if params.flat_earth {
+        if h[n - 1] >= 0.5 * EARTH_RADIUS {
+            return Err(flat_depths());
+        }
+        for i in 0..n {
+            let rr = EARTH_RADIUS - h[i];
+            h[i] = flatten(h[i]);
+            vp[i] *= EARTH_RADIUS / rr;
+            vs[i] *= EARTH_RADIUS / rr;
+            ro[i] *= (rr / EARTH_RADIUS).powi(NDENS);
+        }
+    }
+    Ok(Nodes { h, vp, vs, ro })
+}
+
+/// The P velocities of a model as homogeneous layers, for its first P
+/// arrivals: its gradients cut into sublayers at most 1 % apart (or as
+/// finely as `gradient_resolution` asks), flattened with `flat_earth`.
+pub(crate) struct PLayers {
+    top: Vec<f64>,
+    vp: Vec<f64>,
+    flat_earth: bool,
+}
+
+impl PLayers {
+    pub(crate) fn new(model: &Model, params: &Params) -> Result<Self> {
+        let Nodes { h, vp, vs, ro } = nodes(model, params)?;
+        let coarse = Params {
+            gradient_resolution: params.gradient_resolution.map(|r| r.max(0.01)),
+            ..*params
+        };
+        let sub = sublayers(
+            &h,
+            &vp,
+            &vs,
+            &ro,
+            &model.qp,
+            &model.qs,
+            f64::INFINITY,
+            &coarse,
+        )?;
+        Ok(Self {
+            top: sub.z,
+            vp: sub.vp,
+            flat_earth: params.flat_earth,
+        })
+    }
+
+    /// Refuse depths that cannot be flattened.
+    pub(crate) fn check_depths<'a>(&self, depths: impl IntoIterator<Item = &'a f64>) -> Result<()> {
+        if self.flat_earth && depths.into_iter().any(|z| *z >= 0.5 * EARTH_RADIUS) {
+            return Err(flat_depths());
+        }
+        Ok(())
+    }
+
+    /// The first P arrival (s) from source depth `zs` to receiver depth
+    /// `zr` at distance `r` (m).
+    pub(crate) fn first_p(&self, zs: f64, zr: f64, r: f64) -> f64 {
+        let (zs, zr) = if self.flat_earth {
+            (flatten(zs), flatten(zr))
+        } else {
+            (zs, zr)
+        };
+        seis_greens::traveltime::first_p(&self.top, &self.vp, zs, zr, r)
+    }
+}
+
 impl Structure {
     /// The layers of a run with source depth `zs` and receiver depth `zr`
     /// (m from the free surface), distances `r` (increasing) whose
@@ -195,37 +292,14 @@ impl Structure {
         dt: f64,
         params: &Params,
     ) -> Result<Self> {
-        let n = model.depth.len();
-        let mut h = model.depth.clone();
-        let mut vp = model.vp.clone();
-        let mut ro = model.density.clone();
-        // A fluid keeps a small S velocity (qsgetinp).
-        let mut vs: Vec<f64> = (0..n)
-            .map(|i| {
-                if model.vs[i] <= VS_VP_MIN * vp[i] {
-                    0.9 * VS_VP_MIN * vp[i]
-                } else {
-                    model.vs[i]
-                }
-            })
-            .collect();
+        let Nodes { h, vp, vs, ro } = nodes(model, params)?;
         let (mut zs, mut zr) = (zs, zr);
         if params.flat_earth {
-            let deepest = h[n - 1].max(zs).max(zr);
-            if deepest >= 0.5 * EARTH_RADIUS {
-                return Err(invalid(
-                    "with flat_earth, depths must be less than half the Earth's radius",
-                ));
+            if zs.max(zr) >= 0.5 * EARTH_RADIUS {
+                return Err(flat_depths());
             }
             zs = flatten(zs);
             zr = flatten(zr);
-            for i in 0..n {
-                let rr = EARTH_RADIUS - h[i];
-                h[i] = flatten(h[i]);
-                vp[i] *= EARTH_RADIUS / rr;
-                vs[i] *= EARTH_RADIUS / rr;
-                ro[i] *= (rr / EARTH_RADIUS).powi(NDENS);
-            }
         }
         let fcut = 0.5 / dt;
         let sub = sublayers(&h, &vp, &vs, &ro, &model.qp, &model.qs, fcut, params)?;
@@ -252,40 +326,6 @@ impl Structure {
             ));
         }
         Ok(s)
-    }
-
-    /// The P travel time (s) along the straight line from the source to a
-    /// receiver at distance `r` (in the flattened model with
-    /// `flat_earth`). A path, so no earlier than the first arrival.
-    pub(crate) fn straight_p_time(&self, r: f64) -> f64 {
-        let sub = &self.sub;
-        let n = sub.z.len();
-        let (top, bottom) = (self.zs.min(self.zr), self.zs.max(self.zr));
-        // The sublayer below depth z, and the slowness at an interface:
-        // of the faster side.
-        let below = |z: f64| sub.z.iter().rposition(|&t| t <= z).unwrap_or(0);
-        if bottom - top <= 0.0 {
-            let i = below(top);
-            let mut v = sub.vp[i];
-            if i > 0 && sub.z[i] == top {
-                v = v.max(sub.vp[i - 1]);
-            }
-            return r / v;
-        }
-        let mut slowness_depth = 0.0;
-        for i in below(top)..n {
-            let lo = sub.z[i].max(top);
-            let hi = if i + 1 < n {
-                sub.z[i + 1]
-            } else {
-                f64::INFINITY
-            }
-            .min(bottom);
-            if hi > lo {
-                slowness_depth += (hi - lo) / sub.vp[i];
-            }
-        }
-        slowness_depth * r.hypot(bottom - top) / (bottom - top)
     }
 
     /// Cut the model below the deepest layer whose reflection arrives

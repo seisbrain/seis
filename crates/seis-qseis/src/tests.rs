@@ -36,29 +36,94 @@ fn near(t: f64, a: f64, b: f64) -> f64 {
     0.5 * (t * t - a * a)
 }
 
-/// The near-field term convolved with the wavelet.
-fn near_smooth(t: f64, a: f64, b: f64, tau: f64) -> f64 {
-    let m = 400;
-    let ds = tau / m as f64;
-    (0..m)
-        .map(|i| {
-            let s = -0.5 * tau + (i as f64 + 0.5) * ds;
-            near(t - s, a, b) * wavelet(s, tau) * ds
-        })
-        .sum()
+/// The impulse response of [`band`] for a flat band to `fmax`: a raised
+/// cosine of roll-off 1/3 about 1.5 `fmax`.
+fn band_impulse(t: f64, fmax: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    // (the removable singularities at 2 fmax t = ±1, nudged)
+    let mut x = 2.0 * fmax * t;
+    if (x.abs() - 1.0).abs() < 1e-7 {
+        x *= 1.0 + 2e-7;
+    }
+    let t = x / (2.0 * fmax);
+    let y = 3.0 * fmax * t;
+    let sinc = if y == 0.0 {
+        1.0
+    } else {
+        (pi * y).sin() / (pi * y)
+    };
+    3.0 * fmax * sinc * (pi * fmax * t).cos() / (1.0 - x * x)
+}
+
+/// How the expected traces are smoothed.
+#[derive(Clone, Copy)]
+enum Smoothing {
+    /// QSEIS's wavelet of this duration (s), centred on zero.
+    Wavelet(f64),
+    /// The band limit, flat to this frequency (Hz).
+    Band(f64),
+}
+
+/// The smoothed near-field term, step and impulse at `t` for P and S
+/// arrivals `a` and `b`: `(near, step at a, step at b, impulse at a,
+/// impulse at b)`.
+fn time_functions(t: f64, a: f64, b: f64, smoothing: Smoothing) -> [f64; 5] {
+    match smoothing {
+        Smoothing::Wavelet(tau) => {
+            let m = 400;
+            let ds = tau / m as f64;
+            let nf = (0..m)
+                .map(|i| {
+                    let s = -0.5 * tau + (i as f64 + 0.5) * ds;
+                    near(t - s, a, b) * wavelet(s, tau) * ds
+                })
+                .sum();
+            [
+                nf,
+                wavelet_step(t - a, tau),
+                wavelet_step(t - b, tau),
+                wavelet(t - a, tau),
+                wavelet(t - b, tau),
+            ]
+        }
+        Smoothing::Band(fmax) => {
+            // midpoint quadrature over 40 periods each side
+            let (half, m) = (40.0 / fmax, 8000);
+            let ds = 2.0 * half / m as f64;
+            let mut out = [
+                0.0,
+                0.0,
+                0.0,
+                band_impulse(t - a, fmax),
+                band_impulse(t - b, fmax),
+            ];
+            for i in 0..m {
+                let s = -half + (i as f64 + 0.5) * ds;
+                let w = band_impulse(s, fmax) * ds;
+                out[0] += near(t - s, a, b) * w;
+                out[1] += if t - s > a { w } else { 0.0 };
+                out[2] += if t - s > b { w } else { 0.0 };
+            }
+            out
+        }
+    }
 }
 
 /// Aki & Richards (2002) eqs. 4.23 and 4.29: the step-response
 /// displacement (x north, y east, z down) at `x` (m from the source) of
-/// the moment tensor `m` and the force `f`, smoothed by the wavelet.
-fn whole_space(x: [f64; 3], m: [[f64; 3]; 3], f: [f64; 3], t: f64, tau: f64) -> [f64; 3] {
+/// the moment tensor `m` and the force `f`, smoothed.
+fn whole_space(
+    x: [f64; 3],
+    m: [[f64; 3]; 3],
+    f: [f64; 3],
+    t: f64,
+    smoothing: Smoothing,
+) -> [f64; 3] {
     let r = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
     let g = [x[0] / r, x[1] / r, x[2] / r];
     let d = |i: usize, j: usize| if i == j { 1.0 } else { 0.0 };
     let (ta, tb) = (r / VP, r / VS);
-    let nf = near_smooth(t, ta, tb, tau);
-    let (hp, hs) = (wavelet_step(t - ta, tau), wavelet_step(t - tb, tau));
-    let (dp, ds) = (wavelet(t - ta, tau), wavelet(t - tb, tau));
+    let [nf, hp, hs, dp, ds] = time_functions(t, ta, tb, smoothing);
     let c = 1.0 / (4.0 * std::f64::consts::PI * RHO);
     let mut u = [0.0; 3];
     for (n, un) in u.iter_mut().enumerate() {
@@ -101,7 +166,7 @@ fn whole_space(x: [f64; 3], m: [[f64; 3]; 3], f: [f64; 3], t: f64, tau: f64) -> 
 
 /// The expected basis trace `name` at distance `r` (north of the source)
 /// and `dz` (receiver below source, m), Z up.
-fn expected(name: &str, r: f64, dz: f64, t: f64, tau: f64) -> f64 {
+fn expected(name: &str, r: f64, dz: f64, t: f64, smoothing: Smoothing) -> f64 {
     let z = [[0.0; 3]; 3];
     let mut m = z;
     let mut f = [0.0; 3];
@@ -137,7 +202,7 @@ fn expected(name: &str, r: f64, dz: f64, t: f64, tau: f64) -> f64 {
         "HF" => f[0] = 1.0,
         _ => unreachable!(),
     }
-    let u = whole_space([r, 0.0, dz], m, f, t, tau);
+    let u = whole_space([r, 0.0, dz], m, f, t, smoothing);
     match name.as_bytes()[0] {
         b'Z' => -u[2],
         b'R' => u[0],
@@ -145,60 +210,113 @@ fn expected(name: &str, r: f64, dz: f64, t: f64, tau: f64) -> f64 {
     }
 }
 
-/// QSEIS without its free surface in a homogeneous model is the whole
-/// space: every basis trace matches Aki & Richards' step response, which
-/// checks the signs, the units (m per N·m and per N) and the time of the
-/// zero-phase samples.
-///
-/// Tolerance 4 % of each trace's peak, with the default wavenumber
-/// sampling. QSEIS approximates in three ways that this geometry keeps
-/// small: the wavenumber sampling repeats the source at a distance 2π/dk,
-/// whose slowly decaying static field (1/R for a force) reaches the
-/// receiver (QSEIS's usual `wavenumber_sampling` 2.5 errs by up to 20 %
-/// on the forces at 8 km); the Gaussian taper of high wavenumbers,
-/// exp(-(k r0 / 2)²), smooths the field over r0 / 2 (here 0.35 km; about
-/// 1.7 % of the static field at 6.7 km); and the samples of a short
-/// wavelet are band-limited at Nyquist (hence a wavelet of 10 samples).
-#[test]
-fn whole_space_basis() {
-    let params = Params {
-        filter_surface_effects: 1,
-        wavelet_duration_samples: 10.0,
-        ..Params::default()
-    };
-    let (dt, n) = (0.01, 600);
-    let tau = params.wavelet_duration_samples * dt;
+/// The largest difference of every basis trace from the whole-space
+/// solution, relative to the trace's peak, for source and receiver depths
+/// `pairs`, distances `r` and sampling `dt`, `n`.
+fn whole_space_errors(
+    params: &Params,
+    smoothing: Smoothing,
+    pairs: &[(f64, f64)],
+    r: &[f64],
+    dt: f64,
+    n: usize,
+) -> Vec<(String, f64)> {
     let all: Vec<usize> = (0..15).collect();
-    for (zs, zr) in [(10000.0, 4000.0), (4000.0, 10000.0)] {
-        let r = [3000.0, 8000.0];
+    let mut errors = vec![];
+    for &(zs, zr) in pairs {
         let out = compute(
             &homogeneous(),
             &[zs],
             &[zr],
-            &r,
+            r,
             &all,
             Sampling { dt, n },
-            &params,
+            params,
         )
         .unwrap();
         for (ir, &ri) in r.iter().enumerate() {
             for (ic, name) in COMPONENTS.iter().enumerate() {
+                let t0 = out.t0[[0, 0, ir]];
                 let want: Vec<f64> = (0..n)
-                    .map(|k| expected(name, ri, zr - zs, out.t0[[0, 0, ir]] + k as f64 * dt, tau))
+                    .map(|k| expected(name, ri, zr - zs, t0 + k as f64 * dt, smoothing))
                     .collect();
                 let got = out.data.slice(ndarray::s![0, 0, ir, ic, ..]);
-                let peak = want.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
                 assert!(got.iter().all(|v| v.is_finite()), "{name}");
+                let peak = want.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
                 let err = got
                     .iter()
                     .zip(&want)
                     .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
-                assert!(
-                    err < 0.04 * peak,
-                    "{name} at zs {zs}, zr {zr}, r {ri}: error {err:.3e} of peak {peak:.3e}"
-                );
+                errors.push((format!("{name} zs {zs} zr {zr} r {ri}"), err / peak));
             }
         }
+    }
+    errors
+}
+
+/// QSEIS without its free surface in a homogeneous model is the whole
+/// space: every sample of every basis trace matches Aki & Richards' step
+/// response, band limited, which checks the signs, the units (m per N·m
+/// and per N), the band limit and the time of the zero-phase samples. The
+/// default band reaches half the Nyquist frequency (4 samples per period
+/// at `max_frequency`), and nothing rings at the Nyquist frequency.
+///
+/// Tolerance 2 % of each trace's peak (1.7 % at most), with the default
+/// wavenumber sampling and band. QSEIS approximates in ways that this
+/// geometry keeps small: the wavenumber sampling repeats the source at a
+/// distance 2π/dk, whose slowly decaying static field (1/R for a force)
+/// reaches the receiver (QSEIS's usual `wavenumber_sampling` 2.5 errs by
+/// up to 20 % on the forces at 8 km); and the Gaussian taper of high
+/// wavenumbers, exp(-(k r0 / 2)²), smooths the near field over r0 / 2.
+#[test]
+fn whole_space_basis() {
+    let params = Params {
+        filter_surface_effects: 1,
+        ..Params::default()
+    };
+    let (dt, n) = (0.01, 600);
+    let errors = whole_space_errors(
+        &params,
+        Smoothing::Band(0.25 / dt),
+        &[(10000.0, 4000.0), (4000.0, 10000.0)],
+        &[3000.0, 8000.0],
+        dt,
+        n,
+    );
+    for (what, err) in errors {
+        assert!(err < 0.02, "{what}: {err:.4} of the peak");
+    }
+}
+
+#[test]
+fn band_is_flat_then_a_half_cosine() {
+    assert_eq!(crate::band(0.0, 2.0), 1.0);
+    assert_eq!(crate::band(2.0, 2.0), 1.0);
+    assert!((crate::band(3.0, 2.0) - 0.5).abs() < 1e-15);
+    assert_eq!(crate::band(4.0, 2.0), 0.0);
+    assert_eq!(crate::band(9.0, 2.0), 0.0);
+}
+
+/// The same with QSEIS's wavelet (`legacy_qseis`), 10 samples long.
+#[test]
+fn whole_space_basis_legacy() {
+    let params = Params {
+        filter_surface_effects: 1,
+        legacy_qseis: true,
+        wavelet_duration_samples: Some(10.0),
+        ..Params::default()
+    };
+    let (dt, n) = (0.01, 600);
+    let errors = whole_space_errors(
+        &params,
+        Smoothing::Wavelet(10.0 * dt),
+        &[(10000.0, 4000.0), (4000.0, 10000.0)],
+        &[3000.0, 8000.0],
+        dt,
+        n,
+    );
+    for (what, err) in errors {
+        assert!(err < 0.04, "{what}: {err:.4} of the peak");
     }
 }
 
@@ -263,10 +381,7 @@ fn distances_in_any_order() {
             swapped.data.slice(ndarray::s![.., .., 1 - i, .., ..])
         );
     }
-    assert_eq!(
-        sorted.max_frequency,
-        MAX_FREQUENCY_TAU / (4.0 * SAMPLING.dt)
-    );
+    assert_eq!(sorted.max_frequency, 0.25 / SAMPLING.dt);
     assert_eq!(sorted.dt, SAMPLING.dt);
 }
 
@@ -351,7 +466,7 @@ fn a_fluid_layer_and_gradients() {
 
 #[test]
 fn invalid_parameters() {
-    let cases: [(Params, &str); 12] = [
+    let cases: [(Params, &str); 15] = [
         (
             Params {
                 t_start: f64::NAN,
@@ -417,10 +532,33 @@ fn invalid_parameters() {
         ),
         (
             Params {
-                wavelet_duration_samples: 1.5,
+                wavelet_duration_samples: Some(0.5),
+                legacy_qseis: true,
                 ..Params::default()
             },
-            "wavelet_duration",
+            "wavelet_duration_samples must be at least 1",
+        ),
+        (
+            Params {
+                wavelet_duration_samples: Some(4.0),
+                ..Params::default()
+            },
+            "only with legacy_qseis",
+        ),
+        (
+            Params {
+                max_frequency: Some(0.0),
+                ..Params::default()
+            },
+            "max_frequency must be positive",
+        ),
+        (
+            Params {
+                max_frequency: Some(1.0),
+                legacy_qseis: true,
+                ..Params::default()
+            },
+            "does not apply with legacy_qseis",
         ),
         (
             Params {
@@ -607,7 +745,9 @@ fn invalid_requests() {
             &[0],
             Sampling { dt: 1e-3, n: 64 },
             &Params {
-                t_reduce: 6000.0,
+                // every trace starts before its P wave (0.354 s, 1430.56 s)
+                t_start: 0.2,
+                t_reduce: 7000.0,
                 wavenumber_sampling: 100.0,
                 ..params
             },
@@ -758,7 +898,9 @@ mod properties {
                 &[0.0, top], &[vp0, 7000.0], &[vs0, 4000.0], &[2000.0, 3000.0],
                 &[q, q], &[if vs0 > 0.0 { q } else { 0.0 }, q],
             ).unwrap();
-            let params = Params { filter_surface_effects: surface, sw_algorithm: sw, ..Params::default() };
+            let params = Params {
+                t_start: -1.0, filter_surface_effects: surface, sw_algorithm: sw, ..Params::default()
+            };
             let sampling = Sampling { dt: 0.2, n: 64 };
             let run = || compute(&model, &[zs], &[zr], &[r], &[0, 5, 11, 14], sampling, &params);
             match run() {
@@ -774,7 +916,7 @@ mod properties {
                     // buried receiver.
                     let m = e.to_string();
                     prop_assert!(
-                        ["fluid", "no wave", "after the P wave", "filter_surface_effects=2"]
+                        ["fluid", "no wave", "before its first P arrival", "filter_surface_effects=2"]
                             .iter()
                             .any(|s| m.contains(s)),
                         "{}",
@@ -804,41 +946,61 @@ fn max_frequency_tau_is_the_two_percent_point() {
     assert!((spectrum(1.0) - 0.5).abs() < 1e-8);
 }
 
-/// The static displacement of a transverse force in the whole space,
-/// for wavelets long against the window and strong damping: the wavelet
-/// at complex frequencies keeps it within the 2 % of the wavenumber
-/// approximations, where QSEIS's (`legacy_qseis`) overshoots by up to
-/// 170 % (Kelvin's solution, Aki & Richards 4.23 at late times).
+/// The static displacement of a transverse force in the whole space, for
+/// narrow bands and strong damping, within 2 % (1.5 % at most; Kelvin's
+/// solution, Aki & Richards 4.23 at late times). A filter applied at real
+/// frequencies to the damped spectra is weighted by the undamping, `h(t)
+/// exp(2π |fi| t)`, which changes its area by its curvature at zero
+/// frequency: none for the flat band, but QSEIS's wavelet (`legacy_qseis`)
+/// falls from zero frequency on, and overshoots by up to 90 % for 40
+/// samples.
 #[test]
-fn long_wavelets_keep_the_static_displacement() {
+fn narrow_bands_keep_the_static_displacement() {
     let model = homogeneous();
     let r = 10000.0;
     let thf = component_indices(&["THF"]).unwrap();
-    for (samples, supp) in [(4.0, 0.1), (20.0, 0.1), (40.0, 0.1), (40.0, 0.01)] {
-        let run = |legacy| {
-            let params = Params {
-                filter_surface_effects: 1,
-                wavenumber_sampling: 40.0,
-                wavelet_duration_samples: samples,
-                aliasing_suppression: supp,
-                legacy_qseis: legacy,
-                ..Params::default()
-            };
-            let out = compute(
-                &model,
-                &[5000.0],
-                &[0.0],
-                &[r],
-                &thf,
-                Sampling { dt: 0.1, n: 101 },
-                &params,
-            )
-            .unwrap();
-            out.static_[[0, 0, 0, 0]] / expected("THF", r, -5000.0, 10.0, 0.4)
+    let run = |params: Params, smoothing: Smoothing| {
+        // (from 5 s before the origin, a lead of 1 / max_frequency)
+        let params = Params {
+            t_start: -5.0,
+            filter_surface_effects: 1,
+            wavenumber_sampling: 40.0,
+            ..params
         };
-        let (fixed, legacy) = (run(false), run(true));
-        assert!((fixed - 1.0).abs() < 0.05, "{samples} {supp}: {fixed}");
-        assert!(legacy > fixed, "{samples} {supp}: {legacy} {fixed}");
+        let out = compute(
+            &model,
+            &[5000.0],
+            &[0.0],
+            &[r],
+            &thf,
+            Sampling { dt: 0.1, n: 151 },
+            &params,
+        )
+        .unwrap();
+        out.static_[[0, 0, 0, 0]] / expected("THF", r, -5000.0, 10.0, smoothing)
+    };
+    for (fmax, supp) in [(2.5, 0.1), (0.5, 0.1), (0.25, 0.1), (0.25, 0.01)] {
+        let band = run(
+            Params {
+                max_frequency: Some(fmax),
+                aliasing_suppression: supp,
+                ..Params::default()
+            },
+            Smoothing::Band(fmax),
+        );
+        assert!((band - 1.0).abs() < 0.02, "{fmax} {supp}: {band}");
+    }
+    for (samples, supp, over) in [(20.0, 0.1, 1.2), (40.0, 0.1, 1.4), (40.0, 0.01, 1.8)] {
+        let legacy = run(
+            Params {
+                wavelet_duration_samples: Some(samples),
+                aliasing_suppression: supp,
+                legacy_qseis: true,
+                ..Params::default()
+            },
+            Smoothing::Wavelet(samples * 0.1),
+        );
+        assert!(legacy > over, "{samples} {supp}: {legacy}");
     }
 }
 
@@ -944,12 +1106,83 @@ fn windows_must_hold_the_first_arrival() {
     let err = message(run(0.0, 11, 5000.0).unwrap_err());
     assert!(err.contains("no wave arrives"), "{err}");
     assert!(run(0.0, 300, 5000.0).is_ok());
-    // Starting after the P wave along the straight path (1.67 s, 1.86 s).
-    for zr in [5000.0, 0.0] {
-        let err = message(run(1.9, 300, zr).unwrap_err());
-        assert!(err.contains("after the P wave"), "{err}");
+    // Starting after the P wave (1.67 s, 1.86 s), or less than a period of
+    // max_frequency (0.04 s) before it.
+    for (t_start, zr) in [(1.9, 5000.0), (1.9, 0.0), (1.65, 5000.0)] {
+        let err = message(run(t_start, 300, zr).unwrap_err());
+        assert!(err.contains("before its first P arrival"), "{err}");
     }
     assert!(run(1.6, 300, 5000.0).is_ok());
+}
+
+/// Under a fast lid the first arrival is the head wave along its bottom,
+/// earlier than the direct wave: a window starting between the two is
+/// refused, one before both is not.
+#[test]
+fn windows_start_before_head_waves_under_a_fast_lid() {
+    let model = Model::from_layers(
+        &[0.0, 2000.0],
+        &[7500.0, 5000.0],
+        &[4300.0, 2900.0],
+        &[3000.0, 2700.0],
+        &[500.0, 500.0],
+        &[250.0, 250.0],
+    )
+    .unwrap();
+    let (zs, zr, r) = (6000.0, 6000.0, 40000.0);
+    let direct = r / 5000.0;
+    let first = first_p_times(&model, &[zs], &[zr], &[r], &Params::default()).unwrap()[[0, 0, 0]];
+    // down 4 km to the lid and back at 5 km/s, 40 - 2 × 4 tan(θ) km at 7.5
+    let c = (1.0 / 5000.0_f64.powi(2) - 1.0 / 7500.0_f64.powi(2)).sqrt();
+    assert!(
+        (first - (r / 7500.0 + 2.0 * 4000.0 * c)).abs() < 1e-9,
+        "{first}"
+    );
+    assert!(first < direct - 1.0);
+    let run = |t_start: f64| {
+        let params = Params {
+            t_start,
+            ..Params::default()
+        };
+        compute(
+            &model,
+            &[zs],
+            &[zr],
+            &[r],
+            &[0],
+            Sampling { dt: 0.05, n: 400 },
+            &params,
+        )
+    };
+    let err = message(run(0.5 * (first + direct)).unwrap_err());
+    assert!(err.contains("before its first P arrival"), "{err}");
+    assert!(run(first - 1.0).is_ok());
+    // QSEIS itself does not check.
+    let legacy = Params {
+        t_start: 0.5 * (first + direct),
+        legacy_qseis: true,
+        ..Params::default()
+    };
+    assert!(
+        compute(
+            &model,
+            &[zs],
+            &[zr],
+            &[r],
+            &[0],
+            Sampling { dt: 0.05, n: 400 },
+            &legacy
+        )
+        .is_ok()
+    );
+    let flat = Params {
+        flat_earth: true,
+        ..Params::default()
+    };
+    let err = first_p_times(&model, &[4e6], &[0.0], &[r], &flat).unwrap_err();
+    assert!(message(err).contains("half the Earth's radius"));
+    let err = first_p_times(&model, &[-1.0], &[0.0], &[r], &flat).unwrap_err();
+    assert!(message(err).contains("source_depths"));
 }
 
 #[test]
@@ -967,11 +1200,20 @@ fn far_and_large_requests() {
     let big = compute(&m, &depths, &depths, &[1e4], &all, SAMPLING, &p).unwrap_err();
     assert!(matches!(big, QseisError::TooLarge { what, .. } if what.contains("output")));
     let wavelet = Params {
-        wavelet_duration_samples: 200.0,
+        wavelet_duration_samples: Some(200.0),
+        legacy_qseis: true,
         ..p
     };
     let err = compute(&m, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &wavelet).unwrap_err();
     assert!(message(err).contains("longer than the window"));
+    for (fmax, want) in [(2.6, "half the Nyquist"), (0.05, "one frequency step")] {
+        let band = Params {
+            max_frequency: Some(fmax),
+            ..p
+        };
+        let err = compute(&m, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &band).unwrap_err();
+        assert!(message(err).contains(want), "{fmax}");
+    }
 }
 
 /// A window long after the origin with strong damping overflows the
@@ -979,7 +1221,8 @@ fn far_and_large_requests() {
 #[test]
 fn overflowing_windows_fail() {
     let params = Params {
-        t_reduce: 6000.0,
+        t_start: -5.0,
+        t_reduce: 7000.0,
         aliasing_suppression: 1e-6,
         wavenumber_sampling: 1.0,
         ..Params::default()
@@ -1062,4 +1305,96 @@ fn a_start_per_trace() {
     )
     .unwrap_err();
     assert!(message(err).contains("not both"));
+}
+
+/// A trace starting a period of `max_frequency` before its first P arrival
+/// keeps the step within 1.5 % (moment tensors in the whole space, where
+/// the forces' statics are off by the periodic sources); a shorter lead is
+/// refused, as the running sum would lose what rings before the window
+/// (28 % of the step at no lead, 6 % at half a period).
+#[test]
+fn leads_of_a_period_keep_the_step() {
+    let fmax = 5.0;
+    let params = Params {
+        filter_surface_effects: 1,
+        max_frequency: Some(fmax),
+        ..Params::default()
+    };
+    let (dt, n) = (0.05, 400);
+    let (zs, zr) = (6000.0, 4000.0);
+    let r = [8000.0, 15000.0];
+    let moments: Vec<usize> = (0..10).collect();
+    let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params).unwrap();
+    let run = |lead: f64| {
+        let starts = tp.mapv(|t| t - lead);
+        compute_with_starts(
+            &homogeneous(),
+            &[zs],
+            &[zr],
+            &r,
+            &moments,
+            Sampling { dt, n },
+            Some(starts.view()),
+            &params,
+        )
+    };
+    let out = run(MIN_LEAD_PERIODS / fmax).unwrap();
+    for (ir, &ri) in r.iter().enumerate() {
+        for (ic, name) in COMPONENTS[..10].iter().enumerate() {
+            let t0 = out.t0[[0, 0, ir]];
+            let want: Vec<f64> = (0..n)
+                .map(|k| expected(name, ri, zr - zs, t0 + k as f64 * dt, Smoothing::Band(fmax)))
+                .collect();
+            let got = out.data.slice(ndarray::s![0, 0, ir, ic, ..]);
+            let peak = want.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
+            let err = got
+                .iter()
+                .zip(&want)
+                .fold(0.0_f64, |a, (g, w)| a.max((g - w).abs()));
+            assert!(err < 0.015 * peak, "{name} {ri}: {:.4}", err / peak);
+        }
+    }
+    let err = message(run(0.9 / fmax).unwrap_err());
+    assert!(
+        err.contains("less than 1 / max_frequency (0.200 s)"),
+        "{err}"
+    );
+}
+
+/// The wavenumber sum repeats the source every 2π/dk; with dk from the
+/// largest source-receiver distance, not the largest distance, an
+/// explosion 10 km below receivers 4 km away keeps its static
+/// displacement within 1 % (QSEIS's dk, `legacy_qseis`: 11 % low).
+#[test]
+fn deep_sources_under_near_receivers_keep_the_static() {
+    let fmax = 5.0;
+    let (zs, zr, r) = (10000.0, 0.0, [4000.0]);
+    let ex = component_indices(&["ZEX"]).unwrap();
+    let run = |legacy: bool| {
+        let params = Params {
+            filter_surface_effects: 1,
+            legacy_qseis: legacy,
+            ..Params::default()
+        };
+        let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params).unwrap();
+        let starts = tp.mapv(|t| t - 4.0 / fmax);
+        let (dt, n) = (0.25 / fmax, 201);
+        let out = compute_with_starts(
+            &homogeneous(),
+            &[zs],
+            &[zr],
+            &r,
+            &ex,
+            Sampling { dt, n },
+            Some(starts.view()),
+            &params,
+        )
+        .unwrap();
+        let end = out.t0[[0, 0, 0]] + (n - 1) as f64 * dt;
+        out.static_[[0, 0, 0, 0]] / expected("ZEX", r[0], zr - zs, end, Smoothing::Band(fmax))
+    };
+    let ours = run(false);
+    assert!((ours - 1.0).abs() < 0.01, "{ours}");
+    let legacy = run(true);
+    assert!(legacy < 0.92, "{legacy}");
 }

@@ -542,3 +542,25 @@ fn a_phase_has_any_number_of_arrivals() {
     assert!(rows.len() > 100, "{}", rows.len());
     assert!(rows.iter().all(|r| r.time.is_finite()));
 }
+
+/// A model that would need millions of slowness layers (depths in m read
+/// as km, a planet of 1e99 km: found by fuzzing, it filled memory) is an
+/// error, quickly; the bundled ones need a few hundred.
+#[test]
+fn huge_models_are_refused() {
+    for radius in [6.371e6, 2.2e99] {
+        let p = Profile {
+            depth: vec![0.0, radius],
+            vp: vec![4.0, 4.0],
+            vs: vec![2.3, 2.3],
+            ..Profile::default()
+        };
+        let err = Model::from_profile("huge", &p).unwrap_err();
+        assert!(err.to_string().contains("slowness layers"), "{err}");
+    }
+    for name in ["iasp91", "ak135", "prem"] {
+        let m = builtin(name).unwrap();
+        let n = m.tau.s_mod.layers(seis_taup::Wave::P).len();
+        assert!(n < seis_taup::slowness::MAX_LAYERS / 50, "{name}: {n}");
+    }
+}

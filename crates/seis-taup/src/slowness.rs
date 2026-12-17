@@ -274,6 +274,22 @@ impl View {
     }
 }
 
+/// Most slowness layers of one wave: the sampling of the bundled models
+/// has a few hundred; a model that needs more (depths in m read as km, a
+/// planet of 1e99 km) is refused instead of filling memory.
+pub const MAX_LAYERS: usize = 100_000;
+
+/// An error when sampling would need more than [`MAX_LAYERS`] layers.
+fn check_layer_count(n: f64) -> Result<()> {
+    if n > MAX_LAYERS as f64 {
+        return slowness_err(format!(
+            "sampling the model needs more than {MAX_LAYERS} slowness layers: check its \
+             depths (km) and velocities (km/s)"
+        ));
+    }
+    Ok(())
+}
+
 /// The sampling parameters of a slowness model (TauP's `taup.create`
 /// properties).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -759,6 +775,7 @@ impl SlownessModel {
     /// wave that are the same layer (fluids). Returns the in-place writes
     /// numpy makes before it builds the new arrays.
     fn add_slowness(&mut self, p: f64, wave: Wave) -> Result<Vec<Write>> {
+        check_layer_count(self.p_layers.len().max(self.s_layers.len()) as f64 + 1.0)?;
         let other_wave = if wave.is_p() { Wave::S } else { Wave::P };
         let (this_gen, other_gen) = match wave {
             Wave::P => (self.p_gen, self.s_gen),
@@ -906,6 +923,7 @@ impl SlownessModel {
                 if !(diff.abs() > max) {
                     continue;
                 }
+                check_layer_count(self.layers(wave).len() as f64 + (diff.abs() / max).ceil())?;
                 let n = (diff.abs() / max).ceil() as i64;
                 let step = diff / n as f64;
                 for j in 1..n {
@@ -928,6 +946,7 @@ impl SlownessModel {
                 if !(diff > max) {
                     continue;
                 }
+                check_layer_count(self.layers(wave).len() as f64 + (diff / max).ceil())?;
                 let n = (diff / max).ceil() as i64;
                 let step = diff / n as f64;
                 let mut slownesses = Vec::with_capacity(n as usize);

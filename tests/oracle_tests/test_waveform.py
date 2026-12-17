@@ -32,7 +32,8 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 * WCC: SeisDvv keeps whole-sample delays and seis refines them, so each
   delay differs by at most half a sample, and dv/v by at most the slope
   that half-sample changes can make, ``0.5 / fs * sum|x - mean(x)| /
-  sum((x - mean(x))^2)`` over the window lags ``x``.
+  sum((x - mean(x))^2)`` over the window lags ``x``; seis searches every
+  lag (``max_dvv=inf``), as SeisDvv does.
 * Stretching: SeisDvv refines the grid maximum on a cubic spline through
   five grid points, seis on the coefficient itself (golden section), so
   seis's dv/v correlates at least as well (checked with the coefficient
@@ -66,6 +67,17 @@ DATA = {
     "correlation": dict(
         dvv=[0.004, -0.002, 0.0, 0.01], noise=0.2, correlation=True, seed=3
     ),
+    # Noisy 1-7 Hz correlation functions on which WCC over every lag skips
+    # a cycle (one current trace).
+    "skipping": dict(
+        dvv=[-0.005],
+        freqmin=1.0,
+        freqmax=7.0,
+        duration=20.0,
+        noise=0.6,
+        correlation=True,
+        seed=7,
+    ),
 }
 
 #: The measurements: (method, dataset, keywords).
@@ -85,6 +97,7 @@ CASES = [
     ("wcc", "coda", dict(window_length=10.0, window_step=5.0)),
     ("wcc", "noisy-coda", dict(window_length=6.0)),
     ("wcc", "correlation", dict(side="both", window_length=10.0, window_step=5.0)),
+    ("wcc", "skipping", dict(lag_window=(2.0, 10.0), side="both", window_length=4.0)),
     # Lag windows that end on the traces' last sample.
     ("mwcs", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
     ("wcc", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
@@ -94,9 +107,10 @@ CASES = [
     ("dtw", "correlation", dict(side="acausal", max_dvv=0.03)),
 ]
 
-#: Keywords common to the cases of a method: the band, and no MWCS window
+#: Keywords common to the cases of a method: the band, no MWCS window
 #: selection (SeisDvv's selection drops a window only when it fails all
-#: three tests, a bug seis fixes; see PORTING.md).
+#: three tests, a bug seis fixes; see PORTING.md) and WCC's search over
+#: every lag, as SeisDvv's.
 COMMON = {
     "stretching": dict(freqmin=0.5, freqmax=2.0),
     "mwcs": dict(
@@ -106,14 +120,16 @@ COMMON = {
         max_delay_error=np.inf,
         max_dvv=np.inf,
     ),
-    "wcc": {},
+    "wcc": dict(max_dvv=np.inf),
     "dtw": {},
 }
 
 
 def _arrays(label):
     reference, current = examples.make_dvv_pair(sampling_rate=FS, **DATA[label])
-    start = -80.0 if DATA[label].get("correlation") else 0.0
+    start = (
+        -DATA[label].get("duration", 80.0) if DATA[label].get("correlation") else 0.0
+    )
     return reference.data, np.array([tr.data for tr in current]), start
 
 
@@ -222,6 +238,22 @@ def test_wcc_matches_seisdvv_to_half_a_sample(oracle, k):
     x = ours["window_lag"]
     bound = half * np.abs(x - x.mean()).sum() / ((x - x.mean()) ** 2).sum()
     assert np.abs(ours["dvv"] - theirs["dvv"][:, 0]).max() <= bound + 1e-12
+
+
+def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
+    # Over every lag, both skip a cycle in a window and get the sign of dv/v
+    # wrong; seis's search bound (PORTING.md, "WCC search bound") recovers it.
+    k = next(k for k in _cases("wcc") if CASES[k][1] == "skipping")
+    theirs = oracle[k]
+    truth = DATA["skipping"]["dvv"][0]
+    assert theirs["dvv"][0, 0] > 0.01
+    expected = -truth * theirs["window_lag"][0]  # later arrivals: positive
+    assert np.abs(theirs["delay"][0] - expected).max() > 0.5
+    _, reference, current, start, params = _case(k)
+    bounded = wf.wcc_arrays(
+        reference, current, FS, start_lag=start, **{**params, "max_dvv": 0.02}
+    )
+    assert bounded["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 
 def _stretched_cc(reference, current, lag, samples, e):

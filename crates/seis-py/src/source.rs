@@ -528,6 +528,119 @@ fn elementwise<'py, const N: usize>(
     Ok(out.into_pyarray(py))
 }
 
+/// The decomposition of moment tensors (rows of ``Mrr, Mtt, Mpp, Mrt,
+/// Mrp, Mtp``, N·m): a dict of columns, NaN for a zero or non-finite
+/// tensor.
+#[pyfunction]
+fn decompose_moment_tensors<'py>(
+    py: Python<'py>,
+    moment_tensor: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use rayon::prelude::*;
+    use seis_source::tensor::decompose;
+    let arr = array_arg::<f64, Ix2>(moment_tensor, "moment_tensor")?;
+    let v = view(&arr, "moment_tensor")?;
+    if v.ncols() != 6 {
+        return Err(value_error(format!(
+            "moment_tensor must have 6 columns (Mrr, Mtt, Mpp, Mrt, Mrp, Mtp), not {}",
+            v.ncols()
+        )));
+    }
+    let n = crate::common::limit("moment_tensor", v.nrows(), MAX_ROWS)?;
+    let rows: Vec<[f64; 20]> = detach(py, || {
+        (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let m: [f64; 6] = std::array::from_fn(|k| v[[i, k]]);
+                decompose(&m).map_or([f64::NAN; 20], |d| {
+                    let [p1, p2] = d.planes;
+                    let [t, p, b] = d.axes;
+                    [
+                        d.scalar_moment,
+                        d.moment_magnitude,
+                        d.iso,
+                        d.clvd,
+                        d.double_couple,
+                        p1.strike,
+                        p1.dip,
+                        p1.rake,
+                        p2.strike,
+                        p2.dip,
+                        p2.rake,
+                        t.azimuth,
+                        t.plunge,
+                        t.length,
+                        p.azimuth,
+                        p.plunge,
+                        p.length,
+                        b.azimuth,
+                        b.plunge,
+                        b.length,
+                    ]
+                })
+            })
+            .collect()
+    })?;
+    const NAMES: [&str; 20] = [
+        "scalar_moment",
+        "moment_magnitude",
+        "iso",
+        "clvd",
+        "double_couple",
+        "strike_1",
+        "dip_1",
+        "rake_1",
+        "strike_2",
+        "dip_2",
+        "rake_2",
+        "t_azimuth",
+        "t_plunge",
+        "t_length",
+        "p_azimuth",
+        "p_plunge",
+        "p_length",
+        "n_azimuth",
+        "n_plunge",
+        "n_length",
+    ];
+    let out = Columns::new(py);
+    for (k, name) in NAMES.into_iter().enumerate() {
+        out.put(name, rows.iter().map(|r| r[k]).collect::<Vec<f64>>())?;
+    }
+    Ok(out.into_dict())
+}
+
+/// Moment tensors (rows of ``Mrr..Mtp``, N·m) of double couples:
+/// ``strike``, ``dip``, ``rake`` (degrees) and ``scalar_moment`` (N·m),
+/// broadcast.
+#[pyfunction]
+fn double_couple_tensors<'py>(
+    py: Python<'py>,
+    strike: &Bound<'py, PyAny>,
+    dip: &Bound<'py, PyAny>,
+    rake: &Bound<'py, PyAny>,
+    scalar_moment: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use seis_source::tensor::tensor_from_plane;
+    let inputs = [
+        (strike, "strike"),
+        (dip, "dip"),
+        (rake, "rake"),
+        (scalar_moment, "scalar_moment"),
+    ];
+    let out = Columns::new(py);
+    for (k, name) in ["mrr", "mtt", "mpp", "mrt", "mrp", "mtp"]
+        .into_iter()
+        .enumerate()
+    {
+        let col = elementwise(py, inputs, move |[s, d, r, m]| {
+            tensor_from_plane(s, d, r, m)[k]
+        })?;
+        out.put_value(name, col)?;
+    }
+    Ok(out.into_dict())
+}
+
 /// Moment magnitude of seismic moments (N·m), IASPEI (2013).
 #[pyfunction]
 fn moment_magnitude<'py>(
@@ -666,6 +779,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         spectra, fit_spectra, summarize, peaks, horizontals, wood_anderson, local_magnitudes,
         moment_magnitude, seismic_moment, energy_magnitude, source_magnitude, local_magnitude,
         radiation_pattern, check_spectra_params, check_fit_params, check_local_params,
+        decompose_moment_tensors, double_couple_tensors,
     );
     let py = m.py();
     m.add("DEFAULTS", defaults(py)?)?;

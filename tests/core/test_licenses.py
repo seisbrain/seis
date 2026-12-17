@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # deleted or renamed file fails here instead of silently leaving the glob.
 REQUIRED = [
     "LICENSE",
+    "THIRD_PARTY_LICENSES.txt",
     "crates/seis-octo/LICENSE-PYOCTO",
     "crates/seis-pick/LICENSE-FILTERPICKER",
     "crates/seis-waveform/LICENSE-NUMPY",

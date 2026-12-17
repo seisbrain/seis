@@ -14,7 +14,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(st, "classic", sta=0.5, lta=10.0)` | |
 | Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
 | Slowness | s/m | keywords and arrays | | |
-| Density | kg/m³ | keywords | `source.source_parameters(..., density=2700.0)` | |
+| Density | kg/m³ | keywords | `source.fit_spectra(..., density=2700.0)` | |
 | Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
 | Energy | J | radiated energy | | `seis.source.energy_magnitude` |
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
@@ -162,7 +162,7 @@ This section applies from the first release of `seis.greens`, which is not in se
 | Rule | Example |
 |---|---|
 | A stored trace is displacement for a step source: m per N·m of moment (m per N for a force) | |
-| Basis components for layered models: `ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX` (strike-slip, dip-slip, 45° dip-slip, explosion) and the forces `ZVF RVF ZHF RHF THF` | |
+| Basis components for layered models: `ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX` (vertical strike-slip, vertical dip-slip, 45° dip-slip, explosion) and the forces `ZVF RVF ZHF RHF THF` | |
 | Components ZRT as [above](#components-and-polarity): Z up, R away from the source, T 90° clockwise from R seen from above | |
 | 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
 | 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame | |

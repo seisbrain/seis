@@ -33,8 +33,9 @@ Kinds and missing values ("no value" is NaN):
     the input's unchanged objects.
 
 Units are QuakeML's: depths and elevations in metres, epicentral distances
-in degrees, horizontal slowness in s/degree, angles in degrees (takeoff from the downward vertical, azimuth
-clockwise from north), uncertainties in the unit of their value.
+in degrees, horizontal slowness in s/degree, angles in degrees (takeoff
+from the downward vertical, azimuth clockwise from north), uncertainties
+in the unit of their value.
 """
 
 from __future__ import annotations

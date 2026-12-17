@@ -143,7 +143,8 @@ def associate_arrays(
     dict of numpy.ndarray
         Columns per event (in time order): ``time`` (s, on the scale of
         ``pick_time``), ``x``, ``y`` (m, as ``station_x`` and ``station_y``),
-        ``z`` (m below the datum, as ``station_z``) and ``n_picks``; per assignment (grouped by event):
+        ``z`` (m below the datum, as ``station_z``) and ``n_picks``; per
+        assignment (grouped by event):
         ``assignment_event``, ``assignment_pick`` (pick row) and
         ``assignment_residual`` (s, observed minus predicted). A pick belongs
         to at most a few events (``max_pick_overlap``), usually one.

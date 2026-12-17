@@ -271,8 +271,9 @@ def relocate_arrays(
     ----------
     events : dict
         ``id`` (int64), ``time`` (s since 1970-01-01 UTC), ``latitude``,
-        ``longitude``, ``depth`` (m below sea level), and optionally ``magnitude``, ``horizontal_error``,
-        ``depth_error`` (m) and ``rms`` (s).
+        ``longitude``, ``depth`` (m below sea level), and optionally
+        ``magnitude``, ``horizontal_error``, ``depth_error`` (m) and ``rms``
+        (s).
     stations : dict
         ``latitude``, ``longitude`` and ``elevation`` (m above sea level; stations
         below the top of ``velocity_model`` are put on it).
@@ -332,9 +333,9 @@ def relocate_arrays(
     dict
         Tables (dicts of arrays): ``events`` (one row per input event: ``status``, see
         `STATUS`; ``cluster``; the new ``latitude``, ``longitude``,
-        ``depth`` (m below sea level) and ``time`` (s since 1970-01-01 UTC); offsets ``x``,
-        ``y``, ``z`` (m east, north and down from the cluster centroid) and their
-        initial values; errors ``x_error``, ``y_error``, ``z_error`` (m) and
+        ``depth`` (m below sea level) and ``time`` (s since 1970-01-01
+        UTC); offsets ``x``, ``y``, ``z`` (m east, north and down from the
+        cluster centroid) and their initial values; errors ``x_error``, ``y_error``, ``z_error`` (m) and
         ``time_error`` (s), each 1.96 standard deviations (the half-width of a
         95 % interval); the numbers of differential times used and their RMS
         residuals (s); NaN for events not relocated), ``clusters`` (one row per cluster,

@@ -82,7 +82,7 @@ class Model:
 
 
 @pytest.fixture
-def seisbench(monkeypatch):
+def fake_seisbench(monkeypatch):
     """A SeisBench module for `pick()` and `characteristic()` to find."""
     module = types.SimpleNamespace(__version__="0.13.0")
     monkeypatch.setitem(sys.modules, "seisbench", module)
@@ -205,7 +205,7 @@ def test_annotations(stream):
         seisbench.annotations(plain[0])
 
 
-def test_characteristic(seisbench, stream):
+def test_characteristic(fake_seisbench, stream):
     model = Model()
     cf = seisbench.characteristic(model, stream, batch_size=4, overlap=100)
     ((name, given, kwargs),) = model.calls
@@ -220,7 +220,7 @@ def test_characteristic(seisbench, stream):
         seisbench.characteristic(model, stream[0])
 
 
-def test_pick(seisbench, stream):
+def test_pick(fake_seisbench, stream):
     model = Model(picks=sample_picks())
     picks = seisbench.pick(model, stream, P_threshold=0.2, S_threshold=0.1)
     ((name, given, kwargs),) = model.calls
@@ -230,7 +230,7 @@ def test_pick(seisbench, stream):
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), expected.drop(columns=NEW))
 
 
-def test_pick_without_picks(seisbench, stream):
+def test_pick_without_picks(fake_seisbench, stream):
     with pytest.raises(ValueError, match="Model gives no picks; for detections"):
         seisbench.pick(Model(detections=[]), stream)
 

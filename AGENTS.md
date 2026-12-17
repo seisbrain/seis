@@ -102,7 +102,7 @@ Never put porting, Rust/pyo3 or speed details, oracle comparisons, tolerances, F
 
 ## Imports in docs and examples
 
-Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts import every seis module the same way, with the same alias everywhere, and call through it (`hypo.locate(...)`), never `from seis.<program> import ...` or `seis.<program>.<function>(...)`. Prose that names a module or function keeps the full name (`seis.locate.hypoinverse.locate`). Library code and tests may import as they need.
+Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts import every seis module the same way, with the same alias everywhere, and call through it (`hypo.locate(...)`), never `from seis.<program> import <function>` or `seis.<program>.<function>(...)`. Prose that names a module or function keeps the full name (`seis.locate.hypoinverse.locate`). Library code and tests may import as they need.
 
 Setup that a reader needs to run the next visible block (example data, files) goes in a folded cell (`#| code-fold: true` with a `#| code-summary:` such as "Setup: example data"), never in a hidden one (`#| echo: false`): folded cells are visible, so they follow these import rules. Where an example needs files, link them for download (`docs/user_guide/data/<program>/`, copied into the built site) or write them in a folded cell. Only build plumbing (changing into a data directory) and pure plotting or styling may be hidden.
 

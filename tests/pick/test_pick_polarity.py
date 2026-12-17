@@ -65,15 +65,15 @@ def catalog_of(stream, at=2000, uncertainty=None):
     """One event with a P pick at sample ``at`` of each trace."""
     event = obspy.core.event.Event()
     for tr in stream:
-        pick = obspy.core.event.Pick(
+        p = obspy.core.event.Pick(
             time=tr.stats.starttime + at / RATE,
             waveform_id=obspy.core.event.WaveformStreamID(
                 tr.stats.network, tr.stats.station, "", "HHZ"
             ),
             phase_hint="P",
         )
-        pick.time_errors.uncertainty = uncertainty
-        event.picks.append(pick)
+        p.time_errors.uncertainty = uncertainty
+        event.picks.append(p)
     return obspy.Catalog([event])
 
 

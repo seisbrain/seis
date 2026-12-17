@@ -165,7 +165,7 @@ Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM
 
 ## Import aliases
 
-Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). The alias is the module's own name, except the short names of the programs and `wf`, and `sio`, which keeps `seis.io` from hiding the standard library's `io`. Variables take other names (`for p in event.picks`, `inv` for an inventory), and SeisBench's own modules are imported by name (`import seisbench.models as sbm`) so that `seisbench` is seis's module. `import seis.source.hash as hash` hides the builtin `hash`.
+Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). The alias is the module's own name, except the short names of the programs, `wf`, `aw` (`seis.core.warnings`) and `sio`, which keeps `seis.io` from hiding the standard library's `io`. Variables take other names (`for p in event.picks`, `inv` for an inventory), and SeisBench's own modules are imported by name (`import seisbench.models as sbm`) so that `seisbench` is seis's module. `import seis.source.hash as hash` hides the builtin `hash`.
 
 | Import | Module |
 |---|---|

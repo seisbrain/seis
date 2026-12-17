@@ -1,10 +1,12 @@
 """Every public method of seis's Trace and Stream, found by introspection,
 leaves its input unchanged (data bytes, masks, stats, the list of traces)
-and returns read-only data: seis objects are immutable."""
+and returns read-only data and frozen stats: seis objects are immutable."""
 
 from __future__ import annotations
 
+import copy
 import inspect
+import io
 import pickle
 import types
 import warnings
@@ -13,8 +15,11 @@ import matplotlib
 import numpy as np
 import obspy
 import pytest
+from obspy.core.trace import Stats
+from obspy.core.util import AttribDict
 
 import seis
+import seis.waveform as wf
 from seis.waveform import Stream, Trace
 
 matplotlib.use("Agg")
@@ -35,10 +40,21 @@ CHECKS = {"verify"}
 
 def example() -> Stream:
     """ObsPy's example stream as seis objects, without attached responses."""
-    st = seis.read()
+    st = obspy.read()
     for tr in st:
         del tr.stats.response
-    return st
+    return wf.from_obspy(st)
+
+
+def frozen(stats) -> bool:
+    """Whether setting a field of ``stats`` raises (and leaves it)."""
+    before = pickle.dumps(stats)
+    try:
+        stats.station = "CHANGED"
+    except TypeError as e:
+        assert "stats are immutable" in str(e) and "replace_stats(" in str(e)
+        return pickle.dumps(stats) == before
+    return False
 
 
 def calls(kind: str, obj, tmp_path) -> dict:
@@ -62,6 +78,7 @@ def calls(kind: str, obj, tmp_path) -> dict:
         "plot": ((), {"outfile": str(tmp_path / f"{kind}.png")}),
         "remove_response": ((inv,), {}),
         "remove_sensitivity": ((inv,), {}),
+        "replace_stats": ((), {"station": "NEW", "processing": ["a"]}),
         "resample": ((50.0,), {}),
         "simulate": ((), {"paz_remove": PAZ}),
         "slice": ((t0, t1), {}),
@@ -169,6 +186,8 @@ def test_every_public_method_leaves_its_input_unchanged(kind, tmp_path):
         for tr in got:
             assert isinstance(tr, Trace), (name, type(tr))
             assert not np.ma.getdata(tr.data).flags.writeable, name
+            assert frozen(tr.stats), name
+            assert not any(type(v) in (list, AttribDict) for v in tr.stats.values())
         if isinstance(result, obspy.Stream):
             assert isinstance(result, Stream), (name, type(result))
 
@@ -205,7 +224,9 @@ def test_list_edits_raise_like_a_tuple():
 def test_split_masked_and_views_keep_attributes():
     data = np.ma.masked_array(np.arange(10.0), mask=np.arange(10) % 4 == 3)
     tr = Trace(data, header={"sampling_rate": 1.0})
+    before = snapshot(tr)
     for out in (tr.split(), Stream([tr]).split()):
+        assert snapshot(tr) == before  # (ObsPy's split adds to its input's stats)
         assert type(out) is Stream and [t.stats.npts for t in out] == [3, 3, 2]
         assert all(type(t) is Trace and not t.data.flags.writeable for t in out)
         assert all(np.shares_memory(t.data, tr.data) for t in out)
@@ -311,9 +332,9 @@ def test_new_streams_have_their_own_headers():
     st = example()
     news = (st.reverse(), st.sort(), st.append(st[0]), st.copy(), st[:2], st + st)
     for out in (*news, st.select(component="Z")):
-        out[0].stats.station = "CHANGED"
+        assert frozen(out[0].stats)
         out[0].data = np.zeros(3)
-        assert not any(tr.stats.station == "CHANGED" for tr in st)
+        assert out[0].stats.npts == 3 and frozen(out[0].stats)
         assert all(tr.stats.npts == 3000 for tr in st)
 
 
@@ -322,3 +343,323 @@ def test_new_streams_have_their_own_attributes():
     st.extra = {"a": [1]}
     for out in (st.copy(), st.detrend(), st.reverse()):
         assert out.extra == st.extra and out.extra is not st.extra
+
+
+# --------------------------------------------------------------------------
+# frozen stats, replace_stats
+# --------------------------------------------------------------------------
+
+
+def nested() -> Trace:
+    """A seis trace whose stats hold a dict and a list."""
+    header = {"station": "A", "sac": {"a": 1, "b": [1, 2]}, "processing": ["x"]}
+    return Trace(np.arange(10.0), header=header)
+
+
+def test_every_way_of_assigning_stats_raises():
+    tr = nested()
+    st = Stream([tr])
+    before = snapshot(st)
+    stats = tr.stats
+    edits = [
+        ("setting 'station'", lambda: setattr(stats, "station", "X")),
+        ("setting 'station'", lambda: stats.__setitem__("station", "X")),
+        ("setting 'npts'", lambda: setattr(stats, "npts", 3)),
+        ("setting 'component'", lambda: setattr(stats, "component", "N")),
+        ("deleting 'station'", lambda: delattr(stats, "station")),
+        ("deleting 'sac'", lambda: stats.__delitem__("sac")),
+        ("update()", lambda: stats.update({"station": "X"})),
+        ("setdefault()", lambda: stats.setdefault("new", 1)),
+        ("pop()", lambda: stats.pop("station")),
+        ("popitem()", lambda: stats.popitem()),
+        ("clear()", lambda: stats.clear()),
+        ("setting 'a'", lambda: setattr(stats.sac, "a", 2)),
+        ("update()", lambda: stats.sac.update(a=2)),
+        ("append()", lambda: stats.sac.b.append(3)),
+        ("extend()", lambda: stats.processing.extend(["y"])),
+        ("__iadd__()", lambda: stats.processing.__iadd__(["y"])),
+        ("__setitem__()", lambda: stats.processing.__setitem__(0, "y")),
+        ("sort()", lambda: stats.processing.sort()),
+        ("tr.stats", lambda: setattr(tr, "stats", Stats())),
+        ("tr.meta", lambda: setattr(tr, "meta", Stats())),
+        ("tr.id", lambda: setattr(tr, "id", "A.B.C.D")),
+        ("del tr.stats", lambda: delattr(tr, "stats")),
+        ("del tr.data", lambda: delattr(tr, "data")),
+        ("setting 'station'", lambda: setattr(st[0].stats, "station", "X")),
+    ]
+    for what, edit in edits:
+        with pytest.raises(TypeError, match=r"seis trace.* immutable") as e:
+            edit()
+        assert what in str(e.value)
+        assert "replace_stats(" in str(e.value) or "del " in what
+    with pytest.raises(TypeError, match=r"replace_stats\(station=\.\.\.\)"):
+        stats["station"] = "X"
+    with pytest.raises(TypeError, match=r"replace_stats\(\.\.\.\)"):
+        stats.sac.a = 2  # a key of stats.sac is not a keyword
+    assert snapshot(st) == before and tr.stats is stats
+
+
+@pytest.mark.parametrize("kind", ["trace", "stream"])
+def test_replace_stats_shares_data_and_returns_frozen_stats(kind):
+    st = Stream([nested(), nested().replace_stats(station="B")])
+    obj = st if kind == "stream" else st[0]
+    before = snapshot(st)
+    start = st[0].stats.starttime + 10
+    out = obj.replace_stats(
+        network="XX", starttime=start, sampling_rate=4.0, sac={"c": [1]}, extra=5
+    )
+    assert snapshot(st) == before
+    ins = st if kind == "stream" else [obj]
+    outs = out if kind == "stream" else [out]
+    assert type(out) is type(obj) and len(outs) == len(ins)
+    for a, b in zip(outs, ins, strict=True):
+        assert (
+            type(a) is Trace and a.data is b.data and np.shares_memory(a.data, b.data)
+        )
+        assert not a.data.flags.writeable and frozen(a.stats)
+        assert (a.stats.network, a.stats.station) == ("XX", b.stats.station)
+        assert a.stats.starttime == start and a.stats.delta == 0.25
+        assert a.stats.endtime == start + 9 * 0.25 and a.stats.npts == 10
+        assert a.stats.extra == 5 and a.stats.processing == ["x"]
+        assert type(a.stats.sac) is not AttribDict and a.stats.sac == {"c": [1]}
+        with pytest.raises(TypeError, match="immutable"):
+            a.stats.sac.c.append(2)
+
+
+def test_replace_stats_checks_like_obspy():
+    tr = nested()
+    assert tr.replace_stats(component="N").stats.channel == "N"
+    assert tr.replace_stats(delta=0.5).stats.sampling_rate == 2.0
+    assert tr.replace_stats(delta=0.5, sampling_rate=2.0).stats.delta == 0.5
+    assert tr.replace_stats(npts=10).stats.npts == 10
+    with pytest.warns(UserWarning, match="must be of type"):
+        assert tr.replace_stats(station=12).stats.station == "12"
+    assert tr.replace_stats(npts="10").stats.npts == 10  # (cast, as in ObsPy)
+    still = tr.replace_stats(delta=0, sampling_rate=0)  # ObsPy's zero rate
+    assert still.stats.delta == still.stats.sampling_rate == 0
+    with pytest.raises(ValueError, match="npts: 11 is not the length of the data"):
+        tr.replace_stats(npts=11)
+    with pytest.raises(ValueError, match="disagree"):
+        tr.replace_stats(delta=0.5, sampling_rate=4.0)
+    # A trace whose npts already disagrees with its data cannot keep it.
+    odd = wf.from_obspy(obspy.Trace(np.arange(4.0), header={"npts": 8}))
+    assert odd.stats.npts == 8
+    with pytest.raises(ValueError, match="npts: 8 is not the length"):
+        odd.replace_stats(npts=8)
+    with pytest.raises(AttributeError, match="read only"):
+        tr.replace_stats(endtime=tr.stats.endtime + 1)
+    with pytest.raises(ValueError, match="Component must be set"):
+        tr.replace_stats(component="NE")
+    # A header-only trace keeps its length.
+    head = Trace(header={"npts": 300, "sampling_rate": 10.0})
+    out = head.replace_stats(station="H", npts=300)
+    assert out.stats.npts == 300 and out.stats.endtime == head.stats.endtime
+
+
+def test_replace_stats_keeps_subclasses_and_attributes():
+    class MyTrace(Trace):
+        pass
+
+    tr = MyTrace(np.arange(4.0))
+    tr.extra = {"a": [1]}
+    out = tr.replace_stats(station="S")
+    assert type(out) is MyTrace and out.extra == tr.extra and out.extra is not tr.extra
+
+
+@pytest.mark.parametrize("clone", [pickle.loads, copy.deepcopy, copy.copy])
+def test_pickles_and_copies_stay_frozen(clone):
+    tr = nested().filter("lowpass", freq=0.2)
+    for obj in (tr, Stream([tr])):
+        out = clone(pickle.dumps(obj)) if clone is pickle.loads else clone(obj)
+        new = out if isinstance(out, Trace) else out[0]
+        assert new == tr and frozen(new.stats)
+        with pytest.raises(TypeError, match="immutable"):
+            new.stats.sac.b.append(3)
+        with pytest.raises(TypeError, match="immutable"):
+            new.stats.processing.append("y")
+    assert frozen(tr.stats.copy()) and frozen(copy.deepcopy(tr.stats))
+
+
+def test_old_pickles_of_plain_stats_load_frozen():
+    plain = wf.to_obspy(nested())
+    state = {"stats": plain.stats, "data": plain.data}
+    tr = Trace.__new__(Trace)
+    tr.__setstate__(state)
+    assert frozen(tr.stats) and not tr.data.flags.writeable
+    plain.stats.sac.a = 5  # the state's stats are not frozen in place
+    assert tr.stats.sac.a == 1
+
+
+def test_obspy_conversions_and_read():
+    tr = nested()
+    back = wf.to_obspy(Stream([tr]))[0]
+    assert type(back.stats) is Stats and type(back.stats.sac) is AttribDict
+    assert type(back.stats.processing) is list and type(back.stats.sac.b) is list
+    back.stats.station = "B"
+    back.stats.sac.b.append(3)
+    back.stats.processing.append("y")
+    assert tr.stats.sac.b == [1, 2] and tr.stats.processing == ["x"]
+    # from_obspy, Trace() and Stream() freeze copies: the input stays mutable.
+    for new in (wf.from_obspy(back), Trace(back.data, header=back.stats)):
+        assert frozen(new.stats) and new.stats.sac.b == [1, 2, 3]
+    held = Stream([back])
+    assert frozen(held[0].stats)
+    back.stats.sac.b.append(4)
+    back.stats.processing.append("z")
+    assert held[0].stats.sac.b == [1, 2, 3]
+    assert all(frozen(tr.stats) for tr in seis.read())
+
+
+def test_assigning_data_gives_new_stats():
+    tr = nested()
+    tr.extra = 1
+    del tr.extra  # other attributes are not locked
+    stats = tr.stats
+    tr.data = np.arange(4.0)
+    assert stats.npts == 10 and tr.stats.npts == 4 and frozen(tr.stats)
+    assert tr.stats.endtime == tr.stats.starttime + 3
+    tr.data = np.arange(4.0) + 1  # same length: the same stats
+    assert tr.stats.npts == 4
+
+
+def test_obspy_code_still_sets_stats():
+    # ObsPy's own code changes the stats in place, as on its own objects.
+    tr = nested()
+    ns = {"__name__": "obspy.fake", "tr": tr, "np": np}
+    exec(
+        "tr.stats.station = 'O'\n"
+        "tr.stats.sac.a = 2\n"
+        "tr.stats.processing.append('y')\n"
+        "tr.stats.sac.b.append({'c': [1]})\n"
+        "tr.stats.setdefault('new', 1)\n"
+        "tr.stats.update({'calib': 2.0})\n"
+        "tr.id = 'N.S.L.HHZ'\n"
+        "tr.data = np.arange(3.0)\n"
+        "tr._internal_add_processing_info('z')\n",
+        ns,
+    )
+    s = tr.stats
+    assert (s.station, s.sac.a, s.new, s.calib, s.npts) == ("S", 2, 1, 2.0, 3)
+    assert s.processing == ["x", "y", "z"] and s.network == "N"
+    assert frozen(s)
+    with pytest.raises(TypeError, match="immutable"):  # frozen once ObsPy is done
+        s.sac.b[2]["c"].append(2)
+    ns = {"__name__": "obspy.fake", "tr": Trace(np.arange(3.0)), "Stats": Stats}
+    exec(
+        "tr.stats = Stats({'station': 'P'})\ntr._internal_add_processing_info('p')", ns
+    )
+    assert ns["tr"].stats.station == "P" and frozen(ns["tr"].stats)
+    assert type(ns["tr"].stats.processing) is not list
+
+
+def test_processing_list_is_capped_as_in_obspy():
+    header = {"processing": [str(i) for i in range(98)]}
+    ref = obspy.Trace(np.arange(10.0), header=copy.deepcopy(header))
+    tr = Trace(np.arange(10.0), header=header)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tr = tr.detrend("demean")
+        ref.detrend("demean")
+    counts = []
+    for _ in range(2):
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            tr = tr.detrend("demean")
+            ref.detrend("demean")
+        messages = [str(w.message) for w in got]
+        assert messages[: len(messages) // 2] == messages[len(messages) // 2 :]
+        assert tr.stats.processing == ref.stats.processing and frozen(tr.stats)
+        counts.append(len(messages))
+    assert counts == [2, 0] and len(tr.stats.processing) == 100
+
+
+def test_conversions_keep_shared_values_shared():
+    plain = obspy.Trace(np.arange(3.0))
+    plain.stats.processing = ["a"]
+    plain.stats.alias = plain.stats.processing
+    plain.stats.sac = AttribDict({"inner": AttribDict({"b": [1]})})
+    plain.stats.sac.root = plain.stats
+    plain.stats.sac.same = plain.stats.sac.inner
+    s = wf.from_obspy(plain).stats
+    assert frozen(s) and s.alias is s.processing and s.alias is not plain.stats.alias
+    assert s.sac.root is s and s.sac.same is s.sac.inner
+    back = wf.to_obspy(Trace(np.arange(3.0), header=s)).stats
+    assert type(back) is Stats and type(back.sac.inner) is AttribDict
+    assert back.alias is back.processing and back.sac.same is back.sac.inner
+    # A new header may hold another trace's frozen values: kept, as shared.
+    tr = Trace(np.arange(3.0), header={"sac": {"inner": s.sac, "p": s.processing}})
+    assert frozen(tr.stats) and tr.stats.sac.inner is s.sac
+    assert tr.stats.sac.p is s.processing
+    tr = Trace(np.arange(3.0), header={"both": [s.sac, s.processing]})
+    assert tr.stats.both[0] is s.sac and tr.stats.both[1] is s.processing
+
+
+def test_nested_containers_are_frozen_copies():
+    # Dicts in lists, tuples of lists, nested stats: frozen copies, the
+    # caller's own left editable; to_obspy gives plain ones back.
+    entry = {"label": "original", "picks": [1]}
+    plain = Stats({"station": "P"})
+    header = {"events": [entry], "pair": ([1], {"a": 1}), "other": plain}
+    for tr in (Trace(np.arange(3.0), header=header), nested().replace_stats(**header)):
+        s = tr.stats
+        assert frozen(s) and s.events == [entry] and s.pair == ([1], {"a": 1})
+        for edit in (
+            lambda s=s: s.events[0].__setitem__("label", "changed"),
+            lambda s=s: s.events[0]["picks"].append(2),
+            lambda s=s: s.pair[0].append(2),
+            lambda s=s: s.pair[1].update(a=2),
+            lambda s=s: s.events[0].__ior__({"b": 1}),
+        ):
+            with pytest.raises(TypeError, match="immutable"):
+                edit()
+        assert frozen(s.other) and s.other.station == "P"
+        back = wf.to_obspy(tr).stats
+        assert type(back.events[0]) is dict and type(back.pair[0]) is list
+        assert type(back.other) is Stats
+        back.events[0]["label"] = "changed"
+        assert s.events[0]["label"] == "original"
+    entry["label"] = "mine"  # the caller's own stay editable
+    plain.station = "Q"
+    assert tr.stats.events[0]["label"] == "original" and tr.stats.other.station == "P"
+
+
+def test_self_references_copy_pickle_and_convert():
+    cycle = []
+    cycle.append(cycle)
+    loop = {}
+    loop["self"] = loop
+    tr = Trace(np.arange(3.0), header={"cycle": cycle, "box": [loop]})
+    for out in (
+        tr.copy(),
+        copy.deepcopy(tr),
+        pickle.loads(pickle.dumps(tr)),
+        tr.replace_stats(station="C"),
+        tr.detrend(),
+    ):
+        c, b = out.stats.cycle, out.stats.box[0]
+        assert c[0] is c and b["self"] is b and frozen(out.stats)
+    back = wf.to_obspy(tr).stats
+    assert type(back.cycle) is list and back.cycle[0] is back.cycle
+    # A header that refers to itself refers to the new stats.
+    header = Stats({"station": "R"})
+    header.sac = AttribDict({"root": header})
+    s = Trace(np.arange(3.0), header=header).stats
+    assert frozen(s.sac.root) and s.sac.root is not header
+    ns = {"__name__": "obspy.fake", "Stats": Stats, "header": header}
+    exec("from seis.waveform._core import _frozen_copy\nout = _frozen_copy(header)", ns)
+    assert ns["out"].sac.root is ns["out"]
+
+
+def test_obspy_code_cannot_leave_editable_containers():
+    from obspy.io.sac.sacpz import attach_paz
+
+    tr = nested()
+    paz = io.StringIO("ZEROS 1\n0 0\nPOLES 1\n-1 0\nCONSTANT 2\n")
+    attach_paz(tr, paz)  # ObsPy's code sets tr.stats.paz in place
+    assert tr.stats.paz.gain == 2.0 and tr.stats.paz.poles == [-1 + 0j]
+    for s in (tr.stats, tr.copy().stats):
+        assert frozen(s)
+        with pytest.raises(TypeError, match="immutable"):
+            s.paz.gain = 3
+        with pytest.raises(TypeError, match="immutable"):
+            s.paz.poles.append(0j)

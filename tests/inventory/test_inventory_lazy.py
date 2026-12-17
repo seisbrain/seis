@@ -291,10 +291,9 @@ def test_changes_to_handed_out_channels_are_seen():
 
 def test_changes_to_responses_reach_remove_response():
     _, inv = pair()
-    tr = seis.Trace(np.random.default_rng(1).standard_normal(500))
     stats = {"network": "XX", "station": "AAA", "location": "00", "channel": "HHZ",
              "sampling_rate": 100, "starttime": UTCDateTime(2012, 1, 1)}  # fmt: skip
-    tr.stats.update(stats)
+    tr = seis.Trace(np.random.default_rng(1).standard_normal(500), header=stats)
     before = tr.copy().remove_sensitivity(inventory=inv).data
     r = inv.get_response("XX.AAA.00.HHZ", tr.stats.starttime)
     r.instrument_sensitivity.value *= 2

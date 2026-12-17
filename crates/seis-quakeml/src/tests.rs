@@ -735,3 +735,19 @@ proptest! {
         prop_assert_eq!(r.parse::<f64>().unwrap().to_bits(), x.to_bits());
     }
 }
+
+#[test]
+fn leaves_names_lxml_does_not_write_to_obspy() {
+    for (attr, extra) in [
+        ("", "<x:a\u{feff}b/>"),
+        ("", "<x:a x:b\u{feff}c=\"1\"/>"),
+        ("", "<x:a b\u{feff}c=\"1\"/>"),
+        (" x:b\u{feff}c=\"1\"", ""),
+    ] {
+        let doc = doc(&format!(
+            r#"<event publicID="smi:e" xmlns:x="urn:x"{attr}>{extra}</event>"#
+        ));
+        let e = crate::read(doc.as_bytes(), false).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Unsupported, "{attr}{extra}");
+    }
+}

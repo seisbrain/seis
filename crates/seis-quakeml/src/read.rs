@@ -542,9 +542,7 @@ impl<'a> Reader<'a> {
         (start, n)
     }
 
-    /// ObsPy's ``_extra``: the child elements and attributes of `node` in
-    /// namespaces other than QuakeML's, by local name (a later one
-    /// replacing an earlier one of the same name in its place).
+    /// The namespace URI `ns`, shared by the items of every ``extra``.
     fn namespace(&mut self, ns: u32) -> Arc<str> {
         let dom = self.dom;
         self.namespaces
@@ -553,8 +551,25 @@ impl<'a> Reader<'a> {
             .clone()
     }
 
+    /// ObsPy's ``_extra``: the child elements and attributes of `node` in
+    /// namespaces other than QuakeML's, by local name (a later one
+    /// replacing an earlier one of the same name in its place).
     fn extra_items(&mut self, node: u32) -> Result<Vec<ExtraItem>> {
         let dom = self.dom;
+        // (Names that XML reads but lxml does not write, such as names with
+        // format characters: ObsPy reads them but cannot write them back.
+        // Left to ObsPy, so that what the Rust reader reads also writes.)
+        let writable = |at: usize, name: &str| {
+            if crate::write::ncname(name) {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    ErrorKind::Unsupported,
+                    at,
+                    format!("the name {name:?}, which lxml does not write"),
+                ))
+            }
+        };
         let mut items: Vec<ExtraItem> = Vec::new();
         // (A dict: a repeated name replaces the item in its first place.)
         let mut at: HashMap<String, usize> = HashMap::new();
@@ -570,6 +585,10 @@ impl<'a> Reader<'a> {
             let child = dom.node(c);
             if child.ns == 0 || self.quakeml.contains(&Some(child.ns)) {
                 continue;
+            }
+            writable(child.at, &child.local)?;
+            for a in &child.attrs {
+                writable(child.at, &a.local)?;
             }
             let value = if child.children.is_empty() {
                 ExtraValue::Text(child.text.clone())
@@ -604,6 +623,7 @@ impl<'a> Reader<'a> {
             );
         }
         for a in n.attrs.iter().filter(|a| a.ns != 0) {
+            writable(n.at, &a.local)?;
             upsert(
                 &mut items,
                 ExtraItem {

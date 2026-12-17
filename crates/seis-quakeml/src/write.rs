@@ -26,8 +26,9 @@ fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
 
-/// Whether `name` is an XML name without a colon (an ``NCName``).
-fn ncname(name: &str) -> bool {
+/// Whether `name` is an XML name without a colon (an ``NCName``), as lxml
+/// checks the names it writes.
+pub(crate) fn ncname(name: &str) -> bool {
     let mut chars = name.chars();
     let start = |c: char| c.is_alphabetic() || c == '_';
     chars.next().is_some_and(start)

@@ -55,7 +55,8 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     assert 'src="https://seisbrain.github.io/seis_studies/studies/01-a/"' in page
     assert "Study &lt;01-a&gt;" in page  # escaped in the HTML
     assert "<noscript>" in page and "View on its own" in page
-    assert "](a.qmd)" in (tmp_path / "index.qmd").read_text(encoding="utf-8")
+    index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
+    assert '<a href="a.html">Study &lt;01-a&gt;</a>' in index
     (tmp_path / "02-b.qmd").write_text(
         (tmp_path / "02-b.qmd").read_text(encoding="utf-8") + "edited\n",
         encoding="utf-8",
@@ -97,11 +98,47 @@ def test_empty_list(refresh, tmp_path):
             "studies": [{**_record("01-a")["studies"][0], "programs": "HASH"}],
         },
         {"schema": 1, "studies": _record("01-a")["studies"] * 2},
+        # great-docs drops the number: these would replace a page
+        _record("01-a", "02-a"),
+        _record("01-index"),
+        {"schema": 1, "studies": [{**_record("01-a")["studies"][0], "region": 3}]},
+        # a line break would end the raw HTML block
+        {
+            "schema": 1,
+            "studies": [{**_record("01-a")["studies"][0], "region": "x\n```\n# Hi"}],
+        },
+        {
+            "schema": 1,
+            "studies": [{**_record("01-a")["studies"][0], "programs": ["a\rb"]}],
+        },
+        # Quarto reads "{{" as a shortcode even when escaped
+        {
+            "schema": 1,
+            "studies": [
+                {**_record("01-a")["studies"][0], "title": "{{< pagebreak >}}"}
+            ],
+        },
     ],
 )
 def test_bad_records_are_refused(refresh, record):
     with pytest.raises(ValueError, match=r"studies\.json"):
         refresh.validate(record)
+
+
+def test_text_from_studies_json_stays_text(refresh, tmp_path):
+    study = _record("01-a")["studies"][0]
+    study["title"] = "A *b* [c](d) {e} $f$ @g <h>"
+    study["description"] = "<script>x</script> ```"
+    study["region"] = '"><img src=x>'
+    refresh.write({"schema": 1, "studies": [study]}, tmp_path)
+    page = (tmp_path / "01-a.qmd").read_text(encoding="utf-8")
+    index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
+    front = page.split("---")[1]
+    assert r"A \\*b\\* \\[c\\](d) \\{e\\} \\$f\\$ \\@g \\<h\\>" in front
+    for text in (page, index):
+        assert "<script>" not in text and "<img" not in text and "{{<" not in text
+    assert "&lt;script&gt;x&lt;/script&gt; ```" in index
+    assert "&quot;&gt;&lt;img src=x&gt;" in page
 
 
 def test_main_check_and_from(refresh, tmp_path, monkeypatch, capsys):

@@ -40,10 +40,16 @@
 
     function syncTheme() {
       if (!doc) return;
-      var win = frame.contentWindow;
-      var studyDark = doc.body.classList.contains("quarto-dark");
-      if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
-        win.quartoToggleColorScheme();
+      try {
+        // The frame may be navigating away: then its window is no longer doc's
+        if (frame.contentDocument !== doc) return;
+        var win = frame.contentWindow;
+        var studyDark = doc.body.classList.contains("quarto-dark");
+        if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
+          win.quartoToggleColorScheme();
+        }
+      } catch (err) {
+        fail();  // another origin now
       }
     }
 
@@ -52,7 +58,11 @@
       if (!link) return;
       var href = link.getAttribute("href");
       if (href.charAt(0) === "#") {
-        var target = href.length > 1 && doc.getElementById(decodeURIComponent(href.slice(1)));
+        var id = href.slice(1);
+        try {
+          id = decodeURIComponent(id);
+        } catch (err) { /* a malformed escape: look the fragment up as written */ }
+        var target = id && doc.getElementById(id);
         if (!target) return;
         event.preventDefault();
         var header = document.getElementById("quarto-header");

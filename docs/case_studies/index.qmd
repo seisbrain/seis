@@ -10,7 +10,11 @@ friction it met in seis, records the environment it ran in, and ships its script
 reproduce it. Studies are run once, on the seis version they name, and published as
 they came out, so their scripts may use older names than this documentation.
 
-- [Two years of seismicity near Trona, California](trona-california.qmd): The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes. *Trona, California, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (db759e8), run 2026-12-16.*
-- [Mining-induced seismicity in the Green River trona district, Wyoming](green-river-wyoming.qmd): Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records. *Green River trona district, Wyoming, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PhaseNet (SeisBench), polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (1363348), run 2026-12-17.*
+```{=html}
+<ul>
+<li><a href="trona-california.html">Two years of seismicity near Trona, California</a>: The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes. <em>Trona, California, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (db759e8), run 2026-12-16.</em></li>
+<li><a href="green-river-wyoming.html">Mining-induced seismicity in the Green River trona district, Wyoming</a>: Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records. <em>Green River trona district, Wyoming, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PhaseNet (SeisBench), polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (1363348), run 2026-12-17.</em></li>
+</ul>
+```
 
 The studies have their own site, [seis case studies](https://seisbrain.github.io/seis_studies/), where each can also be read on its own.

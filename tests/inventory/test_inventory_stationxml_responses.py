@@ -208,8 +208,7 @@ def test_traces_off_microsecond_precision_and_odd_ids():
         assert t.precision != 6 or not b.__dict__["_lazy"].source.channels
         assert_same(removed(tr, a), got, t)
         for code in ("HHN", "HHZ.X"):
-            odd = tr.copy()
-            odd.stats.channel = code
+            odd = tr.replace_stats(channel=code)
             assert_same(removed(odd, a), removed(odd, b), code)
 
 
@@ -272,7 +271,7 @@ def test_changed_channels_are_used():
     old.stats.starttime.precision = 3
     assert removed(old, b)[0] is ValueError
     assert_same(removed(old, a), removed(old, b), "renamed, precision 3")
-    tr.stats.channel = "HHE"
+    tr = tr.replace_stats(channel="HHE")
     changed = removed(tr, b)
     assert len(changed) == 3 and changed[0].tobytes() != before[0].tobytes()
     assert_same(removed(tr, a), changed, "changed")

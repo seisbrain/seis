@@ -14,7 +14,7 @@ magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
 2025). Every quantity is in SI base units.
 
 ```python
-import seis.source as asrc
+from seis import source
 ```
 """
 

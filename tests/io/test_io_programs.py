@@ -19,13 +19,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import seis.io as aio
+import seis.io as sio
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as dio
 from seis.locate.hypoinverse import CrustModel
 from seis.locate.hypoinverse import io as hio
 from seis.locate.nonlinloc import io as nio
-from seis.source.hash import io as sio
+from seis.source.hash import io as hash_io
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 NLL_DATA = Path(__file__).parents[1] / "nonlinloc" / "data"
@@ -35,7 +35,7 @@ PROGRAMS = {
     "seis.locate.nonlinloc": nio,
     "seis.locate.growclust": gio,
     "seis.locate.hypodd": dio,
-    "seis.source.hash": sio,
+    "seis.source.hash": hash_io,
 }
 
 # Readers of several files, or of a binary file, take no ``text=``.
@@ -158,14 +158,14 @@ READERS = [
     (dio.read_reloc, lambda: RELOC, dict),
     (dio.read_res, lambda: RES, dict),
     (dio.read_sta, lambda: STA, dict),
-    (sio.read_fpfit_phase, lambda: vendor("hash", "north1.phase"), dict),
-    (sio.read_scedc_phase, lambda: vendor("hash", "north2.phase"), dict),
-    (sio.read_amplitudes, lambda: vendor("hash", "north3.amp"), dict),
-    (sio.read_corrections, lambda: vendor("hash", "north3.statcor"), dict),
-    (sio.read_reversals, lambda: vendor("hash", "scsn.reverse"), dict),
-    (sio.read_stations, lambda: vendor("hash", "scsn.stations"), dict),
-    (sio.read_stations_5char, lambda: vendor("hash", "scsn.stations_5char"), dict),
-    (sio.read_velocity, lambda: vendor("hash", "vz.socal"), dict),
+    (hash_io.read_fpfit_phase, lambda: vendor("hash", "north1.phase"), dict),
+    (hash_io.read_scedc_phase, lambda: vendor("hash", "north2.phase"), dict),
+    (hash_io.read_amplitudes, lambda: vendor("hash", "north3.amp"), dict),
+    (hash_io.read_corrections, lambda: vendor("hash", "north3.statcor"), dict),
+    (hash_io.read_reversals, lambda: vendor("hash", "scsn.reverse"), dict),
+    (hash_io.read_stations, lambda: vendor("hash", "scsn.stations"), dict),
+    (hash_io.read_stations_5char, lambda: vendor("hash", "scsn.stations_5char"), dict),
+    (hash_io.read_velocity, lambda: vendor("hash", "vz.socal"), dict),
 ]
 
 
@@ -352,7 +352,7 @@ def test_every_reader_and_writer_has_the_form():
                 assert positional[-1].name == "path", _name(func)
                 assert func in tested_writers, _name(func)
             else:
-                assert func is sio.apply_reversals, _name(func)
+                assert func is hash_io.apply_reversals, _name(func)
 
 
 def test_programs_expose_io_not_readers():
@@ -364,7 +364,7 @@ def test_programs_expose_io_not_readers():
         assert "io" in pkg.__all__
         for func in _public_functions(module):
             assert func.__name__ not in pkg.__all__, f"{package}.{func.__name__}"
-    assert not hasattr(aio, "hash")
+    assert not hasattr(sio, "hash")
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("seis.io.hash")
 

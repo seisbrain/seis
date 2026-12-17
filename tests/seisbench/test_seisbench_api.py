@@ -15,12 +15,12 @@ from obspy import UTCDateTime
 
 import seis
 import seis.associate.octo as octo
-import seis.pick.seisbench as asb
 from seis import core, examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
+from seis.pick import seisbench
 
-COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(asb.EXTRA_COLUMNS)
+COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
 T0 = UTCDateTime(2024, 1, 1)
 #: Columns that differ between two tables of the same picks.
 NEW = ["resource_id", "creation_time"]
@@ -82,7 +82,7 @@ class Model:
 
 
 @pytest.fixture
-def seisbench(monkeypatch):
+def fake_seisbench(monkeypatch):
     """A SeisBench module for `pick()` and `characteristic()` to find."""
     module = types.SimpleNamespace(__version__="0.13.0")
     monkeypatch.setitem(sys.modules, "seisbench", module)
@@ -105,7 +105,7 @@ def sample_picks():
 
 
 def test_picks_table():
-    picks = asb.picks_table(sample_picks())
+    picks = seisbench.picks_table(sample_picks())
     assert list(picks.columns) == COLUMNS
     T.conform(picks.assign(event_id="smi:local/e"), "picks")
     assert picks["time"].tolist() == [pd.Timestamp((T0 + s).ns) for s in (2, 3, 5)]
@@ -131,7 +131,7 @@ def test_picks_table():
 def test_picks_without_optional_values():
     """Polarity models (Equipol, RPNet) give picks with a peak time only;
     a pick may also lack the peak time."""
-    picks = asb.picks_table([Pick("XX.A.", peak_time=T0), Pick("XX.B.", T0 + 1)])
+    picks = seisbench.picks_table([Pick("XX.A.", peak_time=T0), Pick("XX.B.", T0 + 1)])
     assert picks["time"].tolist() == [pd.Timestamp(T0.ns), pd.Timestamp((T0 + 1).ns)]
     assert picks["start_time"].isna().tolist() == [True, False]
     assert picks["end_time"].isna().all()
@@ -143,7 +143,7 @@ def test_picks_without_optional_values():
 def test_mixed_missing_values():
     """EQTransformer-Polarity gives a polarity to P picks only; pandas
     must not turn the missing ones into NaN. Missing times may be NaT."""
-    picks = asb.picks_table(
+    picks = seisbench.picks_table(
         [
             Pick("XX.A.", peak_time=T0, phase="P", polarity="U"),
             Pick("XX.A.", peak_time=T0 + 1, phase="S"),
@@ -157,30 +157,30 @@ def test_mixed_missing_values():
 
 def test_time_out_of_range():
     with pytest.raises(ValueError):
-        asb.picks_table([Pick("XX.A.", peak_time=UTCDateTime(3000, 1, 1))])
+        seisbench.picks_table([Pick("XX.A.", peak_time=UTCDateTime(3000, 1, 1))])
 
 
 @pytest.mark.parametrize("trace_id", ["XX", "XX.A", "XX.A.00.HHZ.x", ""])
 def test_bad_trace_id(trace_id):
     with pytest.raises(ValueError, match=r"NET\.STA\.LOC"):
-        asb.picks_table([Pick(trace_id, peak_time=T0)])
+        seisbench.picks_table([Pick(trace_id, peak_time=T0)])
 
 
 def test_unknown_polarity():
     with pytest.raises(ValueError, match="unknown SeisBench polarity 'up'"):
-        asb.picks_table([Pick("XX.A.", peak_time=T0, polarity="up")])
+        seisbench.picks_table([Pick("XX.A.", peak_time=T0, polarity="up")])
 
 
 def test_empty():
-    full = asb.picks_table(sample_picks())
-    for table in (asb.picks_table([]), asb.detections_table([])):
+    full = seisbench.picks_table(sample_picks())
+    for table in (seisbench.picks_table([]), seisbench.detections_table([])):
         assert table.empty
         assert list(table.columns) == COLUMNS
         assert table.dtypes.equals(full.dtypes)
 
 
 def test_detections_table():
-    detections = asb.detections_table(
+    detections = seisbench.detections_table(
         [Detection("XX.B.", T0 + 7, T0 + 20, 0.8), Detection("XX.A.", T0 + 6, T0 + 9)]
     )
     assert list(detections.columns) == COLUMNS
@@ -197,17 +197,17 @@ def test_detections_table():
 def test_annotations(stream):
     plain = obspy.Stream([obspy.Trace(np.ones(10, dtype="f4"))])
     plain[0].stats.channel = "PhaseNet_P"
-    cf = asb.annotations(plain)
+    cf = seisbench.annotations(plain)
     assert isinstance(cf, seis.Stream) and isinstance(cf[0], seis.Trace)
     assert cf[0].stats.channel == "PhaseNet_P"
     assert np.shares_memory(cf[0].data, plain[0].data)
     with pytest.raises(TypeError, match="obspy Stream"):
-        asb.annotations(plain[0])
+        seisbench.annotations(plain[0])
 
 
-def test_characteristic(seisbench, stream):
+def test_characteristic(fake_seisbench, stream):
     model = Model()
-    cf = asb.characteristic(model, stream, batch_size=4, overlap=100)
+    cf = seisbench.characteristic(model, stream, batch_size=4, overlap=100)
     ((name, given, kwargs),) = model.calls
     assert (name, kwargs) == ("annotate", {"batch_size": 4, "overlap": 100})
     # SeisBench gets a plain ObsPy Stream with writable copies of the data.
@@ -217,28 +217,28 @@ def test_characteristic(seisbench, stream):
     assert isinstance(cf, seis.Stream)
     assert cf[0].stats.channel == "PhaseNet_P"
     with pytest.raises(TypeError, match="obspy Stream, not Trace"):
-        asb.characteristic(model, stream[0])
+        seisbench.characteristic(model, stream[0])
 
 
-def test_pick(seisbench, stream):
+def test_pick(fake_seisbench, stream):
     model = Model(picks=sample_picks())
-    picks = asb.pick(model, stream, P_threshold=0.2, S_threshold=0.1)
+    picks = seisbench.pick(model, stream, P_threshold=0.2, S_threshold=0.1)
     ((name, given, kwargs),) = model.calls
     assert (name, kwargs) == ("classify", {"P_threshold": 0.2, "S_threshold": 0.1})
     assert type(given) is obspy.Stream
-    expected = asb.picks_table(sample_picks())
+    expected = seisbench.picks_table(sample_picks())
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), expected.drop(columns=NEW))
 
 
-def test_pick_without_picks(seisbench, stream):
+def test_pick_without_picks(fake_seisbench, stream):
     with pytest.raises(ValueError, match="Model gives no picks; for detections"):
-        asb.pick(Model(detections=[]), stream)
+        seisbench.pick(Model(detections=[]), stream)
 
 
 @pytest.mark.parametrize("module", [None, types.SimpleNamespace(__version__="0.4.2")])
 def test_missing_seisbench(monkeypatch, stream, module):
     monkeypatch.setitem(sys.modules, "seisbench", module)
-    for function in (asb.pick, asb.characteristic):
+    for function in (seisbench.pick, seisbench.characteristic):
         with pytest.raises(ImportError, match=r"pip install 'seis\[seisbench\]'"):
             function(Model(picks=[]), stream)
 
@@ -268,6 +268,6 @@ def test_picks_associate():
         )
         for r in known.itertuples()
     ]
-    events = octo.associate(asb.picks_table(picks), ex.inventory, ex.model)
+    events = octo.associate(seisbench.picks_table(picks), ex.inventory, ex.model)
     assert len(events.events) == len(ex.truth)
     assert len(events.picks) == len(known)

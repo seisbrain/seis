@@ -100,13 +100,13 @@ os.chdir("data/growclust")
 The settings of a control file such as GrowClust's `ssprings.inp` become reader arguments and keywords:
 
 ```{python}
-import seis.io as aio
+import seis.io as sio
 
 stations = grow.io.read_stlist_inputs("stlist.txt", fmt=2)  # stlist_fmt 2, elevation in m
 table = grow.relocate_tables(
     grow.io.read_evlist_inputs("evlist.txt", fmt=1),  # evlist_fmt 1
     stations,
-    aio.read_velocity_model(
+    sio.read_velocity_model(
         "vzmodel.txt",
         format="growclust.vzmodel",
         datum=stations["elevation"].mean(),
@@ -136,7 +136,7 @@ os.chdir("../..")
 | `evlist_fmt`, `fin_evlist` | `grow.io.read_evlist_inputs(path, fmt=evlist_fmt)` |
 | `stlist_fmt`, `fin_stlist` | `grow.io.read_stlist_inputs(path, fmt=stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
 | `xcordat_fmt`, `tdif_fmt`, `fin_xcordat` | `grow.io.read_xcordat_inputs(path, tdif_fmt=tdif_fmt)` (text only) |
-| `fin_vzmdl` | `aio.read_velocity_model(path, format="growclust.vzmodel", datum=..., vpvs_factor=...)` |
+| `fin_vzmdl` | `sio.read_velocity_model(path, format="growclust.vzmodel", datum=..., vpvs_factor=...)` |
 | `vpvs_factor`, `rayparam_min` | `vpvs_factor=`, `min_ray_parameter=` (s/m: s/km / 1000) |
 | `tt_dep0 tt_dep1 tt_ddep` | `tt_dep0=`, `tt_dep1=`, `tt_ddep=` (m below the datum) |
 | `tt_del0 tt_del1 tt_ddel` | `tt_del0=`, `tt_del1=`, `tt_ddel=` (m) |

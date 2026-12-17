@@ -23,7 +23,7 @@ from io_helpers import (
 from obspy import Inventory, read_inventory
 
 import seis
-import seis.io as aio
+import seis.io as sio
 from seis.core import to_obspy
 from seis.core._relative import DT_PROVENANCE, check_differential_times
 from seis.core.grid import check_grid
@@ -44,8 +44,8 @@ COMPRESSED = ["", ".gz", ".bz2", ".xz", *([".zst"] if _source._zstd() else [])]
 @pytest.mark.parametrize("compression", COMPRESSED)
 def test_stations_round_trip(tmp_path, fmt, compression):
     path = tmp_path / f"stations.{fmt}{compression}"
-    aio.write_stations(stations(), path)
-    got = aio.read_stations(path)
+    sio.write_stations(stations(), path)
+    got = sio.read_stations(path)
     pd.testing.assert_frame_equal(got, channel_table(stations()))
     # codes pandas would turn into numbers or NaN stay text
     assert got["network"][0] == "NA" and got["location"][0] == "00"
@@ -55,8 +55,8 @@ def test_stations_round_trip(tmp_path, fmt, compression):
 @pytest.mark.parametrize("fmt", ["csv", "parquet"])
 def test_differential_times_round_trip(tmp_path, fmt):
     path = tmp_path / f"dt.{fmt}"
-    aio.write_differential_times(differential_times(), path)
-    got = aio.read_differential_times(path)
+    sio.write_differential_times(differential_times(), path)
+    got = sio.read_differential_times(path)
     want = check_differential_times(differential_times())
     pd.testing.assert_frame_equal(got, want)
     assert got["event_id_1"].tolist() == ["1", "smi:x/e1", "007"]
@@ -68,8 +68,8 @@ def test_differential_times_round_trip(tmp_path, fmt):
 def test_1d_velocity_model_round_trip(tmp_path, fmt):
     path = tmp_path / f"model.{fmt}"
     model = model_1d().assign_attrs(name="crust")
-    aio.write_velocity_model(model, path)
-    got = aio.read_velocity_model(path)
+    sio.write_velocity_model(model, path)
+    got = sio.read_velocity_model(path)
     assert isinstance(got, xr.Dataset) and tuple(got.dims) == ("depth",)
     for name in ("depth", "vp", "vs"):
         assert same_bits(got[name].values, model[name].values)
@@ -81,7 +81,7 @@ def test_1d_velocity_model_round_trip(tmp_path, fmt):
 
 def test_1d_velocity_models_are_written_as_float64(tmp_path):
     model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
-    aio.write_velocity_model(model, tmp_path / "m.nc")
+    sio.write_velocity_model(model, tmp_path / "m.nc")
     with xr.open_dataset(tmp_path / "m.nc") as ds:
         assert ds["vs"].dtype == np.float64 and ds.attrs["name"] == "seis"
 
@@ -90,7 +90,7 @@ def test_bad_1d_velocity_model_file(tmp_path):
     bad = model_1d().assign(vp=model_1d().vs, vs=model_1d().vp)
     axr.write_netcdf(bad, tmp_path / "bad.nc")
     with pytest.raises(ValueError, match="not a 1D velocity model: vs must be"):
-        aio.read_velocity_model(tmp_path / "bad.nc")
+        sio.read_velocity_model(tmp_path / "bad.nc")
 
 
 def test_csv_reads_every_column_as_text():
@@ -125,19 +125,19 @@ def test_table_writers_refuse_non_frames(tmp_path):
 
 def test_table_kind_errors(tmp_path):
     with pytest.raises(ValueError, match="write 3D models as netcdf or zarr"):
-        aio.write_velocity_model(model_3d(), tmp_path / "m.csv")
+        sio.write_velocity_model(model_3d(), tmp_path / "m.csv")
     with pytest.raises(ValueError, match=r"needs columns \['vs'\]"):
-        aio.read_velocity_model(text="depth,vp\n0,5\n", format="csv")
+        sio.read_velocity_model(text="depth,vp\n0,5\n", format="csv")
     with pytest.raises(ValueError, match="column 'vp'"):
-        aio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", format="csv")
+        sio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", format="csv")
     with pytest.raises(ValueError, match="strictly increasing"):
-        aio.read_velocity_model(text="depth,vp,vs\n1,5,3\n0,6,3\n", format="csv")
+        sio.read_velocity_model(text="depth,vp,vs\n1,5,3\n0,6,3\n", format="csv")
     with pytest.raises(ValueError, match="not a Parquet table"):
         table.read_parquet(b"PAR1 but not parquet")
     with pytest.raises(ValueError, match="not a CSV table"):
         table.read_csv(text='a,b\n"unterminated')
     with pytest.raises(TypeError, match="1D velocity model is an xarray"):
-        aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.csv")
+        sio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.csv")
 
 
 # ------------------------------------------------------------------- xarray
@@ -153,8 +153,8 @@ def _engines():
 @pytest.mark.parametrize("engine", _engines())
 def test_3d_velocity_model_netcdf_round_trip(tmp_path, engine):
     path = tmp_path / "model.nc"
-    aio.write_velocity_model(model_3d(), path, engine=engine)
-    with aio.read_velocity_model(path) as got:
+    sio.write_velocity_model(model_3d(), path, engine=engine)
+    with sio.read_velocity_model(path) as got:
         assert isinstance(got, xr.Dataset)
         # lazy until loaded
         assert not isinstance(got["vp"].variable._data, np.ndarray)
@@ -166,13 +166,13 @@ def test_3d_velocity_model_netcdf_round_trip(tmp_path, engine):
 @needs_zarr
 def test_3d_velocity_model_zarr_round_trip(tmp_path):
     path = tmp_path / "model.zarr"
-    aio.write_velocity_model(model_3d(), path)
-    with aio.read_velocity_model(path) as got:
+    sio.write_velocity_model(model_3d(), path)
+    with sio.read_velocity_model(path) as got:
         got.load()
         xr.testing.assert_identical(got, model_3d())
     # an existing store is not replaced (that cannot be done in one step)
     with pytest.raises(FileExistsError, match="remove it"):
-        aio.write_velocity_model(model_3d() + 0.5, path)
+        sio.write_velocity_model(model_3d() + 0.5, path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["model.zarr"]
 
 
@@ -181,8 +181,8 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
     if fmt == "zarr" and not axr._installed("zarr"):
         pytest.skip("needs seis[io] (zarr)")
     path = tmp_path / f"t.{fmt}"
-    aio.write_grid(time_grid(), path)
-    with aio.read_grid(path) as got:
+    sio.write_grid(time_grid(), path)
+    with sio.read_grid(path) as got:
         assert isinstance(got, xr.DataArray)
         got.load()
         xr.testing.assert_identical(got, time_grid())
@@ -191,12 +191,12 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
         check_grid(got)
     # an unnamed grid stays unnamed; a Dataset of two grids stays a Dataset
     unnamed = time_grid().rename(None)
-    aio.write_grid(unnamed, tmp_path / f"u.{fmt}")
-    with aio.read_grid(tmp_path / f"u.{fmt}") as got:
+    sio.write_grid(unnamed, tmp_path / f"u.{fmt}")
+    with sio.read_grid(tmp_path / f"u.{fmt}") as got:
         assert got.name is None
     both = xr.Dataset({"a": time_grid(), "b": time_grid()})
-    aio.write_grid(both, tmp_path / f"b.{fmt}")
-    with aio.read_grid(tmp_path / f"b.{fmt}") as got:
+    sio.write_grid(both, tmp_path / f"b.{fmt}")
+    with sio.read_grid(tmp_path / f"b.{fmt}") as got:
         assert isinstance(got, xr.Dataset) and set(got.data_vars) == {"a", "b"}
 
 
@@ -211,7 +211,7 @@ def test_netcdf_module_round_trip(tmp_path):
     with axr.read_netcdf(data) as got:
         assert got.attrs["projection"] == model_3d().attrs["projection"]
     (tmp_path / "m.nc.gz").write_bytes(gzip.compress(data))
-    with aio.read_velocity_model(tmp_path / "m.nc.gz") as got:
+    with sio.read_velocity_model(tmp_path / "m.nc.gz") as got:
         xr.testing.assert_identical(got.load(), model_3d().assign_attrs(count=3))
 
 
@@ -220,7 +220,7 @@ def test_netcdf4_from_bytes(tmp_path):
     axr.write_netcdf(model_3d(), tmp_path / "m.nc", engine="h5netcdf")
     data = (tmp_path / "m.nc").read_bytes()
     assert data.startswith(b"\x89HDF")
-    with aio.read_velocity_model(data) as got:
+    with sio.read_velocity_model(data) as got:
         xr.testing.assert_identical(got.load(), model_3d())
 
 
@@ -232,7 +232,7 @@ def test_xarray_writer_errors(tmp_path):
     with pytest.raises(TypeError, match="written to a path"):
         axr.write_netcdf(model_3d(), io.BytesIO())
     with pytest.raises(TypeError, match="velocity model is an xarray"):
-        aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.nc")
+        sio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.nc")
     with pytest.raises(ValueError, match="not a readable"):
         axr.read_netcdf(b"CDF\x01garbage")
     assert not list(tmp_path.iterdir())
@@ -243,7 +243,7 @@ def test_zarr_module_errors(tmp_path):
     with pytest.raises(ValueError, match="a zarr store is a directory"):
         axr.read_zarr(b"zarr bytes")
     with pytest.raises(TypeError, match="velocity model is an xarray"):
-        aio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.zarr")
+        sio.write_velocity_model(model_1d().to_dataframe(), tmp_path / "m.zarr")
     axr.write_zarr(time_grid(), tmp_path / "g.zarr")
     with axr.read_zarr(tmp_path / "g.zarr") as ds:
         assert list(ds.data_vars) == ["time"]
@@ -265,16 +265,16 @@ def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
 def test_nonlinloc_grid_round_trip(tmp_path):
     root = tmp_path / "layer.P.mod"
     model = model_3d()["vp"].astype(np.float32)
-    aio.write_grid(
+    sio.write_grid(
         model.assign_attrs(grid_type="VELOCITY"), root, format="nonlinloc.grid"
     )
     # the root, either file, by name or detected
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
-        got = aio.read_grid(path)
+        got = sio.read_grid(path)
         assert same_bits(got.values, model.values)
-    got = aio.read_grid(root, format="NLLOC_GRID", mmap=False)
+    got = sio.read_grid(root, format="NLLOC_GRID", mmap=False)
     assert isinstance(got.variable._data, np.ndarray)
-    assert aio.detect_format(root, "grid") == "nonlinloc.grid"
+    assert sio.detect_format(root, "grid") == "nonlinloc.grid"
     # travel times with angles read as a Dataset; the module functions
     time = time_grid()
     agrid.write_grid(time, tmp_path / "m.P.XX.time")
@@ -289,20 +289,20 @@ def test_nonlinloc_buffers_are_never_decompressed(tmp_path):
     root = tmp_path / "g.P.mod"
     model = model_3d()["vp"].astype(np.float32).assign_attrs(grid_type="VELOCITY")
     model[0, 0, 0] = np.float32(5.016982555389404)
-    aio.write_grid(model, root, format="nonlinloc.grid")
+    sio.write_grid(model, root, format="nonlinloc.grid")
     buf = root.with_name("g.P.mod.buf")
     assert buf.read_bytes()[:2] == b"\x1f\x8b"
     for path in (buf, root.with_name("g.P.mod.hdr"), root):
         for fmt in (None, "nonlinloc.grid"):
-            assert same_bits(aio.read_grid(path, fmt).values, model.values)
+            assert same_bits(sio.read_grid(path, fmt).values, model.values)
     hdr = root.with_name("g.P.mod.hdr")
     hdr.write_bytes(b"\xef\xbb\xbf" + hdr.read_bytes())
-    assert aio.detect_format(root) == "nonlinloc.grid"
+    assert sio.detect_format(root) == "nonlinloc.grid"
 
 
 def test_nonlinloc_grid_needs_a_path():
     with pytest.raises(ValueError, match="needs a path"):
-        aio.read_grid(b"bytes", format="nonlinloc.grid")
+        sio.read_grid(b"bytes", format="nonlinloc.grid")
     with pytest.raises(TypeError, match="written to a path"):
         agrid.write_grid(time_grid(), io.BytesIO())
 
@@ -313,8 +313,8 @@ def test_nonlinloc_grid_needs_a_path():
 @pytest.mark.parametrize("compression", ["", ".gz"])
 def test_stationxml_round_trip(tmp_path, compression):
     path = tmp_path / f"stations.xml{compression}"
-    aio.write_stations(stations(), path)
-    got = aio.read_stations(path)
+    sio.write_stations(stations(), path)
+    got = sio.read_stations(path)
     want = channel_table(stations())
     pd.testing.assert_frame_equal(got, want)
     # ObsPy reads what seis writes
@@ -326,7 +326,7 @@ def test_stationxml_round_trip(tmp_path, compression):
 def test_stationxml_of_a_station_without_channels(tmp_path):
     df = stations().iloc[[1]]
     stationxml.write_stationxml(df, tmp_path / "s.xml")
-    got = aio.read_stations(tmp_path / "s.xml")
+    got = sio.read_stations(tmp_path / "s.xml")
     assert got[["network", "station", "channel"]].values.tolist() == [["XX", "B", ""]]
 
 
@@ -347,8 +347,8 @@ def test_epochs_round_trip(tmp_path, name):
             "end_date": [split, pd.NaT, split, pd.NaT],
         }
     )
-    aio.write_stations(df, tmp_path / name)
-    got = aio.read_stations(tmp_path / name)
+    sio.write_stations(df, tmp_path / name)
+    got = sio.read_stations(tmp_path / name)
     want = channel_table(df)
     pd.testing.assert_frame_equal(got, want)
 
@@ -356,8 +356,8 @@ def test_epochs_round_trip(tmp_path, name):
 def test_inventories_write_as_they_are(tmp_path, synthetic):
     inv = synthetic.inventory
     assert stationxml._inventory_of(inv) is inv
-    aio.write_stations(inv, tmp_path / "inv.xml")
-    got = aio.read_stations(tmp_path / "inv.xml")
+    sio.write_stations(inv, tmp_path / "inv.xml")
+    got = sio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
     assert isinstance(seis.read_inventory(tmp_path / "inv.xml"), Inventory)
 
@@ -365,9 +365,9 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
 def test_stationxml_errors(tmp_path):
     bad = stations().assign(elevation=np.nan)
     with pytest.raises(ValueError, match="out of bounds"):
-        aio.write_stations(bad, tmp_path / "s.xml")
+        sio.write_stations(bad, tmp_path / "s.xml")
     with pytest.raises(ValueError, match="not readable as STATIONXML"):
-        aio.read_stations(b"<FDSNStationXML><broken", format="stationxml")
+        sio.read_stations(b"<FDSNStationXML><broken", format="stationxml")
     assert not list(tmp_path.iterdir())
 
 
@@ -386,12 +386,12 @@ def _tables_equal(a, b) -> None:
 @pytest.mark.parametrize("compression", ["", ".xz"])
 def test_quakeml_round_trip(tmp_path, synthetic, compression):
     path = tmp_path / f"catalog.xml{compression}"
-    aio.write_events(synthetic.catalog, path)
-    got = aio.read_events(path)
+    sio.write_events(synthetic.catalog, path)
+    got = sio.read_events(path)
     _tables_equal(got, to_tables(synthetic.catalog))
     # the same from tables
-    aio.write_events(got, tmp_path / "again.qml")
-    _tables_equal(aio.read_events(tmp_path / "again.qml"), got)
+    sio.write_events(got, tmp_path / "again.qml")
+    _tables_equal(sio.read_events(tmp_path / "again.qml"), got)
 
 
 def test_events_without_origins_are_kept(synthetic):
@@ -400,8 +400,8 @@ def test_events_without_origins_are_kept(synthetic):
         event.origins = []
         event.preferred_origin_id = None
     buf = io.BytesIO()
-    aio.write_events(cat, buf, format="quakeml")
-    got = aio.read_events(buf.getvalue())
+    sio.write_events(cat, buf, format="quakeml")
+    got = sio.read_events(buf.getvalue())
     assert len(got.events) == len(cat) and len(got.origins) == 0
     assert len(got.picks) == sum(len(e.picks) for e in cat)
 
@@ -420,8 +420,8 @@ def test_differential_time_extra_columns_are_kept(tmp_path):
     counts = pd.array([1, None, 2], dtype="Int64")
     dt = differential_times().assign(other=1.0, n_components=counts)
     for name in ("dt.csv", "dt.parquet"):
-        aio.write_differential_times(dt, tmp_path / name)
-        got = aio.read_differential_times(tmp_path / name)
+        sio.write_differential_times(dt, tmp_path / name)
+        got = sio.read_differential_times(tmp_path / name)
         # The same table, dtypes included, from either format.
         pd.testing.assert_frame_equal(got, check_differential_times(dt))
         assert "other" not in got.columns
@@ -460,21 +460,21 @@ def test_velocity_models_are_checked(tmp_path):
     other = xr.Dataset({"temperature": ("x", np.arange(3.0))})
     other.to_netcdf(tmp_path / "t.nc", engine="scipy")
     with pytest.raises(ValueError, match="not a 3D velocity model: its variables"):
-        aio.read_velocity_model(tmp_path / "t.nc")
+        sio.read_velocity_model(tmp_path / "t.nc")
     no_projection = model_3d()
     no_projection.attrs = {}
     axr.write_netcdf(no_projection, tmp_path / "p.nc")
     with pytest.raises(ValueError, match="no projection"):
-        aio.read_velocity_model(tmp_path / "p.nc")
+        sio.read_velocity_model(tmp_path / "p.nc")
     flat = model_3d().isel(depth=0)
     axr.write_netcdf(flat, tmp_path / "f.nc")
     with pytest.raises(ValueError, match="3D grids"):
-        aio.read_velocity_model(tmp_path / "f.nc")
+        sio.read_velocity_model(tmp_path / "f.nc")
     # the files were closed: they can be replaced (also on Windows)
     for name in ("t.nc", "p.nc", "f.nc"):
         axr.write_netcdf(model_3d(), tmp_path / name)
     with pytest.raises(ValueError, match="needs a 'vp' variable"):
-        aio.write_velocity_model(other, tmp_path / "o.nc")
+        sio.write_velocity_model(other, tmp_path / "o.nc")
     assert not (tmp_path / "o.nc").exists()
 
 

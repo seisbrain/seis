@@ -15,12 +15,12 @@ import pytest
 import xarray as xr
 
 import seis.associate.octo as octo
-import seis.io as aio
+import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
-import seis.source.hash as ahash
+import seis.source.hash as hash
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.examples import make_synthetic
@@ -43,10 +43,10 @@ def files(tmp_path_factory) -> dict[str, Path]:
     folder = tmp_path_factory.mktemp("models")
     model = dataset().model
     out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
-    aio.write_velocity_model(model, out["csv"])
-    aio.write_velocity_model(model, out["nc"])
+    sio.write_velocity_model(model, out["csv"])
+    sio.write_velocity_model(model, out["nc"])
     out["3d"] = folder / "model3d.nc"
-    aio.write_velocity_model(_model_3d(model), out["3d"])
+    sio.write_velocity_model(_model_3d(model), out["3d"])
     return out
 
 
@@ -76,7 +76,7 @@ def test_the_files_hold_the_model(files):
     for path in (files["csv"], files["nc"]):
         # (a table keeps no model name)
         xr.testing.assert_equal(
-            aio.as_velocity_model(path, program="X"), dataset().model
+            sio.as_velocity_model(path, program="X"), dataset().model
         )
 
 
@@ -88,25 +88,25 @@ def test_hash(files):
     tables = to_tables(ds.catalog)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = ahash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
+        want = hash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
         for models in (files["csv"], str(files["nc"]), [files["csv"], ds.model]):
-            got = ahash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
+            got = hash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
             if isinstance(models, list):
-                twice = ahash.focal_mechanisms(
+                twice = hash.focal_mechanisms(
                     tables, ds.inventory, [ds.model, ds.model], n_trials=5
                 )
                 same_tables(got, twice)
             else:
                 same_tables(got, want)
     assert len(want.focal_mechanisms)
-    table = ahash.takeoff_table(files["csv"], n_rays=500)
+    table = hash.takeoff_table(files["csv"], n_rays=500)
     np.testing.assert_array_equal(
-        table.angles, ahash.takeoff_table(ds.model, n_rays=500).angles
+        table.angles, hash.takeoff_table(ds.model, n_rays=500).angles
     )
     with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        ahash.focal_mechanisms(tables, ds.inventory, files["3d"])
+        hash.focal_mechanisms(tables, ds.inventory, files["3d"])
     with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        ahash.takeoff_table(files["3d"])
+        hash.takeoff_table(files["3d"])
 
 
 # -------------------------------------------------------------- Hypoinverse
@@ -123,7 +123,7 @@ def test_hypoinverse(files, tmp_path):
         (tmp_path / "p.crh").write_text(CRH)
         (tmp_path / "s.crh").write_text(S_CRH)
         for kw in ({"vp_vs": 1.75}, {"s_source": tmp_path / "s.crh"}):
-            model = aio.read_velocity_model(tmp_path / "p.crh", **kw)
+            model = sio.read_velocity_model(tmp_path / "p.crh", **kw)
             mine = {"vp_vs": kw.get("vp_vs"), "s_velocity_model": kw.get("s_source")}
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
@@ -153,7 +153,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 
     (tmp_path / "p.crh").write_text(CRH)
     _, crust = hpf.read_crh(text=CRH)
-    model = aio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
+    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
     for key, value in layered_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 
@@ -186,7 +186,7 @@ def test_nonlinloc(files, tmp_path):
 def test_nonlinloc_model_grids(files, tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
     ds = dataset()
-    model = aio.read_velocity_model(files["3d"]).load()
+    model = sio.read_velocity_model(files["3d"]).load()
     agrid.write_grid(model["vp"], tmp_path / "m.P.mod")
     agrid.write_grid(model["vs"], tmp_path / "m.S.mod")
     stations = ds.inventory.select(station="S00*")
@@ -241,7 +241,7 @@ def test_growclust(files, tmp_path):
         )
         # GrowClust's own model file, read as its reader reads it
         (tmp_path / "vz.txt").write_text("0.0 5.0 2.9\n10.0 6.0 3.5\n10.0 6.6 3.8\n")
-        model = aio.read_velocity_model(tmp_path / "vz.txt", format="growclust.vzmodel")
+        model = sio.read_velocity_model(tmp_path / "vz.txt", format="growclust.vzmodel")
         same_tables(
             grow.relocate(
                 tables, ds.inventory, tmp_path / "vz.txt", differential_times=dts
@@ -283,5 +283,5 @@ def test_octo(files, tmp_path):
         tmp_path / "table"
     )
     for path in ("junk", "table"):
-        with pytest.raises(aio.FormatError, match=r"TravelTimeTable\.read"):
+        with pytest.raises(sio.FormatError, match=r"TravelTimeTable\.read"):
             octo.associate(picks, ds.inventory, tmp_path / path, zlim=(0, 30000.0))

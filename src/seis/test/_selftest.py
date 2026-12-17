@@ -324,36 +324,36 @@ def _check_dvv(data: _Data) -> str:
 
 
 def _check_io(data: _Data) -> str:
-    import seis.io as aio
+    import seis.io as sio
     from seis import core
 
     ex = data.example
     stations = core.channel_table(ex.inventory)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        aio.write_stations(ex.inventory, d / "stations.xml")
+        sio.write_stations(ex.inventory, d / "stations.xml")
         _expect(
-            aio.read_stations(d / "stations.xml").equals(stations),
+            sio.read_stations(d / "stations.xml").equals(stations),
             "StationXML stations changed",
         )
-        aio.write_stations(stations, d / "stations.csv")
+        sio.write_stations(stations, d / "stations.csv")
         _expect(
-            aio.read_stations(d / "stations.csv").equals(stations),
+            sio.read_stations(d / "stations.csv").equals(stations),
             "CSV stations changed",
         )
-        aio.write_velocity_model(ex.model, d / "model.nc")
+        sio.write_velocity_model(ex.model, d / "model.nc")
         _expect(
-            aio.read_velocity_model(d / "model.nc").equals(ex.model),
+            sio.read_velocity_model(d / "model.nc").equals(ex.model),
             "NetCDF velocity model changed",
         )
         dt = ex.differential_times
-        aio.write_differential_times(dt, d / "dt.parquet")
+        sio.write_differential_times(dt, d / "dt.parquet")
         _expect(
-            aio.read_differential_times(d / "dt.parquet").equals(dt),
+            sio.read_differential_times(d / "dt.parquet").equals(dt),
             "Parquet differential times changed",
         )
-        aio.write_events(ex.catalog, d / "events.xml")
-        picks = aio.read_events(d / "events.xml").picks
+        sio.write_events(ex.catalog, d / "events.xml")
+        picks = sio.read_events(d / "events.xml").picks
     before = core.to_tables(ex.catalog).picks.set_index("resource_id")["time"]
     after = picks.set_index("resource_id")["time"]
     _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
@@ -363,30 +363,30 @@ def _check_io(data: _Data) -> str:
 
 
 def _check_classic(data: _Data) -> str:
-    import seis.pick as apick
+    from seis import pick
 
     st, truth = data.onsets
-    trig = _pick_errors(apick.trigger(st, "recursive", on=3.5, off=1.5), truth)
-    baer = _pick_errors(apick.baer(st), truth)
+    trig = _pick_errors(pick.trigger(st, "recursive", on=3.5, off=1.5), truth)
+    baer = _pick_errors(pick.baer(st), truth)
     worst = max(trig.max(), baer.max())
     _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
     return f"STA/LTA and Baer: {len(truth)} onsets each, within {worst * 1000:.0f} ms"
 
 
 def _check_filterpicker(data: _Data) -> str:
-    import seis.pick as apick
+    from seis import pick
 
     st, truth = data.onsets
-    errors = _pick_errors(apick.filterpicker(st), truth)
+    errors = _pick_errors(pick.filterpicker(st), truth)
     _expect(errors.max() <= 0.05, f"a pick {errors.max():.2f} s from its onset")
     return f"{len(truth)} onsets picked within {errors.max() * 1000:.0f} ms"
 
 
 def _check_polarity(data: _Data) -> str:
-    import seis.pick as apick
+    from seis import pick
 
     st, truth = data.onsets
-    out = apick.polarity(st, truth.assign(polarity=None))
+    out = pick.polarity(st, truth.assign(polarity=None))
     found = out.set_index("station").loc[truth["station"], "polarity"].tolist()
     _expect(
         found == truth["polarity"].tolist(),
@@ -402,10 +402,10 @@ def _check_seisbench(data: _Data) -> str:
     sbu = importlib.import_module("seisbench.util")  # a broken install fails
     import obspy
 
-    import seis.pick.seisbench as asb
+    from seis.pick import seisbench
 
     t0 = obspy.UTCDateTime(2024, 1, 1)
-    picks = asb.picks_table(
+    picks = seisbench.picks_table(
         [
             sbu.Pick(
                 "XX.A.",
@@ -425,7 +425,7 @@ def _check_seisbench(data: _Data) -> str:
             ),
         ]
     )
-    detections = asb.detections_table(
+    detections = seisbench.detections_table(
         [sbu.Detection("XX.C.", t0 + 1.0, t0 + 9.0, peak_value=0.8)]
     )
     _expect(
@@ -531,11 +531,11 @@ def _check_hypodd(data: _Data) -> str:
 
 
 def _check_hash(data: _Data) -> str:
-    import seis.source.hash as ahash
+    import seis.source.hash as hash
     from seis import core, examples
 
     ex = data.example
-    result = ahash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
@@ -549,12 +549,12 @@ def _check_hash(data: _Data) -> str:
 
 
 def _check_spectra(data: _Data) -> str:
-    import seis.source as asrc
+    from seis import source
 
     src = data.source
-    spec = asrc.spectra(src.catalog, src.stream)
-    fits = asrc.fit_spectra(src.catalog, src.inventory, src.model, spec)
-    params = asrc.source_parameters(fits).set_index("event_id")
+    spec = source.spectra(src.catalog, src.stream)
+    fits = source.fit_spectra(src.catalog, src.inventory, src.model, spec)
+    params = source.source_parameters(fits).set_index("event_id")
     truth = src.truth.set_index("event_id")
     params = params.loc[truth.index]
     mw = np.abs(params["mw"].to_numpy() - truth["mw"].to_numpy()).max()
@@ -566,11 +566,11 @@ def _check_spectra(data: _Data) -> str:
 
 
 def _check_magnitudes(data: _Data) -> str:
-    import seis.source as asrc
+    from seis import source
 
     src = data.source
-    wa = asrc.wood_anderson(src.stream)
-    cat = asrc.local_magnitudes(src.catalog, src.inventory, wa)
+    wa = source.wood_anderson(src.stream)
+    cat = source.local_magnitudes(src.catalog, src.inventory, wa)
     found = {
         str(e.resource_id): m.mag
         for e in cat
@@ -585,7 +585,7 @@ def _check_magnitudes(data: _Data) -> str:
     step = float(np.diff(ml)[0])
     _expect(off < 1.0, f"ML {off:.2f} from Mw")
     _expect(0.5 < step < 2.0, f"ML grows by {step:.2f} for 1 unit of Mw")
-    peaks = asrc.peak_ground_motion(src.stream)["peak"].to_numpy()
+    peaks = source.peak_ground_motion(src.stream)["peak"].to_numpy()
     true = np.array([np.abs(tr.data).max() for tr in src.stream])
     _expect(np.array_equal(peaks, true), "PGV is not the largest sample")
     d = ml - mw

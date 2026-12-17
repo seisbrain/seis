@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-import seis.io as aio
+import seis.io as sio
 from seis._seis import octo as _po
 from seis.core._keys import keys
 from seis.core.stations import (
@@ -71,7 +71,7 @@ def _as_model(model, function: str):
     """A path read as a 1D velocity model file; a Dataset checked as 1D;
     a DataFrame as given (its columns are checked when sampled)."""
     if isinstance(model, str | os.PathLike):
-        model = aio.as_velocity_model(
+        model = sio.as_velocity_model(
             model, program="Octo", only_1d=_THREE_D_ALTERNATIVE
         )
     if isinstance(model, xr.Dataset):

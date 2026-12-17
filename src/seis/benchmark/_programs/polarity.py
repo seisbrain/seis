@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-import seis.pick as apick
+from seis import pick
 from seis.benchmark._harness import Case
 
 TITLE = "Polarity"
@@ -31,4 +31,4 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     data, index, trace = inputs
-    apick.polarity_arrays(data, RATE, index, trace=trace)
+    pick.polarity_arrays(data, RATE, index, trace=trace)

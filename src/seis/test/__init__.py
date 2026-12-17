@@ -148,10 +148,10 @@ def assert_runs_on_seis_pool(
     from seis.test import assert_runs_on_seis_pool
 
     assert_runs_on_seis_pool(
-        "import seis.source.hash as ahash\n"
+        "import seis.source.hash as hash\n"
         "from seis import examples\n"
         "d = examples.make_synthetic()\n"
-        "ahash.focal_mechanisms(d.catalog, d.inventory, d.model)\n",
+        "hash.focal_mechanisms(d.catalog, d.inventory, d.model)\n",
         threads=3,
     )
     ```

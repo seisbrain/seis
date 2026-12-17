@@ -23,7 +23,7 @@ import seisbench.models as sbm
 
 import seis.locate.hypoinverse as hypo
 import seis.associate.octo as octo
-import seis.pick.seisbench as asb
+from seis.pick import seisbench
 from seis import examples
 
 # Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
@@ -31,7 +31,7 @@ data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_sta
 st = data.stream
 
 model = sbm.PhaseNet.from_pretrained("original")  # downloaded once
-picks = asb.pick(model, st, P_threshold=0.1, S_threshold=0.1)
+picks = seisbench.pick(model, st, P_threshold=0.1, S_threshold=0.1)
 picks[["time", "station", "phase_hint", "strength"]].head()
 ```
 
@@ -77,7 +77,7 @@ for tr in st:
     components[tr.stats.network, tr.stats.station, tr.stats.location].add(tr.stats.channel[-1])
 partial = {key for key, found in components.items() if len(found) < 3}
 
-picks = asb.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
+picks = seisbench.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
 ```
 
 ## Plot the characteristic functions
@@ -85,7 +85,7 @@ picks = asb.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
 `characteristic(model, st)` runs `model.annotate(st)` and returns a seis Stream of the model's probabilities, one trace per instrument and output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
-cf = asb.characteristic(model, st)
+cf = seisbench.characteristic(model, st)
 print(cf.select(station="S000")[:3])
 ```
 
@@ -119,8 +119,8 @@ import seis.waveform as wf
 
 plain = wf.to_obspy(st)  # a seis Stream as ObsPy's, writable copies; SeisBench needs one
 output = model.classify(plain)
-picks = asb.picks_table(output.picks)
-cf = asb.annotations(model.annotate(plain))
+picks = seisbench.picks_table(output.picks)
+cf = seisbench.annotations(model.annotate(plain))
 ```
 
 EQTransformer also detects events; `detections_table(output.detections)` gives them as a table of event windows in the pick table's columns, without phase hints (so not for association): `time` is the start and `end_time` the end of each detection.

@@ -6,9 +6,11 @@ rebuilding the docs never reruns a benchmark. The programs' titles and
 cases come from the installed seis (``seis.benchmark._programs``).
 
 Every figure is drawn twice, for the site's light and dark themes (the
-page cell sets ``renderings: [light, dark]``). Colours are the first
-three slots of a colourblind-checked categorical palette, each series
-also told apart by its marker and line style.
+page cell sets ``renderings: [light, dark]``). Each program has its own
+colour (``docs/assets/programs.css``) and marker shape (circles for seis,
+squares for the original); the line style gives the threads: dashed for
+one thread, solid for several. Filled markers are a whole call, hollow
+ones the original's own run or seis's engine alone.
 """
 
 from __future__ import annotations
@@ -29,25 +31,59 @@ import pandas as pd
 
 from seis.benchmark import _harness as harness
 
-#: Per theme: text, secondary text, grid, and the series colours.
+#: Per theme: text, secondary text, grid and the page background.
 THEMES = {
     "light": {
         "text": "#1d2b36",
         "muted": "#5b6670",
         "grid": "#e3e6e9",
-        "seis": "#257de0",
-        "seis1": "#00b894",
-        "original": "#f47230",
+        "surface": "#fcfeff",
     },
     "dark": {
         "text": "#e6e9ec",
         "muted": "#9aa4ad",
         "grid": "#2c333b",
-        "seis": "#338ced",
-        "seis1": "#00a888",
-        "original": "#e76624",
+        "surface": "#1a1a1a",
     },
 }
+
+#: The palette entry (``--program-<entry>``) of a series name that is not
+#: the name in lower case.
+PALETTE_ENTRY = {
+    "hyp2000": "hypoinverse",
+    "ObsPy + SciPy": "obspy",
+    "SeisDvv.jl": "seisdvv",
+}
+
+
+def _palette() -> dict[str, dict[str, str]]:
+    """The program colours of ``docs/assets/programs.css``, by theme: the
+    rule of ``:root`` is the light theme, the one of ``.quarto-dark`` the
+    dark one."""
+    css = Path(__file__).resolve().parents[1] / "assets" / "programs.css"
+    text = re.sub(r"/\*.*?\*/", "", css.read_text(), flags=re.S)
+    entry = re.compile(r"--program-([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;")
+    out = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^}]*)\}", text):
+        theme = "dark" if "quarto-dark" in selector else "light"
+        out[theme] = dict(entry.findall(body))
+    assert out.keys() == THEMES.keys() and out["light"].keys() == out["dark"].keys()
+    return out
+
+
+PALETTE = _palette()
+
+
+def colour(name: str, theme: str) -> str:
+    """The colour of the program ``name`` (``seis``, or an original's
+    `original_name`) in ``theme``."""
+    key = PALETTE_ENTRY.get(name, name.lower())
+    try:
+        return PALETTE[theme][key]
+    except KeyError:
+        raise KeyError(
+            f"no colour for {name!r}: add --program-{key} to docs/assets/programs.css"
+        ) from None
 
 
 def _rc(theme: str) -> dict:
@@ -227,8 +263,11 @@ def _seconds(x, _=None) -> str:
 
 def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     """Horizontal bars of `speedups`, on a log axis around 1×: bars to
-    the right are faster than the original, to the left slower."""
+    the right are faster than the original, to the left slower. Bars in
+    seis's colour, hatched for one thread (the bars' counterpart of a
+    dashed line), solid for all threads."""
     t = THEMES[theme]
+    seis = colour("seis", theme)
     df = speedups().iloc[::-1].reset_index(drop=True)
     finite = df[["one", "all"]].to_numpy() if len(df) else np.empty((0, 2))
     finite = finite[np.isfinite(finite)]
@@ -248,15 +287,25 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     n = len(df)
     fig, ax = plt.subplots(figsize=(7.0, 0.36 * n + 1.3), layout="constrained")
     h = 0.36
-    for k, (col, colour, label) in enumerate(
+    for k, (col, hatch, label) in enumerate(
         [
-            ("one", t["seis1"], "seis, 1 thread"),
-            ("all", t["seis"], f"seis, {int(df['threads'].max())} threads"),
+            ("one", "////", "seis, 1 thread"),
+            ("all", None, f"seis, {int(df['threads'].max())} threads"),
         ]
     ):
         y = df.index + (-h / 2 - 0.02 if k else h / 2 + 0.02)
         values = df[col].to_numpy()
-        ax.barh(y, values - 1, left=1, height=h, color=colour, label=label)
+        ax.barh(
+            y,
+            values - 1,
+            left=1,
+            height=h,
+            color=seis,
+            hatch=hatch,
+            edgecolor=t["surface"],
+            linewidth=0,
+            label=label,
+        )
         for yi, v in zip(y, values, strict=True):
             if math.isfinite(v):
                 ax.text(
@@ -311,7 +360,38 @@ def _series(s: pd.DataFrame, impl: str, scope: str, threads: int) -> pd.DataFram
     ].sort_values("size")
 
 
-def _line(ax, d, colour, label, marker, style="-", hollow=False):
+def _style(threads: int) -> str:
+    """The line style of a series on ``threads`` threads."""
+    return "--" if threads == 1 else "-"
+
+
+#: The marker of seis's series and of the original's: the program is told
+#: by its shape as well as its colour.
+SHAPE = {"seis": "o", "original": "s"}
+
+
+def _marker(colour: str, hollow: bool, surface: str, shape: str = "o") -> dict:
+    """A marker of ``shape`` in ``colour``, ringed by the page background
+    (``surface``) where it crosses a line; or a larger hollow outline,
+    drawn after the filled markers so that both show where they
+    coincide."""
+    if hollow:
+        return {
+            "marker": shape,
+            "markersize": 9,
+            "markerfacecolor": "none",
+            "markeredgecolor": colour,
+            "markeredgewidth": 1.5,
+        }
+    return {
+        "marker": shape,
+        "markerfacecolor": colour,
+        "markeredgecolor": surface,
+        "markeredgewidth": 1.0,
+    }
+
+
+def _line(ax, d, colour, label, threads, surface, shape, hollow=False):
     if not len(d):
         return
     yerr = [d["median"] - d["min"], d["max"] - d["median"]]
@@ -320,21 +400,37 @@ def _line(ax, d, colour, label, marker, style="-", hollow=False):
         d["median"],
         yerr=yerr,
         color=colour,
-        linestyle=style,
-        marker=marker,
-        markerfacecolor="none" if hollow else colour,
+        linestyle=_style(threads),
         capsize=2.5,
         elinewidth=1,
         label=label,
+        **_marker(colour, hollow, surface, shape),
     )
+
+
+def _threads(n: int) -> str:
+    return f"{n} thread{'s' if n > 1 else ''}"
+
+
+def _original_label(name: str, scope: str, native: bool, threads: int) -> str:
+    """The original's series: its own run (scope ``native``) or its Python
+    call; a call is named so only where the own run (``native``) was
+    timed too."""
+    what = {"native": ", own run", "call": ", Python call" if native else ""}[scope]
+    return f"{name}{what}, {_threads(threads)}"
 
 
 def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Figure:
     """Left: runtime against input size (log-log) for the original and
-    seis; right: seis's runtime against threads at the realistic size,
-    with ideal scaling and the original's time for reference. Points are
-    medians, bars the range of the repetitions."""
+    seis; right, where seis runs on more than two thread counts: seis's
+    runtime against threads at the realistic size, with ideal scaling and
+    the original's time for reference. Points are medians, bars the range
+    of the repetitions. Each program has its colour and marker shape;
+    dashed lines are one thread, solid several; hollow markers the
+    original's own run or seis's engine alone."""
     t = THEMES[theme]
+    surface = t["surface"]
+    seis = colour("seis", theme)
     mod = _program(program)
     spec = mod.CASES[case]
     s = summary(program)
@@ -354,44 +450,46 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
     )
     ax = axes[0, 0]
     name = original_name(program, case) if mod.ORIGINAL else ""
+    theirs_colour = colour(name, theme) if mod.ORIGINAL else ""
+    scope = _reference_scope(s)
+    native = scope == "native"
     # The scaling panel shows 1 and all threads; the thread panel the rest.
     orig_threads = sorted(
         set(s.loc[s["implementation"] == "original", "threads"]) & {1, n}
     )
     for th in orig_threads:
-        many = th > 1
-        tag = ""
-        if len(orig_threads) > 1:
-            tag = f", {th} thread{'s' if th > 1 else ''}"
-        _line(
-            ax,
-            _series(s, "original", "native", th),
-            t["original"],
-            f"{name}, own run{tag}",
-            "s",
-            hollow=many,
-        )
-        _line(
-            ax,
-            _series(s, "original", "call", th),
-            t["original"],
-            f"{name}, Python call{tag}"
-            if (s["scope"] == "native").any()
-            else f"{name}{tag}",
-            "s",
-            style="--" if (s["scope"] == "native").any() else "-",
-            hollow=many or (s["scope"] == "native").any(),
-        )
-    _line(ax, _series(s, "seis", "call", 1), t["seis1"], "seis, 1 thread", "^")
+        # The hollow own run after the call: see `_marker`.
+        for timed in ("call", "native"):
+            _line(
+                ax,
+                _series(s, "original", timed, th),
+                theirs_colour,
+                _original_label(name, timed, native, th),
+                th,
+                surface,
+                SHAPE["original"],
+                hollow=timed == "native",
+            )
+    ours = SHAPE["seis"]
+    _line(ax, _series(s, "seis", "call", 1), seis, "seis, 1 thread", 1, surface, ours)
     if n > 1:
-        _line(ax, _series(s, "seis", "call", n), t["seis"], f"seis, {n} threads", "o")
+        _line(
+            ax,
+            _series(s, "seis", "call", n),
+            seis,
+            f"seis, {_threads(n)}",
+            n,
+            surface,
+            ours,
+        )
         _line(
             ax,
             _series(s, "seis", "engine", n),
-            t["seis"],
-            f"seis engine, {n} threads",
-            "o",
-            style=":",
+            seis,
+            f"seis engine, {_threads(n)}",
+            n,
+            surface,
+            ours,
             hollow=True,
         )
     _log_axes(ax)
@@ -407,42 +505,47 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
             d.index,
             d,
             yerr=[d - lo, hi - d],
-            color=t["seis"],
-            marker="o",
+            color=seis,
             capsize=2.5,
             elinewidth=1,
-            label="seis",
+            label=f"seis, {d.index[0]} to {_threads(d.index[-1])}",
+            **_marker(seis, False, surface, SHAPE["seis"]),
         )
         base = d.iloc[0] * d.index[0]
+        # Dotted: dashes are one thread.
         ax.plot(
             d.index,
             base / d.index,
             color=t["muted"],
-            linestyle="--",
-            linewidth=1.2,
+            linestyle=":",
+            linewidth=1.5,
             label="ideal",
         )
         theirs = (
             s[
                 (s["implementation"] == "original")
-                & (s["scope"] == _reference_scope(s))
+                & (s["scope"] == scope)
                 & (s["size"] == size)
             ]
             .set_index("threads")["median"]
             .sort_index()
         )
-        ref = _median(s, "original", _reference_scope(s), 1, size)
+        ref = _median(s, "original", scope, 1, size)
         if len(theirs) > 1:
             ax.plot(
                 theirs.index,
                 theirs,
-                color=t["original"],
-                marker="s",
-                label=name,
+                color=theirs_colour,
+                label=f"{name}, {theirs.index[0]} to {_threads(theirs.index[-1])}",
+                **_marker(theirs_colour, scope == "native", surface, SHAPE["original"]),
             )
         elif math.isfinite(ref):
+            # The same measurement as the left panel's one-thread line.
             ax.axhline(
-                ref, color=t["original"], linewidth=1.5, label=f"{name}, 1 thread"
+                ref,
+                color=theirs_colour,
+                linestyle=_style(1),
+                label=_original_label(name, scope, native, 1),
             )
         _log_axes(ax, x_count=False)
         if len(theirs) <= 1 and math.isfinite(ref):
@@ -465,6 +568,8 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
         loc="outside lower center",
         ncols=3 if two else 2,
         fontsize=8.5,
+        # Long enough to show the dashes on both sides of the marker.
+        handlelength=4.5,
     )
     return fig
 
@@ -566,8 +671,8 @@ def slower(program: str) -> str:
             ]
             if sizes:
                 unit = spec.unit.removesuffix("s") if sizes == [1] else spec.unit
-                on = "1 thread" if threads == 1 else f"{threads} threads"
-                where.append(f"on {on} at {_and([f'{x:,}' for x in sizes])} {unit}")
+                at = _and([f"{x:,}" for x in sizes])
+                where.append(f"on {_threads(threads)} at {at} {unit}")
         if where:
             name = f"for {spec.label or case} " if len(mod.CASES) > 1 else ""
             parts.append(name + _and(where))

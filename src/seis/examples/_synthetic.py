@@ -22,6 +22,7 @@ from obspy.geodetics import gps2dist_azimuth
 
 from seis.core._frozen import freeze
 from seis.core._keys import id_string
+from seis.core._mechanism import tensor_from_planes
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
@@ -66,53 +67,41 @@ class SyntheticExample:
 
 def double_couple_tensor(strike: float, dip: float, rake: float) -> np.ndarray:
     """
-    Moment tensor of a unit double couple (Aki & Richards).
+    Moment tensor of a double couple of unit seismic moment.
 
     Parameters
     ----------
     strike, dip, rake : float
-        The fault plane (degrees).
+        The fault plane (degrees, Aki & Richards' convention).
 
     Returns
     -------
     numpy.ndarray
-        The 3 x 3 tensor in north, east, down coordinates.
+        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m, for a
+        seismic moment of 1 N·m), r up, t south, p east: the order of
+        QuakeML's ``Tensor`` and of `seis.greens.source()`.
+
+    Examples
+    --------
+    ```python
+    from seis import examples, greens
+
+    tensor = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
+    ```
     """
-    s, d, r = (math.radians(x) for x in (strike, dip, rake))
-    mxx = -(
-        math.sin(d) * math.cos(r) * math.sin(2 * s)
-        + math.sin(2 * d) * math.sin(r) * math.sin(s) ** 2
-    )
-    mxy = math.sin(d) * math.cos(r) * math.cos(2 * s) + 0.5 * math.sin(
-        2 * d
-    ) * math.sin(r) * math.sin(2 * s)
-    mxz = -(
-        math.cos(d) * math.cos(r) * math.cos(s)
-        + math.cos(2 * d) * math.sin(r) * math.sin(s)
-    )
-    myy = (
-        math.sin(d) * math.cos(r) * math.sin(2 * s)
-        - math.sin(2 * d) * math.sin(r) * math.cos(s) ** 2
-    )
-    myz = -(
-        math.cos(d) * math.cos(r) * math.sin(s)
-        - math.cos(2 * d) * math.sin(r) * math.cos(s)
-    )
-    mzz = math.sin(2 * d) * math.sin(r)
-    return np.array([[mxx, mxy, mxz], [mxy, myy, myz], [mxz, myz, mzz]])
+    return tensor_from_planes(strike, dip, rake, 1.0)
 
 
-def radiation(
-    tensor: np.ndarray, azimuth: float, takeoff: float
-) -> tuple[float, float]:
+def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     """
     P and S radiation amplitudes of a moment tensor along a ray.
 
     Parameters
     ----------
-    tensor : numpy.ndarray
-        3 x 3 moment tensor in north, east, down coordinates
-        (`double_couple_tensor()`).
+    tensor : array_like, shape (6,)
+        The moment tensor ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m), r
+        up, t south, p east (`double_couple_tensor()`).
     azimuth : float
         Ray azimuth (degrees clockwise from north).
     takeoff : float
@@ -122,11 +111,26 @@ def radiation(
     -------
     tuple of float
         The P amplitude (signed, positive is compression) and the S
-        amplitude.
+        amplitude, in the tensor's unit (N·m; 1 for a unit tensor).
+
+    Raises
+    ------
+    ValueError
+        If ``tensor`` is not of shape (6,).
     """
+    m = np.asarray(tensor, dtype=np.float64)
+    if m.shape != (6,):
+        raise ValueError(
+            "tensor: needs shape (6,), (m_rr, m_tt, m_pp, m_rt, m_rp, m_tp), "
+            f"not {m.shape}"
+        )
+    matrix = m[[[0, 3, 4], [3, 1, 5], [4, 5, 2]]]  # rows and columns r, t, p
     i, a = math.radians(takeoff), math.radians(azimuth)
-    ray = np.array([math.sin(i) * math.cos(a), math.sin(i) * math.sin(a), math.cos(i)])
-    traction = tensor @ ray
+    # r up, t south, p east
+    ray = np.array(
+        [-math.cos(i), -math.sin(i) * math.cos(a), math.sin(i) * math.sin(a)]
+    )
+    traction = matrix @ ray
     p_amp = float(ray @ traction)
     s_amp = float(np.linalg.norm(traction - p_amp * ray))
     return p_amp, s_amp

@@ -14,7 +14,9 @@ methods of the extension's documented classes):
   is for the review);
 - a ``compat`` module says that it follows the original's conventions;
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
-  `seis.examples` and `seis.greens` alike.
+  `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
+  an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
+  strike-slip its first motions.
 
 The only exemptions are the page's: ``compat`` modules and
 `seis.test.reference` (not in the API reference). The rest of the page
@@ -507,3 +509,38 @@ def test_moment_tensor_order(wholespace_store, mechanism):
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * scale)
     swapped = vector[[0, 1, 2, 3, 5, 4]]  # m_rp and m_tp exchanged
     assert np.abs(seismograms(source(swapped)) - want).max() > 1e-3 * scale
+
+
+def test_moment_tensor_frame(wholespace_store):
+    """conventions.qmd's strike-slip (strike 0, dip 90, rake 0; m_tp =
+    -1e15 N·m) through a whole-space store: the first motion on Z is up
+    (compression) at a station to the north-east and down at one to the
+    south-east. This pins the frame of `seis.greens`, not only the order."""
+    import obspy
+
+    from seis import examples, greens
+
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": ["NE", "SE"],
+            "latitude": [0.0225, -0.0225],
+            "longitude": [0.0225, 0.0225],
+            "elevation": 0.0,
+        }
+    )
+    tensor = 1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)
+    np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1e15], atol=1.0)
+    src = greens.source(
+        0.0, 0.0, 3500.0, obspy.UTCDateTime(2020, 1, 1), moment_tensor=tensor
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        st = greens.seismograms(wholespace_store, src, stations)
+    first = {}
+    for tr in st.select(component="Z"):
+        z = tr.data
+        first[tr.stats.station] = z[
+            np.flatnonzero(np.abs(z) > 1e-3 * np.abs(z).max())[0]
+        ]
+    assert first["NE"] > 0 > first["SE"]

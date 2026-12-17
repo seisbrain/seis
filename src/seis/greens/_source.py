@@ -14,11 +14,12 @@ import obspy
 from obspy.core.event import Event
 
 from seis.citations import cite
+from seis.core._mechanism import tensor_from_planes
 
 #: The named source time functions (``"step"`` and those with a duration).
 SHAPES = ("step", "triangle", "boxcar", "brune")
 
-#: The moment tensor elements in ObsPy's (GCMT's) order: r up, t south,
+#: The moment tensor elements in QuakeML's r, t, p order: r up, t south,
 #: p east.
 TENSOR_ELEMENTS = ("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp")
 
@@ -40,7 +41,8 @@ class Source:
     time : obspy.UTCDateTime
         Origin time (`UTCDateTime`): the start of the source time function.
     moment_tensor : numpy.ndarray or None
-        Final moment tensor (N·m), ObsPy's order `TENSOR_ELEMENTS`.
+        Final moment tensor (N·m) in QuakeML's r, t, p order,
+        `TENSOR_ELEMENTS`.
     force : numpy.ndarray or None
         Final force (N; east, north, up), shape (3,), or a force history,
         shape (n, 3), sampled at ``sampling_rate`` from the origin time.
@@ -151,8 +153,9 @@ def source(
         Origin time (`UTCDateTime`, or what it reads), where the source time
         function starts.
     moment_tensor : sequence of 6 float, optional
-        Final moment tensor (N·m) in ObsPy's (GCMT's) order: Mrr, Mtt,
-        Mpp, Mrt, Mrp, Mtp (r up, t south, p east).
+        Final moment tensor (N·m) in QuakeML's r, t, p order: Mrr, Mtt,
+        Mpp, Mrt, Mrp, Mtp, with r up, t south, p east
+        ([Conventions](../about/conventions.qmd#moment-tensors-and-forces)).
     force : array_like, optional
         A force (N; east, north, up), shape (3,), shaped in time by the
         source time function; or a force history, shape (n, 3), sampled
@@ -258,35 +261,6 @@ def source(
         duration=dur,
         sampling_rate=sr,
     )
-
-
-def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.ndarray:
-    """
-    The moment tensor (N·m, ObsPy's order) of a double couple (Aki and
-    Richards, 2002, box 4.4).
-    """
-    s, d, r = np.radians(np.array([strike, dip, rake], dtype=np.float64))
-    xx = -m0 * (
-        np.sin(d) * np.cos(r) * np.sin(2 * s)
-        + np.sin(2 * d) * np.sin(r) * np.sin(s) ** 2
-    )
-    xy = m0 * (
-        np.sin(d) * np.cos(r) * np.cos(2 * s)
-        + 0.5 * np.sin(2 * d) * np.sin(r) * np.sin(2 * s)
-    )
-    xz = -m0 * (
-        np.cos(d) * np.cos(r) * np.cos(s) + np.cos(2 * d) * np.sin(r) * np.sin(s)
-    )
-    yy = m0 * (
-        np.sin(d) * np.cos(r) * np.sin(2 * s)
-        - np.sin(2 * d) * np.sin(r) * np.cos(s) ** 2
-    )
-    yz = -m0 * (
-        np.cos(d) * np.cos(r) * np.sin(s) - np.cos(2 * d) * np.sin(r) * np.cos(s)
-    )
-    zz = m0 * np.sin(2 * d) * np.sin(r)
-    # x north, y east, z down -> r up, t south, p east
-    return np.array([zz, xx, yy, xz, -yz, -xy])
 
 
 def _moment_magnitude(event: Event) -> float | None:

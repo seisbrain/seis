@@ -22,10 +22,10 @@ from obspy.geodetics import gps2dist_azimuth
 
 from seis.core._frozen import freeze
 from seis.core._keys import id_string
+from seis.core._mechanism import tensor_from_planes
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
-from seis.greens._source import tensor_from_planes
 from seis.waveform import Stream, Trace
 
 #: A simple crustal model used by default (each dataset gets its own copy):

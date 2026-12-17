@@ -375,6 +375,27 @@ fn check_request(req: &Request, top: f64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether two layers have the same properties (their boundary reflects
+/// nothing).
+fn same_properties(a: &Layer, b: &Layer) -> bool {
+    (a.a, a.b, a.rho, a.qa, a.qb) == (b.a, b.b, b.rho, b.qa, b.qb)
+}
+
+/// The layers with identical neighbours merged (a half-space that
+/// continues the layer above it stays a half-space).
+fn distinct_layers(layers: &[Layer]) -> Vec<Layer> {
+    let mut out: Vec<Layer> = Vec::with_capacity(layers.len());
+    for l in layers {
+        match out.last_mut() {
+            Some(last) if same_properties(last, l) => {
+                last.d = if l.d == 0.0 { 0.0 } else { last.d + l.d };
+            }
+            _ => out.push(*l),
+        }
+    }
+    out
+}
+
 /// hprep96's `estlen`: the smallest L >= 2 r_max for which the first
 /// arrival from the nearest periodic image (at L - r_max) comes after the
 /// last sample of every trace.
@@ -459,13 +480,36 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             estimate_xleng(&base, &sd, &rd, rmax, tmax)
         }
     };
-    // the models of each pair, and the average thickness of the model with
-    // every depth inserted (`deep` of wvlimit)
-    let mut all = base.clone();
-    for &d in sd.iter().chain(&rd) {
-        insert(&mut all, d);
+    // the average thickness of the layers (`deep` of wvlimit): hspec96's
+    // is that of the model with every requested depth inserted, so that
+    // each trace depends on the other depths requested; seis's is that of
+    // the model's distinct layers
+    let deep = if params.legacy_hspec96 {
+        let mut all = base.clone();
+        for &d in sd.iter().chain(&rd) {
+            insert(&mut all, d);
+        }
+        all.iter().map(|l| l.d).sum::<f64>() / all.len() as f64
+    } else {
+        let distinct = distinct_layers(&base);
+        distinct.iter().map(|l| l.d).sum::<f64>() / distinct.len() as f64
+    };
+    // the depths (km) of the interfaces where a property changes, and of
+    // the boundaries that reflect
+    let mut reflectors = Vec::new();
+    let mut z = 0.0;
+    if params.top_boundary != Boundary::Halfspace {
+        reflectors.push(0.0);
     }
-    let deep = all.iter().map(|l| l.d).sum::<f64>() / all.len() as f64;
+    for w in base.windows(2) {
+        z += w[0].d;
+        if !same_properties(&w[0], &w[1]) {
+            reflectors.push(z);
+        }
+    }
+    if params.bottom_boundary != Boundary::Halfspace {
+        reflectors.push(z + base.last().map_or(0.0, |l| l.d));
+    }
     let mut pairs = Vec::with_capacity(ns * nr);
     for &hs in &sd {
         for &hr in &rd {
@@ -479,6 +523,10 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 ls,
                 lr,
                 z: (hs - hr).abs(),
+                reflector: reflectors
+                    .iter()
+                    .map(|z| (hs - z).abs() + (hr - z).abs())
+                    .fold(f64::INFINITY, f64::min),
             });
         }
     }

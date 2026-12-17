@@ -32,6 +32,11 @@ pub(crate) struct PairModel {
     pub lr: usize,
     /// |source depth - receiver depth| in km.
     pub z: f64,
+    /// The vertical length (km) of the shortest path from the source to
+    /// the receiver by way of a reflector (an interface of the model, or a
+    /// boundary that is not a half-space): the wavenumber scale of the
+    /// slowest-decaying part of the kernel that the trend does not remove.
+    pub reflector: f64,
 }
 
 /// Everything the frequency loop needs.
@@ -249,7 +254,15 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
     let wvfu = 2.0 * PI * plan.fu / plan.vmin;
     let wvbm = omega / plan.vmin;
     let depth = pm.z;
-    let dpth = if depth < plan.deep { plan.deep } else { depth };
+    // hspec96 integrates to 5 / max(depth, average layer thickness), a
+    // proxy for the reflections, which decay as exp(-k reflector): a nearer
+    // reflector needs larger wavenumbers
+    let deep = if plan.cap_wavenumbers {
+        plan.deep.min(pm.reflector)
+    } else {
+        plan.deep
+    };
+    let dpth = if depth < deep { deep } else { depth };
     let wvmm = 5.0 / dpth + plan.xfac * wvbm;
     let (wave1, wave2, m) = if wvmm * depth > 5.0 {
         (6.0 / depth, 2.5 / depth, wvmm / plan.dk)

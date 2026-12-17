@@ -25,7 +25,7 @@ print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
 print(fm.comments[0].text)
 ```
 
-With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average 15–20° from 30/60/90 is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them ([`asrc.kagan_angle`](#compare-mechanisms)), not by strike, dip and rake.
+With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`asrc.kagan_angle`), not by strike, dip and rake.
 
 Lower hemisphere; filled: up, open: down:
 

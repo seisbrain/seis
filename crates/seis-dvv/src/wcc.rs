@@ -737,8 +737,15 @@ mod tests {
             sampling_rate: 20.0,
             start_lag: -80.0,
         };
+        // Delays of up to 0.29 s, about half a period at the windows'
+        // dominant frequencies (1.7 Hz): above the default bound.
         for side in [Side::Acausal, Side::Both] {
-            let out = wcc(&inp, &params((5.0, 75.0), side)).unwrap();
+            let p = Params {
+                max_dvv: Some(0.01),
+                ..params((5.0, 75.0), side)
+            };
+            let out = wcc(&inp, &p).unwrap();
+            assert!(out.default_max_dvv < 0.0045);
             assert_relative_eq!(out.dvv[0], 0.004, epsilon = 5e-4);
         }
     }

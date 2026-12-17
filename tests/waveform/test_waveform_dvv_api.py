@@ -245,7 +245,7 @@ def test_wcc_default_bound_from_frequency_content():
         out = wf.wcc_arrays(reference.data, data, 20.0, **kw)
         table = wf.wcc(reference, current, zero_lag="center", **kw_table(kw))
     freq, lag = out["window_frequency"], np.abs(out["window_lag"])
-    assert ((freq > 3.0) & (freq < 5.0)).all()
+    assert ((freq > 2.5) & (freq < 5.0)).all()  # 1-7 Hz, noisy
     assert out["default_max_dvv"] == pytest.approx((0.5 / (freq * lag)).min())
     assert out["max_dvv"] == out["default_max_dvv"]
     assert out["status"][0] == 0 and out["used"].all()

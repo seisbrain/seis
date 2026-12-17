@@ -49,8 +49,8 @@ KEYS = {
     "wcc": [
         "at_bound",
         "cc",
-        "delay",
         "default_max_dvv",
+        "delay",
         "dvv",
         "dvv_error",
         "intercept",

@@ -49,20 +49,26 @@ KEYS = {
     "wcc": [
         "at_bound",
         "cc",
+        "default_max_dvv",
         "delay",
         "dvv",
         "dvv_error",
         "intercept",
+        "max_dvv",
         "n_windows",
         "status",
         "used",
         "window_cc",
+        "window_frequency",
         "window_lag",
     ],
     "dtw": ["distance", "dvv", "dvv_error", "intercept", "lag", "shift", "status"],
 }
 
 METHODS = list(PARAMS)
+
+#: The outputs that are one float per call, not arrays.
+SCALARS = {"default_max_dvv", "max_dvv"}
 
 
 def _call(method, reference=R, current=C, **extra):
@@ -85,6 +91,9 @@ def test_outputs_are_moved(method):
     out = _call(method)
     assert sorted(out) == KEYS[method]
     for key in KEYS[method]:
+        if key in SCALARS:
+            assert type(out[key]) is float, key
+            continue
         assert out[key].flags.owndata is False and out[key].base is not None, key
     assert out["status"].tolist() == [0, 0]
     assert out["dvv"].dtype == np.float64 and out["status"].dtype == np.int64
@@ -197,6 +206,8 @@ def calls(draw):
             kw |= {"window_length": draw(st.floats(0.05, 2.0))}
         if method in ("stretching", "dtw"):
             kw |= {"max_dvv": draw(st.floats(0.001, 0.99))}
+        if method == "wcc" and draw(st.booleans()):
+            kw |= {"max_dvv": draw(st.one_of(st.floats(0.001, 10.0), st.just(np.inf)))}
         if method == "dtw":
             kw |= {"b": draw(st.integers(1, 4))}
         return method, ref, cur, rate, start, kw
@@ -222,6 +233,9 @@ def test_fuzz_never_crashes(call):
     assert np.isfinite(out["dvv"][ok]).all()
     assert np.isnan(out["dvv"][~ok]).all()
     assert set(out["status"].tolist()) <= set(wf.DVV_STATUS)
+    if method == "wcc":
+        assert out["max_dvv"] == kw.get("max_dvv", out["default_max_dvv"])
+        assert out["default_max_dvv"] > 0
 
 
 SCRIPT = """

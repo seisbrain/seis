@@ -228,8 +228,7 @@ def test_parameters_fail_before_the_catalog_is_read(synthetic):
 def test_events_and_picks_without_ids(synthetic, two):
     """
     An event without a resource id gets the content id of the event tables
-    (its random stream follows its content, not its position; before the
-    migration every such event shared the stream of ``"None"``), and
+    (its random stream follows its picks, not its position or id), and
     arrivals of picks without ids link to the ids the tables gave them.
     """
     ds = synthetic
@@ -253,13 +252,13 @@ def test_events_and_picks_without_ids(synthetic, two):
         a, b = other.preferred_origin(), out[0].preferred_origin()
         assert hypocentre(a) == hypocentre(b)
         assert errors(a) == errors(b)
-    # the stream is that of the content id, not that of "None" (which every
-    # event without an id used before the migration)
+    # the stream comes from the picks, not from any id: named, the event
+    # gives the same errors
     named = cat[0].copy()
-    named.resource_id = "None"
-    on_none = quiet_locate(Catalog([named]), ds)[0].preferred_origin()
-    assert hypocentre(on_none) == hypocentre(out[0].preferred_origin())
-    assert errors(on_none) != errors(out[0].preferred_origin())
+    named.resource_id = "smi:local/named"
+    on_name = quiet_locate(Catalog([named]), ds)[0].preferred_origin()
+    assert hypocentre(on_name) == hypocentre(out[0].preferred_origin())
+    assert errors(on_name) == errors(out[0].preferred_origin())
 
 
 def test_shared_warning_kinds(synthetic, two):

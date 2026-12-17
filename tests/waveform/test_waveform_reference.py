@@ -1,6 +1,6 @@
 """Differential tests of seis.waveform against ObsPy 1.5.2 and SciPy.
 
-Each test runs the same method with the same arguments on an seis object
+Each test runs the same method with the same arguments on a seis object
 and on a plain ObsPy copy, and compares data, dtype, masks, start time,
 length and ``stats.processing`` (``assert_same``).
 
@@ -63,7 +63,7 @@ def both(obj):
 
 
 def run(obj, name, /, *args, **kwargs):
-    """Apply method ``name`` to an seis and an ObsPy copy; returns both
+    """Apply method ``name`` to a seis and an ObsPy copy; returns both
     results (ObsPy's methods return ``self`` or, ``slice``, a new
     object)."""
     ours, ref = both(obj)

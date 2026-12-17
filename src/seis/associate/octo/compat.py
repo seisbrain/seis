@@ -612,7 +612,7 @@ def as_crs(crs) -> LocalCRS | None:
     Parameters
     ----------
     crs : LocalCRS, seis.core.proj.Projection, str, dict or pyproj.CRS, optional
-        A `LocalCRS` (returned as is), an seis ``Projection`` (or its
+        A `LocalCRS` (returned as is), a seis ``Projection`` (or its
         text), a PROJ string or dict of a ``tmerc`` or ``utm`` projection, an
         ``EPSG:326xx``/``EPSG:327xx`` UTM code, or an object with
         ``to_dict()`` giving such a dict (a pyproj ``CRS``).
@@ -650,7 +650,7 @@ def as_crs(crs) -> LocalCRS | None:
     if hasattr(crs, "to_dict"):
         return _from_dict(crs.to_dict())
     raise TypeError(
-        "crs must be an seis Projection, a PROJ string or dict, or a pyproj CRS, "
+        "crs must be a seis Projection, a PROJ string or dict, or a pyproj CRS, "
         f"not {type(crs).__name__}"
     )
 

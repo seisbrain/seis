@@ -93,14 +93,14 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 | Travel times, `"plfd"` | within 1.0% of Grid2Time's (mean 0.1%) on the test models |
 | Travel times, `"fmm"` | within 1.4% of Grid2Time's; closer to exact solutions on most test models |
 | NLLoc locations on Grid2Time's own grids | grid-search and oct-tree maximum-likelihood hypocenters identical |
-| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 0.03 km, depths within 16 m (`"plfd"`) or 32 m (`"fmm"`) |
+| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 30 m, depths within 16 m (`"plfd"`) or 32 m (`"fmm"`) |
 
 `"plfd"` is the default because it is closer to Grid2Time and 6-8 times as fast as `"fmm"` in 3D (2.5-3 times in 2D). For NLLoc's exact numbers, compute the grids with Grid2Time and read them with `seis.io.read_grid`. Every tolerance, with its measured value and reason: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#differential-tests).
 
 ## Differences from the original
 
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, or 1.4% with `"fmm"` (see above).
-- **Random draws:** one stream per event (from `seed` and its resource id), independent of threads and other events.
+- **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits**; sizes are capped in `seis.locate.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.

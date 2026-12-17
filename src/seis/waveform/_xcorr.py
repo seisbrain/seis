@@ -19,20 +19,26 @@ from seis.core._relative import dt_table, pick_pairs
 from seis.core._traces import array_rows, rates, split_traces
 from seis.waveform._warnings import MissingWaveformWarning
 
-#: The trace components (last letter of the channel code) correlated for
-#: each phase by default: the vertical for P, the horizontals for S.
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
+"""
+The trace components (last letter of the channel code) correlated for
+each phase by default: the vertical for P, the horizontals for S.
+"""
 
-#: Defaults of the keywords of `correlation_differential_times()` and
-#: `correlation_differential_times_arrays()`, and ``channels``.
 DEFAULTS = Defaults({**_xcorr.DEFAULTS, "channels": dict(CHANNELS)})
+"""
+Defaults of the keywords of `correlation_differential_times()` and
+`correlation_differential_times_arrays()`, and ``channels``.
+"""
 
-#: Meaning of the ``status`` codes of
-#: `correlation_differential_times_arrays()` (0: measured).
 CORRELATION_STATUS = MappingProxyType(dict(_xcorr.STATUS))
+"""
+Meaning of the ``status`` codes of
+`correlation_differential_times_arrays()` (0: measured).
+"""
 
-#: Largest inputs of a call: ``max_rows``, rows times components.
 CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
+"""Largest inputs of a call: ``max_rows``, rows times components."""
 
 #: The keywords passed to the binding.
 _KEYWORDS = tuple(_xcorr.DEFAULTS)
@@ -450,7 +456,7 @@ def correlation_differential_times(
     ```
 
     More in the
-    [Waveforms guide](../user-guide/waveform.qmd#cross-correlation-differential-times).
+    [guide](../user-guide/xcorr.qmd#cross-correlation-differential-times).
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)

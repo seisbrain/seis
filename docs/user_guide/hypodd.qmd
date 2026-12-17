@@ -2,7 +2,7 @@
 title: "HypoDD"
 ---
 
-`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (ph2dt), then `seis.locate.hypodd.relocate` relocates them (hypoDD, SVD or damped LSQR [@paige1982]).
+`seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (as HypoDD's pair-selection program ph2dt does), then `seis.locate.hypodd.relocate` relocates them (hypoDD), solving the linear system by singular value decomposition (SVD) or damped least squares (LSQR [@paige1982]).
 
 Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
 
@@ -22,7 +22,7 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(o.comments[0].text)
 ```
 
-The cluster stays where the input put it: relative positions are recovered, the input's absolute offset is kept. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)).
+Here HypoDD starts from the example's perturbed starting catalog on purpose, so the cluster keeps its offset from the truth (its centre about 440 m away, 400 m of it in depth): relative positions are recovered, absolute ones are not. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)), as the [tutorial](workflow.qmd) does.
 
 ```{python}
 #| code-fold: true
@@ -78,7 +78,7 @@ len(dt)
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight.
-- **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](waveform.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
+- **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 
 ## Choose the main options
 
@@ -97,7 +97,7 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT in m. A cutoff that is not positive is off; a weight of 0 drops that data, -9 does not (it weighs 999, with a warning).
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; a weight of 0 drops that data, -9 does not (it weighs 999, with a warning).
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|
@@ -112,12 +112,14 @@ One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT in m. A cuto
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}
 
-The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them:
+The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them (`filtered`: the events' waveforms, filtered as in [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times)):
 
 ```python
 import pandas as pd
 
-# cc from seis.waveform.correlation_differential_times (waveform guide)
+import seis.waveform as wf
+
+cc = wf.correlation_differential_times(ex.catalog, filtered)
 schedule = hdd.DEFAULTS["iterations_both"]
 args = (ex.catalog, ex.inventory, ex.model)
 catalog_only = hdd.relocate(*args, differential_times=dt, iterations=schedule)
@@ -160,8 +162,8 @@ print(
 os.chdir("../..")
 ```
 
-- **Selections** (CID k, ID lines) raise `ValueError`. For CID k, set CID to 0 and keep the rows with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events in `inputs["catalog"]["events"]` and their pairs in `inputs["differential_times"]`. `relocate_arrays` takes both.
-- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC, which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights), which GrowClust reads as fully correlated with a warning: set it from your correlations where you have them.
+- **Selections** (hypoDD.inp's CID k, a single cluster, and ID lines, a list of events) raise `ValueError`. For CID k, set CID to 0 and keep the rows with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events in `inputs["catalog"]["events"]` and their pairs in `inputs["differential_times"]`. `relocate_arrays` takes both.
+- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights), which GrowClust reads as fully correlated with a warning: set it from your correlations where you have them.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
 

@@ -29,15 +29,17 @@ from seis.waveform._core import Stream, _derive
 from seis.waveform._warnings import MissingWindowWarning
 from seis.waveform._xcorr import _array_traces
 
-#: Defaults of the keywords of `cluster()` and `cluster_arrays()`.
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
+"""Defaults of the keywords of `cluster()` and `cluster_arrays()`."""
 
-#: Meaning of the pair ``status`` codes of `cluster()` and
-#: `cluster_arrays()` (0: measured).
 CLUSTER_STATUS = MappingProxyType(dict(_xcorr.CLUSTER_STATUS))
+"""
+Meaning of the pair ``status`` codes of `cluster()` and
+`cluster_arrays()` (0: measured).
+"""
 
-#: Largest inputs of `cluster()`: ``max_traces``.
 CLUSTER_LIMITS = MappingProxyType(dict(_xcorr.CLUSTER_LIMITS))
+"""Largest inputs of `cluster()`: ``max_traces``."""
 
 #: The columns of a linkage matrix (SciPy's order).
 _LINKAGE_COLUMNS = ("cluster_1", "cluster_2", "distance", "count")

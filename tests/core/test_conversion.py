@@ -400,7 +400,7 @@ class TestStreams:
         cat = small_synthetic.catalog + small_synthetic.catalog.copy()
         t = T.to_tables(cat)
         n = len(small_synthetic.catalog)
-        streams = T.stream_ids(t.events)
+        streams = T.stream_ids(t)
         assert t.events["event_id"].iloc[n].endswith("#2")
         np.testing.assert_array_equal(streams[:n], streams[n:])
         assert len(set(streams[:n])) == n
@@ -618,9 +618,3 @@ class TestCounterpartFindings:
         out = as_kind(source, output)
         value = out.events[0].picks[0].time_errors.uncertainty
         assert value == 0.05 and type(value) is float
-
-    def test_stream_ids_of_any_ids(self):
-        rid = sc.ResourceIdentifier(id="smi:x/e")
-        ids = [rid, ev.ResourceIdentifier("smi:x/e"), "smi:x/e", None, "a"]
-        assert T.stream_ids(ids).tolist() == [T.stream_id(x) for x in ids]
-        assert T.stream_ids([None]).tolist() == [T.stream_id("")]

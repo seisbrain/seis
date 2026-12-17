@@ -312,7 +312,9 @@ def read_inputs(
     -------
     data : dict
         The station, pick and trial arrays of ``locate_arrays`` (trial
-        depths in m are model depths).
+        depths in m are model depths). The station arrays follow the
+        station file's rows, as `read_stations()` reads them, so
+        ``pick_station`` indexes those rows (and their codes).
     lines : dict
         The archive's lines: ``pick_line``, the station line of each pick
         within its event (counted from 0, an index into that event's

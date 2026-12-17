@@ -2,7 +2,7 @@
 title: "Source parameters and magnitudes"
 ---
 
-`seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t*, moment, radius, stress drop, radiated energy, Me, apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
+`seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t* (whole-path attenuation, s), moment, radius, stress drop, radiated energy (Er), energy magnitude (Me), apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
 
 Background, method, validation and licence: [About source parameters](../about/source.qmd).
 
@@ -15,9 +15,9 @@ Background, method, validation and licence: [About source parameters](../about/s
 | per-station fits | event averages with uncertainties, outliers rejected | `asrc.source_parameters` |
 | fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `asrc.spectral_magnitudes` |
 | records in m, m/s or m/s² | PGD, PGV or PGA per trace | `asrc.peak_ground_motion` |
-| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 | `asrc.horizontal_peaks` |
+| two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `asrc.horizontal_peaks` |
 | velocity records | Wood-Anderson records | `asrc.wood_anderson` |
-| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes in the catalog | `asrc.local_magnitudes` |
+| Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `asrc.local_magnitudes` |
 | numbers | conversions | `asrc.moment_magnitude`, `asrc.seismic_moment`, `asrc.energy_magnitude`, `asrc.local_magnitude`, `asrc.source_spectrum`, `asrc.radiation_pattern` |
 
 None of them removes the instrument response, filters or reads files: do that first (see [Real data](#real-data)).
@@ -169,7 +169,7 @@ with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic mo
 | `gamma=2.0` | Boatwright: same f⁻² fall-off, sharper corner |
 | `n=...` | a fall-off of f⁻ⁿ above the corner |
 
-`asrc.source_spectrum` evaluates a shape:
+`asrc.source_spectrum(f, mw=..., fc=..., t_star=...)` evaluates a shape, in moment-magnitude units (`10 ** (1.5 * mw)` is proportional to the moment):
 
 ```{python}
 #| code-fold: true
@@ -178,7 +178,7 @@ with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic mo
 fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
 f = np.geomspace(0.01, 100, 400)
 for label, n, gamma in [("Brune", 2.0, 1.0), ("Boatwright, gamma=2", 2.0, 2.0), ("n=3", 3.0, 1.0)]:
-    mw = asrc.source_spectrum(f, 0.0, 1.0, 0.0, n=n, gamma=gamma)
+    mw = asrc.source_spectrum(f, mw=0.0, fc=1.0, t_star=0.0, n=n, gamma=gamma)
     ax.loglog(f, 10 ** (1.5 * mw), label=label)
 ax.set_xlabel("f / fc")
 ax.set_ylabel("Ω / Ω0")
@@ -186,14 +186,19 @@ ax.legend()
 plt.show()
 ```
 
-To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put some fits at an fc bound (`FitFailedWarning`):
+To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put some fits at an fc bound, which `fit_spectra` reports in a `FitFailedWarning` (counted here as `at_fc_bound`):
 
 ```{python}
+import warnings
+
 rows = []
 for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3.0})]:
-    shaped = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", asrc.FitFailedWarning)  # counted below
+        shaped = asrc.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
     good = shaped[shaped.status == 0]
-    rows.append({"shape": label, "fits": len(good), "misfit": good.misfit.median()})
+    rows.append({"shape": label, "fits": len(good), "misfit": good.misfit.median(),
+                 "at_fc_bound": int(shaped.status.isin([3, 4]).sum())})
 pd.DataFrame(rows).round(4)
 ```
 
@@ -210,6 +215,8 @@ for event in cat:
     ml = [m for m in event.magnitudes if m.magnitude_type == "ML"][0]
     print(f"ML {ml.mag:.2f} ± {ml.mag_errors.uncertainty:.2f} from {ml.station_count} stations")
 ```
+
+ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
 | `distance_correction=` | Curve |
 |---|---|
@@ -266,7 +273,7 @@ ours = [m for m in out.magnitudes if m.method_id == "smi:local/seis/method/sourc
 print(catalog_ml(out, "UUSS"), [(m.mag, m.station_count) for m in ours])
 ```
 
-Compare with a magnitude at the same origin: of this event's four catalog magnitudes, only UUSS's ML (3.92) refers to the preferred origin. The code gives ML 3.85 from 12 stations, and warns about the picked stations with no trace in the 70 s of records.
+Compare with a magnitude at the same origin: of this event's four catalog magnitudes, only UUSS's ML (3.92) refers to the preferred origin. The code gives ML 3.85 from 12 stations, and one `MissingWaveformWarning` lists the picked stations with no trace in the 70 s of records (obsplus may also warn about its PyTables index).
 
 ## Peak ground motion
 

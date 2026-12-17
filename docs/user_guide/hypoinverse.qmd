@@ -21,7 +21,7 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
-- **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel` (CRH layers, CRT travel-time table, CRL or CRV gradients) and give S by `s_velocity_model`, or by `vp_vs`{.gd-no-link} and `s_offset`.
+- **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `s_velocity_model`, or by `vp_vs`{.gd-no-link} and `s_offset`.
 
 ## Choose the main options
 
@@ -41,7 +41,7 @@ Every option, with its unit, is in [`seis.locate.hypoinverse.locate`](../referen
 
 ## Read the results
 
-Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH in `origin_uncertainty.horizontal_uncertainty`, ERZ in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle. `hypo.origin_table` adds Hypoinverse's own values as columns:
+Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH, the horizontal error, in `origin_uncertainty.horizontal_uncertainty`, ERZ, the depth error, in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle. `hypo.origin_table` adds Hypoinverse's own values as columns:
 
 ```{python}
 table = hypo.origin_table(located)
@@ -52,8 +52,8 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 |---|---|
 | `model_depth` | Depth below the model top (m), the depth Hypoinverse iterates on. `depth` = `model_depth` − `depth_datum`. |
 | `depth_datum` | Elevation of the model top (m above sea level), from the closest stations ([Depth datum](#depth-datum)); 0 for gradient models. |
-| `remark` | `" "` none, `"#"` convergence problem, `"-"` depth fixed or a parameter unresolved, `"X"`/`"O"` hypocenter or origin time fixed by `locate_arrays`'s `trial_fix`. Full meanings: `hypo.REMARKS`. |
-| `quality` | HYPO71 quality, `A` (best) to `D`: the rounded mean of the two grades below. |
+| `remark` | `" "` none, `"#"` convergence problem, `"-"` depth fixed or a parameter unresolved, `"X"`/`"O"` hypocenter or origin time fixed by `locate_arrays`'s `trial_fix` (the trial's fix code: hold the hypocenter or the origin time). Full meanings: `hypo.REMARKS`. |
+| `quality` | HYPO71 quality (the grade of the HYPO71 program, as Hypoinverse prints it), `A` (best) to `D`: the rounded mean of the two grades below. |
 
 | Grade | RMS, ERH, ERZ | Weighted readings, gap, closest distance |
 |---|---|---|
@@ -66,7 +66,7 @@ Warnings: `MissingStationWarning`, `PickSkippedWarning` (no time, or over 6 minu
 
 ## Find the events that were not located {#relocated-or-unchanged}
 
-An event that fails, has fewer than `min_stations` readings or stops beyond `d2far` keeps its input preferred origin. `LocationFailedWarning` lists them; afterwards, compare the preferred origin ids:
+An event that fails, has fewer than `min_stations` readings or stops beyond `d2far` (its second closest station farther than this, m) keeps its input preferred origin. `LocationFailedWarning` lists them; afterwards, compare the preferred origin ids:
 
 ```{python}
 import warnings
@@ -169,21 +169,18 @@ print(f"depth {out['depth'][0]:.0f} m below sea level, quality {out['quality'][0
 
 Trials come from the terminator lines (`trials="terminator"`) or the header's previous solution (`trials="header"`); without one, the location starts below the earliest weighted P station at `trial_depth`.
 
-To join the picks back to their station codes, use the second dict: `pick_line` is each pick's station line within its event, an index into that event's rows of `hypo.io.read_archive`, which reads the file as written (`skipped_event` and `skipped_line` are the lines left out):
+To join the picks back to their station codes, index the station file's rows (`hypo.io.read_stations`, in the order `read_inputs` reads them) with `pick_station`:
 
 ```{python}
 import numpy as np
 
-arc = hypo.io.read_archive("testone.phs")
-n_events = len(data["event_offsets"]) - 1
-event = np.repeat(np.arange(n_events), np.diff(data["event_offsets"]))
-first_row = np.searchsorted(arc["phase_event"], np.arange(n_events))
-row = first_row[event] + lines["pick_line"]
+sta = hypo.io.read_stations("testone.sta")
+row = data["pick_station"]
 codes = pd.DataFrame(
     {
-        "station": arc["phase_station"][row],
-        "network": arc["phase_network"][row],
-        "channel": arc["phase_channel"][row],
+        "station": sta["station"][row],
+        "network": sta["network"][row],
+        "channel": sta["channel"][row],
         "phase": np.where(data["pick_phase"] == 0, "P", "S"),
         "residual": out["pick_residual"],
         "weight": out["pick_weight"],
@@ -191,6 +188,8 @@ codes = pd.DataFrame(
 )
 codes.head(4)
 ```
+
+The second dict points back into the archive: `pick_line` is each pick's station line within its event, an index into that event's rows of `hypo.io.read_archive`, and `skipped_event` and `skipped_line` are the lines left out.
 
 ```{python}
 #| echo: false

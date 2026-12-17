@@ -72,9 +72,11 @@ of `focal_mechanisms()` and `focal_mechanism_inputs()`; the
 ``table_*`` keys of `takeoff_table()`.
 """
 
-#: Largest inputs of a call (more are a ValueError): ``max_events`` events
-#: and ``max_output_rows`` rows of a result table.
 LIMITS = MappingProxyType(dict(_hash.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError): ``max_events`` events
+and ``max_output_rows`` rows of a result table.
+"""
 
 STATUS = {
     0: "mechanism found",
@@ -477,8 +479,9 @@ def focal_mechanism_inputs(
         `azimuth`, `distance`, `polarity`, `impulsive`, `offsets`,
         `log_sp_ratio` (log10 of the `sp_ratio` column of `sp_ratios`, 0
         for polarities), `stream` (each event's random stream, from its
-        resource id), `event_id` (the events' ids) and `use_sp_ratios`
-        (whether `sp_ratios` were given), and the rays: `tables`, `depth`
+        picks: `seis.core.tables.stream_ids()`), `event_id` (the events'
+        ids) and `use_sp_ratios` (whether `sp_ratios` were given), and the
+        rays: `tables`, `depth`
         and `depth_sigma` with velocity models, else `takeoff`,
         `azimuth_sigma` and `takeoff_sigma`.
 
@@ -767,9 +770,11 @@ def focal_mechanisms(
     are checked before the catalog is read. ``catalog`` is not changed; an
     object result shares its unchanged objects (deepcopy it to edit them).
 
-    Each event draws its random numbers from a stream derived from its
-    resource id, so its result does not depend on the other events in the
-    catalog or their order.
+    Each event draws its random numbers from ``seed`` and a stream derived
+    from its picks (`seis.core.tables.stream_ids()`), not from resource
+    ids, so its result does not depend on the other events in the catalog,
+    their order or their ids. (`focal_mechanisms_arrays()` uses each
+    event's position unless given ``stream``.)
 
     ``sp_ratios`` has columns event_id (the event's resource id), network,
     station and sp_ratio (linear, corrected for site effects). With it,
@@ -793,7 +798,7 @@ def focal_mechanisms(
     deviation). An uncertainty at a one-sigma level (within 0.05 of
     68.2689%, as 68.27 and 68.3 are), without a level or with one outside
     0 to 100% is used as it is. See
-    [About shared conventions](../about/conventions.qmd).
+    [About the shared methods](../about/conventions.qmd).
 
     Without ``legacy_hash_v12`` the misfits, station distribution ratios and
     grades differ from HASH v1.2's.

@@ -509,7 +509,7 @@ def test_check_params():
         ({"octree": (10, 10, 5, 0.01, -1, True)}, "octree"),
         ({"gau2": True}, "gau2: expected"),
         ({"phase_ids": "P"}, "phase_ids: expected"),
-        ({"projection": "NONE"}, "projection: expected an seis Projection"),
+        ({"projection": "NONE"}, "projection: expected a seis Projection"),
         ({"delays": [("A", "P")]}, "delays: expected"),
         ({"exclude": [("A",)]}, "exclude: expected"),
         ({"seed": -1}, "seed"),

@@ -7,6 +7,12 @@ pip install "seis>=0.1"
 python -c "import seis; print(seis.__version__)"
 ```
 
+<!-- Pre-release note: remove at the v0.1.0 release. -->
+::: {.callout-note}
+Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
+:::
+<!-- End of pre-release note. -->
+
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
 
 ## Check it works
@@ -19,19 +25,9 @@ seis test
 
 It runs a small case through every program in a few seconds, prints a table of the results and exits with status 1 if a check failed (`seis.test.test()` does the same in Python). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite, and [Command line](cli.qmd) the other commands.
 
-Or try one program on the bundled example dataset, which needs no downloads:
+Or try one program on the bundled example dataset, which needs no downloads: the [Quickstart](../index.qmd#quickstart).
 
-```{python}
-import seis.locate.hypoinverse as hypo
-from seis import examples
-
-ex = examples.load()  # 12 synthetic events, 16 stations, a 1D model
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-depth = located[0].preferred_origin().depth  # m below sea level
-print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")
-```
-
-Next: the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
+Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
 
 ## Troubleshooting
 

@@ -25,6 +25,8 @@ print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
 print(fm.comments[0].text)
 ```
 
+With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`asrc.kagan_angle`), not by strike, dip and rake.
+
 Lower hemisphere; filled: up, open: down:
 
 ```{python}
@@ -124,7 +126,8 @@ asrc.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0)
 ```{python}
 inputs = ahash.focal_mechanism_inputs(located, ex.inventory, ex.model)
 out = ahash.focal_mechanisms_arrays(**inputs)
-print(out["event_id"][0], out["quality"][0], out["probability"][0], out["takeoff_gap"][0])
+print(out["event_id"][0], out["quality"][0],  # text: pyarrow strings
+      f"probability {out['probability'][0]:.2f}, takeoff gap {out['takeoff_gap'][0]:.1f} deg")
 ```
 
 Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polarities`, `n_sp_ratios`, `azimuthal_gap`, `takeoff_gap`, `n_acceptable`. Per solution (`solution_event`): the planes, `probability`, plane uncertainties, `misfit_fraction`, `sp_misfit`, `station_distribution_ratio`, `solution_quality`.
@@ -197,7 +200,7 @@ Weights 2 to 4 are skipped, as HASH does. The other readers: `read_scedc_phase` 
 |---|---|
 | Takeoff angles from the upward vertical | From the downward vertical (QuakeML); depths and distances in m. |
 | `maxout` | `max_output` (arrays layer only); `nmax0` is `max_mechanisms`. |
-| One random stream for the run | One per event, from `seed` and its resource id: results do not depend on the other events or threads. |
+| One random stream for the run | One per event, from `seed` and the event's picks: results do not depend on the run, the other events or threads. |
 | Wrong-plane misfits, whole-degree gaps, a truncated rotation (v1.2 bugs) | Fixed, so grades are better on average; `legacy_hash_v12=True` restores them ([differences](../about/hash.qmd#differences-from-the-original)). |
 
 ## References

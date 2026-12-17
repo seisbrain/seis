@@ -79,7 +79,6 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
-import re
 import warnings
 from collections.abc import Collection, Mapping
 from typing import Any
@@ -237,7 +236,7 @@ class EventTables:
     located = hypo.locate(own, ex.inventory, ex.model)
     ```
 
-    More in [Inputs and outputs](../user-guide/basics.qmd#event-tables).
+    More in [Key concepts](../user-guide/basics.qmd#event-tables).
     """
 
     #: The names of the tables that were not read (empty, but not empty
@@ -646,10 +645,12 @@ def _fill_arrival_events(arrivals: pd.DataFrame, origin_frames: list) -> pd.Data
     return arrivals
 
 
-#: Time columns without which a row cannot be used: a pick or origin with
-#: one outside the ``datetime64[ns]`` range is left out of the tables (and
-#: an event whose reference origin it is).
 ESSENTIAL_TIMES = {"origins": "time", "picks": "time"}
+"""
+Time columns without which a row cannot be used: a pick or origin with
+one outside the ``datetime64[ns]`` range is left out of the tables (and
+an event whose reference origin it is).
+"""
 
 #: Tables whose resource ids other rows refer to; an id must name one row
 #: per event (the first is kept).
@@ -969,8 +970,8 @@ def events_of(obj) -> list:
     return [obj] if single else list(obj.events)
 
 
-#: The tables that ``to_tables(..., read_picks=False)`` leaves empty.
 PICK_TABLES = ("picks", "arrivals", "amplitudes")
+"""The tables that ``to_tables(..., read_picks=False)`` leaves empty."""
 
 
 def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> EventTables:
@@ -1297,6 +1298,16 @@ def _ids_of(df: pd.DataFrame, program: str, kind: str) -> np.ndarray:
     return ids
 
 
+def _unique(ids: list[str]) -> list[str]:
+    """``ids`` with ``#2``, ``#3`` ... appended to repeats."""
+    seen: dict[str, int] = {}
+    out = []
+    for x in ids:
+        seen[x] = seen.get(x, 0) + 1
+        out.append(x if seen[x] == 1 else f"{x}#{seen[x]}")
+    return out
+
+
 def new_events(
     program: str,
     origins: pd.DataFrame,
@@ -1310,8 +1321,12 @@ def new_events(
     Event tables of new events made by ``program`` (e.g. by an associator
     or a detector), one per row of ``origins`` (new rows, e.g. from
     `new_rows()`, without event ids), which becomes the event's
-    preferred origin. Each event gets a new id and ``program``'s author,
-    version and creation time.
+    preferred origin. Each event gets ``program``'s author, version and
+    creation time, and the id ``smi:local/seis/<program>/event/<digest>``:
+    16 hex digits of the digest of its picks that `stream_ids()` reads
+    (their times, codes and phase hints, not their resource ids), so the
+    same picks give the same ids on every run (``#2``, ``#3`` ... after a
+    repeat, e.g. of events without picks).
 
     ``picks`` (a picks table, e.g. ``to_tables(...).picks``; its event ids
     are not read) are linked to the events by arrivals, one per row of
@@ -1325,7 +1340,26 @@ def new_events(
     if "event_id" in origins.columns and (origins["event_id"].fillna("") != "").any():
         raise ValueError("new events take origins without event ids")
     n = len(origins)
-    event_ids = new_ids(program, "event", n)
+    o = np.asarray(arrival_origin, dtype=np.int64)
+    p = np.asarray(arrival_pick, dtype=np.int64)
+    if o.shape != p.shape or o.ndim != 1:
+        raise ValueError("arrival_origin and arrival_pick must be 1-D of one length")
+    picks = conform(picks, "picks")
+    if len(o) and not (
+        o.min() >= 0 and o.max() < n and p.min() >= 0 and p.max() < len(picks)
+    ):
+        raise ValueError(
+            "arrival_origin and arrival_pick must be rows of origins and picks"
+        )
+    pick_ids = _ids_of(picks, program, "pick")
+    linked = pd.DataFrame({"o": o, "p": p}).drop_duplicates()
+    rows = picks.iloc[linked["p"].to_numpy()].reset_index(drop=True)
+    # The digest of the picks each event keeps: EventTables keeps the first
+    # of picks with one resource id in an event (and warns).
+    first = pd.DataFrame({"o": linked["o"], "id": pick_ids[linked["p"].to_numpy()]})
+    kept = ~first.duplicated().to_numpy()
+    digests = _pick_digests(rows[kept], linked["o"].to_numpy()[kept], n)
+    event_ids = _unique([f"smi:local/seis/{program}/event/{d.hex()}" for d in digests])
     origins = conform(origins.assign(event_id=event_ids), "origins")
     origins["resource_id"] = _ids_of(origins, program, "origin")
     events = {
@@ -1334,21 +1368,6 @@ def new_events(
         "preferred_origin_id": origins["resource_id"].to_numpy(),
     }
     _stamp(events, program, n)
-    o = np.asarray(arrival_origin, dtype=np.int64)
-    p = np.asarray(arrival_pick, dtype=np.int64)
-    if o.shape != p.shape or o.ndim != 1:
-        raise ValueError("arrival_origin and arrival_pick must be 1-D of one length")
-    if picks is None:
-        picks = empty_table("picks")
-    if len(o) and not (
-        o.min() >= 0 and o.max() < n and p.min() >= 0 and p.max() < len(picks)
-    ):
-        raise ValueError(
-            "arrival_origin and arrival_pick must be rows of origins and picks"
-        )
-    pick_ids = _ids_of(conform(picks, "picks"), program, "pick")
-    linked = pd.DataFrame({"o": o, "p": p}).drop_duplicates()
-    rows = picks.iloc[linked["p"].to_numpy()].reset_index(drop=True)
     rows = rows.assign(
         event_id=np.asarray(event_ids, dtype=object)[linked["o"].to_numpy()],
         resource_id=pick_ids[linked["p"].to_numpy()],
@@ -1862,63 +1881,88 @@ def _bind_references(event, updates: dict, added: dict) -> None:
 # ----------------------------------------------------------------- helpers
 
 
-def stream_id(resource_id) -> int:
+#: What identifies a pick in `_pick_digests()`: its time (to the
+#: microsecond), SEED codes and phase hint, never its resource id.
+_PICK_KEY = ("network", "station", "location", "channel", "phase_hint")
+_MISSING_NS = np.iinfo(np.int64).min
+
+
+def _pick_digests(picks: pd.DataFrame, groups, n: int) -> list[bytes]:
     """
-    Random stream of an event, from its resource id string (a str, or the
-    id of an ObsPy or pydantic ``ResourceIdentifier``) alone, so not from
-    its position, the rest of the catalog or the object kind::
-
-        int.from_bytes(
-            hashlib.blake2b(id_str.encode("utf-8"), digest_size=8).digest(),
-            "little", signed=True,
-        )
-
-    ``digest_size=8`` is its own hash, not a prefix of the 64-byte default
-    digest.
+    An 8-byte BLAKE2b digest of each group ``0 .. n - 1`` of ``picks`` (a
+    picks table; ``groups`` holds the group of each row, -1 for none): of
+    the sorted keys of its picks, each the pick's time in microseconds
+    since 1970 (rounded half up, as `to_pydantic()` rounds, so an ObsPy
+    event and the pydantic copy it makes agree; empty for a missing
+    time), network, station, location and channel codes and phase hint.
+    Resource ids, the order of the picks and the other groups do not
+    enter it; a group without picks gets the digest of no picks.
     """
-    data = id_string(resource_id).encode("utf-8")
-    digest = hashlib.blake2b(data, digest_size=8).digest()
-    return int.from_bytes(digest, "little", signed=True)
+    groups = np.asarray(groups, dtype=np.int64)
+    ns = checked_ns(picks["time"])[0]
+    us = ns // 1000 + (ns % 1000 >= 500)
+    key = pd.Series(np.where(ns == _MISSING_NS, "", us.astype(str)), dtype=object)
+    for col in _PICK_KEY:
+        key = key + "\x1f" + picks[col].fillna("").astype(str).to_numpy(dtype=object)
+    frame = pd.DataFrame({"group": groups, "key": key.to_numpy(dtype=object)})
+    joined = (
+        frame[frame["group"] >= 0]
+        .sort_values(["group", "key"])
+        .groupby("group")["key"]
+        .agg("\x1e".join)
+    )
+    texts = joined.reindex(range(n), fill_value="").tolist()
+    return [hashlib.blake2b(t.encode("utf-8"), digest_size=8).digest() for t in texts]
 
 
-#: An event id the tables gave an event without a resource id (from its
-#: content), and the ``#n`` of a repeat.
-_CONTENT_KEY = re.compile(
-    re.escape(_objects.CONTENT_KEY_PREFIX) + r"([0-9a-f]{16})(#[0-9]+)?"
-)
-
-
-#: The key the stream of a content id is derived from: the id's prefix from
-#: before the package was renamed (aseis to seis), fixed so that the seeded
-#: results of events without a resource id did not change with the name.
-_STREAM_KEY_PREFIX = "smi:local/aseis/event/"
-
-
-def _stream_key(event_id: str) -> str:
-    m = _CONTENT_KEY.fullmatch(event_id)
-    return event_id if m is None else _STREAM_KEY_PREFIX + m[1]
-
-
-def stream_ids(events) -> np.ndarray:
+def stream_ids(tables: EventTables) -> np.ndarray:
     """
-    `stream_id()` of each event (int64 array): of an events table, the
-    stream of each row's ``source_id``, so an event and its copy (``x`` and
-    ``x#2``) share a stream. A row without a ``source_id`` takes its
-    ``event_id``: for an event read without a resource id that is
-    ``smi:local/seis/event/<digest>`` of its content
-    (`seis.core._objects.content_digest()`), so its stream does not
-    depend on its position either. The ``#n`` of a repeat is dropped from
-    such content ids wherever they appear (also as the resource id an
-    output gave the event). Of a sequence of ids, the stream of each.
+    The random stream of each event of ``tables`` (int64, one per row of
+    ``tables.events``), from the event's picks alone: the 8-byte BLAKE2b
+    digest of their sorted times (to the microsecond), SEED codes and
+    phase hints, read as a little-endian signed integer.
+
+    Programs with random steps (`seis.source.hash.focal_mechanisms()`,
+    `seis.locate.nonlinloc.locate()`) draw each event's random numbers
+    from their ``seed`` and this stream, so an event's random draws
+    depend only on its picks and ``seed``: not on resource ids (ObsPy and
+    associators make random ones), the event's position, the other
+    events or the thread count. Its result also depends on what the call
+    resolves from the whole input, such as the stations (NonLinLoc places
+    a station at the receiver of its first pick). An event keeps its stream through
+    location and relocation, which leave its picks as they are, and an
+    event and its copy share one. Pass it as ``stream=`` to a program's
+    ``_arrays`` function to draw as the program does from event tables.
+
+    Parameters
+    ----------
+    tables : seis.core.EventTables
+        Event tables (`seis.core.to_tables()`); each event's picks are the
+        rows of ``tables.picks`` with its ``event_id``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The stream of each event (int64), in the order of
+        ``tables.events``; events without picks share the stream of no
+        picks.
+
+    Examples
+    --------
+    ```python
+    from seis import core, examples
+    from seis.core import tables
+
+    t = core.to_tables(examples.load().catalog)
+    tables.stream_ids(t)[:2]
+    ```
     """
-    if isinstance(events, pd.DataFrame):
-        source = events["source_id"].to_numpy(dtype=object)
-        ids = np.where(source == "", events["event_id"].to_numpy(dtype=object), source)
-    else:  # (as stream_id reads each: None is "")
-        ids = np.array([id_string(x) for x in events], dtype=object)
-    codes, uniques = pd.factorize(pd.Series(ids, dtype=object))
-    values = np.array([stream_id(_stream_key(u)) for u in uniques], dtype=np.int64)
-    return values[codes] if len(codes) else np.zeros(0, dtype=np.int64)
+    events, picks = tables.events, tables.picks
+    position = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
+    digests = _pick_digests(picks, position, len(events))
+    return np.array(
+        [int.from_bytes(d, "little", signed=True) for d in digests], dtype=np.int64
+    )
 
 
 __all__ = [
@@ -1937,7 +1981,6 @@ __all__ = [
     "new_station_magnitudes",
     "object_kind",
     "output_results",
-    "stream_id",
     "stream_ids",
     "to_obspy",
     "to_pydantic",

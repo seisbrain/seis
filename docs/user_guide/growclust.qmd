@@ -44,7 +44,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
 
 - **Large catalogs:** the rows grow with the square of the event density (pairs within `max_separation` times the picks they share), and GrowClust's run time with them. Lower `max_separation`, raise `min_links` (`locate.catalog_differential_times(located, max_separation=3000.0, min_links=8)`) and check `len(dt)` on a subset first; `hdd.ph2dt_differential_times` instead stops each event's own search for neighbours at `max_neighbors` (an event can still have more partners, which chose it in their searches).
-- **Cross-correlation times:** [measure them on waveforms](waveform.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
+- **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
 - **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Both kinds for one station and phase:** both are used, and the catalog one counts as fully correlated in the pair's similarity. To rank pairs by measured correlations alone, drop the catalog rows that a cross-correlation row duplicates, or give them a lower `cc`.
 
@@ -54,22 +54,28 @@ A 3D model goes in as travel-time grids, which `seis.locate.nonlinloc.travel_tim
 
 ```{python}
 import seis.locate.nonlinloc as nll
-from seis.core import channel_table, grid
+from seis import core
+from seis.core import grid
 
 ex3 = examples.load("synthetic3d")
 dt3 = ex3.differential_times
 
 # Grids of the stations the differential times use (labels NET_STA_LOC).
 stations = dt3[["network", "station"]].drop_duplicates()
-used = channel_table(ex3.inventory).merge(stations)
+used = core.channel_table(ex3.inventory).merge(stations)
 labels = set(map(grid.station_label, used.network, used.station, used.location))
 grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
 
 # One row per event, with its cluster size (relocate_tables).
 events = locate.events_table(ex3.catalog)
 three_d = grow.relocate_tables(events, ex3.inventory, differential_times=dt3, grids=grids)
-three_d[["event_id", "cluster_size", "depth"]].head(3)
+truth = ex3.truth.set_index("event_id")["depth"]
+three_d.assign(true_depth=three_d["event_id"].map(truth))[
+    ["event_id", "cluster_size", "depth", "true_depth"]
+].head(3)
 ```
+
+Relative relocation keeps the starting catalog's offset from the truth (here a few hundred metres in depth): it sharpens the cluster's shape, not its absolute position. [About GrowClust](../about/growclust.qmd) compares 3D and 1D relocations.
 
 - `labels=` skips stations that no differential time uses; `directory=` writes the grids as NonLinLoc files and returns them memory-mapped, for reuse (`seis.io.read_grid`). A 3D model passed as `velocity_model` raises `ValueError` naming these calls.
 - Grids from elsewhere go in the same way, keyed by station label and phase as `travel_time_grids` returns them; their projection is the relocation frame.
@@ -161,7 +167,7 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 
 - Clustered events get a new preferred origin; others are unchanged.
 - `quality.standard_error`: RMS residual (s); seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), so one `relocate` call gives what `relocate_tables` does; a comment repeats them with the pair count and P and S RMS.
-- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
+- `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs (median absolute deviations of the resampled locations) in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
 - The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
 - `relocate_tables(locate.events_table(catalog), ...)`: one row per event.
 - Warnings subclass `GrowClustWarning`: `UnusableEventWarning`, `UnknownEventWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `DifferentialTimeWarning`, `TravelTimeWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
@@ -174,14 +180,15 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 import numpy as np
 import pandas as pd
 
-from seis.core import channel_table
+from seis import core
+from seis.core import times
 
 events = locate.events_table(located)
-stations = channel_table(ex.inventory).drop_duplicates(["network", "station"])
+stations = core.channel_table(ex.inventory).drop_duplicates(["network", "station"])
 event = pd.Index(events["event_id"])
 station = pd.MultiIndex.from_frame(stations[["network", "station"]])
 arrays = dict(
-    time=events["time"].astype("datetime64[ns]").astype("int64").to_numpy() / 1e9,
+    time=times.epoch_seconds(events["time"]),  # s since 1970
     latitude=events["latitude"],
     longitude=events["longitude"],
     depth=events["depth"],

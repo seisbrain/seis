@@ -41,14 +41,6 @@ from seis.locate.hypodd._warnings import (
     NotRelocatedWarning,
 )
 
-#: Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
-#: under ``"ph2dt"``, hypoDD's at the top level, with the default
-#: iteration sets for cross-correlation, catalog and both kinds of data as
-#: ``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
-#: arrays). ``solver`` ("lsqr") is the default of
-#: `relocate_arrays()` only: `relocate()` and `relocate_tables()`
-#: choose by the number of events (SVD up to ``auto_svd_events``, else
-#: LSQR) when ``solver`` is None.
 DEFAULTS = Defaults(
     {
         **_hypodd.DEFAULTS,
@@ -60,34 +52,49 @@ DEFAULTS = Defaults(
         "auto_svd_events": 50,
     }
 )
+"""
+Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
+under ``"ph2dt"``, hypoDD's at the top level, with the default iteration
+sets for cross-correlation, catalog and both kinds of data as
+``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
+arrays). ``solver`` ("lsqr") is the default of `relocate_arrays()` only:
+`relocate()` and `relocate_tables()` choose by the number of events (SVD
+up to ``auto_svd_events``, else LSQR) when ``solver`` is None.
+"""
 
-#: Largest inputs of a call (more are a ValueError, checked before
-#: anything is allocated): rows of events, stations, picks, and
-#: differential times of each kind (also the rows ph2dt keeps);
-#: ``max_broadcast_rays``, the most rays of a `travel_times()` call
-#: unless an input holds a value for every ray (broadcast inputs describe
-#: many rays in little memory); ``max_svd_events``, the largest cluster
-#: the SVD solver takes.
 LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError, checked before anything
+is allocated): rows of events, stations, picks, and differential times
+of each kind (also the rows ph2dt keeps); ``max_broadcast_rays``, the
+most rays of a `travel_times()` call unless an input holds a value for
+every ray (broadcast inputs describe many rays in little memory);
+``max_svd_events``, the largest cluster the SVD solver takes.
+"""
 
-#: Meaning of the ``status`` codes of `relocate_arrays()` (0:
-#: relocated), and of -1 in the tables of `relocate_tables()`.
 STATUS = {SKIPPED: "skipped: incomplete origin", **_hypodd.EVENT_STATUS}
+"""
+Meaning of the ``status`` codes of `relocate_arrays()` (0: relocated),
+and of -1 in the tables of `relocate_tables()`.
+"""
 
-#: Meaning of the ``status`` codes of
-#: `ph2dt_differential_times_arrays()` (0: linked).
 PH2DT_STATUS = dict(_hypodd.PH2DT_STATUS)
+"""
+Meaning of the ``status`` codes of `ph2dt_differential_times_arrays()`
+(0: linked).
+"""
 
-#: Meaning of the ``status`` codes of the ``clusters`` table of
-#: `relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
-#: 2: failed, with the reason in its ``message``).
 CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
+"""
+Meaning of the ``status`` codes of the ``clusters`` table of
+`relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
+2: failed, with the reason in its ``message``).
+"""
 
 #: Columns of the iteration sets holding the type weights of
 #: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
 _TYPE_WEIGHT_COLUMNS = {"cc": (1, 2), "ct": (5, 6)}
 
-#: Columns of the per-event results of `relocate_arrays()`.
 EVENT_RESULT_COLUMNS = (
     "status",
     "invalid_row",
@@ -113,6 +120,7 @@ EVENT_RESULT_COLUMNS = (
     "rms_cc",
     "rms_ct",
 )
+"""Columns of the per-event results of `relocate_arrays()`."""
 
 
 def ph2dt_differential_times_arrays(
@@ -701,10 +709,6 @@ def ph2dt_differential_times(
     return dt_frame(out["dt"], picks, cols["time"])
 
 
-#: Columns of `relocate_tables()` (the names of the origins table of
-#: `seis.core.tables` where they exist; depths and spatial
-#: uncertainties in m; the uncertainties are 95% half-widths, see
-#: `relocate_tables()`).
 ORIGIN_COLUMNS = (
     "event_id",
     "time",
@@ -731,6 +735,11 @@ ORIGIN_COLUMNS = (
     "rms_cc",
     "rms_ct",
 )
+"""
+Columns of `relocate_tables()` (the names of the origins table of
+`seis.core.tables` where they exist; depths and spatial uncertainties in
+m; the uncertainties are 95% half-widths, see `relocate_tables()`).
+"""
 
 #: The hypoDD keywords of `relocate_tables()` and `relocate()`,
 #: which `relocate_arrays()` takes too.

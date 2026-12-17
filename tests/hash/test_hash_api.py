@@ -21,14 +21,14 @@ from hash_helpers import (
 )
 from obsplus.events import schema as sc
 from obspy import Catalog
-from obspy.core.event import Event, Origin
+from obspy.core.event import Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core.stations import channel_table
-from seis.core.tables import EventTables, stream_id, to_tables
+from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.examples import double_couple_tensor, make_synthetic, radiation
@@ -52,9 +52,14 @@ from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
 #: grid spacing is 5 degrees and the perturbed rays (2 degrees in azimuth
-#: and 3 in takeoff angle, or 1000 m in depth) widen the acceptable set. The
-#: original HASH was off by up to 9 degrees on these events.
-MAX_ROTATION = 15.0
+#: and 3 in takeoff angle, or 1000 m in depth) widen the acceptable set.
+#: The original's own spread on these events, over 20 random realizations
+#: (its global random stream moved on by copies of the events before
+#: them): the worst event is up to 16.6 degrees off with takeoff tables,
+#: 13.9 with given rays, 16.2 with S/P ratios and 18.5 with two models;
+#: seis over seeds 0-19: 15.8, 14.0, 17.5 and 18.4. So 20 is the original's
+#: noise, not a looser fit (15 failed for seis and the original alike).
+MAX_ROTATION = 20.0
 
 
 def synthetic(**kw):
@@ -73,7 +78,7 @@ def with_arrivals():
     return add_arrivals(synthetic())
 
 
-def check_catalog(cat, original, max_rotation):
+def check_catalog(cat, original, max_rotation, max_misfit=0.1):
     assert cat is not original
     assert all(len(ev.focal_mechanisms) == 0 for ev in original)
     for event in cat:
@@ -88,7 +93,7 @@ def check_catalog(cat, original, max_rotation):
         assert fm.triggering_origin_id == event.preferred_origin().resource_id
         assert fm.comments[0].text.startswith("HASH quality ")
         assert "solution 1 of" in fm.comments[0].text
-        assert 0 <= fm.misfit <= 0.1
+        assert 0 <= fm.misfit <= max_misfit
         assert fm.station_polarity_count >= 20
         assert 0 <= fm.azimuthal_gap <= 90
 
@@ -231,7 +236,12 @@ def test_two_models_are_cycled_through_the_trials(dataset):
         dataset.catalog, dataset.inventory, [dataset.model, slow], **kw
     )
     alone = focal_mechanisms(dataset.catalog, dataset.inventory, slow, **kw)
-    check_catalog(two, dataset.catalog, MAX_ROTATION)
+    # (the wrong model's trials misfit a few more of the 32 polarities: the
+    # event 18.4 degrees off, misfit 0.109, misfits 25% of the polarities
+    # on the true rays; the original's event 18.5 degrees off in one of 20
+    # realizations misfits 22%. The original's own misfit is not comparable:
+    # its weights come from the wrong mechanism, PORTING.md item 1.)
+    check_catalog(two, dataset.catalog, MAX_ROTATION, max_misfit=0.15)
     assert mechanisms(two) != mechanisms(one)
     assert mechanisms(two) != mechanisms(alone)
     # The first trial uses the first model: with one trial only the order
@@ -581,11 +591,27 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     )
     streams = inputs.events["stream"].tolist()
     assert len(set(streams)) == 3
-    assert stream_id("None") not in streams
     args = (dataset.inventory, dataset.model)
     full = mechanisms(focal_mechanisms(cat, *args, n_trials=6))
     assert all(full)
     assert mechanisms(focal_mechanisms(cat[1:], *args, n_trials=6)) == full[1:]
+
+
+def test_stream_does_not_depend_on_resource_ids(dataset):
+    """
+    Random event ids (ObsPy's `Event()`, Octo's associations) leave each
+    event's random stream, and so its mechanism, as they were.
+    """
+    cat = dataset.catalog.copy()[:3]
+    renamed = cat.copy()
+    for event in renamed:
+        event.resource_id = ResourceIdentifier()
+    streams = [stream_ids(to_tables(c)).tolist() for c in (cat, renamed)]
+    assert streams[0] == streams[1]
+    args = (dataset.inventory, dataset.model)
+    first = mechanisms(focal_mechanisms(cat, *args, n_trials=6))
+    assert all(first)
+    assert mechanisms(focal_mechanisms(renamed, *args, n_trials=6)) == first
 
 
 def test_repeated_pick_ids_keep_the_first(dataset):

@@ -67,55 +67,7 @@ model = aio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 
 Picks can come from an analyst or from waveforms: process them with [Waveforms](waveform.qmd) and pick with [`seis.pick`](pick.qmd), filtering causally (`zerophase=False`, the default) so the picks are not early.
 
-### Check the picks
-
-The programs take the picks as given. Check four things first:
-
-- **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
-- **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
-- **Stations:** a pick takes its channel's coordinates, else those of its station's first channel. Picks at unknown stations are left out with a `MissingStationWarning`.
-- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id` (as in the example); for picks without events, check `tables.picks` after association the same way.
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: four problem picks added to the example's"
-import pandas as pd
-
-first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
-later = first["time"] + pd.Timedelta("20ms")
-problems = pd.DataFrame([
-    first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
-    first | {"resource_id": "smi:local/bhz", "channel": "BHZ", "time": later},
-    first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
-    first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
-])
-raw = pd.concat([picks, problems], ignore_index=True)
-```
-
-```{python}
-from seis.core import select
-
-channels = core.channel_table(stations)
-nslc = ["network", "station", "location", "channel"]
-kind = pd.Series(select.phase_kind(raw["phase_hint"]), index=raw.index)  # "P", "S", "" unused
-listed = pd.MultiIndex.from_frame(raw[nslc]).isin(pd.MultiIndex.from_frame(channels[nslc]))
-repeated = raw.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])
-print("mode, status:", raw.value_counts(["evaluation_mode", "evaluation_status"]).to_dict())
-print("unused phase hints:", sorted(set(raw.loc[kind == "", "phase_hint"])))
-print("unknown stations:", select.missing_stations(raw, channels))
-print("channels not in the inventory:", sorted(set(select.seed_ids(raw[~listed]))))
-print("repeated station and phase:", int((repeated & (kind != "")).sum()))
-```
-
-Drop the rejected picks, the unused hints and the unknown stations, and keep the first reading of each station and phase (or the channel you trust most):
-
-```{python}
-unknown = select.missing_stations(raw, channels)
-usable = raw[(raw["evaluation_status"] != "rejected") & (kind != "")
-             & ~(raw["network"] + "." + raw["station"]).isin(unknown)]
-picks = usable[~usable.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])]
-print(len(raw), "picks,", len(picks), "kept")
-```
+Before using your own picks, drop rejected picks, unused phases, unknown stations and repeated readings: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 
@@ -163,11 +115,11 @@ def check(result):
 check(located)
 ```
 
-`depth` is in m below sea level (every length in seis is in metres) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
+`depth` is in m below sea level (lengths are in metres; only QuakeML's station distances are in degrees) and `standard_error` is the RMS residual (s). Even a successful location can have an unresolved depth: read Hypoinverse's remark and quality grade with `hypo.origin_table` ([Relocated or unchanged](hypoinverse.qmd#relocated-or-unchanged), [Unresolved depths](hypoinverse.qmd#unresolved-depths)).
 
 ## 3. Relocate
 
-GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](waveform.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#prepare-differential-times)).
+GrowClust needs differential times: make them from the located picks, and add cross-correlation times measured on your waveforms ([Cross-correlation differential times](xcorr.qmd#cross-correlation-differential-times)) or your own ([columns](growclust.qmd#prepare-differential-times)).
 
 ```{python}
 import seis.locate.growclust as grow
@@ -190,6 +142,6 @@ mechanisms = result.focal_mechanisms.query("preferred")
 mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```
 
-The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
+The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
 `core.to_obspy(result)` gives an ObsPy catalog, for example to write QuakeML.

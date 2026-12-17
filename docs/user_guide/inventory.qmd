@@ -33,8 +33,7 @@ Every trace is checked before any is changed: traces without a matching response
 A stream from a data centre often has channels the inventory lacks, or traces outside a channel's epoch. There is no option to skip them: select the traces first, so that what is left out is visible in your code.
 
 ```{python}
-extra = st[0].copy()
-extra.stats.station = "XYZ"      # a station the inventory lacks
+extra = st[0].replace_stats(station="XYZ")  # a station the inventory lacks
 mixed = st + seis.Stream([extra])
 
 

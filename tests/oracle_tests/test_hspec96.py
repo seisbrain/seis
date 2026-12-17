@@ -78,7 +78,15 @@ SHALLOW_TOLERANCE = 3e-3
             TOLERANCE,
         ),
         (SOCAL, [3000.0], [12000.0], [0.0, 10000.0, 30000.0], 20.0, 25.55, TOLERANCE),
-        (CRUST, [100.0, 300.0], [0.0], [10000.0, 100000.0], 5.0, 51.0, SHALLOW_TOLERANCE),
+        (
+            CRUST,
+            [100.0, 300.0],
+            [0.0],
+            [10000.0, 100000.0],
+            5.0,
+            51.0,
+            SHALLOW_TOLERANCE,
+        ),
     ],
     ids=["crust", "socal", "shallow"],
 )

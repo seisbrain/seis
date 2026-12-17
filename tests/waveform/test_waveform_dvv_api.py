@@ -203,7 +203,7 @@ def test_mwcs_selection_and_intercept():
 def test_wcc_bound_stops_cycle_skipping():
     # Noisy 1-7 Hz correlation functions, 4 s windows: without a bound the
     # window at -8 s jumps to a peak 0.6 s away and the sign of dv/v flips;
-    # max_dvv=0.02 keeps every window on the true delay.
+    # max_dvv=0.015 keeps every window on the true delay.
     reference, current = examples.make_dvv_pair(
         dvv=[-0.005],
         freqmin=1.0,
@@ -215,13 +215,61 @@ def test_wcc_bound_stops_cycle_skipping():
     )
     kw = dict(start_lag=-20.0, lag_window=(2.0, 10.0), side="both", window_length=4.0)
     data = current[0].data
-    free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
+    with pytest.warns(wf.CycleSkippingWarning):
+        free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
     assert free["status"][0] == 0 and free["dvv"][0] > 0.01
     assert np.abs(free["delay"][0]).max() > 0.5
-    bounded = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.02, **kw)
+    bounded = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.015, **kw)
     assert bounded["status"][0] == 0
     assert bounded["dvv"][0] == pytest.approx(-0.005, abs=5e-4)
     assert bounded["used"].all() and not bounded["at_bound"].any()
+
+
+def test_wcc_default_bound_from_frequency_content():
+    # The noisy 1-7 Hz pair above: by default the bound is half a period of
+    # the dominant frequency at the latest window, so no window skips a
+    # cycle and no warning is given; an explicit max_dvv above it warns.
+    reference, current = examples.make_dvv_pair(
+        dvv=[-0.005],
+        freqmin=1.0,
+        freqmax=7.0,
+        duration=20.0,
+        noise=0.6,
+        correlation=True,
+        seed=7,
+    )
+    kw = dict(start_lag=-20.0, lag_window=(2.0, 10.0), side="both", window_length=4.0)
+    data = current[0].data
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = wf.wcc_arrays(reference.data, data, 20.0, **kw)
+        table = wf.wcc(reference, current, zero_lag="center", **kw_table(kw))
+    assert 3.0 < out["dominant_frequency"] < 5.0
+    t_max = np.abs(out["window_lag"]).max()
+    assert t_max == pytest.approx(8.0, abs=0.05)
+    assert out["safe_max_dvv"] == pytest.approx(
+        0.5 / (out["dominant_frequency"] * t_max)
+    )
+    assert out["max_dvv"] == out["safe_max_dvv"]
+    assert out["status"][0] == 0 and out["used"].all()
+    assert out["dvv"][0] == pytest.approx(-0.005, abs=5e-4)
+    assert table["dvv"].tolist() == out["dvv"].tolist()
+    assert wf.DVV_DEFAULTS["wcc"]["max_dvv"] is None
+    with pytest.warns(wf.CycleSkippingWarning, match="max_dvv=inf allows cycle"):
+        free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
+    assert free["max_dvv"] == np.inf and free["dvv"][0] > 0.01
+    with pytest.warns(wf.CycleSkippingWarning, match=r"max_dvv <= 0\.0\d"):
+        wf.wcc(reference, current, zero_lag="center", max_dvv=0.1, **kw_table(kw))
+    assert issubclass(wf.CycleSkippingWarning, wf.WaveformWarning)
+    # At or below the safe bound: no warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        wf.wcc_arrays(reference.data, data, 20.0, max_dvv=out["safe_max_dvv"], **kw)
+
+
+def kw_table(kw: dict) -> dict:
+    """The keywords of `wcc_arrays` without ``start_lag``, for `wcc`."""
+    return {k: v for k, v in kw.items() if k != "start_lag"}
 
 
 def test_wcc_windows_at_the_bound_are_not_fitted():

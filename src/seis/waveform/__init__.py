@@ -43,6 +43,7 @@ from seis.waveform._dvv import (
     wcc_arrays,
 )
 from seis.waveform._warnings import (
+    CycleSkippingWarning,
     DvvWarning,
     MissingWaveformWarning,
     MissingWindowWarning,
@@ -76,6 +77,7 @@ __all__ = [
     "DVV_DEFAULTS",
     "DVV_LIMITS",
     "DVV_STATUS",
+    "CycleSkippingWarning",
     "DvvWarning",
     "MissingWaveformWarning",
     "MissingWindowWarning",

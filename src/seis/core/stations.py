@@ -13,12 +13,15 @@ program use:
    an empty channel);
 3. else the station (network and station).
 
-The first level with rows gives the candidates. Where a channel has
-several epochs, those containing the pick's time are kept (all of them for
-a pick without a time or outside every epoch). Candidates within
-`POSITION_TOLERANCE` of the first one are one position, and the first is
-the receiver; candidates at different positions are ambiguous and match
-nothing, with one `seis.core.warnings.StationPositionWarning`.
+The candidates are those of the first level with rows whose epoch
+contains the pick's time. Where none does (UUSS, for one, labels old picks
+with a location code that only later channels have), the next level's
+open at that time are, with one `seis.core.warnings.StationPositionWarning`;
+where no level has one, or the pick has no time, every candidate of the
+first level is. Candidates within `POSITION_TOLERANCE` of the first one
+are one position, and the first is the receiver; candidates at different
+positions are ambiguous and match nothing, with one
+`seis.core.warnings.StationPositionWarning`.
 
 The receiver's elevation is the station elevation less the channel's
 burial depth (`receiver_elevation()`): the sensor's position, which every
@@ -396,35 +399,69 @@ class StationLookup:
                 groups.setdefault(k, []).append(i)
             self._levels.append({k: np.array(v) for k, v in groups.items()})
 
-    def _candidates(self, key: tuple[str, ...]) -> np.ndarray | None:
-        for n, groups in zip((4, 3, 2), self._levels, strict=True):
-            found = groups.get("\x00".join(key[:n]))
-            if found is not None:
-                return found
-        return None
+    def _candidates(self, key: tuple[str, ...]) -> list[np.ndarray]:
+        """The candidate rows of each level with rows (channel, location,
+        station), most specific first; each level holds the next."""
+        found = (
+            groups.get("\x00".join(key[:n]))
+            for n, groups in zip((4, 3, 2), self._levels, strict=True)
+        )
+        return [c for c in found if c is not None]
 
-    def _pick(self, cands: np.ndarray, ns: np.ndarray) -> np.ndarray:
-        """The row of ``cands`` for each time of ``ns`` (int64, NaT
-        missing): the first candidate whose epoch contains it (any, for a
-        time outside every epoch), -1 where the candidates left are at
-        several positions."""
-        if len(cands) == 1:
-            return np.full(len(ns), cands[0], dtype=np.int64)
-        xyz = self._xyz[cands]
-        one_place = not _apart(xyz, xyz[0]).any()
+    def _inside(self, cands: np.ndarray, t: np.ndarray) -> np.ndarray:
+        """Whether the epoch of each candidate contains each time of
+        ``t`` (a column of int64 ns, NaT for none)."""
+        return (self._start[cands] <= t) & (t < self._end[cands]) & (t != _NAT)
+
+    def _first_of(
+        self, cands: np.ndarray, inside: np.ndarray, one_place: bool
+    ) -> np.ndarray:
+        """The first candidate of each row of ``inside``, -1 where the
+        candidates it holds are at several positions."""
+        first = np.argmax(inside, axis=1)
+        found = cands[first]
+        if not one_place:
+            xyz = self._xyz[cands]
+            moved = inside & _apart(xyz[None, :, :], xyz[first][:, None, :])
+            found = np.where(moved.any(axis=1), -1, found)
+        return found
+
+    def _pick(
+        self, levels: list[np.ndarray], ns: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        The row for each time of ``ns`` (int64, NaT missing) and whether
+        it came from a less specific level than the first. The candidates
+        of the first level whose epoch contains the time; where none
+        does, those of the next level (location, then station) that do;
+        where no level has one (or no time is given), every candidate of
+        the first level. -1 where the candidates kept are at several
+        positions.
+        """
         out = np.empty(len(ns), dtype=np.int64)
+        fell_back = np.zeros(len(ns), dtype=bool)
+        if len(levels[-1]) == 1:  # one row in all: nothing to choose
+            out[:] = levels[-1][0]
+            return out, fell_back
+        one_place = [not _apart(self._xyz[c], self._xyz[c[0]]).any() for c in levels]
         # in batches, so the work arrays stay small for many picks
         for at in range(0, len(ns), _BATCH):
             t = ns[at : at + _BATCH, None]
-            inside = (self._start[cands] <= t) & (t < self._end[cands]) & (t != _NAT)
-            inside[~inside.any(axis=1)] = True
-            first = np.argmax(inside, axis=1)
-            found = cands[first]
-            if not one_place:
-                moved = inside & _apart(xyz[None, :, :], xyz[first][:, None, :])
-                found = np.where(moved.any(axis=1), -1, found)
+            found = np.full(len(t), -1, dtype=np.int64)
+            done = np.zeros(len(t), dtype=bool)
+            for depth, (cands, same) in enumerate(zip(levels, one_place, strict=True)):
+                inside = self._inside(cands, t)
+                now = inside.any(axis=1) & ~done
+                if now.any():
+                    found[now] = self._first_of(cands, inside[now], same)
+                    fell_back[at : at + _BATCH][now] = depth > 0
+                    done |= now
+            rest = ~done
+            if rest.any():
+                every = np.ones((int(rest.sum()), len(levels[0])), dtype=bool)
+                found[rest] = self._first_of(levels[0], every, one_place[0])
             out[at : at + _BATCH] = found
-        return out
+        return out, fell_back
 
     def resolve(self, rows: pd.DataFrame, times=None) -> np.ndarray:
         """
@@ -445,7 +482,10 @@ class StationLookup:
         numpy.ndarray
             Each row's row of ``self.channels`` (int64), -1 where none
             matches or the candidates are at several positions (those give
-            one `seis.core.warnings.StationPositionWarning`).
+            one `seis.core.warnings.StationPositionWarning`). A row whose
+            channel and location have no epoch at its time, but its
+            station has, gets the station's receiver at that time, with
+            one `seis.core.warnings.StationPositionWarning`.
         """
         n = len(rows)
         if times is None:
@@ -459,22 +499,44 @@ class StationLookup:
         out = np.full(n, -1, dtype=np.int64)
         order = np.argsort(code, kind="stable")
         bounds = np.searchsorted(code[order], np.arange(len(distinct) + 1))
-        ambiguous = []
+        untimed, timed, moved = [], [], []
         for i, key in enumerate(distinct):
-            cands = self._candidates(tuple(key.split("\x00")))
-            if cands is None:
+            levels = self._candidates(tuple(key.split("\x00")))
+            if not levels:
                 continue
             at = order[bounds[i] : bounds[i + 1]]
-            found = self._pick(cands, ns[at])
+            found, fell_back = self._pick(levels, ns[at])
             out[at] = found
+            name = key.replace("\x00", ".")
             if (found < 0).any():
-                ambiguous.append(key.replace("\x00", "."))
+                missing = ns[at][found < 0] == _NAT
+                if missing.any():
+                    untimed.append(name)
+                if not missing.all():
+                    timed.append(name)
+            if (fell_back & (found >= 0)).any():
+                moved.append(name)
         aw.warn_events(
             aw.StationPositionWarning,
             "match channels or epochs at different positions (give the "
             "pick times, or an inventory of one epoch); left without "
             "coordinates",
-            ambiguous,
+            untimed,
+            noun="channel(s)",
+        )
+        aw.warn_events(
+            aw.StationPositionWarning,
+            "match channels or epochs at different positions at the pick "
+            "time, or, where no epoch holds it, at any time (correct the "
+            "inventory's epochs); left without coordinates",
+            timed,
+            noun="channel(s)",
+        )
+        aw.warn_events(
+            aw.StationPositionWarning,
+            "have no epoch at the pick time; the station's channels open "
+            "then give the position",
+            moved,
             noun="channel(s)",
         )
         return out

@@ -978,6 +978,52 @@ class TestEpochs:
         with pytest.warns(aw.StationPositionWarning):
             assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1)) is None
 
+    def test_location_without_epoch_at_the_time_falls_back_to_the_station(self):
+        """A pick whose location code has channels only in later epochs (at
+        two positions) takes the station's position at its time, as UUSS
+        labels old picks "01" (Green River B2)."""
+        from seis.core.stations import StationLookup, channel_table
+
+        df = _channels(
+            location=["", "01", "01"],
+            channel="HHZ",
+            latitude=[40.0, 40.0, 40.1],
+            start_date=["2000-01-01", "2010-01-01", "2012-01-01"],
+            end_date=["2010-01-01", "2012-01-01", None],
+        )
+        lookup = StationLookup(channel_table(df))
+        rows = _rows(*[("01", "HHZ")] * 3)
+        times = pd.to_datetime(["2005-01-01", "2013-01-01", "2011-01-01"])
+        with pytest.warns(
+            aw.StationPositionWarning, match="no epoch at the pick time"
+        ) as caught:
+            got = lookup.resolve(rows, times)
+        assert len(caught) == 1 and str(caught[0].message).endswith("XX.A.01.HHZ")
+        assert got.tolist() == [0, 2, 1]
+        # the location's epochs where no level holds the time: ambiguous,
+        # and the message does not ask for the times that were given
+        with pytest.warns(aw.StationPositionWarning) as caught:
+            got = lookup.resolve(rows[:1], pd.to_datetime(["1990-01-01"]))
+        assert got.tolist() == [-1]
+        assert "give the pick times" not in str(caught[0].message)
+        assert "at the pick time" in str(caught[0].message)
+
+    def test_fallback_station_at_two_positions_is_ambiguous(self):
+        from seis.core.stations import StationLookup, channel_table
+
+        df = _channels(
+            location=["", "", "01"],
+            channel=["HHZ", "EHZ", "HHZ"],
+            latitude=[40.0, 40.1, 40.0],
+            start_date=["2000-01-01", "2000-01-01", "2010-01-01"],
+            end_date=["2010-01-01", "2010-01-01", None],
+        )
+        lookup = StationLookup(channel_table(df))
+        with pytest.warns(aw.StationPositionWarning, match="at the pick time") as caught:
+            got = lookup.resolve(_rows(("01", "HHZ")), pd.to_datetime(["2005-01-01"]))
+        assert got.tolist() == [-1]
+        assert len(caught) == 1
+
     def test_same_position_epochs_need_no_time(self):
         from seis.core.stations import channel_table
 

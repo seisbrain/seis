@@ -1,0 +1,424 @@
+"""Edge cases of seis.greens found in review: sampling ties, alignment
+across rates, immutability, store ids, input shapes and clocks."""
+
+from __future__ import annotations
+
+import contextlib
+import warnings
+
+import numpy as np
+import pytest
+from greens_helpers import small_store, stations
+from obspy.core.event import Event, Origin
+
+from seis import greens
+from seis.greens import _synth
+
+M_ISO = [1e15, 1e15, 1e15, 0.0, 0.0, 0.0]
+
+
+@contextlib.contextmanager
+def _quiet():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", greens.GreensWarning)
+        yield
+
+
+def test_an_s_impulse_on_a_sample_edge_keeps_its_area():
+    # ts = 2.1 s falls on an interval edge at 50 Hz: the TSS impulse is
+    # split between two samples, not lost (nor doubled).
+    medium = {"vp": 6000.0, "vs": 3000.0, "density": 2700.0}
+    tie = greens.wholespace.compute_arrays(
+        **medium,
+        source_depths=[0.0],
+        distances=[6300.0],
+        sampling_rate=50,
+        components=["TSS"],
+    )
+    off = greens.wholespace.compute_arrays(
+        **medium,
+        source_depths=[0.0],
+        distances=[6300.001],
+        sampling_rate=50,
+        components=["TSS"],
+    )
+    a, b = tie["data"].ravel(), off["data"].ravel()
+    # The near field adds a smooth part: compare the jumps' areas.
+    jump = lambda x: np.abs(np.diff(x)).max()  # noqa: E731
+    assert jump(a) > 0.4 * jump(b)
+    np.testing.assert_allclose(a.sum(), b.sum(), rtol=1e-3)
+
+
+def test_traces_at_different_rates_align_on_the_p_time():
+    store = greens.wholespace.compute(
+        vp=6000.0,
+        vs=3000.0,
+        density=2700.0,
+        source_depths=[0.0],
+        distances=[5999.0, 6001.0],
+        sampling_rate=[(0.0, 100.0), (6000.0, 10.0)],
+    )
+    assert np.ptp(store.index["time_step"]) > 0
+    with _quiet():
+        out = greens.seismograms_arrays(
+            store,
+            source_depth=0.0,
+            receiver_depth=0.0,
+            distance=6000.0,
+            azimuth=0.0,
+            sampling_rate=100.0,
+            moment_tensor=M_ISO,
+            quantity="velocity",
+        )
+    r = out["data"][0, 1, : out["n"][0]]
+    peak = out["start"][0] + np.argmax(np.abs(r)) / 100.0
+    assert abs(peak - 1.0) < 0.1
+
+
+def test_rate_runs_do_not_interleave():
+    rates = [(0.0, 50.0), (1500.0, 25.0), (2500.0, 50.0)]
+    store = small_store(distances=[1000.0, 2000.0, 3000.0], sampling_rate=rates)
+    assert len(store) == 3
+    assert list(store.index["distance_min"]) == [1000.0, 2000.0, 3000.0]
+    st = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
+    node = store.blocks()[1].sel(source_depth=3000.0, distance=2000.0)
+    np.testing.assert_array_equal(st[0].data, node.isel(receiver_depth=0, component=0))
+
+
+def test_stores_cannot_be_changed_through_their_parts():
+    data = np.zeros((1, 1, 2, 2, 3), dtype=np.float32)
+    t0 = np.zeros((1, 1, 2))
+    block = greens.layered_block(
+        data,
+        source_depths=[1.0],
+        receiver_depths=[0.0],
+        distances=[0.0, 1.0],
+        components=["ZEX", "REX"],
+        dt=0.1,
+        t0=t0,
+        static=np.zeros((1, 1, 2, 2)),
+        max_frequency=1.0,
+        lead=0.0,
+    )
+    view = xr_with_writable(block)
+    raw = block.copy(data=np.frombuffer(bytes(48), np.float32).reshape(block.shape))
+    store = greens.Store([block, view, raw], engine="x")
+    data[...] = 7.0
+    t0[...] = 9.0
+    view.values[...] = 5.0
+    for b in store.blocks():
+        assert not b.values.any() and not b["t0"].values.any()
+        with pytest.raises(ValueError):
+            b["t0"].values[0] = 1.0
+        b.attrs["engine"] = "changed"
+    assert "engine" not in store.blocks()[0].attrs
+
+
+def xr_with_writable(block):
+    """``block`` with writable values of its own (a caller's array)."""
+    return block.copy(data=np.array(block.values))
+
+
+def test_store_ids_see_the_whole_grid():
+    medium = {"vp": 6000.0, "vs": 3000.0, "density": 2700.0}
+    a = greens.wholespace.compute(
+        **medium,
+        source_depths=[100.0, 200.0, 500.0],
+        distances=[6300.0],
+        sampling_rate=50.0,
+    )
+    b = greens.wholespace.compute(
+        **medium,
+        source_depths=[100.0, 250.0, 500.0],
+        distances=[6300.0],
+        sampling_rate=50.0,
+    )
+    assert a.store_id != b.store_id
+    assert a.index["grid_id"].iloc[0] != b.index["grid_id"].iloc[0]
+
+
+def test_to_xarray_rejects_overlapping_blocks():
+    store = small_store(distances=[100.0, 200.0, 300.0, 400.0])
+    with pytest.raises(ValueError, match="overlap"):
+        store.select(distance=[[100.0, 400.0], [100.0, 200.0]]).to_xarray()
+    with pytest.raises(ValueError, match="overlap"):
+        store.select(distance=[[100.0, 200.0], [200.0, 400.0]]).to_xarray()
+    tiles = store.select(distance=[[100.0, 200.0], [300.0, 400.0]]).to_xarray()
+    assert tiles.sizes["distance"] == 4
+
+
+def test_blocks_need_explicit_coordinates():
+    block = small_store().blocks()[0]
+    with pytest.raises(ValueError, match="no coordinate"):
+        greens.Store([block.drop_vars("distance")], engine="x")
+    with pytest.raises(ValueError, match="evenly"):
+        greens.Store(
+            [block.isel(time=[0, 0, 1]).assign_coords(time=[0.0, 0.0, 0.1])], engine="x"
+        )
+
+
+def test_empty_selections():
+    store = small_store()
+    assert len(store.select(distance=np.empty((0, 2)))) == 0
+    with pytest.raises(ValueError, match="sampling_rate"):
+        store.traces(source_depth=3000.0, distance=0.0, sampling_rate=0.0)
+
+
+def test_row_inputs_are_checked():
+    store = small_store()
+    args = {
+        "source_depth": 3000.0,
+        "receiver_depth": 0.0,
+        "distance": 2000.0,
+        "azimuth": 0.0,
+    }
+    with pytest.raises(ValueError, match="moment_tensor must have 6"):
+        greens.seismograms_arrays(store, **args, moment_tensor=1.0)
+    with pytest.raises(ValueError, match="force must have 3"):
+        greens.seismograms_arrays(store, **args, force=1.0)
+    with pytest.raises(ValueError, match="one row per row"):
+        greens.seismograms_arrays(
+            store,
+            **{**args, "distance": [0.0, 2000.0, 4000.0]},
+            moment_tensor=np.ones((2, 6)),
+        )
+    # Rows of moment tensors at one geometry give one output each.
+    with _quiet():
+        out = greens.seismograms_arrays(
+            store,
+            **args,
+            moment_tensor=[M_ISO, [0, 0, 0, 1e15, 0, 0]],
+            interpolation="nearest",
+        )
+    assert out["data"].shape[0] == 2
+    # A source depth per receiver (one source seen from different datums).
+    two = {**args, "distance": [2000.0, 2000.0]}
+    with _quiet():
+        g = greens.basis_seismograms_arrays(
+            store, **{**two, "source_depth": [3e3, 4e3]}
+        )
+        one = greens.basis_seismograms_arrays(store, **{**args, "source_depth": 4e3})
+    np.testing.assert_array_equal(
+        g["data"][1, ..., : one["data"].shape[-1]], one["data"][0]
+    )
+    with pytest.raises(ValueError, match="one value per row"):
+        greens.basis_seismograms_arrays(
+            store, **{**args, "source_depth": [3e3, 4e3, 3e3], "distance": [0.0, 1.0]}
+        )
+
+
+def test_basis_from_an_event_without_a_mechanism():
+    origin = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=0.0)
+    ev = Event(origins=[origin])
+    with _quiet():
+        g = greens.basis_seismograms(small_store(), ev, stations([0.0], [0.01]))
+    assert g.sizes["element"] == 9
+
+
+def test_origin_clock_does_not_change_the_output():
+    store = small_store()
+    rows = {
+        "source_depth": 3000.0,
+        "receiver_depth": 0.0,
+        "distance": 2000.0,
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+        "group": [0, 0],
+        "interpolation": "nearest",
+    }
+    with _quiet():
+        a = greens.seismograms_arrays(store, **rows, origin_time=[0.0, 0.14])
+        b = greens.seismograms_arrays(store, **rows, origin_time=[1.7e9, 1.7e9 + 0.14])
+    assert a["n"][0] == b["n"][0]
+    np.testing.assert_allclose(b["start"] - 1.7e9, a["start"], atol=1e-6)
+    np.testing.assert_allclose(a["data"], b["data"], rtol=1e-9, atol=1e-30)
+
+
+def test_upsampled_traces_reach_their_static_values():
+    store = greens.wholespace.compute(
+        vp=6000.0,
+        vs=3000.0,
+        density=2700.0,
+        source_depths=[0.0],
+        distances=[6000.0],
+        sampling_rate=50.0,
+    )
+    with _quiet():
+        out = greens.seismograms_arrays(
+            store,
+            source_depth=0.0,
+            receiver_depth=0.0,
+            distance=6000.0,
+            azimuth=0.0,
+            sampling_rate=1000.0,
+            moment_tensor=[0, 0, 0, 0, 0, 1e15],
+            components="ZRT",
+        )
+    t = out["data"][0, 2, : out["n"][0]]
+    assert abs(t[-1] - out["last"][0, 2]) < 1e-3 * np.abs(t).max()
+
+
+def test_coarse_warning_with_a_step_and_a_smooth_source():
+    store = small_store()
+    t = 0.0
+    step = greens.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO)
+    smooth = greens.source(
+        0.0,
+        0.0,
+        3000.0,
+        t,
+        moment_tensor=M_ISO,
+        source_time_function="triangle",
+        duration=3.0,
+    )
+    with pytest.warns(greens.CoarseStoreWarning):
+        greens.seismograms(store, [step, smooth], stations([0.0], [0.01]))
+
+
+def test_finely_sampled_histories_warn():
+    store = small_store()
+    src = greens.source(
+        0.0,
+        0.0,
+        3000.0,
+        0.0,
+        force=[[0.0, 0.0, 0.0], [0.0, 0.0, 1e9], [0.0, 0.0, 0.0]],
+        sampling_rate=100.0,
+    )
+    with pytest.warns(greens.ShortSourceWarning, match="more finely"):
+        greens.seismograms(
+            store,
+            src,
+            stations([0.0], [0.01]),
+            sampling_rate=10.0,
+            interpolation="nearest",
+        )
+
+
+def test_points_between_blocks_are_bounded(monkeypatch):
+    a = small_store(distances=[0.0, 1000.0])
+    b = small_store(distances=[2000.0, 3000.0])
+    joined = greens.concat([a, b])
+    far = small_store(distances=[10000.0, 11000.0])
+    args = {
+        "source_depth": 3500.0,
+        "receiver_depth": 0.0,
+        "distance": 1500.0,
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+    }
+    with _quiet():
+        # A block away from the points adds no nodes between the blocks.
+        np.testing.assert_array_equal(
+            greens.seismograms_arrays(joined, **args)["data"],
+            greens.seismograms_arrays(greens.concat([a, far, b]), **args)["data"],
+        )
+    monkeypatch.setattr(_synth, "_MAX_LATTICE", 3)
+    with pytest.raises(ValueError, match="span"):
+        greens.seismograms_arrays(
+            joined,
+            source_depth=3500.0,
+            receiver_depth=0.0,
+            distance=1500.0,
+            azimuth=0.0,
+            moment_tensor=M_ISO,
+        )
+
+
+def test_points_outside_report_the_store_range():
+    joined = greens.concat(
+        [
+            small_store(distances=[1000.0, 2000.0]),
+            small_store(distances=[2500.0, 3000.0]),
+        ]
+    )
+    args = {
+        "source_depth": 3500.0,
+        "receiver_depth": 0.0,
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+    }
+    for d in (3500.0, 999.0):
+        with pytest.raises(ValueError, match=r"distance .* \(1000.0 to 3000.0\)"):
+            greens.seismograms_arrays(joined, distance=d, **args)
+
+
+def test_depths_are_measured_from_one_datum():
+    store = small_store(
+        source_depths=[3000.0, 4000.0, 5000.0], receiver_depths=[0.0, 500.0]
+    )
+    high = stations([0.0], [0.02])
+    high["elevation"] = [1000.0]
+    high["depth"] = [0.0]
+    src = greens.source(0.0, 0.0, 3000.0, 0.0, moment_tensor=M_ISO)
+    with _quiet():
+        got = greens.seismograms(store, src, high)
+        # The model below the station: the source 3 km below sea level is
+        # 4 km below the station's ground.
+        want = greens.seismograms(
+            store, src.replace(depth=4000.0), high, datum=0.0, receiver_depth=0.0
+        )
+        np.testing.assert_array_equal(got[0].data, want[0].data)
+        # A datum of 1500 m: source 4.5 km below the top, receiver 500 m.
+        mid = greens.seismograms(store, src, high, datum=1500.0)
+        ref = greens.seismograms(
+            store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
+        )
+        np.testing.assert_array_equal(mid[0].data, ref[0].data)
+        b = greens.basis_seismograms(store, src, high, datum=1500.0)
+        c = greens.basis_seismograms(
+            store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
+        )
+        np.testing.assert_array_equal(b.values, c.values)
+    with pytest.raises(ValueError, match="above the model's top"):
+        greens.seismograms(store, src, high, datum=500.0)
+    with pytest.raises(ValueError, match="datum must be finite"):
+        greens.seismograms(store, src, high, datum=float("nan"))
+
+
+@pytest.mark.parametrize("stf", [None, "triangle"])
+def test_sources_at_different_distances_sum_causally(stf):
+    store = small_store(distances=np.arange(0.0, 4001.0, 500.0))
+    rows = {
+        "source_depth": 3000.0,
+        "receiver_depth": 0.0,
+        "distance": [2000.0, 3000.0],
+        "azimuth": 0.0,
+        "moment_tensor": M_ISO,
+        "group": [0, 0],
+        "interpolation": "nearest",
+        "components": "ZRT",
+    }
+    if stf:
+        rows.update(source_time_function=stf, duration=0.1)
+    with _quiet():
+        both = greens.seismograms_arrays(store, **rows)
+        far = greens.seismograms_arrays(
+            store, **{**rows, "distance": 3000.0, "group": None}
+        )
+        near = greens.seismograms_arrays(
+            store, **{**rows, "distance": 2000.0, "group": None}
+        )
+    # The second source starts a fraction of a sample after a whole one.
+    dt = 1 / both["sampling_rate"]
+    offset = (far["start"][0] - both["start"][0]) / dt
+    assert abs(offset - round(offset)) > 0.1
+    n = both["n"][0]
+    m = near["n"][0]
+    alone = np.concatenate(
+        [near["data"][0, :, :m], np.repeat(near["last"][0][:, None], n - m, axis=1)],
+        axis=1,
+    )
+    rest = both["data"][0, :, :n] - alone
+    # Nothing of the far source before its first sample (no precursor) ...
+    first = int(np.floor(offset))
+    assert np.abs(rest[:, :first]).max() == 0.0
+    # ... no overshoot beyond its own range, and its final value exact.
+    peak = np.abs(far["data"][0]).max()
+    assert np.abs(rest).max() <= peak * (1 + 1e-12)
+    np.testing.assert_allclose(
+        both["last"][0], near["last"][0] + far["last"][0], rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        both["data"][0, :, n - 1], both["last"][0], rtol=1e-6, atol=1e-30
+    )

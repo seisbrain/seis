@@ -1,0 +1,724 @@
+//! The exact response of a homogeneous, isotropic, unbounded elastic
+//! medium to a point force (Aki and Richards, 2002, eq. 4.23) and to a
+//! point moment tensor (the spatial derivative of eq. 4.23 with respect
+//! to the source position, of which eqs. 4.29–4.33 are the double-couple
+//! case), with the near-, intermediate- and far-field terms, for a step
+//! source time function.
+//!
+//! With γ the unit vector from the source to the receiver, r the
+//! distance, tp = r/α, ts = r/β and H the Heaviside step, the
+//! displacement of a step moment tensor M is
+//!
+//! ```text
+//! 4πρ u_n = (15 γn γp γq - 3 γn δpq - 3 γp δnq - 3 γq δnp) M_pq I(t) / r^4
+//!         + (6 γn γp γq - γn δpq - γp δnq - γq δnp) M_pq H(t - tp) / (α² r²)
+//!         - (6 γn γp γq - γn δpq - γp δnq - 2 γq δnp) M_pq H(t - ts) / (β² r²)
+//!         + γn γp γq M_pq δ(t - tp) / (α³ r)
+//!         - (γn γp - δnp) γq M_pq δ(t - ts) / (β³ r)
+//! ```
+//!
+//! and that of a step force f
+//!
+//! ```text
+//! 4πρ u_n = (3 γn γp - δnp) f_p I(t) / r³ + γn γp f_p H(t - tp) / (α² r)
+//!         - (γn γp - δnp) f_p H(t - ts) / (β² r),
+//! ```
+//!
+//! where I(t) = ∫ τ H(t - τ) dτ over [tp, ts] is 0 before tp,
+//! (t² - tp²)/2 between tp and ts and (ts² - tp²)/2 after. The far-field
+//! terms of a step moment are impulses, so each sample is the mean of the
+//! response over its sampling interval, [t - dt/2, t + dt/2]: exact, with
+//! the impulses of area 1 spread over the interval they fall in. After
+//! ts + dt/2 every sample is the static displacement.
+
+use ndarray::{Array3, Array4, Array5};
+use rayon::prelude::*;
+
+use crate::basis::{N_SLOTS, Tensor};
+use crate::error::{Result, finite, invalid};
+use crate::synth::MAX_SAMPLES;
+
+/// A homogeneous medium: P and S velocities (m/s) and density (kg/m³).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Medium {
+    /// P velocity α (m/s).
+    pub vp: f64,
+    /// S velocity β (m/s).
+    pub vs: f64,
+    /// Density ρ (kg/m³).
+    pub density: f64,
+}
+
+impl Medium {
+    /// Checks that the medium is elastic and stable: positive, finite
+    /// values and a positive bulk modulus (vp² > 4/3 vs²).
+    pub fn validate(&self) -> Result<()> {
+        finite(&[self.vp, self.vs, self.density], "vp, vs and density")?;
+        if self.vp <= 0.0 || self.vs <= 0.0 || self.density <= 0.0 {
+            return Err(invalid("vp, vs and density must be positive"));
+        }
+        if 3.0 * self.vp * self.vp <= 4.0 * self.vs * self.vs {
+            return Err(invalid(
+                "vp must exceed vs * sqrt(4/3) (a positive bulk modulus)",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The coefficients of the five time functions of the response, per
+/// component (x north, y east, z down).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Terms {
+    /// Of I(t), the near field.
+    pub near: [f64; 3],
+    /// Of H(t - tp).
+    pub ip: [f64; 3],
+    /// Of H(t - ts).
+    pub is: [f64; 3],
+    /// Of δ(t - tp).
+    pub fp: [f64; 3],
+    /// Of δ(t - ts).
+    pub fs: [f64; 3],
+}
+
+/// The geometry of a source-receiver pair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ray {
+    /// Unit vector from the source to the receiver (north, east, down).
+    pub gamma: [f64; 3],
+    /// Distance (m).
+    pub r: f64,
+    /// P time (s).
+    pub tp: f64,
+    /// S time (s).
+    pub ts: f64,
+}
+
+impl Ray {
+    /// The ray to a receiver at `offset` (m, north, east, down) from the
+    /// source.
+    pub fn new(medium: &Medium, offset: [f64; 3]) -> Result<Self> {
+        finite(&offset, "offset")?;
+        let r = offset.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if !(r > 0.0 && r.is_finite()) {
+            return Err(invalid(
+                "the receiver is at the source (distance 0), where the response is singular",
+            ));
+        }
+        Ok(Self {
+            gamma: offset.map(|x| x / r),
+            r,
+            tp: r / medium.vp,
+            ts: r / medium.vs,
+        })
+    }
+}
+
+/// The response terms of a step moment tensor (N·m, x north, y east,
+/// z down).
+pub fn moment_terms(medium: &Medium, m: &Tensor, ray: &Ray) -> Terms {
+    let [xx, yy, zz, xy, xz, yz] = *m;
+    let full = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+    let g = ray.gamma;
+    let mg: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| full[i][j] * g[j]).sum());
+    let gmg: f64 = (0..3).map(|i| g[i] * mg[i]).sum();
+    let tr = xx + yy + zz;
+    let k = 1.0 / (4.0 * std::f64::consts::PI * medium.density);
+    let (a, b, r) = (medium.vp, medium.vs, ray.r);
+    let mut t = Terms::default();
+    for n in 0..3 {
+        t.near[n] = k * (15.0 * gmg * g[n] - 3.0 * tr * g[n] - 6.0 * mg[n]) / r.powi(4);
+        t.ip[n] = k * (6.0 * gmg * g[n] - tr * g[n] - 2.0 * mg[n]) / (a * a * r * r);
+        t.is[n] = -k * (6.0 * gmg * g[n] - tr * g[n] - 3.0 * mg[n]) / (b * b * r * r);
+        t.fp[n] = k * gmg * g[n] / (a.powi(3) * r);
+        t.fs[n] = -k * (gmg * g[n] - mg[n]) / (b.powi(3) * r);
+    }
+    t
+}
+
+/// The response terms of a step force (N, x north, y east, z down).
+pub fn force_terms(medium: &Medium, f: &[f64; 3], ray: &Ray) -> Terms {
+    let g = ray.gamma;
+    let gf: f64 = (0..3).map(|i| g[i] * f[i]).sum();
+    let k = 1.0 / (4.0 * std::f64::consts::PI * medium.density);
+    let (a, b, r) = (medium.vp, medium.vs, ray.r);
+    let mut t = Terms::default();
+    for n in 0..3 {
+        t.near[n] = k * (3.0 * g[n] * gf - f[n]) / r.powi(3);
+        t.ip[n] = k * g[n] * gf / (a * a * r);
+        t.is[n] = -k * (g[n] * gf - f[n]) / (b * b * r);
+    }
+    t
+}
+
+/// The Heaviside step with H(0) = 1/2.
+fn step(x: f64) -> f64 {
+    if x > 0.0 {
+        1.0
+    } else if x == 0.0 {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+/// The integral of I(t) from -∞ to `t`.
+fn near_integral(t: f64, tp: f64, ts: f64) -> f64 {
+    let at = |s: f64| s * s * s / 6.0 + tp * s * s / 2.0;
+    if t <= tp {
+        0.0
+    } else if t < ts {
+        at(t - tp)
+    } else {
+        at(ts - tp) + 0.5 * (ts * ts - tp * tp) * (t - ts)
+    }
+}
+
+/// The integrals from -∞ to `t` of the five time functions: the near
+/// field, the P and S steps and the P and S impulses.
+fn cumulative(t: f64, ray: &Ray) -> [f64; 5] {
+    let (tp, ts) = (ray.tp, ray.ts);
+    [
+        near_integral(t, tp, ts),
+        (t - tp).max(0.0),
+        (t - ts).max(0.0),
+        step(t - tp),
+        step(t - ts),
+    ]
+}
+
+/// The static displacement (north, east, down) of `terms`.
+pub fn static_displacement(terms: &Terms, ray: &Ray) -> [f64; 3] {
+    let near = 0.5 * (ray.ts * ray.ts - ray.tp * ray.tp);
+    std::array::from_fn(|n| terms.near[n] * near + terms.ip[n] + terms.is[n])
+}
+
+/// The displacement (north, east, down) of `terms` at `n` samples from
+/// `t0` (s after the origin time) every `dt`, each the mean over its
+/// sampling interval.
+pub fn displacement(terms: &Terms, ray: &Ray, t0: f64, dt: f64, n: usize) -> [Vec<f64>; 3] {
+    let mut out = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    // Each interval's mean is the difference of the integrals at its two
+    // edges, each edge computed once: the means of a jump add up to it
+    // exactly, wherever it falls.
+    let edge = |k: usize| cumulative(t0 + (k as f64 - 0.5) * dt, ray);
+    let mut before = edge(0);
+    for k in 0..n {
+        let after = edge(k + 1);
+        let f: [f64; 5] = std::array::from_fn(|i| (after[i] - before[i]) / dt);
+        before = after;
+        for (c, trace) in out.iter_mut().enumerate() {
+            trace[k] = terms.near[c] * f[0]
+                + terms.ip[c] * f[1]
+                + terms.is[c] * f[2]
+                + terms.fp[c] * f[3]
+                + terms.fs[c] * f[4];
+        }
+    }
+    out
+}
+
+/// Samples before the P time in each trace of [`compute`] by default:
+/// `t0` is `tp - LEAD * dt`.
+pub const LEAD: f64 = 2.0;
+
+/// The smallest number of samples, from `lead` (s) before the P time,
+/// that reaches the static displacement (the last sample after
+/// `ts + dt`) for a ray; at most [`MAX_SAMPLES`]` + 1`.
+pub fn samples_needed(ray: &Ray, dt: f64, lead: f64) -> usize {
+    // Snapped: a quotient a rounding error above a whole number is it.
+    let n = ((ray.ts - ray.tp + lead) / dt + 1.0 - 1e-9).ceil() + 1.0;
+    n.min((MAX_SAMPLES + 1) as f64) as usize
+}
+
+/// The grid of a whole-space store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid<'a> {
+    /// Source depths (m, positive down).
+    pub source_depths: &'a [f64],
+    /// Receiver depths (m, positive down).
+    pub receiver_depths: &'a [f64],
+    /// Horizontal distances (m).
+    pub distances: &'a [f64],
+    /// The basis slots to compute (see [`crate::basis::COMPONENTS`]).
+    pub slots: &'a [usize],
+    /// Sampling interval (s).
+    pub dt: f64,
+    /// Samples per trace; the fewest that reach every static if `None`.
+    pub n: Option<usize>,
+    /// Time from each trace's first sample to its P time (s); `LEAD * dt`
+    /// if `None`. Interpolation aligns traces on their first samples, so
+    /// blocks at different rates should share one lead.
+    pub lead: Option<f64>,
+}
+
+/// The basis traces of a whole-space store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    /// Displacement (m per N·m, m per N): (source depth, receiver depth,
+    /// distance, component, time).
+    pub data: Array5<f64>,
+    /// Time of the first sample after the origin time (s): (source depth,
+    /// receiver depth, distance).
+    pub t0: Array3<f64>,
+    /// The static displacement: (source depth, receiver depth, distance,
+    /// component).
+    pub statics: Array4<f64>,
+}
+
+/// The defining source of a slot: a moment tensor or a force (north,
+/// east, down), and the component read (0 Z up, 1 R, 2 T).
+enum Defining {
+    Moment(Tensor, usize),
+    Force([f64; 3], usize),
+}
+
+fn defining_source(slot: usize) -> Defining {
+    use Defining::{Force, Moment};
+    match slot {
+        0 | 1 => Moment([1.0, -1.0, 0.0, 0.0, 0.0, 0.0], slot),
+        2 => Moment([0.0, 0.0, 0.0, -1.0, 0.0, 0.0], 2),
+        3 | 4 => Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0], slot - 3),
+        5 => Moment([0.0, 0.0, 0.0, 0.0, 0.0, -1.0], 2),
+        6 | 7 => Moment([-1.0, -1.0, 2.0, 0.0, 0.0, 0.0], slot - 6),
+        8 | 9 => Moment([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], slot - 8),
+        10 | 11 => Force([0.0, 0.0, -1.0], slot - 10),
+        12 | 13 => Force([1.0, 0.0, 0.0], slot - 12),
+        _ => Force([0.0, 1.0, 0.0], 2),
+    }
+}
+
+/// The value of component `c` (0 Z up, 1 R, 2 T) of a north, east, down
+/// vector at azimuth 0.
+fn zrt(c: usize, ned: &[f64; 3]) -> f64 {
+    match c {
+        0 => -ned[2],
+        1 => ned[0],
+        _ => ned[1],
+    }
+}
+
+fn check_axis(values: &[f64], name: &str) -> Result<()> {
+    if values.is_empty() {
+        return Err(invalid(format!("{name} must not be empty")));
+    }
+    finite(values, name)?;
+    if values.windows(2).any(|w| w[1] <= w[0]) {
+        return Err(invalid(format!("{name} must increase strictly")));
+    }
+    Ok(())
+}
+
+/// The basis traces of a whole-space store (see the module docs).
+pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
+    medium.validate()?;
+    check_axis(grid.source_depths, "source_depths")?;
+    check_axis(grid.receiver_depths, "receiver_depths")?;
+    check_axis(grid.distances, "distances")?;
+    if grid.distances[0] < 0.0 {
+        return Err(invalid("distances must not be negative"));
+    }
+    if grid.slots.is_empty() || grid.slots.iter().any(|&s| s >= N_SLOTS) {
+        return Err(invalid("components must name basis components"));
+    }
+    let mut seen = [false; N_SLOTS];
+    for &s in grid.slots {
+        if std::mem::replace(&mut seen[s], true) {
+            return Err(invalid("components must not repeat"));
+        }
+    }
+    if !(grid.dt.is_finite() && grid.dt > 0.0) {
+        return Err(invalid("dt must be positive and finite"));
+    }
+    let lead = grid.lead.unwrap_or(LEAD * grid.dt);
+    if !(lead.is_finite() && lead >= 0.0) {
+        return Err(invalid("lead must be finite and not negative"));
+    }
+    let (ns, nr, nd) = (
+        grid.source_depths.len(),
+        grid.receiver_depths.len(),
+        grid.distances.len(),
+    );
+    let nodes = [ns, nr, nd, grid.slots.len()]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b));
+    if nodes.is_none_or(|v| v > MAX_SAMPLES) {
+        return Err(invalid(format!(
+            "the store would hold more than {MAX_SAMPLES} samples"
+        )));
+    }
+    let nodes: Vec<(usize, usize, usize)> = (0..ns)
+        .flat_map(|i| (0..nr).flat_map(move |j| (0..nd).map(move |k| (i, j, k))))
+        .collect();
+    let rays = nodes
+        .iter()
+        .map(|&(i, j, k)| {
+            let dz = grid.receiver_depths[j] - grid.source_depths[i];
+            Ray::new(medium, [grid.distances[k], 0.0, dz])
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let needed = rays
+        .iter()
+        .map(|r| samples_needed(r, grid.dt, lead))
+        .max()
+        .unwrap_or(1);
+    let n = grid.n.unwrap_or(needed);
+    let values = [ns, nr, nd, grid.slots.len(), n]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b));
+    if values.is_none_or(|v| v > MAX_SAMPLES) {
+        return Err(invalid(format!(
+            "the store would hold more than {MAX_SAMPLES} samples"
+        )));
+    }
+    if n < needed {
+        return Err(invalid(format!(
+            "{n} samples do not reach the static displacement: the longest trace \
+             needs {needed} ({:.6} s)",
+            (needed - 1) as f64 * grid.dt
+        )));
+    }
+    let nc = grid.slots.len();
+    let traces: Vec<(f64, Vec<Vec<f64>>, Vec<f64>)> = rays
+        .par_iter()
+        .map(|ray| {
+            let t0 = ray.tp - lead;
+            let mut data = Vec::with_capacity(nc);
+            let mut statics = Vec::with_capacity(nc);
+            for &s in grid.slots {
+                let (terms, c) = match defining_source(s) {
+                    Defining::Moment(m, c) => (moment_terms(medium, &m, ray), c),
+                    Defining::Force(f, c) => (force_terms(medium, &f, ray), c),
+                };
+                let u = displacement(&terms, ray, t0, grid.dt, n);
+                let ned: [&[f64]; 3] = [&u[0], &u[1], &u[2]];
+                data.push(
+                    (0..n)
+                        .map(|k| zrt(c, &[ned[0][k], ned[1][k], ned[2][k]]))
+                        .collect(),
+                );
+                statics.push(zrt(c, &static_displacement(&terms, ray)));
+            }
+            (t0, data, statics)
+        })
+        .collect();
+    let mut data = Array5::zeros((ns, nr, nd, nc, n));
+    let mut t0 = Array3::zeros((ns, nr, nd));
+    let mut statics = Array4::zeros((ns, nr, nd, nc));
+    for (&(i, j, k), (t, d, s)) in nodes.iter().zip(traces) {
+        t0[[i, j, k]] = t;
+        for c in 0..nc {
+            statics[[i, j, k, c]] = s[c];
+            for (l, v) in d[c].iter().enumerate() {
+                data[[i, j, k, c, l]] = *v;
+            }
+        }
+    }
+    // Extreme media or nodes very close to the source overflow; stores
+    // hold float32.
+    let fits = |v: &f64| v.abs() <= f64::from(f32::MAX);
+    if !(t0.iter().all(|t| t.is_finite()) && data.iter().all(fits) && statics.iter().all(fits)) {
+        return Err(invalid(
+            "the response overflows for this medium and grid (a node too close to the source?)",
+        ));
+    }
+    Ok(Output { data, t0, statics })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use approx::assert_relative_eq;
+    use proptest::prelude::prop;
+
+    const MEDIUM: Medium = Medium {
+        vp: 6000.0,
+        vs: 3464.0,
+        density: 2700.0,
+    };
+
+    fn ray(offset: [f64; 3]) -> Ray {
+        Ray::new(&MEDIUM, offset).unwrap()
+    }
+
+    #[test]
+    fn medium_checks() {
+        assert!(MEDIUM.validate().is_ok());
+        let bad = |vp, vs, density| Medium { vp, vs, density }.validate().is_err();
+        assert!(bad(f64::NAN, 1.0, 1.0));
+        assert!(bad(6000.0, 0.0, 2700.0));
+        assert!(bad(6000.0, 3000.0, 0.0));
+        assert!(bad(3000.0, 3000.0, 2700.0));
+        assert!(bad(-6000.0, 3000.0, 2700.0));
+        assert!(Ray::new(&MEDIUM, [0.0; 3]).is_err());
+        assert!(Ray::new(&MEDIUM, [f64::INFINITY, 0.0, 0.0]).is_err());
+    }
+
+    /// Kelvin's solution: the static displacement of a point force.
+    #[test]
+    fn force_static_is_kelvin() {
+        let mu = MEDIUM.density * MEDIUM.vs * MEDIUM.vs;
+        let lambda = MEDIUM.density * MEDIUM.vp * MEDIUM.vp - 2.0 * mu;
+        let nu = lambda / (2.0 * (lambda + mu));
+        let ray = ray([300.0, -400.0, 1200.0]);
+        let f = [0.3, -1.1, 0.7];
+        let u = static_displacement(&force_terms(&MEDIUM, &f, &ray), &ray);
+        let gf: f64 = (0..3).map(|i| ray.gamma[i] * f[i]).sum();
+        let k = 1.0 / (16.0 * std::f64::consts::PI * mu * (1.0 - nu) * ray.r);
+        for n in 0..3 {
+            let want = k * ((3.0 - 4.0 * nu) * f[n] + ray.gamma[n] * gf);
+            assert_relative_eq!(u[n], want, max_relative = 1e-12);
+        }
+    }
+
+    /// The moment tensor's static displacement is the derivative of the
+    /// force's with respect to the source position.
+    #[test]
+    fn moment_static_is_force_derivative() {
+        let m: Tensor = [1.3, -0.4, 0.2, 0.7, -0.9, 0.5];
+        let full = [[m[0], m[3], m[4]], [m[3], m[1], m[5]], [m[4], m[5], m[2]]];
+        let x = [800.0, 300.0, -500.0];
+        let got = {
+            let ray = ray(x);
+            static_displacement(&moment_terms(&MEDIUM, &m, &ray), &ray)
+        };
+        let h = 1e-3;
+        let mut want = [0.0; 3];
+        for p in 0..3 {
+            let mut f = [0.0; 3];
+            f[p] = 1.0;
+            for q in 0..3 {
+                // ∂/∂ξ_q: moving the source by +h moves the receiver by -h.
+                let (mut a, mut b) = (x, x);
+                a[q] -= h;
+                b[q] += h;
+                let (ra, rb) = (ray(a), ray(b));
+                let ua = static_displacement(&force_terms(&MEDIUM, &f, &ra), &ra);
+                let ub = static_displacement(&force_terms(&MEDIUM, &f, &rb), &rb);
+                for n in 0..3 {
+                    want[n] += full[p][q] * (ua[n] - ub[n]) / (2.0 * h);
+                }
+            }
+        }
+        for n in 0..3 {
+            assert_relative_eq!(got[n], want[n], max_relative = 1e-6);
+        }
+    }
+
+    /// Aki and Richards eq. 4.29: the radial terms of a double couple
+    /// (M13 = M31 = 1, x3 = z) are 9, 4, -3 and 1 times sin 2θ cos φ.
+    #[test]
+    fn double_couple_radiation() {
+        let m: Tensor = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let (theta, phi) = (0.6_f64, 0.3_f64);
+        let g = [
+            theta.sin() * phi.cos(),
+            theta.sin() * phi.sin(),
+            theta.cos(),
+        ];
+        let r = 1000.0;
+        let ray = ray(g.map(|v| v * r));
+        let t = moment_terms(&MEDIUM, &m, &ray);
+        let radial = |v: [f64; 3]| (0..3).map(|i| v[i] * g[i]).sum::<f64>();
+        let k = 1.0 / (4.0 * std::f64::consts::PI * MEDIUM.density);
+        let p = (2.0 * theta).sin() * phi.cos();
+        assert_relative_eq!(
+            radial(t.near),
+            k * 9.0 * p / r.powi(4),
+            max_relative = 1e-12
+        );
+        let (a, b) = (MEDIUM.vp, MEDIUM.vs);
+        assert_relative_eq!(
+            radial(t.ip),
+            k * 4.0 * p / (a * a * r * r),
+            max_relative = 1e-12
+        );
+        assert_relative_eq!(
+            radial(t.is),
+            k * -3.0 * p / (b * b * r * r),
+            max_relative = 1e-12
+        );
+        assert_relative_eq!(radial(t.fp), k * p / (a.powi(3) * r), max_relative = 1e-12);
+        assert_relative_eq!(radial(t.fs), 0.0, epsilon = 1e-30);
+    }
+
+    #[test]
+    fn samples_average_the_response() {
+        let ray = ray([5000.0, 0.0, 2000.0]);
+        let terms = force_terms(&MEDIUM, &[0.0, 0.0, 1.0], &ray);
+        let dt = 0.01;
+        let n = samples_needed(&ray, dt, LEAD * dt);
+        let t0 = ray.tp - LEAD * dt;
+        let u = displacement(&terms, &ray, t0, dt, n);
+        let s = static_displacement(&terms, &ray);
+        assert_eq!(u[2][0], 0.0);
+        assert_relative_eq!(*u[2].last().unwrap(), s[2], max_relative = 1e-12);
+        // The impulses of a moment tensor carry area 1 into one interval.
+        let mt = moment_terms(&MEDIUM, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &ray);
+        let only_fp = Terms {
+            fp: mt.fp,
+            ..Terms::default()
+        };
+        let u = displacement(&only_fp, &ray, t0, dt, n);
+        let area: f64 = u[0].iter().sum::<f64>() * dt;
+        assert_relative_eq!(area, mt.fp[0], max_relative = 1e-12);
+        // An impulse on an interval's edge is split between two samples.
+        let edge = Ray {
+            tp: t0 + 0.5 * dt,
+            ..ray
+        };
+        let u = displacement(&only_fp, &edge, t0, dt, 3);
+        assert_relative_eq!(u[0][0], u[0][1]);
+        assert_relative_eq!(near_integral(ray.tp - 1.0, ray.tp, ray.ts), 0.0);
+    }
+
+    proptest::proptest! {
+        /// The impulses keep their area at any offset and sampling, an
+        /// arrival on an interval's edge included.
+        #[test]
+        fn impulses_keep_their_area(
+            r in 1.0f64..20_000.0,
+            rate in prop::sample::select(vec![10.0, 20.0, 40.0, 50.0, 100.0, 200.0]),
+            lead in 0usize..4,
+        ) {
+            let medium = Medium { vp: 6000.0, vs: 3000.0, density: 2700.0 };
+            let ray = Ray::new(&medium, [r, 0.0, 0.0]).unwrap();
+            let dt = 1.0 / rate;
+            let terms = Terms { fp: [1.0, 0.0, 0.0], fs: [0.0, 1.0, 0.0], ..Terms::default() };
+            let n = samples_needed(&ray, dt, lead as f64 * dt);
+            let u = displacement(&terms, &ray, ray.tp - lead as f64 * dt, dt, n);
+            for u in &u[..2] {
+                let area = u.iter().sum::<f64>() * dt;
+                proptest::prop_assert!((area - 1.0).abs() < 1e-9, "{area}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_s_impulse_between_samples_is_split() {
+        // ts = 2.1 s falls on an interval edge at 50 Hz (tp = 1.05 s).
+        let medium = Medium {
+            vp: 6000.0,
+            vs: 3000.0,
+            density: 2700.0,
+        };
+        let ray = Ray::new(&medium, [6300.0, 0.0, 0.0]).unwrap();
+        let dt = 0.02;
+        let terms = Terms {
+            fs: [1.0, 0.0, 0.0],
+            ..Terms::default()
+        };
+        let u = displacement(&terms, &ray, ray.tp - 2.0 * dt, dt, 60);
+        assert_relative_eq!(u[0].iter().sum::<f64>() * dt, 1.0, max_relative = 1e-12);
+        assert!(u[0].iter().filter(|v| **v != 0.0).count() <= 2);
+    }
+
+    #[test]
+    fn basis_combines_to_any_source() {
+        use crate::basis::{force_weights, moment_weights, ne_to_rt};
+        let grid = Grid {
+            source_depths: &[1000.0],
+            receiver_depths: &[0.0],
+            distances: &[700.0],
+            slots: &(0..N_SLOTS).collect::<Vec<_>>(),
+            dt: 0.01,
+            n: None,
+            lead: None,
+        };
+        let out = compute(&MEDIUM, &grid).unwrap();
+        let az: f64 = 37.0;
+        let (n, e) = (700.0 * az.to_radians().cos(), 700.0 * az.to_radians().sin());
+        let r = ray([n, e, -1000.0]);
+        let m: Tensor = [1.0, -2.0, 0.5, 0.3, -0.7, 1.1];
+        let f = [0.4, -0.9, 1.3]; // east, north, up
+        let direct = [
+            static_displacement(&moment_terms(&MEDIUM, &m, &r), &r),
+            static_displacement(&force_terms(&MEDIUM, &[f[1], f[0], -f[2]], &r), &r),
+        ];
+        let weights = [moment_weights(&m, az), force_weights(&f, az)];
+        for (w, u) in weights.iter().zip(&direct) {
+            let (radial, transverse) = ne_to_rt(u[0], u[1], az);
+            let want = [-u[2], radial, transverse];
+            for (c, want) in want.iter().enumerate() {
+                let got: f64 = (0..N_SLOTS)
+                    .map(|s| w[c][s] * out.statics[[0, 0, 0, s]])
+                    .sum();
+                assert_relative_eq!(got, *want, epsilon = 1e-9 * want.abs().max(1e-20));
+            }
+        }
+    }
+
+    #[test]
+    fn compute_layout_and_errors() {
+        let grid = Grid {
+            source_depths: &[1000.0, 2000.0],
+            receiver_depths: &[0.0],
+            distances: &[0.0, 500.0, 3000.0],
+            slots: &[0, 2, 9, 14],
+            dt: 0.005,
+            n: None,
+            lead: None,
+        };
+        let out = compute(&MEDIUM, &grid).unwrap();
+        assert_eq!(out.data.shape()[..4], [2, 1, 3, 4]);
+        assert_eq!(out.statics.shape(), &[2, 1, 3, 4]);
+        // On the axis below the source, the strike-slip terms vanish.
+        assert_relative_eq!(out.statics[[0, 0, 0, 0]], 0.0, epsilon = 1e-30);
+        let ray = ray([3000.0, 0.0, -2000.0]);
+        assert_relative_eq!(out.t0[[1, 0, 2]], ray.tp - LEAD * grid.dt);
+        let short = Grid {
+            n: Some(3),
+            ..grid.clone()
+        };
+        assert!(compute(&MEDIUM, &short).is_err());
+        let bad = |g: Grid<'_>| compute(&MEDIUM, &g).is_err();
+        assert!(bad(Grid {
+            source_depths: &[0.0],
+            distances: &[1e-200],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            n: Some(MAX_SAMPLES),
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            dt: 1e-300,
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            slots: &[],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            slots: &[15],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            slots: &[1, 1],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            dt: 0.0,
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            distances: &[],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            distances: &[-1.0, 0.0],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            distances: &[1.0, 1.0],
+            ..grid.clone()
+        }));
+        assert!(bad(Grid {
+            receiver_depths: &[1000.0],
+            ..grid.clone()
+        }));
+        let fluid = Medium { vs: 0.0, ..MEDIUM };
+        assert!(compute(&fluid, &grid).is_err());
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "seis-greens"
+description = "Green's-function stores: the whole-space engine and synthetic seismograms from stored basis traces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+seis-waveform = { path = "../seis-waveform" }
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

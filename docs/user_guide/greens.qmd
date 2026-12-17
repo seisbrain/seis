@@ -1,0 +1,103 @@
+---
+title: "Synthetic seismograms from Green's functions"
+---
+
+`seis.greens` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `greens.seismograms` reads from it for any source and station. `greens.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth. How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
+
+## Compute a store
+
+```{python}
+from seis import greens
+
+store = greens.wholespace.compute(
+    vp=6000.0, vs=3464.0, density=2700.0,   # m/s, m/s, kg/m³
+    source_depths=[9000.0, 9500.0, 10000.0, 10500.0, 11000.0],   # m
+    distances=list(range(0, 20001, 500)),                        # m
+    sampling_rate=50.0,
+)
+store
+```
+
+Each block of a store is a read-only `xarray.DataArray` with dims `(source_depth, receiver_depth, distance, component, time)`; `store.index` describes the blocks, `store.manifest` the engine and conventions, and `store.model` the velocity model.
+
+| Keyword | Meaning |
+|---|---|
+| `source_depths`, `distances` | the grid (m); `receiver_depths` defaults to `[0.0]` |
+| `sampling_rate` | Hz; a scalar, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
+| `duration` | trace length (s) after the first sample; by default each trace reaches its static displacement |
+| `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
+| `max_frequency` | the highest frequency the store is valid to (Hz; default a tenth of the sampling rate) |
+
+: Engine keywords {tbl-colwidths="[25,75]"}
+
+## Compute seismograms
+
+```{python}
+import pandas as pd
+
+event = greens.source(
+    latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
+    moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
+    source_time_function="triangle", duration=1.0,
+)
+stations = pd.DataFrame({
+    "network": "XX", "station": ["NEAR", "FAR"],
+    "latitude": [0.03, 0.1], "longitude": [0.03, 0.05], "elevation": 0.0,
+})
+st = greens.seismograms(store, event, stations, quantity="velocity")
+st
+```
+
+```{python}
+#| fig-cap: "Velocity at two stations (vertical, north, east)"
+st.plot();
+```
+
+`sources` is a `greens.source(...)`, an ObsPy `Event` (its preferred origin and moment tensor, or a nodal plane with Mw), or a list or `Catalog` of them, whose seismograms are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
+
+| Keyword | Meaning |
+|---|---|
+| `quantity` | `"displacement"` (m, default), `"velocity"` or `"acceleration"` |
+| `components` | `"ZNE"` (default) or `"ZRT"` (R away from the source) |
+| `sampling_rate` | output rate (Hz); traces at other rates are resampled |
+| `interpolation` | `"linear"` (default) between grid nodes, or `"nearest"` |
+| `receiver_depth` | depth of every receiver below the model's top (m); from the station's elevation and burial depth by default |
+| `datum` | elevation of the model's top (m above sea level); each station's ground by default, so the model hangs below every station and a source's store depth is its depth plus the station's elevation |
+
+: Seismogram keywords {tbl-colwidths="[25,75]"}
+
+`greens.CoarseStoreWarning` means the grid is too coarse for linear interpolation at the store's `max_frequency` (arrivals at neighbouring nodes more than a quarter period apart): use a finer grid, `interpolation="nearest"`, or a longer source time function. `greens.ShortSourceWarning` means a source time function is shorter than 1/`max_frequency`, so the seismograms hold frequencies the store does not.
+
+## Invert for a moment tensor
+
+`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. A source's seismograms are `(basis * m).sum("element")`.
+
+```{python}
+basis = greens.basis_seismograms(
+    store, (0.0, 0.0, 10000.0), stations, quantity="velocity",
+    source_time_function="triangle", duration=1.0,
+)
+basis.sizes
+```
+
+## Keep a store
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a temporary directory"
+import tempfile
+from pathlib import Path
+
+folder = Path(tempfile.mkdtemp())
+```
+
+```{python}
+import seis.io as sio
+
+sio.write_greens(store, folder / "wholespace.zarr")
+stored = sio.read_greens(folder / "wholespace.zarr")   # lazy: blocks load when used
+near = stored.select(distance=(0.0, 5000.0), source_depth=(9000.0, 11000.0))
+near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_max", "shape"]]
+```
+
+`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model, `store.to_xarray()` merges blocks of one grid into one `DataArray`, and `greens.check` validates a store.

@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+seis-greens = { path = "../seis-greens" }
 rayon.workspace = true
 realfft.workspace = true
 thiserror.workspace = true

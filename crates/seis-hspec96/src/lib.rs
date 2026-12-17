@@ -46,7 +46,6 @@ mod bessel;
 mod integrate;
 mod kernel;
 mod model;
-mod traveltime;
 
 use rayon::prelude::*;
 use realfft::RealFftPlanner;
@@ -402,17 +401,24 @@ fn distinct_layers(layers: &[Layer]) -> Vec<Layer> {
     out
 }
 
+/// The first P arrival (s) between depths `hs` and `hr` at distance `x`
+/// (km), hspec96's `frstar` (`seis_greens::traveltime`, shared with the
+/// other engines).
+fn first_p(model: &Model, hs: f64, hr: f64, x: f64) -> f64 {
+    seis_greens::traveltime::first_p(&model.top, &model.vp, hs * 1000.0, hr * 1000.0, x * 1000.0)
+}
+
 /// hprep96's `estlen`: the smallest L >= 2 r_max for which the first
 /// arrival from the nearest periodic image (at L - r_max) comes after the
 /// last sample of every trace.
-fn estimate_xleng(layers: &[Layer], sd: &[f64], rd: &[f64], rmax: f64, tmax: f64) -> f64 {
-    let vmax = layers.iter().map(|l| l.a).fold(0.0, f64::max);
+fn estimate_xleng(model: &Model, sd: &[f64], rd: &[f64], rmax: f64, tmax: f64) -> f64 {
+    let vmax = model.vp.iter().fold(0.0, |m: f64, v| m.max(v / 1000.0));
     let mut xleng = (2.0 * rmax).max(tmax * vmax);
     for _ in 0..200 {
         let mut tfirst = f64::INFINITY;
         for &hs in sd {
             for &hr in rd {
-                tfirst = tfirst.min(traveltime::first_p(layers, hs, hr, xleng - rmax));
+                tfirst = tfirst.min(first_p(model, hs, hr, xleng - rmax));
             }
         }
         if tfirst >= tmax {
@@ -488,7 +494,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     for &hs in &sd {
         for &hr in &rd {
             for &r in &dist {
-                let tp = traveltime::first_p(&base, hs, hr, r);
+                let tp = first_p(model, hs, hr, r);
                 let start = match params.reduction_velocity {
                     Some(v) => r / (v / 1000.0) + shift,
                     None => tp + shift,
@@ -522,7 +528,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 // (and at least that long after the origin time)
                 tmax = tmax.max(0.0) + IMAGE_WINDOWS * window;
             }
-            estimate_xleng(&base, &sd, &rd, rmax, tmax)
+            estimate_xleng(model, &sd, &rd, rmax, tmax)
         }
     };
     if !(xleng.is_finite() && xleng > 0.0) {

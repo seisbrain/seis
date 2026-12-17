@@ -19,6 +19,7 @@ from seis.greens._source import (
     TENSOR_ELEMENTS,
     Source,
     as_sources,
+    source,
 )
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
 from seis.greens._warnings import CoarseStoreWarning, ShortSourceWarning
@@ -711,8 +712,6 @@ def seismograms_arrays(
 
 
 def _row_source(mt, force, stf, duration, sampling_rate) -> Source:
-    from seis.greens._source import source
-
     return source(
         0.0,
         0.0,
@@ -911,9 +910,7 @@ def basis_seismograms(
         seismograms are ``(G * m).sum("element")`` with ``m`` the elements'
         values.
     """
-    from seis.greens._source import Source as _Src
-
-    if isinstance(location, tuple) and not isinstance(location, _Src):
+    if isinstance(location, tuple) and not isinstance(location, Source):
         if len(location) != 3:
             raise ValueError("location must be (latitude, longitude, depth)")
         lat, lon, depth = (float(v) for v in location)

@@ -1,0 +1,49 @@
+/* One colour per program, for the light and the dark theme: the single
+   source of the program colours. The benchmark figures read these lines
+   (docs/benchmarks/_plots.py), and pages may use the variables, e.g.
+   `border-color: var(--program-hash)`.
+
+   Each value is a line colour for the page background (#ffffff light,
+   #1a1a1a dark), checked with the dataviz palette validator: OKLCH
+   lightness 0.43-0.78 (light) or 0.48-0.70 (dark), chroma at least 0.10,
+   contrast at least 3:1, and against seis (the programs share a figure
+   only with seis) a colour difference of at least 15 (OKLab x100) for
+   normal vision and 8 under simulated protanopia and deuteranopia.
+
+   seis is the site's terracotta accent. Its dark value is deeper than the
+   dark accent (#ef9474, too light for a line) so that it stays apart from
+   ObsPy's yellow. SeisDvv.jl's light value is Julia's purple. The others
+   have no brand colour that passes, so they take free hues, the location
+   programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD) each a different
+   one. SciPy and SeisBench are not yet in a benchmark figure. */
+:root {
+  --program-seis: #b4441f;
+  --program-obspy: #b08e15;
+  --program-scipy: #1f68bc;
+  --program-hypoinverse: #0f84a6;
+  --program-nonlinloc: #3f9b65;
+  --program-growclust: #a44393;
+  --program-hypodd: #5847b7;
+  --program-hash: #1c7abb;
+  --program-pyocto: #049182;
+  --program-filterpicker: #168f70;
+  --program-seisbench: #4158bd;
+  --program-sourcespec: #825eb9;
+  --program-seisdvv: #9558b2;
+}
+html.quarto-dark,
+body.quarto-dark {
+  --program-seis: #c55d41;
+  --program-obspy: #bc990c;
+  --program-scipy: #5894e0;
+  --program-hypoinverse: #32a0c5;
+  --program-nonlinloc: #59b47d;
+  --program-growclust: #cf71bd;
+  --program-hypodd: #7f76dc;
+  --program-hash: #58a5e4;
+  --program-pyocto: #2baea1;
+  --program-filterpicker: #4ab494;
+  --program-seisbench: #6985e7;
+  --program-sourcespec: #a789db;
+  --program-seisdvv: #ba7bd2;
+}

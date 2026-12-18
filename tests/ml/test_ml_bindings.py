@@ -1,0 +1,427 @@
+"""The ``seis._seis.ml`` bindings (the deep-learning pickers' engine): zero
+copy, validation, fuzzing and thread-count determinism. Networks get random
+weights: no trained weight is used here."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+
+import numpy as np
+import pyarrow as pa
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from seis._seis import ml as _ml
+from seis._seis.common import _data_address
+from shared import run_with_threads
+
+from seis.test import assert_runs_on_seis_pool
+
+T0 = 1_600_000_000 * 10**9
+
+
+def weights(template: str, seed: int = 0):
+    """Random weights for every slot of `template` (variances positive)."""
+    rng = np.random.default_rng(seed)
+    slots = _ml.template_slots(template)
+    arrays = []
+    for name, shape in zip(slots["name"], slots["shape"], strict=True):
+        if name.endswith("running_var"):
+            arrays.append(rng.uniform(0.5, 1.5, shape).astype(np.float32))
+        else:
+            arrays.append((0.1 * rng.standard_normal(shape)).astype(np.float32))
+    return slots["name"], arrays
+
+
+NET = _ml.Network("phasenet", *weights("phasenet"))
+
+#: PhaseNet's model settings as the Python layer passes them.
+SPEC = dict(
+    component_order="ZNE",
+    in_samples=3001,
+    model_sampling_rate=100.0,
+    norm="std",
+    norm_axes="channel",
+    taper=False,
+    filter=None,
+    overlap=1500.0,
+    blinding=(250, 250),
+    stacking="avg",
+    strict=False,
+    flexible_horizontal_components=True,
+    zerophase_resample=True,
+    batch_size=8,
+)
+
+
+def stream(n=6000, rate=100.0, seed=1, start=T0):
+    """Three components of one station: arrays and their columns."""
+    rng = np.random.default_rng(seed)
+    data = [rng.standard_normal(n) for _ in range(3)]
+    return dict(
+        traces=data,
+        sampling_rate=np.full(3, rate),
+        start=np.full(3, start, dtype=np.int64),
+        trace_network=pa.array(["XX"] * 3, pa.large_string()),
+        trace_station=pa.array(["A"] * 3, pa.large_string()),
+        trace_location=pa.array([""] * 3, pa.large_string()),
+        trace_channel=pa.array(["HHZ", "HHN", "HHE"], pa.large_string()),
+        dtype=np.full(3, 12, dtype=np.int64),
+        calib=np.ones(3),
+    )
+
+
+def annotate(**changes):
+    args = {**stream(), **SPEC, **changes}
+    return _ml.annotate(NET, **args)
+
+
+def moved(arr: np.ndarray) -> bool:
+    return arr.flags.owndata is False and arr.base is not None
+
+
+def test_templates_and_network():
+    assert _ml.templates() == [
+        "phasenet",
+        "eqtransformer",
+        "eqtransformer_conservative",
+        "eqtransformer_nonconservative",
+    ]
+    slots = _ml.template_slots("eqtransformer_conservative")
+    assert len(slots["name"]) == len(slots["shape"]) > 200
+    assert all(isinstance(s, tuple) for s in slots["shape"])
+    assert (NET.channels, NET.samples, NET.classes) == (3, 3001, 3)
+    eqt = _ml.Network("eqtransformer", *weights("eqtransformer"))
+    assert (eqt.channels, eqt.samples, eqt.classes) == (3, 6000, 3)
+
+
+def test_network_checks_its_weights():
+    names, arrays = weights("phasenet")
+    with pytest.raises(ValueError, match="unknown template"):
+        _ml.Network("gpd", names, arrays)
+    with pytest.raises(ValueError, match="names but"):
+        _ml.Network("phasenet", names[:-1], arrays)
+    with pytest.raises(ValueError, match="needs"):
+        _ml.Network("phasenet", names[:-1], arrays[:-1])
+    with pytest.raises(ValueError, match="shape"):
+        _ml.Network("phasenet", names, [arrays[0][..., :1], *arrays[1:]])
+    with pytest.raises(ValueError, match=r"float32|dtype"):
+        _ml.Network("phasenet", names, [arrays[0].astype(np.float64), *arrays[1:]])
+    with pytest.raises(ValueError, match="sequence of arrays"):
+        _ml.Network("phasenet", names, "arrays")
+    with pytest.raises(ValueError, match="sequence of arrays"):
+        _ml.Network("phasenet", names, 3)
+    # Arrays in Fortran order are read in logical order.
+    fortran = [np.asfortranarray(a) for a in arrays]
+    again = _ml.Network("phasenet", names, fortran)
+    x = np.random.default_rng(2).standard_normal((2, 3, 3001)).astype(np.float32)
+    kw = dict(component_order="ZNE", norm="std", norm_axes="channel", taper=False)
+    np.testing.assert_array_equal(
+        _ml.predict(again, x, **kw)["prediction"],
+        _ml.predict(NET, x, **kw)["prediction"],
+    )
+
+
+def test_annotate_returns_columns_and_moved_arrays():
+    out = annotate()
+    assert out["label"].tolist() == [0, 1, 2]
+    assert out["start"].tolist() == [T0 + 2_500_000_000] * 3
+    assert out["sampling_rate"].tolist() == [100.0] * 3
+    assert out["network"].to_pylist() == ["XX"] * 3
+    assert out["location"].to_pylist() == [""] * 3
+    assert all(len(d) == 6000 - 500 and d.dtype == np.float32 for d in out["data"])
+    for key in ("label", "start", "sampling_rate"):
+        assert moved(out[key]), key
+    assert all(moved(d) for d in out["data"])
+    assert out["short_fragments"] is False and out["both_horizontals"] == []
+    # PhaseNet's softmax: the classes sum to one.
+    np.testing.assert_allclose(sum(out["data"]), 1.0, atol=1e-5)
+
+
+def address(a: np.ndarray) -> int:
+    """The address of an array's first element, of any type
+    (``_data_address`` takes float64, int64 and bool only)."""
+    return a.__array_interface__["data"][0]
+
+
+def test_huge_batch_sizes_hold_only_the_windows_there_are():
+    out = annotate(batch_size=2**63 - 1)
+    np.testing.assert_array_equal(
+        np.concatenate(out["data"]), np.concatenate(annotate()["data"])
+    )
+
+
+def test_addresses_are_data_addresses():
+    x = np.arange(4.0)[1:]
+    assert address(x) == _data_address(x)
+
+
+def test_inputs_are_not_copied():
+    args = {**stream(), **SPEC}
+    out = _ml.annotate(NET, **args, _debug_input_addresses=True)
+    seen = out["_input_addresses"]
+    for i, x in enumerate(args["traces"]):
+        assert seen[f"traces[{i}]"] == _data_address(x)
+    for key in ("sampling_rate", "start", "dtype", "calib"):
+        assert seen[key] == _data_address(args[key]), key
+    assert "trace_channel[0].data" in seen
+    assert "_input_addresses" not in annotate()
+    ann = annotate()
+    rules = [(1, 0.3, "pick"), (2, 0.3, "detection")]
+    out = _ml.classify_annotations(
+        ann["label"],
+        ann["start"],
+        ann["sampling_rate"],
+        ann["data"],
+        rules,
+        _debug_input_addresses=True,
+    )
+    seen = out["_input_addresses"]
+    assert seen["label"] == _data_address(ann["label"])
+    assert seen["data[1]"] == address(ann["data"][1])
+    x = np.zeros((1, 3, 3001), dtype=np.float32)
+    kw = dict(component_order="ZNE", norm="std", norm_axes="channel", taper=False)
+    out = _ml.predict(NET, x, **kw, _debug_input_addresses=True)
+    assert out["_input_addresses"] == {"windows": address(x)}
+    assert moved(out["prediction"])
+
+
+def test_classify_annotations():
+    data = np.array([0.0, 0.2, 0.5, 0.9, 0.4, 0.1, 0.0], dtype=np.float32)
+    out = _ml.classify_annotations(
+        np.array([1]),
+        np.array([T0]),
+        np.array([10.0]),
+        [data],
+        [(1, 0.3, "pick"), (1, 0.3, "detection"), (0, 0.3, "pick")],
+    )
+    assert out["rule"].tolist() == [0, 1]
+    assert out["start"].tolist() == [T0 + 200_000_000] * 2
+    assert out["end"].tolist() == [T0 + 400_000_000] * 2
+    assert out["peak"].tolist() == [T0 + 300_000_000, T0 + 200_000_000]
+    assert out["peak_value"].dtype == np.float32
+    assert all(moved(out[k]) for k in ("trace", "rule", "start", "end", "peak"))
+    strided = np.repeat(data, 2)[::2]
+    again = _ml.classify_annotations(
+        np.array([1]), np.array([T0]), np.array([10.0]), [strided], [(1, 0.3, "pick")]
+    )
+    assert again["peak"].tolist() == [T0 + 300_000_000]
+
+
+def test_strided_traces_are_copied_and_give_the_same_annotations():
+    base = stream()
+    wide = [np.repeat(x, 2)[::2] for x in base["traces"]]
+    a = annotate()
+    b = annotate(traces=wide)
+    for x, y in zip(a["data"], b["data"], strict=True):
+        np.testing.assert_array_equal(x, y)
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        (dict(norm="rms"), "norm must be"),
+        (dict(norm_axes="all"), "norm_axes must be"),
+        (dict(stacking="mean"), "stacking"),
+        (dict(component_order="ZZE"), "component_order"),
+        (dict(in_samples=-1), "in_samples"),
+        (dict(batch_size=0), "batch_size"),
+        (dict(blinding=(-1, 0)), "blinding"),
+        (dict(overlap=3001.0), "overlap"),
+        (dict(filter=(1.0, 45.0, -2, True)), "corners"),
+        (dict(filter=(45.0, 1.0, 2, True)), "filter"),
+        (dict(model_sampling_rate=0.0), "sampling_rate"),
+        (dict(start=np.zeros(2, dtype=np.int64)), "start has 2"),
+        (dict(dtype=np.zeros(2, dtype=np.int64)), "dtype has 2"),
+        (dict(dtype=np.full(3, 2**40)), "type number"),
+        (dict(calib=np.ones(4)), "calib has 4"),
+        (dict(sampling_rate=np.ones(2)), "sampling_rate has 2"),
+        (dict(trace_station=["A", "A"]), "trace_station has 2"),
+        (dict(trace_station=["A", None, "A"]), "missing"),
+        (dict(sampling_rate=np.array([100.0, 0.0, 100.0])), "sampling rate"),
+        (dict(in_samples=1000, overlap=500), "the network takes"),
+    ],
+)
+def test_annotate_checks_its_input(changes, match):
+    with pytest.raises(ValueError, match=match):
+        annotate(**changes)
+
+
+@pytest.mark.parametrize(
+    ("call", "match"),
+    [
+        (
+            lambda: _ml.classify_annotations(
+                np.array([-1]), np.array([0]), np.array([1.0]), [np.zeros(3, "f4")], []
+            ),
+            "label",
+        ),
+        (
+            lambda: _ml.classify_annotations(
+                np.array([0]), np.array([0]), np.array([1.0]), [], []
+            ),
+            "label has 1",
+        ),
+        (
+            lambda: _ml.classify_annotations(
+                np.array([0]),
+                np.array([0]),
+                np.array([1.0]),
+                [np.zeros(3, "f4")],
+                [(0, 0.3, "onset")],
+            ),
+            "kind",
+        ),
+        (
+            lambda: _ml.classify_annotations(
+                np.array([0]),
+                np.array([0]),
+                np.array([1.0]),
+                [np.zeros(3, "f4")],
+                [(-1, 0.3, "pick")],
+            ),
+            "label",
+        ),
+        (
+            lambda: _ml.classify_annotations(
+                np.array([0]),
+                np.array([0]),
+                np.array([1.0]),
+                [np.zeros(3, "f4")],
+                [(0, -0.3, "pick")],
+            ),
+            "threshold",
+        ),
+        (
+            lambda: _ml.predict(
+                NET,
+                np.zeros((1, 3, 10), "f4"),
+                component_order="ZNE",
+                norm="std",
+                norm_axes="channel",
+                taper=False,
+            ),
+            "windows must be",
+        ),
+        (  # broadcast: limited before anything is copied
+            lambda: _ml.classify_annotations(
+                np.array([0]),
+                np.array([0]),
+                np.array([1.0]),
+                [np.broadcast_to(np.float32(0), (2**31 + 1,))],
+                [(0, 0.3, "pick")],
+            ),
+            "samples",
+        ),
+        (
+            lambda: _ml.predict(
+                NET,
+                np.broadcast_to(np.float32(0), (300_000, 3, 3001)),
+                component_order="ZNE",
+                norm="std",
+                norm_axes="channel",
+                taper=False,
+            ),
+            "samples of windows",
+        ),
+    ],
+)
+def test_classify_and_predict_check_their_input(call, match):
+    with pytest.raises(ValueError, match=match):
+        call()
+
+
+FUZZ = settings(
+    max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
+
+values = st.one_of(
+    st.floats(allow_nan=True, allow_infinity=True, width=64),
+    st.floats(-1e3, 1e3),
+)
+
+
+@FUZZ
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["HHZ", "HHN", "HHE", "HH1", "BHZ", ""]),
+            st.integers(-400, 400),
+            st.sampled_from([100.0, 50.0, 40.0, 33.3, 1e-300, 1e300, 0.0, np.nan]),
+            st.lists(values, max_size=200),
+        ),
+        max_size=4,
+    ),
+    st.sampled_from(["std", "peak"]),
+    st.booleans(),
+)
+def test_fuzz_annotate(traces, norm, strict):
+    """Succeed or raise ValueError; nothing else."""
+    n = len(traces)
+    args = dict(
+        traces=[np.array(t[3], dtype=np.float64) for t in traces],
+        sampling_rate=np.array([t[2] for t in traces], dtype=np.float64),
+        start=np.array([T0 + t[1] * 10**7 for t in traces], dtype=np.int64),
+        trace_network=["XX"] * n,
+        trace_station=["A"] * n,
+        trace_location=[""] * n,
+        trace_channel=[t[0] for t in traces],
+        dtype=np.full(n, 12, dtype=np.int64),
+        calib=np.ones(n),
+    )
+    spec = {**SPEC, "in_samples": 3001, "norm": norm, "strict": strict}
+    try:
+        out = _ml.annotate(NET, **args, **spec)
+    except ValueError:
+        return
+    assert len(out["data"]) == len(out["label"])
+
+
+@FUZZ
+@given(
+    st.lists(st.lists(values, max_size=60), max_size=3),
+    st.sampled_from([10.0, 1e-300, 1e300, 0.0, -1.0, np.nan]),
+    st.floats(allow_nan=True, allow_infinity=True),
+)
+def test_fuzz_classify(data, rate, threshold):
+    n = len(data)
+    with contextlib.suppress(ValueError), np.errstate(over="ignore"):
+        _ml.classify_annotations(
+            np.zeros(n, dtype=np.int64),
+            np.full(n, T0, dtype=np.int64),
+            np.full(n, rate),
+            [np.array(d, dtype=np.float64).astype(np.float32) for d in data],
+            [(0, threshold, "pick"), (0, threshold, "detection")],
+        )
+
+
+SCRIPT = """
+import pickle, sys
+import numpy as np
+from test_ml_bindings import NET, annotate, stream
+out = [
+    annotate(**stream(n=20000, seed=s), batch_size=b) for s in range(3) for b in (1, 64)
+]
+sys.stdout.buffer.write(pickle.dumps([[d.tolist() for d in o["data"]] for o in out]))
+"""
+
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATH = [HERE, os.path.dirname(HERE)]
+
+
+def test_thread_count_and_batch_size_do_not_change_results():
+    one, _ = run_with_threads(SCRIPT, path=PATH)
+    assert one[0] == one[1]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
+def test_runs_on_the_seis_pool():
+    assert_runs_on_seis_pool(
+        f"import sys\nsys.path[:0] = {PATH!r}\n"
+        "from test_ml_bindings import annotate, stream\n"
+        "annotate(**stream(n=30000))\n",
+        threads=3,
+    )

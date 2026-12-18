@@ -1056,6 +1056,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-isola"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "nalgebra",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
+ "seis-source",
+ "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-nonlinloc"
 version = "0.1.0"
 dependencies = [
@@ -1116,6 +1131,7 @@ dependencies = [
  "seis-hspec96",
  "seis-hypodd",
  "seis-hypoinverse",
+ "seis-isola",
  "seis-nonlinloc",
  "seis-octo",
  "seis-pick",
@@ -1186,6 +1202,7 @@ version = "0.1.0"
 dependencies = [
  "approx",
  "libm",
+ "nalgebra",
  "ndarray",
  "proptest",
  "rayon",

@@ -137,6 +137,16 @@ def _octo_data():
 
 
 @cache
+def _isola_data():
+    from isola_helpers import QUICK, dataset
+
+    d = dataset()
+    return SimpleNamespace(
+        input=d.input, inventory=d.inventory, store=d.store, stream=d.stream, kw=QUICK
+    )
+
+
+@cache
 def _real_data():
     ds = _synthetic(n_events=6, n_stations=16, pick_noise=0.02)
     picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
@@ -212,6 +222,21 @@ PROGRAMS = {
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
         },
+    ),
+    "isola": Program(
+        package="seis.source.isola",
+        verb="moment_tensors",
+        data=_isola_data,
+        call=lambda f, x, d, **kw: f(
+            x,
+            d.inventory,
+            None,
+            d.stream,
+            store=d.store,
+            **(d.kw | dict(n_bootstrap=0) | kw),
+        ),
+        bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
+        summary=mechanisms,
     ),
     "real": Program(
         package="seis.associate.real",

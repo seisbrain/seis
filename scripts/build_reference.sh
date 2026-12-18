@@ -3,7 +3,8 @@
 # the Rust rewrites are tested against) into build/reference/seis/bin.
 #
 # Needs cmake, gfortran and a C compiler. HypoDD is downloaded from its
-# upstream repository at build time and is never redistributed.
+# upstream repository at build time and is never redistributed; ISOLA's
+# Fortran release is downloaded from Zenodo (MD5 checked).
 #
 #   scripts/build_reference.sh
 #   export SEIS_BIN_DIR="$PWD/build/reference/seis/bin"
@@ -12,6 +13,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSEIS_HYPODD="${SEIS_HYPODD:-ON}" \
   -DSEIS_QSEIS="${SEIS_QSEIS:-ON}" \
+  -DSEIS_ISOLA="${SEIS_ISOLA:-ON}" \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel
 cmake --install "$root/build/reference/cmake"

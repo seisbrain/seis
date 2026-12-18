@@ -14,7 +14,7 @@ The public namespaces, by task:
 | `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` runs SeisBench's models |
 | `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
 | `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
@@ -32,6 +32,7 @@ The programs:
 | Hypoinverse 1.41 | `crates/seis-hypoinverse` | `seis.locate.hypoinverse` | `vendor/hypoinverse` (Fortran, public domain) |
 | NonLinLoc | `crates/seis-nonlinloc` | `seis.locate.nonlinloc` | `vendor/nonlinloc` (C, GPL-3) |
 | HypoDD | `crates/seis-hypodd` | `seis.locate.hypodd` | not vendored; black-box binary only (see Licensing) |
+| ISOLA-BaBoo 2024 | `crates/seis-isola` | `seis.source.isola` | not vendored: the Fortran release on Zenodo (doi:10.5281/zenodo.16745285, CC BY 4.0), downloaded and MD5-checked by `scripts/build_reference.sh`, with its Event20 example |
 | Pickers (FilterPicker, ObsPy triggers) | `crates/seis-pick` | `seis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
 | SeisBench pickers | none (Python) | `seis.pick.seisbench` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with torch, installed locally for tests |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
@@ -97,16 +98,16 @@ Every program package has the same shape and the same names. A new program copie
 
 ## Documentation structure
 
-The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's (`sections:`, a navbar item after the API reference), both grouped by task (Waveforms, Inventory, Files, Picking, Association, Location, Source), and the API reference's sections in the same order. The Developers section (`docs/developers/`, a navbar item after About) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
+The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. The navbar reads User Guide, About, Case Studies, Development, Benchmarks, API Reference: each entry of `sections:` in `docs/great-docs.yml` names the item it follows (`navbar_after`), so they are listed in that order. A section's navbar link opens its first page in file order, so its landing page carries a `00-` prefix (`about/00-seis.qmd`, `developers/00-tests.qmd`), which Great Docs strips from the published name; sidebars and links use the plain name. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's, both grouped by task (Waveforms, Inventory, Files, Picking, Association, Location, Source), and the API reference's sections in the same order. The Development section (`docs/developers/`) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
 
-The Case studies section (`docs/case_studies/`, a navbar item after Developers) embeds the studies of the case-studies site (https://seisbrain.github.io/seis_studies/, repository `seisbrain/seis_studies`). Its pages are generated from `docs/case_studies/_studies.json`, a committed copy of that site's `studies.json`: refresh both with `python docs/case_studies/_refresh.py`, never edit them by hand (`tests/core/test_case_studies.py` checks they match). Refresh only after a new study's site has deployed; a refresh that would remove a study's page stops unless given `--prune`. `docs/assets/case-studies.html` sizes each frame, passes the theme to it, and connects the study's anchors to the page's address.
+The Case Studies section (`docs/case_studies/`) embeds the studies of the case-studies site (https://seisbrain.github.io/seis_studies/, repository `seisbrain/seis_studies`). Its pages are generated from `docs/case_studies/_studies.json`, a committed copy of that site's `studies.json`: refresh both with `python docs/case_studies/_refresh.py`, never edit them by hand (`tests/core/test_case_studies.py` checks they match). Refresh only after a new study's site has deployed; a refresh that would remove a study's page stops unless given `--prune`. `docs/assets/case-studies.html` sizes each frame, passes the theme to it, and connects the study's anchors to the page's address.
 
 | Kind | Where | What goes there |
 |---|---|---|
 | Tutorial | `docs/user_guide/workflow.qmd` (Get started, with `installation.qmd`, `basics.qmd` and the how-to `check_picks.qmd`) | One learning path on the example data: picks → association → location → relocation → mechanisms. Links to the guides for more; no option lists, no background. |
 | How-to guides | `docs/user_guide/<prog>.qmd`, `io.qmd` | Task by task ("Locate a catalog", "Read Hypoinverse files"): short runnable examples, a table of the few options users change, then a link to the API reference for the rest. Only what a user needs to act correctly; a behaviour that users of the original would trip over gets one line (or a row of a short "Coming from <original>" table) and a link to the about-note. |
 | Reference | API reference (generated from docstrings, sections in `great-docs.yml`), `docs/user_guide/basics.qmd` (Key concepts: inputs, units, names, import aliases; in Get started) | Every parameter, return value and unit, in the docstring. Guides link here instead of repeating parameters. |
-| Explanation | the About section, `docs/about/<prog>.qmd` ("About <Program>"), with `docs/about/seis.qmd` first (how seis is made, validation and limits, licences) | What the program is based on (authors, papers, versions), how the rewrite was made (from the original, or clean-room for HypoDD), validation (oracles, tolerances, example comparisons), differences from the original with a link to `crates/seis-<prog>/PORTING.md`, the original's control names, performance, licence and attribution, limits. |
+| Explanation | the About section, `docs/about/<prog>.qmd` ("About <Program>"), with `docs/about/00-seis.qmd` (published as `about/seis.html`) first (how seis is made, validation and limits, licences) | What the program is based on (authors, papers, versions), how the rewrite was made (from the original, or clean-room for HypoDD), validation (oracles, tolerances, example comparisons), differences from the original with a link to `crates/seis-<prog>/PORTING.md`, the original's control names, performance, licence and attribution, limits. |
 
 Never put porting, Rust/pyo3 or speed details, oracle comparisons, tolerances, Fortran/C quirks, file-format history or licences in a guide or the tutorial: they go in the program's about-note. A docstring's summary says what the function does; provenance goes in its `Notes` section or the about-note. A new program adds a guide, an about-note and their two sidebar entries; guides link to their note as `../about/<prog>.qmd`, notes to their guide as `../user-guide/<prog>.qmd`. Guides stay short: prefer a code example to a paragraph and a table to a list of caveats. `docs/index.qmd` is task-first, with one line on what seis is.
 
@@ -124,6 +125,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.locate.growclust` | `import seis.locate.growclust as grow` |
 | `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
 | `seis.source.hash` | `import seis.source.hash as hash` |
+| `seis.source.isola` | `import seis.source.isola as isola` |
 | `seis.associate.octo` | `import seis.associate.octo as octo` |
 | `seis.associate.real` | `import seis.associate.real as real` |
 | `seis.pick` | `from seis import pick` |
@@ -199,4 +201,5 @@ Documentation: `docs/` (great-docs; needs Quarto 1.9.18 or newer). Build with `g
 
 - HASH and Hypoinverse are US Government public domain works.
 - GrowClust and NonLinLoc are GPL-3; the rewrites are derivative works under the repository's GPL-3.0-only license. Keep an attribution header naming the original authors in each crate's `lib.rs`.
+- ISOLA-BaBoo 2024 (Zahradník & Sokos) is CC BY 4.0. Port only from that Zenodo release (doi:10.5281/zenodo.16745285); code found only in other releases or in GitHub repositories of ISOLA is unlicensed and is not opened. The routines of other authors bundled with it (Numerical Recipes, Harwell, XAPIIR, FPFIT, Šílený's, Reasenberg's, `fcoolr`, `pl2pt`, Lawson–Hanson NNLS) are never read or ported, nor the bundled Fortran of BayesISOLA, Gisola or scisola. Attribution: `crates/seis-isola/LICENSE-ISOLA` and the header of its `lib.rs`.
 - HypoDD carries no license, and its author asks that modified code not be redistributed. The HypoDD rewrite is therefore a clean-room implementation: do not read, download or translate HypoDD source code. Work from the published method (Waldhauser & Ellsworth, 2000, BSSA 90(6); Waldhauser, 2001, USGS Open-File Report 01-113 for file formats and parameters) and use the locally built `hypoDD`/`ph2dt` binaries only as black-box oracles.

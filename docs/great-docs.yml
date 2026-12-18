@@ -103,6 +103,7 @@ user_guide:
   - section: Source
     contents:
       - hash.qmd
+      - isola.qmd
       - source.qmd
   - section: Synthetics
     contents:
@@ -114,13 +115,18 @@ user_guide:
       - cli.qmd
       - citations.qmd
 
-# The about-notes (background, validation, licences) and the developer pages
-# (tests, building, contributing): top-level navbar sections with their own
-# sidebars, after the API reference.
+# The navbar reads User Guide, About, Case Studies, Development, Benchmarks,
+# API Reference: each section names the item it follows, so they are listed
+# here in that order. A section's navbar link opens its first page in file
+# order, so each section's landing page carries a numeric prefix (00-seis.qmd,
+# 00-tests.qmd); Great Docs strips it from the published name, so the
+# sidebars below and links elsewhere use the plain names.
+#
+# About: the about-notes (background, validation, licences).
 sections:
   - title: About
     dir: about
-    navbar_after: API Reference
+    navbar_after: User Guide
     sidebar_groups:
       - section: About seis
         contents:
@@ -156,32 +162,34 @@ sections:
       - section: Source
         contents:
           - hash.qmd
+          - isola.qmd
           - source.qmd
       - section: Synthetics
         contents:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
-  # Benchmarks: timings against the originals, next to About; its pages in
-  # docs/benchmarks (numeric prefixes set the sidebar order).
-  - title: Benchmarks
-    dir: benchmarks
+  # Case Studies: seis on real data, embedded from the case-studies site
+  # (https://seisbrain.github.io/seis_studies/). The pages are generated
+  # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
+  - title: Case Studies
+    dir: case_studies
     navbar_after: About
-  - title: Developers
+  # Development: running the tests, building, contributing.
+  - title: Development
     dir: developers
-    navbar_after: Benchmarks
+    navbar_after: Case Studies
     sidebar_groups:
-      - section: Developers
+      - section: Development
         contents:
           - tests.qmd
           - building.qmd
           - contributing.qmd
-  # Case studies: seis on real data, embedded from the case-studies site
-  # (https://seisbrain.github.io/seis_studies/). The pages are generated
-  # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
-  - title: Case studies
-    dir: case_studies
-    navbar_after: Developers
+  # Benchmarks: timings against the originals; its pages in docs/benchmarks
+  # (numeric prefixes set the sidebar order).
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: Development
 
 members_on_same_page: true
 
@@ -554,6 +562,7 @@ reference:
         - source.source_spectrum
         - source.radiation_pattern
         - source.kagan_angle
+        - source.decompose_moment_tensor
         - source.DEFAULTS
         - source.LIMITS
         - source.PHASE
@@ -599,6 +608,43 @@ reference:
         - source.hash.io.read_stations
         - source.hash.io.read_stations_5char
         - source.hash.io.read_velocity
+    - subtitle: ISOLA
+      desc: Centroid moment tensors from three-component waveforms by ISOLA's grid search, with data covariances, posterior samples and the Bayesian bootstrap.
+      contents:
+        - source.isola.moment_tensors
+        - source.isola.moment_tensors_arrays
+        - source.isola.DEFAULTS
+        - source.isola.LIMITS
+        - source.isola.MAX_CONDITION_NUMBER
+        - source.isola.MIN_VARIANCE_REDUCTION
+        - source.isola.WINDOW_SAMPLES
+        - source.isola.EventSkippedWarning
+        - source.isola.IllConditionedWarning
+        - source.isola.IsolaWarning
+        - source.isola.MissingStationWarning
+        - source.isola.MissingWaveformWarning
+        - source.isola.PoorFitWarning
+    - subtitle: ISOLA files
+      desc: ISOLA's input and output files, read and written in seis's units.
+      contents:
+        - source.isola.io.read_allstat
+        - source.isola.io.write_allstat
+        - source.isola.io.read_inpinv
+        - source.isola.io.write_inpinv
+        - source.isola.io.read_raw
+        - source.isola.io.write_raw
+        - source.isola.io.read_elemse
+        - source.isola.io.read_elemse_inputs
+        - source.isola.io.write_elemse
+        - source.isola.io.read_crustal
+        - source.isola.io.write_crustal
+        - source.isola.io.read_inv1
+        - source.isola.io.read_inv3
+        - source.isola.io.read_corr
+        - source.isola.io.ALLSTAT_COLUMNS
+        - source.isola.io.CORR_COLUMNS
+        - source.isola.io.INV1_COLUMNS
+        - source.isola.io.MODES
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:

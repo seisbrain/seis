@@ -913,6 +913,8 @@ def basis_seismograms_arrays(
     components: str | None = None,
     sampling_rate: float | None = None,
     interpolation: str | None = None,
+    start=None,
+    npts: int | None = None,
 ) -> dict:
     """
     Compute the seismograms of unit moment-tensor and force elements at
@@ -938,6 +940,13 @@ def basis_seismograms_arrays(
         origin time by default.
     quantity, components, sampling_rate, interpolation : optional
         As `seismograms()`.
+    start : float or array_like of float, optional
+        Per receiver (or one for all): the time of the first sample after
+        the origin time (s), so that several calls share one time axis
+        (zero before the store's traces begin, their final value after
+        they end); the store trace's own start if None.
+    npts : int, optional
+        Samples per receiver; as many as the longest trace if None.
 
     Returns
     -------
@@ -980,6 +989,8 @@ def basis_seismograms_arrays(
         "back_azimuth": np.repeat(baz, ne),
     }
     rotate = np.repeat(baz, ne) if components == "ZRT" else np.full(n * ne, np.nan)
+    if npts is not None and (isinstance(npts, bool) or int(npts) != npts or npts < 1):
+        raise ValueError(f"npts must be a positive integer, not {npts!r}")
     out = _run(
         store,
         sources,
@@ -989,6 +1000,8 @@ def basis_seismograms_arrays(
         quantity=quantity,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
+        start=None if start is None else np.repeat(_array(start, "start", n), ne),
+        n=None if npts is None else int(npts),
     )
     start = out["start"].reshape(n, ne)[:, 0]
     data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)

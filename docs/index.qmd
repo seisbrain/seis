@@ -38,6 +38,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Mechanisms · HASH]{.gd-cta-title} [P polarities, S/P ratios]{.gd-cta-desc}](user-guide/hash.qmd){.gd-cta-card}
 
+[[Moment tensors · ISOLA]{.gd-cta-title} [Waveform inversion, uncertainty]{.gd-cta-desc}](user-guide/isola.qmd){.gd-cta-card}
+
 [[Measure · Source]{.gd-cta-title} [Mw, stress drop, ML, peak motion]{.gd-cta-desc}](user-guide/source.qmd){.gd-cta-card}
 :::
 

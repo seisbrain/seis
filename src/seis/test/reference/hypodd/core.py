@@ -22,6 +22,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 import xarray as xr
+from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._relative import check_differential_times, event_numbers, station_codes
@@ -336,13 +337,17 @@ def _read_reloc(path) -> pd.DataFrame:
 
 def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     """New origins rows (`seis.core.tables.new_rows()`) of the
-    relocated events (errors, 1.96 sigma, at 95% only from SVD)."""
+    relocated events (errors, 1.96 sigma, at 95% only from SVD; the
+    horizontal ellipse scaled to hold 95% in two dimensions, as seis's)."""
     n = len(reloc)
 
     def error(name):
         return reloc[name].to_numpy(np.float64) if errors else np.full(n, np.nan)
 
     ex, ey, ez = error("x_error"), error("y_error"), error("z_error")
+    # hypoDD's EX and EY are 1.96 sigma (PORTING.md).
+    to_2d = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
+    ex, ey = ex * to_2d, ey * to_2d
     h = np.fmax(ex, ey)
     at_95 = np.where(np.isfinite(h), 95.0, np.nan)
     comments = [

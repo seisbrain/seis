@@ -398,6 +398,39 @@ def test_station_level_inventories(dataset):
     pd.testing.assert_frame_equal(a, b)
 
 
+def test_horizontal_ellipse_holds_95_percent(dataset, monkeypatch):
+    # HypoDD's east and north errors are 1.96 sigma each; the ellipse with
+    # those semi-axes holds 85.4% of a bivariate normal, the one written as
+    # 95% must have semi-axes of sqrt(chi2(2).ppf(0.95)) = 2.4477 sigma.
+    from scipy.stats import chi2
+
+    from seis.locate.hypodd import core
+
+    results, real = [], core.relocate_arrays
+
+    def spy(*args, **kw):
+        results.append(real(*args, **kw))
+        return results[-1]
+
+    monkeypatch.setattr(core, "relocate_arrays", spy)
+    frame = dd(
+        hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
+    )
+    ev = results[0]["events"]
+    ok = ev["status"] == 0
+    ex, ey = ev["x_error"][ok], ev["y_error"][ok]
+    scale = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
+    assert frame["relocated"].all() and len(frame) == ok.sum()
+    for column, axis in (
+        ("max_horizontal_uncertainty", np.fmax(ex, ey)),
+        ("horizontal_uncertainty", np.fmax(ex, ey)),
+        ("min_horizontal_uncertainty", np.fmin(ex, ey)),
+    ):
+        np.testing.assert_allclose(
+            np.sort(frame[column]), np.sort(axis * scale), rtol=1e-12
+        )
+
+
 def test_errors_reach_the_catalog(dataset):
     import obsplus
 

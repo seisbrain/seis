@@ -57,7 +57,7 @@ ax.legend();
 | `sampling_rate`, `duration` | Hz and s; scalars, functions of distance or `(from_distance, value)` rows, one block per pair of values |
 | `max_frequency` | top of the flat band (Hz, at most half the Nyquist frequency, the default); tapered to zero at twice it |
 | `lead` | seconds from each trace's first sample to its first P arrival; four periods of the lowest `max_frequency` by default, at least one |
-| `wavenumber_sampling` | wavenumber sampling relative to the largest distance (default 10; QSEIS's usual 2.5 is four times cheaper but errs by up to 20 % in the force traces at the largest distance) |
+| `wavenumber_sampling` | by default the wavenumber step follows the windows, so traces converge for any duration; a number fixes it relative to the largest source-receiver distance, as QSEIS does (its usual 2.5 errs by up to 20 % in the force traces at the largest distance, and any fixed value grows worse in long windows) |
 | `aliasing_suppression` | how strongly waves wrapped around from after the window are damped (default 0.1) |
 | `sw_algorithm`, `slowness_window` | QSEIS's convergence transforms and slowness cut-offs; the defaults give the full wave field |
 | `filter_surface_effects` | 0 with the free surface; 1 without it (a homogeneous model is then a whole space); 2 without it, a surface receiver's amplitude corrected |
@@ -67,7 +67,7 @@ ax.legend();
 
 : QSEIS keywords {tbl-colwidths="[30,70]"}
 
-The cost grows with the number of source and receiver depths, the number of frequencies (`duration × 2 max_frequency`) and `wavenumber_sampling`. Keep `duration` long enough for the waves to pass if the static displacement matters. Compute coarse rates far away with a table of rates:
+The cost grows with the number of source and receiver depths, the number of frequencies (twice `max_frequency` times the transform's period: the duration, at least 128 periods of `max_frequency`, and about the time from the origin to the traces' end) and the number of wavenumbers, which grows with that period too. Keep `duration` long enough for the waves to pass if the static displacement matters. Compute coarse rates far away with a table of rates:
 
 ```{python}
 far = greens.qseis.compute(

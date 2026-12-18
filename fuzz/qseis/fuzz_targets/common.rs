@@ -60,7 +60,7 @@ impl Bytes<'_> {
             },
             sw_algorithm: self.below(6),
             slowness_window: window,
-            wavenumber_sampling: self.f64(1.0, 4.0),
+            wavenumber_sampling: self.bool().then(|| self.f64(1.0, 4.0)),
             aliasing_suppression: self.f64(0.0, 1.0),
             filter_surface_effects: self.below(4),
             max_frequency,

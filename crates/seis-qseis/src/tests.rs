@@ -261,13 +261,14 @@ fn whole_space_errors(
 /// default band reaches half the Nyquist frequency (4 samples per period
 /// at `max_frequency`), and nothing rings at the Nyquist frequency.
 ///
-/// Tolerance 2 % of each trace's peak (1.7 % at most), with the default
-/// wavenumber sampling and band. QSEIS approximates in ways that this
-/// geometry keeps small: the wavenumber sampling repeats the source at a
-/// distance 2π/dk, whose slowly decaying static field (1/R for a force)
-/// reaches the receiver (QSEIS's usual `wavenumber_sampling` 2.5 errs by
-/// up to 20 % on the forces at 8 km); and the Gaussian taper of high
-/// wavenumbers, exp(-(k r0 / 2)²), smooths the near field over r0 / 2.
+/// Tolerance 2 % of each trace's peak (1.5 % at most), with the automatic
+/// wavenumber step and the default band. QSEIS approximates in ways that
+/// this geometry keeps small: the wavenumber sum repeats the source on
+/// rings 2π/dk apart, whose waves and slowly decaying static field (1/R
+/// for a force) reach the receiver (QSEIS's usual `wavenumber_sampling`
+/// 2.5 errs by up to 20 % on the forces at 8 km); and the Gaussian taper
+/// of high wavenumbers, exp(-(k r0 / 2)²), smooths the near field over
+/// r0 / 2.
 #[test]
 fn whole_space_basis() {
     let params = Params {
@@ -544,7 +545,7 @@ fn invalid_parameters() {
         ),
         (
             Params {
-                wavenumber_sampling: 0.5,
+                wavenumber_sampling: Some(0.5),
                 ..Params::default()
             },
             "wavenumber_sampling",
@@ -806,7 +807,7 @@ fn invalid_requests() {
                 // damped so little that the far window keeps its precision
                 t_start: 0.2,
                 t_reduce: 7000.0,
-                wavenumber_sampling: 100.0,
+                wavenumber_sampling: Some(100.0),
                 aliasing_suppression: 0.999,
                 ..params
             },
@@ -1023,7 +1024,7 @@ fn narrow_bands_keep_the_static_displacement() {
         let params = Params {
             t_start: -5.0,
             filter_surface_effects: 1,
-            wavenumber_sampling: 40.0,
+            wavenumber_sampling: Some(40.0),
             ..params
         };
         let out = compute(
@@ -1360,17 +1361,36 @@ fn far_and_large_requests() {
     }
 }
 
-/// A window long after the origin with strong damping would amplify
-/// rounding errors beyond the traces (here by e^387) when the damping is
-/// undone: an error, not garbage or NaN traces.
+/// A window long after the origin is padded until undoing the damping at
+/// its end amplifies the errors of the spectra by less than
+/// `MAX_UNDAMPING`; one that would need more than `MAX_FFT_SAMPLES` is
+/// refused. With `legacy_qseis` (damped over the window, unpadded) the
+/// undamping overflows: an error, not infinite traces.
 #[test]
 fn overflowing_windows_fail() {
     let params = Params {
         t_start: -5.0,
         t_reduce: 7000.0,
-        aliasing_suppression: 1e-6,
-        wavenumber_sampling: 1.0,
+        aliasing_suppression: 1e-8,
+        wavenumber_sampling: Some(1.0),
         ..Params::default()
+    };
+    let err = compute(
+        &homogeneous(),
+        &[1e3],
+        &[0.0],
+        &[2.4e7],
+        &[0],
+        Sampling { dt: 0.01, n: 101 },
+        &params,
+    )
+    .unwrap_err();
+    let err = message(err);
+    assert!(err.contains("an FFT of more than 1048576 samples"), "{err}");
+    let legacy = Params {
+        legacy_qseis: true,
+        aliasing_suppression: 1e-6,
+        ..params
     };
     let err = compute(
         &crust(),
@@ -1379,11 +1399,11 @@ fn overflowing_windows_fail() {
         &[1e7],
         &[0],
         Sampling { dt: 0.1, n: 101 },
-        &params,
+        &legacy,
     )
     .unwrap_err();
     let err = message(err);
-    assert!(err.contains("amplify rounding errors by e^386.8"), "{err}");
+    assert!(err.contains("non-finite values"), "{err}");
 }
 
 #[test]
@@ -1506,18 +1526,19 @@ fn leads_of_a_period_keep_the_step() {
     );
 }
 
-/// The wavenumber sum repeats the source every 2π/dk; with dk from the
-/// largest source-receiver distance, not the largest distance, an
-/// explosion 10 km below receivers 4 km away keeps its static
-/// displacement within 1 %. QSEIS's dk (the same run with the wavenumber
-/// sampling scaled by r / hypot(r, dz), so that only dk changes) leaves it
-/// 11 % low.
+/// The wavenumber sum repeats the source every 2π/dk; with the automatic
+/// step, or a `wavenumber_sampling` of the largest source-receiver
+/// distance rather than the largest distance, an explosion 10 km below
+/// receivers 4 km away keeps its static displacement within 1 % (0.3 %
+/// and 0.4 % with a sampling of 40). QSEIS's dk at its sampling of 10
+/// (scaled by r / hypot(r, dz), so that only dk changes) leaves it 11 %
+/// low.
 #[test]
 fn deep_sources_under_near_receivers_keep_the_static() {
     let fmax = 5.0;
     let (zs, zr, r) = (10000.0, 0.0, [4000.0]);
     let ex = component_indices(&["ZEX"]).unwrap();
-    let run = |wavenumber_sampling: f64| {
+    let run = |wavenumber_sampling: Option<f64>| {
         let params = Params {
             filter_surface_effects: 1,
             wavenumber_sampling,
@@ -1540,9 +1561,97 @@ fn deep_sources_under_near_receivers_keep_the_static() {
         let end = out.t0[[0, 0, 0]] + (n - 1) as f64 * dt;
         out.static_[[0, 0, 0, 0]] / expected("ZEX", r[0], zr - zs, end, Smoothing::Band(fmax))
     };
-    let ws = Params::default().wavenumber_sampling;
-    let ours = run(ws);
-    assert!((ours - 1.0).abs() < 0.01, "{ours}");
-    let qseis_dk = run(ws * r[0] / r[0].hypot(zs - zr));
+    for ours in [run(None), run(Some(40.0))] {
+        assert!((ours - 1.0).abs() < 0.01, "{ours}");
+    }
+    let qseis_dk = run(Some(10.0 * r[0] / r[0].hypot(zs - zr)));
     assert!(qseis_dk < 0.92, "{qseis_dk}");
+}
+
+/// A short window far from the source and long after the origin: a
+/// surface receiver 1200 km from a source at 10 km in a half-space, 10 s
+/// from 4 periods before P (the Opus review's case). Undoing the damping
+/// at its end amplifies the errors of the spectra (about 1e-4 of them,
+/// whose largest part, the surface waves, is up to 700 times the P wave
+/// here) by `exp(2π |fi| t)`. Damped over the 51.2 s of the band's
+/// padding, the moment tensors' peaks were 2.25 times too large at the
+/// default `aliasing_suppression` (0.1) and 270 times at 0.03, with as much
+/// before P; padded until the amplification is at most 100, still 5 % and
+/// 22 % off. Padded until it is at most `MAX_UNDAMPING` (10), both are
+/// within 0.1 % of a 450 s window damped by only 0.5 per period (so
+/// amplified by 2 at most), and within 0.1 % of each other here; the
+/// samples more than two periods before P stay below 0.5 % of the peak.
+#[test]
+fn far_windows_long_after_the_origin_keep_their_amplitude() {
+    let model = homogeneous();
+    let (zs, r, dt, n) = (10000.0, [1.2e6], 0.1, 101);
+    let moments = component_indices(&["ZDD", "ZDS", "ZSS", "ZEX"]).unwrap();
+    let fmax = 0.25 / dt;
+    let tp = first_p_times(&model, &[zs], &[0.0], &r, &Params::default(), Some(dt)).unwrap();
+    let starts = tp.mapv(|t| t - 4.0 / fmax);
+    let run = |aliasing_suppression: f64| {
+        let params = Params {
+            aliasing_suppression,
+            ..Params::default()
+        };
+        compute_with_starts(
+            &model,
+            &[zs],
+            &[0.0],
+            &r,
+            &moments,
+            Sampling { dt, n },
+            Some(starts.view()),
+            &params,
+        )
+        .unwrap()
+    };
+    let (default, strong) = (run(0.1), run(0.03));
+    let quiet = (2.0 / fmax / dt) as usize;
+    for ic in 0..moments.len() {
+        let a = default.data.slice(ndarray::s![0, 0, 0, ic, ..]);
+        let b = strong.data.slice(ndarray::s![0, 0, 0, ic, ..]);
+        let peak = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let err = a
+            .iter()
+            .zip(&b)
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        assert!(err < 0.002 * peak, "{ic}: {:.4}", err / peak);
+        for trace in [a, b] {
+            let before = trace
+                .iter()
+                .take(quiet)
+                .fold(0.0_f64, |m, v| m.max(v.abs()));
+            assert!(before < 0.005 * peak, "{ic}: {:.4} before P", before / peak);
+        }
+    }
+}
+
+/// The automatic wavenumber step follows the windows: whole-space traces
+/// 6, 30 and 140 s long (a 1 Hz band at 10 samples per second) keep within
+/// 2 % of the closed form (1.63 % at most at every length). A fixed
+/// `wavenumber_sampling` of 10, the former default, ignores the window:
+/// the forces drifted from S on by 15 % at 30 s and 68 % at 140 s (the
+/// Opus review), as the source's periodic images arrived in the windows.
+#[test]
+fn long_windows_converge() {
+    let fmax = 1.0;
+    let params = Params {
+        filter_surface_effects: 1,
+        max_frequency: Some(fmax),
+        ..Params::default()
+    };
+    for n in [61, 301, 1401] {
+        let errors = whole_space_errors(
+            &params,
+            Smoothing::Band(fmax),
+            &[(4000.0, 10000.0)],
+            &[3000.0, 8000.0],
+            0.1,
+            n,
+        );
+        for (what, err) in errors {
+            assert!(err < 0.02, "{n} samples, {what}: {err:.4} of the peak");
+        }
+    }
 }

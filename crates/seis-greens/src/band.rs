@@ -1,0 +1,130 @@
+//! The band limit and FFT length shared by the wavenumber-integration
+//! engines (`seis-hspec96`, `seis-qseis`), so that they mean the same by
+//! `max_frequency`.
+//!
+//! Both compute spectra at complex frequencies `f - i α / 2π`, which damps
+//! the time series by `exp(-α t)` so that what the FFT wraps around from
+//! after its period is suppressed, multiply them by the band at the real
+//! frequencies, transform them and undo the damping. Two things depend on
+//! the FFT period `T` and the damping per period `αT`:
+//!
+//! - Undone after the band limit, the damping weights the band-limited
+//!   impulse by `exp(α s)` at its time `s`, which tilts it and spoils its
+//!   zero phase when `α` is large over a period of `max_frequency`. The
+//!   period is at least [`MIN_WINDOW_PERIODS`] periods of
+//!   `max_frequency`.
+//! - Undoing the damping multiplies the errors of the spectra (about 1e-4
+//!   of their size, from the truncated wavenumber integral) by
+//!   `exp(α t)`, at the end of a window long after the origin time
+//!   thousands of times. The period is long enough that the factor stays
+//!   below [`MAX_UNDAMPING`]: at the default damping of either engine, the
+//!   period is about the time from the origin to the windows' end.
+//!
+//! [`fft_length`] pads the windows of a run to both.
+
+use std::f64::consts::PI;
+
+/// The band limit of the traces at frequency `f` (Hz) for a flat band up
+/// to `max_frequency` (Hz): 1 up to it, then a half-cosine taper to zero at
+/// twice it.
+pub fn band(f: f64, max_frequency: f64) -> f64 {
+    if f <= max_frequency {
+        1.0
+    } else if f >= 2.0 * max_frequency {
+        0.0
+    } else {
+        0.5 * (1.0 + (PI * (f - max_frequency) / max_frequency).cos())
+    }
+}
+
+/// The highest `max_frequency`, and the engines' default, as a fraction of
+/// the sampling rate: half the Nyquist frequency, where the taper above it
+/// reaches the Nyquist frequency.
+pub const MAX_FREQUENCY_FRACTION: f64 = 0.25;
+
+/// The shortest FFT period, in periods of `max_frequency`. Over 128 periods
+/// QSEIS's whole-space traces of a band at a tenth of the sampling rate in
+/// a 6 s window keep within 1.7 % of their peaks with damping factors of
+/// 0.1 and 0.01 per period, against 1.6 % with 1024 periods and 6 %
+/// unpadded (`seis-qseis`'s `narrow_bands_in_short_windows_keep_their_shape`).
+pub const MIN_WINDOW_PERIODS: f64 = 128.0;
+
+/// The largest factor by which a run may undo its damping at the end of
+/// its windows. The spectra are accurate to about 1e-4 of their size, and
+/// a P window far from the source can be hundreds of times smaller than
+/// the surface waves in the same spectra: QSEIS's moment tensors 1200 km
+/// away in a 10 s window were 2.25 times too large at a factor of e^9.4
+/// (unpadded), off by up to 22 % at 33 and within 0.1 % at 10
+/// (`seis-qseis`'s `far_windows_long_after_the_origin_keep_their_amplitude`).
+pub const MAX_UNDAMPING: f64 = 10.0;
+
+/// The most samples a window is padded to for [`MIN_WINDOW_PERIODS`]
+/// (bands below 1/512 of the sampling rate are padded less).
+pub const MAX_PADDED_SAMPLES: usize = 1 << 16;
+
+/// The most samples a window is padded to for [`MAX_UNDAMPING`].
+pub const MAX_FFT_SAMPLES: usize = 1 << 20;
+
+/// The FFT length (a power of two) for windows of `n` samples at interval
+/// `dt` (s) that end by `end` (s after the origin time), band-limited at
+/// `max_frequency` (Hz) and damped by `exp(-damping)` per FFT period: at
+/// least `n`, at least [`MIN_WINDOW_PERIODS`] periods of `max_frequency`
+/// (up to [`MAX_PADDED_SAMPLES`]), and long enough that the damping undone
+/// at `end` stays below [`MAX_UNDAMPING`]. `None` if that needs more than
+/// [`MAX_FFT_SAMPLES`] samples.
+///
+/// The inputs must be positive and finite (`end` finite).
+pub fn fft_length(n: usize, dt: f64, max_frequency: f64, damping: f64, end: f64) -> Option<usize> {
+    assert!(
+        dt > 0.0 && max_frequency > 0.0 && damping > 0.0 && end.is_finite(),
+        "fft_length: positive dt, max_frequency and damping, finite end"
+    );
+    // (forgiving the rounding of whole numbers of samples, such as
+    // 128 / 2.5 / 0.1)
+    let samples = |seconds: f64| (seconds / dt * (1.0 - 1e-12)).ceil();
+    let band = samples(MIN_WINDOW_PERIODS / max_frequency).min(MAX_PADDED_SAMPLES as f64);
+    let gain = samples(damping * end.max(0.0) / MAX_UNDAMPING.ln());
+    if gain > MAX_FFT_SAMPLES as f64 {
+        return None;
+    }
+    // (both bounded, so the conversion is exact)
+    let need = n.max(band as usize).max(gain as usize);
+    Some(need.next_power_of_two())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn band_is_flat_then_a_half_cosine() {
+        assert_eq!(band(0.0, 2.0), 1.0);
+        assert_eq!(band(2.0, 2.0), 1.0);
+        assert!((band(3.0, 2.0) - 0.5).abs() < 1e-15);
+        assert_eq!(band(4.0, 2.0), 0.0);
+        assert_eq!(band(9.0, 2.0), 0.0);
+    }
+
+    #[test]
+    fn fft_length_pads_to_the_band_and_the_undamping() {
+        // 128 periods of a band at a quarter of the rate: 512 samples, not
+        // 1024 (the period is the FFT length, not one sample less)
+        assert_eq!(fft_length(100, 0.1, 2.5, 2.3, 10.0), Some(512));
+        assert_eq!(fft_length(600, 0.1, 2.5, 2.3, 10.0), Some(1024));
+        // a band far below the rate is padded to MAX_PADDED_SAMPLES only
+        assert_eq!(
+            fft_length(100, 0.1, 1e-4, 2.3, 10.0),
+            Some(MAX_PADDED_SAMPLES)
+        );
+        // a window ending 200 s after the origin, damped by a factor 100
+        // per period: undone by at most 10 over at least 400 s
+        let n = fft_length(100, 0.1, 2.5, 100f64.ln(), 200.0).unwrap();
+        assert_eq!(n, 4096);
+        assert!(100f64.ln() * 200.0 / (n as f64 * 0.1) <= MAX_UNDAMPING.ln());
+        // (and 2000 samples to the sample, not 2001 from rounding)
+        assert_eq!(fft_length(100, 0.1, 2.5, 10f64.ln(), 204.8), Some(2048));
+        // windows before the origin need nothing more
+        assert_eq!(fft_length(100, 0.1, 2.5, 2.3, -50.0), Some(512));
+        assert_eq!(fft_length(100, 0.1, 2.5, 2.3, 1e6), None);
+    }
+}

@@ -44,6 +44,11 @@ use ndarray::{Array3, Array4, Array5, ArrayView3};
 use thiserror::Error;
 
 pub use model::Model;
+/// The band limit, its highest `max_frequency` and the FFT length, shared
+/// with `seis-hspec96` (`seis_greens::band`): non-legacy runs pad their
+/// windows to [`MIN_WINDOW_PERIODS`] periods of `max_frequency` and so
+/// that the damping undone at their end stays below [`MAX_UNDAMPING`].
+pub use seis_greens::band::{MAX_FREQUENCY_FRACTION, MAX_UNDAMPING, MIN_WINDOW_PERIODS, band};
 
 /// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
 /// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
@@ -51,28 +56,18 @@ pub use model::Model;
 /// [`Output::max_frequency`] is this over τ.
 pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 
-/// The highest [`Params::max_frequency`], and its default, as a fraction
-/// of the sampling rate: half the Nyquist frequency, where the taper
-/// above it reaches the Nyquist frequency.
-pub const MAX_FREQUENCY_FRACTION: f64 = 0.25;
-
 /// The duration in samples of QSEIS's wavelet with
 /// [`Params::legacy_qseis`] when [`Params::wavelet_duration_samples`] is
 /// None.
 pub const LEGACY_WAVELET_SAMPLES: f64 = 4.0;
 
-/// The band limit of the traces at frequency `f` (Hz) for a flat band up
-/// to `max_frequency`: 1 up to it, then a half-cosine taper to zero at
-/// twice it, as `seis.greens.hspec96` applies it.
-pub fn band(f: f64, max_frequency: f64) -> f64 {
-    if f <= max_frequency {
-        1.0
-    } else if f >= 2.0 * max_frequency {
-        0.0
-    } else {
-        0.5 * (1.0 + (std::f64::consts::PI * (f - max_frequency) / max_frequency).cos())
-    }
-}
+/// The FFT periods, after the latest window's end, before the first
+/// periodic image of the source arrives when [`Params::wavenumber_sampling`]
+/// is None (as `seis-hspec96` chooses `xleng`): what arrives later wraps
+/// into the windows damped by `aliasing_suppression` at least three times.
+/// Whole-space traces in a 6 s window at 100 Hz were 8 % off with one
+/// period, 2.9 % with two and 1.5 % with three.
+pub const IMAGE_PERIODS: f64 = 3.0;
 
 /// The shortest time from a trace's first sample to its first P arrival,
 /// in periods of [`Output::max_frequency`] (not with
@@ -82,27 +77,6 @@ pub fn band(f: f64, max_frequency: f64) -> f64 {
 /// sample, 28 % of a step at no lead, 6 % at half a period and 1.5 % at
 /// one (`tests::leads_of_a_period_keep_the_step`).
 pub const MIN_LEAD_PERIODS: f64 = 1.0;
-
-/// The shortest span, in periods of [`Output::max_frequency`], over which
-/// a run is damped and transformed (not with [`Params::legacy_qseis`]): a
-/// shorter window is padded to it (up to `MAX_PADDED_SAMPLES`). The band
-/// limit applies at real frequencies to spectra damped by `exp(-α t)`, `α
-/// = ln(1 / aliasing_suppression) / span`, so once the damping is undone
-/// the band-limited impulse is weighted by `exp(α t)` and loses its zero
-/// phase. Over 128 periods the whole-space traces of a band at a tenth of
-/// the sampling rate in a 6 s window keep within 1.7 % of their peaks with
-/// `aliasing_suppression` 0.1 and 0.01, against 1.6 % without damping and
-/// 6 % unpadded (`tests::narrow_bands_in_short_windows_keep_their_shape`).
-pub const MIN_WINDOW_PERIODS: f64 = 128.0;
-
-/// The largest factor by which a run may undo its damping
-/// (`exp(2π |fi| t)` at the end of its windows), the inverse of f64's
-/// precision: beyond it rounding errors are as large as the traces.
-pub const MAX_UNDAMPING: f64 = 1e16;
-
-/// The most samples a window is padded to for [`MIN_WINDOW_PERIODS`]
-/// (bands far below the sampling rate are padded less).
-const MAX_PADDED_SAMPLES: usize = 1 << 16;
 
 /// The basis components, in the order of [`Output::data`].
 ///
@@ -176,8 +150,13 @@ pub struct Params {
     /// scan of the integrand).
     pub slowness_window: [f64; 4],
     /// Wavenumber sampling relative to the spatial Nyquist rate of the
-    /// largest distance (QSEIS's `sample_rate`), at least 1.
-    pub wavenumber_sampling: f64,
+    /// largest source-receiver distance r (QSEIS's `sample_rate`), at least
+    /// 1: the wavenumber step is `π / (sampling × r)` (r the largest
+    /// distance with [`Params::legacy_qseis`], as in QSEIS). If None, the
+    /// step follows from the windows: the wavenumber sum repeats the source
+    /// on rings `2π / dk` apart, and their first arrival comes
+    /// [`IMAGE_PERIODS`] FFT periods after the latest window's end.
+    pub wavenumber_sampling: Option<f64>,
     /// Factor (0 to 1, exclusive) to which waves wrapped around from
     /// after the window are damped at its start (QSEIS's `supp_factor`,
     /// the complex-frequency technique).
@@ -217,7 +196,7 @@ impl Default for Params {
             t_reduce: 0.0,
             sw_algorithm: 0,
             slowness_window: [0.0; 4],
-            wavenumber_sampling: 10.0,
+            wavenumber_sampling: None,
             aliasing_suppression: 0.1,
             filter_surface_effects: 0,
             max_frequency: None,
@@ -256,7 +235,9 @@ impl Params {
                  s3 > 0 (s/m), or all zero for the full wave field",
             ));
         }
-        if !(self.wavenumber_sampling.is_finite() && self.wavenumber_sampling >= 1.0) {
+        if let Some(w) = self.wavenumber_sampling
+            && !(w.is_finite() && w >= 1.0)
+        {
             return Err(invalid("wavenumber_sampling must be at least 1"));
         }
         if !(self.aliasing_suppression > 0.0 && self.aliasing_suppression < 1.0) {
@@ -424,13 +405,14 @@ pub fn compute_with_starts(
             return Err(invalid("give starts or t_start and t_reduce, not both"));
         }
     }
-    check_request(
+    let grid = check_request(
         params,
         source_depths,
         receiver_depths,
         distances,
         components,
         sampling,
+        starts.as_ref(),
     )?;
     // The first P arrivals the windows must start before (the original
     // does not check).
@@ -491,7 +473,7 @@ pub fn compute_with_starts(
                 }
             }
             let run = run(
-                model, zs, zr, &sorted, t0_run, arrives, components, sampling, params,
+                model, zs, zr, &sorted, t0_run, arrives, components, sampling, &grid, params,
             )?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
@@ -599,6 +581,7 @@ fn band_top(params: &Params, dt: f64) -> f64 {
     }
 }
 
+/// Check a request and return the frequencies of its runs.
 fn check_request(
     params: &Params,
     source_depths: &[f64],
@@ -606,7 +589,8 @@ fn check_request(
     distances: &[f64],
     components: &[usize],
     sampling: Sampling,
-) -> Result<()> {
+    starts: Option<&ArrayView3<f64>>,
+) -> Result<Grid> {
     if source_depths.is_empty() || receiver_depths.is_empty() || distances.is_empty() {
         return Err(invalid(
             "at least one source depth, receiver depth and distance is needed",
@@ -677,7 +661,22 @@ fn check_request(
             )));
         }
     }
-    let grid = grid(params, sampling)?;
+    // The latest end of a window (s after the origin time).
+    let start = match starts {
+        Some(s) => s.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)),
+        None if params.t_reduce > 0.0 => {
+            let far = distances.iter().fold(0.0, |a: f64, &r| a.max(r));
+            params.t_start + far / params.t_reduce
+        }
+        None => params.t_start,
+    };
+    let end = start + window;
+    if !end.is_finite() {
+        return Err(invalid(
+            "dt is out of range: the windows do not end at a finite time",
+        ));
+    }
+    let grid = grid(params, sampling, end)?;
     if !params.legacy_qseis && fmax < grid.df {
         return Err(invalid(format!(
             "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
@@ -709,7 +708,7 @@ fn check_request(
             limit: MAX_SPECTRUM_VALUES,
         });
     }
-    Ok(())
+    Ok(grid)
 }
 
 /// The frequencies of a run.
@@ -724,22 +723,33 @@ struct Grid {
     fi: f64,
 }
 
-/// The frequencies of runs at `sampling`: QSEIS's (every frequency below
-/// the Nyquist frequency, damped over the window) with
-/// [`Params::legacy_qseis`]; otherwise those up to twice
-/// `max_frequency`, over the window padded to [`MIN_WINDOW_PERIODS`].
-fn grid(params: &Params, sampling: Sampling) -> Result<Grid> {
+/// The frequencies of runs at `sampling` whose windows end by `end` (s
+/// after the origin time): QSEIS's (every frequency below the Nyquist
+/// frequency, damped over the window) with [`Params::legacy_qseis`];
+/// otherwise those up to twice `max_frequency`, over an FFT padded as
+/// `seis_greens::band::fft_length` says and damped over its period.
+fn grid(params: &Params, sampling: Sampling, end: f64) -> Result<Grid> {
     let dt = sampling.dt;
     let fmax = band_top(params, dt);
-    let span = if params.legacy_qseis {
-        sampling.n
+    let (fft, damped) = if params.legacy_qseis {
+        (sampling.n.next_power_of_two(), sampling.n - 1)
     } else {
-        let need = (MIN_WINDOW_PERIODS / (fmax * dt)).ceil() + 1.0;
-        sampling.n.max(need.min(MAX_PADDED_SAMPLES as f64) as usize)
+        let damping = -params.aliasing_suppression.ln();
+        let fft =
+            seis_greens::band::fft_length(sampling.n, dt, fmax, damping, end).ok_or_else(|| {
+                invalid(format!(
+                    "a window ending {end:.3} s after the origin time needs an FFT of more \
+                     than {} samples to undo its damping by less than {MAX_UNDAMPING} (which \
+                     amplifies the errors of the spectra): start it nearer the origin time, \
+                     lower the sampling rate or raise aliasing_suppression towards 1",
+                    seis_greens::band::MAX_FFT_SAMPLES
+                ))
+            })?;
+        (fft, fft)
     };
-    let nt = span.next_power_of_two() / 2;
-    let df = 1.0 / (2.0 * nt as f64 * dt);
-    let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * dt * (span - 1) as f64);
+    let nt = fft / 2;
+    let df = 1.0 / (fft as f64 * dt);
+    let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * dt * damped as f64);
     if !(df.is_finite() && df > 0.0 && fi.is_finite()) {
         return Err(invalid(
             "dt is out of range: the frequencies of the window are not finite",
@@ -773,10 +783,11 @@ fn run(
     arrives: bool,
     components: &[usize],
     sampling: Sampling,
+    grid: &Grid,
     params: &Params,
 ) -> Result<Run> {
     let twindow = sampling.dt * (sampling.n - 1) as f64;
-    let Grid { nt, df, nf, fi } = grid(params, sampling)?;
+    let &Grid { nt, df, nf, fi } = grid;
     let fmax = band_top(params, sampling.dt);
     // Legacy zero phase: each trace is QSEIS's trace started half a
     // wavelet later, less half a sample, so that the wavelet is centred on
@@ -790,18 +801,10 @@ fn run(
         0.0
     };
     let t0_shifted: Vec<f64> = t0.iter().map(|t| t + shift).collect();
-    // Undoing the damping multiplies the spectra, and their rounding
-    // errors, by exp(2π |fi| t) up to each window's end.
+    // No periodic image of the source arrives before this (s after the
+    // origin time) with the automatic wavenumber step.
     let end = t0_shifted.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)) + twindow;
-    let gain = std::f64::consts::TAU * fi.abs() * end;
-    if gain > MAX_UNDAMPING.ln() {
-        return Err(invalid(format!(
-            "a window ending {end:.3} s after the origin time would amplify rounding \
-             errors by e^{gain:.1} (more than {MAX_UNDAMPING:.0e}) when the damping \
-             is undone: start it nearer the origin time or raise aliasing_suppression \
-             towards 1"
-        )));
-    }
+    let image_time = end.max(0.0) + IMAGE_PERIODS / df;
     let structure = model::Structure::new(
         model,
         zs,
@@ -818,6 +821,7 @@ fn run(
         nt,
         df,
         fi,
+        image_time,
         full_wave: params.full_wave(),
     };
     let grns = wvint::integrate(&structure, distances, &freq, params)?;

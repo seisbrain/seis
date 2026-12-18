@@ -455,11 +455,14 @@ def compute(
     max_frequency : float, optional
         The top of the flat band (Hz), the same for every block: a
         half-cosine taper takes the response to zero between it and twice
-        it, as `seis.greens.hspec96` does. At most half each block's
-        Nyquist frequency (a sampling rate of 4 times it,
-        `MAX_FREQUENCY_FRACTION`), and its default there; at least one
-        frequency step of a block's window. Each block records it; with
-        ``legacy_qseis`` it follows from the wavelet instead.
+        it, with the same padding of the transform as `seis.greens.hspec96`
+        (at least 128 periods of it, and long enough that undoing the
+        damping at the end of the latest window amplifies by at most 10).
+        At most half each block's Nyquist frequency (a sampling rate of 4
+        times it, `MAX_FREQUENCY_FRACTION`), and its default there; at
+        least one frequency step of the padded transform. Each block
+        records it as given; with ``legacy_qseis`` it follows from the
+        wavelet instead.
     lead : float, optional
         Seconds from each trace's first sample to its first P arrival
         (`p_times()`), the same for every trace of the store: the
@@ -478,12 +481,16 @@ def compute(
         wave field.
     wavenumber_sampling : float, optional
         Wavenumber sampling relative to the spatial Nyquist rate of the
-        largest distance (at least 1). The wavenumber sum repeats the
-        source at twice this times the largest distance; its static and
-        near field reach back. The default, 10, kept whole-space force
-        traces at the largest distance within 2 % of their peak (10 % with
-        source and receiver at one depth); QSEIS's usual 2.5 erred by up
-        to 20 % there. The cost grows in proportion.
+        largest source-receiver distance (at least 1). The wavenumber sum
+        repeats the source on rings ``2π / dk`` apart, whose waves and
+        static field reach the receivers. If None, the default, the step
+        follows from the windows, as `seis.greens.hspec96` chooses
+        ``xleng``: the first image arrives three FFT periods after the
+        latest window ends, and whole-space traces of 6, 30 and 140 s stay
+        within 2 % of their peak. A fixed value holds only for windows
+        about as long as the travel time: 10 erred by 15 % at 30 s and
+        68 % at 140 s, QSEIS's usual 2.5 by 20 % at 6 s. The cost grows in
+        proportion.
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
         after the window are damped at its start.

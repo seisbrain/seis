@@ -19,6 +19,9 @@ pub(crate) struct Frequencies {
     /// Imaginary part of the frequency (Hz, negative): the damping of the
     /// complex-frequency technique.
     pub fi: f64,
+    /// The time (s after the origin time) before which no periodic image
+    /// of the source may arrive, with the automatic wavenumber step.
+    pub image_time: f64,
     /// No slowness window: the integration limits come from a scan.
     pub full_wave: bool,
 }
@@ -127,24 +130,41 @@ pub(crate) fn integrate(
     let fcut = nf as f64 * df;
     let zdis = (s.zr - s.zs).abs();
     let thickness: f64 = s.hp[..s.lp - 1].iter().sum();
-    // The wavenumber sum repeats the source every 2π/dk. QSEIS sets that
-    // from the largest distance; the rewrite from the largest
-    // source-receiver distance, which keeps the repeated static field small
-    // when the depths differ by more than the distances (PORTING.md).
+    // The wavenumber sum repeats the source on rings 2π/dk apart. QSEIS
+    // sets that from the largest distance and its sampling factor; with a
+    // factor the rewrite takes the largest source-receiver distance, which
+    // keeps the repeated static field small when the depths differ by more
+    // than the distances, and without one it keeps the first image's
+    // arrival (at the fastest velocity, from 2π/dk - r away) after
+    // `image_time` (PORTING.md).
     let span = if params.legacy_qseis {
         r[nr - 1]
     } else {
         r[nr - 1].hypot(zdis)
     };
-    let dk = pi / (params.wavenumber_sampling * span).max(3.0 * thickness);
+    let dk = match params.wavenumber_sampling {
+        Some(sampling) => pi / (sampling * span).max(3.0 * thickness),
+        None => {
+            let vmax = (0..s.lp).fold(0.0, |v: f64, l| v.max(s.sub.vp[s.nno[l]]));
+            let spacing = (r[nr - 1] + vmax * freq.image_time)
+                .max(2.0 * span)
+                .max(6.0 * thickness);
+            pi2 / spacing
+        }
+    };
     // The Gaussian taper of the evanescent wavenumbers, exp(-(k r0 / 2)²),
     // smooths the near and static field over r0 / 2. QSEIS takes ten
     // wavelengths at the Nyquist frequency, made for a wavelet far below
     // it; one keeps the near field of a band that reaches half of it, and
     // a narrower band does not widen it (PORTING.md).
     let nyquist = freq.nt as f64 * df;
-    let wavelengths = if params.legacy_qseis { 10.0 } else { 1.0 };
-    let r0 = (wavelengths * cmax / nyquist).max(1.0 / (200.0 * dk));
+    // (QSEIS keeps it at least 1 / (200 dk), which with the automatic,
+    // finer step would smooth the near field over kilometres.)
+    let r0 = if params.legacy_qseis {
+        (10.0 * cmax / nyquist).max(1.0 / (200.0 * dk))
+    } else {
+        cmax / nyquist
+    };
 
     let (kcut1, kcut2, lf1) = if freq.full_wave {
         let m = Medium::new(s, 0.0, fi);

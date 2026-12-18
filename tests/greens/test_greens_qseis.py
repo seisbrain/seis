@@ -581,6 +581,46 @@ def test_a_band_to_half_the_nyquist_frequency_does_not_ring():
     assert tail.max() > 0.05
 
 
+@pytest.mark.parametrize("duration", [30.0, 140.0])
+def test_long_windows_match_hspec96_in_a_crust(duration):
+    # The two engines at the same starts (hspec96's, 4 periods before P),
+    # band and sampling, in a crust over a mantle without attenuation (their
+    # attenuation laws differ). Within 2 % of the largest trace of each
+    # source kind (observed 0.42 % at 30 s and 0.75 % at 140 s). With a
+    # fixed wavenumber_sampling of 10, the former default, QSEIS's periodic
+    # images of the source arrived in the 140 s window: 31 % off.
+    crust = pd.DataFrame(
+        {
+            "top": [0.0, 2000.0, 20000.0],
+            "vp": [4500.0, 6000.0, 7800.0],
+            "vs": [2600.0, 3460.0, 4400.0],
+            "density": [2400.0, 2700.0, 3300.0],
+            "qp": [np.inf] * 3,
+            "qs": [np.inf] * 3,
+        }
+    )
+    kw = dict(
+        source_depths=[8000.0],
+        distances=[3000.0, 8000.0, 20000.0],
+        sampling_rate=10.0,
+        duration=duration,
+        max_frequency=1.0,
+    )
+    h = greens.hspec96.compute_arrays(crust, lead=4.0, **kw)
+    model = {"depth": crust["top"].to_numpy()} | {
+        c: crust[c].to_numpy() for c in ("vp", "vs", "density", "qp", "qs")
+    }
+    q = greens.qseis.compute_arrays(**model, t0=h["t0"], **kw)
+    assert q["max_frequency"] == h["max_frequency"] == 1.0
+    names = list(h["components"])
+    order = [list(q["components"]).index(c) for c in names]
+    a, b = q["data"][0, 0][:, order], h["data"][0, 0]
+    force = np.array([c.endswith("F") for c in names])
+    for kind in (force, ~force):
+        err = np.abs(a[:, kind] - b[:, kind]).max() / np.abs(b[:, kind]).max()
+        assert err < 0.02, err
+
+
 def test_gradient_nodes_equal_layers_without_gradients():
     nodes = arrays(
         depth=[0.0, 2000.0, 2000.0, 10000.0, 10000.0],

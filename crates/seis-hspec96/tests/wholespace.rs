@@ -14,8 +14,11 @@ const VS: f64 = 3464.0;
 const RHO: f64 = 2700.0;
 
 /// The largest difference from the closed form, relative to the trace's
-/// extreme values.
-const TOLERANCE: f64 = 0.03;
+/// extreme values (3.3 % at most, the explosion between P and S with source
+/// and receiver at one depth, whose FFT is padded to 20.48 s; 2.0 % at
+/// 10.24 s, as the wavenumbers of the lowest frequencies are capped in
+/// proportion to the damping `alp / T`).
+const TOLERANCE: f64 = 0.035;
 
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).

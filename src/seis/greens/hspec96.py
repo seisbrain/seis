@@ -6,11 +6,12 @@ wavenumber integration (hspec96, Computer Programs in Seismology), as a
 
 The integral over wavenumber is a discrete sum (Bouchon's periodic
 sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
-the window), with the asymptotic part of each kernel integrated
+the FFT period), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
 trace is band-limited at ``max_frequency`` (flat to it, then a
-half-cosine taper to zero at twice it, as `seis.greens.qseis` does), zero
-phase, and starts at ``t0`` before the first P arrival.
+half-cosine taper to zero at twice it, with the same padding of the
+transform as `seis.greens.qseis`), zero phase, and starts at ``t0``
+before the first P arrival.
 """
 
 from __future__ import annotations
@@ -272,11 +273,11 @@ def compute(
         fifteen if None.
     alp : float, default 2.5
         The damping of the complex frequency, $\omega - i\,\mathrm{alp}/T$
-        with $T$ the FFT window (hprep96 ``-ALP``); at most 10.
+        with $T$ the FFT period (hprep96 ``-ALP``); at most 10.
     xleng : float, optional
         Bouchon's source spacing $L$ (m), the wavenumber step being
         $2\pi/L$; if None, long enough that no periodic image of the
-        source arrives within three windows after the last sample.
+        source arrives within three FFT periods after the last sample.
     xfac : float, default 4.0
         The highest wavenumber at high frequency, as a multiple of
         $\omega/v_\mathrm{min}$ (hprep96 ``-XF``).
@@ -285,7 +286,10 @@ def compute(
         (the default): a half-cosine taper takes the response to zero
         between it and twice it. The traces are point samples of this
         band-limited, zero-phase response, and each block records it as
-        its ``max_frequency``.
+        given. The FFT is padded to at least 128 periods of it, and long
+        enough that undoing the damping at the end of the latest trace
+        amplifies by at most 10, as `seis.greens.qseis` does, so short
+        traces hold what long ones do.
     causal_q : bool, default True
         Futterman's causal attenuation; False for the non-causal operator.
     reference_frequency : float, default 1.0
@@ -304,8 +308,10 @@ def compute(
         m/s; ``inf`` starts every trace ``lead`` before the origin time.
     legacy_hspec96 : bool, default False
         Reproduce hprep96, hspec96 and hpulse96 where seis departs from
-        them: no taper, no correction of the static offset aliased from the
-        following windows, hprep96's ``xleng``, hspec96's wavenumber limits.
+        them: no padding of the FFT, no taper (the band is cut at
+        ``max_frequency`` on the FFT grid), no correction of the static
+        offset aliased from the following windows, hprep96's ``xleng``,
+        hspec96's wavenumber limits.
 
     Returns
     -------

@@ -30,6 +30,11 @@ const SOURCES: [f64; 2] = [1000.0, 8000.0];
 const RECEIVERS: [f64; 2] = [0.0, 5000.0];
 const DISTANCES: [f64; 2] = [3000.0, 12000.0];
 
+/// The source spacing of most tests here: shorter than the automatic one
+/// (about 1600 km for these windows, padded to 128 periods of the band),
+/// which the properties do not need and which costs ten times as much.
+const XLENG: Option<f64> = Some(400000.0);
+
 fn run(model: &Model, params: &Params) -> seis_hspec96::Output {
     let req = Request {
         source_depths: &SOURCES,
@@ -67,18 +72,47 @@ proptest! {
         let model = crust();
         let (top, bottom) = (model.top[i], if i < 2 { model.top[i + 1] } else { 30000.0 });
         let other = split(&model, i, top + f * (bottom - top));
-        let params = Params { max_frequency: Some(1.5), ..Params::default() };
+        let params = Params { max_frequency: Some(1.5), xleng: XLENG, ..Params::default() };
         let (a, b) = (run(&model, &params), run(&other, &params));
-        prop_assert_eq!(a.xleng, b.xleng);
-        assert_close(&a.data, &b.data, 1e-8);
-        assert_close(&a.static_, &b.static_, 1e-8);
+        // (rounding: up to 3.2e-7 of the peak over the FFT padded to
+        // 102.4 s, under 1e-8 unpadded)
+        assert_close(&a.data, &b.data, 1e-6);
+        assert_close(&a.static_, &b.static_, 1e-6);
     }
+}
+
+/// The automatic `xleng` follows from first arrivals, which a boundary
+/// between identical layers does not change; the traces then agree within
+/// rounding (largest in the static: the near-static frequencies sum
+/// wavenumber rings over 1600 km, 1.3e-6 of the peak).
+#[test]
+fn splitting_a_layer_keeps_the_automatic_xleng() {
+    let model = crust();
+    let other = split(&model, 1, 9000.0);
+    let req = Request {
+        source_depths: &[8000.0],
+        receiver_depths: &[0.0],
+        distances: &[12000.0],
+        dt: 0.1,
+        n: 100,
+        components: &[Component::Zss, Component::Thf],
+    };
+    let params = Params {
+        max_frequency: Some(1.5),
+        ..Params::default()
+    };
+    let a = compute(&model, &req, &params).unwrap();
+    let b = compute(&other, &req, &params).unwrap();
+    assert_eq!(a.xleng, b.xleng);
+    assert_close(&a.data, &b.data, 1e-5);
+    assert_close(&a.static_, &b.static_, 1e-5);
 }
 
 #[test]
 fn thread_count_does_not_change_results() {
     let params = Params {
         causal_q: false,
+        xleng: XLENG,
         ..Params::default()
     };
     let one = rayon::ThreadPoolBuilder::new()
@@ -135,21 +169,25 @@ fn far_bottom_boundaries_act_late() {
         let out = compute(&model, &req, &other).unwrap();
         for c in 0..comps.len() {
             let early = c * 256..c * 256 + 200;
-            // (the correction of the aliased static uses the last sample,
-            // which the reflection reaches)
-            assert_close(&half.data[early.clone()], &out.data[early], 1e-2);
+            // (the correction of the aliased static is read at 19.15 s,
+            // halfway into the padding, after the reflection)
+            assert_close(&half.data[early.clone()], &out.data[early], 2e-2);
         }
     }
 }
 
 #[test]
 fn attenuation_and_band_change_the_traces() {
-    let causal = run(&crust(), &Params::default());
+    let base = Params {
+        xleng: XLENG,
+        ..Params::default()
+    };
+    let causal = run(&crust(), &base);
     let acausal = run(
         &crust(),
         &Params {
             causal_q: false,
-            ..Params::default()
+            ..base.clone()
         },
     );
     let band = run(
@@ -157,14 +195,13 @@ fn attenuation_and_band_change_the_traces() {
         &Params {
             max_frequency: Some(1.0),
             reference_frequency: 2.0,
-            ..Params::default()
+            ..base
         },
     );
     assert!(causal.data.iter().all(|v| v.is_finite()));
     assert_ne!(causal.data, acausal.data);
-    // the flat band: half the top of the computed band, the highest
-    // frequency of the FFT grid at or below twice the one requested
-    assert_eq!(band.max_frequency, 12.5 / 12.8);
+    // the flat band as requested, whatever the FFT grid
+    assert_eq!(band.max_frequency, 1.0);
     assert_ne!(causal.data, band.data);
     // with no reduction velocity each trace starts 5 % of its length
     // before its first P arrival
@@ -282,13 +319,13 @@ fn bad_requests_are_refused() {
         legacy_hspec96: true,
         ..p
     };
-    // a band without two frequencies above zero; a huge one is the Nyquist
-    // frequency if legacy
+    // a band below the frequency step of the longest padding; a huge one
+    // is the Nyquist frequency if legacy
     let band = |f| Params {
         max_frequency: Some(f),
         ..Params::default()
     };
-    refuse(&good, &band(0.1), &model, "at least two frequency steps");
+    refuse(&good, &band(1e-5), &model, "at least one frequency step");
     refuse(&good, &band(2.6), &model, "at most half the Nyquist");
     let nyquist = compute(&model, &good, &legacy(band(1e30))).unwrap();
     assert_eq!(nyquist.max_frequency, 5.0);
@@ -400,6 +437,44 @@ fn close_depths_are_continuous() {
                 (a - b).abs() <= 1e-2 * scale,
                 "{dz} m: static {b:e}, not {a:e}"
             );
+        }
+    }
+}
+
+/// Windows are padded to 128 periods of the band (`seis_greens::band`), so
+/// a short window holds what a long one does: 10 s windows (padded to
+/// 204.8 s) are within 0.5 % of each trace's peak of 256 s ones (409.6 s;
+/// 0.32 % at most, from the static correction, read at another time).
+/// Unpadded, they differed by 3 % at 10 and 20 km and by 174 % at 50 km,
+/// where the S coda reaches the window's end and wraps in.
+#[test]
+fn short_windows_match_long_ones() {
+    let distances = [10000.0, 20000.0, 50000.0];
+    let run = |n: usize| {
+        let req = Request {
+            source_depths: &[8000.0],
+            receiver_depths: &[0.0],
+            distances: &distances,
+            dt: 0.1,
+            n,
+            components: &Component::ALL,
+        };
+        let params = Params {
+            max_frequency: Some(1.0),
+            lead: Some(4.0),
+            ..Params::default()
+        };
+        compute(&crust(), &req, &params).unwrap()
+    };
+    let (short, long) = (run(101), run(2561));
+    assert_eq!((short.nfft, long.nfft), (2048, 4096));
+    assert_eq!(short.t0, long.t0);
+    let nc = Component::ALL.len();
+    for d in 0..distances.len() {
+        for c in 0..nc {
+            let a = &short.data[(d * nc + c) * 101..][..101];
+            let b = &long.data[(d * nc + c) * 2561..][..101];
+            assert_close(a, b, 0.005);
         }
     }
 }

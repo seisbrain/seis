@@ -283,7 +283,8 @@ def test_outputs_are_moved_and_strided_grids_work():
         )
     )
     np.testing.assert_array_equal(out["data"], same["data"])
-    assert type(out["nfft"]) is int and out["nfft"] == 16
+    # (16 samples padded to 128 periods of the default band, 1 Hz at 4 Hz)
+    assert type(out["nfft"]) is int and out["nfft"] == 512
 
 
 def test_binding_refuses_bad_arrays_and_sizes():
@@ -347,8 +348,11 @@ def _build(d: _Draws):
             lambda: [d.choice(COMPONENTS) for _ in range(d.integer(1, 2))],
             lambda: ["ZZZ"],
         ),
+        # (a short xleng: the FFT is padded to 128 periods of the band, and
+        # the automatic xleng follows it, which costs seconds a call)
         "params": d.rarely(
-            lambda: {}, lambda: d.choice([{"alp": d.value()}, {"top_boundary": "x"}])
+            lambda: {"xleng": 20000.0},
+            lambda: d.choice([{"alp": d.value()}, {"top_boundary": "x"}]),
         ),
     }
 

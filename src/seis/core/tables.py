@@ -1543,14 +1543,14 @@ def attach(tables: EventTables, results: Mapping[str, pd.DataFrame]) -> EventTab
 
 def _attach(tables: EventTables, new: dict) -> EventTables:
     """`attach()` of results already through `_normalize_results()`."""
-    known = pd.Index(tables.events["event_id"])
+    frames = tables._stored()  # read only: `_trusted()` copies them
+    known = pd.Index(frames["events"]["event_id"])
     known_set = set(known)
     for name, df in new.items():
         unknown_events = ~isin(df["event_id"], known_set)
         if unknown_events.any():
             bad = df.loc[unknown_events, "event_id"].unique()[:5].tolist()
             raise ValueError(f"{name} results for unknown events {bad}")
-    frames = tables.as_dict()
     events = given = frames["events"]
     notes = new.get("events")
     if notes is not None and len(notes):

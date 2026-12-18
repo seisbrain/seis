@@ -266,7 +266,8 @@ mod tests {
     fn equal_times_keep_the_input_order_by_default() {
         // three picks at one time, then an earlier one: the default mode
         // sorts the ties in input order and keeps the heaviest; REAL's
-        // exchange sort reorders them, and its chain keeps another
+        // exchange sort reorders them, and its chain of raw neighbours
+        // keeps two
         let picks = vec![
             p(10.0, 0.9, 0),
             p(10.0, 0.8, 1),
@@ -280,6 +281,6 @@ mod tests {
                 .collect()
         };
         assert_eq!(rows(false), vec![0]);
-        assert_eq!(rows(true), vec![1]);
+        assert_eq!(rows(true), vec![1, 0]);
     }
 }

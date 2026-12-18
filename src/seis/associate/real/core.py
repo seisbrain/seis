@@ -287,7 +287,9 @@ def _as_index(x, name: str) -> np.ndarray:
         )
     if not ok:
         raise ValueError(f"{name} must hold integers (of int64's range)")
-    return as_1d(a, np.int64, name)
+    out = as_1d(a, np.int64, name)
+    assert out is not None
+    return out
 
 
 def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -775,10 +777,10 @@ def _gaps(event: np.ndarray, azimuth: np.ndarray, n: int) -> np.ndarray:
     gaps = np.full(n, 360.0)
     order = np.lexsort((azimuth, event))
     event, azimuth = event[order], azimuth[order]
-    starts = np.flatnonzero(np.r_[True, event[1:] != event[:-1]]) if len(event) else []
-    for begin, end in zip(starts, [*starts[1:], len(event)], strict=True):
-        a = azimuth[begin:end]
-        gaps[event[begin]] = np.diff(np.append(a, a[0] + 360.0)).max()
+    bounds = np.flatnonzero(np.diff(event)) + 1
+    for e, a in zip(np.split(event, bounds), np.split(azimuth, bounds), strict=True):
+        if len(a):
+            gaps[e[0]] = np.diff(np.append(a, a[0] + 360.0)).max()
     return gaps
 
 

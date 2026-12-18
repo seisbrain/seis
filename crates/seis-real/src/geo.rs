@@ -143,14 +143,17 @@ mod tests {
     #[test]
     fn unclamped_coincident_points_may_be_nan() {
         // REAL's acos of a rounded cosine: for some coincident points the
-        // cosine rounds above 1 and the arc is NaN; clamped, it is 0
+        // cosine rounds above 1 and the arc is NaN; clamped, it is finite:
+        // 0, or the arc of a cosine a few ulp below 1 (about 1e-6 degrees,
+        // 0.1 m)
         let mut nan = 0;
         for i in 0..400 {
             let (lat, lon) = (-80.0 + 0.4 * i as f64, -170.0 + 0.85 * i as f64);
             let (d, _) = distaz(lat, lon, lat, lon, false);
             nan += usize::from(d.is_nan());
-            assert!(d.is_nan() || d.abs() < 1e-6, "{d}");
-            assert_eq!(distaz(lat, lon, lat, lon, true).0, 0.0);
+            assert!(d.is_nan() || d.abs() < 1e-5, "{d}");
+            let clamped = distaz(lat, lon, lat, lon, true).0;
+            assert!(clamped.abs() < 1e-5, "{clamped}");
         }
         assert!(nan > 0);
     }

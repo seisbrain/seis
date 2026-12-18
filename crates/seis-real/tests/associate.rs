@@ -543,20 +543,20 @@ fn longitudes_wrap_across_the_antimeridian() {
     }
 }
 
-/// A 4 × 4 network 0.03 degrees across with one noise-free event, and a
-/// straight-ray table from 0 to `reach` degrees (steps of 0.005) and 0 to
-/// 10 km.
+/// A 6 × 6 network 0.1 degrees across with one shallow noise-free event
+/// at its centre, and a straight-ray table from 0 to `reach` degrees
+/// (steps of 0.005) and 0 to 10 km.
 fn compact(reach: f64) -> (Case, Model) {
-    let stations: Vec<Station> = (0..16)
+    let stations: Vec<Station> = (0..36)
         .map(|i| Station {
-            latitude: 42.735 + 0.01 * (i / 4) as f64,
-            longitude: 13.235 + 0.01 * (i % 4) as f64,
+            latitude: 42.70 + 0.02 * (i / 6) as f64,
+            longitude: 13.20 + 0.02 * (i % 6) as f64,
             elevation: 0.0,
             network: "XX".into(),
             code: format!("C{i}"),
         })
         .collect();
-    let (lat, lon, dep, t0) = (42.75, 13.25, 4.0, 30.0);
+    let (lat, lon, dep, t0) = (42.75, 13.25, 1.0, 30.0);
     let mut picks = Vec::new();
     for (k, s) in stations.iter().enumerate() {
         let (d, _) = distaz(s.latitude, s.longitude, lat, lon, true);
@@ -600,7 +600,7 @@ fn compact(reach: f64) -> (Case, Model) {
 fn short_tables_keep_their_reach() {
     // REAL's cutoff is 0.05 degrees inside its table (REAL.c:316): a table
     // of 0.04 degrees leaves none and REAL finds nothing; the default mode
-    // counts the stations the table reaches
+    // counts the stations the table reaches (the inner 16)
     let (case, table) = compact(0.04);
     let c = |legacy| Config {
         search_radius: Some(0.01),

@@ -7,6 +7,19 @@
   --gd-link-color: var(--seis-ink);
   --gd-accent-blue: var(--seis-accent);
 }
+/* Light theme: soft cool greys instead of great-docs' near-white #fcfeff,
+   which is glaring on a large screen. The page, sidebar and navbar share one
+   grey so they read as one surface; figures stay on #fcfeff as framed
+   panels. Dark mode sets these variables again, so none of them leaks into
+   it. great-docs' light rules read only --gd-bg-primary and the border; the
+   rules after "Light theme: the parts" below apply the rest. */
+:root {
+  --gd-bg-primary: #f1f3f5;
+  --gd-sidebar-bg: #f1f3f5;
+  --gd-bg-secondary: #e8ebee;
+  --gd-code-bg: #e9ecef;
+  --gd-border-color: #d8dde2;
+}
 html.quarto-dark,
 body.quarto-dark {
   --seis-ink: #e6e9ec;
@@ -112,6 +125,28 @@ body.quarto-dark :not(pre) > code { color: #d7dde3; }
 
 /* Figures from executed cells shrink to the column on phones */
 .cell-output-display img { max-width: 100%; height: auto; }
+/* The benchmark figures are transparent (docs/benchmarks/_plots.py); their
+   program colours are checked against #fcfeff, so the light figures sit on
+   it, as framed panels */
+body:not(.quarto-dark) .cell-output-display img { background: #fcfeff; border: 1px solid var(--gd-border-color); border-radius: 6px; }
+
+/* Light theme: the parts Quarto paints white itself, and the navbar, which
+   great-docs.yml's navbar_color sets with !important */
+body:not(.quarto-dark) #quarto-header .navbar,
+body:not(.quarto-dark) nav.quarto-secondary-nav { background: var(--gd-bg-primary) !important; }
+body:not(.quarto-dark) #quarto-sidebar { background-color: var(--gd-sidebar-bg); }
+body:not(.quarto-dark) :is(.nav-footer, #quarto-appendix.default) { background-color: transparent; }
+/* Code blocks: a hairline, and a fill no darker than #eef1f2, where Quarto's
+   syntax colours keep 4.5:1 */
+body:not(.quarto-dark) div.sourceCode { background-color: #eef1f2; border-color: var(--gd-border-color); }
+body:not(.quarto-dark) :not(pre) > code { background-color: var(--gd-code-bg); }
+/* Bootstrap's muted #6c757d is 4.2:1 on the grey; great-docs' #666 is 5.2:1 */
+body:not(.quarto-dark) :is(details > summary, .nav-page a, .nav-footer-contents, .gd-cta-desc) { color: var(--gd-text-muted); }
+/* Contrast on the grey: Bootstrap's teal DOI links (2.2:1) take the link
+   style, and two hard-coded API signature colours darken to 5:1 */
+.csl-entry a { color: var(--seis-ink); text-decoration-color: var(--seis-accent); }
+body:not(.quarto-dark) .doc-signature pre.pythonsignature span.dt { color: #0a6e96; }
+body:not(.quarto-dark) .doc-signature pre.pythonsignature span.op { color: #b34100; }
 
 /* A program card for a step that is not available yet: no link, no hover */
 .seis-programs .seis-coming { border-style: dashed; opacity: .65; box-shadow: none; transform: none; cursor: default; }

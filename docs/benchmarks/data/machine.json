@@ -548,6 +548,47 @@
         "C compiler": "GNU 15.3.0",
         "Fortran compiler": "GNU 15.3.0"
       }
+    },
+    "taup": {
+      "date": "2026-12-17T20:26:10+00:00",
+      "quick": false,
+      "load_start": 14.92,
+      "load_end": 1.0,
+      "under_load": true,
+      "commit": "7995bf8552fcc2ea84309a99ab5e52960f043e47",
+      "dirty": false,
+      "package": "seis",
+      "version": "0.1.0",
+      "machine": {
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "physical_cores": 8,
+        "logical_cpus": 16,
+        "memory_gb": 31,
+        "os": "Linux 7.0"
+      },
+      "software": {
+        "Python": "3.14.0",
+        "seis": "0.1.0",
+        "NumPy": "2.5.5",
+        "SciPy": "1.18.1",
+        "ObsPy": "1.5.2",
+        "pandas": "3.1.2",
+        "xarray": "2026.12.0",
+        "PyOcto": "0.2.2",
+        "FilterPicker": "1.1.0",
+        "SourceSpec": "1.8",
+        "Rust": "1.100.1",
+        "Hypoinverse": null,
+        "HASH": null,
+        "GrowClust": null,
+        "NonLinLoc": null,
+        "hypoDD": null,
+        "ph2dt": null,
+        "SeisDvv.jl": null,
+        "Julia": "1.10.10",
+        "C compiler": "GNU 13.3.0",
+        "Fortran compiler": null
+      }
     }
   }
 }

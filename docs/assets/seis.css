@@ -291,3 +291,10 @@ body.quarto-dark .sidebar-filter-container {
 .seis-study-toc { margin: 0 0 1rem; font-size: .9rem; }
 .seis-study-toc summary { cursor: pointer; color: var(--gd-text-muted); }
 .seis-study-toc ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+/* A list of sections, as in the sidebars: no underline until hovered
+   ("ul li a" to outrank the one link style above) */
+#quarto-document-content .seis-study-toc ul li a { text-decoration: none; }
+#quarto-document-content .seis-study-toc ul li a:hover { text-decoration: underline; }
+/* great-docs' muted text is the body colour in dark mode: these lines take
+   the studies' muted grey there (6.1:1 on the page) */
+:is(html.quarto-dark, body.quarto-dark) :is(.seis-study-meta, .seis-study-toc summary) { color: #999999; }

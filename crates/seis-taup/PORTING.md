@@ -85,6 +85,7 @@ Each entry gives the original location, the change, the reason and the tests tha
 - `bullen_depth_for`'s fallback for layers thicker than 5 km with `check=False` assigns NaN through chained indexing (`temp_depth[mask2][small_layer] = np.nan`), which changes a copy, and its test `linear < 0 | np.isnan(linear) | ...` binds `|` before `<`; both have no effect, and the rewrite reproduces the effective behaviour (linear interpolation).
 - `create_from_vlayer` sets the bottom depth of the last layer to 1 km when the model's S velocity at the centre is 0; that S layer is in a fluid and is never used. The rewrite computes the slowness as given. Test: `tests/taup/test_taup_reference.py::test_obspy_fluid_inner_core`.
 - Arrivals of equal time keep ObsPy's order: phases sorted by name, then by time with a stable sort.
+- Pierce points take each branch's distance and time from its sampled rays, interpolated with the ratio of the phase's samples (`calc_pierce_from_arrival`), so near a turn just below an extra depth they can step back a little. SKKP at 85.16 degrees from 800 km in iasp91 with extra depths at 5927.88 and 5067.13 km has two more arrivals (p 124.9 s/rad besides 128.36), in ObsPy too, and one of them steps back 0.03 degrees and 0.08 s under 5067.13 km. Reproduced; ray paths run forward. Test: `tests/taup/test_taup_paths.py::test_pierce_points_step_back_as_obspy`.
 
 ## References
 

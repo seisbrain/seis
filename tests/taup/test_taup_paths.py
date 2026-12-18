@@ -235,6 +235,24 @@ def test_obspy_pierce_add_depth(models):
     assert abs(pierce[3]["dist"] - 0.051) < 2e-3
 
 
+def test_pierce_points_step_back_as_obspy(obspy_models, models):
+    """Pierce points are interpolated between the model's sampled rays, so
+    near a turn just below an extra depth they can step back a little, as
+    in ObsPy: SKKP at 85.16 degrees from 800 km with extra depths in the
+    inner and outer core (found by the ``pierce_points`` fuzz target) has
+    two more arrivals in both, one stepping back 0.03 degrees and 0.08 s
+    under the depth at 5067.13 km."""
+    extra = [5927.882352941177, 5067.1290150301365]
+    args = (800.0, 85.16365300984208, ["SKKP"])
+    ours = models["iasp91"].get_pierce_points(*args, add_depth=extra)
+    theirs = _quiet(obspy_models["iasp91"].get_pierce_points, *args, add_depth=extra)
+    assert len(ours) == len(theirs) == 3
+    for a, b in zip(ours, theirs, strict=True):
+        _assert_points(a.pierce, b.pierce, a.name)
+    back = [np.diff(a.pierce["dist"]).min() for a in ours]
+    assert -1e-3 < min(back) < 0 and sum(x < 0 for x in back) == 1
+
+
 def test_added_depths_are_no_discontinuities(obspy_models, models):
     """Deviation 15: with a pierce depth at 410 km in PREM, P410s still
     converts at PREM's 400 km, as without it and as in TauP Java; ObsPy

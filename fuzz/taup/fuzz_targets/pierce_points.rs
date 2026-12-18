@@ -1,6 +1,10 @@
 //! Fuzzed queries of `pierce_points_by`, as `pierce_points_arrays` makes them, with fuzzed extra depths:
 //! an error or finite points, by query and arrival, each ray from the
-//! source and forward in distance and time, never a panic.
+//! source, never a panic. Pierce points are interpolated between the
+//! model's sampled rays, so they need not run forward: near a turn just
+//! below an extra depth they can step back a little, as in ObsPy
+//! (`tests/taup/test_taup_paths.py::test_pierce_points_step_back_as_obspy`);
+//! ray paths do run forward (`ray_paths`).
 #![no_main]
 
 mod common;
@@ -48,9 +52,5 @@ fn check(out: seis_taup::Result<seis_taup::Paths>, n: usize, radius: f64) {
             assert!(x.time.is_finite() && x.dist.is_finite() && x.ray_param.is_finite());
             assert!((0.0..=radius).contains(&x.depth));
         }
-        assert!(
-            pts.windows(2)
-                .all(|w| w[1].dist >= w[0].dist && w[1].time >= w[0].time)
-        );
     }
 }

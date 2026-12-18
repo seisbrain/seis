@@ -26,6 +26,7 @@ PROGRAMS = (
     "pick",
     "polarity",
     "octo",
+    "real",
     "hypoinverse",
     "nonlinloc",
     "growclust",

@@ -127,9 +127,11 @@ class TestAssociate:
         lost = pk.iloc[:1].copy()
         lost["station"] = "NOPE"
         both = pd.concat([pk, extra, lost], ignore_index=True)
-        with pytest.warns(real.PickSkippedWarning, match="AMP"):
-            with pytest.warns(real.MissingStationWarning, match="NOPE"):
-                ev = real.associate(both, ds.inventory, (VP, VS))
+        with (
+            pytest.warns(real.PickSkippedWarning, match="AMP"),
+            pytest.warns(real.MissingStationWarning, match="NOPE"),
+        ):
+            ev = real.associate(both, ds.inventory, (VP, VS))
         assert len(ev.events) == 6
         assert issubclass(real.PickSkippedWarning, real.RealWarning)
 
@@ -216,12 +218,14 @@ class TestTables:
                         "time": [150.0, 150.0],
                     }
                 ),
-            ],  # fmt: skip
+            ],
             ignore_index=True,
         )
-        with pytest.warns(real.MissingStationWarning):
-            with pytest.warns(real.PickSkippedWarning):
-                events, _ = real.associate_tables(bad, st, (VP, VS), **FAST)
+        with (
+            pytest.warns(real.MissingStationWarning),
+            pytest.warns(real.PickSkippedWarning),
+        ):
+            events, _ = real.associate_tables(bad, st, (VP, VS), **FAST)
         assert len(events) == 6
 
     def test_no_picks(self, table_case):

@@ -1,0 +1,71 @@
+---
+title: "About REAL"
+---
+
+Background on `seis.associate.real`; to use it, see [REAL](../user-guide/real.qmd).
+
+## Based on
+
+`seis.associate.real` is seis's port of REAL, the Rapid Earthquake Association and Location of Miao Zhang, William Ellsworth and Gregory Beroza [@zhang2019real]: the C program `REAL.c` of `github.com/Dal-mzhang/REAL` at commit `6435ace` (2022, its usage string calls it the August 2021 version), vendored in `vendor/real`. Its defaults are the settings for machine-learning picks of LOC-FLOW [@zhang2022locflow], the workflow that runs REAL after PhaseNet.
+
+## Method
+
+REAL works in degrees of arc at 111.19 km, km and s; seis converts at its boundary. Station $k$ is at epicentral distance $\Delta_k$ (degrees) from a trial node and has elevation $h_k$ (km). The predicted time of a phase is
+
+$$
+T_k = \tau(\Delta_k, z) + h_k / v_s,
+$$
+
+where $\tau$ is the travel time from depth $z$ (straight rays at the model's velocities, or the nearest node of a table plus the first-order terms $(\Delta - \Delta_0)\,\partial\tau/\partial\Delta + (z - z_0)\,\partial\tau/\partial z$ from its ray parameter and vertical slowness) and $v_s$ the surface velocity of the phase.
+
+**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`grid_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`). Of a station's picks of one phase closer than a window, the heavier is kept.
+
+**Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `search_center`), down to `max_depth`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `association_cutoff_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
+
+$$
+\sigma = \sqrt{\frac{1}{n-1}\sum_k \big(t_{0,k} - \tilde t_0\big)^2}
+$$
+
+of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and the distance weight $W = \sum_k \cos\!\big(\pi \Delta_k / (3\Delta_c)\big)$. The node with the most picks, then the smallest $\sigma$, is a candidate event if it passes the thresholds: `n_p_picks`, `n_s_picks`, `n_picks` and `n_p_and_s_picks`, $\sigma \le$ `std0`, its azimuthal gap at most `max_gap`, and, for events with at most `rnps` times `n_picks` picks, $W \ge$ `rweig` times their number. The picks within $\pm$`drt`$\,w_P/2$ of its predicted P times then initiate no more searches.
+
+**Selection.** Of candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), the one with the larger $W$ is kept (with $W$ within 1, the smaller $\sigma$). Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its nearest station is farther than `nxd`$\,\Delta_c$; picks whose travel times (P scaled by 1.731) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
+
+**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `sanum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). Trial $i$ steps by $T_i\,\big[(1 + 1/T_i)^{|2u-1|} - 1\big]$ times the box's half-width, signed by $u - 1/2$, for a uniform deviate $u$ at temperature $T_i = $ `sacoef`$^{\,i}$; a trial is kept if it lowers the distance-weighted root-mean-square residual.
+
+## How it was made
+
+The Rust crate `seis-real` translates `REAL.c`: the grid search, the selection and the relocation, in REAL's units and arithmetic order. The distance and azimuth were written from Bullen's formulas and the relocation's random numbers from Ingber's generating distribution, not from REAL's code. Nodes are scored and events collected and relocated in parallel, each event with its own random stream, so results are identical for any number of threads and on every run. `seis.associate.real` adds the three layers on seis's tables in SI units, `io` for REAL's files and `compat` for its command line.
+
+## Validation
+
+The original, built from `vendor/real`, is the differential oracle (`pytest --oracle` and `SEIS_ORACLE=1 cargo test`). With `legacy_real=True`, the association agrees with REAL's to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The same events with the same picks in the same order were found on:
+
+- REAL's demo day (central Italy, 2016-10-14, 60 stations, 85,292 STA/LTA picks): all 895 events of the day, and one-hour slices by default;
+- an hour of the demo's PhaseNet picks with LOC-FLOW's settings;
+- REAL's `demo_syn` catalog with its homogeneous and layered models;
+- synthetic networks with noise, false picks, elevations, fixed centres and events 6 s apart.
+
+REAL seeds its relocation from the clock, so the refined locations are compared statistically: inside the same search box, with a root-mean-square residual at most 0.01 s above REAL's for at least 95% of the events. Without the original, the crate's tests compare the default mode with the legacy one (at least 99% of the legacy events found) and noise-free synthetic events with their truth (epicentres within 0.5 km, depths within 1 km).
+
+## Differences from the original
+
+- **Fixed accidents, reproduced by `legacy_real=True`.** Table rows are read by their coordinates; REAL's row index assumes rows from distance 0, while its own table script writes them from one step out, so REAL reads the node one step farther. The latest P pick initiates a search (REAL's loop stops before it). Windows are not clamped and scans miss no pick at a bound. The initiating pick is always used up. Among equal nodes the first is taken, and sorts carry every field of an event or pick. Picks are not skipped while others are deleted, and picks are compared by station and phase, not by the bytes after the end of their codes.
+- **The relocation is reproducible** and its trial draws are bounded; REAL's is seeded from the clock inside a parallel loop and redraws without limit.
+- **No limits** of 500 stations, 20000 picks a station and phase, one month of picks or 20000 table lines; inputs are checked, with clear errors.
+- **One origin per event**, the refined one; the grid node is in `associate_arrays` only.
+- **No magnitudes** (REAL's preliminary ML from pick amplitudes): use `seis.source`. No resolution file.
+- **Absolute times and calendar dates**, where REAL writes day 32 past the end of a month.
+- **Stations** are network, station and location codes (REAL's network and station); the default `latitude_center` is the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator), and the default `search_radius` twice the median nearest-station distance.
+
+The full list, with the original lines and the tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-real/PORTING.md).
+
+## Licence and attribution
+
+REAL is © 2019 Miao Zhang, MIT licence. The port is distributed with seis under the GPL-3.0; the MIT notice is kept in the crate's `LICENSE-REAL` and in the header of its `lib.rs`. VELEST, which REAL's repository also holds, is a separate program and is not used.
+
+## Limits
+
+- Layered velocity models need a travel-time table; until seis's TauP is available, build it with REAL's own `taup_tt.py` and read it with `seis.associate.real.io.read_travel_time_table`.
+- The cost is the number of P picks times the grid nodes times the stations: keep `search_radius` near the station spacing and the grid coarse.
+
+## References

@@ -220,7 +220,9 @@ def _arc(lat1, lon1, lat2, lon2):
 @pytest.mark.parametrize("layered", [False, True], ids=["homomodel", "layermodel"])
 def test_demo_syn(tmp_path, layered):
     pickdir, truth = _demo_syn_picks(tmp_path / "pk")
-    options = dict(D="2016/10/14", R="0.1/20/0.02/2/5", V="6.2/3.3", S="3/2/5/2/0.5/0.0/1.5")
+    options = dict(
+        D="2016/10/14", R="0.1/20/0.02/2/5", V="6.2/3.3", S="3/2/5/2/0.5/0.0/1.5"
+    )
     ttime = None
     if layered:
         options["G"] = "1.4/20/0.01/1"
@@ -247,7 +249,8 @@ def test_api_legacy_matches_real(tmp_path):
             "network": rows["network"].to_numpy(),
             "station": rows["station"].to_numpy(),
             "phase_hint": pk["phase"].to_numpy(),
-            "time": day + np.round(pk["time"].to_numpy() * 1e9).astype("timedelta64[ns]"),
+            "time": day
+            + np.round(pk["time"].to_numpy() * 1e9).astype("timedelta64[ns]"),
         }
     )
     rio.write_picks(table, tmp_path / "picks", date="2016-10-14")
@@ -263,7 +266,10 @@ def test_api_legacy_matches_real(tmp_path):
     back = rio.read_picks(tmp_path / "picks", st, date="2016-10-14")
     stations_m = st.assign(code=st["station"], elevation=0.0)
     events, _ = real.associate_tables(
-        back.assign(station=back["network"] + "." + back["station"] + ".", phase=back["phase_hint"]),
+        back.assign(
+            station=back["network"] + "." + back["station"] + ".",
+            phase=back["phase_hint"],
+        ),
         stations_m,
         (VP, VS),
         search_radius=0.15 * 111_190.0,

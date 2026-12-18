@@ -1,0 +1,97 @@
+---
+title: "REAL"
+---
+
+REAL (Rapid Earthquake Association and Location) groups the P and S picks of a continuous pick stream into events: from each P pick it scans a grid of trial hypocentres around the pick's station, keeps the node that gathers the most picks within windows of their predicted times, and refines the location by simulated annealing [@zhang2019real]. Its defaults are those of LOC-FLOW for machine-learning picks [@zhang2022locflow]. Background, validation and licence: [About REAL](../about/real.qmd).
+
+## Associate a pick table
+
+```{python}
+import seis.associate.real as real
+import seis.locate.hypoinverse as hypo
+from seis import core, examples
+from seis.core.velocity import layered_model
+
+model = layered_model([0.0], [6000.0], [3500.0])  # constant velocities (m/s)
+ds = examples.make_synthetic(model=model)
+picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
+events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
+print(len(events.events), len(events.picks))  # 6 192
+located = hypo.locate(events, ds.inventory, model)
+cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
+```
+
+- **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`), and optionally `probability`, the pick weight (a picker's probability; default 1). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
+- **Result:** always event tables (`seis.core.EventTables`), one event per association, with a preferred origin (REAL's refined location, method `real`), its picks and arrivals, ready for any locator or relocator. Each pick keeps its `resource_id`, to join back to the input rows.
+- **Other layers:** `associate_tables` takes a station table (id, latitude, longitude, elevation) and returns REAL's events and assignments; `associate_arrays` takes arrays and returns everything REAL computes, the grid node of each event too.
+- **Units:** m, m/s and s throughout, degrees for positions and angles; REAL's own units and options are in `seis.associate.real.compat` ([below](#run-real-command-lines)).
+
+## Choose a velocity model
+
+| `velocity_model` | Travel times |
+|---|---|
+| `(vp, vs)` pair (m/s), or a 1D model with constant velocities | straight rays |
+| `real.travel_time_table(...)` | a table of times and their derivatives, read at its nearest node with first-order corrections |
+| `real.io.read_travel_time_table(path)` | REAL's own table file (`ttdb.txt`, e.g. from REAL's `taup_tt.py`); give `vp0` and `vs0`, the velocities of the windows |
+
+Layered models raise a `ValueError` for now: their tables need a ray tracer, which comes with seis's TauP. Until then, build a table with REAL's own script and read it:
+
+```python
+table = real.io.read_travel_time_table("ttdb.txt")
+events = real.associate(picks, inventory, table, vp0=6200.0, vs0=3300.0)
+```
+
+## Set the main options
+
+Options left `None` take `seis.associate.real.DEFAULTS`; lengths in m, times in s.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `search_radius`, `grid_spacing` | from the stations; a fifth of the radius | Half-width and spacing of the grid around the initiating station (m along the surface). |
+| `max_depth`, `depth_spacing` | 20000, 2000 | Depth range and spacing of the grid (m below sea level). |
+| `n_p_picks`, `n_s_picks`, `n_picks`, `n_p_and_s_picks` | 3, 2, 8, 2 | Fewest P picks, S picks, picks and stations with both of an event. |
+| `std0` | 0.5 | Largest spread of the origin times the picks imply (s). |
+| `min_interevent_time` | 0 (at least `nrt` S windows) | Of candidates closer in time, the one with more distance-weighted picks is kept (s). |
+| `association_cutoff_distance`, `max_gap` | the stations' extent, 360 | Farthest station counted (m) and largest azimuthal gap (degrees). |
+| `drt`, `nrt`, `nxd`, `rsel`, `dtps` | 0, 1.2, 0.5, 4, 0.1 | REAL's ratios and S−P minimum, as in LOC-FLOW for machine-learning picks. |
+| `seed` | 0 | Seed of the relocation, which is reproducible. |
+
+The grid is the costly part: its size is `(2·search_radius/grid_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `grid_spacing` coarse; the relocation refines within two grid steps. For REAL's original STA/LTA settings, raise the thresholds (`n_picks=12`, `n_p_and_s_picks=3`, `dtps=0.2`, `drt=0.25`, `nrt=1`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
+
+## Run REAL command lines {#run-real-command-lines}
+
+LOC-FLOW and REAL scripts that call REAL with its options and files run them through `compat.run`, which writes REAL's four output files:
+
+```python
+from seis.associate.real import compat
+
+compat.run("station.dat", "pickdir", "ttdb.txt",
+           D="2016/10/14/42.75", R="0.1/20/0.04/2/5", G="1.4/20/0.01/1",
+           S="3/2/12/3/0.5/0.2/1/0.25/0.2/4", V="6.2/3.3", directory="out")
+```
+
+The options are REAL's strings in REAL's units, read as REAL reads them; the association is REAL's exactly (`legacy_real=True`). `catalog_sel.txt` and `phase_sel.txt` hold the grid locations, `hypolocSA.dat` and `hypophase.dat` the refined ones (the input of HypoDD's ph2dt). seis does not compute REAL's magnitudes: use `seis.source`.
+
+## Read and write REAL's files
+
+`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks, `read_travel_time_table`) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`, `write_travel_time_table`), all in SI units with times as `datetime64`.
+
+## Coming from REAL
+
+| REAL | `seis.associate.real` |
+|---|---|
+| `-R` rx/rh/dx/dh/tint/gap/GCarc0/latref0/lonref0 (degrees, km, s) | `search_radius`, `max_depth`, `grid_spacing`, `depth_spacing`, `min_interevent_time`, `max_gap`, `association_cutoff_distance`, `search_center` (m, degrees) |
+| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model=(vp, vs)` (m/s); `vp0`, `vs0`, `surface_p_velocity`, `surface_s_velocity`, `use_elevation` |
+| `-S` np0/ns0/nps0/npsboth0/std0/dtps/nrt/drt/nxd/rsel | `n_p_picks`, `n_s_picks`, `n_picks`, `n_p_and_s_picks`, `std0`, `dtps`, `nrt`, `drt`, `nxd`, `rsel` |
+| `-D` year/month/day/latitude | absolute pick times; `latitude_center` (default the stations' mean latitude) |
+| `-G` and `ttdb.txt` | a travel-time table Dataset (`travel_time_table`, `io.read_travel_time_table`) |
+| one pick file per station and phase, s after midnight | a pick table with datetimes; `probability` is the weight |
+| stations by network and station | stations by network, station and location |
+| relocation seeded from the clock | reproducible relocation (`seed`) |
+| table rows one step out, the last P pick never initiates, picks skipped while deleting | fixed; `legacy_real=True` reproduces REAL exactly |
+| magnitude from pick amplitudes | `seis.source` |
+| at most 500 stations and 20000 picks a station; one month of picks | no limits |
+
+Details: [About REAL](../about/real.qmd).
+
+## References

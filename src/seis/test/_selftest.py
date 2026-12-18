@@ -471,6 +471,38 @@ def _check_octo(data: _Data) -> str:
     return f"{len(picks)} picks into {len(out.events)} events, each as the truth"
 
 
+def _check_real(data: _Data) -> str:
+    import seis.associate.real as real
+    from seis import core, examples
+    from seis.core.velocity import layered_model
+
+    # REAL takes constant velocities: the example's events in a half-space
+    ex = examples.make_synthetic(model=layered_model([0.0], [6000.0], [3500.0]))
+    picks = core.to_tables(ex.catalog).picks
+    out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
+
+    def groups(table):
+        """The pick ids of each event, as a set of sets."""
+        table = table.dropna(subset=["event_id"])
+        by_event = table.groupby("event_id")["resource_id"]
+        return {frozenset(ids) for _, ids in by_event}
+
+    _expect(
+        groups(out.picks) == groups(picks),
+        "the picks are not grouped as their true events",
+    )
+    origins = out.origins.set_index("event_id")
+    # each found event under the id of the true event whose picks it holds
+    true_event = picks.set_index("resource_id")["event_id"]
+    first = (
+        out.picks.dropna(subset=["event_id"]).groupby("event_id")["resource_id"].first()
+    )
+    origins.index = true_event.loc[first.loc[origins.index]].to_numpy()
+    errors = _location_errors(origins, ex.truth)
+    _expect(errors.max() < 1000.0, f"an event {errors.max():.0f} m from the truth")
+    return f"{len(out.events)} events as the truth, max error {errors.max():.0f} m"
+
+
 def _check_hypoinverse(data: _Data) -> str:
     origins = _preferred(data.located)
     errors = _location_errors(origins, data.example.truth)
@@ -609,6 +641,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("polarity", _check_polarity),
     ("SeisBench conversions", _check_seisbench),
     ("Octo association", _check_octo),
+    ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),
     ("NonLinLoc location", _check_nonlinloc),
     ("GrowClust relocation", _check_growclust),

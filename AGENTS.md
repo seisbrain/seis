@@ -11,7 +11,7 @@ The public namespaces, by task:
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
 | `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` runs SeisBench's models |
-| `seis.associate` | phase association: `seis.associate.octo` |
+| `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
@@ -34,6 +34,7 @@ The programs:
 | Pickers (FilterPicker, ObsPy triggers) | `crates/seis-pick` | `seis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
 | SeisBench pickers | none (Python) | `seis.pick.seisbench` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with torch, installed locally for tests |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
+| REAL (GitHub master 6435ace) | `crates/seis-real` | `seis.associate.real` | `vendor/real` (C, MIT); demo picks fetched by `scripts/build_reference.sh` |
 | Waveform processing (ObsPy `Trace`/`Stream` methods) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
 | Source parameters and magnitudes (SourceSpec method, Wood-Anderson ML, peak ground motion) | `crates/seis-source` | `seis.source` | not vendored: SourceSpec 1.8 (reference; CeCILL-2.1), PyPI `sourcespec==1.8` installed locally for tests; ObsPy 1.5.2 (LGPL-3.0) for Wood-Anderson and ML |
 
@@ -122,6 +123,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
 | `seis.source.hash` | `import seis.source.hash as hash` |
 | `seis.associate.octo` | `import seis.associate.octo as octo` |
+| `seis.associate.real` | `import seis.associate.real as real` |
 | `seis.pick` | `from seis import pick` |
 | `seis.waveform` | `import seis.waveform as wf` |
 | `seis.inventory` | `from seis import inventory` |

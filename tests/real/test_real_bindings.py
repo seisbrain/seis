@@ -3,6 +3,7 @@ copy, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 
@@ -355,10 +356,8 @@ def test_fuzz_parsers(text):
         R.parse_hypoloc,
         R.parse_hypophase,
     ):
-        try:
+        with contextlib.suppress(ValueError):
             parse(text)
-        except ValueError:
-            pass
 
 
 DETERMINISM = """

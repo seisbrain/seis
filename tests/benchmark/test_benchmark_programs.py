@@ -32,6 +32,7 @@ SMALL = {
     "pick": (1, {"NPTS": 60_000}),
     "polarity": (10, {}),
     "octo": (5, {}),
+    "real": (3, {}),
     "hypoinverse": (3, {}),
     "nonlinloc": (3, {}),
     "growclust": (8, {}),
@@ -162,6 +163,21 @@ def test_original_side_of_octo(monkeypatch, cache, case):
     check_rows(measure(mod, case, size, "original", threads=2))
 
 
+def test_original_side_of_real(monkeypatch, cache):
+    """REAL's files are written untimed, and REAL runs on them with the
+    search seis runs."""
+    mod, size = small(monkeypatch, "real")
+    record = Recorder()
+    monkeypatch.setattr(mod.reference, "run", record)
+    got = measure(mod, "associate", size, "original", threads=2)
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
+    (station, pickdir), kwargs = record.calls[0]
+    assert station.is_file() and len(list(pickdir.iterdir())) == 2 * 16
+    assert kwargs["D"].endswith("/40.0") and kwargs["threads"] == 2
+    assert kwargs["R"] == "0.1/20.0/0.02/2.0/0/360/1.0"
+    assert kwargs["V"] == "6.0/3.5" and kwargs["S"] == "3/2/8/2/0.5/0.1/1.2/0.0/0.5/4.0"
+
+
 def test_original_side_of_filterpicker(monkeypatch, cache):
     mod, size = small(monkeypatch, "pick")
     record = Recorder(result=[])
@@ -233,6 +249,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("nonlinloc", ["Vel2Grid", "Grid2Time", "NLLoc"]),
         ("growclust", ["growclust"]),
         ("hypodd", ["ph2dt", "hypoDD"]),
+        ("real", ["REAL"]),
     ],
 )
 def test_missing_reference_programs(monkeypatch, tmp_path, name, binaries):

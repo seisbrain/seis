@@ -40,6 +40,7 @@ REQUIRED = {
     "polarity",
     "SeisBench conversions",
     "Octo association",
+    "REAL association",
     "Hypoinverse location",
     "NonLinLoc location",
     "GrowClust relocation",

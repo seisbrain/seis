@@ -258,7 +258,7 @@ def test_bad_arrays():
         run(data, lambda a, b: g[a : b + 1], n_points=3, chunk_points=1)
     with pytest.raises(ValueError, match="failed"):
         run(data, lambda a, b: 1 / 0, n_points=3)
-    with pytest.raises(TypeError, match="unknown"):
+    with pytest.raises(TypeError, match="unexpected keyword"):
         _isola.check_params(colour="red")
     _isola.check_params(mode="full", seed=3)
 

@@ -4,7 +4,9 @@
 # the oracle tests of seis.source.isola (never shipped in wheels):
 # isola_nocova (the inversion without a data covariance), isola_gr_xyz
 # (Green's functions) and isola_elemse (elementary seismograms).
-# isola_cova needs Intel MKL and is not built.
+# isola_cova needs Intel MKL and is not built. The release's Event20 example
+# (records, elementary seismograms and results) is downloaded too, for the
+# same tests, which find it under _deps/isola_event20-src.
 include(FetchContent)
 
 set(SEIS_ISOLA_URL
@@ -19,6 +21,18 @@ FetchContent_Declare(isola_upstream
   DOWNLOAD_NAME ISOLA-BaBoo_FORTRAN_2024.zip
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(isola_upstream)
+
+set(SEIS_ISOLA_EXAMPLE_URL
+  "https://zenodo.org/api/records/16745285/files/EXAMPLE_Event20.zip/content"
+  CACHE STRING "The Event20 example of ISOLA-BaBoo 2024")
+set(SEIS_ISOLA_EXAMPLE_MD5 "4f2bf4e6443d7a3ff1b667ef2b00734f"
+  CACHE STRING "Expected MD5 of the Event20 example (Zenodo's checksum)")
+FetchContent_Declare(isola_event20
+  URL ${SEIS_ISOLA_EXAMPLE_URL}
+  URL_HASH MD5=${SEIS_ISOLA_EXAMPLE_MD5}
+  DOWNLOAD_NAME EXAMPLE_Event20.zip
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(isola_event20)
 set(ISO ${isola_upstream_SOURCE_DIR})
 
 # Build from copies: without the release's compiled module files (*.mod,

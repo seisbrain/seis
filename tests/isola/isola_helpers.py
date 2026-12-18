@@ -64,7 +64,8 @@ QUICK = dict(
 
 @functools.cache
 def store():
-    """A hspec96 store of `MODEL` at the stations' distances."""
+    """A hspec96 store of `MODEL` at the stations' distances, and 1.5 km
+    nearer and farther (for trial grids)."""
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
 
@@ -74,7 +75,7 @@ def store():
     return greens.hspec96.compute(
         MODEL,
         source_depths=DEPTHS,
-        distances=np.unique(dist),
+        distances=np.unique(np.r_[dist, dist.min() - 1500.0, dist.max() + 1500.0]),
         sampling_rate=RATE,
         duration=150.0,
     )

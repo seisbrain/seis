@@ -10,9 +10,9 @@ REAL (Rapid Earthquake Association and Location) groups the P and S picks of a c
 import seis.associate.real as real
 import seis.locate.hypoinverse as hypo
 from seis import core, examples
-from seis.core.velocity import layered_model
+from seis.core import velocity
 
-model = layered_model([0.0], [6000.0], [3500.0])  # constant velocities (m/s)
+model = velocity.layered_model([0.0], [6000.0], [3500.0])  # constant velocities (m/s)
 ds = examples.make_synthetic(model=model)
 picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
 events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
@@ -31,7 +31,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `velocity_model` | Travel times |
 |---|---|
 | `(vp, vs)` pair (m/s), or a 1D model with constant velocities | straight rays |
-| `real.travel_time_table(...)` | a table of times and their derivatives, read at its nearest node with first-order corrections |
+| `real.travel_time_table(...)` | a table of times and their derivatives (constant velocities for now), read at its nearest node with first-order corrections |
 | `real.io.read_travel_time_table(path)` | REAL's own table file (`ttdb.txt`, e.g. from REAL's `taup_tt.py`); give `vp0` and `vs0`, the velocities of the windows |
 
 Layered models raise a `ValueError` for now: their tables need a ray tracer, which comes with seis's TauP. Until then, build a table with REAL's own script and read it:

@@ -474,10 +474,11 @@ def _check_octo(data: _Data) -> str:
 def _check_real(data: _Data) -> str:
     import seis.associate.real as real
     from seis import core, examples
-    from seis.core.velocity import layered_model
+    from seis.core import velocity
 
     # REAL takes constant velocities: the example's events in a half-space
-    ex = examples.make_synthetic(model=layered_model([0.0], [6000.0], [3500.0]))
+    half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
+    ex = examples.make_synthetic(model=half_space)
     picks = core.to_tables(ex.catalog).picks
     out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
 

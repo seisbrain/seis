@@ -21,7 +21,7 @@ from seis import core
 from seis.associate.real import io as rio
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
-from seis.core.velocity import layered_model
+from seis.core import velocity
 from seis.examples import make_synthetic
 
 TITLE = "REAL"
@@ -44,7 +44,7 @@ def missing() -> str | None:
 
 
 def _dataset(size):
-    model = layered_model([0.0], [VP], [VS])
+    model = velocity.layered_model([0.0], [VP], [VS])
     return make_synthetic(n_events=size, model=model, pick_noise=0.01, seed=3)
 
 

@@ -18,7 +18,7 @@ $$
 
 where $\tau$ is the travel time from depth $z$ (straight rays at the model's velocities, or the nearest node of a table plus the first-order terms $(\Delta - \Delta_0)\,\partial\tau/\partial\Delta + (z - z_0)\,\partial\tau/\partial z$ from its ray parameter and vertical slowness) and $v_s$ the surface velocity of the phase.
 
-**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`grid_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`). Of a station's picks of one phase closer than a window, the heavier is kept.
+**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`grid_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`). A station's picks of one phase are sorted by time and thinned: of two consecutive picks closer than the window, the later replaces the earlier only if its weight is larger.
 
 **Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `search_center`), down to `max_depth`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `association_cutoff_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
 
@@ -28,9 +28,15 @@ $$
 
 of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and the distance weight $W = \sum_k \cos\!\big(\pi \Delta_k / (3\Delta_c)\big)$. The node with the most picks, then the smallest $\sigma$, is a candidate event if it passes the thresholds: `n_p_picks`, `n_s_picks`, `n_picks` and `n_p_and_s_picks`, $\sigma \le$ `std0`, its azimuthal gap at most `max_gap`, and, for events with at most `rnps` times `n_picks` picks, $W \ge$ `rweig` times their number. The picks within $\pm$`drt`$\,w_P/2$ of its predicted P times then initiate no more searches.
 
-**Selection.** Of candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), the one with the larger $W$ is kept (with $W$ within 1, the smaller $\sigma$). Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its nearest station is farther than `nxd`$\,\Delta_c$; picks whose travel times (P scaled by 1.731) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
+**Selection.** Of two candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its nearest station is farther than `nxd`$\,\Delta_c$; picks whose travel times (P scaled by 1.731) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
 
-**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `sanum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). Trial $i$ steps by $T_i\,\big[(1 + 1/T_i)^{|2u-1|} - 1\big]$ times the box's half-width, signed by $u - 1/2$, for a uniform deviate $u$ at temperature $T_i = $ `sacoef`$^{\,i}$; a trial is kept if it lowers the distance-weighted root-mean-square residual.
+**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `sanum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `sacoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range and
+
+$$
+y = \operatorname{sgn}\big(u - \tfrac12\big)\, T_i \Big[\big(1 + 1/T_i\big)^{|2u-1|} - 1\Big] \in [-1, 1]
+$$
+
+is Ingber's generating distribution; a move outside the range is drawn again (up to 1000 times, then clamped). A trial is kept if it lowers the root-mean-square residual weighted by the distance weights.
 
 ## How it was made
 
@@ -40,7 +46,7 @@ The Rust crate `seis-real` translates `REAL.c`: the grid search, the selection a
 
 The original, built from `vendor/real`, is the differential oracle (`pytest --oracle` and `SEIS_ORACLE=1 cargo test`). With `legacy_real=True`, the association agrees with REAL's to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The same events with the same picks in the same order were found on:
 
-- REAL's demo day (central Italy, 2016-10-14, 60 stations, 85,292 STA/LTA picks): all 895 events of the day, and one-hour slices by default;
+- REAL's demo day (central Italy, 2016-10-14, 60 stations, 85,289 STA/LTA picks): all 895 events of the day, and one-hour slices by default;
 - an hour of the demo's PhaseNet picks with LOC-FLOW's settings;
 - REAL's `demo_syn` catalog with its homogeneous and layered models;
 - synthetic networks with noise, false picks, elevations, fixed centres and events 6 s apart.

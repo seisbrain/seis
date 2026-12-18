@@ -1008,7 +1008,13 @@ class TestMappingInput:
         own = T.EventTables(events=events)
         events.loc[0, "event_id"] = "changed"
         assert own.events["event_id"].tolist() == before["events"]["event_id"].tolist()
-        assert isinstance(T.EventTables.picks, T._Table)
+        # an assigned frame is copied too: editing it later does not reach
+        picks = t.picks
+        t.picks = picks
+        picks.loc[picks.index[0], "station"] = "LATER"
+        assert t.picks["station"].iloc[0] == before["picks"]["station"].iloc[0]
+        # the frames are held where pickles of earlier versions keep them
+        assert set(vars(t)) >= set(T.TABLES)
 
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):
@@ -3131,13 +3137,17 @@ def test_relink_with_random_sharing(rnd):
 
 
 def test_copies_and_attached_tables_own_their_frames():
+    """A copy (``copy()``, ``copy.copy``, `attach()`) holds frames of its
+    own: assigning one of its tables leaves the original as it was."""
     t = T.EventTables(picks=pd.DataFrame({"event_id": ["e"], "time": [0.0]}))
     new = T.attach(t, {})
-    for other in (t.copy(), new):
-        for name, frame in other.as_dict().items():
-            assert frame is not getattr(t, name)
-        other.picks.loc[0, "station"] = "CHANGED"
-        other.events["extra"] = 1
+    for other in (t.copy(), new, copy.copy(t)):
+        picks = other.picks
+        picks.loc[0, "station"] = "CHANGED"
+        other.picks = picks
+        other.events = other.events.assign(extra=1)
+        assert other.picks["station"].tolist() == ["CHANGED"]
+        assert "extra" in other.events
     assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events
 
 

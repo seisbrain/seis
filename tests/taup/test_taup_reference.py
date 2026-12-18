@@ -13,9 +13,10 @@ Tolerances:
   or relative 1e-4. On other machines (the linux-aarch64 CI runner) ObsPy's
   arithmetic differs in the last bits, so brentq, which stops within
   0.1 s/rad of the ray parameter (ObsPy's tolerance), can stop at another
-  one (measured: 2e-7 relative, 1.3e-6 degrees); times are stationary in
-  the ray parameter and still agree to 1e-7 s, while ray parameters are
-  allowed 1e-5 relative and angles 0.01 degrees.
+  one (measured: 2e-7 relative, 1.3e-6 degrees, and 1.6e-5 s for S in a
+  two-layer planet, where the time is less flat in the ray parameter).
+  There the tests allow ObsPy's own tolerances, 1e-3 s and relative 1e-4,
+  and 0.01 degrees.
 - TauP Java's printed output: rounded to 0.01 s, 0.001 s/deg and 0.01
   degrees, and computed by TauP Java's own model build: ObsPy's test
   tolerances (0.02 s, 0.02 s/deg, 0.2 degrees).
@@ -44,7 +45,8 @@ from seis.taup.compat import TauPyModel
 
 DATA = Path(obspy.taup.__file__).parent / "tests" / "data"
 SAME_ARITHMETIC = platform.machine().lower() in ("x86_64", "amd64")
-RAY_PARAM_RTOL = 1e-8 if SAME_ARITHMETIC else 1e-5
+TIME_TOL = 1e-7 if SAME_ARITHMETIC else 1e-3
+RAY_PARAM_RTOL = 1e-8 if SAME_ARITHMETIC else 1e-4
 ANGLE_TOL = 1e-6 if SAME_ARITHMETIC else 1e-2
 JAVA = DATA / "TauP_test_data"
 
@@ -101,7 +103,7 @@ def _assert_same(ours, theirs, where):
     for name in a:
         for x, y in zip(a[name], b[name], strict=True):
             assert x.purist_name == y.purist_name, where
-            assert abs(x.time - y.time) <= 1e-7, (where, name, x.time, y.time)
+            assert abs(x.time - y.time) <= TIME_TOL, (where, name, x.time, y.time)
             rp = (x.ray_param, y.ray_param)
             assert math.isclose(*rp, rel_tol=RAY_PARAM_RTOL, abs_tol=1e-9), (where, rp)
             assert abs(x.takeoff_angle - y.takeoff_angle) <= ANGLE_TOL, (where, name)
@@ -156,7 +158,7 @@ def test_obspy_dense_first_arrivals():
             for j, z in enumerate(depths):
                 deg = math.degrees(d / 6371000.0)
                 ref = _quiet(theirs.get_travel_times, z / 1000.0, deg, [group])
-                assert abs(t.time.values[i, j] - ref[0].time) <= 1e-7
+                assert abs(t.time.values[i, j] - ref[0].time) <= TIME_TOL
                 assert (
                     abs(t.takeoff_angle.values[i, j] - ref[0].takeoff_angle)
                     <= ANGLE_TOL

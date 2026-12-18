@@ -1273,6 +1273,9 @@ def test_standard_deviation_at_levels_that_state_no_interval():
         warnings.simplefilter("error")
         got = standard_deviation([0.1, 0.1, -0.1, np.nan], edge)
     np.testing.assert_array_equal(got, [np.inf, np.inf, np.inf, np.nan])
+    # a negative value that underflows to 0 stays negative (an error)
+    tiny = np.nextafter(0.0, -np.inf)
+    assert standard_deviation(tiny, 99.0) == tiny < 0
     # the levels just inside the edges still convert
     near = standard_deviation([0.1, 0.1], [99.9999999999999, 1e-10])
     assert np.isfinite(near).all() and near[0] < 0.1 < near[1]

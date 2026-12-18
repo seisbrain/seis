@@ -59,6 +59,9 @@ def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
     factor[known] = quantiles[where]
     usable = factor > 0.0
     sigma = value / np.where(usable, factor, 1.0)
+    # a value that underflows to 0 keeps its sign: a negative one (an error)
+    # must stay negative
+    sigma = np.where(sigma == 0.0, value, sigma)
     return np.where(usable | np.isnan(value), sigma, np.inf)
 
 

@@ -173,7 +173,8 @@ class EventTables:
     for HypoDD's 1.96 sigma, 50 for GrowClust's bootstrap median absolute
     deviations of depth and time (the half-width of the central half; its
     horizontal one, a quadrature sum of two, has none). A program that needs a
-    standard deviation (HASH) divides a value by the Gaussian half-width of
+    standard deviation (HASH; NonLinLoc and polarity analysis for pick
+    times) divides a value by the Gaussian half-width of
     its level (1.96 at 95%, 0.6745 at 50%) and takes a value without a
     level as one standard deviation.
     seis's own fields (named above) are not in QuakeML:

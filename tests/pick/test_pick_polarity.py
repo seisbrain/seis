@@ -166,25 +166,51 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     """A pick's uncertainty at a confidence level is taken as one standard
     deviation (``"pugh"``'s sigma), as HASH takes it: 0.0392 s at 95 % is
     0.02 s; at a one-sigma level as catalogs round it, or without one, it
-    is used as it is. Before, the level was ignored."""
-    st_ = stream_of(1.0, -1.0)
+    is used as it is; at a level that states no interval it is invalid.
+    Before, the level was ignored."""
+    q95, q50 = 1.959963984540054, 0.6744897501960817
+    st_ = stream_of(1.0, -1.0, 1.0, -1.0, 1.0)
     picks = pd.concat(
-        [picks_table([T0 + 20.0]).assign(station=chr(65 + k)) for k in range(2)],
+        [picks_table([T0 + 20.0]).assign(station=s) for s in "ABCDE"],
         ignore_index=True,
     )
 
-    def p_up(**columns):
-        return pick.polarity(st_, picks.assign(**columns))["p_up"].to_numpy()
+    def p_up(table, **columns):
+        return pick.polarity(st_, table.assign(**columns))["p_up"].to_numpy()
 
-    sigma = p_up(uncertainty=0.02)
-    for level, quantile in [(95.0, 1.959963984540054), (50.0, 0.6744897501960817)]:
-        got = p_up(uncertainty=0.02 * quantile, confidence_level=level)
+    two = picks.iloc[:2]
+    sigma = p_up(two, uncertainty=0.02)
+    for level, quantile in [(95.0, q95), (50.0, q50)]:
+        got = p_up(two, uncertainty=0.02 * quantile, confidence_level=level)
         np.testing.assert_allclose(got, sigma, rtol=1e-12)
-        assert not np.allclose(p_up(uncertainty=0.02 * quantile), sigma)
+        # unconverted, the 95 % half-width is too wide for most picks
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", pick.PickUncertaintyWarning)
+            assert not np.allclose(p_up(two, uncertainty=0.02 * quantile), sigma)
     for level in (68.27, np.nan):
         np.testing.assert_array_equal(
-            p_up(uncertainty=0.02, confidence_level=level), sigma
+            p_up(two, uncertainty=0.02, confidence_level=level), sigma
         )
+    # mixed rows: each pick keeps its own level through the skipped ones (an
+    # S pick, a station without a trace), and an unusable level leaves its
+    # pick unchanged
+    mixed = picks.assign(
+        uncertainty=[0.02 * q95, 0.02, 0.02, 0.02, 0.02],
+        confidence_level=pd.array([95.0, None, 95.0, 95.0, 1e2 - 1e-14]),
+    )
+    mixed.loc[2, "phase_hint"] = "S"
+    mixed.loc[3, "station"] = "Z"
+    with pytest.warns(pick.PickSkippedWarning) as record:
+        out = pick.polarity(st_, mixed)
+    skipped = [str(w.message) for w in record]
+    assert any("not P picks" in m and "XX.C." in m for m in skipped)
+    assert any("no vertical" in m and "XX.Z." in m for m in skipped)
+    assert any(
+        "uncertainty negative or infinite" in m and "XX.E." in m for m in skipped
+    )
+    np.testing.assert_allclose(out["p_up"].to_numpy()[:2], sigma, rtol=1e-12)
+    assert out["p_up"].iloc[2:].isna().all()
+    assert out["polarity"].tolist()[2:] == ["", "", ""]
 
 
 def test_pick_uncertainty_replaces_wide_catalog_uncertainties():

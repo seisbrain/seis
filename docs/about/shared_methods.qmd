@@ -56,7 +56,7 @@ $$
 \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
 $$
 
-where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty.
+where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. A level within about $10^{-14}$ % of 0 or 100, whose quantile is 0 or infinite in double precision, makes the uncertainty infinite, and so invalid. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
 
 ## First-arrival travel time in a 1D model
 

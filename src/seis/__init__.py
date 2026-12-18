@@ -62,6 +62,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "locate",
         "pick",
         "source",
+        "taup",
         "test",
         "waveform",
     ),

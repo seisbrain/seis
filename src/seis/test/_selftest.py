@@ -431,6 +431,22 @@ def _check_seisbench(data: _Data) -> str:
     return f"{len(picks)} picks and {len(detections)} detection converted"
 
 
+def _check_taup(data: _Data) -> str:
+    from seis import taup
+
+    distance = np.radians(30.0) * 6371000.0  # 30 degrees on iasp91's sphere
+    out = taup.travel_times_arrays(
+        [10000.0], [distance], phases=["P", "S"], velocity_model="iasp91"
+    )
+    names = out["phase"].to_pylist()
+    _expect(names == ["P", "S"], f"arrivals {names}, not P and S")
+    # ObsPy 1.5.2's obspy.taup, iasp91, 10 km deep, 30 degrees
+    truth = np.array([368.7345094089297, 667.6449043197421])
+    off = float(np.abs(out["time"] - truth).max())
+    _expect(off < 1e-6, f"P and S {off:.1e} s from ObsPy's")
+    return f"iasp91 P and S at 30 degrees within {off:.0e} s of ObsPy's"
+
+
 def _check_octo(data: _Data) -> str:
     import seis.associate.octo as octo
     from seis import core
@@ -590,6 +606,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("FilterPicker", _check_filterpicker),
     ("polarity", _check_polarity),
     ("SeisBench conversions", _check_seisbench),
+    ("TauP travel times", _check_taup),
     ("Octo association", _check_octo),
     ("Hypoinverse location", _check_hypoinverse),
     ("NonLinLoc location", _check_nonlinloc),

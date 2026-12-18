@@ -83,6 +83,9 @@ user_guide:
   - section: Files
     contents:
       - io.qmd
+  - section: Travel times
+    contents:
+      - taup.qmd
   - section: Picking
     contents:
       - pick.qmd
@@ -131,6 +134,9 @@ sections:
       - section: Files
         contents:
           - io.qmd
+      - section: Travel times
+        contents:
+          - taup.qmd
       - section: Picking
         contents:
           - pick.qmd
@@ -264,6 +270,34 @@ reference:
         - io.quakeml.write_quakeml
         - io.grid.read_grid
         - io.grid.write_grid
+    - title: Travel times
+      desc: Travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
+      contents:
+        - taup.travel_times
+        - taup.travel_times_arrays
+        - taup.travel_time_table
+        - taup.travel_time_grids
+        - taup.is_profile
+        - taup.DEFAULTS
+        - taup.LIMITS
+        - taup.MODELS
+        - taup.PROFILE_DIM
+        - taup.TaupWarning
+        - taup.PhaseSkippedWarning
+        - taup.EventSkippedWarning
+        - taup.DepthClampedWarning
+    - subtitle: TauP files
+      desc: TauP's model files, read as written into a profile of points.
+      contents:
+        - taup.io.read_nd
+        - taup.io.read_tvel
+    - subtitle: ObsPy's interface
+      desc: ObsPy's TauPyModel, Arrivals and Arrival, in ObsPy's units (km, degrees), so that ObsPy code runs unchanged.
+      contents:
+        - taup.compat.TauPyModel
+        - taup.compat.Arrivals
+        - taup.compat.Arrival
+        - taup.compat.SeismicPhase
     - title: Picking
       desc: Characteristic functions, triggers and pickers on ObsPy streams.
       contents:

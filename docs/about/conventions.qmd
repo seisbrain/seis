@@ -13,7 +13,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Length: distance, depth, elevation, x, y, location error | m | keywords and `DEFAULTS`, catalogs and event tables, `_tables` and `_arrays` inputs and outputs, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_distance=120000.0)` | |
 | Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(st, "classic", sta=0.5, lta=10.0)` | |
 | Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
-| Slowness | s/m | keywords and arrays | | |
+| Slowness, ray parameter | s/m (a ray parameter at the model's surface: TauP's s/rad divided by its radius) | keywords and arrays, `seis.taup`'s `ray_parameter` | | `seis.taup.travel_times_arrays` |
 | Density | kg/m³ | keywords | `source.fit_spectra(..., density=2700.0)` | |
 | Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
 | Energy | J | radiated energy | | `seis.source.energy_magnitude` |
@@ -62,6 +62,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | GrowClust with a velocity model | stations at a common datum, `datum` (m above sea level) | `depth` below sea level; the depth axis of its travel-time tables is below `datum` |
 | HypoDD | receivers below the model top are raised to it | `depth` below sea level |
 | `seis.greens` | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
+| `seis.taup` | the model's surface at `datum` (m above sea level; with `None`, each station's ground) in `travel_times` and `travel_time_grids`; `travel_times_arrays` and `travel_time_table` take depths below the model's surface | event `depth` below sea level; a source's model depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)`; a grid's depth axis is below sea level, from `−datum` |
 
 ## Angles
 
@@ -69,9 +70,9 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 |---|---|---|---|---|
 | Azimuth | degrees clockwise from north, from the source (or point 1) toward the receiver (or point 2); in [0, 360) where seis computes it, as given where the user gave it; `gps2dist_azimuth`'s back azimuth is in [0, 360], as ObsPy's | arrivals' `azimuth`, keywords, arrays | a station due east is at 90 | `seis.core.geo.gps2dist_azimuth` |
 | Back azimuth | the azimuth from the receiver toward the source | `rotate("NE->RT", back_azimuth=...)`, picks' `backazimuth` | | `seis.core.geo.gps2dist_azimuth` |
-| Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
+| Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays, `seis.taup` | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
 | Takeoff azimuth | the azimuth in which the ray leaves the source, where it differs from the geographic one (3D models) | arrivals' `takeoff_azimuth` | | `seis.locate.nonlinloc.locate` |
-| Incidence angle | degrees from the vertical at the receiver: 0 for a ray arriving straight up from below, as TauP's | no seis function returns one yet | | |
+| Incidence angle | degrees from the vertical at the receiver: 0 for a ray arriving straight up from below, as TauP's | `seis.taup`'s `incidence_angle` | a ray arriving from straight below: 0 | `seis.taup.travel_times_arrays` |
 | Strike, dip, rake | Aki & Richards: strike clockwise from north in [0, 360), the fault dipping to the right of the strike direction (right-hand rule), dip in [0, 90] from the horizontal, rake in (-180, 180] from the strike direction in the fault plane, positive for the hanging wall moving up | focal mechanisms' nodal planes (`strike_1`, `dip_1`, `rake_1`, ...), keywords | strike 30, dip 60, rake 90: a thrust | `seis.examples.double_couple_tensor` |
 | Principal axes | azimuth (as above) and plunge (degrees down from the horizontal) of each axis, in the order T, P, N, as QuakeML's `PrincipalAxes` | focal mechanisms' `t_azimuth`, `t_plunge`, `t_length`, `p_...`, `n_...` | | |
 | Error ellipse axes | azimuth and dip (degrees down from the horizontal) of each axis | locators' `error_axis_azimuth`, `error_axis_dip` | | `seis.locate.hypoinverse.locate_arrays` |

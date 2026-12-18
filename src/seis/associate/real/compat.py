@@ -311,7 +311,7 @@ def run(
         raise ValueError("give the travel-time table ttime and -G together")
     d, r, v, s = (_scan(f, x) for f, x in (("D", D), ("R", R), ("V", V), ("S", S)))
     settings = _settings(d, r, s, v)
-    if G is None:
+    if G is None or ttime is None:
         model = (v[0], v[1])
     else:
         g = _scan("G", G)

@@ -56,7 +56,7 @@ def run(
     dict
         The text of each file of `FILES`, by name.
     """
-    args = [f"-D{D}", f"-R{R}"]
+    args: list[str | os.PathLike] = [f"-D{D}", f"-R{R}"]
     if G is not None:
         args.append(f"-G{G}")
     args += [f"-S{S}", f"-V{V}", Path(station).absolute(), Path(pickdir).absolute()]

@@ -397,7 +397,9 @@ def test_a_fluid_layer_on_top():
         (dict(duration=1e308), "more than the limit"),
         (dict(duration=0.0), "duration must be positive"),
         (dict(distances=[20000.0, 10000.0]), "distances must increase"),
-        (dict(max_frequency=1e-5), "at least one frequency step"),
+        # (its lead of a period starts the windows long before the origin,
+        # and they settle too late; `arrays` reaches the frequency step)
+        (dict(max_frequency=1e-5), "needs an FFT of more than"),
         (dict(distances=[]), "non-empty"),
         (dict(source_depths=[np.nan]), "source_depths must be finite"),
         (dict(distances=[0.0, 1000.0]), "distances must be finite and > 0"),

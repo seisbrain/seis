@@ -46,8 +46,8 @@ pub use model::TauModel;
 pub use phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, RAY_PARAM_TOL, SeismicPhase};
 pub use slowness::{Sampling, SlownessModel};
 pub use travel::{
-    BUILTIN, FirstArrivals, MAX_EXTRA_DEPTHS, Model, Paths, Query, Row, TravelTimes, builtin,
-    first_arrivals, first_arrivals_by, phase_names, pierce_points_by, ray_paths_by, travel_times,
-    travel_times_by,
+    BUILTIN, FirstArrivals, MAX_EXTRA_DEPTHS, Model, Paths, Query, Row, SAME_DEPTH, SplitDepths,
+    TravelTimes, builtin, first_arrivals, first_arrivals_by, phase_names, pierce_points_by,
+    ray_paths_by, travel_times, travel_times_by,
 };
 pub use velocity::{Profile, VelocityModel, Wave, parse_nd, parse_tvel};

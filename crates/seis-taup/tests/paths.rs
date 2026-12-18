@@ -5,7 +5,7 @@
 
 use proptest::prelude::*;
 use seis_taup::{
-    Arrival, Model, PATH_RAY_PARAM_TOL, PathPoint, Paths, Query, TaupError, builtin,
+    Arrival, Model, PATH_RAY_PARAM_TOL, PathPoint, Paths, Query, SplitDepths, TaupError, builtin,
     pierce_points_by, ray_paths_by,
 };
 
@@ -255,6 +255,51 @@ fn too_many_points_are_an_error() {
     assert_eq!(e, TaupError::TooManyPoints(10_000));
 }
 
+/// Depths within 1e-6 km of a discontinuity are the discontinuity
+/// (deviation 20): the travel times, paths and pierce points of a source
+/// there have the same arrivals, and an extra depth there leaves no phase
+/// out (ObsPy fails on a source at 209.999999 km, loses P and pP from one
+/// at 210.0000005 km and P's pierce points with an extra depth there).
+#[test]
+fn depths_near_discontinuities_are_the_discontinuity() {
+    let m = builtin("iasp91").unwrap();
+    let phases = names(&["P", "pP", "S"]);
+    for (source, distance) in [
+        (10.0, 78.6),
+        (209.9999995, 78.6),
+        (209.999999, 50.0),
+        (210.0000005, 50.0),
+    ] {
+        let tt = seis_taup::travel_times(&m, &[source], &[0.0], &[distance], &phases).unwrap();
+        let at = |x: f64| if (x - 210.0).abs() < 1e-6 { 210.0 } else { x };
+        let exact =
+            seis_taup::travel_times(&m, &[at(source)], &[0.0], &[distance], &phases).unwrap();
+        assert_eq!(tt.rows, exact.rows);
+        let paths = ray_paths_by(&m, 1, query(source, 0.0, distance), &phases, usize::MAX).unwrap();
+        let extra = [210.0000005, 35.0000001];
+        let pierce = pierce_points_by(
+            &m,
+            1,
+            query(source, 0.0, distance),
+            &phases,
+            &extra,
+            usize::MAX,
+        )
+        .unwrap();
+        for p in [&paths, &pierce] {
+            assert!(p.arrivals.skipped.is_empty(), "{:?}", p.arrivals.skipped);
+            let got: Vec<_> = (0..p.arrivals.rows.len()).map(|i| phase(p, i)).collect();
+            let want: Vec<_> = tt.rows.iter().map(|r| tt.names[r.phase].as_str()).collect();
+            assert_eq!(got, want, "source {source} at {distance}");
+        }
+        for i in 0..pierce.arrivals.rows.len() {
+            let pts = points(&pierce, i);
+            assert_eq!(pts[0].depth, at(source));
+            assert!(pts.iter().any(|x| x.depth == 210.0) || at(source) == 210.0);
+        }
+    }
+}
+
 /// Depths within 1e-6 km of each other are one when the model is split
 /// (deviation 20; ObsPy and the split fail on "TauBranch not compatible
 /// with slowness sampling"), and more than `MAX_EXTRA_DEPTHS` extra depths
@@ -286,10 +331,30 @@ fn nearly_equal_split_depths_are_one() {
     let p = pierce(&m, 0.0, 0.0, 27.0, &["P"], &[1.0, 1.0000000001]);
     let q = pierce(&m, 0.0, 0.0, 27.0, &["P"], &[1.0]);
     assert_eq!(p, q);
-    let (r, kept) = m
+    let split = m
         .split_depths(1.0, 1.0 + 1e-7, &[2.0, 1.0 + 5e-7, 2.0 + 1e-9, 3.0])
         .unwrap();
-    assert_eq!((r, kept), (1.0, vec![2.0, 3.0]));
+    assert_eq!(
+        split,
+        SplitDepths {
+            source: 1.0,
+            receiver: 1.0,
+            extra: vec![2.0, 3.0]
+        }
+    );
+    // depths within 1e-6 km of a discontinuity (iasp91's 210 km, 35 km,
+    // the surface) are the discontinuity
+    let split = m
+        .split_depths(209.9999995, 1e-9, &[210.0000005, 35.0000001, 100.0])
+        .unwrap();
+    assert_eq!(
+        split,
+        SplitDepths {
+            source: 210.0,
+            receiver: 0.0,
+            extra: vec![35.0, 100.0]
+        }
+    );
     let many: Vec<f64> = (0..=seis_taup::MAX_EXTRA_DEPTHS)
         .map(|k| 10.0 + k as f64)
         .collect();

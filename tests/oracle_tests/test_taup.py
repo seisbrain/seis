@@ -123,8 +123,8 @@ def _pairs(java, ours):
 def test_taup_java_pierce_points(model):
     """Pierce points at the model's discontinuities and two more depths,
     on a grid of source depths and distances. (TauP 2.1.1's ``TauP_Path``
-    is no oracle: its paths end up to 0.44 degrees short of the distance,
-    for P at 30 and 90 degrees from 10 km, while its pierce points agree
+    is no oracle: its paths end past the distance, at 30.35 and 90.43
+    degrees for P at 30 and 90 degrees from 10 km, while its pierce points agree
     with ObsPy's; the paths are compared with ObsPy in
     ``tests/taup/test_taup_paths.py``.)"""
     ours = TauPyModel(model)

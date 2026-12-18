@@ -28,7 +28,7 @@ use crate::common::{Addresses, Columns, array_arg, detach, functions, value_erro
 /// Largest number of queries of one call.
 const MAX_QUERIES: usize = 1 << 26;
 /// Largest number of path or pierce points of one call.
-const MAX_POINTS: usize = 1 << 24;
+const MAX_POINTS: usize = 1 << 21;
 
 /// Degrees of an arc of `metres` on a sphere of `radius_m` (as
 /// ``numpy.degrees``).
@@ -217,9 +217,9 @@ impl PyModel {
     /// ``get_ray_paths``): one row per point, from the source to the
     /// receiver. A dict of ``index`` (the query, int64), ``arrival`` (the
     /// arrival's number in the call, int64), ``phase``, ``purist_name``,
-    /// ``ray_parameter`` (the arrival's, s/m), ``distance`` (m along the
-    /// model's surface travelled from the source), ``depth`` (m) and
-    /// ``time`` (s from the source), ``arrival_purist_distance`` (m, one
+    /// ``ray_parameter`` (the arrival's, s/m), ``point_distance`` (m along
+    /// the model's surface travelled from the source), ``point_depth`` (m)
+    /// and ``point_time`` (s from the source), ``arrival_purist_distance`` (m, one
     /// per arrival) and ``skipped``.
     #[pyo3(signature = (source_depth, distance, receiver_depth, phases, _debug_input_addresses=false))]
     fn ray_paths<'py>(
@@ -246,7 +246,8 @@ impl PyModel {
     /// head or diffracted wave, as ObsPy's ``get_pierce_points``. The dict
     /// of ``ray_paths``; a point at one of the depths of its query
     /// (``source_depth``, ``receiver_depth``, ``extra_depths``) has that
-    /// depth exactly (the first of them, depths within 1 mm being one).
+    /// depth exactly (the first of them; depths within 1 mm of each other
+    /// or of a discontinuity are one).
     /// ``points_before``: the points earlier calls made toward the limit
     /// ``LIMITS["max_points"]`` of one result.
     #[pyo3(signature = (source_depth, distance, receiver_depth, phases, extra_depths, points_before=0, _debug_input_addresses=false))]
@@ -438,42 +439,49 @@ impl PyModel {
             } else {
                 seis_taup::ray_paths_by(&model, n, query, &phases, budget)
             }?;
+            // (a point within 1e-6 km of the query's depths, which the
+            // model is split at as one, has the first of them exactly)
             let rows = point_rows(&paths, radius, |k, depth| {
                 let q = query(k);
-                if depth == q.source_depth {
+                let near = |z: f64| (depth - z).abs() < seis_taup::SAME_DEPTH;
+                if near(q.source_depth) {
                     sd[k]
-                } else if depth == q.receiver_depth {
+                } else if near(q.receiver_depth) {
                     rd[k]
-                } else if let Some(j) = ed_km.iter().position(|&z| z == depth) {
+                } else if let Some(j) = ed_km.iter().position(|&z| near(z)) {
                     ed.as_ref().map_or(depth, |e| e[j])
                 } else {
                     m(depth)
                 }
             });
-            Ok::<_, TaupError>((paths, rows))
+            // (the points are in the rows now: free them before the text)
+            Ok::<_, TaupError>((paths.arrivals, rows))
         })?
         .map_err(error)?;
-        let tt = &paths.arrivals;
+        let tt = &paths;
         let row = |&r: &i64| &tt.rows[r as usize];
+        let c = Columns::new(py);
+        // (one text column at a time, to hold one list of names at once)
         let phase: Vec<&str> = rows
             .arrival
             .iter()
             .map(|r| tt.names[row(r).phase].as_str())
             .collect();
+        c.put_str("phase", &phase)?;
+        drop(phase);
         let purist: Vec<&str> = rows
             .arrival
             .iter()
             .map(|r| tt.purist_names[row(r).purist_name].as_str())
             .collect();
-        let c = Columns::new(py);
+        c.put_str("purist_name", &purist)?;
+        drop(purist);
         c.put("index", rows.index)?;
         c.put("arrival", rows.arrival)?;
-        c.put_str("phase", &phase)?;
-        c.put_str("purist_name", &purist)?;
         c.put("ray_parameter", rows.ray_parameter)?;
-        c.put("distance", rows.distance)?;
-        c.put("depth", rows.depth)?;
-        c.put("time", rows.time)?;
+        c.put("point_distance", rows.distance)?;
+        c.put("point_depth", rows.depth)?;
+        c.put("point_time", rows.time)?;
         let purist: Vec<f64> = tt.rows.iter().map(|r| r.purist_dist * radius).collect();
         c.put("arrival_purist_distance", purist)?;
         let out = c.into_dict();

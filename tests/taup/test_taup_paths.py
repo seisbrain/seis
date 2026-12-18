@@ -519,9 +519,9 @@ def test_arrays_in_si_units(models):
         "phase",
         "purist_name",
         "ray_parameter",
-        "distance",
-        "depth",
-        "time",
+        "point_distance",
+        "point_depth",
+        "point_time",
     ]
     assert r["index"].dtype == r["arrival"].dtype == np.int64
     assert pd.array(r["phase"], dtype="str").dtype == "str"
@@ -533,15 +533,18 @@ def test_arrays_in_si_units(models):
         a = models["iasp91"].get_ray_paths((10.0, 300.0)[k], 35.0, ["P", "S"])
         a = a[arrival - 2 * k]
         assert r["phase"][np.flatnonzero(rows)[0]].as_py() == a.name
-        np.testing.assert_allclose(r["distance"][rows], a.path["dist"] * R, rtol=1e-15)
         np.testing.assert_allclose(
-            r["depth"][rows], a.path["depth"] * 1000.0, rtol=1e-15
+            r["point_distance"][rows], a.path["dist"] * R, rtol=1e-15
         )
-        np.testing.assert_array_equal(r["time"][rows], a.path["time"])
+        np.testing.assert_allclose(
+            r["point_depth"][rows], a.path["depth"] * 1000.0, rtol=1e-15
+        )
+        np.testing.assert_array_equal(r["point_time"][rows], a.path["time"])
         assert r["ray_parameter"][rows] == pytest.approx(a.ray_param / R)
         # the source and receiver depths are exact
         assert (
-            r["depth"][rows][0] == (10000.0, 300000.0)[k] and r["depth"][rows][-1] == 0
+            r["point_depth"][rows][0] == (10000.0, 300000.0)[k]
+            and r["point_depth"][rows][-1] == 0
         )
     p = taup.pierce_points_arrays(
         10000.0,
@@ -551,14 +554,17 @@ def test_arrays_in_si_units(models):
         extra_depths=[300000.0, 5000.0],
     )
     assert list(p) == list(r)
-    assert np.count_nonzero(p["depth"] == 300000.0) == 2
-    assert np.count_nonzero(p["depth"] == 5000.0) == 1  # (only on the way up)
-    assert p["depth"][-1] == 1234.5
+    assert np.count_nonzero(p["point_depth"] == 300000.0) == 2
+    assert np.count_nonzero(p["point_depth"] == 5000.0) == 1  # (only on the way up)
+    assert p["point_depth"][-1] == 1234.5
     a = models["iasp91"].get_pierce_points(10.0, 35.0, ["P"], 1.2345, [300.0, 5.0])
-    np.testing.assert_allclose(p["distance"], a[0].pierce["dist"] * R, rtol=1e-15)
+    np.testing.assert_allclose(p["point_distance"], a[0].pierce["dist"] * R, rtol=1e-15)
     # no extra depths: the model's discontinuities only
     q = taup.pierce_points_arrays(10000.0, 35 * DEG, phases="P")
-    assert 300000.0 not in q["depth"] and len(q["depth"]) == len(p["depth"]) - 3
+    assert (
+        300000.0 not in q["point_depth"]
+        and len(q["point_depth"]) == len(p["point_depth"]) - 3
+    )
 
 
 def test_arrays_errors_and_warnings():
@@ -581,7 +587,7 @@ def test_arrays_errors_and_warnings():
         taup.pierce_points_arrays(10000.0, 10 * DEG, phases=["Pb", "P"])
     # no queries: no points
     empty = taup.pierce_points_arrays([], [], phases="P", extra_depths=1000.0)
-    assert len(empty["depth"]) == 0 and len(empty["phase"]) == 0
+    assert len(empty["point_depth"]) == 0 and len(empty["phase"]) == 0
 
 
 def test_paths_of_user_models():
@@ -589,9 +595,9 @@ def test_paths_of_user_models():
         5000.0, 100000.0, phases=["p", "P", "s"], velocity_model=CRUST
     )
     assert set(r["phase"].to_pylist()) == {"p", "P", "s"}
-    assert r["depth"].max() < 6371000.0 and r["distance"].max() == pytest.approx(
-        100000.0
-    )
+    assert r["point_depth"].max() < 6371000.0 and r[
+        "point_distance"
+    ].max() == pytest.approx(100000.0)
 
 
 # ---------------------------------------------------------------- catalogs
@@ -612,14 +618,14 @@ def test_ray_paths_of_a_catalog(synthetic):
         "phase",
         "purist_name",
         "ray_parameter",
-        "distance",
-        "depth",
-        "latitude",
-        "longitude",
-        "time",
-        "travel_time",
+        "point_distance",
+        "point_depth",
+        "point_latitude",
+        "point_longitude",
+        "point_time",
+        "point_travel_time",
     ]
-    assert df["time"].dtype == "datetime64[ns]" and df["phase"].dtype == "str"
+    assert df["point_time"].dtype == "datetime64[ns]" and df["phase"].dtype == "str"
     tt = taup.travel_times(cat, synthetic.inventory, CRUST, phases=["p", "P", "s"])
     assert df["arrival"].nunique() == len(tt) and df["arrival"].is_monotonic_increasing
     chans = core.station_table(synthetic.inventory).set_index("station")
@@ -627,16 +633,19 @@ def test_ray_paths_of_a_catalog(synthetic):
     for (event, station, _), rows in df.groupby(["event_id", "station", "arrival"]):
         o, s = origins.loc[event], chans.loc[station]
         first, last = rows.iloc[0], rows.iloc[-1]
-        assert (first["latitude"], first["longitude"]) == pytest.approx(
+        assert (first["point_latitude"], first["point_longitude"]) == pytest.approx(
             (o["latitude"], o["longitude"])
         )
-        assert (last["latitude"], last["longitude"]) == pytest.approx(
+        assert (last["point_latitude"], last["point_longitude"]) == pytest.approx(
             (s["latitude"], s["longitude"]), abs=1e-6
         )
         # the station's elevation is the model's top (datum None)
-        assert first["depth"] == o["depth"] and last["depth"] == -s["elevation"] + 0.0
-        assert rows["time"].iloc[0] == o["time"]
-        assert np.all(np.diff(rows["travel_time"]) >= 0)
+        assert (
+            first["point_depth"] == o["depth"]
+            and last["point_depth"] == -s["elevation"] + 0.0
+        )
+        assert rows["point_time"].iloc[0] == o["time"]
+        assert np.all(np.diff(rows["point_travel_time"]) >= 0)
     # each pair is ray_paths_arrays' path, with the depths below sea level
     rows = df[df["arrival"] == 0]
     row = tt.iloc[0]
@@ -652,10 +661,10 @@ def test_ray_paths_of_a_catalog(synthetic):
         velocity_model=CRUST,
     )
     np.testing.assert_allclose(
-        r["depth"][1:-1] - s["elevation"], rows["depth"].iloc[1:-1]
+        r["point_depth"][1:-1] - s["elevation"], rows["point_depth"].iloc[1:-1]
     )
-    np.testing.assert_array_equal(r["time"], rows["travel_time"])
-    np.testing.assert_array_equal(r["distance"], rows["distance"])
+    np.testing.assert_array_equal(r["point_time"], rows["point_travel_time"])
+    np.testing.assert_array_equal(r["point_distance"], rows["point_distance"])
 
 
 def _stations(synthetic, **columns):
@@ -683,8 +692,8 @@ def test_catalog_depths_below_sea_level(synthetic):
         for station, rows in df.groupby("station"):
             top = tops[station] if tops else datum
             height = {"S000": 1000.0, "S001": -3200.0}[station]
-            assert rows["depth"].iloc[0] == o["depth"]
-            assert rows["depth"].iloc[-1] == -height
+            assert rows["point_depth"].iloc[0] == o["depth"]
+            assert rows["point_depth"].iloc[-1] == -height
             r = taup.ray_paths_arrays(
                 o["depth"] + top,
                 _distance(cat, chans, station),
@@ -692,7 +701,9 @@ def test_catalog_depths_below_sea_level(synthetic):
                 phases="p",
                 velocity_model=CRUST,
             )
-            np.testing.assert_allclose(rows["depth"].iloc[1:-1], r["depth"][1:-1] - top)
+            np.testing.assert_allclose(
+                rows["point_depth"].iloc[1:-1], r["point_depth"][1:-1] - top
+            )
         p = taup.pierce_points(
             cat, chans, CRUST, phases="p", datum=datum, extra_depths=[-500.0, 4000.0]
         )
@@ -702,8 +713,8 @@ def test_catalog_depths_below_sea_level(synthetic):
             # model when the model's top is there (datum None), and above
             # its receiver otherwise: no ray of it crosses that depth
             crossed = station == "S000"
-            assert (-500.0 in rows["depth"].to_numpy()) == crossed
-            assert 4000.0 in rows["depth"].to_numpy()
+            assert (-500.0 in rows["point_depth"].to_numpy()) == crossed
+            assert 4000.0 in rows["point_depth"].to_numpy()
     with pytest.raises(ValueError, match="below the model's centre"):
         taup.pierce_points(cat, chans, CRUST, phases="p", extra_depths=[6.4e6])
     with pytest.raises(ValueError, match="extra_depths must be finite"):
@@ -728,15 +739,15 @@ def test_catalog_paths_on_the_great_circle(synthetic):
     df = taup.ray_paths(cat, chans, phases=["SKKS", "PKIKP", "PcP"])
     far = df[df["station"] == "S000"]
     for _, rows in far.groupby("arrival"):
-        lat, lon = rows["latitude"].to_numpy(), rows["longitude"].to_numpy()
+        lat, lon = rows["point_latitude"].to_numpy(), rows["point_longitude"].to_numpy()
         arc = _arc_degrees(o["latitude"], o["longitude"], lat, lon)
-        folded = np.degrees(rows["distance"].to_numpy() / R) % 360
+        folded = np.degrees(rows["point_distance"].to_numpy() / R) % 360
         np.testing.assert_allclose(arc, np.minimum(folded, 360 - folded), atol=1e-7)
         s = chans.iloc[0]
         assert _arc_degrees(s["latitude"], s["longitude"], lat[-1], lon[-1]) < 1e-3
-    assert (far["distance"] / DEG).max() > 180
+    assert (far["point_distance"] / DEG).max() > 180
     near = df[df["station"] == "S001"]
-    assert len(near) and np.allclose(near["latitude"], o["latitude"])
+    assert len(near) and np.allclose(near["point_latitude"], o["latitude"])
 
 
 def test_catalog_edge_cases(synthetic):
@@ -745,7 +756,7 @@ def test_catalog_edge_cases(synthetic):
     empty = _obspy.Catalog()
     for f in (taup.ray_paths, taup.pierce_points):
         df = f(empty, synthetic.inventory, CRUST, phases="p")
-        assert len(df) == 0 and "travel_time" in df.columns
+        assert len(df) == 0 and "point_travel_time" in df.columns
     # a source above the model's top is moved down to it, and its depth is
     # the top's
     ev = synthetic.catalog[0]
@@ -756,7 +767,7 @@ def test_catalog_edge_cases(synthetic):
     with pytest.warns(taup.DepthClampedWarning, match="1 event"):
         df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="P")
     assert set(df["station"]) == {"S000", "S001"}
-    assert (df.groupby("arrival")["depth"].first() == -100.0).all()
+    assert (df.groupby("arrival")["point_depth"].first() == -100.0).all()
     # skipped phases warn once, whatever the groups
     chans = _stations(synthetic, elevation=[100.0, -100.0])
     with warnings.catch_warnings(record=True) as caught:
@@ -781,8 +792,8 @@ def test_catalog_antipodes(synthetic):
             "S000": 1,
             "S001": 1,
         }
-        assert df.groupby("arrival")["latitude"].max().gt(80.0).all()
-        assert df["distance"].iloc[-1] == pytest.approx(math.pi * R, rel=1e-9)
+        assert df.groupby("arrival")["point_latitude"].max().gt(80.0).all()
+        assert df["point_distance"].iloc[-1] == pytest.approx(math.pi * R, rel=1e-9)
 
 
 def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
@@ -798,7 +809,7 @@ def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
         def pierce_points(self, *args, points_before):
             calls.append(points_before)
             out = self.model.pierce_points(*args, points_before=points_before)
-            calls.append(len(out["depth"]))
+            calls.append(len(out["point_depth"]))
             return out
 
     real = taup.core._model
@@ -811,7 +822,7 @@ def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
     with pytest.raises(ValueError, match=f"more than {limit} points"):
         MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 5)
     ok = MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 50)
-    assert len(ok["depth"]) <= 50
+    assert len(ok["point_depth"]) <= 50
 
 
 def test_nearly_equal_depths_are_one(synthetic):
@@ -835,18 +846,75 @@ def test_nearly_equal_depths_are_one(synthetic):
         phases="P",
         extra_depths=[10000.0001, 4999.9999],
     )
-    assert 10000.0001 not in p["depth"] and 4999.9999 not in p["depth"]
-    assert p["depth"][0] == 10000.0 and p["depth"][-1] == 5000.0
+    assert 10000.0001 not in p["point_depth"] and 4999.9999 not in p["point_depth"]
+    assert p["point_depth"][0] == 10000.0 and p["point_depth"][-1] == 5000.0
     # a station at 100.1 m with its sensor 0.2 m down, and a pierce depth
     # of 99.9 m above sea level: one depth (0.2 m in the model, within
     # roundoff), the receiver's
     chans = _stations(synthetic, elevation=[100.1, 100.1], depth=[0.2, 0.2])
     df = taup.pierce_points(synthetic.catalog[:1], chans, CRUST, extra_depths=[-99.9])
-    ends = df.groupby("arrival")["depth"].last()
+    ends = df.groupby("arrival")["point_depth"].last()
     assert len(ends) and (ends == 0.0 - (100.1 - 0.2)).all()
     with pytest.raises(ValueError, match="extra_depths is 65, more than the limit 64"):
         taup.pierce_points_arrays(0.0, 3e6, extra_depths=np.arange(65) * 1000.0)
     assert taup.LIMITS["max_extra_depths"] == 64
+
+
+def test_depths_near_a_discontinuity_are_on_it():
+    """Source, receiver and extra depths within 1 mm of a discontinuity
+    (iasp91's at 210 km) are on it: the three functions find the same
+    arrivals, with no warning (ObsPy fails on a source at 209.999999 km,
+    and loses P and pP from one at 210.0000005 km, and P's pierce points
+    with an extra depth there), and the points there keep the depths asked
+    for."""
+    names = ["P", "pP", "S"]
+    for source, distance in ((209999.999, 50 * DEG), (210000.0005, 78.6 * DEG)):
+        tt = taup.travel_times_arrays(source, distance, phases=names)
+        on = taup.travel_times_arrays(210000.0, distance, phases=names)
+        np.testing.assert_array_equal(tt["time"], on["time"])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            r = taup.ray_paths_arrays(source, distance, phases=names)
+            p = taup.pierce_points_arrays(
+                source, distance, phases=names, extra_depths=[210000.0005, 35000.0001]
+            )
+        for out in (r, p):
+            first = np.flatnonzero(np.diff(out["arrival"], prepend=-1))
+            assert out["phase"].take(first).to_pylist() == tt["phase"].to_pylist()
+            assert (out["point_depth"][first] == source).all()
+        # (the extra depths are the discontinuity's, kept at the source's
+        # depth, and the 35 km discontinuity's, kept at the depth asked for)
+        assert 210000.0005 not in p["point_depth"] or source == 210000.0005
+        assert 35000.0001 in p["point_depth"] and 35000.0 not in p["point_depth"]
+    p = taup.pierce_points_arrays(
+        10000.0, 50 * DEG, phases="P", extra_depths=210000.0005
+    )
+    q = taup.pierce_points_arrays(10000.0, 50 * DEG, phases="P")
+    assert np.count_nonzero(p["point_depth"] == 210000.0005) == 2
+    assert len(p["point_depth"]) == len(q["point_depth"])
+
+
+def test_catalog_longitudes_wrap(synthetic):
+    """Longitudes are in [-180, 180): a PP to the antipode of (0, 0) runs
+    over the north pole and down the meridian at -180 degrees."""
+    ev = synthetic.catalog[0]
+    at = ev.origins[0].replace(latitude=0.0, longitude=0.0, depth=10000.0)
+    cat = obspy.Catalog([ev.replace(origins=[at], preferred_origin_id=None)])
+    chans = _stations(synthetic, latitude=[0.0, 10.0], longitude=[180.0, 179.0])
+    for f in (taup.ray_paths, taup.pierce_points):
+        df = f(cat, chans, phases="PP")
+        lon = df["point_longitude"].to_numpy()
+        assert ((lon >= -180.0) & (lon < 180.0)).all()
+        assert (lon[df["station"] == "S000"] == -180.0).any()
+
+
+def test_obspy_keywords_name_their_replacement():
+    with pytest.raises(TypeError, match="extra_depths, in m"):
+        taup.pierce_points_arrays(0.0, 3e6, add_depth=[100.0])
+    with pytest.raises(TypeError, match=r"add_depth.*extra_depths"):
+        taup.pierce_points(obspy.Catalog(), pd.DataFrame(), add_depth=[100.0])
+    with pytest.raises(TypeError, match=r"unexpected keyword argument 'depths'$"):
+        taup.pierce_points_arrays(0.0, 3e6, depths=[100.0])
 
 
 # ---------------------------------------------------------------- binding
@@ -875,7 +943,14 @@ def test_binding_zero_copy():
             assert addresses[name] == _common._data_address(arr)
         for name in names:
             assert addresses[name] == _common._data_address(extra)
-        for k in ("index", "arrival", "ray_parameter", "distance", "depth", "time"):
+        for k in (
+            "index",
+            "arrival",
+            "ray_parameter",
+            "point_distance",
+            "point_depth",
+            "point_time",
+        ):
             assert _moved(out[k]), k
     assert "_input_addresses" not in MODEL.ray_paths(sd, d, rd, ["P"])
     out = MODEL.paths_taup(10.0, 30.0, 0.0, ["P"], None)
@@ -895,7 +970,7 @@ def test_binding_shape_errors():
         )
     with pytest.raises(ValueError, match="extra depth"):
         MODEL.paths_taup(10.0, 30.0, 0.0, ["P"], [7000.0])
-    assert taup.LIMITS["max_points"] == 2**24
+    assert taup.LIMITS["max_points"] == 2**21
 
 
 finite = st.one_of(
@@ -930,7 +1005,7 @@ def test_fuzz_paths(n, data, phases, extra):
         except ValueError:
             continue
         assert np.all(out["index"] < max(n, 1))
-        for k in ("distance", "depth", "time", "ray_parameter"):
+        for k in ("point_distance", "point_depth", "point_time", "ray_parameter"):
             assert np.all(np.isfinite(out[k])), k
 
 

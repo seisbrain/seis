@@ -31,7 +31,7 @@ pub const MAX_EXTRA_DEPTHS: usize = 64;
 /// Depths (km) closer than this are one depth when the model is split
 /// (the tolerance within which `split_layer` moves a sample instead of
 /// splitting a layer, which would undo a split already made there).
-const SAME_DEPTH: f64 = 1e-6;
+pub const SAME_DEPTH: f64 = 1e-6;
 
 /// The models that come with the crate: name, file text, and whether the
 /// text is `.nd` (else `.tvel`).
@@ -85,16 +85,19 @@ impl Model {
     /// [`Model::corrected`] with branch boundaries at `extra_depths` (km)
     /// too, split in order before the source's (as ObsPy's
     /// `TauPPierce.depth_correct`), for pierce points there. Depths within
-    /// 1e-6 km of each other are one ([`Model::split_depths`]). Models
-    /// with extra depths are not cached.
+    /// 1e-6 km of each other or of a discontinuity are one
+    /// ([`Model::split_depths`]). Models with extra depths are not cached.
     pub fn corrected_at(
         &self,
         source_depth: f64,
         receiver_depth: f64,
         extra_depths: &[f64],
     ) -> Result<Arc<TauModel>> {
-        let (receiver_depth, extra_depths) =
-            self.split_depths(source_depth, receiver_depth, extra_depths)?;
+        let SplitDepths {
+            source: source_depth,
+            receiver: receiver_depth,
+            extra: extra_depths,
+        } = self.split_depths(source_depth, receiver_depth, extra_depths)?;
         let key = (key(source_depth), key(receiver_depth));
         if extra_depths.is_empty() {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,7 +156,9 @@ impl Model {
         extra_depths: &[f64],
     ) -> Result<(Vec<SeismicPhase>, Skipped)> {
         let tm = self.corrected_at(source_depth, receiver_depth, extra_depths)?;
-        let (receiver_depth, _) = self.split_depths(source_depth, receiver_depth, &[])?;
+        let receiver_depth = self
+            .split_depths(source_depth, receiver_depth, &[])?
+            .receiver;
         let mut phases = vec![];
         let mut skipped = vec![];
         for name in names {
@@ -167,19 +172,33 @@ impl Model {
     }
 }
 
+/// The depths (km) a model is split at for a query ([`Model::split_depths`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitDepths {
+    /// The source's depth.
+    pub source: f64,
+    /// The receiver's depth.
+    pub receiver: f64,
+    /// The extra depths to split at, in order, none within 1e-6 km of
+    /// the source's, the receiver's or another.
+    pub extra: Vec<f64>,
+}
+
 impl Model {
     /// The depths (km) the model is split at for a source and receiver
-    /// depth and `extra_depths`, checked: the receiver's (the source's if
-    /// within 1e-6 km of it) and the extra depths not within 1e-6 km of
-    /// the source, the receiver or an extra depth before them. Splitting
-    /// at two such depths fails (as in ObsPy): the second moves a sample
-    /// of the first's boundary.
+    /// depth and `extra_depths`, checked. A depth within 1e-6 km of a
+    /// discontinuity of the model (a branch boundary) is that
+    /// discontinuity, a receiver's within 1e-6 km of the source's is the
+    /// source's, and an extra depth within 1e-6 km of the source's, the
+    /// receiver's or an extra depth before it is left out (a split there
+    /// is already made). Splitting at two such depths fails (as in
+    /// ObsPy): the second moves a sample of the first's boundary.
     pub fn split_depths(
         &self,
         source_depth: f64,
         receiver_depth: f64,
         extra_depths: &[f64],
-    ) -> Result<(f64, Vec<f64>)> {
+    ) -> Result<SplitDepths> {
         let radius = self.radius();
         check_depth(source_depth, radius, "source")?;
         check_depth(receiver_depth, radius, "receiver")?;
@@ -190,19 +209,35 @@ impl Model {
             )));
         }
         let near = |a: f64, b: f64| (a - b).abs() < SAME_DEPTH;
-        let receiver = if near(receiver_depth, source_depth) {
-            source_depth
-        } else {
-            receiver_depth
+        // (the branches' tops: the surface and every discontinuity, not
+        // the centre, which no depth reaches)
+        let on_boundary = |d: f64| {
+            self.tau
+                .p_branches
+                .iter()
+                .map(|b| b.top_depth)
+                .find(|&b| near(b, d))
+                .unwrap_or(d)
         };
-        let mut kept: Vec<f64> = vec![];
+        let source = on_boundary(source_depth);
+        let receiver = if near(receiver_depth, source_depth) {
+            source
+        } else {
+            on_boundary(receiver_depth)
+        };
+        let mut extra: Vec<f64> = vec![];
         for &d in extra_depths {
             check_depth(d, radius, "extra")?;
-            if !near(d, source_depth) && !near(d, receiver) && !kept.iter().any(|&k| near(d, k)) {
-                kept.push(d);
+            let d = on_boundary(d);
+            if !near(d, source) && !near(d, receiver) && !extra.iter().any(|&k| near(d, k)) {
+                extra.push(d);
             }
         }
-        Ok((receiver, kept))
+        Ok(SplitDepths {
+            source,
+            receiver,
+            extra,
+        })
     }
 }
 

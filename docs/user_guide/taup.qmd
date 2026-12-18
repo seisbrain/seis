@@ -34,12 +34,12 @@ Inputs broadcast together; the result has one entry per arrival, with `index` th
 
 ```{python}
 paths = taup.ray_paths(ds.catalog, ds.inventory, "iasp91", phases=["p", "s"])
-print(paths[["station", "arrival", "phase", "distance", "depth", "latitude", "travel_time"]].head(4))
+print(paths[["station", "arrival", "phase", "point_distance", "point_depth", "point_travel_time"]].head(4))
 ```
 
-- **Result:** one row per point of each arrival's ray, from the source to the receiver: `arrival` numbers the arrivals of the call (the rows of one ray share it), `distance` (m along the model's surface from the source), `depth` (m below sea level), `latitude` and `longitude` on the great circle from the event through the station, `time` (when the ray is there) and `travel_time` (s). Events, stations, phases and `datum` are as for `travel_times`.
-- **Pierce points:** `taup.pierce_points` keeps only the points where each ray crosses a discontinuity of the model, turns, or reaches one of `extra_depths` (m below sea level), which are no discontinuities: `pierce["depth"] == 300000.0` selects where the rays cross 300 km. The source's, receiver's and extra depths are exact.
-- **Arrays:** `ray_paths_arrays` and `pierce_points_arrays` take depths (m below the model's surface) and distances as `travel_times_arrays` does, with one entry per point and `index` the query. Plot `distance / radius` as the angle and `radius - depth` as the radius on polar axes:
+- **Result:** one row per point of each arrival's ray, from the source to the receiver: `arrival` numbers the arrivals of the call (the rows of one ray share it), and the point's columns start with `point_` (the arrival's `distance` and `travel_time` are in `travel_times`): `point_distance` (m along the model's surface from the source), `point_depth` (m below sea level), `point_latitude` and `point_longitude` on the great circle from the event through the station, `point_time` (when the ray is there) and `point_travel_time` (s). Events, stations, phases and `datum` are as for `travel_times`.
+- **Pierce points:** `taup.pierce_points` gives the points where each ray crosses a discontinuity of the model, turns, or reaches one of `extra_depths` (m below sea level, where ObsPy's `add_depth` is in km), which are no discontinuities: `pierce["point_depth"] == 300000.0` selects where the rays cross 300 km. The source's, receiver's and extra depths are exact. They are computed apart from the paths, as ObsPy's, interpolated between the model's sampled rays: where a path crosses the same depth they can differ by up to 2 % of the distance, near a turn or a triplication.
+- **Arrays:** `ray_paths_arrays` and `pierce_points_arrays` take depths (m below the model's surface) and distances as `travel_times_arrays` does, with one entry per point and `index` the query. Plot `point_distance / radius` as the angle and `radius - point_depth` as the radius on polar axes:
 
 ```{python}
 R = 6371000.0  # iasp91's radius
@@ -68,7 +68,7 @@ for ink, muted, paper, colors in themes.values():
     color = dict(zip(["P", "PcP", "PKIKP"], colors))
     for (ph, d), path in r.items():
         first = path["arrival"] == path["arrival"][0]
-        angle, radius = path["distance"][first] / R, R - path["depth"][first]
+        angle, radius = path["point_distance"][first] / R, R - path["point_depth"][first]
         ax.plot(angle, radius, color=color[ph], lw=2, label=None if d in (60.0, 90.0) else ph)
         ax.annotate(f"{ph} {d:.0f}°", (angle[-1], R), xytext=(angle[-1], R * 1.09),
                     color=ink, ha="center", va="center", fontsize=8)

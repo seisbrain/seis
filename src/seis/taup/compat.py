@@ -520,7 +520,7 @@ class TauPyModel:
                 path, angle = _resampled(path, sign, radius)
             else:
                 angle = sign * path["dist"]
-            lat, lon = _along(*(np.full(len(path), x) for x in points), angle)
+            lat, lon = _along(*points, angle)
             geo = np.empty(len(path), dtype=TIME_DIST_GEO)
             for name in _FIELDS:
                 geo[name] = path[name]

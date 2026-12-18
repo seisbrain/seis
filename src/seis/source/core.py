@@ -63,9 +63,20 @@ _CITE_FIT = (
 )
 _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 
-#: Samples at a record's largest or smallest value that make it
-#: flat-topped (clipped): the default ``clip_samples``.
+#: Samples on a record's flat top that make it clipped: the default
+#: ``clip_samples`` (`clipped_traces()`).
 CLIP_SAMPLES = 10
+
+#: A flat top (`clipped_traces()`) is a run of samples within this share of
+#: a record's largest (or smallest) value, measured from its median, ...
+_FLAT_BAND = 0.02
+#: ... that lasts at least this share of its half cycle (between the
+#: crossings of the median around it; a sinusoid's peak lasts 13 % of it)
+#: ...
+_FLAT_SHARE = 0.25
+#: ... and at least this many samples (a smooth peak sampled a few times
+#: a cycle is too short to tell from a flat one).
+_FLAT_RUN = 3
 
 DEFAULTS = Defaults(
     {
@@ -85,8 +96,8 @@ s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
 ``mw_variability``, ``max_misfit``, ``energy_freq_min``,
 ``energy_freq_max`` in Hz), the averages (``n_iqr``) and local
 magnitudes (``distance_correction``, ``ml_window_length`` in s), and
-``clip_samples``, the samples at the extreme that make a record
-flat-topped (`clipped_traces()`). ``phase`` is the default phase of
+``clip_samples``, the samples on a flat top that make a record clipped
+(`clipped_traces()`). ``phase`` is the default phase of
 `spectra()`.
 """
 
@@ -212,9 +223,9 @@ def _clip_samples(value) -> int:
 
 def _flat_samples(data: np.ndarray) -> int:
     """
-    The samples of ``data`` at its largest value or at its smallest
-    (within 1e-9 of the peak, for records scaled by a gain), whichever are
-    more; 0 for a constant record or one with non-finite samples only.
+    The samples on the flat tops of ``data`` (`clipped_traces()`) at its
+    largest value or at its smallest, whichever are more; 0 for a constant
+    record or one with non-finite samples only.
     """
     data = data[np.isfinite(data)]
     if not len(data):
@@ -222,15 +233,56 @@ def _flat_samples(data: np.ndarray) -> int:
     hi, lo = data.max(), data.min()
     if hi == lo:  # a dead (constant) record is not clipped
         return 0
+    # the extreme itself: within 1e-9 of the peak, for records scaled by a gain
     tol = 1e-9 * max(abs(hi), abs(lo))
-    return int(max((data >= hi - tol).sum(), (data <= lo + tol).sum()))
+    median = np.median(data)
+    return max(_flat_side(data - median, tol), _flat_side(median - data, tol))
+
+
+def _flat_side(y: np.ndarray, tol: float) -> int:
+    """
+    The flat-top samples of ``y`` (a record less its median, or its
+    negative) at its largest value: those in runs at it (within ``tol``)
+    or, if more, in runs within `_FLAT_BAND` of it of at least
+    `_FLAT_RUN` samples, that last at least `_FLAT_SHARE` of their half
+    cycle (`_runs()`). A record at its extreme half the time or more has
+    all those samples flat.
+    """
+    top = y.max()
+    if top <= tol:
+        return int((y >= top - tol).sum())
+    return max(_runs(y, top - tol, 1), _runs(y, (1.0 - _FLAT_BAND) * top, _FLAT_RUN))
+
+
+def _runs(y: np.ndarray, level: float, min_run: int) -> int:
+    """
+    The samples of ``y`` in runs at or above ``level`` (above 0) of at
+    least ``min_run`` samples that last at least `_FLAT_SHARE` of their
+    half cycle: the samples between the last at or below 0 before the run
+    and the first after it (the record's ends where there are none). A
+    saturated digitizer's plateau, noisy or not, lasts much of its half
+    cycle; a smooth peak stays within 2 % for 13 % of it, at any
+    frequency.
+    """
+    near = y >= level
+    n = len(y)
+    index = np.arange(n)
+    below = y <= 0.0
+    before = np.maximum.accumulate(np.where(below, index, -1))
+    after = np.minimum.accumulate(np.where(below, index, n)[::-1])[::-1]
+    edges = np.diff(np.concatenate(([0], near.astype(np.int8), [0])))
+    start, end = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    length = end - start
+    half = after[end - 1] - before[start] - 1
+    flat = (length >= min_run) & (length >= _FLAT_SHARE * half)
+    return int(length[flat].sum())
 
 
 def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
     aw.warn_events(
         ClippedWarning,
-        f"flat-topped (at least {clip_samples} samples at their largest or "
-        f"smallest value: clipped?) left out{what}",
+        f"flat-topped (at least {clip_samples} samples on a flat top: "
+        f"clipped?) left out{what}",
         names,
         noun="record(s)",
         count=len(names),
@@ -241,19 +293,29 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     """
     Find flat-topped (clipped) records.
 
-    A digitizer that saturates repeats its full-scale value, so a clipped
-    record has many samples at its largest or smallest value, where an
-    unclipped one has one or a few. Run it on the raw records (counts):
-    removing the response (a deconvolution with a high-pass) bends the
-    flat tops, so response-removed records hide most clipping.
+    A digitizer that saturates holds its full-scale value, so a clipped
+    record has a flat top: many samples at its largest or smallest value,
+    or near it (with noise on the plateau), where an unclipped one has
+    one or a few. A record's flat-top samples are those in runs at its
+    largest value (within 1e-9 of it), or, if more, in runs within 2 % of
+    it, measured from the record's median, of at least 3 samples, that
+    last at least a quarter of their half cycle (between the crossings of
+    the median around the run). A smooth peak, at any frequency, stays
+    within 2 % for 13 % of its half cycle only. The smallest value is
+    tested the same way, and the side with more counts; a record at its
+    extreme half the time or more has all those samples flat. Plateaus
+    with noise above about 0.5 % of their level (standard deviation) are
+    not found reliably. Run it on the raw records (counts): removing the
+    response (a deconvolution with a high-pass) bends the flat tops, so
+    response-removed records hide most clipping.
 
     Parameters
     ----------
     stream : obspy.Stream
         Records, best the raw counts.
     clip_samples : int, default 10
-        Samples at the largest or the smallest value that make a record
-        clipped (`DEFAULTS`); 0 marks none.
+        Flat-top samples that make a record clipped (`DEFAULTS`); 0 marks
+        none.
 
     Returns
     -------
@@ -261,7 +323,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         One row per trace, in the order of ``stream`` (of a trace with
         gaps, its samples outside them): ``network``,
         ``station``, ``location``, ``channel``, ``starttime``,
-        ``flat_samples`` (samples at the largest value, or at the
+        ``flat_samples`` (flat-top samples, of the largest value or the
         smallest, whichever are more) and ``clipped``.
 
     Notes
@@ -888,8 +950,8 @@ def spectra(
         The stream's ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
     clip_samples : int, optional
-        Samples at the largest or smallest value of a signal window that
-        make it clipped (default 10; 0: no check).
+        Flat-top samples of a signal window (`clipped_traces()`) that make
+        it clipped (default 10; 0: no check).
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -1992,8 +2054,8 @@ def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).
     clip_samples : int, optional
-        Samples at the largest or smallest value that make a trace
-        clipped (default 10; 0: no check).
+        Flat-top samples (`clipped_traces()`) that make a trace clipped
+        (default 10; 0: no check).
 
     Returns
     -------

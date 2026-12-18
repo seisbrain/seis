@@ -205,9 +205,8 @@ def _clipped(
 
 
 def test_clipped_traces():
-    """Flat-topped records are found by the samples at their extreme
-    (Green River B3: 12-bit telemetry at its full scale for hundreds of
-    samples)."""
+    """Flat-topped records are found by their flat tops (Green River B3:
+    12-bit telemetry at its full scale for hundreds of samples)."""
     d = dataset()
     table = source.clipped_traces(_clipped(d.stream, "S001"))
     assert list(table.columns) == [
@@ -239,6 +238,81 @@ def test_clipped_traces():
     assert table.clipped.tolist() == [True, False]
     with pytest.raises(ValueError, match="clip_samples"):
         source.clipped_traces(d.stream, clip_samples=-3)
+
+
+def _counts(x, rate=100.0) -> Trace:
+    return Trace(np.round(x).astype(np.int32), header=dict(sampling_rate=rate))
+
+
+def test_noisy_plateaus_are_flat_tops():
+    """
+    Issue #34: a saturated record with noise on its plateau (telemetry,
+    a broadband overload) has one sample at its extreme, but runs within
+    2 % of it that last much of their half cycle: it is clipped. Before,
+    only the samples at the extreme counted, and it passed.
+    """
+    rng = np.random.default_rng(0)
+    t = np.arange(6000) / 100.0
+    envelope = np.exp(-(((t - 30) / 10) ** 2))
+    hard = np.clip(4000 * np.sin(2 * np.pi * t) * envelope, -1000, 1000)
+    records = {
+        "hard": hard,
+        "noisy": hard + rng.normal(0, 5, t.size),
+        # a mild clip, on a DC offset
+        "mild": np.clip(1300 * np.sin(2 * np.pi * t) * envelope, -1000, 1000)
+        + rng.normal(0, 3, t.size)
+        + 2e5,
+        # La Habra's CI.BRE..HHZ: only its minimum saturates, wobbling
+        "one-sided": np.maximum(
+            1.2e7 * np.sin(2 * np.pi * 0.8 * t) * envelope,
+            -1.02e7 + rng.normal(0, 3e4, t.size),
+        ),
+        # a hard clip sampled a few times a half cycle: the exact rule
+        "hard 20 Hz": np.clip(4000 * np.sin(2 * np.pi * 20 * t) * envelope, -1e3, 1e3),
+    }
+    table = source.clipped_traces(Stream([_counts(x) for x in records.values()]))
+    assert table.clipped.all(), table.flat_samples.tolist()
+    assert table.flat_samples.iloc[1] > 400  # was 1
+    # the issue's reproduction: both flagged
+    assert core._flat_samples(np.round(records["noisy"])) > 10
+
+
+def test_smooth_peaks_are_not_flat_tops():
+    """
+    A smooth peak stays within 2 % of its value for 13 % of its half
+    cycle, at any frequency: unclipped records are not flagged, slow or
+    fast, with noise or none, on a DC offset or not; nor are a step,
+    microseisms or peaks flattened by harmonics. Before, a slow integer
+    record without noise had a dozen samples at its peak (0.05 Hz at
+    100 Hz) and was flagged.
+    """
+    rng = np.random.default_rng(1)
+    t = np.arange(6000) / 100.0
+    envelope = np.exp(-(((t - 30) / 10) ** 2))
+    records = [
+        4000 * np.sin(2 * np.pi * f * t + 0.3) * envelope
+        + rng.normal(0, noise, t.size)
+        + offset
+        for f in (0.05, 0.2, 1.0, 5.0, 20.0)
+        for noise in (0.0, 5.0, 50.0)
+        for offset in (0.0, 1e5)
+    ]
+    # (a record of a few counts can sit at its extreme often: clipped_traces'
+    # Notes)
+    records += [
+        np.r_[np.zeros(3000), np.full(3000, 500.0)] + rng.normal(0, 2, t.size),
+        4000 * (np.sin(2 * np.pi * t) + np.sin(6 * np.pi * t) / 6) * envelope,
+        3000 * np.sin(2 * np.pi * 0.15 * t)
+        + 2000 * np.sin(2 * np.pi * 3 * t) * envelope
+        + rng.normal(0, 20, t.size),
+    ]
+    table = source.clipped_traces(Stream([_counts(x) for x in records]))
+    assert not table.clipped.any(), table.flat_samples.tolist()
+    # signal windows that start or end at a peak
+    x = np.round(4000 * np.cos(2 * np.pi * 0.5 * t) * envelope)
+    k = int(np.argmax(x))
+    assert core._flat_samples(x[k : k + 400]) < 10
+    assert core._flat_samples(x[k - 400 : k + 1]) < 10
 
 
 def test_spectra_leave_out_clipped_instruments():

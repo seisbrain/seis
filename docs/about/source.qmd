@@ -178,7 +178,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - The ML window starts `signal_pre_time` before the S pick (else P) for `ml_window_length`, with Hutton & Boore by default; SourceSpec takes it from an envelope trigger after P, with Bakun & Joyner by default.
 - Spectral shapes other than Brune's (`n=`, `gamma=`); SourceSpec fits Brune's only.
 - Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
-- Clipped records are found by their flat tops (at least `clip_samples` samples at the largest or smallest value, or within 2 % of it for at least a quarter of the half cycle; `seis.source.clipped_traces`), not by SourceSpec's kernel density of the amplitudes; `spectra` and `wood_anderson` leave them out with a `ClippedWarning`. Removing the response bends flat tops, so check the raw counts.
+- Clipped records are found by their flat tops (at least `clip_samples` samples at the largest or smallest value, or on noisy plateaus near it; `seis.source.clipped_traces`, a heuristic with the limits its docstring lists), not by SourceSpec's kernel density of the amplitudes; `spectra` and `wood_anderson` leave them out with a `ClippedWarning`. Removing the response bends flat tops, so check the raw counts.
 - More, with the original routine and the test of each, in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md).
 
 ## Licence and attribution

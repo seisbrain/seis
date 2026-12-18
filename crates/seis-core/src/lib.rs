@@ -33,9 +33,9 @@
 //!   interpolation ([`grid`]).
 //! * GrowClust3D.jl, Copyright Daniel T. Trugman, with Calum J.
 //!   Chamberlain, Alexandros Savvaidis and Anthony Lomax, distributed under
-//!   the GNU General Public License v3: the PROJ projections and its
-//!   reading of NonLinLoc projections (`projection.jl`, `nllgrid.jl`;
-//!   [`proj`]).
+//!   the GNU General Public License v3: the choice, parameters and
+//!   rotation of the PROJ projections it uses (`projection.jl`) and its
+//!   reading of NonLinLoc projections (`nllgrid.jl`; [`proj`]).
 //! * GrowClust, Copyright 2016-2024 Daniel T. Trugman (with Peter M.
 //!   Shearer), distributed under the GNU General Public License v3, and
 //!   HASH v1.2 by Jeanne L. Hardebeck and Peter M. Shearer, a US Government
@@ -47,9 +47,12 @@
 //! [`geo`], [`stats`] and [`time`] keep the expressions and rules of each
 //! port (GrowClust, NonLinLoc, Hypoinverse, a US Government public domain
 //! work, and seis's clean-room HypoDD), with Howard Hinnant's public domain
-//! calendar algorithms. The parts from GPL-3 programs are derivative
-//! works, and this crate is distributed under the GNU General Public
-//! License, version 3 (GPL-3.0-only).
+//! calendar algorithms. The projection formulas of [`proj`] follow Karney
+//! (2011) and Snyder (1987), with PROJ's ellipsoid constants, and
+//! [`rng`] follows D. Blackman and S. Vigna's public domain xoshiro256**
+//! and SplitMix64 reference code. The parts from GPL-3 programs are
+//! derivative works, and this crate is distributed under the GNU General
+//! Public License, version 3 (GPL-3.0-only).
 
 pub mod env;
 pub mod geo;

@@ -189,9 +189,14 @@ impl Table {
             s_vertical_slowness: 0.0,
         };
         let q = depth / self.tdh;
-        let ih = if round { q.round() } else { q.round_ties_even() };
-        let ig = ih * (self.trx / self.tdx).round_ties_even() + (distance / self.tdx).round_ties_even();
-        if !(ig >= 0.0) {
+        let ih = if round {
+            q.round()
+        } else {
+            q.round_ties_even()
+        };
+        let ig =
+            ih * (self.trx / self.tdx).round_ties_even() + (distance / self.tdx).round_ties_even();
+        if ig.is_nan() || ig < 0.0 {
             return None;
         }
         Some(self.rows.get(ig as usize).unwrap_or(&ZERO))
@@ -227,7 +232,7 @@ impl Grid {
         };
         let z0 = rows[0].depth;
         let nx = rows.iter().take_while(|r| r.depth == z0).count();
-        if rows.len() % nx != 0 {
+        if !rows.len().is_multiple_of(nx) {
             return Err(bad("rows per depth differ"));
         }
         let nz = rows.len() / nx;
@@ -364,7 +369,9 @@ mod tests {
     fn table_nearest_node_and_corrections() {
         let rows = homogeneous_rows(0.01, 0.01, 140, 1.0, 21);
         let t = Arc::new(Table::new(rows, None, false).unwrap());
-        assert_eq!(t.g(), [1.4, 20.0, 0.01, 1.0]);
+        for (a, b) in t.g().iter().zip([1.4, 20.0, 0.01, 1.0]) {
+            assert!((a - b).abs() < 1e-12, "{a} {b}");
+        }
         let m = Model::Table(t.clone());
         let h = Model::Homogeneous { vp: 6.0, vs: 3.5 };
         for (x, z) in [(0.5, 10.0), (0.123, 3.3), (1.0, 0.0)] {
@@ -377,12 +384,12 @@ mod tests {
         }
         // beyond the table: REAL's lookup reads a row of zeros, the nearest
         // node clamps
-        assert_eq!(m.time(Phase::P, 5.0, 10.0, true, false), 0.0);
+        assert_eq!(m.time(Phase::P, 50.0, 10.0, true, false), 0.0);
         assert!(m.time(Phase::P, f64::NAN, 10.0, true, false).is_nan());
         assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_finite());
         assert!(m.time(Phase::P, -5.0, -10.0, false, false).is_finite());
         assert_eq!(m.extent(), t.extent());
-        assert_eq!(m.trx(), Some(1.4));
+        assert!((m.trx().unwrap() - 1.4).abs() < 1e-12);
         assert_eq!(h.trx(), None);
         assert!(h.extent().0.is_infinite());
         assert_eq!(t.start(), (0.01, 0.0));

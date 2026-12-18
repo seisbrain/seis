@@ -3,6 +3,7 @@
 //! (`main`, 706-851), outliers, distant events and picks claimed twice
 //! (`ReselectClear`, 1170-1386) and the final thresholds (860).
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use rayon::prelude::*;
@@ -12,6 +13,9 @@ use crate::model::Phase;
 use crate::picks;
 use crate::search::Candidate;
 use crate::{Ctx, Station, gap, median, spread};
+
+/// A station's network and station codes, as REAL's fixed-size buffers.
+type Codes = (Box<[u8]>, Box<[u8]>);
 
 /// One pick of an event, as REAL keeps it (a `PICK` slot).
 #[derive(Clone, Debug)]
@@ -26,7 +30,7 @@ pub(crate) struct Slot {
     /// Residual at the grid node (s).
     pub res: f64,
     /// Azimuth from the station to the grid node (degrees).
-    pub baz: f64,
+    pub backazimuth: f64,
     /// Pick weight.
     pub weight: f64,
     /// Elevation of the slot's station (km); REAL's azimuth sort leaves it
@@ -154,7 +158,7 @@ impl Ctx<'_> {
     /// The picks of candidate `c` (REAL.c lines 706-851): at each station
     /// within the cutoff, the first P and the first S in their windows
     /// with residuals below `rsel` spreads and after the origin.
-    fn take_picks(&self, c: &Candidate, codes: &[(Box<[u8]>, Box<[u8]>)]) -> Clear {
+    fn take_picks(&self, c: &Candidate, codes: &[Codes]) -> Clear {
         let node = Point::new(c.lat, c.lon);
         let gcarc0 = self.r.association_cutoff_distance;
         let nrt = self.config.nrt;
@@ -166,7 +170,7 @@ impl Ctx<'_> {
         for k in 0..self.points.len() {
             let d = self.distance(k, &node);
             // REAL skips stations beyond the cutoff and takes no pick at it
-            if !(d < gcarc0) {
+            if d.is_nan() || d >= gcarc0 {
                 continue;
             }
             let sp = &self.picks[k];
@@ -180,7 +184,7 @@ impl Ctx<'_> {
             let tp_e = self.upper(tp_pre + nrt * ptw / 2.0);
             let ts_b = self.lower(ts_pre - nrt * stw / 2.0);
             let ts_e = self.upper(ts_pre + nrt * stw / 2.0);
-            let baz = self.points[k].azimuth(&node);
+            let backazimuth = self.points[k].azimuth(&node);
             let slot = |pick: &picks::Pick, phase: Phase, pre: f64| Slot {
                 row: pick.row,
                 station: k,
@@ -188,7 +192,7 @@ impl Ctx<'_> {
                 abs: pick.time,
                 pk: pick.time - c.time,
                 res: pick.time - pre,
-                baz,
+                backazimuth,
                 weight: pick.weight,
                 elev: self.elev[k],
                 net: codes[k].0.clone(),
@@ -235,7 +239,13 @@ impl Ctx<'_> {
     /// event whose nearest station is too far is dropped; picks far beyond
     /// the median time (P times scaled to S) are removed.
     fn outliers(&self, e: &mut Clear) {
-        let scaled = |s: &Slot| if s.phase == Phase::P { s.pk * 1.731 } else { s.pk };
+        let scaled = |s: &Slot| {
+            if s.phase == Phase::P {
+                s.pk * 1.731
+            } else {
+                s.pk
+            }
+        };
         let rsel = self.config.rsel;
         for pass in 0..2 {
             let n = e.count.max(0) as usize;
@@ -250,14 +260,13 @@ impl Ctx<'_> {
                     imax = j;
                 }
             }
-            if pass == 0 && ts_min * self.r.vs0 > self.r.max_nearest_distance {
+            // (no picks: REAL's median and spread of nothing leave none)
+            if n == 0 || (pass == 0 && ts_min * self.r.vs0 > self.r.max_nearest_distance) {
                 e.count = 0;
                 return;
             }
             let med = median(&ts);
-            if let Some(t) = ts.get_mut(imax) {
-                *t = med;
-            }
+            ts[imax] = med;
             let std = spread(&ts, med);
             let limit = med + 0.75 * rsel * std;
             if self.legacy {
@@ -271,7 +280,9 @@ impl Ctx<'_> {
                 }
             } else {
                 e.slots.truncate(n);
-                e.slots.retain(|s| !(scaled(s) > limit));
+                // (a NaN limit, of one pick, keeps it)
+                e.slots
+                    .retain(|s| scaled(s).partial_cmp(&limit) != Some(Ordering::Greater));
                 e.count = e.slots.len() as isize;
             }
             if e.count < 2 {
@@ -287,12 +298,13 @@ impl Ctx<'_> {
         let n = e.count.max(0) as usize;
         if !self.legacy {
             e.slots.truncate(n);
-            e.slots.sort_by(|a, b| a.baz.total_cmp(&b.baz));
+            e.slots
+                .sort_by(|a, b| a.backazimuth.total_cmp(&b.backazimuth));
             return;
         }
         for j in 0..n {
             for k in j..n {
-                if e.slots[j].baz > e.slots[k].baz {
+                if e.slots[j].backazimuth > e.slots[k].backazimuth {
                     let a = e.slots[j].clone();
                     let b = e.slots[k].clone();
                     for (dst, src) in [(j, &b), (k, &a)] {
@@ -305,7 +317,7 @@ impl Ctx<'_> {
                         s.abs = src.abs;
                         s.pk = src.pk;
                         s.res = src.res;
-                        s.baz = src.baz;
+                        s.backazimuth = src.backazimuth;
                         s.weight = src.weight;
                     }
                 }
@@ -344,13 +356,13 @@ impl Ctx<'_> {
             }
         }
         let res: Vec<f64> = picks.iter().map(|s| s.res).collect();
-        let baz: Vec<f64> = picks.iter().map(|s| s.baz).collect();
+        let backazimuth: Vec<f64> = picks.iter().map(|s| s.backazimuth).collect();
         e.std = spread(&res, median(&res));
         e.n_p = n_p;
         e.n_s = n_s;
         e.n_both = both;
         e.weight = weight;
-        e.gap = gap(&baz);
+        e.gap = gap(&backazimuth);
     }
 
     /// Whether an event passes REAL's final thresholds (line 860).
@@ -377,7 +389,10 @@ fn resolve_legacy(events: &mut [Clear], group: &[usize]) {
     let mut index: HashMap<(usize, Phase), Vec<(f64, usize)>> = HashMap::new();
     for (l, e) in events.iter().enumerate() {
         for s in e.picks() {
-            index.entry((group[s.station], s.phase)).or_default().push((s.abs, l));
+            index
+                .entry((group[s.station], s.phase))
+                .or_default()
+                .push((s.abs, l));
         }
     }
     for v in index.values_mut() {
@@ -385,18 +400,15 @@ fn resolve_legacy(events: &mut [Clear], group: &[usize]) {
     }
     // later events that may hold the pick in `s` (a superset)
     let holders = |s: &Slot, after: usize| -> Vec<usize> {
-        let mut out: Vec<usize> = match index.get(&(group[s.station], s.phase)) {
-            Some(v) => {
-                let lo = v.partition_point(|x| x.0 < s.abs - 2.0e-5);
-                v[lo..]
-                    .iter()
-                    .take_while(|x| x.0 <= s.abs + 2.0e-5)
-                    .map(|x| x.1)
-                    .filter(|&l| l > after)
-                    .collect()
-            }
-            None => Vec::new(),
-        };
+        // every slot holds a pick some event held at the start
+        let v = &index[&(group[s.station], s.phase)];
+        let lo = v.partition_point(|x| x.0 < s.abs - 2.0e-5);
+        let mut out: Vec<usize> = v[lo..]
+            .iter()
+            .take_while(|x| x.0 <= s.abs + 2.0e-5)
+            .map(|x| x.1)
+            .filter(|&l| l > after)
+            .collect();
         out.sort_unstable();
         out.dedup();
         out
@@ -442,6 +454,7 @@ fn resolve_legacy(events: &mut [Clear], group: &[usize]) {
 /// the smaller distance-weighted count and the pick fits the later event
 /// (residual below twice its spread), otherwise stays.
 fn resolve(events: &mut [Clear]) {
+    // the events holding each pick, kept up to date
     let mut holders: HashMap<usize, Vec<usize>> = HashMap::new();
     for (l, e) in events.iter().enumerate() {
         for s in &e.slots {
@@ -451,19 +464,28 @@ fn resolve(events: &mut [Clear]) {
     for i in 0..events.len() {
         let rows: Vec<usize> = events[i].slots.iter().map(|s| s.row).collect();
         for row in rows {
-            for &l in holders[&row].iter().filter(|&&l| l > i) {
+            let later: Vec<usize> = holders[&row].iter().copied().filter(|&l| l > i).collect();
+            for l in later {
                 let (head, tail) = events.split_at_mut(l);
                 let (ei, el) = (&mut head[i], &mut tail[0]);
-                let Some(m) = el.slots.iter().position(|s| s.row == row) else {
-                    continue;
-                };
-                if ei.weight < el.weight && el.slots[m].res < 2.0 * el.std {
+                let m = el
+                    .slots
+                    .iter()
+                    .position(|s| s.row == row)
+                    .expect("a holder of the pick");
+                let lost = if ei.weight < el.weight && el.slots[m].res < 2.0 * el.std {
                     ei.slots.retain(|s| s.row != row);
                     ei.count = ei.slots.len() as isize;
+                    i
+                } else {
+                    el.slots.remove(m);
+                    el.count = el.slots.len() as isize;
+                    l
+                };
+                holders.entry(row).or_default().retain(|&k| k != lost);
+                if lost == i {
                     break;
                 }
-                el.slots.remove(m);
-                el.count = el.slots.len() as isize;
             }
         }
         if events[i].count < 2 {
@@ -477,8 +499,12 @@ fn resolve(events: &mut [Clear]) {
 /// outlier, distance and duplicate selections, that pass its thresholds;
 /// longitudes in [−180, 180].
 pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -> Vec<Clear> {
-    let codes: Vec<(Box<[u8]>, Box<[u8]>)> = if ctx.legacy {
-        let wn = stations.iter().map(|s| s.network.len() + 1).max().unwrap_or(0);
+    let codes: Vec<Codes> = if ctx.legacy {
+        let wn = stations
+            .iter()
+            .map(|s| s.network.len() + 1)
+            .max()
+            .unwrap_or(0);
         let ws = stations.iter().map(|s| s.code.len() + 1).max().unwrap_or(0);
         stations
             .iter()

@@ -46,7 +46,14 @@ struct Scan {
 impl Ctx<'_> {
     /// Whether REAL's thresholds pass for these counts (`Accounttriggers`,
     /// line 2050).
-    pub(crate) fn counts_pass(&self, n_p: usize, n_s: usize, n: usize, both: usize, w: f64) -> bool {
+    pub(crate) fn counts_pass(
+        &self,
+        n_p: usize,
+        n_s: usize,
+        n: usize,
+        both: usize,
+        w: f64,
+    ) -> bool {
         let c = self.config;
         let n_f = n as f64;
         let rn = c.rnps * c.n_picks as f64;
@@ -73,7 +80,13 @@ impl Ctx<'_> {
     }
 
     /// Scores node `l` for the initiating pick of `scan`.
-    fn score(&self, l: usize, scan: &Scan, torg: &mut Vec<f64>, baz: &mut Vec<f64>) -> Node {
+    fn score(
+        &self,
+        l: usize,
+        scan: &Scan,
+        torg: &mut Vec<f64>,
+        backazimuth: &mut Vec<f64>,
+    ) -> Node {
         let (lat0, lon0, dep) = self.node_position(l, scan.latref0, scan.lonref0);
         let node = Point::new(lat0, lon0);
         let m = scan.m;
@@ -84,7 +97,7 @@ impl Ctx<'_> {
         let tp0_cal = self.model.time(Phase::P, d0, dep, self.legacy, true)
             + self.elev[m] / self.r.surface_p_velocity;
         torg.clear();
-        baz.clear();
+        backazimuth.clear();
         let (mut n_p, mut n_s, mut both) = (0, 0, 0);
         let mut weight = 0.0;
         for k in 0..self.points.len() {
@@ -106,8 +119,16 @@ impl Ctx<'_> {
             let ts_e = self.upper(ts_pre + nrt * stw / 2.0);
             let weig = self.weight(d);
             let inside = d < gcarc0;
-            let (p0, p1) = if self.legacy { scan.p_range[k] } else { (0, usize::MAX) };
-            let (s0, s1) = if self.legacy { scan.s_range[k] } else { (0, usize::MAX) };
+            let (p0, p1) = if self.legacy {
+                scan.p_range[k]
+            } else {
+                (0, usize::MAX)
+            };
+            let (s0, s1) = if self.legacy {
+                scan.s_range[k]
+            } else {
+                (0, usize::MAX)
+            };
             let mut ptemp = -100.0;
             let mut puse = false;
             let mut azimuth = None;
@@ -115,7 +136,7 @@ impl Ctx<'_> {
                 let a = self.points[k].azimuth(&node);
                 azimuth = Some(a);
                 torg.push(sp.p_time[j] - tp_cal);
-                baz.push(a);
+                backazimuth.push(a);
                 n_p += 1;
                 weight += weig;
                 puse = true;
@@ -128,7 +149,7 @@ impl Ctx<'_> {
                     picks::first_in(&sp.s_time, ts_b, ts_e, s0, s1, |s| (s - ptemp) > dtps)
             {
                 torg.push(sp.s_time[j] - ts_cal);
-                baz.push(azimuth.unwrap_or_else(|| self.points[k].azimuth(&node)));
+                backazimuth.push(azimuth.unwrap_or_else(|| self.points[k].azimuth(&node)));
                 n_s += 1;
                 weight += weig;
                 if puse {
@@ -140,7 +161,7 @@ impl Ctx<'_> {
         if self.counts_pass(n_p, n_s, n, both, weight) {
             let time = median(torg);
             let std = spread(torg, time);
-            baz.sort_by(f64::total_cmp);
+            backazimuth.sort_by(f64::total_cmp);
             Node {
                 lat: lat0,
                 lon: lon0,
@@ -150,7 +171,7 @@ impl Ctx<'_> {
                 n_s,
                 std,
                 n,
-                gap: gap(baz),
+                gap: gap(backazimuth),
                 n_both: both,
                 weight,
             }
@@ -260,7 +281,7 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
         }
         let Some((tpmin0, m)) = first else { break };
         // REAL stops before the latest P pick (`while Find_min < Maxt0`)
-        if ctx.legacy && !(tpmin0 < maxt0) {
+        if ctx.legacy && tpmin0 >= maxt0 {
             break;
         }
         let (latref0, lonref0) = ctx.center.unwrap_or((ctx.lat[m], ctx.lon[m]));
@@ -302,7 +323,7 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
             .into_par_iter()
             .map_init(
                 || (Vec::with_capacity(2 * nst), Vec::with_capacity(2 * nst)),
-                |(torg, baz), l| ctx.score(l, &scan, torg, baz),
+                |(torg, backazimuth), l| ctx.score(l, &scan, torg, backazimuth),
             )
             .collect();
         let b = nodes[best(&nodes, ctx.legacy, ctx.config.std0)];

@@ -77,8 +77,8 @@ impl Point {
     pub fn azimuth(&self, other: &Point) -> f64 {
         let rad = 2.0 * PI / 360.0;
         let q = other;
-        let num = (q.a - self.d) * (q.a - self.d) + (q.b - self.e) * (q.b - self.e) + q.c * q.c
-            - 2.0;
+        let num =
+            (q.a - self.d) * (q.a - self.d) + (q.b - self.e) * (q.b - self.e) + q.c * q.c - 2.0;
         let den = (q.a - self.g) * (q.a - self.g)
             + (q.b - self.h) * (q.b - self.h)
             + (q.c - self.k) * (q.c - self.k)

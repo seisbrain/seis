@@ -57,11 +57,14 @@ fn vendor() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/real")
 }
 
+/// The records of one pick file: time, weight and amplitude.
+type Records = Vec<[f64; 3]>;
+
 /// A run of REAL: its options and inputs.
 struct Case {
     stations: Vec<StationLine>,
     /// Pick files by station index: P and S records (time, weight, amp).
-    picks: Vec<(Option<Vec<[f64; 3]>>, Option<Vec<[f64; 3]>>)>,
+    picks: Vec<(Option<Records>, Option<Records>)>,
     d: String,
     r: String,
     s: String,
@@ -181,7 +184,11 @@ fn run_port(case: &Case, legacy: bool) -> (Association, Vec<Station>, Vec<f64>) 
     }
     let model = match (&case.g, &case.table) {
         (Some(g), Some(t)) => {
-            let rows = io::parse_table(t).unwrap().into_iter().map(|l| l.row).collect();
+            let rows = io::parse_table(t)
+                .unwrap()
+                .into_iter()
+                .map(|l| l.row)
+                .collect();
             let g = split(g);
             Model::Table(Arc::new(
                 Table::new(rows, Some([g[0], g[1], g[2], g[3]]), legacy).unwrap(),
@@ -227,7 +234,11 @@ fn run_port(case: &Case, legacy: bool) -> (Association, Vec<Station>, Vec<f64>) 
         phase: phase.view(),
         weight: weight.view(),
     };
-    (associate(&stations, picks, &model, &c).unwrap(), stations, amp)
+    (
+        associate(&stations, picks, &model, &c).unwrap(),
+        stations,
+        amp,
+    )
 }
 
 /// Compares the legacy port with REAL's outputs.
@@ -265,7 +276,11 @@ fn compare(case: &Case, out: &Outputs) {
         assert_eq!(e.picks.len(), real.len(), "event {}: picks", i + 1);
         for (p, r) in e.picks.iter().zip(real) {
             let s = &stations[p.station];
-            let phase = if p.phase == seis_real::Phase::P { "P" } else { "S" };
+            let phase = if p.phase == seis_real::Phase::P {
+                "P"
+            } else {
+                "S"
+            };
             assert_eq!(
                 (s.network.as_str(), s.code.as_str(), phase),
                 (r.network.as_str(), r.station.as_str(), r.phase.as_str()),
@@ -274,7 +289,12 @@ fn compare(case: &Case, out: &Outputs) {
             );
             near(p.time, r.time, 0.00005 + 1e-9, "pick time");
             near(p.grid_residual, r.residual, 0.00005 + 1e-9, "residual");
-            near(p.grid_backazimuth, r.backazimuth, 0.00005 + 1e-9, "back azimuth");
+            near(
+                p.grid_backazimuth,
+                r.backazimuth,
+                0.00005 + 1e-9,
+                "back azimuth",
+            );
             near(p.weight, r.weight, 0.00005 + 1e-9, "weight");
         }
     }
@@ -283,9 +303,18 @@ fn compare(case: &Case, out: &Outputs) {
     for (i, (e, h)) in a.events.iter().zip(&out.hypo).enumerate() {
         let dx = a.resolved.grid_spacing;
         let dlon = a.resolved.longitude_spacing;
-        assert!((e.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-9, "event {i}");
-        assert!((e.longitude - e.grid_longitude).abs() <= 2.0 * dlon + 1e-9, "event {i}");
-        assert!((h.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-4, "event {i}");
+        assert!(
+            (e.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-9,
+            "event {i}"
+        );
+        assert!(
+            (e.longitude - e.grid_longitude).abs() <= 2.0 * dlon + 1e-9,
+            "event {i}"
+        );
+        assert!(
+            (h.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-4,
+            "event {i}"
+        );
         assert_eq!(h.picks as usize, e.picks.len());
         if e.rms > h.rms + 0.01 {
             worse += 1;
@@ -316,7 +345,7 @@ fn synthetic(n: usize, n_events: usize, seed: u64, table: Option<&Model>, spacin
     }
     let homogeneous = Model::Homogeneous { vp: 6.2, vs: 3.3 };
     let model = table.unwrap_or(&homogeneous);
-    let mut picks: Vec<(Vec<[f64; 3]>, Vec<[f64; 3]>)> = vec![(vec![], vec![]); stations.len()];
+    let mut picks: Vec<(Records, Records)> = vec![(vec![], vec![]); stations.len()];
     for e in 0..n_events {
         let lat = 42.55 + 0.4 * rng.uniform();
         let lon = 13.05 + 0.4 * rng.uniform();
@@ -405,7 +434,11 @@ fn homogeneous_synthetic_matches_real() {
 fn table_synthetic_matches_real() {
     let Some(bin) = real() else { return };
     let text = std::fs::read_to_string(vendor().join("demo_real/REAL/tt_db/ttdb.txt")).unwrap();
-    let rows = io::parse_table(&text).unwrap().into_iter().map(|l| l.row).collect();
+    let rows = io::parse_table(&text)
+        .unwrap()
+        .into_iter()
+        .map(|l| l.row)
+        .collect();
     let table = Model::Table(Arc::new(Table::new(rows, None, false).unwrap()));
     for seed in 0..2 {
         let mut case = synthetic(6, 12, 10 + seed, Some(&table), 40.0);
@@ -452,9 +485,14 @@ fn demo_matches_real() {
         io::parse_stations(&std::fs::read_to_string(v.join("Data/station.dat")).unwrap()).unwrap();
     let read = |s: &StationLine, phase: &str| {
         let p = dir.join(format!("{}.{}.{}.txt", s.network, s.station, phase));
-        std::fs::read_to_string(p).ok().map(|t| io::parse_picks(&t).unwrap())
+        std::fs::read_to_string(p)
+            .ok()
+            .map(|t| io::parse_picks(&t).unwrap())
     };
-    let picks = stations.iter().map(|s| (read(s, "P"), read(s, "S"))).collect();
+    let picks = stations
+        .iter()
+        .map(|s| (read(s, "P"), read(s, "S")))
+        .collect();
     let case = Case {
         stations,
         picks,

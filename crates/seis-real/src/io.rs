@@ -145,7 +145,7 @@ fn integer(token: &str, what: &str, place: &str) -> Result<i64> {
 /// Whitespace-separated records of `n` fields.
 fn records(text: &str, n: usize, what: &str) -> Result<Vec<Vec<String>>> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
-    if tokens.len() % n != 0 {
+    if !tokens.len().is_multiple_of(n) {
         return Err(RealError::Parse(format!(
             "{what}: {} fields do not make records of {n}",
             tokens.len()
@@ -401,7 +401,8 @@ mod tests {
 
     #[test]
     fn inputs() {
-        let s = parse_stations("13.35 42.97 XO AM05 EHZ 0.464\n12.7 42.5 IV ARRO EHZ\n0.25").unwrap();
+        let s =
+            parse_stations("13.35 42.97 XO AM05 EHZ 0.464\n12.7 42.5 IV ARRO EHZ\n0.25").unwrap();
         assert_eq!(s.len(), 2);
         assert_eq!(s[1].station, "ARRO");
         assert_eq!(s[1].elevation, 0.25);

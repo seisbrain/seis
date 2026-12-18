@@ -1,0 +1,529 @@
+//! The port without the original: synthetic truth, the default mode
+//! against the legacy one, thread-count determinism, and the deliberate
+//! differences of PORTING.md.
+
+use std::sync::Arc;
+
+use ndarray::Array1;
+use seis_core::rng::Rng;
+use seis_real::geo::distaz;
+use seis_real::model::{Phase, Row, Table};
+use seis_real::{Association, Config, Model, Picks, RealError, Station, associate};
+
+const VP: f64 = 6.2;
+const VS: f64 = 3.3;
+
+/// Stations and picks (time, station, phase, weight) of a synthetic case,
+/// and the true events (time, latitude, longitude, depth).
+struct Case {
+    stations: Vec<Station>,
+    picks: Vec<(f64, i64, i64, f64)>,
+    events: Vec<[f64; 4]>,
+}
+
+impl Case {
+    fn run(&self, model: &Model, config: &Config) -> Result<Association, RealError> {
+        let time = Array1::from_iter(self.picks.iter().map(|p| p.0));
+        let station = Array1::from_iter(self.picks.iter().map(|p| p.1));
+        let phase = Array1::from_iter(self.picks.iter().map(|p| p.2));
+        let weight = Array1::from_iter(self.picks.iter().map(|p| p.3));
+        let picks = Picks {
+            time: time.view(),
+            station: station.view(),
+            phase: phase.view(),
+            weight: weight.view(),
+        };
+        associate(&self.stations, picks, model, config)
+    }
+}
+
+/// `n` × `n` stations 0.5 degrees across with the picks of `n_events`
+/// events `spacing` s apart: noise `noise` s, a tenth of the picks missing
+/// when `gaps`, and `false_picks` random picks.
+fn synthetic(
+    n: usize,
+    n_events: usize,
+    seed: u64,
+    noise: f64,
+    gaps: bool,
+    false_picks: usize,
+    spacing: f64,
+) -> Case {
+    let mut rng = Rng::for_stream(seed, 0);
+    let stations: Vec<Station> = (0..n * n)
+        .map(|i| Station {
+            latitude: 42.5 + 0.5 * (i / n) as f64 / (n - 1) as f64 + 0.01 * rng.uniform(),
+            longitude: 13.0 + 0.5 * (i % n) as f64 / (n - 1) as f64 + 0.01 * rng.uniform(),
+            elevation: 0.0,
+            network: "XX".into(),
+            code: format!("S{i}"),
+        })
+        .collect();
+    let model = Model::Homogeneous { vp: VP, vs: VS };
+    let mut picks = Vec::new();
+    let mut events = Vec::new();
+    for e in 0..n_events {
+        let lat = 42.6 + 0.3 * rng.uniform();
+        let lon = 13.1 + 0.3 * rng.uniform();
+        let dep = 3.0 + 12.0 * rng.uniform();
+        let t0 = 30.0 + spacing * e as f64;
+        events.push([t0, lat, lon, dep]);
+        for (k, s) in stations.iter().enumerate() {
+            let (d, _) = distaz(s.latitude, s.longitude, lat, lon, true);
+            for (ph, phase) in [(0, Phase::P), (1, Phase::S)] {
+                if gaps && rng.uniform() < 0.1 {
+                    continue;
+                }
+                let t = t0 + model.time(phase, d, dep, false, false) + noise * rng.normal();
+                picks.push((t, k as i64, ph, 0.5 + 0.5 * rng.uniform()));
+            }
+        }
+    }
+    let end = 30.0 + spacing * n_events as f64;
+    for _ in 0..false_picks {
+        let k = (rng.uniform() * stations.len() as f64) as i64;
+        picks.push((
+            end * rng.uniform(),
+            k,
+            i64::from(rng.uniform() < 0.5),
+            rng.uniform(),
+        ));
+    }
+    Case {
+        stations,
+        picks,
+        events,
+    }
+}
+
+fn config(legacy: bool) -> Config {
+    Config {
+        search_radius: Some(0.1),
+        grid_spacing: Some(0.02),
+        latitude_center: Some(42.75),
+        legacy_real: legacy,
+        sanum: 300,
+        ..Config::default()
+    }
+}
+
+const HOMOGENEOUS: Model = Model::Homogeneous { vp: VP, vs: VS };
+
+#[test]
+fn recovers_noise_free_events() {
+    let case = synthetic(5, 5, 1, 0.0, false, 0, 30.0);
+    let a = case.run(&HOMOGENEOUS, &config(false)).unwrap();
+    assert_eq!(a.events.len(), case.events.len());
+    for (e, t) in a.events.iter().zip(&case.events) {
+        let (d, _) = distaz(e.latitude, e.longitude, t[1], t[2], true);
+        assert!(d * 111.19 < 0.5, "epicentre {} km off", d * 111.19);
+        assert!(
+            (e.depth - t[3]).abs() < 1.0,
+            "depth {} vs {}",
+            e.depth,
+            t[3]
+        );
+        assert!((e.time - t[0]).abs() < 0.1);
+        let (g, _) = distaz(e.grid_latitude, e.grid_longitude, t[1], t[2], true);
+        assert!(g < 1.5 * a.resolved.grid_spacing);
+        assert!(e.picks.len() >= 48, "{} picks", e.picks.len());
+        assert!(e.rms < 0.1 && e.std < 0.3, "rms {} std {}", e.rms, e.std);
+    }
+}
+
+#[test]
+fn default_mode_matches_legacy_on_most_events() {
+    for seed in 0..2 {
+        let case = synthetic(5, 16, 10 + seed, 0.05, true, 80, 12.0);
+        let d = case.run(&HOMOGENEOUS, &config(false)).unwrap();
+        let l = case.run(&HOMOGENEOUS, &config(true)).unwrap();
+        let tint = l.resolved.min_interevent_time;
+        let matched = l
+            .events
+            .iter()
+            .filter(|e| {
+                d.events
+                    .iter()
+                    .any(|f| (f.grid_time - e.grid_time).abs() < tint)
+            })
+            .count();
+        assert!(l.events.len() >= 12, "seed {seed}: {}", l.events.len());
+        assert!(
+            matched * 100 >= 99 * l.events.len(),
+            "seed {seed}: {matched} of {} legacy events matched",
+            l.events.len()
+        );
+    }
+}
+
+#[test]
+fn same_results_for_any_thread_count_and_repeated_runs() {
+    let case = synthetic(5, 10, 3, 0.05, true, 60, 10.0);
+    let run = |threads: usize, legacy: bool| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| case.run(&HOMOGENEOUS, &config(legacy)).unwrap())
+    };
+    for legacy in [false, true] {
+        let one = format!("{:?}", run(1, legacy).events);
+        assert_eq!(one, format!("{:?}", run(4, legacy).events));
+        assert_eq!(one, format!("{:?}", run(4, legacy).events));
+    }
+    let other = Config {
+        seed: 7,
+        ..config(false)
+    };
+    let a = case.run(&HOMOGENEOUS, &config(false)).unwrap();
+    let b = case.run(&HOMOGENEOUS, &other).unwrap();
+    assert_eq!(a.events.len(), b.events.len());
+    assert_ne!(format!("{:?}", a.events), format!("{:?}", b.events));
+}
+
+#[test]
+fn the_latest_p_pick_initiates_by_default() {
+    // one event with a single P pick: REAL never starts from the last P
+    // pick of all (REAL.c:528)
+    let case = synthetic(4, 1, 2, 0.0, false, 0, 30.0);
+    let mut picks: Vec<_> = case.picks.iter().copied().filter(|p| p.2 == 1).collect();
+    let first = case
+        .picks
+        .iter()
+        .filter(|p| p.2 == 0)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    picks.push(*first);
+    let case = Case { picks, ..case };
+    let c = Config {
+        n_p_picks: 1,
+        n_p_and_s_picks: 1,
+        n_picks: 5,
+        ..config(false)
+    };
+    assert_eq!(case.run(&HOMOGENEOUS, &c).unwrap().events.len(), 1);
+    let legacy = Config {
+        legacy_real: true,
+        ..c
+    };
+    assert_eq!(case.run(&HOMOGENEOUS, &legacy).unwrap().events.len(), 0);
+}
+
+/// REAL's straight-ray table from distance `x0` (degrees) to 1.4 degrees
+/// and depths to 20 km.
+fn table(x0: f64) -> Table {
+    let mut rows = Vec::new();
+    for iz in 0..=20 {
+        for ix in 0..140 {
+            let x = x0 + 0.01 * ix as f64;
+            let z = iz as f64;
+            let (dx, r) = (x * 111.19, (x * 111.19).hypot(z).max(1e-12));
+            rows.push(Row {
+                distance: x,
+                depth: z,
+                p_time: r / VP,
+                s_time: r / VS,
+                p_ray_parameter: dx / r / VP * 111.19,
+                s_ray_parameter: dx / r / VS * 111.19,
+                p_vertical_slowness: z / r / VP,
+                s_vertical_slowness: z / r / VS,
+            });
+        }
+    }
+    Table::new(rows, None, false).unwrap()
+}
+
+#[test]
+fn tables_are_read_by_coordinates() {
+    // a table from distance 0: the default mode reads the nearest node
+    // and finds the events as the homogeneous model does; the legacy
+    // mode reads REAL's row, which is right only for tables that start one
+    // step out (REAL.c:663, 2139)
+    let case = synthetic(6, 8, 4, 0.0, false, 0, 30.0);
+    let at_zero = Model::Table(Arc::new(table(0.0)));
+    let c = Config {
+        vp0: Some(VP),
+        vs0: Some(VS),
+        ..config(false)
+    };
+    let d = case.run(&at_zero, &c).unwrap();
+    assert_eq!(d.events.len(), 8);
+    for (e, t) in d.events.iter().zip(&case.events) {
+        assert!((e.depth - t[3]).abs() < 1.5);
+    }
+    let one_out = Model::Table(Arc::new(table(0.01)));
+    let legacy = Config {
+        legacy_real: true,
+        ..c.clone()
+    };
+    let l = case.run(&one_out, &legacy).unwrap();
+    assert_eq!(l.events.len(), 8);
+    // a cutoff beyond the table is cut to it (REAL.c:316)
+    let far = Config {
+        association_cutoff_distance: Some(50.0),
+        ..c.clone()
+    };
+    assert_eq!(case.run(&at_zero, &far).unwrap().events.len(), 8);
+    let deep = Config {
+        max_depth: 30.0,
+        ..c.clone()
+    };
+    assert!(matches!(case.run(&at_zero, &deep), Err(RealError::Config(m)) if m.contains("deeper")));
+    let no_window = Config { vp0: None, ..c };
+    assert!(matches!(
+        case.run(&at_zero, &no_window),
+        Err(RealError::Config(_))
+    ));
+}
+
+#[test]
+fn elevations_and_fixed_centres() {
+    let mut case = synthetic(5, 4, 5, 0.0, false, 0, 30.0);
+    for (i, s) in case.stations.iter_mut().enumerate() {
+        s.elevation = 0.1 * (i % 3) as f64;
+    }
+    let c = Config {
+        search_center: Some((42.75, 13.25)),
+        search_radius: Some(0.25),
+        grid_spacing: Some(0.025),
+        surface_p_velocity: Some(5.0),
+        surface_s_velocity: Some(2.8),
+        max_gap: 300.0,
+        ..config(false)
+    };
+    let a = case.run(&HOMOGENEOUS, &c).unwrap();
+    assert!(!a.events.is_empty());
+    assert_eq!(a.resolved.surface_p_velocity, 5.0);
+    let flat = Config {
+        use_elevation: false,
+        ..c
+    };
+    assert!(!case.run(&HOMOGENEOUS, &flat).unwrap().events.is_empty());
+}
+
+#[test]
+fn defaults_from_the_stations() {
+    let case = synthetic(5, 3, 6, 0.0, false, 0, 30.0);
+    let a = case
+        .run(
+            &HOMOGENEOUS,
+            &Config {
+                sanum: 0,
+                ..Config::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(a.events.len(), 3);
+    let r = &a.resolved;
+    assert!(
+        r.search_radius > 0.15 && r.search_radius < 0.3,
+        "{}",
+        r.search_radius
+    );
+    assert!((r.grid_spacing - r.search_radius / 5.0).abs() < 1e-12);
+    assert!((r.latitude_center - 42.75).abs() < 0.01);
+    for e in &a.events {
+        assert_eq!(
+            (e.latitude, e.depth, e.time),
+            (e.grid_latitude, e.grid_depth, e.grid_time)
+        );
+    }
+}
+
+#[test]
+fn empty_and_degenerate_inputs() {
+    let none: Vec<Station> = Vec::new();
+    let empty = Case {
+        stations: none,
+        picks: Vec::new(),
+        events: Vec::new(),
+    };
+    assert!(
+        empty
+            .run(&HOMOGENEOUS, &Config::default())
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let mut one = synthetic(2, 1, 7, 0.0, false, 0, 30.0);
+    one.stations.truncate(1);
+    one.picks.retain(|p| p.1 == 0);
+    assert!(matches!(
+        one.run(&HOMOGENEOUS, &Config::default()),
+        Err(RealError::Config(_))
+    ));
+    // one station, a given radius: no cutoff distance, no events
+    assert!(
+        one.run(&HOMOGENEOUS, &config(false))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let mut quiet = synthetic(4, 1, 8, 0.0, false, 0, 30.0);
+    quiet.picks.clear();
+    assert!(
+        quiet
+            .run(&HOMOGENEOUS, &config(false))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+}
+
+#[test]
+fn rejects_bad_input() {
+    let case = synthetic(3, 1, 9, 0.0, false, 0, 30.0);
+    let bad_model = Model::Homogeneous { vp: -1.0, vs: VS };
+    assert!(matches!(
+        case.run(&bad_model, &config(false)),
+        Err(RealError::Config(_))
+    ));
+    let bad_config = Config {
+        std0: -1.0,
+        ..config(false)
+    };
+    assert!(matches!(
+        case.run(&HOMOGENEOUS, &bad_config),
+        Err(RealError::Config(_))
+    ));
+    let huge = Config {
+        grid_spacing: Some(1e-5),
+        ..config(false)
+    };
+    assert!(matches!(
+        case.run(&HOMOGENEOUS, &huge),
+        Err(RealError::Limit(_))
+    ));
+    let slow = Config {
+        min_interevent_time: 2e7,
+        ..config(false)
+    };
+    assert!(case.run(&HOMOGENEOUS, &slow).is_err());
+    let mut far = synthetic(3, 1, 9, 0.0, false, 0, 30.0);
+    far.stations[0].latitude = 95.0;
+    assert!(matches!(
+        far.run(&HOMOGENEOUS, &config(false)),
+        Err(RealError::Input(_))
+    ));
+    for change in [
+        |p: &mut (f64, i64, i64, f64)| p.0 = f64::NAN,
+        |p: &mut (f64, i64, i64, f64)| p.1 = 99,
+        |p: &mut (f64, i64, i64, f64)| p.1 = -1,
+        |p: &mut (f64, i64, i64, f64)| p.2 = 2,
+    ] {
+        let mut c = synthetic(3, 1, 9, 0.0, false, 0, 30.0);
+        change(&mut c.picks[0]);
+        assert!(matches!(
+            c.run(&HOMOGENEOUS, &config(false)),
+            Err(RealError::Input(_))
+        ));
+    }
+    let time = Array1::from(vec![1.0, 2.0]);
+    let short = Array1::from(vec![0_i64]);
+    let w = Array1::from(vec![1.0, 1.0]);
+    let picks = Picks {
+        time: time.view(),
+        station: short.view(),
+        phase: short.view(),
+        weight: w.view(),
+    };
+    assert!(matches!(
+        associate(&case.stations, picks, &HOMOGENEOUS, &config(false)),
+        Err(RealError::Input(_))
+    ));
+}
+
+#[test]
+fn irregular_tables_only_in_legacy_mode() {
+    let mut rows = table(0.01).rows().to_vec();
+    rows.swap(0, 1);
+    let t = Model::Table(Arc::new(
+        Table::new(rows, Some([1.4, 20.0, 0.01, 1.0]), true).unwrap(),
+    ));
+    let case = synthetic(4, 2, 11, 0.0, false, 0, 30.0);
+    let c = Config {
+        vp0: Some(VP),
+        vs0: Some(VS),
+        ..config(false)
+    };
+    assert!(matches!(case.run(&t, &c), Err(RealError::Table(_))));
+    let legacy = Config {
+        legacy_real: true,
+        ..c
+    };
+    assert_eq!(case.run(&t, &legacy).unwrap().events.len(), 2);
+}
+
+#[test]
+fn legacy_drops_picks_after_a_month() {
+    let mut case = synthetic(4, 2, 12, 0.0, false, 0, 30.0);
+    for p in &mut case.picks {
+        p.0 += 2_700_000.0 - 50.0;
+    }
+    let d = case.run(&HOMOGENEOUS, &config(false)).unwrap();
+    let l = case.run(&HOMOGENEOUS, &config(true)).unwrap();
+    assert_eq!(d.events.len(), 2);
+    assert!(l.events.len() < 2);
+}
+
+#[test]
+fn quiet_stations_and_the_window_removal() {
+    // a station without picks, and drt removing the initiating pick in the
+    // default mode
+    let mut case = synthetic(5, 6, 13, 0.02, false, 20, 20.0);
+    case.stations.push(Station {
+        latitude: 42.75,
+        longitude: 13.25,
+        elevation: 0.0,
+        network: "XX".into(),
+        code: "QUIET".into(),
+    });
+    for legacy in [false, true] {
+        let c = Config {
+            drt: 0.5,
+            ..config(legacy)
+        };
+        assert_eq!(case.run(&HOMOGENEOUS, &c).unwrap().events.len(), 6);
+    }
+}
+
+#[test]
+fn far_events_and_few_picks_are_dropped() {
+    let case = synthetic(5, 4, 14, 0.05, false, 0, 20.0);
+    for legacy in [false, true] {
+        // the nearest station must lie within nxd of the cutoff distance
+        let near = Config {
+            nxd: 1e-6,
+            ..config(legacy)
+        };
+        assert!(case.run(&HOMOGENEOUS, &near).unwrap().events.is_empty());
+        // picks taken within rsel spreads of their predictions: too few
+        let tight = Config {
+            rsel: 1e-3,
+            n_picks: 2,
+            n_p_picks: 1,
+            n_s_picks: 0,
+            n_p_and_s_picks: 0,
+            ..config(legacy)
+        };
+        assert!(case.run(&HOMOGENEOUS, &tight).unwrap().events.len() < 4);
+    }
+}
+
+#[test]
+fn longitudes_wrap_across_the_antimeridian() {
+    for shift in [167.1, -193.4] {
+        let mut case = synthetic(5, 3, 15, 0.0, false, 0, 30.0);
+        for s in &mut case.stations {
+            s.longitude += shift;
+        }
+        let a = case.run(&HOMOGENEOUS, &config(false)).unwrap();
+        assert_eq!(a.events.len(), 3);
+        assert!(a.events.iter().any(|e| e.grid_longitude.abs() > 179.0));
+        assert!(
+            a.events
+                .iter()
+                .all(|e| (-180.0..=180.0).contains(&e.grid_longitude))
+        );
+    }
+}

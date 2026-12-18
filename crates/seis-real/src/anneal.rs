@@ -18,7 +18,7 @@ const MAX_DRAWS: usize = 1000;
 /// for a uniform deviate `u`: `sgn(u − ½) t [(1 + 1/t)^|2u − 1| − 1]`, in
 /// [−1, 1].
 pub(crate) fn vfsa_step(t: f64, u: f64) -> f64 {
-    if !(t > 0.0) {
+    if t.is_nan() || t <= 0.0 {
         return 0.0;
     }
     let sign = if u - 0.5 < 0.0 { -1.0 } else { 1.0 };
@@ -73,8 +73,22 @@ impl Ctx<'_> {
         let mut best = f64::INFINITY;
         for iter in 0..self.config.sanum {
             let t = sacoef.powf(iter as f64);
-            let la = draw(&mut rng, t, lat, t * maxla * 2.0, lat_c - maxla * 2.0, lat_c + maxla * 2.0);
-            let lo = draw(&mut rng, t, lon, t * maxlo * 2.0, lon_c - maxlo * 2.0, lon_c + maxlo * 2.0);
+            let la = draw(
+                &mut rng,
+                t,
+                lat,
+                t * maxla * 2.0,
+                lat_c - maxla * 2.0,
+                lat_c + maxla * 2.0,
+            );
+            let lo = draw(
+                &mut rng,
+                t,
+                lon,
+                t * maxlo * 2.0,
+                lon_c - maxlo * 2.0,
+                lon_c + maxlo * 2.0,
+            );
             let rms = self.rms(picks, la, lo, dep, 0.0);
             if rms < best {
                 best = rms;
@@ -110,7 +124,7 @@ impl Ctx<'_> {
                     time: s.abs,
                     weight: s.weight,
                     grid_residual: s.res,
-                    grid_backazimuth: s.baz,
+                    grid_backazimuth: s.backazimuth,
                     residual: s.abs - (time + self.time(s.phase, s.station, d, dep)),
                     distance: d,
                     backazimuth: self.points[s.station].azimuth(&node),

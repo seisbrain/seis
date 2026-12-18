@@ -224,7 +224,8 @@ mod tests {
     #[test]
     fn defaults_are_valid_and_bad_values_refused() {
         assert!(Config::default().checked().is_ok());
-        let bad: Vec<Box<dyn Fn(&mut Config)>> = vec![
+        type Change = Box<dyn Fn(&mut Config)>;
+        let bad: Vec<Change> = vec![
             Box::new(|c| c.search_radius = Some(0.0)),
             Box::new(|c| c.grid_spacing = Some(f64::NAN)),
             Box::new(|c| c.max_depth = -1.0),

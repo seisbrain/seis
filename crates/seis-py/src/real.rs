@@ -19,8 +19,8 @@
 
 use std::sync::Arc;
 
-use numpy::ndarray::Array1;
 use numpy::PyReadonlyArray1;
+use numpy::ndarray::Array1;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use seis_real::io::{self, CatalogLine, HypoLine};
@@ -43,7 +43,11 @@ settings! { Config {
 } }
 
 /// Settings in m that the crate takes in degrees of arc.
-const ARCS: [&str; 3] = ["search_radius", "grid_spacing", "association_cutoff_distance"];
+const ARCS: [&str; 3] = [
+    "search_radius",
+    "grid_spacing",
+    "association_cutoff_distance",
+];
 /// Settings in m (m/s) that the crate takes in km (km/s).
 const KMS: [&str; 6] = [
     "max_depth",
@@ -148,19 +152,31 @@ impl PyTable {
             ("depth", view(&depth, "depth")?),
             ("p_time", view(&p_time, "p_time")?),
             ("s_time", view(&s_time, "s_time")?),
-            ("p_ray_parameter", view(&p_ray_parameter, "p_ray_parameter")?),
-            ("s_ray_parameter", view(&s_ray_parameter, "s_ray_parameter")?),
-            ("p_vertical_slowness", view(&p_vertical_slowness, "p_vertical_slowness")?),
-            ("s_vertical_slowness", view(&s_vertical_slowness, "s_vertical_slowness")?),
+            (
+                "p_ray_parameter",
+                view(&p_ray_parameter, "p_ray_parameter")?,
+            ),
+            (
+                "s_ray_parameter",
+                view(&s_ray_parameter, "s_ray_parameter")?,
+            ),
+            (
+                "p_vertical_slowness",
+                view(&p_vertical_slowness, "p_vertical_slowness")?,
+            ),
+            (
+                "s_vertical_slowness",
+                view(&s_vertical_slowness, "s_vertical_slowness")?,
+            ),
         ];
         let lens: Vec<(&str, usize)> = cols.iter().map(|(n, c)| (*n, c.len())).collect();
         let n = same_len(&lens, seis_real::config::MAX_NODES)?;
-        let (x, z, slow_x, slow_z): (fn(f64) -> f64, fn(f64) -> f64, fn(f64) -> f64, fn(f64) -> f64) =
-            if _native {
-                (|v| v, |v| v, |v| v, |v| v)
-            } else {
-                (deg, km, arc_m, m)
-            };
+        type Convert = fn(f64) -> f64;
+        let (x, z, slow_x, slow_z): (Convert, Convert, Convert, Convert) = if _native {
+            (|v| v, |v| v, |v| v, |v| v)
+        } else {
+            (deg, km, arc_m, m)
+        };
         let c = |k: usize, i: usize| cols[k].1[i];
         let rows: Vec<Row> = (0..n)
             .map(|i| Row {
@@ -213,10 +229,16 @@ fn model(obj: &Bound<'_, PyAny>, native: bool) -> PyResult<Model> {
     }
     if let Ok(t) = obj.cast::<PyTuple>()
         && t.len() == 2
-        && let (Ok(vp), Ok(vs)) = (t.get_item(0)?.extract::<f64>(), t.get_item(1)?.extract::<f64>())
+        && let (Ok(vp), Ok(vs)) = (
+            t.get_item(0)?.extract::<f64>(),
+            t.get_item(1)?.extract::<f64>(),
+        )
     {
         let v = |x: f64| if native { x } else { km(x) };
-        return Ok(Model::Homogeneous { vp: v(vp), vs: v(vs) });
+        return Ok(Model::Homogeneous {
+            vp: v(vp),
+            vs: v(vs),
+        });
     }
     Err(value_error(
         "model must be a (vp, vs) tuple of velocities or a TravelTimeTable",
@@ -304,7 +326,9 @@ fn associate<'py>(
         ],
         u32::MAX as usize,
     )?;
-    let network = texts(station_network, "station_network", n_stations, |_| String::new())?;
+    let network = texts(station_network, "station_network", n_stations, |_| {
+        String::new()
+    })?;
     let code = texts(station_code, "station_code", n_stations, |i| i.to_string())?;
     let time = addr.view(&pick_time, "pick_time")?;
     let station = addr.view(&pick_station, "pick_station")?;
@@ -341,12 +365,16 @@ fn associate<'py>(
     let to_m = |v: f64| if _native { v } else { m(v) };
     let ev = &out.events;
     let col = |f: fn(&seis_real::Event) -> f64| ev.iter().map(f).collect::<Vec<f64>>();
-    let count = |f: fn(&seis_real::Event) -> usize| ev.iter().map(|e| f(e) as i64).collect::<Vec<i64>>();
+    let count =
+        |f: fn(&seis_real::Event) -> usize| ev.iter().map(|e| f(e) as i64).collect::<Vec<i64>>();
     let cols = Columns::new(py);
     cols.put("grid_time", col(|e| e.grid_time))?
         .put("grid_latitude", col(|e| e.grid_latitude))?
         .put("grid_longitude", col(|e| e.grid_longitude))?
-        .put("grid_depth", ev.iter().map(|e| to_m(e.grid_depth)).collect())?
+        .put(
+            "grid_depth",
+            ev.iter().map(|e| to_m(e.grid_depth)).collect(),
+        )?
         .put("std", col(|e| e.std))?
         .put("gap", col(|e| e.gap))?
         .put("n_p", count(|e| e.n_p))?
@@ -364,10 +392,17 @@ fn associate<'py>(
         .enumerate()
         .flat_map(|(i, e)| e.picks.iter().map(move |p| (i, p)))
         .collect();
-    let pcol = |f: fn(&seis_real::EventPick) -> f64| picks.iter().map(|(_, p)| f(p)).collect::<Vec<f64>>();
+    let pcol =
+        |f: fn(&seis_real::EventPick) -> f64| picks.iter().map(|(_, p)| f(p)).collect::<Vec<f64>>();
     cols.put("pick_event", picks.iter().map(|(i, _)| *i as i64).collect())?
-        .put("pick_row", picks.iter().map(|(_, p)| p.row as i64).collect())?
-        .put("pick_station", picks.iter().map(|(_, p)| p.station as i64).collect())?
+        .put(
+            "pick_row",
+            picks.iter().map(|(_, p)| p.row as i64).collect(),
+        )?
+        .put(
+            "pick_station",
+            picks.iter().map(|(_, p)| p.station as i64).collect(),
+        )?
         .put(
             "pick_phase",
             picks
@@ -390,7 +425,10 @@ fn associate<'py>(
         ("grid_spacing", arc(r.grid_spacing)),
         ("longitude_spacing", r.longitude_spacing),
         ("latitude_center", r.latitude_center),
-        ("association_cutoff_distance", arc(r.association_cutoff_distance)),
+        (
+            "association_cutoff_distance",
+            arc(r.association_cutoff_distance),
+        ),
         ("vp0", to_m(r.vp0)),
         ("vs0", to_m(r.vs0)),
         ("surface_p_velocity", to_m(r.surface_p_velocity)),
@@ -419,9 +457,18 @@ fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
     let c = Columns::new(py);
     c.put("longitude", s.iter().map(|r| r.longitude).collect())?
         .put("latitude", s.iter().map(|r| r.latitude).collect())?
-        .put_str("network", &s.iter().map(|r| r.network.as_str()).collect::<Vec<_>>())?
-        .put_str("station", &s.iter().map(|r| r.station.as_str()).collect::<Vec<_>>())?
-        .put_str("channel", &s.iter().map(|r| r.channel.as_str()).collect::<Vec<_>>())?
+        .put_str(
+            "network",
+            &s.iter().map(|r| r.network.as_str()).collect::<Vec<_>>(),
+        )?
+        .put_str(
+            "station",
+            &s.iter().map(|r| r.station.as_str()).collect::<Vec<_>>(),
+        )?
+        .put_str(
+            "channel",
+            &s.iter().map(|r| r.channel.as_str()).collect::<Vec<_>>(),
+        )?
         .put("elevation", s.iter().map(|r| r.elevation).collect())?;
     Ok(c.into_dict())
 }
@@ -453,8 +500,14 @@ fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
         .put("s_ray_parameter", col(|r| r.s_ray_parameter))?
         .put("p_vertical_slowness", col(|r| r.p_vertical_slowness))?
         .put("s_vertical_slowness", col(|r| r.s_vertical_slowness))?
-        .put_str("p_phase", &t.iter().map(|l| l.p_phase.as_str()).collect::<Vec<_>>())?
-        .put_str("s_phase", &t.iter().map(|l| l.s_phase.as_str()).collect::<Vec<_>>())?;
+        .put_str(
+            "p_phase",
+            &t.iter().map(|l| l.p_phase.as_str()).collect::<Vec<_>>(),
+        )?
+        .put_str(
+            "s_phase",
+            &t.iter().map(|l| l.s_phase.as_str()).collect::<Vec<_>>(),
+        )?;
     Ok(c.into_dict())
 }
 
@@ -505,9 +558,18 @@ fn parse_phase_sel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDi
     catalog_columns(&c, &e)?;
     let x = |f: fn(&io::PhaseLine) -> f64| p.iter().map(f).collect::<Vec<f64>>();
     c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_str("pick_network", &p.iter().map(|l| l.network.as_str()).collect::<Vec<_>>())?
-        .put_str("pick_station", &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>())?
-        .put_str("pick_phase", &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>())?
+        .put_str(
+            "pick_network",
+            &p.iter().map(|l| l.network.as_str()).collect::<Vec<_>>(),
+        )?
+        .put_str(
+            "pick_station",
+            &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>(),
+        )?
+        .put_str(
+            "pick_phase",
+            &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>(),
+        )?
         .put("pick_time", x(|l| l.time))?
         .put("pick_travel_time", x(|l| l.travel_time))?
         .put("pick_amplitude", x(|l| l.amplitude))?
@@ -556,9 +618,18 @@ fn parse_hypophase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDi
     let c = Columns::new(py);
     hypo_columns(&c, &e)?;
     c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_str("pick_station", &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>())?
-        .put("pick_travel_time", p.iter().map(|l| l.travel_time).collect())?
-        .put_str("pick_phase", &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>())?;
+        .put_str(
+            "pick_station",
+            &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>(),
+        )?
+        .put(
+            "pick_travel_time",
+            p.iter().map(|l| l.travel_time).collect(),
+        )?
+        .put_str(
+            "pick_phase",
+            &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>(),
+        )?;
     Ok(c.into_dict())
 }
 

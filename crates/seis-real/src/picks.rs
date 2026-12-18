@@ -170,10 +170,7 @@ mod tests {
                     out.push(t[j]);
                     out[j - 1].time = 1e8;
                 } else {
-                    out.push(Pick {
-                        time: 1e8,
-                        ..t[j]
-                    });
+                    out.push(Pick { time: 1e8, ..t[j] });
                 }
             } else {
                 out.push(t[j]);

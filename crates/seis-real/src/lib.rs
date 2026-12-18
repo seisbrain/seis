@@ -256,7 +256,7 @@ pub(crate) fn median(values: &[f64]) -> f64 {
     let mut v = values.to_vec();
     v.sort_by(f64::total_cmp);
     if n % 2 == 1 {
-        v[(n + 1) / 2 - 1]
+        v[n.div_ceil(2) - 1]
     } else {
         (v[n / 2] + v[n / 2 - 1]) / 2.0
     }
@@ -271,16 +271,16 @@ pub(crate) fn spread(values: &[f64], center: f64) -> f64 {
     (sum / (values.len() as f64 - 1.0)).sqrt()
 }
 
-/// REAL's azimuthal gap of the sorted azimuths `baz` (degrees).
-pub(crate) fn gap(baz: &[f64]) -> f64 {
+/// REAL's azimuthal gap of the sorted azimuths `backazimuth` (degrees).
+pub(crate) fn gap(backazimuth: &[f64]) -> f64 {
     let mut gap0 = -100.0;
-    for w in baz.windows(2) {
+    for w in backazimuth.windows(2) {
         let g = w[1] - w[0];
         if g > gap0 {
             gap0 = g;
         }
     }
-    if let (Some(first), Some(last)) = (baz.first(), baz.last()) {
+    if let (Some(first), Some(last)) = (backazimuth.first(), backazimuth.last()) {
         let g = 360.0 + first - last;
         if g > gap0 {
             gap0 = g;
@@ -345,7 +345,12 @@ fn station_picks(
             let s = picks::thin(s, s_window, legacy);
             let p_time = p.iter().map(|x| x.time).collect();
             let s_time = s.iter().map(|x| x.time).collect();
-            StationPicks { p, s, p_time, s_time }
+            StationPicks {
+                p,
+                s,
+                p_time,
+                s_time,
+            }
         })
         .collect())
 }
@@ -465,6 +470,16 @@ pub fn associate(
     };
     let dx = config.grid_spacing.unwrap_or(rx / 5.0);
     let (rh, dh) = (config.max_depth, config.depth_spacing);
+    // REAL reads past its table for deeper nodes (zeros); refuse them
+    if let Model::Table(t) = model
+        && !legacy
+        && rh > t.extent().1 + 1e-9
+    {
+        return Err(RealError::Config(format!(
+            "max_depth ({rh} km) is deeper than the travel-time table ({} km)",
+            t.extent().1
+        )));
+    }
 
     // the cutoff distance: REAL's 180 degrees unless given, within the
     // table, within the stations' extent
@@ -487,9 +502,9 @@ pub fn associate(
     let cos = (latcenter * std::f64::consts::PI / 180.0).cos();
     let dx2 = dx / cos;
     let rx2 = rx / cos;
-    let cell = ((dx * KM_PER_DEG) * (dx * KM_PER_DEG) + (dx * KM_PER_DEG) * (dx * KM_PER_DEG)
-        + dh * dh)
-        .sqrt();
+    let cell =
+        ((dx * KM_PER_DEG) * (dx * KM_PER_DEG) + (dx * KM_PER_DEG) * (dx * KM_PER_DEG) + dh * dh)
+            .sqrt();
     let ptw = cell / vp0;
     let stw = cell / vs0;
     let mut tint = config.min_interevent_time;
@@ -510,7 +525,13 @@ pub fn associate(
 
     let elev: Vec<f64> = stations
         .iter()
-        .map(|s| if config.use_elevation { s.elevation } else { 0.0 })
+        .map(|s| {
+            if config.use_elevation {
+                s.elevation
+            } else {
+                0.0
+            }
+        })
         .collect();
     let mut groups = std::collections::HashMap::new();
     let group = stations
@@ -556,7 +577,7 @@ pub fn associate(
         dh,
         center: config.search_center,
     };
-    if !(gcarc0 > 0.0) || shape.contains(&0) {
+    if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);
     }
     let candidates = search::search(&ctx);

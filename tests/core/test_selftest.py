@@ -45,6 +45,7 @@ REQUIRED = {
     "GrowClust relocation",
     "HypoDD relocation",
     "HASH mechanisms",
+    "ISOLA moment tensor",
     "spectra, Mw and fc",
     "ML and PGV",
 }

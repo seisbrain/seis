@@ -1,0 +1,67 @@
+---
+title: "About ISOLA"
+---
+
+Background on `seis.source.isola`; to use it, see [ISOLA](../user-guide/isola.qmd).
+
+## Based on
+
+ISOLA by Jiří Zahradník and Efthimios Sokos (Charles University, Prague, and University of Patras) [@sokos2008; @sokos2013; @zahradnik2018isola], in its 2024 release ISOLA-BaBoo [@zahradnik2025isolababoo], with the data covariances of ISOLA 2024 [@zahradnik2025isola2024] and the Bayesian bootstrap of ISOLA-BaBoo [@zahradnik2026baboo]. The posterior over trial sources and times follows Bayesian ISOLA [@vackar2017]. The Rust crate `seis-isola` ports the single-point inversion of the Fortran release and the covariances and bootstrap of its MATLAB.
+
+## Method
+
+The records $d$ of all stations and components are fitted by a moment tensor at one trial source and centroid time, as a sum of six elementary seismograms $G_i$, those of ISOLA's basis tensors (Kikuchi & Kanamori's, [@kikuchi1991]), shifted by the trial time $\tau$:
+
+$$
+d(t) \approx \sum_{i=1}^{6} a_i\, G_i(t - \tau), \qquad
+M_{rr} = a_4 + a_5 + a_6,\ M_{tt} = -a_4 + a_6,\ M_{pp} = -a_5 + a_6,\ M_{rt} = a_2,\ M_{rp} = a_3,\ M_{tp} = -a_1 .
+$$
+
+Both are filtered the same way (a causal Butterworth band-pass of four poles per corner) and integrated to displacement. For each trial source and shift the coefficients solve the weighted normal equations $\mathbf{G}^T C_d^{-1} \mathbf{G}\, a = \mathbf{G}^T C_d^{-1} d$ (five coefficients for a deviatoric tensor, $a_6 = 0$). The fit is the variance reduction and the correlation
+
+$$
+\mathrm{VR} = 1 - \frac{\lVert d - \mathbf{G}a \rVert^2}{\lVert d \rVert^2}, \qquad
+\psi = \sqrt{\frac{a^T \mathbf{G}^T C_d^{-1} d}{d^T C_d^{-1} d}},
+$$
+
+and the best trial source and time maximize $\psi$. The condition number is $\sqrt{\lambda_\mathrm{max}/\lambda_\mathrm{min}}$ of $\mathbf{G}^T C_d^{-1} \mathbf{G}$.
+
+**Double couple.** From the deviatoric solution, Lagrange steps to the nearest tensor of zero determinant, linearized about its best double couple, at most five, kept while the double-couple part exceeds 90 % and the fit keeps more than half the synthetic power (ISOLA's LAGRA). The fixed mode solves only the moment of a given mechanism.
+
+**Data covariance** [@zahradnik2025isola2024]. Block-diagonal, one block per station and component. Without a covariance, $C_d$ is a constant variance (by default the squared peak of the farthest station). ISOLA 2024's types 2 to 4 are estimated from the residual $r$ of a first inversion: exponentially correlated, $C_{ij} = s^2 e^{-|i-j|/L}$; stationary, the autocovariance of $r$; non-stationary, the autocovariance of $r$ divided by its moving standard deviation $s_i$, times $s_i s_j$. The `"noise"` type is the autocovariance of the pre-event noise (BayesISOLA). Each block is regularized by 1 % of its component's largest variance.
+
+**Posterior** [@vackar2017]. Each trial source and time is a cell with the Gaussian posterior of the coefficients, $a \sim N(\hat a, (\mathbf{G}^T C_d^{-1} \mathbf{G})^{-1})$, and the probability $p \propto \sqrt{\det C_m}\, e^{-\chi^2/2}$, with $\chi^2$ the weighted misfit. `n_samples` tensors are drawn over the cells by probability; their standard deviations are the tensor's element errors and the centroid's depth and time uncertainties.
+
+**Bootstrap** [@zahradnik2026baboo]. Each replicate weighs the stations by a flat Dirichlet sample (Bayesian bootstrap) and repeats the search; the jackknife leaves out one station at a time. The Kagan angles of the replicates' best double couples from the solution measure the stability of the mechanism.
+
+**Decomposition.** The scalar moment is Silver & Jordan's [@silver1982] and Mw is $(\log_{10} M_0 - 9.1)/1.5$; the ISO, CLVD and DC fractions are Vavryčuk's [@vavrycuk2001] (`source.decompose_moment_tensor`).
+
+## What seis changes
+
+Every difference from the original is listed, with its original routine and test, in the crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-isola/PORTING.md). The main ones:
+
+- **Exact normal equations per shift.** ISOLA forms the Gram matrix of the elementary seismograms once, unshifted; seis forms that of each shift. `legacy_isola=True` restores ISOLA's (and its correlation with a covariance).
+- **An exact double couple.** ISOLA bisects the Lagrange multiplier to a tolerance and stops at 90 to 99.5 % double couple; seis solves for it exactly (a cubic) and gives pure double couples.
+- **No fixed limits.** ISOLA's 1024 samples, 21 stations, 51 trial sources and 100 time shifts are gone; trial sources are computed and searched a chunk at a time.
+- **Double precision, and Mw by IASPEI's formula** (ISOLA's is 0.033 higher for the same moment).
+- **Reproducible random numbers** for any number of threads, from seis's generator; the posterior's cells are allotted their samples by the largest remainder.
+
+## Validation
+
+- **Against the original** (`tests/oracle_tests/test_isola.py`, `pytest --oracle`): `isola_nocova` of the Zenodo release, built by `scripts/build_reference.sh`, on its Event20 example (12 stations, 20 trial depths, 15 time shifts) and on synthetic records: the same best trial source and time shift, the same best shift of every trial source, tensors within 1e-4 of the scalar moment (measured 2.3e-5) and correlations within 1e-4 (measured 2.5e-5), in the full, deviatoric and double-couple modes, the last within ISOLA's unfinished constraint (Kagan angle within 1°). The decomposition matches ISOLA's printed DC and ISO to 0.1 % and its planes to 1°.
+- **Green's functions** (same file): seis's hspec96 against ISOLA's discrete-wavenumber `gr_xyz` and `elemse` on the example's model: within 5 % (relative L2, measured 1.6 to 3.7 %) at stations 100 km and farther in the example's band, 7 % at 55 km and 21 % at 31 km, where the two differ late in the window.
+- **End to end:** seis's Green's functions and inversion on the example's records find the centroid within one trial depth and one time step of ISOLA's, Mw within 0.05, the variance reduction within 0.03 and, at ISOLA's best cell, the tensor's double couple within 5° (measured 3.1°).
+- **Synthetic truth** (`tests/isola`): noise-free records of known tensors are recovered to 1e-6 of the moment, with the centroid's trial source and time; the catalog API recovers a source from records of a `seis.greens` store. The posterior's sample frequencies follow the cells' probabilities; results do not depend on the number of threads.
+
+ISOLA's covariance version (`isola_cova`) needs Intel MKL and is not built; the covariances are tested against their definitions and on synthetic records.
+
+## Planned
+
+- **v2:** several point sources, by ISOLA's iterative deconvolution (subevents).
+- **v3:** source pairs by non-negative least squares, first-motion polarity constraints and envelope fits.
+
+## Licence
+
+ISOLA-BaBoo 2024 is distributed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0) by Jiří Zahradník and Efthimios Sokos. seis translates its Fortran and MATLAB into Rust with modifications; the attribution is kept in the crate (`LICENSE-ISOLA` and the header of `lib.rs`). Routines of other authors bundled with the release were not used. The rest of seis, and the crate as a whole, is GPL-3.0-only.
+
+## References

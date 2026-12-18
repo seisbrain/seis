@@ -75,6 +75,11 @@ def test_double_couple_and_fixed():
         np.testing.assert_allclose(best(out), dc, atol=1e-6 * 2e15)
         assert np.isnan(out["probability"]).all()
     assert out["constrained"].dtype == bool
+    # A strike of 0 is used as given (ISOLA makes it 0.1; PORTING.md).
+    north = 1e15 * double_couple_tensor(0.0, 90.0, 0.0)
+    out = run(synthetic_data(g, 0, north), g, mode="fixed", mechanism=(0, 90, 0))
+    np.testing.assert_array_equal(best(out)[:3], 0.0)
+    np.testing.assert_allclose(best(out), north, atol=1e-6 * 1e15)
 
 
 def test_callable_chunks_match_the_array():
@@ -144,6 +149,8 @@ def test_covariances(covariance):
     assert out["passes"] == (1 if covariance == "noise" else 2)
     assert np.isnan(out["data_variance"])
     assert 0 < out["variance_reduction_cd"] <= 1
+    # The correlation of the whitened records never exceeds 1.
+    assert np.nanmax(out["correlation"]) <= 1 + 1e-12
 
 
 def test_weights_bands_and_data_variance():

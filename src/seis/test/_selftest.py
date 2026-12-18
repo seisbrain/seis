@@ -530,6 +530,76 @@ def _check_hash(data: _Data) -> str:
     return f"{len(fm)} mechanisms within {worst:.0f} deg of 30/60/90"
 
 
+def _check_isola(data: _Data) -> str:
+    import obspy
+    import pandas as pd
+    from obspy.core.event import Catalog, Event, Origin
+
+    import seis.source.isola as isola
+    from seis import examples, greens, source
+
+    model = pd.DataFrame(
+        {
+            "top": [0.0, 4000.0],
+            "vp": [5000.0, 6200.0],
+            "vs": [2900.0, 3600.0],
+            "density": [2500.0, 2800.0],
+            "qp": [300.0, 600.0],
+            "qs": [150.0, 300.0],
+        }
+    )
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": ["A", "B", "C", "D"],
+            "latitude": [0.3, 0.0, -0.3, 0.0],
+            "longitude": [0.0, 0.3, 0.0, -0.3],
+            "elevation": 0.0,
+        }
+    )
+    depths = [6000.0, 8000.0, 10000.0]
+    store = greens.hspec96.compute(  # the stations are 33.1 to 33.4 km away
+        model,
+        source_depths=depths,
+        distances=[33000.0, 33250.0, 33500.0],
+        sampling_rate=1.0,
+        duration=100.0,
+    )
+    t0 = obspy.UTCDateTime(2024, 1, 1)
+    truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    src = greens.source(0.0, 0.0, 8000.0, t0, moment_tensor=truth)
+    st = greens.seismograms(store, src, stations, quantity="velocity")
+    st = st.trim(t0 - 10, t0 + 100, pad=True, fill_value=0.0)
+    event = Event(origins=[Origin(latitude=0.0, longitude=0.0, depth=8000.0, time=t0)])
+    out = isola.moment_tensors(
+        Catalog([event]),
+        stations,
+        st,
+        store=store,
+        freq_min=0.02,
+        freq_max=0.15,
+        depths=depths,
+        window_length=90.0,
+        time_shift_min=-2.0,
+        time_shift_max=2.0,
+        n_samples=100,
+        n_bootstrap=5,
+    )
+    fms = out[0].focal_mechanisms
+    _expect(len(fms) == 1, f"{len(fms)} moment tensors")
+    mt = fms[0].moment_tensor
+    centroid = mt.derived_origin_id.get_referred_object()
+    plane = fms[0].nodal_planes.nodal_plane_1
+    angle = float(source.kagan_angle(30.0, 60.0, 90.0, plane.strike, plane.dip, plane.rake))
+    _expect(centroid.depth == 8000.0, f"centroid at {centroid.depth:.0f} m")
+    _expect(angle < 5.0, f"the tensor {angle:.1f} deg from the truth")
+    _expect(mt.variance_reduction > 99.0, f"variance reduction {mt.variance_reduction:.1f} %")
+    return (
+        f"centroid at 8 km, {angle:.1f} deg from 30/60/90, "
+        f"VR {mt.variance_reduction:.1f} %"
+    )
+
+
 def _check_spectra(data: _Data) -> str:
     from seis import source
 
@@ -596,6 +666,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("GrowClust relocation", _check_growclust),
     ("HypoDD relocation", _check_hypodd),
     ("HASH mechanisms", _check_hash),
+    ("ISOLA moment tensor", _check_isola),
     ("spectra, Mw and fc", _check_spectra),
     ("ML and PGV", _check_magnitudes),
 )

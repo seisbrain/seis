@@ -21,6 +21,7 @@ ORIGINALS = {
     "nonlinloc": (3, ("Vel2Grid", "Grid2Time", "NLLoc")),
     "growclust": (8, ("growclust",)),
     "hypodd": (8, ("ph2dt", "hypoDD")),
+    "isola": (5, ("isola_nocova",)),
     "octo": (5, ("pyocto",)),
     "source": (2, ("sourcespec",)),
     "dvv": (2, (SEISDVV,)),

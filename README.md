@@ -25,6 +25,7 @@
 | Relocate | GrowClust: hierarchical clustering | [seis.locate.growclust](https://seisbrain.github.io/seis/user-guide/growclust.html) |
 | Relocate | HypoDD: double difference | [seis.locate.hypodd](https://seisbrain.github.io/seis/user-guide/hypodd.html) |
 | Focal mechanisms | HASH: P polarities and S/P ratios | [seis.source.hash](https://seisbrain.github.io/seis/user-guide/hash.html) |
+| Moment tensors | ISOLA: full-waveform inversion with uncertainty | [seis.source.isola](https://seisbrain.github.io/seis/user-guide/isola.html) |
 
 ## License
 

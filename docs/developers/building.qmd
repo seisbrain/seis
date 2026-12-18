@@ -63,7 +63,7 @@ The Python packages are grouped by task; a task namespace holds its programs and
 | `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` |
 | `seis.associate` | `seis.associate.octo` |
 | `seis.locate` | `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd` |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash` |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash`, `seis.source.isola` |
 
 : Task namespaces {tbl-colwidths="[30,70]"}
 

@@ -13,7 +13,7 @@ The public namespaces, by task:
 | `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` runs SeisBench's models |
 | `seis.associate` | phase association: `seis.associate.octo` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
 | `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
@@ -31,6 +31,7 @@ The programs:
 | Hypoinverse 1.41 | `crates/seis-hypoinverse` | `seis.locate.hypoinverse` | `vendor/hypoinverse` (Fortran, public domain) |
 | NonLinLoc | `crates/seis-nonlinloc` | `seis.locate.nonlinloc` | `vendor/nonlinloc` (C, GPL-3) |
 | HypoDD | `crates/seis-hypodd` | `seis.locate.hypodd` | not vendored; black-box binary only (see Licensing) |
+| ISOLA-BaBoo 2024 | `crates/seis-isola` | `seis.source.isola` | not vendored: the Fortran release on Zenodo (doi:10.5281/zenodo.16745285, CC BY 4.0), downloaded and MD5-checked by `scripts/build_reference.sh`, with its Event20 example |
 | Pickers (FilterPicker, ObsPy triggers) | `crates/seis-pick` | `seis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
 | SeisBench pickers | none (Python) | `seis.pick.seisbench` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with torch, installed locally for tests |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
@@ -121,6 +122,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.locate.growclust` | `import seis.locate.growclust as grow` |
 | `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
 | `seis.source.hash` | `import seis.source.hash as hash` |
+| `seis.source.isola` | `import seis.source.isola as isola` |
 | `seis.associate.octo` | `import seis.associate.octo as octo` |
 | `seis.pick` | `from seis import pick` |
 | `seis.waveform` | `import seis.waveform as wf` |
@@ -194,4 +196,5 @@ Documentation: `docs/` (great-docs; needs Quarto 1.9.18 or newer). Build with `g
 
 - HASH and Hypoinverse are US Government public domain works.
 - GrowClust and NonLinLoc are GPL-3; the rewrites are derivative works under the repository's GPL-3.0-only license. Keep an attribution header naming the original authors in each crate's `lib.rs`.
+- ISOLA-BaBoo 2024 (Zahradník & Sokos) is CC BY 4.0. Port only from that Zenodo release (doi:10.5281/zenodo.16745285); code found only in other releases or in GitHub repositories of ISOLA is unlicensed and is not opened. The routines of other authors bundled with it (Numerical Recipes, Harwell, XAPIIR, FPFIT, Šílený's, Reasenberg's, `fcoolr`, `pl2pt`, Lawson–Hanson NNLS) are never read or ported, nor the bundled Fortran of BayesISOLA, Gisola or scisola. Attribution: `crates/seis-isola/LICENSE-ISOLA` and the header of its `lib.rs`.
 - HypoDD carries no license, and its author asks that modified code not be redistributed. The HypoDD rewrite is therefore a clean-room implementation: do not read, download or translate HypoDD source code. Work from the published method (Waldhauser & Ellsworth, 2000, BSSA 90(6); Waldhauser, 2001, USGS Open-File Report 01-113 for file formats and parameters) and use the locally built `hypoDD`/`ph2dt` binaries only as black-box oracles.

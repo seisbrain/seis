@@ -4,9 +4,10 @@
 //! Efthimios Sokos (Charles University, Prague, and University of Patras),
 //! translated from the Fortran and MATLAB of ISOLA-BaBoo 2024:
 //!
-//! > Zahradník, J. & Sokos, E. (2025). ISOLA-BaBoo 2024 [software].
-//! > Zenodo. doi:10.5281/zenodo.16745285. Licensed under the Creative
-//! > Commons Attribution 4.0 International licence
+//! > Zahradník, J. & Sokos, E. (2025). ISOLA-BaBoo codes and data of two
+//! > 2025 Anydros earthquake examples. Zenodo.
+//! > doi:10.5281/zenodo.16745285. Licensed under the Creative Commons
+//! > Attribution 4.0 International licence
 //! > (<https://creativecommons.org/licenses/by/4.0/>).
 //!
 //! The code was translated to Rust and modified (see `PORTING.md` and
@@ -27,8 +28,9 @@
 //! * Vackář, J., Burjánek, J., Gallovič, F., Zahradník, J. & Clinton, J.
 //!   (2017). Bayesian ISOLA. *Geophys. J. Int.* 210, 693-705 (posterior
 //!   and pre-event noise covariance).
-//! * Zahradník, J. & Sokos, E. (2026). Bayesian bootstrap (BaBoo).
-//!   *Seismica* 5(1).
+//! * Zahradník, J., Sokos, E. & Turhan, F. (2026). ISOLA-BaBoo, a code
+//!   for full moment tensor inversion with uncertainty estimation.
+//!   *Seismica* 5(1) (Bayesian bootstrap).
 //!
 //! # Layout
 //!

@@ -37,6 +37,7 @@ SMALL = {
     "growclust": (8, {}),
     "hypodd": (8, {}),
     "hash": (3, {}),
+    "isola": (2, {"N_STATIONS": 3, "SAMPLES": 256}),
     "source": (2, {}),
 }
 
@@ -82,7 +83,7 @@ def test_every_program_has_a_small_size():
 def test_seis_side(monkeypatch, cache, name, case):
     mod, size = small(monkeypatch, name)
     got = measure(mod, case, size, "seis", reps=2)
-    engine = name in ("hash", "hypoinverse", "nonlinloc", "growclust", "hypodd")
+    engine = name in ("hash", "hypoinverse", "nonlinloc", "growclust", "hypodd", "isola")
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
 
@@ -138,6 +139,21 @@ def test_original_side_of_the_reference_programs(monkeypatch, cache, name, entry
         assert kwargs["n_bootstrap"] == mod.BOOTSTRAP[case]
         # the same differential times, keyword-only as in production
         assert kwargs["differential_times"].equals(inputs[1])
+
+
+def test_original_side_of_isola(monkeypatch, cache):
+    """isola_nocova gets the records and elementary seismograms seis gets."""
+    mod, size = small(monkeypatch, "isola")
+    inputs = mod.setup("moment_tensors", size)
+    record = Recorder()
+    monkeypatch.setattr(mod.reference, "invert", record)
+    got = measure(mod, "moment_tensors", size, "original")
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
+    assert len(record.calls) == 2
+    args, kwargs = record.calls[0]
+    assert args[0] is inputs[0] or np.array_equal(args[0], inputs[0])
+    assert args[1].shape == (size, 3, 3, 6, 256)
+    assert kwargs["mode"] == "deviatoric" and kwargs["shift_last"] == mod.SHIFTS
 
 
 def test_original_side_of_hash_prints_no_planes(monkeypatch, cache):
@@ -233,6 +249,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("nonlinloc", ["Vel2Grid", "Grid2Time", "NLLoc"]),
         ("growclust", ["growclust"]),
         ("hypodd", ["ph2dt", "hypoDD"]),
+        ("isola", ["isola_nocova"]),
     ],
 )
 def test_missing_reference_programs(monkeypatch, tmp_path, name, binaries):

@@ -1,5 +1,5 @@
 ---
-title: "Bingham Canyon: which event windows support a location?"
+title: "10. Bingham Canyon: which event windows support a location?"
 subtitle: "obsplus bingham_test: 11 UUSS events around the Manefay slide, April 2013"
 repo-actions: false
 ---

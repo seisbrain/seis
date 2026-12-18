@@ -1,5 +1,5 @@
 ---
-title: "GrowClust in Python keeps every Spanish Springs cluster intact"
+title: "5. GrowClust in Python keeps every Spanish Springs cluster intact"
 subtitle: "The 2012 Spanish Springs swarm, Nevada (GrowClust example)"
 repo-actions: false
 ---

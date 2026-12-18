@@ -1,5 +1,5 @@
 ---
-title: "Automatic first motions for the Borrego Springs aftershocks: the default decides little, one keyword fixes it"
+title: "15. Automatic first motions for the Borrego Springs aftershocks: the default decides little, one keyword fixes it"
 subtitle: "37 SCSN A and B mechanisms after the 10 June 2016 Mw 5.2 Borrego Springs earthquake"
 repo-actions: false
 ---

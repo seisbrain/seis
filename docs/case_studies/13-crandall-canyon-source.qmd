@@ -1,5 +1,5 @@
 ---
-title: "Crandall Canyon: the collapse’s size is right; its spectrum fits Brune scaling, which says nothing about its mechanism"
+title: "13. Crandall Canyon: the collapse’s size is right; its spectrum fits Brune scaling, which says nothing about its mechanism"
 subtitle: "Local magnitudes, source spectra and peak velocities of the 6 August 2007 collapse and seven nearby events"
 repo-actions: false
 ---

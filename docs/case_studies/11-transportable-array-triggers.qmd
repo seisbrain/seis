@@ -1,5 +1,5 @@
 ---
-title: "Ten days on two Transportable Array stations: seis against ObsPy, and onsets above chance"
+title: "11. Ten days on two Transportable Array stations: seis against ObsPy, and onsets above chance"
 subtitle: "obsplus ta_test: M11A and M14A, VH channels, 15–25 February 2007"
 repo-actions: false
 ---

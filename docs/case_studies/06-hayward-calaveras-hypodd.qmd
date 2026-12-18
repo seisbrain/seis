@@ -1,5 +1,5 @@
 ---
-title: "Double-difference relocation of HypoDD’s two examples: example 1 matched to metres, example 2’s depths compressed by 5 %"
+title: "6. Double-difference relocation of HypoDD’s two examples: example 1 matched to metres, example 2’s depths compressed by 5 %"
 subtitle: "HypoDD examples: a Hayward fault group and the Calaveras sequence, California"
 repo-actions: false
 ---

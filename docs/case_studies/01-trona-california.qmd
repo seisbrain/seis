@@ -1,5 +1,5 @@
 ---
-title: "Two years of seismicity near Trona, California"
+title: "1. Two years of seismicity near Trona, California"
 subtitle: "16 December 2024 to 16 December 2026"
 repo-actions: false
 ---

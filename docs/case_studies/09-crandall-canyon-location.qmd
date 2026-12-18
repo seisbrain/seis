@@ -1,5 +1,5 @@
 ---
-title: "Crandall Canyon: the regional network finds the events, not the mine depth"
+title: "9. Crandall Canyon: the regional network finds the events, not the mine depth"
 subtitle: "The 6 August 2007 collapse and seven nearby events, 6–7 August 2007"
 repo-actions: false
 ---

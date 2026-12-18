@@ -1,5 +1,5 @@
 ---
-title: "Crandall Canyon: waveform delays do not put the collapse sequence at mine level"
+title: "12. Crandall Canyon: waveform delays do not put the collapse sequence at mine level"
 subtitle: "The 6 August 2007 collapse and seven nearby events, relocated relative to each other"
 repo-actions: false
 ---

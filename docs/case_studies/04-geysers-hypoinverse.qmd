@@ -1,5 +1,5 @@
 ---
-title: "Which depth goes on the reservoir map: Hypoinverse’s datum at The Geysers"
+title: "4. Which depth goes on the reservoir map: Hypoinverse’s datum at The Geysers"
 subtitle: "Hypoinverse 1.41 testone example: event 71329580, 3 January 2010"
 repo-actions: false
 ---

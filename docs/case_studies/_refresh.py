@@ -162,15 +162,22 @@ def study_page(study: dict) -> str:
 
 
 def _front_matter(study: dict) -> list[str]:
-    """The page's front matter: the title and subtitle as plain YAML strings
-    (`validate` refused any markup in them), and no edit link, since the page is
-    generated and the study's source is in the studies repository."""
+    """The page's front matter: the numbered title and the subtitle as plain YAML
+    strings (`validate` refused any markup in them), and no edit link, since the
+    page is generated and the study's source is in the studies repository."""
+    values = {**study, "title": numbered_title(study)}
     front = [
-        f"{key}: {json.dumps(study[key], ensure_ascii=False)}"
+        f"{key}: {json.dumps(values[key], ensure_ascii=False)}"
         for key in FRONT
         if study.get(key)
     ]
     return [*front, "repo-actions: false"]
+
+
+def numbered_title(study: dict) -> str:
+    """The title the docs show, numbered by the slug's prefix ("01-trona" is 1),
+    so a study keeps its number in the sidebar and the index."""
+    return f"{int(study['slug'].split('-', 1)[0])}. {study['title']}"
 
 
 def published_name(study: dict) -> str:
@@ -184,7 +191,7 @@ def index_page(studies: list[dict]) -> str:
     for study in studies:
         href = html.escape(published_name(study).removesuffix(".qmd") + ".html")
         item = (
-            f'<li><a href="{href}">{html.escape(study["title"])}</a>: '
+            f'<li><a href="{href}">{html.escape(numbered_title(study))}</a>: '
             f"{html.escape(study['description'])}"
         )
         meta = _meta_line(study)

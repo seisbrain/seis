@@ -1,5 +1,5 @@
 ---
-title: "From two minutes of records to a located M4.2 in the Delta"
+title: "8. From two minutes of records to a located M4.2 in the Delta"
 subtitle: "NCEDC event 73948665, 18 October 2023, M 4.2, at 12 stations"
 repo-actions: false
 ---

@@ -1,5 +1,5 @@
 ---
-title: "La Habra from raw records: where an automatic catalog first departs from the network’s"
+title: "19. La Habra from raw records: where an automatic catalog first departs from the network’s"
 subtitle: "Four hours of 16 SCSN broadband stations around the 29 March 2014 Mw 5.1 La Habra earthquake"
 repo-actions: false
 ---

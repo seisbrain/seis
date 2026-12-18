@@ -1,5 +1,5 @@
 ---
-title: "Two Ridgecrest aftershocks: where seis’s corner frequencies fall in the published spread"
+title: "18. Two Ridgecrest aftershocks: where seis’s corner frequencies fall in the published spread"
 subtitle: "SCEDC events 38471103 and 38483215, 7 and 8 July 2019, catalog Ml 3.3 and 3.02"
 repo-actions: false
 ---

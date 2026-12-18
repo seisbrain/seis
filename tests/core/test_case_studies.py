@@ -56,7 +56,8 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     assert 'src="https://seisbrain.github.io/seis_studies/studies/01-a/"' in page
     # Plain text in the front matter, which great-docs copies to the sidebar
     front = page.split("---")[1]
-    assert 'title: "Study 01-a & relocation_test [x]"' in front
+    # Numbered by the slug's prefix; the frame's title stays the study's own
+    assert 'title: "1. Study 01-a & relocation_test [x]"' in front
     assert 'subtitle: "2024 to 2026"' in front
     assert "repo-actions: false" in front
     assert 'title="Study 01-a &amp; relocation_test [x]"' in page  # escaped in HTML
@@ -66,7 +67,8 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     assert '<p class="seis-study-fallback" hidden></p>' in page
     index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
     assert "repo-actions: false" in index
-    assert '<a href="a.html">Study 01-a &amp; relocation_test [x]</a>' in index
+    assert '<a href="a.html">1. Study 01-a &amp; relocation_test [x]</a>' in index
+    assert '<a href="b.html">2. Study 02-b &amp; relocation_test [x]</a>' in index
     (tmp_path / "02-b.qmd").write_text(
         (tmp_path / "02-b.qmd").read_text(encoding="utf-8") + "edited\n",
         encoding="utf-8",
@@ -190,7 +192,7 @@ def test_text_from_studies_json_stays_text(refresh, tmp_path):
     page = (tmp_path / "01-a.qmd").read_text(encoding="utf-8")
     index = (tmp_path / "index.qmd").read_text(encoding="utf-8")
     front = page.split("---")[1]
-    assert 'title: "M_w & b-value \\"x\\" {e} [draft] a=b !x 50 %"' in front
+    assert 'title: "1. M_w & b-value \\"x\\" {e} [draft] a=b !x 50 %"' in front
     for text in (page, index):
         assert "<script>" not in text and "<img" not in text and "{{<" not in text
     assert "&lt;script&gt;x&lt;/script&gt; ```" in index
@@ -212,3 +214,9 @@ def test_main_check_and_from(refresh, tmp_path, monkeypatch, capsys):
     assert refresh.main(["--from", str(empty)]) == 1
     assert "--prune" in capsys.readouterr().err
     assert refresh.main(["--from", str(empty), "--prune"]) == 0
+
+
+def test_numbers_come_from_the_slug(refresh):
+    """Two-digit prefixes read as plain numbers, so 12 follows 9."""
+    study = _record("12-late")["studies"][0]
+    assert refresh.numbered_title(study) == "12. Study 12-late & relocation_test [x]"

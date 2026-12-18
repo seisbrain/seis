@@ -1,5 +1,5 @@
 ---
-title: "Mining-induced seismicity in the Green River trona district, Wyoming"
+title: "2. Mining-induced seismicity in the Green River trona district, Wyoming"
 subtitle: "1970 to 17 December 2026"
 repo-actions: false
 ---

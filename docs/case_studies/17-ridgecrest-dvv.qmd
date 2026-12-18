@@ -1,5 +1,5 @@
 ---
-title: "Did the Ridgecrest Mw 7.1 slow the near surface at CLC and SRT?"
+title: "17. Did the Ridgecrest Mw 7.1 slow the near surface at CLC and SRT?"
 subtitle: "Single-station noise autocorrelations at CI.CLC and CI.SRT, 26 June to 1 August 2019"
 repo-actions: false
 ---

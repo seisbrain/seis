@@ -1,5 +1,5 @@
 ---
-title: "Two days of Magna aftershocks tighten toward the published structure, but not all the way"
+title: "16. Two days of Magna aftershocks tighten toward the published structure, but not all the way"
 subtitle: "The first 48 hours of the 2020 Mw 5.7 Magna, Utah, sequence: 121 M ≥ 2 events"
 repo-actions: false
 ---

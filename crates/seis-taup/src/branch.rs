@@ -154,7 +154,7 @@ impl TauBranch {
     /// up (`TauBranch.path`): one point per slowness layer crossed, with
     /// the time and distance increments of the layer and the depth where
     /// the ray leaves it, the layer where it turns included (by the
-    /// Bullen law). None when `p` does not reach the branch.
+    /// Bullen law). Empty when `p` does not reach the branch.
     pub(crate) fn path(&self, p: f64, down: bool, s_mod: &SlownessModel) -> Result<Vec<PathPoint>> {
         if p > self.max_ray_param {
             return Ok(vec![]);

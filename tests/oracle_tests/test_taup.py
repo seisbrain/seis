@@ -95,3 +95,97 @@ def test_taup_java_times(model):
                     assert abs(takeoff - a.takeoff_angle) < ANGLE, at
                 compared += 1
     assert compared > 2000
+
+
+#: Phases whose pierce points TauP 2.1.1 and ObsPy agree on to TauP's
+#: printed digits (PP is left out: in the upper mantle's triplications the
+#: two TauPs find rays of other ray parameters).
+PIERCE_PHASES = ["P", "S", "PcP", "ScS", "sS", "PKIKP", "PKiKP", "SKS", "SKKS", "Pdiff"]
+#: TauP's printed digits (0.01 degrees, 0.1 km, 0.1 s) and the 0.05 s
+#: its model build moves arrivals by.
+PIERCE_DIST, PIERCE_DEPTH, PIERCE_TIME, LATLON = 0.01, 0.1, 0.1, 0.02
+
+
+def _pairs(java, ours):
+    """TauP's arrivals with seis's of the same name and the closest ray
+    parameter."""
+    assert sorted(j[0] for j in java) == sorted(a.name for a in ours)
+    for name, purist, time, ray_param, points in java:
+        a = min(
+            (a for a in ours if a.name == name),
+            key=lambda a: abs(a.ray_param_sec_degree - ray_param),
+        )
+        assert abs(a.time - time) < TIME and a.purist_name.replace(".0", "") == purist
+        yield a, points
+
+
+@pytest.mark.parametrize("model", ["iasp91", "ak135", "prem"])
+def test_taup_java_pierce_points(model):
+    """Pierce points at the model's discontinuities and two more depths,
+    on a grid of source depths and distances. (TauP 2.1.1's ``TauP_Path``
+    is no oracle: its paths end up to 0.44 degrees short of the distance,
+    for P at 30 and 90 degrees from 10 km, while its pierce points agree
+    with ObsPy's; the paths are compared with ObsPy in
+    ``tests/taup/test_taup_paths.py``.)"""
+    ours = TauPyModel(model)
+    compared = 0
+    for depth in (0.0, 100.0, 300.0, 600.0):
+        for distance in (30.0, 40.0, 60.0, 95.0, 120.0, 150.0):
+            java = taup_helpers.taup_points(
+                "pierce",
+                model,
+                depth,
+                PIERCE_PHASES,
+                deg=distance,
+                pierce=(500.0, 2000.0),
+            )
+            mine = ours.get_pierce_points(
+                depth, distance, PIERCE_PHASES, add_depth=[500.0, 2000.0]
+            )
+            for a, points in _pairs(java, mine):
+                p, at = a.pierce, (model, depth, distance, a.name)
+                assert len(points) == len(p), at
+                assert (
+                    np.abs(np.abs(points[:, 0]) - np.degrees(p["dist"])).max()
+                    <= PIERCE_DIST
+                ), at
+                assert np.abs(points[:, 1] - p["depth"]).max() <= PIERCE_DEPTH, at
+                assert np.abs(points[:, 2] - p["time"]).max() <= PIERCE_TIME, at
+                compared += 1
+    assert compared > 140
+
+
+def test_taup_java_geo_pierce_points():
+    """Latitudes and longitudes on the great circle, the long way round
+    for a ray that leaves away from the receiver (the second SKKS)."""
+    ours = TauPyModel("iasp91")
+    for evt, sta in (
+        ((10.0, 20.0), (-30.0, 150.0)),
+        ((-45.0, -50.0), (-80.0, -50.0)),
+        ((60.0, 170.0), (65.0, -160.0)),
+    ):
+        phases = ["P", "PKIKP", "SKKS", "ScS"]
+        java = taup_helpers.taup_points(
+            "pierce", "iasp91", 10.0, phases, evt=evt, sta=sta
+        )
+        mine = ours.get_pierce_points_geo(10.0, *evt, *sta, phases)
+        for a, points in _pairs(java, mine):
+            p, at = a.pierce, (evt, sta, a.name)
+            assert len(points) == len(p), at
+            assert np.abs(points[:, 3] - p["lat"]).max() <= LATLON, at
+            dlon = (points[:, 4] - p["lon"] + 180.0) % 360.0 - 180.0
+            assert np.abs(dlon).max() <= LATLON, at
+
+
+def test_taup_java_extra_depths_are_no_discontinuities():
+    """Deviation 15 of PORTING.md: a pierce depth at 410 km in PREM, whose
+    discontinuity is at 400 km, does not move the conversion of P410s."""
+    args = ("pierce", "prem", 104.13, ["P410s", "P^410P"])
+    java = taup_helpers.taup_points(*args, deg=86.4, pierce=(410.0,))
+    mine = TauPyModel("prem").get_pierce_points(
+        104.13, 86.4, ["P410s", "P^410P"], add_depth=[410.0]
+    )
+    assert [j[1] for j in java] == ["P400s", "P^400P"]
+    for a, points in _pairs(java, mine):
+        assert 410.0 in points[:, 1] and 410.0 in a.pierce["depth"]
+        assert np.abs(points[:, 1] - a.pierce["depth"]).max() <= PIERCE_DEPTH

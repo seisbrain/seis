@@ -62,7 +62,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | GrowClust with a velocity model | stations at a common datum, `datum` (m above sea level) | `depth` below sea level; the depth axis of its travel-time tables is below `datum` |
 | HypoDD | receivers below the model top are raised to it | `depth` below sea level |
 | `seis.greens` | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
-| `seis.taup` | the model's surface at `datum` (m above sea level; with `None`, each station's ground) in `travel_times` and `travel_time_grids`; `travel_times_arrays` and `travel_time_table` take depths below the model's surface | event `depth` below sea level; a source's model depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)`; a grid's depth axis is below sea level, from `−datum` |
+| `seis.taup` | the model's surface at `datum` (m above sea level; with `None`, each station's ground) in `travel_times`, `ray_paths`, `pierce_points` and `travel_time_grids`; `travel_times_arrays`, `ray_paths_arrays`, `pierce_points_arrays` and `travel_time_table` take depths below the model's surface | event `depth` below sea level; a source's model depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)`; the points of `ray_paths` and `pierce_points` and their `extra_depths` are below sea level; a grid's depth axis is below sea level, from `−datum` |
 
 ## Angles
 

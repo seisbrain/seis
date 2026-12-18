@@ -55,8 +55,10 @@ default of.
 LIMITS = MappingProxyType(dict(_taup.LIMITS))
 """
 Largest inputs of a call (read-only; more are a ValueError):
-``max_queries`` (queries of `travel_times_arrays()` and `travel_times()`,
-nodes of a table) and ``max_slowness_layers`` (the slowness layers a model
+``max_queries`` (queries of `travel_times_arrays()`, `travel_times()`
+and the ray path functions, nodes of a table), ``max_points`` (points of
+one call of `ray_paths_arrays()`, `pierce_points_arrays()` and their
+catalog forms) and ``max_slowness_layers`` (the slowness layers a model
 may need per wave, unless it has more than an eighth of that in layers;
 then 8 per layer).
 """
@@ -296,7 +298,7 @@ def _vector(name: str, values) -> np.ndarray:
     return np.atleast_1d(a)
 
 
-def _queries(source_depth, distance, receiver_depth) -> list[np.ndarray]:
+def _queries(source_depth, distance, receiver_depth) -> tuple[np.ndarray, ...]:
     """The source depths, distances and receiver depths of an ``_arrays``
     function, broadcast together."""
     rd = DEFAULTS.value("receiver_depth", receiver_depth)
@@ -462,7 +464,7 @@ class _Pairs:
         self.receiver_depth = receiver_depth[s]
         self.top = top[s]
         # The depths (m below sea level) of the sources and receivers.
-        self.source_sea = np.where(above, -self.top, depth)
+        self.source_sea = np.where(above, 0.0 - self.top, depth)
         self.receiver_sea = receiver_sea[s]
         self.ref, self.chans, self.event, self.station = ref, chans, e, s
 
@@ -508,7 +510,7 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarra
             f"station {name}'s receiver is above the model's top ({top[i]} m "
             "above sea level): give a higher datum"
         )
-    return top, depth, -height
+    return top, depth, 0.0 - height  # (no -0.0)
 
 
 @cite("buland1983", "crotwell1999")
@@ -573,9 +575,8 @@ def travel_times(
     out = tm.travel_times(q.source_depth, q.distance, q.receiver_depth, names)
     _warn_skipped(out.pop("skipped"))
     k = out.pop("index")
-    ev, st = q.event[k], q.station[k]
     seconds = out["time"]
-    origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[ev]
+    origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]
     return pd.DataFrame(
         {
             **q.keys(k),
@@ -593,6 +594,7 @@ def travel_times(
 
 
 # ---------------------------------------------------------------- paths
+
 
 def _extra_depths(extra_depths) -> np.ndarray:
     if extra_depths is None:
@@ -955,7 +957,11 @@ def pierce_points(
             )
         model_extra = shifted[shifted >= 0.0]
         out = tm.pierce_points(
-            q.source_depth[idx], q.distance[idx], q.receiver_depth[idx], names, model_extra
+            q.source_depth[idx],
+            q.distance[idx],
+            q.receiver_depth[idx],
+            names,
+            model_extra,
         )
         skipped += out["skipped"]
         out = _per_point(out)

@@ -1,6 +1,6 @@
 """
-Travel times, ray parameters and angles of seismic phases in spherical 1D
-models: a Rust port of ObsPy's TauP.
+Travel times, ray parameters, angles, ray paths and pierce points of
+seismic phases in spherical 1D models: a Rust port of ObsPy's TauP.
 
 `travel_times()` gives the arrivals of any TauP phase (``P``, ``pP``,
 ``PcP``, ``PKiKP``, ``Pdiff``, ``P'P'``, ``4kmps``, ...) from a catalog's

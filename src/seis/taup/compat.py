@@ -39,11 +39,10 @@ RAY_PARAM_TOL = 0.1
 #: only one.
 PATH_RAY_PARAM_TOL = 1e-6
 
+_FIELDS = ("p", "time", "dist", "depth")
 #: ObsPy's ``TimeDist``: the points of ``Arrival.path`` and
 #: ``Arrival.pierce``.
-TIME_DIST = np.dtype(
-    [("p", np.float64), ("time", np.float64), ("dist", np.float64), ("depth", np.float64)]
-)
+TIME_DIST = np.dtype([(name, np.float64) for name in _FIELDS])
 #: ObsPy's ``TimeDistGeo``: the points of the ``_geo`` methods.
 TIME_DIST_GEO = np.dtype([*TIME_DIST.descr, ("lat", np.float64), ("lon", np.float64)])
 
@@ -349,7 +348,18 @@ def _arrivals(out, distance, source, receiver) -> list[Arrival]:
     ]
     return [
         Arrival(
-            SeismicPhase(name), distance, t, pd_, p, k, name, pn, source, receiver, to, inc
+            SeismicPhase(name),
+            distance,
+            t,
+            pd_,
+            p,
+            k,
+            name,
+            pn,
+            source,
+            receiver,
+            to,
+            inc,
         )
         for name, pn, k, t, pd_, p, to, inc in zip(
             phase, purist, index, *columns, strict=True
@@ -386,7 +396,12 @@ def _resampled(path, sign: float, radius: float) -> tuple[np.ndarray, np.ndarray
         }
         for j, d in enumerate(new):
             rows.append(
-                (interp["p"][j], interp["time"][j], math.radians(abs(d)), interp["depth"][j])
+                (
+                    interp["p"][j],
+                    interp["time"][j],
+                    math.radians(abs(d)),
+                    interp["depth"][j],
+                )
             )
             angles.append(d)
     return np.array(rows, dtype=TIME_DIST), np.radians(np.array(angles))
@@ -474,7 +489,7 @@ class TauPyModel:
         return Arrivals(_arrivals(out, distance, source, receiver), self.model)
 
     def _paths(
-        self, what, source, distance, phase_list, receiver, add_depth, ray_param_tol
+        self, source, distance, phase_list, receiver, add_depth, ray_param_tol
     ) -> Arrivals:
         """The arrivals with their ``path`` (``add_depth`` None) or
         ``pierce`` points."""
@@ -494,7 +509,7 @@ class TauPyModel:
         _warn_skipped(out["skipped"])
         arrivals = _arrivals(out, distance, source, receiver)
         points = np.empty(len(out["points"]["p"]), dtype=TIME_DIST)
-        for name in TIME_DIST.names:
+        for name in _FIELDS:
             points[name] = out["points"][name]
         starts = out["starts"]
         attr = "path" if add_depth is None else "pierce"
@@ -521,7 +536,7 @@ class TauPyModel:
                 angle = sign * path["dist"]
             lat, lon = _along(*(np.full(len(path), x) for x in points), angle)
             geo = np.empty(len(path), dtype=TIME_DIST_GEO)
-            for name in TIME_DIST.names:
+            for name in _FIELDS:
                 geo[name] = path[name]
             geo["lat"], geo["lon"] = lat, lon
             setattr(a, attr, geo)
@@ -600,10 +615,10 @@ class TauPyModel:
         -------
         Arrivals
             The arrivals, by time, each with its pierce points in
-            ``pierce`` (``TIME_DIST``: ``p`` s/rad, ``time`` s, ``dist`` radians, ``depth`` km).
+            ``pierce`` (``TIME_DIST``: ``p`` s/rad, ``time`` s, ``dist``
+            radians, ``depth`` km).
         """
         return self._paths(
-            "pierce",
             source_depth_in_km,
             distance_in_degree,
             phase_list,
@@ -643,7 +658,6 @@ class TauPyModel:
             (``TIME_DIST``).
         """
         return self._paths(
-            "path",
             source_depth_in_km,
             distance_in_degree,
             phase_list,
@@ -688,8 +702,9 @@ class TauPyModel:
         -------
         Arrivals
             The arrivals, by time, each with its pierce points in
-            ``pierce`` (``TIME_DIST_GEO``: ``TIME_DIST`` with ``lat`` and ``lon``, degrees, on a sphere) and the azimuth its
-            ray leaves the source at in ``azimuth`` (degrees).
+            ``pierce`` (``TIME_DIST_GEO``: ``TIME_DIST`` with ``lat`` and
+            ``lon``, degrees, on a sphere) and the azimuth its ray leaves
+            the source at in ``azimuth`` (degrees).
         """
         points = tuple(
             float(x)
@@ -744,8 +759,9 @@ class TauPyModel:
         -------
         Arrivals
             The arrivals, by time, each with its ray path in ``path``
-            (``TIME_DIST_GEO``: ``TIME_DIST`` with ``lat`` and ``lon``, degrees, on a sphere) and the azimuth its ray leaves
-            the source at in ``azimuth`` (degrees).
+            (``TIME_DIST_GEO``: ``TIME_DIST`` with ``lat`` and ``lon``,
+            degrees, on a sphere) and the azimuth its ray leaves the source
+            at in ``azimuth`` (degrees).
         """
         points = tuple(
             float(x)

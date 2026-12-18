@@ -471,16 +471,21 @@ impl PyModel {
         })?
         .map_err(error)?;
         let tt = &paths.arrivals;
+        let row = |&r: &i64| &tt.rows[r as usize];
+        let phase: Vec<&str> = rows
+            .arrival
+            .iter()
+            .map(|r| tt.names[row(r).phase].as_str())
+            .collect();
+        let purist: Vec<&str> = rows
+            .arrival
+            .iter()
+            .map(|r| tt.purist_names[row(r).purist_name].as_str())
+            .collect();
         let c = Columns::new(py);
         c.put("index", rows.index)?;
         c.put("arrival", rows.arrival)?;
-        let phase: Vec<&str> = rows.row.iter().map(|&r| tt.names[tt.rows[r].phase].as_str()).collect();
         c.put_str("phase", &phase)?;
-        let purist: Vec<&str> = rows
-            .row
-            .iter()
-            .map(|&r| tt.purist_names[tt.rows[r].purist_name].as_str())
-            .collect();
         c.put_str("purist_name", &purist)?;
         c.put("ray_parameter", rows.ray_parameter)?;
         c.put("distance", rows.distance)?;
@@ -496,12 +501,10 @@ impl PyModel {
 }
 
 /// The columns of path or pierce points in SI units, one row per point,
-/// made without the GIL; `row` is each point's arrival (its row of the
-/// arrivals).
+/// made without the GIL; `arrival` is each point's row of the arrivals.
 struct PointRows {
     index: Vec<i64>,
     arrival: Vec<i64>,
-    row: Vec<usize>,
     ray_parameter: Vec<f64>,
     distance: Vec<f64>,
     depth: Vec<f64>,
@@ -515,7 +518,6 @@ fn point_rows(paths: &Paths, radius_m: f64, depth_m: impl Fn(usize, f64) -> f64)
     let mut out = PointRows {
         index: Vec::with_capacity(n),
         arrival: Vec::with_capacity(n),
-        row: Vec::with_capacity(n),
         ray_parameter: Vec::with_capacity(n),
         distance: Vec::with_capacity(n),
         depth: Vec::with_capacity(n),
@@ -525,7 +527,6 @@ fn point_rows(paths: &Paths, radius_m: f64, depth_m: impl Fn(usize, f64) -> f64)
         for x in &paths.points[paths.starts[i]..paths.starts[i + 1]] {
             out.index.push(r.index as i64);
             out.arrival.push(i as i64);
-            out.row.push(i);
             out.ray_parameter.push(r.ray_param / radius_m);
             out.distance.push(x.dist * radius_m);
             out.depth.push(depth_m(r.index, x.depth));

@@ -273,10 +273,14 @@ reference:
         - io.grid.read_grid
         - io.grid.write_grid
     - title: Travel times
-      desc: Travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
+      desc: Travel times, ray parameters, angles, ray paths and pierce points of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
       contents:
         - taup.travel_times
         - taup.travel_times_arrays
+        - taup.ray_paths
+        - taup.ray_paths_arrays
+        - taup.pierce_points
+        - taup.pierce_points_arrays
         - taup.travel_time_table
         - taup.travel_time_grids
         - taup.is_profile

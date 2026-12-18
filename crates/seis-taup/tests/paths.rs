@@ -179,9 +179,9 @@ fn head_and_diffracted_waves_run_along_their_boundary() {
     }
 }
 
-/// An added depth is no discontinuity (deviation 15): `P410s` converts
-/// at PREM's 400 km with or without a pierce depth at 410 km, as in TauP
-/// Java (ObsPy converts at 410 km).
+/// A depth the model is split at is no discontinuity (deviation 15):
+/// `P410s` converts at PREM's 400 km with or without a pierce depth at
+/// 410 km, as in TauP Java (ObsPy converts at 410 km).
 #[test]
 fn extra_depths_are_no_discontinuities() {
     let m = builtin("prem").unwrap();
@@ -196,6 +196,11 @@ fn extra_depths_are_no_discontinuities() {
     }
     assert_eq!(split.arrivals.purist_names, ["P400.0s", "P^400P"]);
     assert!(points(&split, 0).iter().any(|x| x.depth == 410.0));
+    // nor is a source depth (ObsPy converts P410s from 405 km at 405 km;
+    // TauP Java at 400 km, 608.54 s at 60 degrees)
+    let tt = seis_taup::travel_times(&m, &[405.0], &[0.0], &[60.0], &names(&["P410s"])).unwrap();
+    assert_eq!(tt.purist_names[tt.rows[0].purist_name], "P400.0s");
+    assert!((tt.rows[0].time - 608.54).abs() < 0.02);
 }
 
 /// S waves turning between added depths have pierce points (deviation 16;

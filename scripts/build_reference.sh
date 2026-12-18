@@ -16,6 +16,22 @@ cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel
 cmake --install "$root/build/reference/cmake"
+# REAL's demo picks (central Italy, 2016-10-14), pinned by commit and
+# sha256, for the REAL oracle tests: not vendored (4.7 MB of data).
+real_demo="$root/build/reference/real-demo"
+real_url="https://raw.githubusercontent.com/Dal-mzhang/REAL/6435ace552d1efe72e633e8f82a5f9d8467f1049/demo_real"
+mkdir -p "$real_demo"
+while read -r sum path; do
+  out="$real_demo/$(basename "$path")"
+  if ! echo "$sum  $out" | sha256sum --check --status 2>/dev/null; then
+    curl -fsSL "$real_url/$path" -o "$out.part"
+    echo "$sum  $out.part" | sha256sum --check --quiet
+    mv "$out.part" "$out"
+  fi
+done <<'PINS'
+5e57e33fb9fa34eb168940dafd191e11b56082ade6905d35c67912e8142f3c6f Pick/20161014.zip
+42d3239e9a3c8163e9cf6f429ab2a1b9e357011ab2fbd4f3f0b236a7cabf55b4 Pick_PhaseNet/results/picks.csv
+PINS
 # Optional: the original PyOcto (from PyPI, compiled locally) for the oracle tests
 # (pytest --oracle, which also needs filterpicker==1.1.0).
 if [ "${SEIS_PYOCTO:-0}" = 1 ]; then python -m pip install "pyocto==0.2.2"; fi

@@ -16,6 +16,7 @@ REQUIRED = [
     "crates/seis-isola/LICENSE-ISOLA",
     "crates/seis-octo/LICENSE-PYOCTO",
     "crates/seis-pick/LICENSE-FILTERPICKER",
+    "crates/seis-real/LICENSE-REAL",
     "crates/seis-waveform/LICENSE-NUMPY",
     "crates/seis-waveform/LICENSE-SCIPY",
 ]

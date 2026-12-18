@@ -41,6 +41,7 @@ REQUIRED = {
     "SeisBench conversions",
     "TauP travel times",
     "Octo association",
+    "REAL association",
     "Hypoinverse location",
     "NonLinLoc location",
     "GrowClust relocation",

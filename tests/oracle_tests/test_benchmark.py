@@ -23,6 +23,7 @@ ORIGINALS = {
     "hypodd": (8, ("ph2dt", "hypoDD")),
     "isola": (5, ("isola_nocova",)),
     "octo": (5, ("pyocto",)),
+    "real": (3, ("REAL",)),
     "source": (2, ("sourcespec",)),
     "dvv": (2, (SEISDVV,)),
 }

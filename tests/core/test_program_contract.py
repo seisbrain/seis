@@ -146,6 +146,13 @@ def _isola_data():
     )
 
 
+@cache
+def _real_data():
+    ds = _synthetic(n_events=6, n_stations=16, pick_noise=0.02)
+    picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
+    return SimpleNamespace(input=picks, inventory=ds.inventory)
+
+
 #: ph2dt and hypoDD parameters for the small catalog.
 _PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
 _HYPODD = dict(min_obs_ct=4, max_distance=200000.0)
@@ -230,6 +237,18 @@ PROGRAMS = {
         ),
         bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
         summary=mechanisms,
+    ),
+    "real": Program(
+        package="seis.associate.real",
+        verb="associate",
+        data=_real_data,
+        call=lambda f, x, d, **kw: f(x, d.inventory, (6000.0, 3500.0), **kw),
+        bad=(dict(std0=-1.0), "std0"),
+        summary=origins,
+        skip={
+            "input kinds": _PICK_TABLE,
+            "unreadable": _PICK_TABLE,
+        },
     ),
     "source": Program(
         package="seis.source",

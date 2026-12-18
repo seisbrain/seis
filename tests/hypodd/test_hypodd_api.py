@@ -460,7 +460,8 @@ def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
         message[list(clusters["number"]).index(ev["cluster"][0])] = "boom"
         result["clusters"]["message"] = pa.array(message, pa.large_string())
 
-    frame, _ = _relocated_with(monkeypatch, dataset, statuses)
+    with pytest.warns(Warning, match="3 event"):
+        frame, _ = _relocated_with(monkeypatch, dataset, statuses)
     assert frame["reason"].iloc[:3].tolist() == [
         "its cluster failed: boom",
         "no linked events left",

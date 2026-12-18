@@ -220,3 +220,13 @@ def test_numbers_come_from_the_slug(refresh):
     """Two-digit prefixes read as plain numbers, so 12 follows 9."""
     study = _record("12-late")["studies"][0]
     assert refresh.numbered_title(study) == "12. Study 12-late & relocation_test [x]"
+
+
+def test_every_page_warns_it_is_unreviewed_agent_work(refresh, tmp_path):
+    """The warning comes first on every page, above the study and the list."""
+    refresh.write(_record("01-a", "02-b"), tmp_path)
+    for name in ("01-a.qmd", "02-b.qmd", "index.qmd"):
+        body = (tmp_path / name).read_text(encoding="utf-8").split("---", 2)[2]
+        first = body.split(refresh.MARKER, 1)[1].lstrip().splitlines()[0]
+        assert first.startswith("::: {.callout-warning"), name
+        assert "have not been reviewed by a human" in body, name

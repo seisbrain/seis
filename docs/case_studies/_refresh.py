@@ -62,6 +62,26 @@ FRONT = ("title", "subtitle")
 # Line breaks would end the HTML block; Quarto reads "{{" as a shortcode even
 # when escaped (it decodes entities first), so neither may appear
 UNSAFE = re.compile(r"[\x00-\x1f\x7f]|\{\{|\}\}")
+# Every page opens with this warning, above the study (user, 2026-12-18); the
+# studies site shows its own when read on its own and hides it when embedded
+WARNING = "\n".join(
+    [
+        "::: {.callout-warning"
+        ' title="Conducted by an AI agent, not reviewed by a human"}',
+        "This case study was conducted by an AI agent, and its results have not been"
+        " reviewed by a human. Check them before relying on them.",
+        ":::",
+    ]
+)
+INDEX_WARNING = "\n".join(
+    [
+        "::: {.callout-warning"
+        ' title="Conducted by AI agents, not reviewed by a human"}',
+        "These case studies were conducted by AI agents, and their results have not"
+        " been reviewed by a human. Check them before relying on them.",
+        ":::",
+    ]
+)
 INTRO = """\
 seis on real earthquake data and on the original programs' own examples: detection,
 picking and association, location and relocation, focal mechanisms, magnitudes and
@@ -148,6 +168,8 @@ def study_page(study: dict) -> str:
         "",
         MARKER,
         "",
+        WARNING,
+        "",
         "```{=html}",
         f'<div class="seis-study" data-src="{url}">',
         f'<p class="seis-study-summary">{html.escape(study["description"])}</p>',
@@ -211,6 +233,8 @@ def index_page(studies: list[dict]) -> str:
         "---",
         "",
         MARKER,
+        "",
+        INDEX_WARNING,
         "",
         INTRO,
         "",

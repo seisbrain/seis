@@ -9,7 +9,7 @@ repo-actions: false
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">
 <p class="seis-study-summary">The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.</p>
-<p class="seis-study-meta">Trona, California, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (db759e8), run 2026-12-16 · <a href="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">View on its own</a></p>
+<p class="seis-study-meta">Trona, California, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/01-trona-california/" title="Two years of seismicity near Trona, California"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

@@ -205,6 +205,12 @@ def test_model_forms():
         ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
         ({"alp": -1.0}, ValueError, "alp must be finite and positive"),
         ({"source_depths": [-5.0]}, ValueError, "not negative"),
+        # finite, but the traces end at no finite time
+        (
+            {"sampling_rate": 1e-308, "duration": 1.6e308},
+            ValueError,
+            "end at a finite time",
+        ),
     ],
 )
 def test_bad_inputs_raise(kw, error, match):

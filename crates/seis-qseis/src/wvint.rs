@@ -6,7 +6,9 @@ use realfft::num_complex::Complex64 as C;
 
 use crate::kernel::{ICS, Kernel, MS, Medium, N_SOURCES, Solution};
 use crate::model::{EARTH_RADIUS, Structure, VS_VP_MIN};
-use crate::{MAX_BESSEL_VALUES, MAX_WAVENUMBER_SCAN, Params, QseisError, Result};
+use crate::{
+    MAX_BESSEL_VALUES, MAX_WAVENUMBER_SCAN, MAX_WAVENUMBERS, MAX_WORK, Params, QseisError, Result,
+};
 
 /// The frequency sampling of a run.
 pub(crate) struct Frequencies {
@@ -142,7 +144,11 @@ pub(crate) fn integrate(
     } else {
         r[nr - 1].hypot(zdis)
     };
-    let dk = match params.wavenumber_sampling {
+    let sampling = match params.wavenumber_sampling {
+        None if params.legacy_qseis => Some(crate::LEGACY_WAVENUMBER_SAMPLING),
+        given => given,
+    };
+    let dk = match sampling {
         Some(sampling) => pi / (sampling * span).max(3.0 * thickness),
         None => {
             let vmax = (0..s.lp).fold(0.0, |v: f64, l| v.max(s.sub.vp[s.nno[l]]));
@@ -187,6 +193,23 @@ pub(crate) fn integrate(
         ([0.0; 4], kcut2, 1)
     };
     let nbsj = 2 + (kcut1[3].max(kcut2[3]) / dk).min(1e15) as usize;
+    if nbsj > MAX_WAVENUMBERS {
+        return Err(QseisError::TooLarge {
+            what: "the wavenumber samples per frequency (lower the windows' end or \
+                   max_frequency, or give wavenumber_sampling)",
+            value: nbsj,
+            limit: MAX_WAVENUMBERS,
+        });
+    }
+    let work = nf.saturating_mul(nbsj).saturating_mul(s.lp + nr);
+    if work > MAX_WORK {
+        return Err(QseisError::TooLarge {
+            what: "the work of a run, frequencies x wavenumbers x (sublayers + distances) \
+                   (lower the windows' end or max_frequency, or give wavenumber_sampling)",
+            value: work,
+            limit: MAX_WORK,
+        });
+    }
     let values = nbsj.saturating_mul(nr).saturating_mul(5);
     if values > MAX_BESSEL_VALUES {
         return Err(QseisError::TooLarge {

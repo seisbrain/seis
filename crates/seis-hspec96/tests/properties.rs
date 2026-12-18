@@ -326,7 +326,26 @@ fn bad_requests_are_refused() {
         ..Params::default()
     };
     refuse(&good, &band(1e-5), &model, "at least one frequency step");
+    // legacy runs compute up to max_frequency, two steps of 1 / 6.4 s
+    refuse(&good, &legacy(band(0.15625)), &model, "two frequency steps");
+    assert!(compute(&model, &good, &legacy(band(0.3125))).is_ok());
     refuse(&good, &band(2.6), &model, "at most half the Nyquist");
+    // short traces pass the output bound, but their spectra are padded
+    let far = vec![3000.0; 300_000];
+    let padded = Request {
+        distances: &far,
+        n: 4,
+        components: &Component::ALL,
+        ..good.clone()
+    };
+    refuse(&padded, &params, &model, "its spectra need");
+    // finite inputs whose traces end at no finite time
+    let endless = Request {
+        dt: 1e308,
+        n: 3,
+        ..good.clone()
+    };
+    refuse(&endless, &params, &model, "end at a finite time");
     let nyquist = compute(&model, &good, &legacy(band(1e30))).unwrap();
     assert_eq!(nyquist.max_frequency, 5.0);
     // a trace may not start after its first arrival, unless legacy
@@ -476,5 +495,41 @@ fn short_windows_match_long_ones() {
             let b = &long.data[(d * nc + c) * 2561..][..101];
             assert_close(a, b, 0.005);
         }
+    }
+}
+
+/// A window that starts at its first arrival and fills its FFT period would
+/// read the static displacement next to that arrival wrapped around from
+/// the next period, whose band-limited onset reaches back to it, and the
+/// static correction would carry the error into every sample (23 times
+/// the static at 511 samples in the whole space). The FFT keeps
+/// STATIC_GUARD_PERIODS periods on either side of the static sample.
+#[test]
+fn windows_that_fill_their_period_keep_the_static() {
+    let run = |n: usize| {
+        let req = Request {
+            source_depths: &[8000.0],
+            receiver_depths: &[0.0],
+            distances: &[6000.0],
+            dt: 0.1,
+            n,
+            components: &[Component::Zex, Component::Rex],
+        };
+        let params = Params {
+            alp: 2.0,
+            lead: Some(0.0),
+            xleng: Some(300000.0),
+            ..Params::default()
+        };
+        compute(&crust(), &req, &params).unwrap()
+    };
+    let (short, long) = (run(511), run(1500));
+    assert_eq!((short.nfft, long.nfft), (1024, 2048));
+    for c in 0..2 {
+        let a = &short.data[c * 511..][..511];
+        let b = &long.data[c * 1500..][..511];
+        assert_close(a, b, 0.01);
+        let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        assert!((short.static_[c] - long.static_[c]).abs() <= 0.01 * peak);
     }
 }

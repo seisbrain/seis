@@ -305,6 +305,13 @@ pub const TAPER: f64 = 0.5;
 /// image of the source arrives with the automatic `xleng` (0 in hprep96).
 const IMAGE_WINDOWS: f64 = 3.0;
 
+/// The periods of `max_frequency` the FFT keeps between the static
+/// displacement's sample, halfway from the end of the window to the end of
+/// the period, and the first arrival wrapped around from the next period,
+/// whose band-limited onset reaches back that far (the windows may start
+/// at their first arrival).
+const STATIC_GUARD_PERIODS: f64 = 4.0;
+
 /// The largest `alp` accepted.
 pub const MAX_ALP: f64 = 10.0;
 
@@ -501,15 +508,26 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             }
         }
     }
+    let end = t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (n - 1) as f64 * dt;
+    if !(end.is_finite() && (2 * n) as f64 * dt < f64::MAX) {
+        return Err(Error::Input(
+            "the traces must end at a finite time after the origin time: lower lead or \
+             the number of samples, or raise the sampling rate"
+                .into(),
+        ));
+    }
     // the FFT: hspec96's, the window's next power of two, if legacy;
     // otherwise padded as `seis_greens::band::fft_length` says, so that the
     // damping undone after the band limit hardly weights it and the errors
-    // of the spectra are not amplified at the end of late windows
+    // of the spectra are not amplified at the end of late windows, and by
+    // STATIC_GUARD_PERIODS on either side of the static sample
     let nfft = if legacy {
         n.next_power_of_two()
     } else {
-        let end = t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (n - 1) as f64 * dt;
-        seis_greens::band::fft_length(n, dt, fmax, params.alp, end).ok_or_else(|| {
+        let guard = (2.0 * STATIC_GUARD_PERIODS / (fmax * dt))
+            .ceil()
+            .min(seis_greens::band::MAX_PADDED_SAMPLES as f64) as usize;
+        seis_greens::band::fft_length(n + guard, dt, fmax, params.alp, end).ok_or_else(|| {
             Error::Input(format!(
                 "a trace ending {end:.3} s after the origin time needs an FFT of more than \
                  {} samples to undo its damping by less than {}: start it nearer the \
@@ -535,9 +553,25 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         None => nyq,
     };
     if n2 < 3 {
+        // (the band reaches twice max_frequency unless legacy)
+        let (steps, least) = if legacy {
+            ("two frequency steps", 2.0 * df)
+        } else {
+            ("one frequency step", df)
+        };
         return Err(Error::Input(format!(
-            "max_frequency must be at least one frequency step (1 / ({nfft} dt) = {df:.3e} \
-             Hz): raise it or lengthen the traces",
+            "max_frequency must be at least {steps} ({least:.3e} Hz; a step is 1 / ({nfft} \
+             dt)): raise it or lengthen the traces",
+        )));
+    }
+    // the spectra kept until the inverse transforms: a complex value per
+    // trace and frequency, as many as the output for unpadded windows
+    let traces = (ns * nr * nd * nc) as f64;
+    if traces * n2 as f64 * 2.0 > MAX_VALUES {
+        return Err(Error::Input(format!(
+            "the request is too large: its spectra need {:.1e} values (at most \
+             {MAX_VALUES:.0e}), split it into several calls or lower max_frequency",
+            traces * n2 as f64 * 2.0
         )));
     }
     let fu = (n2 - 1) as f64 * df;
@@ -655,8 +689,8 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         )));
     }
     let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.cps_index()).collect();
-    // the requested components of every trace, per frequency (as many
-    // values as the output, which check_request bounds)
+    // the requested components of every trace, per frequency (bounded
+    // with n2 above)
     let spectra: Vec<Vec<C>> = (1..=n2)
         .into_par_iter()
         .map(|ii| {

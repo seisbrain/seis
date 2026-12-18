@@ -62,7 +62,9 @@ pub const MAX_UNDAMPING: f64 = 10.0;
 /// (bands below 1/512 of the sampling rate are padded less).
 pub const MAX_PADDED_SAMPLES: usize = 1 << 16;
 
-/// The most samples a window is padded to for [`MAX_UNDAMPING`].
+/// The most samples a window is padded to for [`MAX_UNDAMPING`] (longer
+/// windows are padded to their own next power of two only; each engine
+/// bounds them).
 pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 
 /// The FFT length (a power of two) for windows of `n` samples at interval
@@ -70,8 +72,8 @@ pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 /// `max_frequency` (Hz) and damped by `exp(-damping)` per FFT period: at
 /// least `n`, at least [`MIN_WINDOW_PERIODS`] periods of `max_frequency`
 /// (up to [`MAX_PADDED_SAMPLES`]), and long enough that the damping undone
-/// at `end` stays below [`MAX_UNDAMPING`]. `None` if that needs more than
-/// [`MAX_FFT_SAMPLES`] samples.
+/// at `end` stays below [`MAX_UNDAMPING`]. `None` if the undamping needs
+/// more than [`MAX_FFT_SAMPLES`] samples (or `n` has no power of two).
 ///
 /// The inputs must be positive and finite (`end` finite).
 pub fn fft_length(n: usize, dt: f64, max_frequency: f64, damping: f64, end: f64) -> Option<usize> {
@@ -89,7 +91,7 @@ pub fn fft_length(n: usize, dt: f64, max_frequency: f64, damping: f64, end: f64)
     }
     // (both bounded, so the conversion is exact)
     let need = n.max(band as usize).max(gain as usize);
-    Some(need.next_power_of_two())
+    need.checked_next_power_of_two()
 }
 
 #[cfg(test)]
@@ -126,5 +128,11 @@ mod tests {
         // windows before the origin need nothing more
         assert_eq!(fft_length(100, 0.1, 2.5, 2.3, -50.0), Some(512));
         assert_eq!(fft_length(100, 0.1, 2.5, 2.3, 1e6), None);
+        // longer windows are the engines' to bound
+        assert_eq!(
+            fft_length(MAX_FFT_SAMPLES + 1, 0.1, 2.5, 2.3, 10.0),
+            Some(2 * MAX_FFT_SAMPLES)
+        );
+        assert_eq!(fft_length(usize::MAX, 0.1, 2.5, 2.3, 10.0), None);
     }
 }

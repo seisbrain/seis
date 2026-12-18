@@ -460,6 +460,8 @@ def test_defaults_are_read_only_and_checked_by_the_binding():
         "max_bessel_values",
         "max_spectrum_values",
         "max_wavenumber_scan",
+        "max_wavenumbers",
+        "max_work",
         "max_sublayers",
         "max_output_values",
     }

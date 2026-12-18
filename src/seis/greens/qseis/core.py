@@ -52,8 +52,10 @@ binding (read-only; ``dict(DEFAULTS)`` is a mutable copy). A default of
 #: Size limits of one QSEIS run (one source and receiver depth):
 #: ``max_samples`` per trace, ``max_spectrum_values`` (frequencies times
 #: distances), ``max_bessel_values`` (the Bessel-function table:
-#: wavenumbers times distances times 5), ``max_wavenumber_scan`` and
-#: ``max_sublayers``.
+#: wavenumbers times distances times 5), ``max_wavenumber_scan``,
+#: ``max_wavenumbers`` (per frequency), ``max_work`` (frequencies times
+#: wavenumbers times sublayers and distances, some hours on one core),
+#: ``max_sublayers`` and ``max_output_values``.
 LIMITS = MappingProxyType(dict(_qseis.LIMITS))
 
 #: ``f·τ`` at which QSEIS's wavelet of duration τ attenuates by 2 %
@@ -456,8 +458,9 @@ def compute(
         The top of the flat band (Hz), the same for every block: a
         half-cosine taper takes the response to zero between it and twice
         it, with the same padding of the transform as `seis.greens.hspec96`
-        (at least 128 periods of it, and long enough that undoing the
-        damping at the end of the latest window amplifies by at most 10).
+        (at least 128 periods of it, up to 65,536 samples, and long enough
+        that undoing the damping at the end of the latest window amplifies
+        by at most 10).
         At most half each block's Nyquist frequency (a sampling rate of 4
         times it, `MAX_FREQUENCY_FRACTION`), and its default there; at
         least one frequency step of the padded transform. Each block
@@ -473,8 +476,12 @@ def compute(
         `seis.greens.concat()` need the same lead. With ``legacy_qseis``,
         the longest wavelet's duration if None, at least half of it.
     sw_algorithm : int, optional
-        Number of differential transforms (0 to 4) that speed up the
-        convergence of the wavenumber integral; 0 suits full wave fields.
+        Number of QSEIS's differential transforms (0 to 4), which speed up
+        the convergence of the wavenumber integral at distances many times
+        the source depth (within 3 % of 0 at 200 and 400 km). At distances
+        comparable to the depths they are far off, in QSEIS too (by
+        factors of 2 to 10⁵ within 30 km of sources 3 to 10 km deep). 0,
+        the default, suits full wave fields.
     slowness_window : sequence of 4 float, optional
         Slowness cut-offs (s/m) with cosine tapers from the first to the
         second and from the third to the fourth; all zero for the full
@@ -490,7 +497,8 @@ def compute(
         within 2 % of their peak. A fixed value holds only for windows
         about as long as the travel time: 10 erred by 15 % at 30 s and
         68 % at 140 s, QSEIS's usual 2.5 by 20 % at 6 s. The cost grows in
-        proportion.
+        proportion. With ``legacy_qseis``, None is 10: QSEIS has no
+        automatic step.
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
         after the window are damped at its start.

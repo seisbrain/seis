@@ -818,12 +818,31 @@ fn invalid_requests() {
         matches!(&scan, Err(QseisError::Failed(m)) if m.contains("did not decay")),
         "{scan:?}"
     );
-    let bessel = far(Params {
+    let wavenumbers = far(Params {
         slowness_window: [0.0, 0.0, 5e-4, 7e-4],
         ..p
     });
     assert!(
-        matches!(bessel, Err(QseisError::TooLarge { what, .. }) if what.contains("Bessel")),
+        matches!(&wavenumbers, Err(QseisError::TooLarge { what, .. }) if what.contains("per frequency")),
+        "{wavenumbers:?}"
+    );
+    // 700 000 wavenumbers (up to 0.22 / m, π / 1e7 m apart) at 60 distances
+    let many: Vec<f64> = (1..=60).map(|i| 4e4 + f64::from(i) * 1e3).collect();
+    let bessel = compute(
+        &m,
+        &[1e3],
+        &[0.0],
+        &many,
+        &[0],
+        Sampling { dt: 0.01, n: 1000 },
+        &Params {
+            slowness_window: [0.0, 0.0, 5e-4, 7e-4],
+            wavenumber_sampling: Some(100.0),
+            ..p
+        },
+    );
+    assert!(
+        matches!(&bessel, Err(QseisError::TooLarge { what, .. }) if what.contains("Bessel")),
         "{bessel:?}"
     );
 }
@@ -1632,7 +1651,8 @@ fn far_windows_long_after_the_origin_keep_their_amplitude() {
 /// 2 % of the closed form (1.63 % at most at every length). A fixed
 /// `wavenumber_sampling` of 10, the former default, ignores the window:
 /// the forces drifted from S on by 15 % at 30 s and 68 % at 140 s (the
-/// Opus review), as the source's periodic images arrived in the windows.
+/// Opus review; the test checks more than 10 % at 140 s), as the source's
+/// periodic images arrived in the windows.
 #[test]
 fn long_windows_converge() {
     let fmax = 1.0;
@@ -1654,4 +1674,113 @@ fn long_windows_converge() {
             assert!(err < 0.02, "{n} samples, {what}: {err:.4} of the peak");
         }
     }
+    let fixed = Params {
+        wavenumber_sampling: Some(10.0),
+        ..params
+    };
+    let errors = whole_space_errors(
+        &fixed,
+        Smoothing::Band(fmax),
+        &[(4000.0, 10000.0)],
+        &[3000.0, 8000.0],
+        0.1,
+        1401,
+    );
+    let worst = errors.iter().map(|(_, e)| *e).fold(0.0, f64::max);
+    assert!(worst > 0.1, "a fixed step at 140 s: {worst:.4} of the peak");
+}
+
+/// `legacy_qseis` reproduces QSEIS, which has no automatic wavenumber
+/// step: without `wavenumber_sampling` it takes LEGACY_WAVENUMBER_SAMPLING.
+#[test]
+fn legacy_runs_default_to_a_fixed_step() {
+    let legacy = Params {
+        legacy_qseis: true,
+        ..Params::default()
+    };
+    let given = Params {
+        wavenumber_sampling: Some(LEGACY_WAVENUMBER_SAMPLING),
+        ..legacy
+    };
+    let a = crust_run(&[8000.0, 20000.0], &legacy).unwrap();
+    let b = crust_run(&[8000.0, 20000.0], &given).unwrap();
+    assert_eq!(a.data, b.data);
+}
+
+/// QSEIS's differential transforms (`sw_algorithm`) speed up the
+/// wavenumber sum at distances many times the source depth, where they
+/// keep within 3 % of the plain sum (1.3 % at most here). Near the source
+/// they are far off, in QSEIS as well (by factors of 2 to 1e5 within 30 km
+/// of sources 3 to 10 km deep; PORTING.md).
+#[test]
+fn differential_transforms_hold_far_from_the_source() {
+    let inf = f64::INFINITY;
+    let model = Model::from_layers(
+        &[0.0, 30000.0],
+        &[6000.0, 8000.0],
+        &[3464.0, 4600.0],
+        &[2700.0, 3300.0],
+        &[inf, inf],
+        &[inf, inf],
+    )
+    .unwrap();
+    let run = |sw_algorithm| {
+        compute(
+            &model,
+            &[10000.0],
+            &[0.0],
+            &[200000.0, 400000.0],
+            &[6, 0],
+            Sampling { dt: 0.5, n: 241 },
+            &Params {
+                sw_algorithm,
+                ..Params::default()
+            },
+        )
+        .unwrap()
+        .data
+    };
+    let plain = run(0);
+    let peak = plain.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    for sw in [1, 2] {
+        let diff = run(sw)
+            .iter()
+            .zip(&plain)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(diff < 0.03 * peak, "sw_algorithm {sw}: {:.4}", diff / peak);
+    }
+}
+
+/// The automatic wavenumber step follows the windows' end, so long, late
+/// windows need many wavenumbers: runs past MAX_WAVENUMBERS per frequency
+/// or MAX_WORK are refused before any is computed.
+#[test]
+fn long_late_windows_are_bounded() {
+    let narrow = Params {
+        slowness_window: [0.0, 0.0, 4e-4, 5e-4],
+        ..Params::default()
+    };
+    let run = |n| {
+        compute(
+            &homogeneous(),
+            &[1000.0],
+            &[0.0],
+            &[1e4, 2e4],
+            &[0],
+            Sampling { dt: 0.01, n },
+            &narrow,
+        )
+    };
+    // 10000 s: 6.2 million wavenumbers at 50 Hz
+    let long = run(1_000_001);
+    assert!(
+        matches!(&long, Err(QseisError::TooLarge { what, .. }) if what.contains("per frequency")),
+        "{long:?}"
+    );
+    // 1000 s: 740 000 wavenumbers at 65 536 frequencies
+    let work = run(100_001);
+    assert!(
+        matches!(&work, Err(QseisError::TooLarge { what, .. }) if what.contains("work of a run")),
+        "{work:?}"
+    );
 }

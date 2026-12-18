@@ -89,6 +89,11 @@ pub const COMPONENTS: [&str; 15] = [
     "RHF", "THF",
 ];
 
+/// The wavenumber sampling factor of [`Params::legacy_qseis`] runs
+/// without [`Params::wavenumber_sampling`] (QSEIS reads one from its input
+/// file and has no automatic step).
+pub const LEGACY_WAVENUMBER_SAMPLING: f64 = 10.0;
+
 /// The most samples per trace.
 pub const MAX_SAMPLES: usize = 1 << 22;
 /// The most values of the Bessel-function table of one run (wavenumber
@@ -99,6 +104,15 @@ pub const MAX_BESSEL_VALUES: usize = 1 << 27;
 pub const MAX_SPECTRUM_VALUES: usize = 1 << 22;
 /// The most wavenumber samples of a scan for the integration limits.
 pub const MAX_WAVENUMBER_SCAN: usize = 1 << 22;
+/// The most wavenumber samples per frequency, each 18 complex values of
+/// scratch per thread (288 MiB at the limit, twice that with
+/// [`Params::sw_algorithm`]).
+pub const MAX_WAVENUMBERS: usize = 1 << 20;
+/// The most work of one run (a source and a receiver depth): frequencies
+/// times wavenumber samples times sublayers and distances, an upper bound
+/// on the kernel solutions and Bessel sums. The crate's tests do 2 to 4
+/// million a second on one core, so this is some hours.
+pub const MAX_WORK: usize = 100_000_000_000;
 /// The most sublayers a model is divided into.
 pub const MAX_SUBLAYERS: usize = 1 << 16;
 /// The most values of an output (source depths times receiver depths
@@ -155,7 +169,9 @@ pub struct Params {
     /// distance with [`Params::legacy_qseis`], as in QSEIS). If None, the
     /// step follows from the windows: the wavenumber sum repeats the source
     /// on rings `2π / dk` apart, and their first arrival comes
-    /// [`IMAGE_PERIODS`] FFT periods after the latest window's end.
+    /// [`IMAGE_PERIODS`] FFT periods after the latest window's end; with
+    /// [`Params::legacy_qseis`], which reproduces QSEIS and its fixed step,
+    /// None is [`LEGACY_WAVENUMBER_SAMPLING`].
     pub wavenumber_sampling: Option<f64>,
     /// Factor (0 to 1, exclusive) to which waves wrapped around from
     /// after the window are damped at its start (QSEIS's `supp_factor`,

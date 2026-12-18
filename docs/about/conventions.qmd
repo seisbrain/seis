@@ -196,7 +196,6 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
 | `hdd.relocate` | the uncertainty ellipse is labelled 95 % but covers about 85 % |
-| `nll.locate` with pick uncertainties at a stated confidence level; `pick.polarity` | the level is ignored: the uncertainty is taken as one standard deviation |
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |

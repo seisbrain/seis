@@ -15,7 +15,7 @@ import pandas as pd
 
 from seis.core import tables as T
 from seis.core import warnings as aw
-from seis.core._uncertainty import ONE_SIGMA
+from seis.core._uncertainty import ONE_SIGMA, standard_deviation
 from seis.core.geo import EARTH_RADIUS, metres_to_degrees
 from seis.core.grid import station_label
 from seis.core.proj import Projection
@@ -39,12 +39,14 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     event, in pick order, with ``event`` (row of ``tables.events``),
     ``label`` (the grid label of its receiver,
     `seis.core.stations.StationLookup`, so a pick keeps its own codes)
-    and ``error`` (s): the pick's uncertainty when finite and above 0,
-    ``uncertainty`` when missing or 0. Picks without a time, on channels
-    without coordinates or with an infinite or negative uncertainty are
-    left out with a warning each. Also returns the stations of the grids:
-    a channel table with one row per label, the receiver of the label's
-    first pick listed first (`grid_stations()`).
+    and ``error`` (s): the pick's uncertainty as one standard deviation
+    (`seis.core._uncertainty.standard_deviation()` of its confidence
+    level) when finite and above 0, ``uncertainty`` when missing or 0.
+    Picks without a time, on channels without coordinates or with an
+    infinite or negative uncertainty are left out with a warning each.
+    Also returns the stations of the grids: a channel table with one row
+    per label, the receiver of the label's first pick listed first
+    (`grid_stations()`).
     """
     ev = tables.events
     picks = phase_picks(tables, ("P", "S"), arrivals=False)
@@ -59,10 +61,14 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     receiver = lookup.resolve(picks, picks["time"])
     # a receiver with a NaN latitude has no coordinates
     found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
-    # the shared rule (seis.core.select.derived_uncertainty): NaN (not
-    # given) and 0 take the default; an infinite or negative value (which an
-    # invalid bound always gives) is an error of the pick
-    unc = picks["derived_uncertainty"].to_numpy(dtype=np.float64)
+    # the shared rule (seis.core.select.derived_uncertainty) as one sigma:
+    # NaN (not given) and 0 take the default; an infinite or negative value
+    # (which an invalid bound or an unusable level always gives) is an error
+    # of the pick
+    unc = standard_deviation(
+        picks["derived_uncertainty"].to_numpy(dtype=np.float64),
+        picks["confidence_level"].to_numpy(dtype=np.float64),
+    )
     bad = ~np.isnan(unc) & ~(np.isfinite(unc) & (unc >= 0))
     untimed = picks.loc[~timed, "resource_id"].tolist()
     aw.warn_events(

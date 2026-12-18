@@ -101,11 +101,51 @@ def test_uncertainty_rule(synthetic, two):
     )
 
 
+def test_uncertainties_at_a_confidence_level_are_standard_deviations(synthetic, two):
+    """
+    A pick's uncertainty at a confidence level is taken as one standard
+    deviation, as HASH takes it: a 95 % half-width of 0.196 s is 0.100 s
+    (divided by 1.959964), a MAD (50 %) 1.4826 times itself, also when the
+    bounds give it; at a one-sigma level as catalogs round it (68.27,
+    NonLinLoc's 68.3) or without one, it is used as it is. Before, the
+    level was ignored.
+    """
+    from seis.core._uncertainty import standard_deviation
+
+    ds = synthetic
+
+    def located(errors: QuantityError):
+        return hypocentre(
+            quiet_locate(with_errors(two, errors), ds)[0].preferred_origin()
+        )
+
+    sigma = float(standard_deviation(0.196, 95.0))
+    assert sigma == pytest.approx(0.1, rel=1e-4)
+    as_sigma = located(QuantityError(uncertainty=sigma))
+    assert located(QuantityError(uncertainty=0.196, confidence_level=95.0)) == as_sigma
+    assert as_sigma != located(QuantityError(uncertainty=0.196))
+    both = QuantityError(
+        lower_uncertainty=0.196, upper_uncertainty=0.196, confidence_level=95.0
+    )
+    assert located(both) == as_sigma
+    mad = float(standard_deviation(0.05, 50.0))
+    assert mad == pytest.approx(0.05 * 1.482602, rel=1e-6)
+    assert located(QuantityError(uncertainty=0.05, confidence_level=50.0)) == located(
+        QuantityError(uncertainty=mad)
+    )
+    tenth = located(QuantityError(uncertainty=0.1))
+    for level in (68.27, 68.3):
+        assert located(QuantityError(uncertainty=0.1, confidence_level=level)) == tenth
+
+
 @pytest.mark.parametrize(
     "errors",
     [
         QuantityError(uncertainty=math.inf),
         QuantityError(uncertainty=-0.1),
+        # at a level: still negative, or a level that states no interval
+        QuantityError(uncertainty=-0.1, confidence_level=95.0),
+        QuantityError(uncertainty=0.1, confidence_level=99.99999999999999),
         QuantityError(lower_uncertainty=math.inf),
         QuantityError(upper_uncertainty=-math.inf),
         # bounds of opposite infinities (-inf), or an infinite mean

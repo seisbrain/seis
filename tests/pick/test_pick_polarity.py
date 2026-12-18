@@ -162,6 +162,31 @@ def test_pick_table_in_and_out():
             pick.polarity(st_, picks.drop(columns=[column]))
 
 
+def test_uncertainties_at_a_confidence_level_are_standard_deviations():
+    """A pick's uncertainty at a confidence level is taken as one standard
+    deviation (``"pugh"``'s sigma), as HASH takes it: 0.0392 s at 95 % is
+    0.02 s; at a one-sigma level as catalogs round it, or without one, it
+    is used as it is. Before, the level was ignored."""
+    st_ = stream_of(1.0, -1.0)
+    picks = pd.concat(
+        [picks_table([T0 + 20.0]).assign(station=chr(65 + k)) for k in range(2)],
+        ignore_index=True,
+    )
+
+    def p_up(**columns):
+        return pick.polarity(st_, picks.assign(**columns))["p_up"].to_numpy()
+
+    sigma = p_up(uncertainty=0.02)
+    for level, quantile in [(95.0, 1.959963984540054), (50.0, 0.6744897501960817)]:
+        got = p_up(uncertainty=0.02 * quantile, confidence_level=level)
+        np.testing.assert_allclose(got, sigma, rtol=1e-12)
+        assert not np.allclose(p_up(uncertainty=0.02 * quantile), sigma)
+    for level in (68.27, np.nan):
+        np.testing.assert_array_equal(
+            p_up(uncertainty=0.02, confidence_level=level), sigma
+        )
+
+
 def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
     """Picks with a network catalog's weight-class uncertainties (0.15 s)
     are undecidable with their own; ``pick_uncertainty=`` replaces them

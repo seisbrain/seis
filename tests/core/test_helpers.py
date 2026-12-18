@@ -1258,3 +1258,21 @@ def test_standard_deviation_of_uncertainties():
     )
     assert standard_deviation(5.0, np.nan) == 5.0
     assert standard_deviation([], []).shape == (0,)
+
+
+def test_standard_deviation_at_levels_that_state_no_interval():
+    """A level within about 1e-14 % of 0 or 100, whose normal quantile is 0
+    or infinite in double precision, makes the uncertainty infinite (which
+    programs reject as invalid), quietly; NaN stays NaN. Before, a level
+    just below 100 raised `statistics.StatisticsError` and one just above 0
+    gave infinities of either sign with a `RuntimeWarning`."""
+    from seis.core._uncertainty import standard_deviation
+
+    edge = [99.99999999999999, 1e-17, 1e-300, 1e-17]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = standard_deviation([0.1, 0.1, -0.1, np.nan], edge)
+    np.testing.assert_array_equal(got, [np.inf, np.inf, np.inf, np.nan])
+    # the levels just inside the edges still convert
+    near = standard_deviation([0.1, 0.1], [99.9999999999999, 1e-10])
+    assert np.isfinite(near).all() and near[0] < 0.1 < near[1]

@@ -42,7 +42,11 @@ def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
     times itself). An uncertainty at a one-sigma level as catalogs round
     it (68.27, 68.3; within `ONE_SIGMA_TOLERANCE` of 68.2689), without a
     level (NaN), or with one outside (0, 100), is taken as one standard
-    deviation, unchanged. NaN uncertainties stay NaN.
+    deviation, unchanged. A level inside (0, 100) but so close to 0 or 100
+    that its quantile is 0 or infinite in double precision (within about
+    1e-14 % of either) states no usable interval: its uncertainties become
+    infinite, which every program rejects as invalid. NaN uncertainties
+    stay NaN.
     """
     value = np.asarray(uncertainty, dtype=np.float64)
     level = np.asarray(confidence_level, dtype=np.float64)
@@ -51,11 +55,19 @@ def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
     known = (level > 0.0) & (level < 100.0) & ~one
     factor = np.ones(value.shape)
     levels, where = np.unique(level[known], return_inverse=True)
-    quantiles = np.array(
-        [NormalDist().inv_cdf(0.5 + p / 200.0) for p in levels], dtype=np.float64
-    )
+    quantiles = np.array([_quantile(p) for p in levels], dtype=np.float64)
     factor[known] = quantiles[where]
-    return value / factor
+    usable = factor > 0.0
+    sigma = value / np.where(usable, factor, 1.0)
+    return np.where(usable | np.isnan(value), sigma, np.inf)
+
+
+def _quantile(level: float) -> float:
+    """The normal quantile of a central interval of ``level`` % (in
+    (0, 100)), or 0 where it is 0 or infinite in double precision
+    (``NormalDist.inv_cdf`` refuses 1 and gives 0 at 0.5)."""
+    p = 0.5 + level / 200.0
+    return NormalDist().inv_cdf(p) if 0.5 < p < 1.0 else 0.0
 
 
 __all__ = ["MAD_LEVEL", "ONE_SIGMA", "ONE_SIGMA_TOLERANCE", "standard_deviation"]

@@ -1498,7 +1498,10 @@ def locate(
         ``grids``, by default the bottom of the shallowest grid, with a 3D
         model that of the model (see Notes).
     pick_uncertainty : float, default 0.05
-        Error (s) of picks without a time uncertainty.
+        Error (s) of picks without a time uncertainty. A pick's own is
+        taken as a standard deviation: one at a confidence level is
+        divided by its normal quantile (1.96 at 95 %), one without a
+        level is used as it is.
     solver : str, default "plfd"
         Solver of travel-time grids computed from ``velocity_model``,
         ``"plfd"`` or ``"fmm"`` (see `travel_time_grids()`); not with

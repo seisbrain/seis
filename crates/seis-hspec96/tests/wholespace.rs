@@ -14,11 +14,11 @@ const VS: f64 = 3464.0;
 const RHO: f64 = 2700.0;
 
 /// The largest difference from the closed form, relative to the trace's
-/// extreme values (3.3 % at most, the explosion between P and S with source
-/// and receiver at one depth, whose FFT is padded to 20.48 s; 2.0 % at
-/// 10.24 s, as the wavenumbers of the lowest frequencies are capped in
-/// proportion to the damping `alp / T`).
-const TOLERANCE: f64 = 0.035;
+/// extreme values. (With source and receiver at one depth, an FFT period
+/// of 20.48 s rather than 10.24 s puts an explosion between P and S 3.3 %
+/// off: the wavenumbers of the lowest frequencies are capped in proportion
+/// to the damping `alp / T`, PORTING.md item 9.)
+const TOLERANCE: f64 = 0.03;
 
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).
@@ -115,7 +115,9 @@ fn check(hs: f64, hr: f64, dist: f64) {
         qs: vec![f64::INFINITY],
     };
     let comps = Component::ALL;
-    let (dt, n) = (0.01, 1024);
+    // (900 samples from 0.2 s end by 9.19 s, so that the FFT period of
+    // 10.24 s keeps undoing the damping below MAX_UNDAMPING)
+    let (dt, n) = (0.01, 900);
     // traces start 0.2 s after the origin time
     let first = (dist * dist + (hr - hs) * (hr - hs)).sqrt() / VP;
     let params = Params {

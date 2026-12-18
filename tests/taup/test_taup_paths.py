@@ -109,11 +109,17 @@ def _quiet(f, *args, **kwargs):
         return f(*args, **kwargs)
 
 
+def _turns(points) -> int:
+    """The number of turning points (deepest points of a leg) of a ray."""
+    d = points["depth"]
+    return int(np.count_nonzero((d[1:-1] > d[:-2]) & (d[1:-1] >= d[2:])))
+
+
 def _matched(ours, theirs, where):
     """The points (`TIME_DIST` arrays) of ObsPy and seis of the same depths
     (to 0.01 km), in order: the ends and all others but at most two of
-    each (a turning point another arithmetic puts on the other side of a
-    layer's edge)."""
+    each per turning point of the ray (a turning point another arithmetic
+    puts on the other side of a layer's edge, on every leg)."""
     match = difflib.SequenceMatcher(
         None,
         np.round(ours["depth"], 2).tolist(),
@@ -127,7 +133,13 @@ def _matched(ours, theirs, where):
     ]
     i, j = (list(x) for x in zip(*pairs, strict=True))
     assert i[0] == j[0] == 0 and (i[-1], j[-1]) == (len(ours) - 1, len(theirs) - 1)
-    assert len(ours) - len(i) <= 2 and len(theirs) - len(j) <= 2, where
+    spare = 2 * max(_turns(ours), _turns(theirs), 1)
+    left = (len(ours) - len(i), len(theirs) - len(j))
+    assert max(left) <= spare, (
+        f"{where}: {left} points left over, more than {spare}; depths "
+        f"{np.round(ours['depth'], 2).tolist()} and "
+        f"{np.round(theirs['depth'], 2).tolist()}"
+    )
     return ours[i], theirs[j]
 
 
@@ -147,15 +159,25 @@ def _assert_points(ours, theirs, where):
 
 def test_matched_points(models):
     """`_matched` (the comparison on other machines) pairs the points of a
-    path with a point more or less and refuses more."""
+    path with two points more or less per turning point and refuses
+    more."""
     path = models["iasp91"].get_ray_paths(10.0, 60.0, ["P"])[0].path
+    assert _turns(path) == 1
     ours, theirs = _matched(path, np.delete(path, 7), "")
     assert len(ours) == len(theirs) == len(path) - 1
     _assert_points(ours, theirs, "")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="more than 2"):
         _matched(path, np.delete(path, [3, 7, 9]), "")
     with pytest.raises(AssertionError):
         _matched(path, path[1:], "")
+    # PP turns twice: two points less on each leg pass, five fail
+    pierce = models["ak135"].get_pierce_points(70.5, 126.35, ["PP"])[0].pierce
+    assert _turns(pierce) == 2
+    legs = np.flatnonzero(pierce["depth"] == pierce["depth"].max())
+    fewer = np.delete(pierce, [legs[0] - 1, legs[0] + 1, legs[1] - 1, legs[1] + 1])
+    assert len(_matched(fewer, pierce, "")[0]) == len(pierce) - 4
+    with pytest.raises(AssertionError, match="more than 4"):
+        _matched(np.delete(fewer, 1), pierce, "")
 
 
 def _cases(seed, n):
@@ -187,8 +209,17 @@ def models():
 
 
 @pytest.mark.filterwarnings("ignore::seis.taup.PhaseSkippedWarning")
+def _checked(problems: list, check, *args):
+    """Run ``check(*args)``, adding the message of its AssertionError to
+    ``problems`` (so a comparison reports every case that differs)."""
+    try:
+        check(*args)
+    except AssertionError as e:
+        problems.append(str(e))
+
+
 def test_obspy_random_paths(obspy_models, models):
-    compared = 0
+    compared, problems = 0, []
     for name, sd, rd, dist, phases, _ in _cases(1, 60):
         theirs = _quiet(obspy_models[name].get_ray_paths, sd, dist, phases, rd)
         ours = models[name].get_ray_paths(sd, dist, phases, rd)
@@ -197,14 +228,16 @@ def test_obspy_random_paths(obspy_models, models):
         for a, b in zip(ours, theirs, strict=True):
             assert a.purist_name == b.purist_name
             assert a.time == pytest.approx(b.time, abs=TIME_TOL)
-            _assert_points(a.path, b.path, f"{where} {a.name}")
+            _checked(problems, _assert_points, a.path, b.path, f"{where} {a.name}")
             compared += 1
+    assert not problems, "\n\n".join(problems)
     assert compared > 100
 
 
 @pytest.mark.filterwarnings("ignore::seis.taup.PhaseSkippedWarning")
 def test_obspy_random_pierce_points(obspy_models, models):
     compared = failed = 0
+    problems = []
     for name, sd, rd, dist, phases, add in _cases(2, 60):
         phases = [p for p in phases if not any(c.isdigit() for c in p)] or ["P"]
         where = f"{name} {sd} {rd} {dist} {phases} {add}"
@@ -220,8 +253,9 @@ def test_obspy_random_pierce_points(obspy_models, models):
             continue
         assert [a.name for a in ours] == [a.name for a in theirs], where
         for a, b in zip(ours, theirs, strict=True):
-            _assert_points(a.pierce, b.pierce, f"{where} {a.name}")
+            _checked(problems, _assert_points, a.pierce, b.pierce, f"{where} {a.name}")
             compared += 1
+    assert not problems, "\n\n".join(problems)
     assert compared > 100 and failed < 15
 
 

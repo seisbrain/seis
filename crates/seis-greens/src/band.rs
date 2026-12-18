@@ -17,9 +17,9 @@
 //!   of their size, from the truncated wavenumber integral) by
 //!   `exp(α t)`, at the end of a window long after the origin time
 //!   thousands of times. The period is long enough that the factor stays
-//!   below [`MAX_UNDAMPING`] (or the damping per period, if larger): at the
-//!   default damping of either engine, the period is about the time from
-//!   the origin to the windows' end.
+//!   below [`MAX_UNDAMPING`] (or the damping per period, if larger, up to
+//!   twice it): at the default damping of either engine, the period is
+//!   about the time from the origin to the windows' end.
 //! - What arrives after a window's start plus the period wraps into it
 //!   damped only by `exp(-αT)`, and far from the source the surface waves
 //!   are thousands of times larger than the P window. The period covers
@@ -62,9 +62,11 @@ pub const MIN_WINDOW_PERIODS: f64 = 128.0;
 /// (unpadded), off by up to 22 % at 33 and within 0.1 % at 10
 /// (`seis-qseis`'s `far_windows_long_after_the_origin_keep_their_amplitude`).
 /// With a damping per period above `ln 10` (hspec96's default `alp` of
-/// 2.5) the bound is `exp(damping)` instead: a window that fills its
-/// period undoes that much anyway, and holding it to 10 would only double
-/// the period.
+/// 2.5) the bound is `exp(damping)`, up to twice `MAX_UNDAMPING`: a window
+/// that fills its period undoes that much anyway, and holding it to 10
+/// doubled the period of most of hspec96's windows; beyond twice, strong
+/// damping (QSEIS's `aliasing_suppression` of 1e-8, say) would undo
+/// millions.
 pub const MAX_UNDAMPING: f64 = 10.0;
 
 /// The time after which a step response has settled, as a multiple of the
@@ -113,8 +115,8 @@ pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 /// `max_frequency` (Hz) and damped by `exp(-damping)` per FFT period: at
 /// least `n`, at least [`MIN_WINDOW_PERIODS`] periods of `max_frequency`
 /// (up to [`MAX_PADDED_SAMPLES`]), long enough that the damping undone at
-/// `end` stays below [`MAX_UNDAMPING`] or `exp(damping)`, whichever is
-/// larger, and at least `settle` (s), the longest time from a window's
+/// `end` stays below `exp(damping)` clamped to [`MAX_UNDAMPING`] and twice
+/// it, and at least `settle` (s), the longest time from a window's
 /// start to its [`settle_time`]. `None` if the undamping or the settling
 /// needs more than [`MAX_FFT_SAMPLES`] samples (or `n` has no power of
 /// two).
@@ -136,7 +138,8 @@ pub fn fft_length(
     // 128 / 2.5 / 0.1)
     let samples = |seconds: f64| (seconds / dt * (1.0 - 1e-12)).ceil();
     let band = samples(MIN_WINDOW_PERIODS / max_frequency).min(MAX_PADDED_SAMPLES as f64);
-    let gain = samples(damping * end.max(0.0) / MAX_UNDAMPING.ln().max(damping));
+    let bound = damping.clamp(MAX_UNDAMPING.ln(), (2.0 * MAX_UNDAMPING).ln());
+    let gain = samples(damping * end.max(0.0) / bound);
     let settled = samples(settle.max(0.0));
     if gain.max(settled) > MAX_FFT_SAMPLES as f64 {
         return None;
@@ -178,10 +181,17 @@ mod tests {
         let n = fft_length(100, 0.1, 2.5, 2f64.ln(), 200.0, 0.0).unwrap();
         assert_eq!(n, 1024);
         assert!(2f64.ln() * 200.0 / (n as f64 * 0.1) <= MAX_UNDAMPING.ln());
-        // damped by a factor 100 per period: undone by at most 100, over
-        // at least the 200 s
+        // damped by e^2.5 per period (hspec96's default): undone by at
+        // most that, over at least the 200 s
+        assert_eq!(fft_length(100, 0.1, 2.5, 2.5, 200.0, 0.0), Some(2048));
+        // damped by a factor 100 per period: undone by at most 20, over
+        // at least 1.54 times the 200 s
         assert_eq!(
             fft_length(100, 0.1, 2.5, 100f64.ln(), 200.0, 0.0),
+            Some(4096)
+        );
+        assert_eq!(
+            fft_length(100, 0.1, 2.5, 100f64.ln(), 130.0, 0.0),
             Some(2048)
         );
         // (and 2000 samples to the sample, not 2001 from rounding)

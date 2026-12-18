@@ -305,7 +305,9 @@ pub const TAPER: f64 = 0.5;
 /// and the static displacement's sample, and between that sample and the
 /// first arrival wrapped around from the next period, whose band-limited
 /// onset reaches back that far (the windows may start at their first
-/// arrival).
+/// arrival). At most `seis_greens::band::MAX_PADDED_SAMPLES` samples, as
+/// the band's own padding: a band below 1/16384 of the sampling rate keeps
+/// fewer periods.
 const STATIC_GUARD_PERIODS: f64 = 4.0;
 
 /// The largest `alp` accepted.
@@ -529,16 +531,17 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     // damping undone after the band limit hardly weights it, the errors of
     // the spectra are not amplified at the end of late windows and the
     // waves after the windows do not wrap into them, and by
-    // STATIC_GUARD_PERIODS around the static sample (after the window and
-    // the settling)
+    // STATIC_GUARD_PERIODS on either side of the window, before the static
+    // sample. The period reaches the settling; the static sample keeps the
+    // guard before the period's end, so it may come up to the guard before
+    // the settling (four periods of the band, against three travel times).
     let guard = (STATIC_GUARD_PERIODS / (fmax * dt))
         .ceil()
         .min(seis_greens::band::MAX_PADDED_SAMPLES as f64) as usize;
     let nfft = if legacy {
         n.next_power_of_two()
     } else {
-        let cover =
-            settle.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (guard + 1) as f64 * dt;
+        let cover = settle.iter().copied().fold(f64::NEG_INFINITY, f64::max) + dt;
         if !cover.is_finite() {
             return Err(Error::Input(
                 "the step responses do not settle at a finite time: the S velocities are \
@@ -551,9 +554,9 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 Error::Input(format!(
                     "a trace ending {end:.3} s after the origin time, or settling {cover:.3} \
                      s after its start, needs an FFT of more than {} samples (to undo its \
-                     damping by less than {} and to keep the waves after it from wrapping \
-                     in): start it nearer the origin time, lower the sampling rate or lower \
-                     alp",
+                     damping by at most e^alp, between {} and twice that, and to keep the \
+                     waves after it from wrapping in): start it nearer the origin time, \
+                     lower the sampling rate or lower alp",
                     seis_greens::band::MAX_FFT_SAMPLES,
                     seis_greens::band::MAX_UNDAMPING
                 ))

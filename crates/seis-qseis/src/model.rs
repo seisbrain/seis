@@ -93,13 +93,17 @@ impl Model {
     }
 
     /// The slowest wave speed of the model (m/s): its smallest S velocity,
-    /// or P velocity in a fluid.
+    /// or P velocity in a fluid. A gradient between a fluid node and a
+    /// solid one has solid sublayers with S velocities down to
+    /// `VS_VP_MIN` times their P velocity (the fluid end keeps a small S
+    /// velocity, `nodes`), so it counts that.
     pub(crate) fn slowest(&self) -> f64 {
-        self.vp
-            .iter()
-            .zip(&self.vs)
-            .map(|(&p, &s)| if s <= VS_VP_MIN * p { p } else { s })
-            .fold(f64::INFINITY, f64::min)
+        let fluid = |i: usize| self.vs[i] <= VS_VP_MIN * self.vp[i];
+        let nodes = (0..self.vp.len()).map(|i| if fluid(i) { self.vp[i] } else { self.vs[i] });
+        let gradients = (1..self.vp.len())
+            .filter(|&i| self.depth[i] > self.depth[i - 1] && fluid(i) != fluid(i - 1))
+            .map(|i| VS_VP_MIN * self.vp[i].min(self.vp[i - 1]));
+        nodes.chain(gradients).fold(f64::INFINITY, f64::min)
     }
 
     /// A model of homogeneous layers: the top of each layer (m, strictly

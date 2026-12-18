@@ -8,8 +8,12 @@
 //!
 //! Within 30 km the band is 0.5 Hz at 4 samples a second, beyond it
 //! 0.25 Hz at 2 (a quarter of the cost, where the cost is). In every cell
-//! the windows start 4 periods of the band before the first P arrival
-//! (hspec96's starts, given to QSEIS). The errors are the
+//! the windows start 4 s before the first P arrival (hspec96's starts,
+//! given to QSEIS): two periods of the band within 30 km, one beyond. With
+//! two periods beyond 30 km as well (8 s), a 10 s window there holds
+//! little more than the onset, and hspec96 at `alp = ln 2` is up to 6.4 %
+//! of that window's peak off at 1000 km (QSEIS at the same damping
+//! 0.006 %; hspec96 at its default `alp` 0.5 %): see hspec96's PORTING.md. The errors are the
 //! largest difference over the moment-tensor (or force) traces and the
 //! samples compared, over the largest of those reference traces.
 
@@ -17,6 +21,7 @@ use ndarray::Array3;
 use seis_hspec96 as hs;
 use seis_qseis::{COMPONENTS, Model, Params, Sampling, compute_with_starts};
 
+/// The lead before the first P arrival (s).
 const LEAD: f64 = 4.0;
 const SOURCE_DEPTH: f64 = 8000.0;
 const DISTANCES: [f64; 6] = [3e3, 10e3, 30e3, 100e3, 300e3, 1000e3];
@@ -153,9 +158,24 @@ fn qseis(l: &Layers, r: f64, window: f64, t0: f64, suppression: f64) -> Run {
     }
 }
 
+/// Whether every sample and static of `runs` is finite (a NaN would
+/// vanish in `f64::max`).
+fn finite(runs: &[&Run]) -> bool {
+    runs.iter().all(|r| {
+        r.traces
+            .iter()
+            .flatten()
+            .chain(&r.statics)
+            .all(|v| v.is_finite())
+    })
+}
+
 /// The errors of `a` against `b` over their first `m` samples: (moment
-/// tensors, forces).
+/// tensors, forces); infinite if either is not finite.
 fn errors(a: &Run, b: &Run, m: usize) -> [f64; 2] {
+    if !finite(&[a, b]) {
+        return [f64::INFINITY; 2];
+    }
     let mut err = [0.0f64; 2];
     let mut peak = [0.0f64; 2];
     for (ic, name) in COMPONENTS.iter().enumerate() {
@@ -169,8 +189,11 @@ fn errors(a: &Run, b: &Run, m: usize) -> [f64; 2] {
 }
 
 /// hspec96's static errors of `a` against `b`, over the largest trace of
-/// each kind of `b`.
+/// each kind of `b`; infinite if either is not finite.
 fn static_errors(a: &Run, b: &Run) -> [f64; 2] {
+    if !finite(&[a, b]) {
+        return [f64::INFINITY; 2];
+    }
     let mut err = [0.0f64; 2];
     let mut peak = [0.0f64; 2];
     for (ic, name) in COMPONENTS.iter().enumerate() {
@@ -201,8 +224,8 @@ fn tolerance(what: &str, r: f64, suppression: f64) -> f64 {
         // wavenumber taper smooths the near field over half a P wavelength
         // at the Nyquist frequency (1.5 to 2 km here), which hspec96
         // integrates analytically.
-        "engines" if r <= 10e3 => 0.04,
-        "engines" => 0.02,
+        "engines" | "same damping" if r <= 10e3 => 0.04,
+        "engines" | "same damping" => 0.02,
         _ => unreachable!(),
     }
 }
@@ -212,13 +235,14 @@ fn tolerance(what: &str, r: f64, suppression: f64) -> f64 {
 fn short_and_long_windows_and_both_engines_agree() {
     let mut failures = vec![];
     println!(
-        "{:<10} {:>7} {:>6} {:>4} | {:^15} | {:^15} | {:^15} | {:^15}",
+        "{:<10} {:>7} {:>6} {:>4} | {:^15} | {:^15} | {:^15} | {:^15} | {:^15}",
         "model",
         "r (km)",
         "L (s)",
         "eps",
         "qseis short",
         "engines",
+        "same damping",
         "hspec96 short",
         "hspec96 static"
     );
@@ -234,11 +258,21 @@ fn short_and_long_windows_and_both_engines_agree() {
                     let short = qseis(&layers, r, window, t0, suppression);
                     let h = hspec96(&layers, r, window, alp);
                     assert_eq!(h.t0, t0);
+                    // (None where a run would be compared with itself)
+                    let longest = window == 450.0;
+                    let itself = longest && alp == 2.5;
                     let cells = [
-                        ("qseis short", errors(&short, &long, m)),
-                        ("engines", errors(&short, &reference, m)),
-                        ("hspec96 short", errors(&h, &reference, m)),
-                        ("hspec96 static", static_errors(&h, &reference)),
+                        ("qseis short", (!longest).then(|| errors(&short, &long, m))),
+                        ("engines", Some(errors(&short, &reference, m))),
+                        ("same damping", Some(errors(&short, &h, m))),
+                        (
+                            "hspec96 short",
+                            (!itself).then(|| errors(&h, &reference, m)),
+                        ),
+                        (
+                            "hspec96 static",
+                            (!itself).then(|| static_errors(&h, &reference)),
+                        ),
                     ];
                     let mut line = format!(
                         "{:<10} {:>7} {:>6} {:>4} |",
@@ -247,7 +281,11 @@ fn short_and_long_windows_and_both_engines_agree() {
                         window,
                         suppression
                     );
-                    for (what, [mt, f]) in cells {
+                    for (what, cell) in cells {
+                        let Some([mt, f]) = cell else {
+                            line += &format!(" {:^15} |", "-");
+                            continue;
+                        };
                         let tol = tolerance(what, r, suppression);
                         let bad = mt > tol || f > tol || !(mt.is_finite() && f.is_finite());
                         line += &format!(

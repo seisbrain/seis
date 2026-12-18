@@ -290,8 +290,8 @@ def compute(
         given. The FFT is padded as `seis.greens.qseis` pads it: to at
         least 128 periods of it (up to 65,536 samples), long enough that
         undoing the damping at the end of the latest trace amplifies by at
-        most 10 (or ``exp(alp)``, if larger), and long enough to reach
-        each trace's settling time, twice the slowest S wave's travel time
+        most 10 (or ``exp(alp)``, up to 20), and long enough to reach
+        each trace's settling time, three times the slowest S wave's travel time
         over the source-receiver distance; and by four periods more on
         either side of the static sample, read at the later of the
         settling time and halfway to the period's end.

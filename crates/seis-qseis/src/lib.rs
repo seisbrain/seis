@@ -423,7 +423,9 @@ pub fn compute_with_starts(
             return Err(invalid("give starts or t_start and t_reduce, not both"));
         }
     }
-    let grid = check_request(
+    // the frequencies of the pair that needs the most, which bound every
+    // run's
+    let widest = check_request(
         model,
         params,
         source_depths,
@@ -491,8 +493,28 @@ pub fn compute_with_starts(
                     }
                 }
             }
+            // each pair's own frequencies: its windows' end and settling
+            let pair_grid;
+            let frequencies = if params.legacy_qseis {
+                &widest
+            } else {
+                let window = sampling.dt * (sampling.n - 1) as f64;
+                let end = t0_run.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)) + window;
+                let settle = pair_settle(model, zs, zr, &sorted, &t0_run);
+                pair_grid = grid(params, sampling, end, settle)?;
+                &pair_grid
+            };
             let run = run(
-                model, zs, zr, &sorted, t0_run, arrives, components, sampling, &grid, params,
+                model,
+                zs,
+                zr,
+                &sorted,
+                t0_run,
+                arrives,
+                components,
+                sampling,
+                frequencies,
+                params,
             )?;
             for (j, &id) in order.iter().enumerate() {
                 t0[[is, ir, id]] = run.t0[j];
@@ -697,37 +719,6 @@ fn check_request(
             "dt is out of range: the windows do not end at a finite time",
         ));
     }
-    // The longest time from a window's start to the settling of its step
-    // response, which the FFT period covers.
-    let slowest = model.slowest();
-    let mut settle = f64::NEG_INFINITY;
-    for (is, &zs) in source_depths.iter().enumerate() {
-        for (ir, &zr) in receiver_depths.iter().enumerate() {
-            for (id, &r) in distances.iter().enumerate() {
-                let start = match starts {
-                    Some(s) => s[[is, ir, id]],
-                    None if params.t_reduce > 0.0 => params.t_start + r / params.t_reduce,
-                    None => params.t_start,
-                };
-                let arrival = seis_greens::band::settle_time(r.hypot(zs - zr), slowest);
-                settle = settle.max(arrival - start);
-            }
-        }
-    }
-    if !settle.is_finite() {
-        return Err(invalid(
-            "the step responses do not settle at a finite time: the velocities are too \
-             small for the distances",
-        ));
-    }
-    let grid = grid(params, sampling, end, settle)?;
-    if !params.legacy_qseis && fmax < grid.df {
-        return Err(invalid(format!(
-            "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
-             of the padded window): raise it or lower the sampling rate",
-            grid.df
-        )));
-    }
     let values = [
         source_depths.len(),
         receiver_depths.len(),
@@ -744,6 +735,50 @@ fn check_request(
             limit: MAX_OUTPUT_VALUES,
         });
     }
+    // The longest time from a window's start to the settling of its step
+    // response, which the FFT period covers (of the pair with the longest:
+    // each run takes its own, `pair_settle`). Without starts, the largest
+    // depth difference settles last at every distance.
+    let settle = if params.legacy_qseis {
+        0.0
+    } else {
+        let slowest = model.slowest();
+        match starts {
+            Some(s) => s
+                .indexed_iter()
+                .map(|((is, ir, id), &t)| {
+                    let span = distances[id].hypot(source_depths[is] - receiver_depths[ir]);
+                    seis_greens::band::settle_time(span, slowest) - t
+                })
+                .fold(f64::NEG_INFINITY, f64::max),
+            None => {
+                let (smin, smax) = bounds(source_depths);
+                let (rmin, rmax) = bounds(receiver_depths);
+                let dz = (smax - rmin).max(rmax - smin);
+                distances
+                    .iter()
+                    .map(|&r| {
+                        seis_greens::band::settle_time(r.hypot(dz), slowest)
+                            - window_start(params, r)
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max)
+            }
+        }
+    };
+    if !settle.is_finite() {
+        return Err(invalid(
+            "the step responses do not settle at a finite time: the velocities are too \
+             small for the distances",
+        ));
+    }
+    let grid = grid(params, sampling, end, settle)?;
+    if !params.legacy_qseis && fmax < grid.df {
+        return Err(invalid(format!(
+            "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
+             of the padded window): raise it or lower the sampling rate",
+            grid.df
+        )));
+    }
     let values = grid.nf.saturating_mul(distances.len());
     if values > MAX_SPECTRUM_VALUES {
         return Err(QseisError::TooLarge {
@@ -753,6 +788,36 @@ fn check_request(
         });
     }
     Ok(grid)
+}
+
+/// The smallest and largest of `values`.
+fn bounds(values: &[f64]) -> (f64, f64) {
+    values
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
+            (a.min(v), b.max(v))
+        })
+}
+
+/// QSEIS's start of a window at distance `r` (m), without starts.
+fn window_start(params: &Params, r: f64) -> f64 {
+    if params.t_reduce > 0.0 {
+        params.t_start + r / params.t_reduce
+    } else {
+        params.t_start
+    }
+}
+
+/// The longest time (s) from the start `t0` of a window of one depth pair
+/// (source depth `zs`, receiver depth `zr`, m) to the settling of its step
+/// response, over its distances (m).
+fn pair_settle(model: &Model, zs: f64, zr: f64, distances: &[f64], t0: &[f64]) -> f64 {
+    let slowest = model.slowest();
+    distances
+        .iter()
+        .zip(t0)
+        .map(|(&r, &t)| seis_greens::band::settle_time(r.hypot(zs - zr), slowest) - t)
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The frequencies of a run.

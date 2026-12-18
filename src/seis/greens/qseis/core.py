@@ -502,7 +502,7 @@ def compute(
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
         after the FFT period are damped at its start. The period is padded
-        past the window to reach each trace's settling time (twice the
+        past the window to reach each trace's settling time (three times the
         slowest wave's travel time over the source-receiver distance), so
         that what wraps around is the settled response.
     filter_surface_effects : int, optional

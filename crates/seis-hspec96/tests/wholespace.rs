@@ -17,12 +17,13 @@ const RHO: f64 = 2700.0;
 /// extreme values.
 const TOLERANCE: f64 = 0.03;
 
-/// The same with source and receiver at one depth. The FFT period reaches
-/// the settling time, 20.48 s here rather than the 10.24 s of the window,
-/// and puts an explosion between P and S 3.1 % off (2.0 % at 10.24 s):
-/// for a pair at one depth the wavenumbers of the lowest frequencies are
-/// capped in proportion to the damping `alp / T` (PORTING.md item 9).
-const SAME_DEPTH_TOLERANCE: f64 = 0.035;
+/// The exception, with source and receiver at one depth, for an explosion's
+/// radial trace between P and S. The FFT period reaches the settling time,
+/// 20.48 s here rather than the 10.24 s of the window, and puts it 3.1 %
+/// off (2.0 % at 10.24 s): for a pair at one depth the wavenumbers of the
+/// lowest frequencies are capped in proportion to the damping `alp / T`
+/// (PORTING.md item 9).
+const SAME_DEPTH_REX: (&str, &str, f64) = ("REX", "between P and S", 0.035);
 
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).
@@ -109,7 +110,9 @@ fn closed_form(c: Component, x: [f64; 3], t: f64) -> [f64; 3] {
     u
 }
 
-fn check(hs: f64, hr: f64, dist: f64, tolerance: f64) {
+/// Every basis trace against the closed form, within [`TOLERANCE`] but for
+/// the `exceptions` (component, check, tolerance).
+fn check(hs: f64, hr: f64, dist: f64, exceptions: &[(&str, &str, f64)]) {
     let model = Model {
         top: vec![0.0],
         vp: vec![VP],
@@ -190,6 +193,10 @@ fn check(hs: f64, hr: f64, dist: f64, tolerance: f64) {
         for (what, ours, want) in checks {
             let rel = (ours - want).abs() / scale;
             worst = worst.max(rel);
+            let tolerance = exceptions
+                .iter()
+                .find(|(name, check, _)| *name == c.name() && *check == what)
+                .map_or(TOLERANCE, |e| e.2);
             if rel.is_nan() || rel > tolerance {
                 failures.push(format!(
                     "{} {what}: {ours:.4e}, closed form {want:.4e} ({rel:.1e})",
@@ -204,15 +211,15 @@ fn check(hs: f64, hr: f64, dist: f64, tolerance: f64) {
 
 #[test]
 fn receiver_above_the_source() {
-    check(20000.0, 4000.0, 15000.0, TOLERANCE);
+    check(20000.0, 4000.0, 15000.0, &[]);
 }
 
 #[test]
 fn receiver_below_the_source() {
-    check(3000.0, 16000.0, 12000.0, TOLERANCE);
+    check(3000.0, 16000.0, 12000.0, &[]);
 }
 
 #[test]
 fn same_depth() {
-    check(10000.0, 10000.0, 20000.0, SAME_DEPTH_TOLERANCE);
+    check(10000.0, 10000.0, 20000.0, &[SAME_DEPTH_REX]);
 }

@@ -1762,6 +1762,66 @@ fn legacy_runs_default_to_a_fixed_step() {
     assert_eq!(a.data, b.data);
 }
 
+/// Each depth pair is its own run with its own FFT: a deep source in the
+/// same call does not lengthen a shallow pair's period (the Codex review:
+/// a source 300 km deep made a shallow pair's period eight times as long).
+#[test]
+fn each_depth_pair_takes_its_own_frequencies() {
+    let model = homogeneous();
+    let (r, dt) = ([10000.0], 0.1);
+    let run = |depths: &[f64]| {
+        let tp = first_p_times(&model, depths, &[0.0], &r, &Params::default(), Some(dt)).unwrap();
+        let starts = tp.mapv(|t| t - 1.6);
+        compute_with_starts(
+            &model,
+            depths,
+            &[0.0],
+            &r,
+            &[0, 5],
+            Sampling { dt, n: 101 },
+            Some(starts.view()),
+            &Params::default(),
+        )
+        .unwrap()
+    };
+    let (alone, with_deep) = (run(&[5000.0]), run(&[5000.0, 100000.0]));
+    assert_eq!(
+        alone.data.index_axis(ndarray::Axis(0), 0),
+        with_deep.data.index_axis(ndarray::Axis(0), 0)
+    );
+}
+
+/// The settling time follows the slowest wave: the smallest S velocity,
+/// P in a fluid, and in a gradient from a fluid node to a solid one the
+/// slowest solid sublayer, whose S velocity is down to `VS_VP_MIN` of its
+/// P velocity (the Codex review: 1000 m/s counted where the sublayers
+/// reach 100 m/s).
+#[test]
+fn the_slowest_wave_includes_gradients_from_a_fluid() {
+    let inf = f64::INFINITY;
+    let q = [inf, inf, inf];
+    let layers = Model::new(
+        &[0.0, 1000.0, 1000.0],
+        &[2000.0, 2000.0, 5000.0],
+        &[0.0, 0.0, 2900.0],
+        &[1000.0, 1000.0, 2500.0],
+        &q,
+        &q,
+    )
+    .unwrap();
+    assert_eq!(layers.slowest(), 2000.0);
+    let gradient = Model::new(
+        &[0.0, 1000.0, 1000.0],
+        &[2000.0, 2000.0, 5000.0],
+        &[0.0, 1000.0, 2900.0],
+        &[1000.0, 1000.0, 2500.0],
+        &q,
+        &q,
+    )
+    .unwrap();
+    assert!((gradient.slowest() - 100.0).abs() < 1e-9);
+}
+
 /// QSEIS's differential transforms (`sw_algorithm`) are refused unless
 /// `legacy_qseis`: near the source they are off by factors, and at
 /// regional distances forces by tens of percent, in QSEIS too

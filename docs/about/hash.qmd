@@ -87,12 +87,12 @@ The paper's own grades count the mechanisms within 30° (at least 90 %, 60 % and
 
 ## Validation
 
-The reference is `hash_seis`, a driver built from the unmodified HASH subroutines; `seis.test.reference.hash` runs it on the same catalog. The tests compare:
+The reference is `hash_seis`, a driver built from the unmodified HASH subroutines with two build flags, so that it gives the same results at every optimisation level (two variables that HASH v1.2 reads before it sets them change its results; see the differences below); `seis.test.reference.hash` runs it on the same catalog. The tests compare:
 
 - **Takeoff tables** of HASH's five velocity models at 201 depths and 310 distances: 99 % within 0.002°; the few larger differences are where two ray branches arrive within single-precision rounding of each other.
 - **One-trial searches** (deterministic) on 40 synthetic events and the 24 events of `north1.phase`, with and without S/P ratios: the same observations and rays, and with `legacy_hash_v12` the same gaps and quality codes.
 - **Monte-Carlo runs**, whose random numbers differ: the rewrite's difference from the original is held to the original's own run-to-run noise (the original run twice with other random numbers).
-- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy_hash_v12`, identical grades, polarity counts and gaps and probabilities within 0.01; with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
+- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy_hash_v12`, from given rays, from takeoff tables and with S/P ratios, identical grades, polarity counts and gaps and probabilities within 0.01 (0.02 with S/P ratios; 0.03 more for events with over 500 acceptable mechanisms, which the original samples); with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
 
 Details and measured values: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).
 
@@ -149,6 +149,7 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 ## Differences from the original
 
 - **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
+- **S/P ratios in every event:** HASH v1.2 sets the step of its S/P ratio tables only on its first call and does not save it. Depending on the compiler, the later events of a run then ignore their S/P ratios: a gfortran `-O0` build does, and HASH's own `example3.out` is consistent with such a build. seis and its oracle use the ratios of every event, as the method describes.
 - **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
 - **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
@@ -199,7 +200,7 @@ The controls of the three example drivers:
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
 | S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
 
-`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to reproduce `example3.out`, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
+`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to run with driver 3's controls, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
 
 ### HASH's files
 

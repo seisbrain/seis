@@ -13,6 +13,8 @@ methods of the extension's documented classes):
   states a unit, or refers to the function that does (which unit is right
   is for the review);
 - a ``compat`` module says that it follows the original's conventions;
+- every documented function with a ``datum`` keyword (a model top other
+  than sea level) has its program's row in the page's Datum table;
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
   `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import pathlib
 import pkgutil
 import re
 import warnings
@@ -417,6 +420,34 @@ def test_compat_modules_say_whose_conventions(module):
         f"{module}: the module docstring must say that it follows the "
         "original's conventions (conventions.qmd, Where other conventions apply)"
     )
+
+
+# ---------------------------------------------------------- datums
+
+CONVENTIONS = pathlib.Path(__file__).parents[1] / "docs" / "about" / "conventions.qmd"
+
+
+def _datum_rows() -> list[str]:
+    """The first cells of the page's Datum table, in lower case."""
+    section = CONVENTIONS.read_text().split("### Datum", 1)[1].split("\n#", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")][2:]
+    return [row.split("|")[1].strip().lower() for row in rows]
+
+
+def test_datum_keywords_have_a_datum_row():
+    rows = _datum_rows()
+    assert "hypodd" in rows
+    programs = set()
+    for name, obj in OBJECTS:
+        try:
+            params = inspect.signature(obj).parameters
+        except (TypeError, ValueError):
+            continue
+        if "datum" in params:
+            programs.add(name.split(".")[-2])
+    assert {"greens", "growclust", "taup"} <= programs
+    missing = [p for p in sorted(programs) if not any(p in row for row in rows)]
+    assert not missing, f"no row in the Datum table of conventions.qmd: {missing}"
 
 
 # ---------------------------------------------------------- moment tensors

@@ -20,6 +20,11 @@ The velocity model files of the programs, read as velocity models
 - ``hypodd.inp``: the model section of hypoDD.inp, its first layer top
   moved to 0 as `seis.locate.hypodd.io.read_inputs()` moves it; only with
   ``format="hypodd.inp"``.
+- ``taup.nd``, ``taup.tvel``: TauP's model files (`seis.taup.io`), points
+  of a profile whose velocities are linear between them: gradients need
+  ``gradient_step=`` (cut as ``nonlinloc.layer``'s), and fluid layers (S
+  velocity 0, an ocean or a core) are refused. `seis.taup` reads them
+  exactly, as TauP profiles.
 
 The text formats are recognized by their own parsers on the first 64 KiB
 of the content (cut at a line end), never on content with a NUL byte.
@@ -38,6 +43,7 @@ from seis._seis import growclust as _growclust
 from seis._seis import hypodd as _hypodd
 from seis._seis import hypoinverse as _hyp
 from seis._seis import nonlinloc as _nll
+from seis._seis import taup as _taup
 from seis.core import grid as _grid
 from seis.core.velocity import (
     layered_model,
@@ -388,6 +394,42 @@ def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
     return _velocity_model_of(inp, src.name)
 
 
+# -------------------------------------------------------------------- TauP
+
+
+def _taup_reader(parse):
+    """The reader of a TauP model format, with ``parse`` its points."""
+
+    def read(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
+        try:
+            points = parse(src.text())
+        except ValueError as e:
+            raise ValueError(f"{src.name}: not a TauP model: {e}") from e
+        depth, vp, vs = points["depth"], points["vp"], points["vs"]
+        if np.any(vs <= 0.0):
+            z = float(depth[np.argmax(vs <= 0.0)])
+            raise ValueError(
+                f"{src.name}: a fluid layer (S velocity 0) at {z} m, which a 1D "
+                "velocity model cannot hold; seis.taup reads the whole model "
+                "(velocity_model=path), or cut the file above it"
+            )
+        span = np.diff(depth) > 0
+        graded = span & ((np.diff(vp) != 0) | (np.diff(vs) != 0))
+        if graded.any() and gradient_step is None:
+            raise ValueError(
+                f"{src.name}: velocity gradients, which constant layers cannot "
+                "hold: give gradient_step= (m) to cut them into layers that thin"
+            )
+        step = np.inf if gradient_step is None else float(gradient_step)
+        from seis.taup.io import _name
+
+        return layered_model_from_profile(
+            depth, vp, vs, gradient_step=step, name=_name(src)
+        )
+
+    return read
+
+
 FORMATS = (
     Format(
         name="hypoinverse.crh",
@@ -450,5 +492,25 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_hypodd_inp,
+    ),
+    Format(
+        name="taup.nd",
+        module="seis.taup.io",
+        description="TauP .nd model (gradients need gradient_step=; no fluid layers)",
+        reads=_KIND,
+        writes=(),
+        read=_taup_reader(_taup.parse_nd),
+        extensions=(".nd",),
+        read_options=("gradient_step",),
+    ),
+    Format(
+        name="taup.tvel",
+        module="seis.taup.io",
+        description="TauP .tvel model (gradients need gradient_step=; no fluid layers)",
+        reads=_KIND,
+        writes=(),
+        read=_taup_reader(_taup.parse_tvel),
+        extensions=(".tvel",),
+        read_options=("gradient_step",),
     ),
 )

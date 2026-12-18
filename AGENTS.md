@@ -10,6 +10,7 @@ The public namespaces, by task:
 | `seis.waveform` | processing, cross-correlation, alignment, dv/v |
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
+| `seis.taup` | travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and the tables and grids of first arrivals other programs take |
 | `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` runs SeisBench's models |
 | `seis.associate` | phase association: `seis.associate.octo` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
@@ -36,6 +37,7 @@ The programs:
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
 | Waveform processing (ObsPy `Trace`/`Stream` methods) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
 | Source parameters and magnitudes (SourceSpec method, Wood-Anderson ML, peak ground motion) | `crates/seis-source` | `seis.source` | not vendored: SourceSpec 1.8 (reference; CeCILL-2.1), PyPI `sourcespec==1.8` installed locally for tests; ObsPy 1.5.2 (LGPL-3.0) for Wood-Anderson and ML |
+| TauP (port of ObsPy's `obspy.taup`) | `crates/seis-taup` | `seis.taup` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR` for the oracle tests |
 
 ## Layout
 
@@ -126,6 +128,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.waveform` | `import seis.waveform as wf` |
 | `seis.inventory` | `from seis import inventory` |
 | `seis.io` | `import seis.io as sio` |
+| `seis.taup` | `from seis import taup` |
 | `seis.source` | `from seis import source` |
 | `seis.greens` | `from seis import greens` |
 | `seis.pick.seisbench` | `from seis.pick import seisbench` |
@@ -184,7 +187,7 @@ Optional test switches: `SEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linu
 
 Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
-The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

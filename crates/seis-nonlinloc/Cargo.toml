@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 seis-core = { path = "../seis-core" }
-memmap2 = "0.9"
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true

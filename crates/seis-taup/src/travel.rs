@@ -612,3 +612,22 @@ where
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A phase whose angles cannot be computed is left out with its
+    /// reason, once, and the other phases keep their arrivals.
+    #[test]
+    fn failed_arrivals_are_skipped_with_the_reason() {
+        let m = builtin("iasp91").unwrap();
+        let (mut phases, _) = m.phases(&["P".into(), "S".into()], 0.0, 0.0).unwrap();
+        phases[1] = phases.pop().unwrap().ending_in("v410");
+        let (arrivals, skipped) = arrivals_at(&phases, 30.0);
+        assert!(!arrivals.is_empty() && arrivals.iter().all(|(i, _)| *i == 0));
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, "S");
+        assert!(skipped[0].1.contains("cannot be looked up"), "{}", skipped[0].1);
+    }
+}

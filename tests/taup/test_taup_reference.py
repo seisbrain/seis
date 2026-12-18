@@ -143,10 +143,9 @@ def test_obspy_dense_first_arrivals():
     """A dense grid of first arrivals (TauP's ttp and tts groups) of iasp91
     from `travel_time_table()`, against ObsPy."""
     theirs = obspy.taup.TauPyModel("iasp91")
+    step = 111194.92664455873 * 3.25  # (3.25 degrees)
     table = taup.travel_time_table(
-        grid_spacing=111194.92664455873 * 3.25,  # (3.25 degrees)
-        max_distance=20.0e6,
-        max_depth=700000.0,
+        grid_spacing=step, max_distance=55 * step, max_depth=700000.0
     )
     depths = table.depth.values
     assert len(depths) == 3 and depths[1] > 0  # (0, 361 and 723 km)

@@ -180,21 +180,35 @@ pub fn tokenize(name: &str) -> Result<Vec<String>> {
 /// a name whose last leg does not reach the receiver: one ending in
 /// a reflection (`Pv410`), at an interface (`P410`, `PKi`) or in the core
 /// (`PK`, `PKKdiff`). Only a P or S leg (`P`, `p`, `Pn`, `Pdiff`, `Ped`, the
-/// S ones) or a surface-wave speed (`4kmps`) ends at a receiver. ObsPy has no
-/// arrival for the others, or fails as it looks up the velocity at the
-/// receiver, and TauP Java fails too.
+/// S ones) or a surface-wave speed alone (`4kmps`) ends at a receiver. ObsPy
+/// has no arrival for the others, or fails as it looks up the velocity at
+/// the receiver, and TauP Java fails too. A name with two reflections or
+/// interfaces in a row (`Pv410v660P`, `PcmP`) is refused too: ObsPy reads
+/// it as the first alone, TauP Java gives no arrival.
 pub fn phase_legs(name: &str) -> Result<Vec<String>> {
     let legs = tokenize(name)?;
     let Some(last) = legs.len().checked_sub(2).map(|k| legs[k].as_str()) else {
         return Err(TaupError::Phase("invalid phase name: it is empty".into()));
     };
-    if starts(last, &['P', 'S', 'p', 's']) || (legs.len() == 2 && last.ends_with("kmps")) {
-        return Ok(legs);
+    if !(starts(last, &['P', 'S', 'p', 's']) || (legs.len() == 2 && last.ends_with("kmps"))) {
+        return Err(TaupError::Phase(format!(
+            "invalid phase name: {name} ends in {last}, which does not reach the receiver; \
+             end it with a P or S leg (P, p, S, s, Pn, Pdiff, ...)"
+        )));
     }
-    Err(TaupError::Phase(format!(
-        "invalid phase name: {name} ends in {last}, which does not reach the receiver; \
-         end it with a P or S leg (P, p, S, s, Pn, Pdiff, ...)"
-    )))
+    let at_interface = |leg: &str| {
+        starts(leg, &['v', '^']) || ["c", "i", "m"].contains(&leg) || leg_number(leg).is_some()
+    };
+    if let Some(w) = legs
+        .windows(2)
+        .find(|w| at_interface(&w[0]) && at_interface(&w[1]))
+    {
+        return Err(TaupError::Phase(format!(
+            "invalid phase name: {name} has {} right after {}, with no leg between them",
+            w[1], w[0]
+        )));
+    }
+    Ok(legs)
 }
 
 /// Whether `s` is all `\.?\d+\.?\d*`.
@@ -1294,6 +1308,15 @@ impl SeismicPhase {
         let x = (v * ray_param / (self.tm.radius - self.source_depth)).clamp(-1.0, 1.0);
         let a = x.asin() * (180.0 / PI);
         if down { a } else { 180.0 - a }
+    }
+
+    /// The phase with its last leg replaced by `leg`, as no name read by
+    /// [`phase_legs`] ends (for tests of the failure path).
+    #[cfg(test)]
+    pub(crate) fn ending_in(mut self, leg: &str) -> Self {
+        let k = self.legs.len() - 2;
+        self.legs[k] = leg.to_string();
+        self
     }
 
     /// Incidence angle (degrees from up) of a ray at the receiver

@@ -7,7 +7,7 @@ mod common;
 
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
-use seis_taup::{builtin, phase::phase_legs, travel_times};
+use seis_taup::{builtin, phase::phase_legs, phase_names, travel_times};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -18,10 +18,11 @@ fuzz_target!(|data: &[u8]| {
     if name.len() > 64 {
         return;
     }
-    let legs = phase_legs(&name);
+    // (a group such as ttp is read as its names)
+    let readable = phase_names(&[&name]).iter().all(|n| phase_legs(n).is_ok());
     let model = builtin("iasp91").unwrap();
     let tt = travel_times(&model, &[s], &[r], &[d], &[name]);
-    if legs.is_err() {
+    if !readable {
         assert!(tt.is_err());
     }
     if let Ok(tt) = tt {

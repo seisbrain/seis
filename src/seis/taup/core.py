@@ -107,8 +107,11 @@ def _floats(model: xr.Dataset, name: str) -> np.ndarray:
 
 def _check_radius(model: xr.Dataset, depth: np.ndarray) -> None:
     """Refuse a profile of a planet under ``_MIN_RADIUS``, unless its attrs
-    state that radius."""
-    radius = float(depth.max()) if depth.size else 0.0
+    state that radius (the binding refuses depths that are not finite or
+    too few)."""
+    if depth.size < 2 or not np.isfinite(depth).all():
+        return
+    radius = float(depth.max())
     stated = model.attrs.get("radius")
     if stated is not None:
         if float(stated) != radius:
@@ -328,7 +331,8 @@ def travel_times_arrays(
         ``Pdiff``, ``P'P'``, ``4kmps``, ``Pv410p``, ...) or groups
         (``ttp``, ``tts``, ``ttp+``, ``tts+``, ``ttbasic``, ``ttall``). A
         name ends with a leg that reaches the receiver, a P or S leg
-        (``Pv410p``, not ``Pv410``, which ends at the reflector).
+        (``Pv410p``, not ``Pv410``, which ends at the reflector), or is a
+        surface-wave speed (``4kmps``).
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         A bundled model by name (`MODELS`, any case); the path of a TauP
         ``.nd`` or ``.tvel`` file (by its extension, read with
@@ -576,24 +580,26 @@ def _count(name: str, reach: float, spacing: float) -> int:
 
 
 def _axes(
-    max_distance, max_depth, spacing: float, radius: float, top: float = 0.0
+    max_distance, max_depth, spacing: float, radius: float, tops=(0.0, 0.0)
 ) -> tuple[np.ndarray, np.ndarray]:
     """The distance and depth axes of a table (m; the depths below the
-    model's top, ``top`` m above sea level, down to ``max_depth`` m below
-    sea level), checked before they are made."""
-    reach = _reach("max_distance", max_distance)
-    if reach > math.pi * radius:
+    model's top, which is from ``tops[0]`` to ``tops[1]`` m above sea level,
+    down to ``max_depth`` m below sea level under every top), checked before
+    they are made."""
+    nx = _count("max_distance", _reach("max_distance", max_distance), spacing)
+    if (nx - 1) * spacing > math.pi * radius:
         raise ValueError(
-            f"max_distance ({reach:g} m) is past the antipode ({math.pi * radius:g} "
-            "m along the model's surface), where distances wrap"
+            f"the distance axis reaches {(nx - 1) * spacing:g} m, past the antipode "
+            f"({math.pi * radius:g} m along the model's surface), where distances "
+            "wrap: give a smaller max_distance"
         )
-    nx = _count("max_distance", reach, spacing)
-    bottom = _reach("max_depth", max_depth) + top
-    if not bottom > 0:
+    bottom = _reach("max_depth", max_depth)
+    if not bottom + tops[0] > 0:
         raise ValueError(
-            f"max_depth is above the model's top ({-top:g} m below sea level)"
+            f"max_depth ({bottom:g} m below sea level) is above the model's top "
+            f"({-tops[0]:g} m below sea level)"
         )
-    nz = _count("max_depth", bottom, spacing)
+    nz = _count("max_depth", bottom + tops[1], spacing)
     if nx * nz > LIMITS["max_queries"]:
         raise ValueError(
             f"a table of {nx} distances and {nz} depths has more than "
@@ -733,13 +739,13 @@ def _receivers(stations: StationsLike, datum):
         )
     ]
     warn_split_positions(labels, table, "grid label")
-    top, depth = _tops(table, datum)
-    rows: dict[str, tuple[float, float, float, float]] = {}
-    for label, lat, lon, t, z in zip(
-        labels, table["latitude"], table["longitude"], top, depth, strict=True
-    ):
-        rows.setdefault(label, (float(lat), float(lon), float(t), float(z)))
-    return rows
+    first = table[~pd.Series(labels).duplicated().to_numpy()]
+    top, depth = _tops(first, datum)
+    rows = zip(first["latitude"], first["longitude"], top, depth, strict=True)
+    return {
+        label: tuple(float(v) for v in row)
+        for label, row in zip(dict.fromkeys(labels), rows, strict=True)
+    }
 
 
 def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
@@ -806,7 +812,9 @@ def travel_time_grids(
         Elevation of the model's surface (m above sea level). If None, each
         station's ground (its elevation): each station's grid sees the model
         below that station, its depth axis from ``-elevation``. With a
-        datum, every receiver must be at or below it.
+        datum, every receiver must be at or below it. An event must be below
+        the top of every grid that locates it: for events above sea level,
+        give a common datum at or above them.
 
     Returns
     -------
@@ -831,7 +839,7 @@ def travel_time_grids(
         raise ValueError("no stations")
     lat, lon, top, z = (np.array(v) for v in zip(*rows.values(), strict=True))
     distance, depth = _axes(
-        max_distance, max_depth, spacing, tm.radius, float(top.max())
+        max_distance, max_depth, spacing, tm.radius, (top.min(), top.max())
     )
     if projection is None:
         projection = _centre_projection(lat, lon)

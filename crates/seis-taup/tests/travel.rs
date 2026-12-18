@@ -129,9 +129,9 @@ const SPECIAL: &[&str] = &[
     "2kmps", "5.5kmps", "20kmps", "P410s", "S660p", "Pv410P", "Sv660S", "PvmP", "SvmS", "p^410P",
     "s^660S", "P^410P", "P^mP", "S^cS", "Pg", "Sg", "Pn", "Sn", "Pb", "Sb", "PmP", "SmS", "PcP",
     "ScS", "PcS", "ScP", "PKKP", "SKKS", "PKKKP", "PKIKKIKP", "Ped", "Sed", "pPed", "PKPPKP",
-    "P'P'", "S'S'", "PP", "SS", "PPP", "SSS", "PS", "SP", "pP", "sP", "sS", "pS", "PvcP", "PvicP",
-    "PKvicKP", "PKiKKiKP", "PIP", "PKIIKP", "PKJJKP", "SKJKP", "PKJKS", "Pcp", "Pcs", "PK^cKP",
-    "PKI^iIKP", "P300s", "P1000P", "PKP200P",
+    "P'P'", "S'S'", "PP", "SS", "PPP", "SSS", "PS", "SP", "pP", "sP", "sS", "pS", "PvcP",
+    "PKiKKiKP", "PIP", "PKIIKP", "PKJJKP", "SKJKP", "PKJKS", "Pcp", "Pcs", "PK^cKP", "PKI^iIKP",
+    "P300s", "P1000P", "PKP200P",
 ];
 
 #[test]
@@ -506,7 +506,21 @@ fn every_short_phase_name() {
         .partition(|n| seis_taup::phase::phase_legs(n).is_ok());
     assert!(refused.len() > 1000, "{}", refused.len());
     for name in [
-        "Pv410", "Sv410", "Pvi", "PKi", "PKKdiff", "PP^410", "P410", "PK", "Pm", "PKPbc",
+        "Pv410",
+        "Sv410",
+        "Pvi",
+        "PKi",
+        "PKKdiff",
+        "PP^410",
+        "P410",
+        "PK",
+        "Pm",
+        "PKPbc",
+        "Pv410v660P",
+        "Pv410cP",
+        "PcmP",
+        "PvicP",
+        "PKvicKP",
     ] {
         let got = seis_taup::phase::phase_legs(name);
         assert!(matches!(got, Err(TaupError::Phase(_))), "{name}");

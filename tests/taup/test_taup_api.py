@@ -214,6 +214,11 @@ def test_profile_checks():
         tcore._model(bad)
     with pytest.raises(ValueError, match="single dim"):
         tcore._model(good.assign(vp=5000.0))
+    # the binding, not the radius check, refuses depths that are not finite
+    nan = good.assign_coords(depth=("point", [0.0, np.nan, 3000e3, R]))
+    with pytest.raises(ValueError, match=r"(?i)depth") as e:
+        tcore._model(nan)
+    assert "radius" not in str(e.value)
 
 
 def test_model_cache_evicts_and_reuses():
@@ -502,10 +507,23 @@ def test_grids_keep_station_elevations(synthetic):
     assert up.sel(distance=10000.0, depth=4500.0).item() == want
     with pytest.raises(ValueError, match="higher datum"):
         taup.travel_time_grids(chans, CRUST, datum=1000.0, **kw)
-    # ocean-bottom stations: the grids start at the sea floor
+    # only each label's first channel is placed: a later one above the datum
+    # is not an error
+    split = chans.assign(
+        elevation=np.where(
+            (chans["station"] == high) & (chans.index > chans.index[0]), 2000.0, 0.0
+        )
+    )
+    with pytest.warns(core.warnings.StationPositionWarning):
+        grids = taup.travel_time_grids(split, CRUST, datum=1000.0, **kw)
+    assert pick(grids, high).attrs["source"][2] == 0.0
+    # ocean-bottom stations: the grids start at the sea floor, which must be
+    # above max_depth at every station
     deep = chans.assign(elevation=-3000.0)
-    with pytest.raises(ValueError, match="max_depth is above the model's top"):
-        taup.travel_time_grids(deep, CRUST, **{**kw, "max_depth": 2000.0})
+    mixed = chans.assign(elevation=np.where(chans["station"] == high, -3000.0, 0.0))
+    for stations in (deep, mixed):
+        with pytest.raises(ValueError, match=r"max_depth .* is above the model's top"):
+            taup.travel_time_grids(stations, CRUST, **{**kw, "max_depth": 2000.0})
     grids = taup.travel_time_grids(deep, CRUST, **kw)
     assert next(iter(grids.values())).depth.values[0] == 3000.0
 
@@ -544,9 +562,12 @@ def test_small_planets_and_the_antipode(tmp_path, synthetic):
     small = taup.travel_times_arrays(
         0.0, 1000.0, phases="P", velocity_model=profile.assign_attrs(radius=60000.0)
     )
-    assert np.isfinite(small["time"]).all()
+    assert len(small["time"]) and np.isfinite(small["time"]).all()
     with pytest.raises(ValueError, match="past the antipode"):
         taup.travel_time_table(max_distance=math.pi * R + 1.0)
+    # (the last node, the first at or beyond max_distance, counts)
+    with pytest.raises(ValueError, match=r"reaches 2\.1e\+07 m"):
+        taup.travel_time_table(max_distance=2.0e7, grid_spacing=3.0e6)
     with pytest.raises(ValueError, match="past the antipode"):
         taup.travel_time_grids(
             synthetic.inventory, max_distance=2.1e7, max_depth=1000.0

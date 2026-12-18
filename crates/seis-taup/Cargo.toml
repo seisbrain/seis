@@ -1,0 +1,16 @@
+[package]
+name = "seis-taup"
+description = "Travel times, ray parameters and angles of seismic phases in spherical 1D models: a port of ObsPy's TauP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

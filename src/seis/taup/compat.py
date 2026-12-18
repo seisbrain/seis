@@ -1,0 +1,526 @@
+"""
+ObsPy's ``obspy.taup`` interface, computed by seis's TauP.
+
+This module follows ObsPy's conventions, not seis's: depths in km,
+distances in degrees, ray parameters in s/rad, purist distances in
+radians, ObsPy's names (``source_depth_in_km``, ``phase_list``) and result
+classes (`Arrivals`, a list of `Arrival`). Code written for ObsPy runs
+unchanged with this import:
+
+```python
+from seis.taup.compat import TauPyModel
+
+model = TauPyModel(model="iasp91")
+arrivals = model.get_travel_times(source_depth_in_km=10.0, distance_in_degree=30.0)
+```
+
+Ray paths and pierce points (``get_ray_paths``, ``get_pierce_points`` and
+their ``_geo`` forms) and the plots (``Arrivals.plot_times``,
+``Arrivals.plot_rays``, ``Arrivals.plot``) are not ported yet and raise
+``NotImplementedError``. Phases the model cannot have are left out with a
+`seis.taup.PhaseSkippedWarning` (ObsPy prints a line instead).
+"""
+
+from __future__ import annotations
+
+import math
+import os
+
+import numpy as np
+
+from seis.taup.core import _model, _phase_list, _warn_skipped
+
+#: ObsPy's default ``ray_param_tol`` of travel times (s), the only one.
+RAY_PARAM_TOL = 0.1
+
+
+class SeismicPhase:
+    """
+    The phase of an `Arrival`, as far as ObsPy's arrivals expose it: its
+    ``name``.
+
+    Parameters
+    ----------
+    name : str
+        The phase name as given (e.g. ``"P"``).
+    """
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"SeismicPhase({self.name!r})"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Arrival:
+    """
+    One arrival of a phase, as ObsPy's ``obspy.taup.helper_classes.Arrival``.
+
+    Parameters
+    ----------
+    phase : SeismicPhase
+        The phase (``phase.name`` is its name).
+    distance : float
+        Distance asked for (degrees).
+    time : float
+        Travel time (s).
+    purist_dist : float
+        Distance the ray travels (radians).
+    ray_param : float
+        Ray parameter (s/rad).
+    ray_param_index : int
+        The interval of the phase's sampled rays the arrival was found in.
+    name : str
+        Phase name.
+    purist_name : str
+        Phase name for the actual depths.
+    source_depth : float
+        Source depth (km).
+    receiver_depth : float
+        Receiver depth (km).
+    takeoff_angle : float, optional
+        Angle (degrees) at which the ray leaves the source, from the
+        downward vertical (ObsPy computes it from the phase when not given;
+        here it is required).
+    incident_angle : float, optional
+        Angle (degrees) at which the ray arrives at the receiver, from the
+        vertical (0 from straight below); required as ``takeoff_angle``.
+    """
+
+    def __init__(
+        self,
+        phase,
+        distance,
+        time,
+        purist_dist,
+        ray_param,
+        ray_param_index,
+        name,
+        purist_name,
+        source_depth,
+        receiver_depth,
+        takeoff_angle=None,
+        incident_angle=None,
+    ):
+        if np.isnan(time):
+            raise ValueError("Time cannot be NaN")
+        if ray_param_index < 0:
+            raise ValueError(f"ray_param_index cannot be negative: {ray_param_index}")
+        if takeoff_angle is None or incident_angle is None:
+            raise NotImplementedError(
+                "computing the angles of an Arrival from its phase is not ported; "
+                "give takeoff_angle and incident_angle"
+            )
+        self.phase = phase
+        self.distance = distance
+        self.time = time
+        self.purist_dist = purist_dist
+        self.ray_param = ray_param
+        self.ray_param_index = ray_param_index
+        self.name = name
+        self.purist_name = purist_name
+        self.source_depth = source_depth
+        self.receiver_depth = receiver_depth
+        self.takeoff_angle = takeoff_angle
+        self.incident_angle = incident_angle
+        self.pierce = None
+        self.path = None
+
+    def __str__(self) -> str:
+        return f"{self.phase.name} phase arrival at {self.time:.3f} seconds"
+
+    def __repr__(self) -> str:
+        return f"Arrival({self.name!r}, time={self.time!r})"
+
+    @property
+    def ray_param_sec_degree(self) -> float:
+        """The ray parameter in seconds per degree."""
+        return self.ray_param * math.pi / 180.0
+
+    @property
+    def purist_distance(self) -> float:
+        """The purist distance in degrees."""
+        return self.purist_dist * 180.0 / math.pi
+
+
+class Arrivals(list):
+    """
+    The arrivals of a `TauPyModel` call: a list of `Arrival`, by time.
+
+    Parameters
+    ----------
+    arrivals : iterable of Arrival
+        The arrivals.
+    model : object
+        The model they were computed in.
+    """
+
+    def __init__(self, arrivals, model):
+        super().__init__()
+        self.model = model
+        self.extend(arrivals)
+
+    def __add__(self, other):
+        if isinstance(other, Arrival):
+            other = Arrivals([other], model=self.model)
+        if not isinstance(other, Arrivals):
+            raise TypeError
+        return self.__class__(super().__add__(other), model=self.model)
+
+    def __iadd__(self, other):
+        if isinstance(other, Arrival):
+            other = Arrivals([other], model=self.model)
+        if not isinstance(other, Arrivals):
+            raise TypeError
+        self.extend(other)
+        return self
+
+    def __mul__(self, num):
+        if not isinstance(num, int):
+            raise TypeError("Integer expected")
+        arr = self.copy()
+        for _ in range(num - 1):
+            arr += self.copy()
+        return arr
+
+    def __imul__(self, num):
+        if not isinstance(num, int):
+            raise TypeError("Integer expected")
+        arr = self.copy()
+        for _ in range(num - 1):
+            self += arr
+        return self
+
+    def __setitem__(self, index, arrival):
+        if (
+            isinstance(index, slice) and all(isinstance(x, Arrival) for x in arrival)
+        ) or isinstance(arrival, Arrival):
+            super().__setitem__(index, arrival)
+        else:
+            raise TypeError("Only Arrival objects can be assigned.")
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self.__class__(super().__getitem__(index), model=self.model)
+        return super().__getitem__(index)
+
+    def __str__(self) -> str:
+        lines = "\n\t".join(str(a) for a in self)
+        return f"{len(self)} arrivals\n\t{lines}"
+
+    def __repr__(self) -> str:
+        return "[" + ", ".join(repr(a) for a in self) + "]"
+
+    def append(self, arrival):
+        """
+        Append one `Arrival`.
+
+        Parameters
+        ----------
+        arrival : Arrival
+            The arrival.
+
+        Raises
+        ------
+        TypeError
+            For anything but an `Arrival`, as ObsPy.
+        """
+        if not isinstance(arrival, Arrival):
+            raise TypeError("Append only supports a single Arrival object as argument.")
+        super().append(arrival)
+
+    def copy(self) -> Arrivals:
+        """A shallow copy, of the same model."""
+        return self.__class__(super().copy(), model=self.model)
+
+    def plot_times(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("plots")
+
+    def plot_rays(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("plots")
+
+    def plot(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("plots")
+
+
+def _central_angle(lat1, lon1, lat2, lon2) -> float:
+    """The great-circle angle (degrees) between two points of a sphere
+    (Vincenty's formula, accurate at every distance)."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.hypot(
+        math.cos(p2) * math.sin(dl),
+        math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl),
+    )
+    x = math.sin(p1) * math.sin(p2) + math.cos(p1) * math.cos(p2) * math.cos(dl)
+    return math.degrees(math.atan2(y, x))
+
+
+def _not_ported(what: str):
+    raise NotImplementedError(
+        f"{what} are not ported to seis yet; use obspy.taup for them"
+    )
+
+
+class TauPyModel:
+    """
+    A model for travel times, as ObsPy's ``obspy.taup.TauPyModel``.
+
+    Parameters
+    ----------
+    model : str, default "iasp91"
+        A bundled model (``iasp91``, ``ak135``, ``prem``) or the path of a
+        TauP ``.nd`` or ``.tvel`` file (ObsPy's built ``.npz`` models are
+        not read: give the file they were built from).
+    verbose : bool, default False
+        Not used (as in ObsPy's travel times).
+    planet_flattening : float, default 0.0
+        Must be 0, a spherical planet (distances of the ``_geo`` methods
+        on a sphere).
+    cache : object, optional
+        Not used: models keep their own cache of depth corrections.
+    """
+
+    def __init__(
+        self, model="iasp91", verbose=False, planet_flattening=0.0, cache=None
+    ):
+        if planet_flattening != 0.0:
+            raise NotImplementedError(
+                "planet_flattening other than 0 is not supported; compute the "
+                "distance yourself and call get_travel_times"
+            )
+        if isinstance(model, str | os.PathLike) and os.fspath(model).endswith(".npz"):
+            raise ValueError(
+                "ObsPy's built .npz models are not read; give the .nd or .tvel "
+                "file it was built from"
+            )
+        self.verbose = verbose
+        self.planet_flattening = planet_flattening
+        self.model = _model(model)
+
+    def get_travel_times(
+        self,
+        source_depth_in_km,
+        distance_in_degree=None,
+        phase_list=("ttall",),
+        receiver_depth_in_km=0.0,
+        ray_param_tol=RAY_PARAM_TOL,
+    ) -> Arrivals:
+        """
+        Return the travel times of every given phase.
+
+        Parameters
+        ----------
+        source_depth_in_km : float
+            Source depth (km).
+        distance_in_degree : float
+            Epicentral distance (degrees).
+        phase_list : sequence of str, default ("ttall",)
+            Phase names or groups (``ttall``, ``ttp``, ...).
+        receiver_depth_in_km : float, default 0.0
+            Receiver depth (km).
+        ray_param_tol : float, default 0.1
+            Absolute tolerance (s) of the ray parameter search; only
+            ObsPy's default is supported.
+
+        Returns
+        -------
+        Arrivals
+            The arrivals, by time.
+        """
+        if ray_param_tol != RAY_PARAM_TOL:
+            raise NotImplementedError(
+                f"ray_param_tol other than {RAY_PARAM_TOL} is not supported"
+            )
+        if distance_in_degree is None:
+            raise ValueError("distance_in_degree is required")
+        if isinstance(phase_list, list | tuple) and not phase_list:
+            return Arrivals([], self.model)
+        names = _phase_list(phase_list)
+        source, receiver = float(source_depth_in_km), float(receiver_depth_in_km)
+        distance = float(distance_in_degree)
+        out = self.model.travel_times_taup(source, distance, receiver, names)
+        _warn_skipped(out["skipped"])
+        phase = out["phase"].to_pylist()
+        purist = out["purist_name"].to_pylist()
+        index = out["ray_param_index"].tolist()
+        columns = [
+            np.asarray(out[k]).tolist()
+            for k in (
+                "time",
+                "purist_distance",
+                "ray_parameter",
+                "takeoff_angle",
+                "incidence_angle",
+            )
+        ]
+        arrivals = [
+            Arrival(
+                SeismicPhase(name),
+                distance,
+                t,
+                pd_,
+                p,
+                k,
+                name,
+                pn,
+                source,
+                receiver,
+                to,
+                inc,
+            )
+            for name, pn, k, t, pd_, p, to, inc in zip(
+                phase, purist, index, *columns, strict=True
+            )
+        ]
+        return Arrivals(arrivals, self.model)
+
+    def get_travel_times_geo(
+        self,
+        source_depth_in_km,
+        source_latitude_in_deg,
+        source_longitude_in_deg,
+        receiver_latitude_in_deg,
+        receiver_longitude_in_deg,
+        phase_list=("ttall",),
+        ray_param_tol=RAY_PARAM_TOL,
+    ) -> Arrivals:
+        """
+        Return the travel times of every given phase between two points.
+
+        Parameters
+        ----------
+        source_depth_in_km : float
+            Source depth (km).
+        source_latitude_in_deg, source_longitude_in_deg : float
+            Source position (degrees).
+        receiver_latitude_in_deg, receiver_longitude_in_deg : float
+            Receiver position (degrees), at the surface.
+        phase_list : sequence of str, default ("ttall",)
+            Phase names or groups.
+        ray_param_tol : float, default 0.1
+            As for `get_travel_times()`.
+
+        Returns
+        -------
+        Arrivals
+            The arrivals, by time.
+        """
+        distance = _central_angle(
+            float(source_latitude_in_deg),
+            float(source_longitude_in_deg),
+            float(receiver_latitude_in_deg),
+            float(receiver_longitude_in_deg),
+        )
+        return self.get_travel_times(
+            source_depth_in_km, distance, phase_list, ray_param_tol=ray_param_tol
+        )
+
+    def get_pierce_points(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("pierce points")
+
+    def get_ray_paths(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("ray paths")
+
+    def get_pierce_points_geo(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("pierce points")
+
+    def get_ray_paths_geo(self, *args, **kwargs):
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        _not_ported("ray paths")
+
+
+__all__ = ["Arrival", "Arrivals", "SeismicPhase", "TauPyModel"]

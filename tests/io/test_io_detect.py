@@ -197,8 +197,13 @@ def test_formats_table():
         "hash.scedc_phase",
     }
     assert set(sio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
-    # (hypoDD.inp only with format=: its model section is not a model file)
-    assert df.loc[~df["detect"], "name"].tolist() == ["hypodd.inp"]
+    # (hypoDD.inp only with format=: its model section is not a model file;
+    # TauP's models by extension: their rows of numbers read as other models)
+    assert df.loc[~df["detect"], "name"].tolist() == [
+        "hypodd.inp",
+        "taup.nd",
+        "taup.tvel",
+    ]
     assert set(sio.KINDS) == {k for kinds in df["reads"] for k in kinds}
     with pytest.raises(ValueError, match="kind must be one of"):
         sio.formats("catalog")

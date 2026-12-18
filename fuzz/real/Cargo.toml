@@ -1,0 +1,83 @@
+[package]
+name = "seis-real-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+seis-real = { path = "../../crates/seis-real" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "stations"
+path = "fuzz_targets/stations.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "picks"
+path = "fuzz_targets/picks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table"
+path = "fuzz_targets/table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog"
+path = "fuzz_targets/catalog.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "phase_sel"
+path = "fuzz_targets/phase_sel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hypoloc"
+path = "fuzz_targets/hypoloc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hypophase"
+path = "fuzz_targets/hypophase.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "travel_time"
+path = "fuzz_targets/travel_time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "associate"
+path = "fuzz_targets/associate.rs"
+test = false
+doc = false
+bench = false

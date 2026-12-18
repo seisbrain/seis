@@ -414,3 +414,61 @@ fn amplitude_search_single_trial_synthetic() {
     // acceptance limit for a few mechanisms.
     check_common(&st, 0.98, 0.85);
 }
+
+/// The oracle's result for an event does not depend on the events run
+/// before it: each event alone gives what it gives in the batch, with and
+/// without S/P ratios. HASH v1.2's FOCALAMP_MC sets its table step `astep`
+/// only on its first call and does not save it; built without static local
+/// variables (`vendor/hash/CMakeLists.txt`), an oracle at -O0 ignores the
+/// S/P ratios of every event but the first (PORTING.md, deviation 20). With
+/// one trial nothing is random but the sample of an event with 500 or more
+/// acceptable mechanisms (HASH's `nmax0`), drawn from one `rand` stream for
+/// the run; those events are only checked to reach 500 alone too. The
+/// polarity-only events have more polarities, so that fewer reach it.
+#[test]
+fn oracle_events_do_not_depend_on_each_other() {
+    let bin = require_oracle!();
+    for (use_amp, n_pol, n_sp) in [(false, 30, 0), (true, 12, 10)] {
+        let (events, _) = common::synthetic_amp(23, 30, n_pol, n_sp, 0.05, 0.2);
+        let control = Control {
+            nmc: 1,
+            max_agap: 120,
+            use_amp,
+            ..Control::default()
+        };
+        let batch = common::run_oracle(&bin, "batch", &events, &control);
+        // The printed values of each solution; the event number differs.
+        let printed = |m: &[common::OracleMech]| -> Vec<String> {
+            m.iter()
+                .map(|m| {
+                    let mut m = m.clone();
+                    m.event = 0;
+                    format!("{m:?}")
+                })
+                .collect()
+        };
+        // Events with acceptable mechanisms (and S/P ratios, where used)
+        // compared in full.
+        let mut compared = 0;
+        for (i, event) in events.iter().enumerate() {
+            let alone = common::run_oracle(&bin, "alone", std::slice::from_ref(event), &control);
+            let (a, b) = (&alone.mechs[&0], &batch.mechs[&i]);
+            let what = format!("event {i}, S/P ratios {use_amp}");
+            if b[0].nacc >= 500 {
+                assert!(a[0].nacc >= 500, "{what}: {} alone", a[0].nacc);
+                continue;
+            }
+            assert_eq!(printed(a), printed(b), "{what}");
+            assert_eq!(alone.planes.get(&0), batch.planes.get(&i), "{what}");
+            assert_eq!(alone.obs.get(&0), batch.obs.get(&i), "{what}");
+            if b[0].nacc > 0 && (!use_amp || b[0].nspr > 0) {
+                compared += 1;
+            }
+        }
+        eprintln!(
+            "S/P ratios {use_amp}: {compared} of {} events compared",
+            events.len()
+        );
+        assert!(compared >= 20, "{compared}");
+    }
+}

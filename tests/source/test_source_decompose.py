@@ -17,7 +17,9 @@ def plane_misfit(row, strike, dip, rake) -> float:
     want = double_couple_tensor(strike, dip, rake)
     out = []
     for k in ("1", "2"):
-        got = double_couple_tensor(row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"])
+        got = double_couple_tensor(
+            row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"]
+        )
         out.append(np.abs(got - want).max())
     return min(out)
 
@@ -36,7 +38,9 @@ def test_double_couples(mechanism):
     # Both planes are the same double couple; plane 1 is one of them.
     assert plane_misfit(row, *mechanism) < 1e-9
     assert plane_misfit(row, row["strike_2"], row["dip_2"], row["rake_2"]) < 1e-9
-    assert row["t_length"] == pytest.approx(m0) and row["p_length"] == pytest.approx(-m0)
+    assert row["t_length"] == pytest.approx(m0) and row["p_length"] == pytest.approx(
+        -m0
+    )
     assert abs(row["n_length"]) < 1e-9 * m0
     for k in ("t", "p", "n"):
         assert 0.0 <= row[f"{k}_plunge"] <= 90.0

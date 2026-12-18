@@ -11,26 +11,30 @@ from seis.source.isola import io
 
 # The layouts below follow the files ISOLA-BaBoo 2024 writes (its Event20
 # example); the numbers are made up.
-INV1 = """\
- All trial positions and shifts for subevent#           1
- (isour = source position,ishift*dt=time shift)
- isour,ishift,corr,moment,DC%,str,dip,rak,str,dip,rak
-     1     -3    0.414265       0.2169E+17     1.738    294     85    -27     26     62   -175
-     2      0    0.834610       0.8960E+17    18.308    256     39    -53     31     59   -116
-
- trailing text
-"""
+INV1 = (
+    " All trial positions and shifts for subevent#           1\n"
+    " (isour = source position,ishift*dt=time shift)\n"
+    " isour,ishift,corr,moment,DC%,str,dip,rak,str,dip,rak\n"
+    "     1     -3    0.414265       0.2169E+17     1.738"
+    "    294     85    -27     26     62   -175\n"
+    "     2      0    0.834610       0.8960E+17    18.308"
+    "    256     39    -53     31     59   -116\n"
+    "\n"
+    " trailing text\n"
+)
 INV3 = (
     "     2     0              -101.9206e+15              9.3523e+15"
     "            -13.9903e+15              8.8538e+15            -48.4449e+15"
     "             16.3638e+15\n"
 )
-CORR = """\
-
- 2D correlation for isub=           1
-     1   -2.1000    0.3960       303.   82.  -42.        40.   48. -169.    1.05   98.40  0.32665E-06  0.19119E+17
-     1   -1.8000    0.4036       300.   82.  -38.        36.   53. -170.    1.18   98.37  0.32431E-06  0.19990E+17
-"""
+CORR = (
+    " \n"
+    " 2D correlation for isub=           1\n"
+    "     1   -2.1000    0.3960       303.   82.  -42.        40.   48. -169."
+    "    1.05   98.40  0.32665E-06  0.19119E+17\n"
+    "     1   -1.8000    0.4036       300.   82.  -38.        36.   53. -170."
+    "    1.18   98.37  0.32431E-06  0.19990E+17\n"
+)
 
 
 def test_allstat(tmp_path):

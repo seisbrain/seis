@@ -18,15 +18,16 @@ Z).
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-#: ISOLA's inversion modes (``inpinv.dat``) and seis's names.
 MODES = {1: "full", 2: "deviatoric", 3: "double_couple", 4: "fixed"}
+"""ISOLA's inversion modes (``inpinv.dat``) and seis's names."""
 
-#: The columns of `read_allstat()`.
 ALLSTAT_COLUMNS = (
     "station",
     "use",
@@ -38,8 +39,8 @@ ALLSTAT_COLUMNS = (
     "f3",
     "f4",
 )
+"""The columns of `read_allstat()`."""
 
-#: The columns of `read_inv1()`.
 INV1_COLUMNS = (
     "point",
     "shift",
@@ -53,8 +54,8 @@ INV1_COLUMNS = (
     "dip_2",
     "rake_2",
 )
+"""The columns of `read_inv1()`."""
 
-#: The columns of `read_corr()`.
 CORR_COLUMNS = (
     "point",
     "time_shift",
@@ -70,6 +71,7 @@ CORR_COLUMNS = (
     "misfit",
     "scalar_moment",
 )
+"""The columns of `read_corr()`."""
 
 # Element seismograms (Mrr..Mtp) of the basis ones (e1..e6), and back:
 # G_rr = (e4 + e5 + e6)/3, G_tt = (-2 e4 + e5 + e6)/3,
@@ -96,6 +98,11 @@ _TO_BASIS = np.array(
         [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
     ]
 )
+
+
+def _rows(table: pd.DataFrame) -> Iterable[Any]:
+    """The rows of ``table`` as named tuples."""
+    return table.itertuples(index=False)
 
 
 def _lines(path) -> list[str]:
@@ -164,7 +171,7 @@ def write_allstat(path: str | os.PathLike, table: pd.DataFrame) -> None:
     lines = [
         f"{r.station} {int(bool(r.use))} {r.weight_n:g} {r.weight_e:g} {r.weight_z:g} "
         f"{r.f1:9.4f} {r.f2:9.4f} {r.f3:9.4f} {r.f4:9.4f}"
-        for r in table.itertuples(index=False)
+        for r in _rows(table)
     ]
     Path(path).write_text("\n".join(lines) + "\n")
 
@@ -446,7 +453,7 @@ def write_crustal(
     lines += [
         f"{r.top / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
         f"{r.density / 1000:13.3f} {r.qp:14.1f} {r.qs:6.1f}"
-        for r in model.itertuples(index=False)
+        for r in _rows(model)
     ]
     lines.append("*" * 73)
     Path(path).write_text("\n".join(lines) + "\n")

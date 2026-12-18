@@ -83,7 +83,14 @@ def test_every_program_has_a_small_size():
 def test_seis_side(monkeypatch, cache, name, case):
     mod, size = small(monkeypatch, name)
     got = measure(mod, case, size, "seis", reps=2)
-    engine = name in ("hash", "hypoinverse", "nonlinloc", "growclust", "hypodd", "isola")
+    engine = name in (
+        "hash",
+        "hypoinverse",
+        "nonlinloc",
+        "growclust",
+        "hypodd",
+        "isola",
+    )
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
 

@@ -136,6 +136,16 @@ def _octo_data():
     return SimpleNamespace(input=picks, inventory=ds.inventory, model=ds.model)
 
 
+@cache
+def _isola_data():
+    from isola_helpers import QUICK, dataset
+
+    d = dataset()
+    return SimpleNamespace(
+        input=d.input, inventory=d.inventory, store=d.store, stream=d.stream, kw=QUICK
+    )
+
+
 #: ph2dt and hypoDD parameters for the small catalog.
 _PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
 _HYPODD = dict(min_obs_ct=4, max_distance=200000.0)
@@ -205,6 +215,16 @@ PROGRAMS = {
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
         },
+    ),
+    "isola": Program(
+        package="seis.source.isola",
+        verb="moment_tensors",
+        data=_isola_data,
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, d.stream, store=d.store, **(d.kw | dict(n_bootstrap=0) | kw)
+        ),
+        bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
+        summary=mechanisms,
     ),
     "source": Program(
         package="seis.source",

@@ -193,9 +193,7 @@ def test_event20_decomposition():
     assert 100 * ours["double_couple"] == pytest.approx(row["double_couple"], abs=0.1)
     assert 100 * ours["iso"] == pytest.approx(row["iso"], abs=0.1)
     assert ours["scalar_moment"] == pytest.approx(row["scalar_moment"], rel=1e-3)
-    planes = {
-        tuple(row[[f"strike_{k}", f"dip_{k}", f"rake_{k}"]]) for k in ("1", "2")
-    }
+    planes = {tuple(row[[f"strike_{k}", f"dip_{k}", f"rake_{k}"]]) for k in ("1", "2")}
     for k in ("1", "2"):
         mine = ours[[f"strike_{k}", f"dip_{k}", f"rake_{k}"]].to_numpy()
         diffs = [np.abs((mine - np.array(p) + 180) % 360 - 180).max() for p in planes]
@@ -235,7 +233,9 @@ def test_synthetic_modes(mode):
         return
     compare(out, theirs, dt, atol=5e-3, tensor=3e-2)
     p, s = out["best_point"], out["best_shift"]
-    assert out["correlation"][p, s] == pytest.approx(theirs["inv1"]["correlation"][p], abs=1e-3)
+    assert out["correlation"][p, s] == pytest.approx(
+        theirs["inv1"]["correlation"][p], abs=1e-3
+    )
     parts = source.decompose_moment_tensor(
         np.stack([out["tensor"][p, s], theirs["inv3"][ELEMENTS].to_numpy()[0]])
     )
@@ -342,7 +342,9 @@ def test_event20_end_to_end():
         int(np.flatnonzero(depths == best_depth)[0]),
         int(np.argmin(np.abs(out["shifts"] - inv3["shift"][0] * dt))),
     ]
-    parts = source.decompose_moment_tensor(np.stack([out["tensor"][p, s], at_isola, want]))
+    parts = source.decompose_moment_tensor(
+        np.stack([out["tensor"][p, s], at_isola, want])
+    )
     mw = parts["moment_magnitude"].to_numpy()
     assert mw[0] == pytest.approx(mw[2], abs=0.05)
     assert mw[1] == pytest.approx(mw[2], abs=0.05)

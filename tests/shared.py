@@ -98,7 +98,9 @@ def requires_reference(*names: str):
     them unless pytest runs with ``--oracle``, and then refuses to run when
     an oracle they name is missing (:func:`missing_oracles`).
     """
-    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV}
+    known = (
+        set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV}
+    )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
     return pytest.mark.oracle(*names)

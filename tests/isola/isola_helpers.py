@@ -102,9 +102,7 @@ def catalog(n_events: int = 1) -> Catalog:
             Event(
                 resource_id=ResourceIdentifier(f"smi:local/isola-test/{i}"),
                 origins=[
-                    Origin(
-                        latitude=0.0, longitude=0.0, depth=TRUE_DEPTH, time=T0
-                    )
+                    Origin(latitude=0.0, longitude=0.0, depth=TRUE_DEPTH, time=T0)
                 ],
             )
             for i in range(n_events)

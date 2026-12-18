@@ -1,0 +1,28 @@
+//! A station's filter from random bands and rates, applied to random
+//! records: an error, or finite output from finite input.
+
+#![no_main]
+
+mod common;
+
+use common::Bytes;
+use libfuzzer_sys::fuzz_target;
+use seis_isola::Motion;
+use seis_isola::signal::{process, station_filter};
+
+fuzz_target!(|data: &[u8]| {
+    let mut b = Bytes(data);
+    let n = b.below(200);
+    let rate = b.f64(0.1, 100.0);
+    let fmin = b.f64(0.0, 10.0);
+    let fmax = b.f64(0.0, 60.0);
+    let motion = if b.bool() { Motion::Velocity } else { Motion::Displacement };
+    let mut x = b.floats(n, -1.0, 1.0);
+    if let Ok(sos) = station_filter(fmin, fmax, rate, n) {
+        let finite = x.iter().all(|v| v.is_finite());
+        process(&mut x, sos.as_ref(), motion, 1.0 / rate);
+        if finite {
+            assert!(x.iter().all(|v| v.is_finite()));
+        }
+    }
+});

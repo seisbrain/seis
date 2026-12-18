@@ -52,7 +52,9 @@ def test_noise_free_truth(mode, truth):
     assert out["variance_reduction"][1, out["best_shift"]] > 1 - 1e-9
     assert out["correlation"][1, out["best_shift"]] == pytest.approx(1.0, abs=1e-9)
     assert out["point_shift"][1] == out["best_shift"]
-    np.testing.assert_allclose(out["synthetic"], out["data"], atol=1e-6 * np.abs(data).max())
+    np.testing.assert_allclose(
+        out["synthetic"], out["data"], atol=1e-6 * np.abs(data).max()
+    )
     assert np.all(out["station_variance_reduction"] > 1 - 1e-9)
     assert out["passes"] == 1
     assert out["probability"].sum() == pytest.approx(1.0)
@@ -69,7 +71,10 @@ def test_double_couple_and_fixed():
     dc = 2e15 * double_couple_tensor(120.0, 40.0, -70.0)
     g = elementary_arrays()
     data = synthetic_data(g, 2, dc)
-    for kw in (dict(mode="double_couple"), dict(mode="fixed", mechanism=(120, 40, -70))):
+    for kw in (
+        dict(mode="double_couple"),
+        dict(mode="fixed", mechanism=(120, 40, -70)),
+    ):
         out = run(data, g, **kw)
         assert out["best_point"] == 2
         np.testing.assert_allclose(best(out), dc, atol=1e-6 * 2e15)
@@ -111,10 +116,13 @@ def test_posterior_bootstrap_and_jackknife():
     per replicate and left-out station, reproducible by seed."""
     g = elementary_arrays(n_points=3)
     rng = np.random.default_rng(1)
-    data = synthetic_data(g, 0, M) + 0.05 * np.abs(M).max() * rng.standard_normal(
-        (4, 3, 200)
-    ) * np.abs(g).max()
-    kw = dict(mode="full", n_samples=400, n_bootstrap=20, n_best=2, jackknife=True, seed=3)
+    data = (
+        synthetic_data(g, 0, M)
+        + 0.05 * np.abs(M).max() * rng.standard_normal((4, 3, 200)) * np.abs(g).max()
+    )
+    kw = dict(
+        mode="full", n_samples=400, n_bootstrap=20, n_best=2, jackknife=True, seed=3
+    )
     out = run(data, g, **kw)
     p = out["probability"]
     assert np.isclose(np.nansum(p), 1.0)
@@ -135,7 +143,9 @@ def test_posterior_bootstrap_and_jackknife():
     assert not np.array_equal(other["samples"]["tensor"], s["tensor"])
 
 
-@pytest.mark.parametrize("covariance", ["exponential", "toeplitz", "nonstationary", "noise"])
+@pytest.mark.parametrize(
+    "covariance", ["exponential", "toeplitz", "nonstationary", "noise"]
+)
 def test_covariances(covariance):
     """Every data covariance finds the true source in noisy records."""
     g = elementary_arrays(n_points=3)
@@ -182,7 +192,9 @@ def test_weights_bands_and_data_variance():
     quiet = data.copy()
     quiet[0] *= 1e-3
     weakest = run(quiet, g, n_samples=10)
-    assert weakest["data_variance"] == pytest.approx(np.abs(weakest["data"][0]).max() ** 2)
+    assert weakest["data_variance"] == pytest.approx(
+        np.abs(weakest["data"][0]).max() ** 2
+    )
 
 
 def test_inputs_reach_rust_without_copies():
@@ -313,7 +325,9 @@ def check(case):
 def test_fuzz_never_crashes(sampled):
     """Random shapes, NaN, infinities and empty inputs give a result or a
     ValueError, never a crash."""
-    run_fuzz(build, check, (0.0, 0.5), sampled=sampled, max_examples=120, draws=IsolaDraws)
+    run_fuzz(
+        build, check, (0.0, 0.5), sampled=sampled, max_examples=120, draws=IsolaDraws
+    )
 
 
 SCRIPT = """

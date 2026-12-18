@@ -40,16 +40,16 @@ _CITE = (
     "kikuchi1991",
 )
 
-#: ISOLA's record length (samples): the default window.
 WINDOW_SAMPLES = 1024
+"""ISOLA's record length (samples): the default window."""
 
-#: ISOLA's rule of thumb: a condition number above 10 is an ill-posed
-#: inversion (Zahradník & Sokos, 2018).
 MAX_CONDITION_NUMBER = 10.0
+"""ISOLA's rule of thumb: a condition number above 10 is an ill-posed
+inversion (Zahradník & Sokos, 2018)."""
 
-#: Fits below this variance reduction are poor (Vackář et al., 2017;
-#: Zahradník & Sokos, 2018).
 MIN_VARIANCE_REDUCTION = 0.5
+"""Fits below this variance reduction are poor (Vackář et al., 2017;
+Zahradník & Sokos, 2018)."""
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
@@ -492,10 +492,10 @@ def moment_tensors(
     min_variance_reduction : float, default 0.5
         Below it a solution gets a `PoorFitWarning`.
     mode, mechanism, motion, time_shift_min, time_shift_max, time_shift_step : optional
-        As `moment_tensors_arrays()`; the time shifts are after the origin
+        As in `moment_tensors_arrays()`; the time shifts are after the origin
         time.
     covariance, data_variance, correlation_time, moving_window : optional
-        As `moment_tensors_arrays()`; ``"noise"`` takes the noise from
+        As in `moment_tensors_arrays()`; ``"noise"`` takes the noise from
         the ``window_length`` before the origin time.
     regularization, covariance_iterations : optional
         As `moment_tensors_arrays()`.
@@ -620,7 +620,7 @@ def moment_tensors(
     missing_stations: list[str] = []
     skipped: list[str] = []
     solutions = []
-    for origin in refs.itertuples(index=False):
+    for origin in C.rows_of(refs):
         rec = C.records(
             origin.event_id,
             C.stream_for(stream, origin.event_id),
@@ -729,6 +729,7 @@ def _model(velocity_model):
 def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
     """`moment_tensors_arrays()` for one event."""
     from seis import greens
+    from seis.greens import hspec96
     from seis.greens._store import MOMENT_COMPONENTS
 
     dist, az, baz = C.geometry(points, rec.stations)
@@ -743,7 +744,7 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 f"freq_max must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
-        store = greens.hspec96.compute(
+        store = hspec96.compute(
             model,
             source_depths=np.unique(depth[:, None] + top[None, :]),
             distances=np.unique(dist),
@@ -933,7 +934,7 @@ def _rows(solutions, opts, engine) -> dict[str, pd.DataFrame]:
 
 def _new(table: str, rows: list[dict], **scalars) -> pd.DataFrame:
     """`seis.core.tables.new_rows()` of a list of row dicts."""
-    columns = {k: [r[k] for r in rows] for k in rows[0]}
+    columns: dict[str, Any] = {k: [r[k] for r in rows] for k in rows[0]}
     for k, v in list(columns.items()):
         if k not in ("comments", "moment_tensor", "waveform_ids"):
             columns[k] = np.asarray(v, dtype=object if isinstance(v[0], str) else None)

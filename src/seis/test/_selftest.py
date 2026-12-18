@@ -537,6 +537,7 @@ def _check_isola(data: _Data) -> str:
 
     import seis.source.isola as isola
     from seis import examples, greens, source
+    from seis.greens import hspec96
 
     model = pd.DataFrame(
         {
@@ -558,7 +559,7 @@ def _check_isola(data: _Data) -> str:
         }
     )
     depths = [6000.0, 8000.0, 10000.0]
-    store = greens.hspec96.compute(  # the stations are 33.1 to 33.4 km away
+    store = hspec96.compute(  # the stations are 33.1 to 33.4 km away
         model,
         source_depths=depths,
         distances=[33000.0, 33250.0, 33500.0],
@@ -590,10 +591,15 @@ def _check_isola(data: _Data) -> str:
     mt = fms[0].moment_tensor
     centroid = mt.derived_origin_id.get_referred_object()
     plane = fms[0].nodal_planes.nodal_plane_1
-    angle = float(source.kagan_angle(30.0, 60.0, 90.0, plane.strike, plane.dip, plane.rake))
+    angle = float(
+        source.kagan_angle(30.0, 60.0, 90.0, plane.strike, plane.dip, plane.rake)
+    )
     _expect(centroid.depth == 8000.0, f"centroid at {centroid.depth:.0f} m")
     _expect(angle < 5.0, f"the tensor {angle:.1f} deg from the truth")
-    _expect(mt.variance_reduction > 99.0, f"variance reduction {mt.variance_reduction:.1f} %")
+    _expect(
+        mt.variance_reduction > 99.0,
+        f"variance reduction {mt.variance_reduction:.1f} %",
+    )
     return (
         f"centroid at 8 km, {angle:.1f} deg from 30/60/90, "
         f"VR {mt.variance_reduction:.1f} %"

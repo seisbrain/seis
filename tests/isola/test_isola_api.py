@@ -168,7 +168,11 @@ def test_skipped_events_and_poor_fits():
         )
     with pytest.warns(isola.EventSkippedWarning, match="below the model"):
         isola.moment_tensors(
-            catalog(), STATIONS, d.stream, store=d.store, **(QUICK | dict(depths=[-500.0]))
+            catalog(),
+            STATIONS,
+            d.stream,
+            store=d.store,
+            **(QUICK | dict(depths=[-500.0])),
         )
     rng = np.random.default_rng(0)
     noisy = seis.Stream(
@@ -181,7 +185,12 @@ def test_skipped_events_and_poor_fits():
         isola.moment_tensors(catalog(), STATIONS, noisy, store=d.store, **QUICK)
     with pytest.warns(isola.IllConditionedWarning, match="condition number"):
         isola.moment_tensors(
-            catalog(), STATIONS, d.stream, store=d.store, **QUICK, max_condition_number=1.0
+            catalog(),
+            STATIONS,
+            d.stream,
+            store=d.store,
+            **QUICK,
+            max_condition_number=1.0,
         )
 
 
@@ -246,11 +255,17 @@ def test_store_from_the_velocity_model():
         (dict(station_settings=[1]), "DataFrame"),
         (dict(station_settings=pd.DataFrame({"network": ["XX"]})), "station"),
         (
-            dict(station_settings=pd.DataFrame({"network": ["X"], "station": "A", "x": 1})),
+            dict(
+                station_settings=pd.DataFrame(
+                    {"network": ["X"], "station": "A", "x": 1}
+                )
+            ),
             "unknown",
         ),
         (
-            dict(station_settings=pd.DataFrame({"network": "X", "station": ["A", "A"]})),
+            dict(
+                station_settings=pd.DataFrame({"network": "X", "station": ["A", "A"]})
+            ),
             "repeats",
         ),
         (
@@ -264,7 +279,11 @@ def test_store_from_the_velocity_model():
         (dict(trial_sources=[1]), "DataFrame"),
         (dict(trial_sources=pd.DataFrame({"latitude": [0.0]})), "lacks"),
         (
-            dict(trial_sources=pd.DataFrame({"latitude": [0.0], "longitude": np.nan, "depth": 1.0})),
+            dict(
+                trial_sources=pd.DataFrame(
+                    {"latitude": [0.0], "longitude": np.nan, "depth": 1.0}
+                )
+            ),
             "finite",
         ),
         (dict(mode="best"), "mode"),
@@ -312,7 +331,9 @@ def test_records_need_one_rate_and_aligned_components():
     a = d.stream.select(station="A")
     other = d.stream.select(station="[BCDE]")
     slow = seis.Stream([a[0].replace_stats(sampling_rate=1.0), *a[1:]])
-    late = seis.Stream([a[0].replace_stats(starttime=a[0].stats.starttime + 0.3), *a[1:]])
+    late = seis.Stream(
+        [a[0].replace_stats(starttime=a[0].stats.starttime + 0.3), *a[1:]]
+    )
     for bad in (slow, late):
         with pytest.warns(isola.MissingWaveformWarning, match="XX.A"):
             out = isola.moment_tensors(

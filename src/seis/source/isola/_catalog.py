@@ -5,8 +5,9 @@ and streams, and its result rows, all in SI base units.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import obspy
@@ -195,7 +196,9 @@ class Records:
     sampling_rate: float
 
 
-def _components(traces: list[obspy.Trace]) -> dict[str, list[obspy.Trace]]:
+def _components(
+    traces: list[obspy.Trace],
+) -> dict[tuple[str, str], dict[str, obspy.Trace]]:
     """The traces of a station by component letter (Z, N, E) and
     instrument (location and the first two letters of the channel)."""
     out: dict[tuple[str, str], dict[str, obspy.Trace]] = {}
@@ -254,8 +257,7 @@ def records(
     else:
         wanted = list(by_station)
     coords = {
-        (r.network, r.station): r
-        for r in epoch_channels(channels, origin_ns).itertuples(index=False)
+        (r.network, r.station): r for r in rows_of(epoch_channels(channels, origin_ns))
     }
     rate = None
     rows, data, noise_rows, start, used = [], [], [], [], []
@@ -296,6 +298,7 @@ def records(
         used.extend((key[0], key[1], loc, comps[c].stats.channel) for c in COMPONENTS)
     if not rows:
         return None
+    assert rate is not None  # set with the first row
     table = pd.DataFrame(rows).reset_index(drop=True)
     ground = np.nan_to_num(table["elevation"].to_numpy(dtype=np.float64))
     burial = np.nan_to_num(table["depth"].to_numpy(dtype=np.float64))
@@ -406,6 +409,11 @@ def waveform_ids(channels) -> tuple:
     )
 
 
+def rows_of(table: pd.DataFrame) -> Iterable[Any]:
+    """The rows of ``table`` as named tuples (``itertuples``)."""
+    return table.itertuples(index=False)
+
+
 def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
     """The first channel of each network and station of a channel table
     whose epoch contains ``time_ns`` (ns since 1970)."""
@@ -424,11 +432,12 @@ __all__ = [
     "Records",
     "check_station_settings",
     "check_trial_sources",
+    "epoch_channels",
     "geometry",
     "moment_tensor",
     "origins",
     "records",
-    "epoch_channels",
+    "rows_of",
     "stream_for",
     "trial_sources",
     "waveform_ids",

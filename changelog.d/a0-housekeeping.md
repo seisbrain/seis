@@ -1,6 +1,6 @@
 ### Added
 
-- `seis.core.EventTables.replace(**tables)` returns new event tables with the tables named replaced, normalized and checked as the constructor does them, and the other tables and `unread` kept.
+- `seis.core.EventTables.replace(**tables)` returns new event tables with the tables named replaced. They are normalized and checked as the constructor does them. The other tables and `unread` are kept, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table.
 
 ### Fixed
 

@@ -3190,6 +3190,40 @@ class TestImmutableAndReplace:
                 pd.testing.assert_frame_equal(getattr(new, name), getattr(t, name))
         assert t.replace().unread == t.unread
 
+    def test_replace_without_tables_changes_nothing(self, full_tables):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            same = full_tables.replace()
+        assert same is not full_tables
+        for name in T.TABLES:
+            pd.testing.assert_frame_equal(
+                getattr(same, name), getattr(full_tables, name)
+            )
+
+    def test_replace_checks_the_links_of_the_kept_tables(self, full_tables):
+        """Kept tables follow the new ones: an event whose arrivals lost
+        their origin leaves every table, and ``preferred`` follows the
+        events table; the original stays as it was."""
+        t = full_tables
+        gone = t.origins["resource_id"].iloc[0]  # event 0's, with arrivals
+        event = t.origins["event_id"].iloc[0]
+        with pytest.warns(aw.EventSkippedWarning, match="not the event's"):
+            new = t.replace(origins=t.origins.iloc[1:])
+        for name in T.TABLES:
+            assert event not in set(getattr(new, name)["event_id"])
+            kept = getattr(t, name)
+            kept = kept[kept["event_id"] != event].reset_index(drop=True)
+            pd.testing.assert_frame_equal(getattr(new, name), kept)
+        assert gone in set(t.origins["resource_id"])
+        # another preferred origin
+        events = t.events
+        other = t.origins["resource_id"].iloc[1]
+        events.loc[0, "preferred_origin_id"] = other
+        moved = t.replace(events=events)
+        flags = moved.origins.set_index("resource_id")["preferred"]
+        assert flags[other] and not flags[gone]
+        assert t.origins.set_index("resource_id")["preferred"][gone]
+
     def test_replace_normalizes_the_new_tables(self, full_tables):
         t = full_tables
         picks = t.picks.drop(columns=["onset"]).assign(mine=1)
@@ -3208,8 +3242,9 @@ class TestImmutableAndReplace:
         t = full_tables
         with pytest.raises(TypeError, match=r"not tables: \['pick'\]"):
             t.replace(pick=t.picks)
-        with pytest.raises(TypeError, match="picks must be a DataFrame"):
-            t.replace(picks=[1, 2])
+        for name, value in (("picks", [1, 2]), ("origins", None), ("events", [])):
+            with pytest.raises(TypeError, match=f"{name} must be a DataFrame"):
+                t.replace(**{name: value})
         with pytest.raises(ValueError, match="polarity"):
             t.replace(picks=t.picks.assign(polarity="sideways"))
         with pytest.raises(ValueError, match="without an event_id"):

@@ -362,19 +362,21 @@ class EventTables:
         The tables given are normalized as the constructor normalizes them
         (missing columns take their missing value, extra columns are
         dropped, dtypes are set, enumerations checked), and the links of
-        all the tables are checked again: an event that only the new rows
-        name is added, and rows and events that cannot be used are left
-        out with a warning, as by the constructor. The other tables are
-        kept as they are (copies, as on every access), and so is
-        `unread`: a source's objects of an unread table are still not in
-        these tables.
+        all the tables are checked again, as by the constructor: an event
+        that only the new rows name is added, rows and events that cannot
+        be used are left out of every table with a warning (an event whose
+        arrivals lost their origin, say), and the ``preferred`` flags
+        follow the events table. Otherwise the other tables are kept as
+        they are (copies, as on every access), and so is `unread`: a
+        source's objects of an unread table are still not in these
+        tables.
 
         Parameters
         ----------
         **tables : pandas.DataFrame
             The new tables, by name: ``events``, ``origins``, ``picks``,
             ``arrivals``, ``amplitudes``, ``focal_mechanisms`` or
-            ``magnitudes``.
+            ``magnitudes``. An empty DataFrame empties a table.
 
         Returns
         -------
@@ -412,6 +414,12 @@ class EventTables:
                 f"replace() got names that are not tables: {unknown}; the "
                 f"tables are {list(TABLES)}"
             )
+        for name, df in tables.items():
+            if not isinstance(df, pd.DataFrame):  # (None would empty it)
+                raise TypeError(
+                    f"{name} must be a DataFrame, not {type(df).__name__} "
+                    "(an empty DataFrame empties a table)"
+                )
         frames = {**self._stored(), **tables}
         kept = [name for name in TABLES if name not in tables]
         return EventTables._trusted(_normalize(frames, kept=kept), self.unread)

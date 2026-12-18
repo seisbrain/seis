@@ -1010,3 +1010,161 @@ fn synthetic_catalog_matches_oracle() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// hypoDD.res's final weights against WGHT x WT(type): (kind, ratio,
+/// taper of the row's separation at the distance cutoffs `wd` = (WDCC,
+/// WDCT) km, the weight's distance from the untapered one in units of the
+/// print precision: half a unit of WGHT's fourth decimal times WT(type),
+/// plus half a unit of WT's sixth).
+fn res_ratios(t: &ResTable, set: &IterationSet, wd: (f64, f64)) -> Vec<(i64, f64, f64, f64)> {
+    let wt = [set.wt_ccp, set.wt_ccs, set.wt_ctp, set.wt_cts];
+    (0..t.kind.len())
+        .filter(|&i| t.weight_apriori[i] > 0.0)
+        .map(|i| {
+            let (cc, k) = (t.kind[i] <= 2, t.kind[i] as usize - 1);
+            let (e, cut) = if cc { (5, wd.0) } else { (3, wd.1) };
+            let taper = (1.0 - (t.separation[i] / cut).powi(e)).max(0.0).powi(e);
+            let untapered = t.weight_apriori[i] * wt[k];
+            let off = (t.weight[i] - untapered).abs() / (5e-5 * wt[k] + 5e-7);
+            (t.kind[i], t.weight[i] / untapered, taper, off)
+        })
+        .collect()
+}
+
+/// Final weights of the data both programs use in the last iteration,
+/// matched by event pair, station and type: (kind, oracle, port).
+fn matched_weights(oracle: &ResTable, port: &ResTable) -> Vec<(i64, f64, f64)> {
+    let key = |t: &ResTable, i: usize| (t.id1[i], t.id2[i], t.station[i].clone(), t.kind[i]);
+    let ours: HashMap<_, f64> = (0..port.kind.len())
+        .map(|i| (key(port, i), port.weight[i]))
+        .collect();
+    (0..oracle.kind.len())
+        .filter_map(|i| {
+            ours.get(&key(oracle, i))
+                .map(|&w| (oracle.kind[i], oracle.weight[i], w))
+        })
+        .collect()
+}
+
+/// Largest differences, cross-correlation and catalog, between the final
+/// weights of hypoDD.res and the port's after two iterations of example 2
+/// (`example2_distance_weights_match_oracle`).
+const CC_SLACK: f64 = 1e-2;
+const CT_SLACK: f64 = 1e-2;
+
+/// One iteration set: P weight 1, S weight 0.5 for both data types, no
+/// residual reweighting, the distance cutoffs `wd` = (WDCC, WDCT) km.
+fn distance_set(niter: usize, wd: (f64, f64), damp: f64) -> IterationSet {
+    IterationSet {
+        niter,
+        wd_cc: wd.0,
+        wd_ct: wd.1,
+        damp,
+        ..Default::default()
+    }
+}
+
+/// The distance cutoffs WDCC and WDCT against hypoDD's final weights on
+/// example 2 (issue #37). In the first iteration of a run they only remove
+/// the pairs beyond them; from the second successful one on they also
+/// taper the others, by (1 - (s/WDCC)^5)^5 for cross-correlation data and
+/// (1 - (s/WDCT)^3)^3 for catalog data, s the separation at the start of
+/// the iteration (PORTING.md).
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example2_distance_weights_match_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex2-distance");
+    copy(
+        &ex.join("example2"),
+        &dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    let wd = (2.0, 4.0);
+    for niter in [1, 2] {
+        let set = distance_set(niter, wd, 80.0);
+        ctl.config.iterations = vec![set.clone()];
+        let inp = format!("distance{niter}.inp");
+        write_file(dir.join(&inp), &format_hypodd_inp(&ctl)).unwrap();
+        let (_, port) = run_both(&dir, &inp);
+        let res = ctl.files.res.as_ref().unwrap();
+        let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+        let pairs = matched_weights(&oracle, &port.res);
+        let n = oracle.kind.len().max(port.res.kind.len());
+        let worst = |cc: bool| {
+            pairs
+                .iter()
+                .filter(|p| (p.0 <= 2) == cc)
+                .map(|p| (p.1 - p.2).abs())
+                .fold(0.0, f64::max)
+        };
+        let (cc, ct) = (worst(true), worst(false));
+        let tapered = res_ratios(&oracle, &set, wd)
+            .iter()
+            .filter(|r| r.1 < 0.9)
+            .count();
+        eprintln!(
+            "example 2, {niter} iteration(s): {} of {n} rows matched, {tapered} oracle \
+             weights tapered below 0.9, cc weights within {cc:.2e}, ct within {ct:.2e}",
+            pairs.len()
+        );
+        assert!(
+            pairs.len() as f64 > 0.995 * n as f64,
+            "{} of {n}",
+            pairs.len()
+        );
+        if niter == 1 {
+            // No taper: the same weights to the printed digits.
+            assert_eq!(tapered, 0);
+            assert!(cc <= 1.5e-6 && ct <= 1.5e-6, "{cc} {ct}");
+        } else {
+            assert!(tapered > 1000, "{tapered}");
+            assert!(cc < CC_SLACK && ct < CT_SLACK, "{cc} {ct}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// hypoDD repeats an iteration without its air quakes as the first one:
+/// the distance cutoffs do not taper it (black-box finding, PORTING.md).
+/// Example 1 with every catalog depth 9.5 km shallower and one iteration:
+/// air quakes in the first try, and the final weights untapered.
+#[test]
+fn example1_airquake_repeat_is_not_tapered() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-aq");
+    example1(&dir, &ex);
+    let mut events = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
+    events.depth.iter_mut().for_each(|z| *z -= 9.5);
+    write_file(
+        dir.join("event.sel"),
+        &format_events(events.view()).unwrap(),
+    )
+    .unwrap();
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    let wd = (1.0, 1.5);
+    let set = distance_set(1, wd, 20.0);
+    ctl.config.iterations = vec![set.clone()];
+    write_file(dir.join("aq.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (_, port) = run_both(&dir, "aq.inp");
+    let res = ctl.files.res.as_ref().unwrap();
+    let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+    assert!(port.log.airquakes[0] > 0, "{:?}", port.log.airquakes);
+    assert!(port.log.iteration.len() > 1);
+    for (name, t) in [("oracle", &oracle), ("port", &port.res)] {
+        let r = res_ratios(t, &set, wd);
+        let worst = r.iter().map(|r| r.3).fold(0.0, f64::max);
+        let tapers = r.iter().filter(|r| r.2 < 0.9).count();
+        eprintln!(
+            "example 1 with air quakes, {name}: {} rows, weights within {worst:.2} print \
+             units of untapered, {tapers} would taper below 0.9",
+            r.len()
+        );
+        assert!(worst <= 1.0 + 1e-9, "{name}: {worst}");
+        assert!(tapers > 100, "{name}: {tapers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

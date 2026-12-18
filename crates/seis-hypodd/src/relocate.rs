@@ -1344,7 +1344,7 @@ fn relocate_cluster(
                     }
                     compute_rays(&cfg.model, &keys, &state, &st_pos, Some(&needed))
                 };
-                let mut w = weigh(&obs, &ray_of, &rays, &mut state, set);
+                let mut w = weigh(&obs, &ray_of, &rays, &mut state, set, successful == 0);
                 // Events that lost all their data leave the cluster: to the
                 // cutoffs, or, when the cutoffs kept some, with the events
                 // they were linked to.
@@ -1717,14 +1717,28 @@ fn station_rms_max(obs: &[Obs], r: &[f64], w: &[f64], n_st: usize) -> (f64, Opti
     best
 }
 
+/// Distance weight of a pair at `ratio` = separation / WDCC or WDCT once
+/// an iteration has succeeded (black-box finding, PORTING.md):
+/// (1 - ratio^5)^5 for cross-correlation data, the tricube
+/// (1 - ratio^3)^3 for catalog data; 0 from `ratio` 1 on.
+fn distance_weight(ratio: f64, cc: bool) -> f64 {
+    let e = if cc { 5 } else { 3 };
+    (1.0 - ratio.powi(e)).max(0.0).powi(e)
+}
+
 /// Residuals, separations and weights of all observations for one
 /// iteration; applies the distance and residual cutoffs (permanently).
+/// The distance cutoff WDCC or WDCT removes the pairs beyond it. Until an
+/// iteration of the run has succeeded (`first`; an iteration repeated
+/// without its air quakes is still the first) it leaves the weights of the
+/// others alone, then it tapers them ([`distance_weight`]).
 fn weigh(
     obs: &[Obs],
     ray_of: &[(usize, usize)],
     rays: &[Ray],
     state: &mut ClusterState,
     set: &IterationSet,
+    first: bool,
 ) -> Weighting {
     let m = obs.len();
     let mut residual = vec![0.0; m];
@@ -1741,11 +1755,18 @@ fn weigh(
             state.tau[o.ev2],
         );
         let wd = if o.cc { set.wd_cc } else { set.wd_ct };
-        if wd > 0.0 && geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2])) > wd {
-            state.alive[l] = false;
-            continue;
+        let mut taper = 1.0;
+        if wd > 0.0 {
+            let separation = geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2]));
+            if separation > wd {
+                state.alive[l] = false;
+                continue;
+            }
+            if !first {
+                taper = distance_weight(separation / wd, o.cc);
+            }
         }
-        weight[l] = o.weight * set.type_weight(o.kind());
+        weight[l] = o.weight * set.type_weight(o.kind()) * taper;
     }
     for is_cc in [true, false] {
         let wr = if is_cc { set.wr_cc } else { set.wr_ct };
@@ -2456,8 +2477,9 @@ mod tests {
         assert_abs_diff_eq!(r.events.depth[2], 0.01, epsilon = 1e-6);
     }
 
-    #[test]
-    fn airquakes_are_removed_or_reset() {
+    /// Eight events at 0.1 km whose event 0 is truly 0.4 km above the
+    /// surface: it relocates as an air quake.
+    fn shallow_airquake() -> Synthetic {
         let shallow = SyntheticConfig {
             n_events: 8,
             n_stations: 12,
@@ -2481,6 +2503,12 @@ mod tests {
                 s.picks.time[st * 2 + ph as usize] = t;
             }
         }
+        s
+    }
+
+    #[test]
+    fn airquakes_are_removed_or_reset() {
+        let s = shallow_airquake();
         let ct = s.catalog_dt();
         let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(3, 0.0)]);
         let r = run(&s, Some(&ct), None, &cfg);
@@ -2491,6 +2519,97 @@ mod tests {
         let r = run(&s, Some(&ct), None, &cfg);
         assert_eq!(r.events.status[0], EventStatus::Relocated.code());
         assert!(r.events.depth.iter().all(|&d| d >= 0.0));
+    }
+
+    #[test]
+    fn distance_weights() {
+        assert_eq!(distance_weight(0.0, true), 1.0);
+        assert_eq!(distance_weight(0.0, false), 1.0);
+        assert_eq!(distance_weight(0.5, true), (1.0 - 0.5f64.powi(5)).powi(5));
+        assert_eq!(distance_weight(0.5, false), 0.875f64.powi(3));
+        assert_eq!(distance_weight(1.0, true), 0.0);
+        assert_eq!(distance_weight(1.0, false), 0.0);
+        assert_eq!(distance_weight(1.5, true), 0.0);
+        assert_eq!(distance_weight(1.5, false), 0.0);
+    }
+
+    /// Final weights of catalog data over WGHT x WTCTP, and the taper of
+    /// their final separations at a distance cutoff `wd`.
+    fn weight_ratios(r: &Relocation, wd: f64, set: &IterationSet) -> Vec<(f64, f64)> {
+        let d = &r.residuals;
+        (0..d.weight.len())
+            .map(|i| {
+                let t = set.type_weight(d.kind[i]);
+                let ratio = d.weight[i] / (d.weight_apriori[i] * t);
+                (ratio, distance_weight(d.separation[i] / wd, false))
+            })
+            .collect()
+    }
+
+    /// WDCT removes the pairs beyond it, and from the second successful
+    /// iteration on tapers the others by the tricube of their separation
+    /// (issue #37; PORTING.md).
+    #[test]
+    fn distance_cutoff_tapers_after_a_successful_iteration() {
+        let s = scenario(8);
+        let ct = s.catalog_dt();
+        let probe = run(
+            &s,
+            Some(&ct),
+            None,
+            &config(Solver::Svd, DataTypes::Catalog, vec![set(1, 0.0)]),
+        );
+        let wd = 1.2
+            * probe
+                .residuals
+                .separation
+                .iter()
+                .cloned()
+                .fold(0.0, f64::max);
+        for (niter, tapered) in [(1, false), (3, true)] {
+            let mut it = set(niter, 0.0);
+            it.wd_ct = wd;
+            let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
+            let r = run(&s, Some(&ct), None, &cfg);
+            // (The cutoff removes some pairs at the catalog locations.)
+            assert!(2 * r.residuals.weight.len() > probe.residuals.weight.len());
+            let ratios = weight_ratios(&r, wd, &it);
+            if tapered {
+                for (ratio, taper) in &ratios {
+                    assert_abs_diff_eq!(ratio, taper, epsilon = 1e-6);
+                }
+                assert!(ratios.iter().any(|(ratio, _)| *ratio < 0.5));
+            } else {
+                assert!(ratios.iter().all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12));
+            }
+        }
+    }
+
+    /// An iteration repeated without its air quakes is still the first: no
+    /// taper (black-box finding, PORTING.md).
+    #[test]
+    fn repeated_first_iteration_is_not_tapered() {
+        let s = shallow_airquake();
+        let ct = s.catalog_dt();
+        let mut it = set(1, 0.0);
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
+        let probe = run(&s, Some(&ct), None, &cfg);
+        it.wd_ct = 1.5
+            * probe
+                .residuals
+                .separation
+                .iter()
+                .cloned()
+                .fold(0.0, f64::max);
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
+        let r = run(&s, Some(&ct), None, &cfg);
+        assert_eq!(r.residuals.weight.len(), probe.residuals.weight.len());
+        assert!(r.iterations.airquakes[0] > 0);
+        assert_eq!(r.iterations.iteration, vec![1, 2]);
+        let ratios = weight_ratios(&r, it.wd_ct, &it);
+        assert!(!ratios.is_empty());
+        assert!(ratios.iter().all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12));
+        assert!(ratios.iter().any(|(_, taper)| *taper < 0.999));
     }
 
     /// Two events at 0.5 km whose only data are five P pairs: the second

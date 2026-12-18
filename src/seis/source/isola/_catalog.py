@@ -54,6 +54,13 @@ STATION_SETTINGS = {
 #: three components of a station.
 ALIGNMENT = 0.01
 
+#: The noise record of the ``"noise"`` covariance without a
+#: ``noise_duration``, in windows: as much before the window as every
+#: station has, up to this, and at least one window. A record as long as
+#: the window leaves the errors of narrow-band data up to 1.6 times too
+#: small; four windows, 1.26 (`tests/isola/test_isola_calibration.py`).
+NOISE_WINDOWS = 4
+
 
 def origins(tables: T.EventTables) -> pd.DataFrame:
     """
@@ -220,13 +227,15 @@ def _select(
     window_samples: int,
     window_length: float | None,
     noise: bool,
+    noise_duration: float | None,
 ):
     """
     One instrument's window: the first three traces, one per component
     in their order, at the sampling rate (``rate``, else the first
-    vertical trace's that works) that cover it and align within
-    `ALIGNMENT` samples. The rate, the window's samples, the windows of
-    `_window()` and the traces, or None. Segments are not joined.
+    vertical trace's that works) that cover it (with ``noise``, and the
+    noise of `records()` before it) and align within `ALIGNMENT`
+    samples. The rate, the window's samples, the windows of `_window()`
+    and the traces, or None. Segments are not joined.
     """
     rates = (
         [rate]
@@ -235,12 +244,17 @@ def _select(
     )
     for r in dict.fromkeys(rates):
         n = window_samples if window_length is None else round(window_length * r)
+        before, more = 0, 0
+        if noise and noise_duration is None:
+            before, more = n, (NOISE_WINDOWS - 1) * n
+        elif noise:
+            before = round(noise_duration * r)
         covering = [
             [
                 (w, tr)
                 for tr in comps[c]
                 if float(tr.stats.sampling_rate) == r
-                and (w := _window(tr, origin_ns, r, n, n if noise else 0)) is not None
+                and (w := _window(tr, origin_ns, r, n, before, more)) is not None
             ]
             for c in COMPONENTS
         ]
@@ -251,18 +265,28 @@ def _select(
     return None
 
 
-def _window(tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int):
+def _window(
+    tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int, more: int = 0
+):
     """
     The ``n`` samples of ``tr`` from its first sample at or after the
-    origin time (and ``before`` more before them), and that sample's time
-    after the origin (s); None if the trace does not cover them.
+    origin time (and ``before`` more before them, and up to ``more``
+    before those as far as the trace goes), and that sample's time after
+    the origin (s); None if the trace does not cover them.
     """
     offset = (origin_ns - tr.stats.starttime.ns) / NS * rate
     first = int(np.ceil(offset - 1e-6))
     if first - before < 0 or first + n > tr.stats.npts:
         return None
     data = np.asarray(tr.data, dtype=np.float64)
-    return data[first - before : first + n], (first - offset) / rate
+    return data[max(first - before - more, 0) : first + n], (first - offset) / rate
+
+
+def _last_common(rows: list[list[np.ndarray]]) -> np.ndarray:
+    """(station, component, time): the last samples of every record, as
+    many as the shortest has."""
+    m = min(len(x) for r in rows for x in r)
+    return np.array([[x[len(x) - m :] for x in r] for r in rows])
 
 
 def records(
@@ -277,6 +301,7 @@ def records(
     freq_min: float,
     freq_max: float,
     noise: bool,
+    noise_duration: float | None,
     datum: float | None,
     receiver_depth: float | None,
     missing_waveforms: list,
@@ -287,7 +312,9 @@ def records(
     The usable records of an event: every station of ``traces`` (or of
     ``settings``) with coordinates and three components at one sampling
     rate covering the window, the window's length ``window_length`` (s)
-    or ``window_samples``; each at the receiver ``lookup`` resolves for
+    or ``window_samples``, and with ``noise`` the ``noise_duration`` (s)
+    before it (else one to `NOISE_WINDOWS` windows, as much as every
+    station has); each at the receiver ``lookup`` resolves for
     its chosen channels at the origin time (a
     `seis.core.warnings.StationPositionWarning` and none where their
     rows disagree on the position). Stations left out are added to
@@ -313,7 +340,13 @@ def records(
         found = None
         for comps in _components(by_station.get(key, [])).values():
             found = _select(
-                comps, rate, origin_ns, window_samples, window_length, noise
+                comps,
+                rate,
+                origin_ns,
+                window_samples,
+                window_length,
+                noise,
+                noise_duration,
             )
             if found is not None:
                 break
@@ -351,7 +384,7 @@ def records(
         rows.append(rx[0])
         data.append(np.stack([p[0][-n:] for p in parts]))
         if noise:
-            noise_rows.append(np.stack([p[0][:n] for p in parts]))
+            noise_rows.append([p[0][:-n] for p in parts])
         start.append(parts[0][1])
         used.extend((*key, tr.stats.location, tr.stats.channel) for tr in traces)
     if not rows:
@@ -391,7 +424,7 @@ def records(
     return Records(
         stations=table,
         data=np.ascontiguousarray(np.stack(data)),
-        noise=np.ascontiguousarray(np.stack(noise_rows)) if noise else None,
+        noise=_last_common(noise_rows) if noise else None,
         weights=np.ascontiguousarray(weights),
         freq_min=np.ascontiguousarray(fmin, dtype=np.float64),
         freq_max=np.ascontiguousarray(fmax, dtype=np.float64),

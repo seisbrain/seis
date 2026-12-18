@@ -332,9 +332,11 @@ def test_store_from_the_velocity_model():
 
 def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     """A 5 x 5 grid of trial sources, 125 source-station distances: the
-    store is computed on a grid of distances at an eighth of the shortest
-    S wavelength and interpolated. The true source is recovered; a store
-    that cannot be computed is an error, not a skipped event."""
+    store is computed on a grid of distances at most a 24th of the
+    shortest S wavelength and a tenth of the distance from the shallowest
+    source apart, and interpolated. The true source is recovered; a
+    store that cannot be computed is an error naming the event and its
+    stations, not a skipped event."""
     from seis.greens import hspec96
 
     d = dataset()
@@ -357,34 +359,99 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    # 125 source-station distances over 27 km: a grid of 11 at 2.7 km,
-    # under an eighth of 2.9 km/s at 0.1 Hz
+    # 125 source-station distances over 32 km: a grid of 28, 1.2 km
+    # apart (a 24th of 2.9 km/s at 0.1 Hz)
     (grid,) = asked
-    assert len(grid) < 20 and np.diff(grid).max() <= 2900.0 / 0.1 / 8
+    assert len(grid) == 28 and np.diff(grid).max() <= 2900.0 / 0.1 / 24 + 1e-6
     fm = out[0].preferred_focal_mechanism()
-    np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
+    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
+    assert error < 0.02, error
     centroid = fm.moment_tensor.derived_origin_id.get_referred_object()
     assert (centroid.latitude, centroid.longitude) == (0.0, 0.0)
     assert "of 25" in fm.comments[0].text
-    dist = np.linspace(30e3, 60e3, 125)
-    got, how = isola.core._store_distances(dist, MODEL, 0.1)
-    step = MODEL["vs"].min() / 0.1 / 8
-    assert how == "linear" and np.diff(got).max() <= step + 1e-6
+    # far, the wavelength sets the spacing; near, the source's depth
+    dist = np.linspace(500.0, 60e3, 500)
+    got, how = isola.core._store_distances(dist, MODEL, 0.1, 3000.0)
+    step = np.minimum(
+        MODEL["vs"].min() / 0.1 * isola.core.DISTANCE_SPACING,
+        isola.core.GEOMETRY_SPACING * np.hypot(got[:-1], 3000.0),
+    )
+    assert how == "linear" and np.all(np.diff(got) <= step + 1e-6)
     assert got[0] == dist[0] and got[-1] == dist[-1]
-    few = dist[[0, 60, 124]]
-    assert isola.core._store_distances(few, MODEL, 0.1)[1] is None
+    assert np.diff(got)[0] < 500.0 and np.diff(got)[-2] > 1000.0
+    for few in (dist[[0, 250, 499]], dist[:2], dist[:1]):
+        assert isola.core._store_distances(few, MODEL, 0.1, 3000.0)[1] is None
+    # a receiver at a source's depth: no larger steps than the geometry's
+    close = np.array([1.0, 1.5, 2.0])
+    assert isola.core._store_distances(close, MODEL, 0.1, 0.0)[1] is None
+    zero = np.r_[0.0, close]  # no step at all from 0
+    assert isola.core._store_distances(zero, MODEL, 0.1, 0.0)[1] is None
 
     def too_big(*args, **kwargs):
         raise ValueError("the request needs about 8e9 wavenumber evaluations")
 
     monkeypatch.setattr(hspec96, "compute", too_big)
-    with pytest.raises(ValueError, match="store="):
+    with pytest.raises(ValueError, match="store=") as e:
         isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
+    assert "isola-test/0" in str(e.value) and "XX.A, XX.B" in str(e.value)
     # a model without shear velocities: hspec96's error, not a skip
     monkeypatch.setattr(hspec96, "compute", hspec)
     for model in (MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)):
         with pytest.raises(ValueError, match="store="):
             isola.moment_tensors(catalog(), STATIONS, model, d.stream, **kw)
+
+
+def test_store_of_a_station_near_the_epicentre():
+    """A station 3.1 km from the epicentre, nearer than the trial depths:
+    noise-free records from exact Green's functions, inverted on a 5 x 5
+    x 5 grid with the store computed from the model. Distances spaced by
+    an eighth of the wavelength alone gave a tensor 10 % off, 3.3 degrees
+    (Kagan) from the truth, at a centroid 1 km too deep; spaced by the
+    source's depth too, the truth to within 2 % (measured 0.9 %, 0.2
+    degrees)."""
+    from seis import greens
+    from seis.core.geo import gps2dist_azimuth
+
+    near = pd.DataFrame(
+        {"network": "XX", "station": ["G"], "latitude": [0.028], "longitude": [0.0]}
+    )
+    stations = pd.concat([STATIONS, near.assign(elevation=0.0)], ignore_index=True)
+    dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
+    assert 3000.0 < dist.min() < 3200.0
+    exact = greens.hspec96.compute(
+        MODEL,
+        source_depths=[TRUE_DEPTH],
+        distances=np.unique(dist),
+        sampling_rate=2.0,
+        duration=150.0,
+    )
+    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0 + TRUE_SHIFT, moment_tensor=TRUTH)
+    stream = greens.seismograms(
+        exact, src, stations, quantity="velocity", sampling_rate=2.0, datum=0.0
+    ).trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
+    kw = QUICK | dict(
+        horizontal_spacing=1500.0,
+        horizontal_extent=3000.0,
+        n_samples=0,
+        n_bootstrap=0,
+        mode="full",
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", greens.CoarseStoreWarning)
+        warnings.simplefilter("error", isola.PoorFitWarning)
+        # CN 16: the near station's large amplitudes dominate
+        warnings.simplefilter("ignore", isola.IllConditionedWarning)
+        out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw)
+    fm = out[0].preferred_focal_mechanism()
+    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
+    assert error < 0.02, error
+    centroid = fm.moment_tensor.derived_origin_id.get_referred_object()
+    assert (centroid.latitude, centroid.longitude, centroid.depth) == (
+        0.0,
+        0.0,
+        TRUE_DEPTH,
+    )
+    assert abs(centroid.time - (T0 + TRUE_SHIFT)) < 0.01
 
 
 @pytest.mark.parametrize(
@@ -393,6 +460,7 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
         (dict(freq_min=-1.0), "freq_min"),
         (dict(freq_min=0.2), "below freq_max"),
         (dict(horizontal_spacing=0.0), "horizontal_spacing"),
+        (dict(noise_duration=-1.0), "noise_duration"),
         (dict(horizontal_extent=-1.0), "horizontal_extent"),
         (dict(depths=[np.nan]), "depths"),
         (dict(window_length=0.0), "window_length"),
@@ -511,9 +579,9 @@ def test_catalog_helpers():
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
 
 
-def _records(traces, inventory, missing, split=None):
+def _records(traces, inventory, missing, split=None, **kw):
     """`_catalog.records()` of station A's ``traces`` with the receivers of
-    ``inventory``."""
+    ``inventory``; ``kw``: ``noise`` and ``noise_duration``."""
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
@@ -527,13 +595,89 @@ def _records(traces, inventory, missing, split=None):
         window_samples=1024,
         freq_min=0.02,
         freq_max=0.1,
-        noise=False,
         datum=0.0,
         receiver_depth=None,
         missing_waveforms=missing,
         missing_stations=missing,
         split_stations=[] if split is None else split,
+        **({"noise": False, "noise_duration": None} | kw),
     )
+
+
+def test_noise_records():
+    """The noise before the window: ``noise_duration``, else as much as
+    the components and stations all have, from one to four windows; the
+    last samples before each window, aligned."""
+    import obspy
+
+    from seis.core.stations import StationLookup
+    from seis.source.isola import _catalog as C
+
+    rate, window = 2.0, 200  # 100 s
+
+    def ramp(station, c, before, offset):
+        """Samples numbered by their time after T0 (s, times 2), plus
+        ``offset``, from ``before`` s before T0 to 200 s after."""
+        n = round((before + 200.0) * rate)
+        stats = dict(
+            network="XX",
+            station=station,
+            channel=f"HH{c}",
+            sampling_rate=rate,
+            starttime=T0 - before,
+        )
+        return obspy.Trace(np.arange(n) - before * rate + offset, header=stats)
+
+    def noise(histories, noise_duration=None):
+        """The stations used and the length of the noise of stations A
+        and B whose Z N E traces start ``histories`` s before T0, checked
+        sample by sample."""
+        traces = [
+            ramp(station, c, before, 1000.0 * k + 100.0 * j)
+            for k, (station, starts) in enumerate(zip("AB", histories, strict=True))
+            for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
+        ]
+        rec = C.records(
+            "x",
+            traces,
+            StationLookup(STATIONS.iloc[:2]),
+            None,
+            T0.ns,
+            window_length=100.0,
+            window_samples=1024,
+            freq_min=0.02,
+            freq_max=0.1,
+            noise=True,
+            noise_duration=noise_duration,
+            datum=0.0,
+            receiver_depth=None,
+            missing_waveforms=[],
+            missing_stations=[],
+            split_stations=[],
+        )
+        if rec is None:
+            return None
+        # every station's window starts at T0, sample 0 of the ramps
+        used = "".join(rec.stations["station"])
+        k = np.array(["AB".index(x) for x in used])
+        offsets = (1000.0 * k)[:, None] + (100.0 * np.arange(3))[None, :]
+        np.testing.assert_array_equal(
+            rec.data, offsets[..., None] + np.arange(window)[None, None, :]
+        )
+        m = rec.noise.shape[-1]
+        np.testing.assert_array_equal(
+            rec.noise, offsets[..., None] + np.arange(-m, 0)[None, None, :]
+        )
+        return used, m
+
+    # the shortest history, B's N: 130 s, 260 samples
+    assert noise([(400.0, 300.0, 350.0), (200.0, 130.0, 900.0)]) == ("AB", 260)
+    assert noise([(900.0,) * 3, (1000.0,) * 3]) == ("AB", 4 * window)
+    # B has less than a window of noise: left out
+    assert noise([(120.0,) * 3, (80.0,) * 3]) == ("A", 240)
+    assert noise([(120.0,) * 3, (80.0,) * 3], noise_duration=30.0) == ("AB", 60)
+    assert noise([(900.0,) * 3] * 2, noise_duration=600.0) == ("AB", 1200)
+    assert noise([(120.0,) * 3] * 2, noise_duration=200.0) is None
 
 
 def test_records_take_aligned_traces_at_one_position():

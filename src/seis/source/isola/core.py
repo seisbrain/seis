@@ -61,6 +61,7 @@ DEFAULTS = Defaults(
     {
         **_isola.DEFAULTS,
         "window_length": None,
+        "noise_duration": None,
         "depths": None,
         "horizontal_spacing": 1000.0,
         "horizontal_extent": 0.0,
@@ -82,11 +83,13 @@ or None for ISOLA's 100 and 301 samples, ``regularization``,
 ``covariance_iterations``) and the uncertainty (``n_samples``,
 ``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
 ``legacy_isola``. Of `moment_tensors()`: ``window_length`` (s; None for
-ISOLA's `WINDOW_SAMPLES` samples), the trial sources (``depths`` None for
-the origin's depth plus `seis.source.isola._catalog.DEPTH_OFFSETS`,
-``horizontal_spacing`` and ``horizontal_extent`` in m), the source time
-function (``source_time_function``, ``source_duration`` s), the model's
-top (``datum``, ``receiver_depth``, m) and the warning thresholds
+ISOLA's `WINDOW_SAMPLES` samples), ``noise_duration`` (s; None for one
+to `seis.source.isola._catalog.NOISE_WINDOWS` windows), the trial
+sources (``depths`` None for the origin's depth plus
+`seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
+``horizontal_extent`` in m), the source time function
+(``source_time_function``, ``source_duration`` s), the model's top
+(``datum``, ``receiver_depth``, m) and the warning thresholds
 ``max_condition_number`` and ``min_variance_reduction``.
 """
 
@@ -220,11 +223,14 @@ def moment_tensors_arrays(
         ``"toeplitz"`` (the residual's autocovariance),
         ``"nonstationary"`` (the autocovariance scaled by the residual's
         moving standard deviation over ``moving_window``), or
-        Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``,
-        its lags tapered to a tenth of the record: a longer record
-        resolves longer correlations). One
-        block per station and component; the residual ones come from the
-        previous search's best fit, ``covariance_iterations`` times.
+        Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``).
+        The autocovariances' lags are tapered to a tenth of their record
+        (untapered, ISOLA's residual ones understate the errors about
+        twice; ``legacy_isola`` keeps them), so they resolve correlations
+        up to a tenth of it: a longer ``noise`` record resolves longer
+        ones. One block per
+        station and component; the residual ones come from the previous
+        search's best fit, ``covariance_iterations`` times.
     data_variance : float, optional
         $\sigma^2$ (m², the variance of one sample of the filtered
         displacement) of ``"none"``: scales the posterior and the model
@@ -258,16 +264,17 @@ def moment_tensors_arrays(
         ISOLA's unshifted Gram matrix for every time shift, with a
         covariance its fit of the plain (not whitened) data (the
         correlation, and the double-couple and fixed-mechanism
-        solutions), and its sample interval $\Delta t$ in the posterior's
-        misfit and model covariance (ISOLA's integral norm). seis's
-        default is the Gram matrix of each shift, with a covariance the
-        whitened fit throughout, and per-sample variances without
-        $\Delta t$. The Gram matrices of the shifts cost little more
-        than ISOLA's one with the ``"toeplitz"`` and ``"noise"``
-        covariances (by a recursion from shift to shift), but the
-        ``"nonstationary"`` one has no such structure: $O(n^2)$ per shift
-        and component, about 10 times ISOLA's at 1024 samples and 67
-        shifts.
+        solutions), its sample interval $\Delta t$ in the posterior's
+        misfit and model covariance (ISOLA's integral norm), and the
+        untapered residual autocovariance of ``"toeplitz"`` and
+        ``"nonstationary"``. seis's default is the Gram matrix of each
+        shift, with a covariance the whitened fit throughout, per-sample
+        variances without $\Delta t$ and tapered autocovariances. The
+        Gram matrices of the shifts cost little more than ISOLA's one
+        with the ``"toeplitz"`` and ``"noise"`` covariances (by a
+        recursion from shift to shift), but the ``"nonstationary"`` one
+        has no such structure: $O(n^2)$ per shift and component, about
+        10 times ISOLA's at 1024 samples and 67 shifts.
 
     Returns
     -------
@@ -411,6 +418,7 @@ def moment_tensors(
     horizontal_spacing: float | None = None,
     horizontal_extent: float | None = None,
     window_length: float | None = None,
+    noise_duration: float | None = None,
     source_time_function: str | None = None,
     source_duration: float | None = None,
     datum: float | None = None,
@@ -464,9 +472,10 @@ def moment_tensors(
         A 1D model with density and Q (`seis.greens.hspec96.compute()`;
         ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
         None with ``store``. The store computed from it holds every
-        source-station distance or, where fewer, an even grid of
-        distances `DISTANCE_SPACING` of the shortest S wavelength of the
-        band apart, interpolated.
+        source-station distance or, where fewer, distances at most
+        `DISTANCE_SPACING` of the shortest S wavelength of the band and
+        `GEOMETRY_SPACING` of the distance from the shallowest trial
+        source apart, interpolated.
     stream : Stream or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
@@ -500,6 +509,13 @@ def moment_tensors(
         Half-width (m) of that grid; 0 for the epicentre alone.
     window_length : float, optional
         Length of the records' window (s); ISOLA's 1024 samples if None.
+    noise_duration : float, optional
+        The noise record of ``covariance="noise"``: the ``noise_duration``
+        (s, rounded to whole samples) before the window, stations without
+        it left out; if None,
+        as much as every station has up to
+        `seis.source.isola._catalog.NOISE_WINDOWS` windows, and at
+        least one.
     source_time_function : str, default "step"
         Of the elementary seismograms: ``"step"`` (a step of moment at
         the centroid time), ``"triangle"`` or ``"boxcar"`` of
@@ -520,8 +536,8 @@ def moment_tensors(
         As in `moment_tensors_arrays()`; the time shifts are after the origin
         time.
     covariance, data_variance, correlation_time, moving_window : optional
-        As in `moment_tensors_arrays()`; ``"noise"`` takes the noise from
-        the ``window_length`` before the origin time.
+        As in `moment_tensors_arrays()`; ``"noise"`` takes the noise
+        before the window (``noise_duration``).
     regularization, covariance_iterations : optional
         As `moment_tensors_arrays()`.
     n_samples, n_bootstrap, n_best, jackknife, seed, legacy_isola : optional
@@ -632,6 +648,7 @@ def moment_tensors(
         horizontal_spacing=horizontal_spacing,
         horizontal_extent=horizontal_extent,
         window_length=window_length,
+        noise_duration=noise_duration,
         source_time_function=source_time_function,
         source_duration=source_duration,
         max_condition_number=max_condition_number,
@@ -665,6 +682,7 @@ def moment_tensors(
             freq_min=opts["freq_min"],
             freq_max=opts["freq_max"],
             noise=noise,
+            noise_duration=opts["noise_duration"],
             datum=datum,
             receiver_depth=receiver_depth,
             missing_waveforms=missing_waveforms,
@@ -747,7 +765,7 @@ def _catalog_options(**values) -> dict[str, Any]:
         if d.ndim != 1 or not len(d) or not np.isfinite(d).all():
             raise ValueError("depths must be finite values")
         out["depths"] = d
-    for name in ("window_length", "source_duration"):
+    for name in ("window_length", "noise_duration", "source_duration"):
         v = out[name]
         if v is not None and not (math.isfinite(float(v)) and float(v) > 0):
             raise ValueError(f"{name} must be positive, not {v!r}")
@@ -781,30 +799,44 @@ class _StoreError(ValueError):
     event."""
 
 
-#: The spacing of the distances of a store computed from a model, as a
-#: fraction of the shortest S wavelength in the band: `seis.greens`'s
-#: linear interpolation between them is within 2 % (relative L2 of
-#: band-passed elementary seismograms, measured at 30 to 60 km), 0.7 %
-#: at a sixteenth.
-DISTANCE_SPACING = 1 / 8
+#: The largest spacing of the distances of a store computed from a model,
+#: as a fraction of the shortest S wavelength in the band, and
+#: (`GEOMETRY_SPACING`) of the distance from the shallowest trial source:
+#: near the epicentre the Green's functions change with the takeoff angle
+#: over a length set by the source depth, not the wavelength. `seis.greens`
+#: interpolates linearly between them; measured against exact distances
+#: (relative L2 of the elementary seismograms band-passed to 0.02-0.08 Hz,
+#: 1 to 60 km): within 0.9 % out to two source depths, beyond within
+#: 0.4 % for sources at 9 km, 1.5 % at 4 km and 3.2 % at 2.5 km, whose
+#: Green's functions change fastest (1.3 % at 0.05-0.2 Hz).
+DISTANCE_SPACING = 1 / 24
+
+#: See `DISTANCE_SPACING`.
+GEOMETRY_SPACING = 0.1
 
 
-def _store_distances(dist, model, freq_max: float):
+def _store_distances(dist, model, freq_max: float, height: float):
     """The distances of a store computed from ``model`` for the
     source-station distances ``dist`` and the interpolation of the
     elementary seismograms: ``dist`` themselves (``None``, nearest), or
-    an even grid over them at `DISTANCE_SPACING` of the shortest S
-    wavelength (``"linear"``) when that has fewer."""
+    distances at most `DISTANCE_SPACING` of the shortest S wavelength
+    and `GEOMETRY_SPACING` of ``sqrt(r^2 + height^2)`` apart, ``height``
+    the shallowest source's depth below the receivers (``"linear"``),
+    when those are fewer."""
     exact = np.unique(dist)
     vs = np.asarray(model.get("vs", []), dtype=np.float64)
     vs = vs[np.isfinite(vs) & (vs > 0)]
-    if not len(vs):  # hspec96 says what is wrong with the model
+    if len(exact) < 3 or not len(vs):  # (hspec96 judges a model without vs)
         return exact, None
-    step = DISTANCE_SPACING * vs.min() / freq_max
-    count = int(np.ceil((exact[-1] - exact[0]) / step)) + 1
-    if count >= len(exact):
-        return exact, None
-    return np.linspace(exact[0], exact[-1], count), "linear"
+    wave = DISTANCE_SPACING * vs.min() / freq_max
+    nodes = [float(exact[0])]
+    while nodes[-1] < exact[-1]:
+        if len(nodes) >= len(exact) - 1:
+            return exact, None
+        step = min(wave, GEOMETRY_SPACING * math.hypot(nodes[-1], height))
+        nodes.append(nodes[-1] + step)
+    nodes[-1] = float(exact[-1])
+    return np.array(nodes), "linear"
 
 
 def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
@@ -825,7 +857,10 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 f"freq_max must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
-        distances, interpolation = _store_distances(dist, model, rec.freq_max.max())
+        height = float(np.abs(depth[:, None] + top[None, :] - rdepth[None, :]).min())
+        distances, interpolation = _store_distances(
+            dist, model, rec.freq_max.max(), height
+        )
         try:
             store = hspec96.compute(
                 model,
@@ -837,10 +872,12 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 components=MOMENT_COMPONENTS,
             )
         except ValueError as e:
+            names = [f"{a}.{b}" for a, b in rec.stations[["network", "station"]].values]
             raise _StoreError(
-                f"the Green's functions of the trial sources cannot be computed: {e}; "
-                "compute a store covering them and the stations "
-                "(seis.greens.hspec96.compute) and give it as store="
+                f"event {origin.event_id}: the Green's functions of its trial "
+                f"sources at stations {', '.join(names)} cannot be computed: {e}; "
+                "compute a store covering them (seis.greens.hspec96.compute) and "
+                "give it as store="
             ) from e
     else:
         interpolation = None
@@ -1085,6 +1122,7 @@ __all__ = [
     "CHUNK_BYTES",
     "DEFAULTS",
     "DISTANCE_SPACING",
+    "GEOMETRY_SPACING",
     "LIMITS",
     "MAX_CONDITION_NUMBER",
     "MIN_VARIANCE_REDUCTION",

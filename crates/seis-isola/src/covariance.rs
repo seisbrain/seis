@@ -16,15 +16,22 @@
 //!   divided by its length minus one), its autocovariance `c`, then
 //!   `Cd_ij = c(|i - j|) s_i s_j + e delta_ij`.
 //! * `Noise` (BayesISOLA; Vackář et al., 2017): as `Toeplitz`, from a
-//!   record of `m` samples of noise before the event, its lags `k`
-//!   tapered by `max(0, 1 - k / (m / 10))` (Bartlett's lag window to a
-//!   tenth of the record, `NOISE_LAG_FRACTION`). Untapered, the
-//!   autocovariance of a record as long as the window is a raw
-//!   periodogram, and whitening by it made the errors 1.5 to 2 times too
-//!   small; the spectral estimate of a lag window of `M` lags has a
-//!   relative variance near `2 M / (3 m)`, which a tenth keeps near 7 %
-//!   (`tests/isola/test_isola_calibration.py`). A longer record resolves
-//!   longer correlations.
+//!   record of `m` samples of noise before the event.
+//!
+//! The autocovariance `c` of a record of `m` samples is tapered by
+//! Bartlett's lag window to a tenth of the record (`LAG_FRACTION`), its
+//! lag `k` weighted by `max(0, 1 - k / (m / 10))`: always for `Noise`,
+//! for `Toeplitz` and `Nonstationary` unless `Settings::taper` is off
+//! (ISOLA 2024's raw autocovariance, `legacy_isola`). Untapered, the
+//! autocovariance of a record as long as the window is a raw
+//! periodogram, and whitening by it made the errors 1.5 to 2.3 times too
+//! small; the spectral estimate of a lag window of `M` lags has a
+//! relative variance near `2 M / (3 m)`, which a tenth keeps near 7 %.
+//! The window also cuts the correlation of band-passed noise beyond a
+//! tenth of the record: with a record as long as the window (always the
+//! residual's), the errors of noise band-passed to 0.02–0.08 Hz at 1 Hz
+//! are up to 1.6 times too small, with four windows of noise up to 1.26
+//! (`tests/isola/test_isola_calibration.py`).
 //!
 //! `e` is the regularization times the largest variance of the station's
 //! three components (ISOLA's `max / 100`). The exponential matrix is
@@ -35,9 +42,9 @@ use rayon::prelude::*;
 
 use crate::error::{IsolaError, Result};
 
-/// The longest lag of the `Noise` autocovariance, as a fraction of the
-/// noise record (the Bartlett taper reaches zero there).
-pub const NOISE_LAG_FRACTION: f64 = 0.1;
+/// The longest lag of a tapered autocovariance, as a fraction of its
+/// record (the Bartlett window reaches zero there).
+pub const LAG_FRACTION: f64 = 0.1;
 
 /// Largest memory (bytes) the factored covariance matrices may take.
 pub const MAX_COVARIANCE_BYTES: usize = 4 << 30;
@@ -403,6 +410,10 @@ pub struct Settings {
     pub window_samples: usize,
     /// `e` as a fraction of the station's largest variance.
     pub regularization: f64,
+    /// Bartlett's lag window on the residual autocovariances of
+    /// `Toeplitz` and `Nonstationary` (`Noise` always has it); off,
+    /// ISOLA 2024's raw ones.
+    pub taper: bool,
 }
 
 fn mean(x: &[f64]) -> f64 {
@@ -466,7 +477,18 @@ impl Shape {
     }
 }
 
-fn shape(kind: Kind, x: &[f64], n: usize, window: usize) -> Shape {
+/// `c`, an autocovariance of a record of `m` samples, tapered by
+/// Bartlett's lag window to `LAG_FRACTION` of the record.
+fn bartlett(mut c: Vec<f64>, m: usize) -> Vec<f64> {
+    let longest = LAG_FRACTION * m as f64;
+    for (k, v) in c.iter_mut().enumerate() {
+        *v *= (1.0 - k as f64 / longest).max(0.0);
+    }
+    c
+}
+
+fn shape(kind: Kind, x: &[f64], n: usize, window: usize, taper: bool) -> Shape {
+    let lags = |c: Vec<f64>, m: usize| if taper { bartlett(c, m) } else { c };
     match kind {
         Kind::Exponential => Shape::Exponential(autocovariance(x, 1)[0]),
         Kind::Nonstationary => {
@@ -483,18 +505,11 @@ fn shape(kind: Kind, x: &[f64], n: usize, window: usize) -> Shape {
             } else {
                 vec![0.0; x.len()]
             };
-            Shape::Scaled(autocovariance(&scaled, n), s)
+            Shape::Scaled(lags(autocovariance(&scaled, n), x.len()), s)
         }
-        Kind::Noise => {
-            let longest = NOISE_LAG_FRACTION * x.len() as f64;
-            let mut c = autocovariance(x, n);
-            for (k, v) in c.iter_mut().enumerate() {
-                *v *= (1.0 - k as f64 / longest).max(0.0);
-            }
-            Shape::Toeplitz(c)
-        }
+        Kind::Noise => Shape::Toeplitz(bartlett(autocovariance(x, n), x.len())),
         // Toeplitz
-        _ => Shape::Toeplitz(autocovariance(x, n)),
+        _ => Shape::Toeplitz(lags(autocovariance(x, n), x.len())),
     }
 }
 
@@ -533,7 +548,12 @@ pub fn station(
         }
     }
     let shapes: Vec<Option<Shape>> = (0..3)
-        .map(|c| used[c].then(|| shape(settings.kind, records[c], n, settings.window_samples)))
+        .map(|c| {
+            used[c].then(|| {
+                let w = settings.window_samples;
+                shape(settings.kind, records[c], n, w, settings.taper)
+            })
+        })
         .collect();
     let top = shapes
         .iter()
@@ -719,20 +739,40 @@ mod tests {
     }
 
     #[test]
-    fn noise_lags_are_tapered() {
-        // a tenth of 40 samples: lag k weighs 1 - k / 4
+    fn lags_are_tapered() {
+        // a tenth of 40 samples: lag k weighs 1 - k / 4, for the noise
+        // always, for the residual covariances unless legacy
         let x: Vec<f64> = (0..40).map(|i| ((i * 7) as f64).sin()).collect();
         let raw = autocovariance(&x, 8);
-        let Shape::Toeplitz(c) = shape(Kind::Noise, &x, 8, 1) else {
-            panic!("not Toeplitz");
-        };
-        for k in 0..8 {
-            assert_abs_diff_eq!(c[k], raw[k] * (1.0 - k as f64 / 4.0).max(0.0));
+        let tapered: Vec<f64> = (0..8)
+            .map(|k| raw[k] * (1.0 - k as f64 / 4.0).max(0.0))
+            .collect();
+        for (kind, taper, want) in [
+            (Kind::Noise, true, &tapered),
+            (Kind::Noise, false, &tapered),
+            (Kind::Toeplitz, true, &tapered),
+            (Kind::Toeplitz, false, &raw),
+        ] {
+            let Shape::Toeplitz(c) = shape(kind, &x, 8, 1, taper) else {
+                panic!("not Toeplitz");
+            };
+            for (a, b) in c.iter().zip(want) {
+                assert_abs_diff_eq!(a, b, epsilon = 1e-15);
+            }
         }
-        let Shape::Toeplitz(c) = shape(Kind::Toeplitz, &x, 8, 1) else {
-            panic!("not Toeplitz");
+        // the non-stationary one: the scaled residual's autocovariance
+        let scaled = |taper| match shape(Kind::Nonstationary, &x, 8, 5, taper) {
+            Shape::Scaled(c, _) => c,
+            _ => panic!("not scaled"),
         };
-        assert_eq!(c, autocovariance(&x, 8));
+        let (on, off) = (scaled(true), scaled(false));
+        for k in 0..8 {
+            assert_abs_diff_eq!(
+                on[k],
+                off[k] * (1.0 - k as f64 / 4.0).max(0.0),
+                epsilon = 1e-15
+            );
+        }
     }
 
     #[test]
@@ -845,6 +885,7 @@ mod tests {
             correlation_samples: 3.0,
             window_samples: 5,
             regularization: 0.01,
+            taper: true,
         }
     }
 
@@ -867,13 +908,35 @@ mod tests {
             // positive definite: a positive quadratic form
             assert!(ops[0].quadratic(&r) > 0.0);
         }
-        // the Toeplitz matrix is the autocovariance plus e on the diagonal
-        let ops = station(&settings(Kind::Toeplitz), [&r, &r, &r], [true; 3], n).unwrap();
-        let c = autocovariance(&r, n);
-        let a = dense(n, |i, j| c[i - j] + if i == j { 0.01 * c[0] } else { 0.0 });
-        let x = ops[1].solve(&r);
+        // the Toeplitz matrix is the (tapered) autocovariance plus e on
+        // the diagonal
+        for taper in [false, true] {
+            let s = Settings {
+                taper,
+                ..settings(Kind::Toeplitz)
+            };
+            let ops = station(&s, [&r, &r, &r], [true; 3], n).unwrap();
+            let raw = autocovariance(&r, n);
+            let c = if taper { bartlett(raw, n) } else { raw };
+            let a = dense(n, |i, j| c[i - j] + if i == j { 0.01 * c[0] } else { 0.0 });
+            let x = ops[1].solve(&r);
+            for (p, q) in matvec(&a, &x).iter().zip(&r) {
+                assert_abs_diff_eq!(p, q, epsilon = 1e-8 * c[0]);
+            }
+        }
+        // the non-stationary one: the tapered autocovariance of the
+        // residual over its moving deviation, scaled back, plus e
+        let ops = station(&settings(Kind::Nonstationary), [&r, &r, &r], [true; 3], n).unwrap();
+        let sd = moving_std(&r, 5);
+        let scaled: Vec<f64> = r.iter().zip(&sd).map(|(v, s)| v / s).collect();
+        let c = bartlett(autocovariance(&scaled, n), n);
+        let top = sd.iter().fold(0.0f64, |m, s| m.max(c[0] * s * s));
+        let a = dense(n, |i, j| {
+            c[i - j] * sd[i] * sd[j] + if i == j { 0.01 * top } else { 0.0 }
+        });
+        let x = ops[0].solve(&r);
         for (p, q) in matvec(&a, &x).iter().zip(&r) {
-            assert_abs_diff_eq!(p, q, epsilon = 1e-8 * c[0]);
+            assert_abs_diff_eq!(p, q, epsilon = 1e-8 * top);
         }
         // a constant stretch is kept finite
         let mut flat = r.clone();

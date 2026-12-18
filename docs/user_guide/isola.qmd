@@ -55,7 +55,7 @@ print(f"centroid depth {centroid.depth:.0f} m, {centroid.time - t0:+.1f} s")
 print(fm.comments[0].text)
 ```
 
-- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances an eighth of the shortest S wavelength apart and interpolated; for many events on one network, compute a store once and pass it.
+- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances a 24th of the shortest S wavelength apart, closer near the epicentre (a tenth of the distance from the shallowest trial source), and interpolated; for many events on one network, compute a store once and pass it.
 - **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
 - **Stations:** every station of the stream with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freq_min`, `freq_max`).
 - **Filter:** both records and Green's functions are band-passed between `freq_min` and `freq_max` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
@@ -76,7 +76,7 @@ print(fm.comments[0].text)
 
 Every option, with its unit, is in [`seis.source.isola.moment_tensors`](../reference/source.isola.moment_tensors.qmd).
 
-A `"noise"` covariance takes as much record before the origin time as the window is long; its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the window. The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`).
+A `"noise"` covariance takes the record before the window: `noise_duration` seconds of it, or by default as much as every station has up to four windows (at least one). Its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the record; noise band-passed to a narrow band is correlated for longer (about one over the bandwidth), and the errors come out too small with a short record (at 0.02–0.08 Hz and 1 Hz, up to 1.6 times with one window, 1.26 with four). The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`); `"toeplitz"` and `"nonstationary"` taper their autocovariance alike, but their record is the window, so they understate the errors of a narrow band like one window of noise. The errors are closest to calibrated with a few windows of pre-event noise.
 
 ## Read the results
 

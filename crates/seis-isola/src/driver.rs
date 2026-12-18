@@ -637,6 +637,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             .moving_window
             .map_or(WINDOW_SAMPLES, |w| ((w / dt).round() as usize).max(1)),
         regularization: p.regularization,
+        taper: !p.legacy_isola,
     };
     let identity = vec![[Operator::Identity, Operator::Identity, Operator::Identity]; ns];
     let mut ops = match (p.covariance, inp.noise) {

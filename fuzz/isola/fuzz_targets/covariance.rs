@@ -24,6 +24,7 @@ fuzz_target!(|data: &[u8]| {
         correlation_samples: b.f64(0.1, 50.0),
         window_samples: b.below(40),
         regularization: b.f64(0.0, 1.0),
+        taper: b.bool(),
     };
     if let Ok(ops) = station(&settings, [&r[0], &r[1], &r[2]], used, n) {
         let v = b.floats(n, -1.0, 1.0);
